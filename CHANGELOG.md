@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.93.1] - 2026-11-28
+
+### Fixed
+
+- On phones, MaxAI stays in view while you type. Its header remains visible, the message box sits directly above the keyboard, and the page behind no longer shows through below the sheet.
+
 ## [1.93.0] - 2026-11-28
 
 ### Changed
