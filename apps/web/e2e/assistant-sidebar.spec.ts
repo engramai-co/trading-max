@@ -911,6 +911,62 @@ for (const transition of ["reopening", "delayed overlay activation"] as const) {
   });
 }
 
+test("the phone sheet stays within the visible area above the on-screen keyboard", async ({page}, info) => {
+  test.skip(info.project.name !== "mobile", "Only phones dock MaxAI as a full-screen sheet.");
+  await fixtures(page);
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  await page.goto("/");
+  await expect(page.locator(".mx-digest")).toBeVisible();
+  await page.locator("[data-assistant-trigger]").click();
+  const panel = page.locator("#mx-assistant-panel");
+  const close = panel.getByRole("button", {name:"Close sidebar"});
+  const composer = panel.locator(".mx-assistant-composer");
+  const fill = page.locator(".mx-assistant-keyboard-fill");
+  await panel.getByRole("textbox", {name:"Message"}).focus();
+  const full = await page.evaluate(() => innerHeight);
+  // iOS keeps the layout viewport, shrinks the visual viewport and pans it to reveal the field.
+  const keyboard = (height: number, offsetTop: number, scale = 1, event = "resize") => page.evaluate(([height, offsetTop, scale, event]) => {
+    const viewport = window.visualViewport!;
+    for (const [key, value] of Object.entries({height, offsetTop, scale})) {
+      Object.defineProperty(viewport, key, {configurable:true, get:() => value});
+    }
+    viewport.dispatchEvent(new Event(event));
+  }, [height, offsetTop, scale, event] as const);
+
+  await keyboard(full - 300, 120);
+  await expect(panel).toHaveCSS("top", "120px");
+  await expect(panel).toHaveCSS("height", `${full - 300}px`);
+  await expect(panel).toHaveCSS("padding-bottom", "0px");
+  // The sheet colour fills the strip behind the translucent keyboard, down to the screen edge.
+  await expect(fill).toHaveCSS("top", `${full - 180}px`);
+  await expect(fill).toHaveCSS("height", "300px");
+  const visible = {top:120, bottom:full - 180};
+  expect((await close.boundingBox())!.y).toBeGreaterThanOrEqual(visible.top);
+  const box = (await composer.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(visible.bottom);
+  expect(box.y + box.height).toBeGreaterThan(visible.bottom - 40);
+
+  // Panning alone fires only a scroll event.
+  await keyboard(full - 300, 0, 1, "scroll");
+  await expect(panel).toHaveCSS("top", "0px");
+  await expect(fill).toHaveCSS("top", `${full - 300}px`);
+  // In landscape the keyboard can be more than twice as tall as the visible area.
+  await keyboard(100, 0);
+  await expect(panel).toHaveCSS("height", "100px");
+  await expect(fill).toHaveCSS("top", "100px");
+  await expect(fill).toHaveCSS("height", `${full - 100}px`);
+  await keyboard(full, 0);
+  await expect(panel).toHaveCSS("height", `${full}px`);
+  await expect(panel).not.toHaveAttribute("data-keyboard");
+  await expect(fill).toBeHidden();
+  // Pinch zoom also shrinks the visual viewport; the sheet keeps its layout.
+  await keyboard(full / 2, 40, 2);
+  await expect(panel).toHaveCSS("top", "0px");
+  await expect(panel).toHaveCSS("height", `${full}px`);
+  await expect(fill).toBeHidden();
+  if (process.env.ASSISTANT_SCREENSHOTS) await page.screenshot({path:join(process.env.ASSISTANT_SCREENSHOTS, info.project.name + "-keyboard.png")});
+});
+
 test("a passive readiness response preserves every keystroke during typing", async ({page}, info) => {
   await fixtures(page);
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));

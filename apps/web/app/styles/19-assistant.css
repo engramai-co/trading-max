@@ -29,6 +29,9 @@
 .mx-assistant-thread[hidden] {
   display: none;
 }
+.mx-assistant-keyboard-fill {
+  display: none;
+}
 .mx-assistant-panel :is(button, a, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -428,9 +431,24 @@
 @media (max-width: 767px), (max-width: 959px) and (max-height: 500px) and (pointer: coarse) {
   .mx-assistant-panel {
     width: 100%;
-    inset-block-end: var(--assistant-keyboard-inset, 0px);
+    inset-block: var(--assistant-viewport-top, 0px) auto;
+    block-size: var(--assistant-viewport-height, 100%);
     border: 0;
     border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  }
+  .mx-assistant-panel[data-keyboard] {
+    padding-block-end: 0;
+  }
+  /* The strip behind a translucent on-screen keyboard, below the visible area. */
+  .mx-assistant-keyboard-fill[data-keyboard] {
+    display: block;
+    position: fixed;
+    inset-inline: 0;
+    inset-block-start: calc(var(--assistant-viewport-top) + var(--assistant-viewport-height));
+    z-index: var(--z-dialog);
+    block-size: var(--assistant-keyboard-cover);
+    background: var(--card);
+    pointer-events: none;
   }
   .mx-assistant-collapse {
     display: none;

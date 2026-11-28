@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogClose, AlertDialogContent, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Sheet, SheetClose, SheetContent, SheetOverlay, SheetPortal, SheetSurface, SheetTitle } from "@/components/ui/sheet";
@@ -70,13 +70,43 @@ export function WorkspacePersistentSheet({
   children: ReactNode; finalFocus: PopupProps["finalFocus"]; initialFocus: PopupProps["initialFocus"];
 }) {
   const popup = useRef<HTMLDivElement>(null);
+  const keyboardFill = useRef<HTMLDivElement>(null);
+  // The portal mounts the surface after this component's first effects run, so track its mounting.
+  const [mounted, setMounted] = useState(false);
+  const surfaceRef = useCallback((element: HTMLDivElement | null) => {
+    popup.current = element;
+    setMounted(element !== null);
+  }, []);
   useEffect(() => {
     const node = popup.current;
+    const fill = keyboardFill.current;
     const viewport = window.visualViewport;
-    if (!open || !modal || !node || !viewport) return;
+    if (!open || !modal || !mounted || !node || !fill || !viewport) return;
+    // iOS keeps the layout viewport when the keyboard opens and pans the visible area instead.
+    // Pin the sheet to the visible area so its header stays in view and the composer sits on
+    // the keyboard. The fill paints the sheet colour behind the translucent keyboard.
+    const targets = [node, fill];
+    const properties = ["--assistant-viewport-top", "--assistant-viewport-height", "--assistant-keyboard-cover"];
+    function release() {
+      for (const target of targets) {
+        for (const property of properties) target.style.removeProperty(property);
+        delete target.dataset.keyboard;
+      }
+    }
     function size() {
-      if (!node || !viewport) return;
-      node.style.setProperty("--assistant-keyboard-inset", Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) + "px");
+      if (!viewport) return;
+      const cover = Math.round(window.innerHeight - viewport.height);
+      // Pinch zoom also shrinks the visual viewport; the sheet keeps its layout then.
+      if (Math.abs(viewport.scale - 1) > 0.01 || cover <= 0) {
+        release();
+        return;
+      }
+      for (const target of targets) {
+        target.style.setProperty("--assistant-viewport-top", Math.round(viewport.offsetTop) + "px");
+        target.style.setProperty("--assistant-viewport-height", Math.round(viewport.height) + "px");
+        target.style.setProperty("--assistant-keyboard-cover", cover + "px");
+        target.dataset.keyboard = "";
+      }
     }
     size();
     viewport.addEventListener("resize", size);
@@ -84,9 +114,9 @@ export function WorkspacePersistentSheet({
     return () => {
       viewport.removeEventListener("resize", size);
       viewport.removeEventListener("scroll", size);
-      node.style.removeProperty("--assistant-keyboard-inset");
+      release();
     };
-  }, [open, modal]);
+  }, [open, modal, mounted]);
   return <Sheet open={open} modal={modal} disablePointerDismissal onOpenChange={(next, {event, cancel}) => {
     if (next) return;
     if (event instanceof KeyboardEvent && (event.defaultPrevented || isImeComposing(event)
@@ -98,11 +128,12 @@ export function WorkspacePersistentSheet({
   }}>
     <SheetPortal keepMounted>
       {modal && <SheetOverlay className="mx-assistant-backdrop" />}
-      <SheetSurface ref={popup} id="mx-assistant-panel" className="mx-assistant-panel"
+      <SheetSurface ref={surfaceRef} id="mx-assistant-panel" className="mx-assistant-panel"
         role={modal ? "dialog" : "complementary"} aria-modal={modal || undefined} aria-label={label}
         initialFocus={initialFocus} finalFocus={finalFocus}>
         <OverlayPopupContainer.Provider value={popup}>{children}</OverlayPopupContainer.Provider>
       </SheetSurface>
+      <div ref={keyboardFill} className="mx-assistant-keyboard-fill" aria-hidden="true" />
     </SheetPortal>
   </Sheet>;
 }
