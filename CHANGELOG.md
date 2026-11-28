@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.93.2] - 2026-11-28
+
+### Changed
+
+- Styles share one set of viewport breakpoints with the app's layout logic. No visible change.
+
 ## [1.93.1] - 2026-11-28
 
 ### Fixed

@@ -4137,7 +4137,7 @@ dependencies = [
 
 [[package]]
 name = "trading-max-desktop-preview"
-version = "1.93.1"
+version = "1.93.2"
 dependencies = [
  "cc",
  "libc",
