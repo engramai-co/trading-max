@@ -1,10 +1,11 @@
 "use client";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { ResearchLensSnapshot, ResearchShell } from "@/lib/types";
 import { useLocale } from "@/components/locale-provider";
 import { formatCalendarDate } from "@/ui/formatters";
-import { ArrowRight } from "lucide-react";
-import { useState } from "react";
+import { ArrowRight, ArrowUpRight } from "lucide-react";
+import { useId, useState } from "react";
 import { compact, currency, object, objects, percent, safeUrl, str } from "@/workspace/data";
 import { nextEarningsDate } from "./analyst-data";
 import { useAssistant } from "./assistant/context";
@@ -15,7 +16,6 @@ import Link from "./link";
 import { factIndex, metricNames } from "./research-facts";
 import { filingTitle } from "./research-filings";
 import { useRouteState } from "./route-state";
-import { isImeComposing } from "./shortcut-platform";
 
 /** First two period-delimited sentences of a business description for the collapsed overview card. */
 export function businessExcerpt(summary: string): string {
@@ -30,10 +30,12 @@ export function businessExcerpt(summary: string): string {
 /** A panel title that opens the lens holding its detail. */
 function LensTitle({ label, onOpen }: { label: string; onOpen: () => void }) {
   return (
-    <button type="button" className="mx-ranking-link" onClick={onOpen}>
+    <Button variant="ghost"
+      className="mx-overview-title-action justify-start gap-1 border-0 px-3 text-start text-[length:inherit] font-[number:inherit] leading-[inherit] whitespace-normal"
+      onClick={onOpen}>
       {label}
       <ArrowRight size={16} aria-hidden="true" />
-    </button>
+    </Button>
   );
 }
 
@@ -41,28 +43,31 @@ export function CompanyOverview({
   data,
   context,
   gics,
+  financialsAvailable,
 }: {
   data: ResearchLensSnapshot;
   context?: ResearchLensSnapshot;
   gics?: ResearchShell["instruments"][number]["gics"];
+  financialsAvailable: boolean;
 }) {
   const t = useCopy(),
-    { update } = useRouteState("push");
+    { params, update } = useRouteState("push");
   const { locale } = useLocale();
   const { ready } = useAssistant();
   const [expanded, setExpanded] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const descriptionId = useId();
   const facts = context?.financialFacts ?? data.financialFacts;
-  const period =
-    facts?.periods?.find((p) => p.id === facts.latestTtm) ??
-    facts?.periods
-      ?.filter((p) => p.kind === "annual")
-      .sort((a, b) => a.providerEnd.localeCompare(b.providerEnd))
-      .at(-1);
-  const info = object(object(context?.fundamentals ?? data.fundamentals).metrics),
-    impact = data.portfolioImpact;
   const get = facts ? factIndex(facts) : () => undefined;
   const keys = ["revenue", "operatingMargin", "netIncome", "freeCashflow"];
+  const period = facts?.periods?.filter((p) => keys.some((key) => get(p.id, key)?.value != null))
+    .sort((a, b) => b.providerEnd.localeCompare(a.providerEnd)
+      || Number(b.kind === "ttm") - Number(a.kind === "ttm")
+      || Number(b.kind === "annual") - Number(a.kind === "annual"))[0];
+  const financials = new URLSearchParams(params.toString());
+  financials.set("view", "fundamentals");
+  const info = object(object(context?.fundamentals ?? data.fundamentals).metrics),
+    impact = data.portfolioImpact;
   const evidence = object(context?.researchEvidence ?? data.researchEvidence),
     filings = objects(evidence.filings)
       .filter((f) => safeUrl(str(f.url)))
@@ -83,156 +88,153 @@ export function CompanyOverview({
   const offerSummary = ready && locale === "zh" && Boolean(summary) && Boolean(data.runId);
   return (
     <Bento className="mx-overview-bento">
-      {period && (
-        <Panel
-          bare
-          className="mx-bento-wide"
-          title={t("经营要点", "Operating facts")}
-          action={
-            <span>
-              {period.label} · {facts?.currency ?? "—"}
-            </span>
-          }
-        >
-          <div className="mx-metric-grid mx-overview-facts">
-            {keys
-              .filter((key) => get(period.id, key)?.value != null)
-              .map((key) => {
-                const value = get(period.id, key)!;
-                return (
-                  <button
-                    className="mx-fact-button"
-                    key={key}
-                    onClick={() =>
-                      update({
-                        view: "fundamentals",
-                        frequency: period.kind,
-                        period: period.id,
-                        financialMode: "performance",
-                        metricGroup:
-                          key.toLowerCase().includes("cashflow") ||
-                          key === "fcfMargin"
-                            ? "cashflow"
-                            : key.includes("Margin")
-                              ? "margins"
-                              : "income",
-                        fact: key,
-                      })
-                    }
-                  >
-                    <Metric
-                      label={t(...metricNames[key])}
-                      value={
-                        value.unit === "ratio"
-                          ? percent(value.value, key.endsWith("Growth"))
-                          : compact(value.value, locale)
-                      }
-                    />
-                  </button>
-                );
-              })}
-          </div>
-        </Panel>
-      )}
-        <Panel
-          bare
-          title={
-            <LensTitle
-              label={t("业务", "Business")}
-              onOpen={() =>
-                update({ view: "fundamentals", financialMode: "business", frequency: "annual" })
-              }
-            />
-          }
-          action={
-            safeUrl(str(info.website)) ? (
-              <a
-                className="mx-text-link"
-                href={safeUrl(str(info.website))}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {t("公司网站", "Company website")} ↗
+      <Panel
+        bare
+        className="mx-bento-wide"
+        title={t("经营要点", "Operating facts")}
+        action={period ? (
+          <span>{period.label} · {facts?.currency ?? "—"}</span>
+        ) : (
+          <div className="flex flex-wrap items-center gap-x-3">
+            <span className="text-sm text-muted-foreground">{t("暂无经营要点", "Operating facts unavailable")}</span>
+            {financialsAvailable && (
+              <a className="mx-text-link min-h-[var(--mx-action-size)]" href={"?" + financials}>
+                {t("查看财报", "View financials")}
               </a>
-            ) : undefined
-          }
-        >
-          <p className="mx-company-sector">
-            {classification.join(" / ")}
-          </p>
-          {Boolean(summary) &&
-            (expandable ? (
-              // The excerpt itself opens and closes the full description. The source
-              // profile is English; lang lets screen readers and line breaking follow it.
-              <p
-                className={expanded ? "mx-business-description" : "mx-business-excerpt"}
-                lang="en"
-                role="button"
-                tabIndex={0}
-                aria-expanded={expanded}
-                data-expandable=""
-                onClick={() => setExpanded(!expanded)}
-                onKeyDown={(event) => {
-                  if (!isImeComposing(event) && (event.key === "Enter" || event.key === " ")) {
-                    event.preventDefault();
-                    setExpanded(!expanded);
-                  }
-                }}
-              >
-                {expanded ? summary : excerpt + " …"}
-              </p>
-            ) : (
-              <p className="mx-business-description" lang="en">
-                {summary}
-              </p>
-            ))}
-          {offerSummary && (
-            <button type="button" className="mx-summary-trigger" aria-expanded={summaryOpen}
-              onClick={() => setSummaryOpen(!summaryOpen)}>
-              ✦ {t("中文摘要", "Chinese summary")}
-            </button>
-          )}
-          {offerSummary && summaryOpen && (
-            <PageInspection
-              role="company-summary"
-              object={data.ticker}
-              context={{ ticker: data.ticker }}
-              snapshotId={data.runId}
-              search={new URLSearchParams({ ticker: data.ticker, view: "overview", scope: "broker_total" }).toString()}
-              register={false}
-              onClose={() => setSummaryOpen(false)}
-            />
-          )}
-        </Panel>
-        <Panel
-          bare
-          title={
-            <LensTitle
-              label={t("近期披露与预期", "Disclosures & expectations")}
-              onOpen={() => update({ view: "analyst", analystView: "forecast" })}
-            />
-          }
-        >
-          {date && (
-            <button
-              className="mx-event-link"
-              onClick={() => update({ view: "analyst", analystView: "events" })}
+            )}
+          </div>
+        )}
+      >
+        {period && (
+          <div className="mx-metric-grid mx-overview-facts">
+            {keys.flatMap((key) => {
+              const value = get(period.id, key);
+              if (value?.value == null) return [];
+              return (
+                <Button
+                  variant="ghost"
+                  className="mx-fact-button block min-w-0 border-0 p-0 text-start font-normal leading-[inherit] whitespace-normal"
+                  key={key}
+                  onClick={() => update({
+                    view: "fundamentals",
+                    frequency: period.kind,
+                    period: period.id,
+                    financialMode: "performance",
+                    metricGroup: key === "freeCashflow" ? "cashflow" : key === "operatingMargin" ? "margins" : "income",
+                    fact: key,
+                  })}
+                >
+                  <Metric
+                    label={t(...metricNames[key])}
+                    value={value.unit === "ratio"
+                      ? percent(value.value, key.endsWith("Growth"))
+                      : compact(value.value, locale)}
+                  />
+                </Button>
+              );
+            })}
+          </div>
+        )}
+      </Panel>
+      <Panel
+        bare
+        title={
+          <LensTitle
+            label={t("业务", "Business")}
+            onOpen={() =>
+              update({ view: "fundamentals", financialMode: "business", frequency: "annual" })
+            }
+          />
+        }
+        action={
+          safeUrl(str(info.website)) ? (
+            <a
+              className="mx-text-link"
+              href={safeUrl(str(info.website))}
+              target="_blank"
+              rel="noreferrer"
             >
-              <span>{t("下次财报", "Next report")}</span>
-              <strong>{formatCalendarDate(date, locale)}</strong>
-            </button>
-          )}
-          <div className="mx-document-feed">
-            {filings.map((f, i) => (
+              {t("公司网站", "Company website")} <ArrowUpRight size={14} className="inline" aria-hidden="true" />
+            </a>
+          ) : undefined
+        }
+      >
+        <p className="mx-company-sector">
+          {classification.join(" / ")}
+        </p>
+        {summary && (
+          <p
+            id={descriptionId}
+            className={expandable && !expanded ? "mx-business-excerpt" : "mx-business-description"}
+            lang="en"
+          >
+            {expandable && !expanded ? excerpt + " …" : summary}
+          </p>
+        )}
+        {(expandable || offerSummary) && (
+          <div className="mx-company-description-actions">
+            {expandable && (
+              <Button variant="ghost" className="h-auto whitespace-normal"
+                aria-expanded={expanded} aria-controls={descriptionId}
+                onClick={() => setExpanded((open) => !open)}>
+                {expanded ? t("收起公司简介", "Show less") : t("展开公司简介", "Read full description")}
+              </Button>
+            )}
+            {offerSummary && (
+              <Button variant="link" className="mx-summary-trigger" aria-expanded={summaryOpen}
+                onClick={() => setSummaryOpen((open) => !open)}>
+                ✦ {t("中文摘要", "Chinese summary")}
+              </Button>
+            )}
+          </div>
+        )}
+        {offerSummary && summaryOpen && (
+          <PageInspection
+            role="company-summary"
+            object={data.ticker}
+            context={{ ticker: data.ticker }}
+            snapshotId={data.runId}
+            search={new URLSearchParams({ ticker: data.ticker, view: "overview", scope: "broker_total" }).toString()}
+            register={false}
+            onClose={() => setSummaryOpen(false)}
+          />
+        )}
+      </Panel>
+      <Panel
+        bare
+        title={
+          <LensTitle
+            label={t("近期披露与预期", "Disclosures & expectations")}
+            onOpen={() => update({ view: "analyst", analystView: "forecast" })}
+          />
+        }
+      >
+        {date && (
+          <Button variant="ghost"
+            className="mx-event-link flex w-full justify-between gap-5 border-0 px-0 py-3 text-start text-[length:inherit] font-normal leading-[inherit] whitespace-normal"
+            onClick={() => update({ view: "analyst", analystView: "events" })}
+          >
+            <span>{t("下次财报", "Next report")}</span>
+            <strong>{formatCalendarDate(date, locale)}</strong>
+          </Button>
+        )}
+        <div className="mx-document-feed">
+          {filings.map((f, i) => {
+            const date = str(f.date).slice(0, 10);
+            const displayDate = formatCalendarDate(date, locale);
+            const title = filingTitle(str(f.form), str(f.title), t);
+            return (
               <Card key={i} appearance="plain">
-                <time dateTime={str(f.date).slice(0, 10)}>{formatCalendarDate(str(f.date), locale)}</time>
-                <a href={safeUrl(str(f.url))} target="_blank" rel="noreferrer">
-                  {filingTitle(str(f.form), str(f.title), t)} ↗
+                <time dateTime={date}>{displayDate}</time>
+                <a href={safeUrl(str(f.url))} target="_blank" rel="noreferrer"
+                  aria-label={date ? title + " · " + displayDate : title}>
+                  {title} <ArrowUpRight size={14} className="inline" aria-hidden="true" />
                 </a>
               </Card>
-            ))}
-          </div>
-        </Panel>
+            );
+          })}
+        </div>
+      </Panel>
       {impact && impact.exposureValueGbp > 0 && (
         <Panel
           bare

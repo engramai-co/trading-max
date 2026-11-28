@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
+from trading_max.research.facts import FinancialFacts, FinancialPeriod, MetricObservation
 from trading_max.research.held_funds import FUND_PRICE_DIRECTORY_KEY, FundListingIdentity
 
 from services.api.trading_max_api import research as research_module
@@ -490,6 +491,76 @@ def test_lightweight_lenses_preserve_values_and_keep_full_details_available(
     assert documents.research_evidence.get("filings") == financials.research_evidence.get("filings")
     notebook = ledger.lens_snapshot("BE", "ledger", manifest, detail="summary")
     assert not notebook.timeline and not notebook.financial_facts
+
+
+def test_overview_projects_one_covered_period(
+    research_root, tmp_path, typed_fixture, seed_watchlist, monkeypatch
+):
+    store = ArtifactStore(tmp_path / "runtime")
+    manifest = typed_fixture(research_root, store)
+    watchlist = WatchlistStore(tmp_path / "runtime")
+    seed_watchlist(watchlist, "BE")
+    ledger = ResearchLedger(store, watchlist)
+    facts = FinancialFacts(
+        version="synthetic",
+        currency="USD",
+        latest_ttm="latest-ttm",
+        periods=[
+            FinancialPeriod(
+                id="latest-ttm", kind="ttm", label="Latest TTM", provider_end="2026-09-30"
+            ),
+            FinancialPeriod(
+                id="covered-quarter",
+                kind="quarterly",
+                label="Covered quarter",
+                provider_end="2026-06-30",
+            ),
+            FinancialPeriod(
+                id="covered-ttm", kind="ttm", label="Covered TTM", provider_end="2026-06-30"
+            ),
+        ],
+        observations=[
+            MetricObservation(
+                id="missing",
+                metric="revenue",
+                value=None,
+                period_id="latest-ttm",
+                basis="derived",
+                state="missing",
+            ),
+            MetricObservation(
+                id="other",
+                metric="roe",
+                value=0.3,
+                period_id="latest-ttm",
+                basis="derived",
+                state="available",
+            ),
+            MetricObservation(
+                id="quarter",
+                metric="revenue",
+                value=100,
+                period_id="covered-quarter",
+                basis="reported",
+                state="available",
+            ),
+            MetricObservation(
+                id="ttm",
+                metric="netIncome",
+                value=0,
+                period_id="covered-ttm",
+                basis="derived",
+                state="available",
+            ),
+        ],
+    )
+    monkeypatch.setattr(research_module, "build_financial_facts", lambda *args, **kwargs: facts)
+
+    summary = ledger.lens_snapshot("BE", "overview", manifest, detail="summary").financial_facts
+    assert summary is not None
+    assert summary.periods == [facts.periods[2]]
+    assert summary.observations == [facts.observations[3]]
+    assert ledger.lens_snapshot("BE", "fundamentals", manifest).financial_facts == facts
 
 
 @pytest.mark.parametrize("asset_type", ["EQUITY", "ETF"])

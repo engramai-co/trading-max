@@ -13,18 +13,10 @@
   font-variant-numeric: tabular-nums;
   color: var(--mx-muted);
 }
-.mx-fact-button {
-  cursor: pointer;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  padding: 0;
-  min-width: 0;
-  border-radius: 6px;
-}
-.mx-fact-button:hover .mx-metric-value {
-  color: var(--mx-brand);
+.mx-fact-button .mx-number,
+.mx-detail-value {
+  white-space: nowrap;
+  overflow-x: auto;
 }
 .mx-financial-table :is(th, td) {
   white-space: nowrap;
@@ -38,7 +30,7 @@
   font-weight: 400;
   margin-top: 4px;
 }
-.mx-financial-table button {
+.mx-financial-table button:not([data-slot="button"]) {
   color: inherit;
   background: none;
   border: 0;
@@ -47,19 +39,46 @@
   padding: 3px 0;
   text-align: inherit;
 }
-.mx-financial-table button:hover {
+.mx-financial-table button:not([data-slot="button"]):hover {
   color: var(--mx-brand);
   text-decoration: underline;
 }
 /* Larger touch targets without moving the layout: the hit area reaches into the cell padding. */
-.mx-financial-table td > button,
+.mx-financial-table td > button:not([data-slot="button"]),
 .mx-ranking-link {
   position: relative;
 }
-.mx-financial-table td > button::after {
+.mx-financial-table td > button:not([data-slot="button"])::after {
   content: "";
   position: absolute;
   inset: -10px -8px;
+}
+/* Let the new hit area extend into the existing padding without widening columns or lifting other rows. */
+.mx-financial-reading[data-slot="button"] {
+  --mx-reading-target: 32px;
+  --mx-reading-row: calc(1lh + 6px);
+  margin-block: min(0px, calc((var(--mx-reading-row) - var(--mx-reading-target)) / 2));
+  margin-inline: -8px;
+  /* The workspace layer sits below the base Button's size utilities. */
+  padding: 3px 8px !important;
+  border: 0 !important;
+  font: inherit !important;
+}
+.mx-segment-reading[data-slot="button"] {
+  --mx-reading-row: max(32px, 1lh + 6px);
+}
+@media (pointer: coarse) {
+  .mx-financial-reading[data-slot="button"] {
+    --mx-reading-target: 44px;
+  }
+}
+@media print {
+  .mx-financial-reading[data-slot="button"] {
+    display: inline-block !important;
+    min-height: 0 !important;
+    margin: 0;
+    padding: 3px 0 !important;
+  }
 }
 .mx-ranking-link::after {
   content: "";

@@ -74,14 +74,6 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-/* The excerpt itself opens the full description. */
-.mx-business-excerpt[role="button"],
-.mx-business-description[role="button"] {
-  cursor: pointer;
-}
-.mx-business-excerpt[role="button"]:hover {
-  color: var(--mx-ink);
-}
 .mx-research-content > .mx-overview-context {
   align-items: start;
 }
@@ -624,16 +616,16 @@ html[data-mantine-color-scheme="light"] .mx-option-chain tr.mx-near-spot .mx-str
   line-height: 1.6;
   color: var(--mx-muted);
 }
-.mx-event-link {
-  background: transparent;
-  border: 0;
-  color: var(--mx-ink);
+.mx-overview-title-action[data-slot="button"] {
+  margin-block: min(0px, calc((1lh - var(--mx-action-size)) / 2));
+  margin-inline: -12px;
+  text-wrap: balance;
+}
+.mx-company-description-actions {
   display: flex;
-  justify-content: space-between;
-  gap: 20px;
-  width: 100%;
-  padding: 12px 0;
-  text-align: left;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-inline-start: -16px;
 }
 .mx-business-description,
 .mx-business-excerpt {

@@ -620,6 +620,8 @@ test.describe("research section navigation", () => {
       values: [...node.querySelectorAll("button")].map(button => button.textContent!),
     })));
     const printed = await readA4PdfText(page, "nvda-financial-statements.pdf");
+    const dividendChart = printed.split("Dividends per share")[1]?.split("Ex-dividend records")[0];
+    expect(dividendChart).toMatch(/\b2016\b[\s\S]*\b2025\b/);
     const lines = printed.split("\n").map(compact);
     for (const row of rows) {
       const expected = compact([row.label, ...row.values].join(" "));
@@ -678,8 +680,124 @@ test.describe("research section navigation", () => {
     expect([...remaining]).toEqual([]);
   });
 
+  test("operating facts use the latest covered basis and filings have dated link names", async ({ page }) => {
+    await page.route("**/api/backend/research/NVDA/lens/overview?**", async (route) => {
+      const response = await route.fetch();
+      const overview = await response.json();
+      const fundamentals = await route.fetch({
+        url: route.request().url().replace("/overview?", "/fundamentals?"),
+      });
+      const { financialFacts } = await fundamentals.json();
+      await route.fulfill({ response, json: { ...overview, financialFacts, researchEvidence: {
+        ...overview.researchEvidence,
+        filings: [
+          { date: "2025-06-11", form: "8-K", title: "Current report", url: "https://example.com/filing-a" },
+          { date: "2025-06-03", form: "8-K", title: "Current report", url: "https://example.com/filing-b" },
+        ],
+      } } });
+    });
+    await page.goto("/research?ticker=NVDA&view=overview");
+    const facts = page.locator(".mx-bento-cell").filter({ has: page.getByRole("heading", { name: "Operating facts" }) });
+    await expect(facts).toContainText("TTM · Q2 FY2027 · USD");
+    await expect(facts.getByRole("button")).toHaveCount(4);
+    const filings = page.locator(".mx-document-feed");
+    await expect(filings.getByRole("link", { name: /8-K.*11 Jun/ })).toHaveAttribute("href", "https://example.com/filing-a");
+    await expect(filings.getByRole("link", { name: /8-K.*3 Jun/ })).toHaveAttribute("href", "https://example.com/filing-b");
+    await facts.getByRole("button", { name: /^Revenue/ }).press("Enter");
+    await expect(page).toHaveURL(/frequency=ttm.*period=ttm%3A2026-07-31.*fact=revenue/);
+    const detail = page.getByRole("dialog", { name: "Revenue" });
+    await expect(detail).toContainText("TTM · Q2 FY2027");
+    await detail.getByRole("button", { name: "Open complete statement" }).click();
+    await expect(detail).toBeHidden();
+    await expect(page.locator("#research-full")).toContainText("All reported rows");
+  });
+
+  test("operating facts with no covered period link to financial statements", async ({ page }) => {
+    await page.route("**/api/backend/research/NVDA/lens/overview?**", async (route) => {
+      const response = await route.fetch();
+      const overview = await response.json();
+      await route.fulfill({ response, json: { ...overview, financialFacts: {
+        ...overview.financialFacts,
+        observations: [],
+      } } });
+    });
+    await page.goto("/research?ticker=NVDA&view=overview");
+    await expect(page.getByText("Operating facts unavailable", { exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "View financials" }).click();
+    await expect(page.getByRole("heading", { name: "Operating analysis" })).toBeVisible();
+  });
+
+  test("the overview accepts financial facts without a periods field", async ({ page }) => {
+    await page.route("**/api/backend/research/NVDA/lens/overview?**", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: {
+        ...await response.json(),
+        financialFacts: { version: "synthetic", currency: "USD" },
+      } });
+    });
+    await page.goto("/research?ticker=NVDA&view=overview");
+    await expect(page.getByText("Operating facts unavailable", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "View financials" })).toBeVisible();
+  });
+
+  test("a public company preview offers no unavailable financials link", async ({ page }) => {
+    await page.route("**/api/backend/research/shell*", async (route) => {
+      const response = await route.fetch();
+      const shell = await response.json();
+      shell.instruments = shell.instruments.filter((item: { ticker: string }) => item.ticker !== "NVDA");
+      await route.fulfill({ response, json: shell });
+    });
+    await page.route("**/api/backend/securities/search?**", (route) => route.fulfill({ json: {
+      query: "NVDA", results: [{ ticker: "NVDA", name: "NVIDIA Corporation", exchange: "NASDAQ", securityType: "EQUITY" }],
+    } }));
+    await page.route("**/api/backend/research/NVDA/lens/overview?**", async (route) => {
+      const url = new URL(route.request().url());
+      expect(url.searchParams.get("preview")).toBe("true");
+      url.searchParams.delete("preview");
+      const response = await route.fetch({ url: url.href });
+      await route.fulfill({ response, json: { ...await response.json(), financialFacts: null } });
+    });
+    await page.goto("/research?ticker=NVDA&view=overview");
+    await expect(page.getByRole("tab", { name: /Financials/ })).toHaveCount(0);
+    await expect(page.getByText("Operating facts unavailable", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "View financials" })).toHaveCount(0);
+  });
+
+  test("opening a statement reading with the keyboard returns focus when dismissed", async ({ page }) => {
+    await page.goto("/research?ticker=AAPL&view=fundamentals");
+    const metric = page.getByRole("region", { name: "Income statement" }).getByRole("button", { name: /^Revenue ·/ }).first();
+    await metric.press("Space");
+    const detail = page.getByRole("dialog", { name: "Revenue" });
+    await expect(detail).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(detail).toBeHidden();
+    await expect(metric).toBeFocused();
+  });
+
+  test("the dividend plot waits for approach and the ex-dividend records remain accessible", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "Narrow viewport with the dividend plot below the fold");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/research?ticker=NVDA&view=fundamentals");
+    const chart = page.getByRole("group", { name: "Complete-year dividends per share" });
+    const records = page.getByText("Ex-dividend records", { exact: true }).first();
+    await expect(records).toBeAttached();
+    await expect(chart).toHaveCount(0);
+    await records.scrollIntoViewIfNeeded();
+    await expect(chart).toHaveAttribute("data-tm-chart-ready", "true");
+    await records.press("Enter");
+    await expect(page.getByRole("table", { name: "Ex-dividend records" })).toBeVisible();
+  });
+
   test("single-page chart records retain the count in their accessible caption", async ({ page }) => {
     await page.goto("/research?ticker=AAPL&view=fundamentals");
+    const chart = page.getByRole("group", { name: "Income bridge" });
+    await expect(chart).toHaveAttribute("data-tm-chart-ready", "true");
+    await chart.press("Home");
+    await chart.press("ArrowRight");
+    const reading = page.locator('[data-chart-reading="selected"]').filter({ hasText: "Cost of revenue" });
+    await expect(reading).toContainText(/FY\d{4}/);
+    await expect(reading).toContainText(/−\d/);
+    await chart.press("Escape");
     await page.getByRole("button", { name: "Values by step" }).click();
     const table = page.getByRole("region", { name: "Income bridge" }).getByRole("table");
     await expect(table).toBeVisible();
@@ -724,6 +842,13 @@ test.describe("research section navigation", () => {
       await expect(page.getByRole("region", { name: "Income bridge" }).getByRole("table")).toBeVisible();
       await records.press("Enter");
     }
+    await index.getByRole("link", { name: "Segments" }).click();
+    const segment = page.getByRole("region", { name: "Segment revenue details" }).getByRole("button").first();
+    await segment.press("Enter");
+    await expect(segment).toHaveAttribute("aria-pressed", "true");
+    await expect(page).toHaveURL(/segmentView=trend.*segmentMembers=/);
+    await segment.press("Space");
+    await expect(segment).toHaveAttribute("aria-pressed", "false");
     await index.getByRole("link", { name: "All reported rows" }).click();
     await expect(page.locator("#research-full h2").first()).toBeFocused();
     await expect.poll(() => full).toBeGreaterThan(0);
@@ -799,6 +924,10 @@ test.describe("research section index", () => {
     expect((await reading.boundingBox())!.width).toBe(width);
     await expect(page.locator(".mx-section-panel")).toHaveCSS("border-radius", "22px");
     await expect(index).toHaveCSS("opacity", "1");
+    await expect(index.getByRole("link", { name: "Seasonality" })).toHaveCSS("opacity", "1");
+    const surface = page.locator(".mx-section-panel");
+    expect(await surface.evaluate((node) => getComputedStyle(node).backgroundColor))
+      .toMatch(/^rgb\(/);
     await index.getByRole("link", { name: "Seasonality" }).click();
     await expect(page.locator("#research-seasonality h2").first()).toBeFocused();
     await expect(index.getByRole("link", { name: "Seasonality" })).toHaveAttribute("aria-current", "location");
