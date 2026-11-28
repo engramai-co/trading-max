@@ -4,6 +4,20 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.89.0] - 2026-11-28
+
+### Changed
+
+- The Research list adds a check mark to the current item and identifies it to screen readers. Stock and fund links support opening in a new tab. J and K now step through the list only while Previous or Next has focus.
+- The Research finder highlights its submit button and labels its result groups for screen readers. Use Up and Down to move through results. Queries passed from Search are editable, and clearing the field clears the results.
+
+### Fixed
+
+- When you switch stock or fund perspectives, the selected perspective shows its own loading or retry state instead of the previous perspective’s reading.
+- When ETF Tracking or Peers has no quote, the header uses the newer of the available Overview and retained quotes for the same listing. Adding an ETF to the research list clears its retained preview quote.
+- When an ETF preview link opens Overview, Research explains whether adding the ETF to the list unlocks the requested perspective.
+- Oversized prices, signed changes and holding amounts stay within the Research header and can be scrolled with the keyboard.
+
 ## [1.88.0] - 2026-11-28
 
 ### Changed
