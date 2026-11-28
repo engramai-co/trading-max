@@ -109,6 +109,22 @@ function tone(value: number) {
   return value < 0 ? "down" : value > 0 ? "up" : "flat";
 }
 
+const globalPanelSurface = "min-w-0 border border-panel-edge bg-card";
+const globalToneClass = "data-[tone=up]:text-gain data-[tone=down]:text-loss";
+const globalRowClass = [
+  "mx-global-row grid min-h-(--mx-action-size) w-full grid-cols-[minmax(135px,1.33fr)_minmax(75px,2fr)_minmax(59px,0.5fr)] items-stretch",
+  "rounded-(--radius-heat-tile) px-[5px] py-0 text-left text-[14px] leading-[1.15] text-foreground no-underline [background:transparent] [border:0]",
+  "phone-viewport:grid-cols-[minmax(113px,1fr)_minmax(60px,1.05fr)_56px] phone-viewport:text-[13px]",
+].join(" ");
+const globalRowLinkClass = cn(globalRowClass,
+  "[transition:background-color_155ms_cubic-bezier(0.16,1,0.3,1)] motion-reduce:[transition:none]",
+  "data-[linked]:[background:var(--selection)] data-[linked]:[&_small]:text-foreground",
+  "data-[linked]:not-focus-visible:outline-solid data-[linked]:not-focus-visible:outline-1 data-[linked]:not-focus-visible:-outline-offset-1 data-[linked]:not-focus-visible:outline-link",
+  "focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+);
+const inspectionStatusClass = "text-[12px] font-medium text-muted-foreground";
+const disableMapShapeTouch = "phone-viewport:pointer-coarse:pointer-events-none";
+
 export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (market: MapMarket, fromMap: boolean) => void }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
@@ -303,7 +319,10 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
   const inspectedContribution = inspectedRow?.contribution;
   const inspectedStatus = quoteStatus(inspectedMove?.move, inspectedMove?.notOpen);
   return (
-    <section className="mx-global-panel" aria-labelledby="mx-global-title"
+    <section className={cn(
+      `mx-global-panel grid grid-cols-1 tabular-nums [grid-template-areas:"lead"_"map"_"ranking"]`,
+      `@min-[1052px]/world-markets:grid-cols-[minmax(0,2fr)_minmax(400px,1fr)] @min-[1052px]/world-markets:grid-rows-[auto_1fr] @min-[1052px]/world-markets:gap-x-[9px] @min-[1052px]/world-markets:[grid-template-areas:"map_lead"_"map_ranking"]`,
+    )} aria-labelledby="mx-global-title"
       onKeyDownCapture={(event) => {
         // The reading links render through a portal, so capture on their shared React ancestor.
         if (event.key === "Tab" && event.shiftKey && event.target === popover.current?.querySelector("button, a")) {
@@ -320,9 +339,12 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
           figures:[answer.referenceDate, inspectedMove.move, inspectedMove.notOpen,
             !inspectedRow?.notOpen && !answer.weightsStale ? inspectedContribution ?? null : null],
         } : undefined}/>
-      <header className="mx-global-lead">
-        <div className="mx-global-heading flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          <h2 id="mx-global-title">{title}</h2>
+      <header className={cn("mx-global-lead", globalPanelSurface,
+        "rounded-t-(--radius-panel) p-[13px_12px_4px_17px] [border-bottom:0] [grid-area:lead]",
+        "@min-[1052px]/world-markets:pb-0 phone-viewport:p-[8px_11px_0]",
+      )}>
+        <div className="mx-global-heading flex flex-wrap items-center gap-x-2.5 gap-y-1 [&_.mx-tag-help]:min-h-(--mx-action-size)">
+          <h2 id="mx-global-title" className="m-0 text-[20px] leading-[1.3] tracking-[-0.02em] phone-viewport:text-[18px]">{title}</h2>
           <Help label={title} tag={<Tag tone="warn">{t("估算", "Estimate")}</Tag>}
             basis={<>{t("权重来自 iShares MSCI ACWI UCITS ETF（SSAC）持仓，按所在地汇总", "Weights come from iShares MSCI ACWI UCITS ETF (SSAC) holdings, grouped by location")}
               {answer?.weightsAsOf && <>{t("，持仓截至 ", ", as of ")}{formatCalendarDate(answer.weightsAsOf, locale)}</>}
@@ -331,9 +353,16 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
             <p>{t("汇率与其他 = MSCI 全球涨跌减去已列贡献，包含汇率、未覆盖市场和估算误差。", "Currency and other is the MSCI ACWI move less the listed contributions. It includes currency effects, markets outside the estimate and approximation error.")}</p>
           </Help>
         </div>
-        <div className="mx-global-summary">
-          {total != null && <div className="mx-global-move" data-tone={tone(total)}>{change(total)}</div>}
-          {(query.isError && answer || answer?.weightsStale || answer?.pricesStale || answer?.state === "partial") && <div className="mx-global-caveats flex flex-wrap items-center gap-x-2.5 gap-y-1 text-muted-foreground" role="status">
+        <div className={cn(
+          "mx-global-summary contents",
+          "phone-viewport:has-[.mx-global-caveats]:[margin:2px_0_4px]",
+          "phone-viewport:has-[.mx-global-caveats]:flex phone-viewport:has-[.mx-global-caveats]:flex-wrap",
+          "phone-viewport:has-[.mx-global-caveats]:items-center phone-viewport:has-[.mx-global-caveats]:gap-x-mx-sm phone-viewport:has-[.mx-global-caveats]:gap-y-[4px]",
+        )}>
+          {total != null && <div className={cn("mx-global-move mx-0 mt-[2px] mb-mx-sm wrap-anywhere text-[33px] leading-[1.2] font-[650] tracking-[-0.02em]", globalToneClass,
+            "phone-viewport:[.mx-global-summary:has(.mx-global-caveats)_&]:min-w-0 phone-viewport:[.mx-global-summary:has(.mx-global-caveats)_&]:m-0",
+          )} data-tone={tone(total)}>{change(total)}</div>}
+          {(query.isError && answer || answer?.weightsStale || answer?.pricesStale || answer?.state === "partial") && <div className="mx-global-caveats my-[8px] flex flex-wrap items-center gap-x-2.5 gap-y-1 text-muted-foreground phone-viewport:m-0 phone-viewport:min-w-0" role="status">
             {query.isError && answer && <Tag tone="warn">{t("刷新失败", "Refresh failed")}</Tag>}
             {answer?.pricesStale && <Tag tone="warn">{answer.asOf
               ? t("报价未更新 · ", "Quotes haven’t updated · ") + formatDateTime(answer.asOf, locale, timeZone)
@@ -346,11 +375,16 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
       </header>
       <div
         ref={mapHost}
-        className="mx-global-map"
+        className={cn(
+          "mx-global-map relative isolate grid min-w-0 place-items-center bg-card [border-inline:1px_solid_var(--panel-edge)] [grid-area:map]",
+          "px-[14px] py-[8px] phone-viewport:px-[4px]",
+          "@min-[1052px]/world-markets:rounded-(--radius-panel) @min-[1052px]/world-markets:[border-block:1px_solid_var(--panel-edge)] @min-[1052px]/world-markets:p-[20px_5px_8px] @min-[1052px]/world-markets:[--world-map-wide:1]",
+        )}
         data-testid="global-map"
       >
         <svg
           ref={worldSvg}
+          className="block h-auto w-full max-w-[820px] phone-viewport:overflow-visible @min-[1052px]/world-markets:max-w-[980px]"
           onClick={inspectShape}
           viewBox={wide ? WIDE_WORLD_VIEWBOX : compact ? COMPACT_WORLD_VIEWBOX : WORLD_VIEWBOX}
           preserveAspectRatio="xMidYMid meet"
@@ -398,8 +432,8 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
                   (popover.current?.querySelector<HTMLElement>("button, a") ?? detailLink.current)?.focus();
                 }
               }}>
-              {market !== "hk" && <path className="mx-global-shape tm-world-shape" d={MARKET_PATHS[market]} fillRule="evenodd" />}
-              {point && <circle className="mx-global-pin tm-world-pin" cx={point[0]} cy={point[1]} r={market === "hk" ? 4.5 : 3.4} />}
+              {market !== "hk" && <path className={cn("mx-global-shape tm-world-shape", disableMapShapeTouch)} d={MARKET_PATHS[market]} fillRule="evenodd" />}
+              {point && <circle className={cn("mx-global-pin tm-world-pin", disableMapShapeTouch)} cx={point[0]} cy={point[1]} r={market === "hk" ? 4.5 : 3.4} />}
               <MapLabel market={market} label={name(market)} position={label} point={point} />
               <MapLabel position={compact ? compactLabel : phone} point={point ?? label} phone hitSize={phoneHit} />
             </a>;
@@ -414,7 +448,13 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
           </g>
         </svg>
         {inspection && <div
-          ref={popover} id="mx-global-inspection" className="mx-global-inspection tm-floating-surface" role="group" aria-labelledby="mx-global-inspection-title"
+          ref={popover} id="mx-global-inspection" className={cn(
+            "mx-global-inspection tm-floating-surface absolute z-(--z-popover) box-border grid w-max gap-[4px] p-mx-md",
+            "min-w-[min(168px,calc(100%-16px))] wrap-anywhere text-[12px] leading-[1.4] tabular-nums",
+            // A tapped card scrolls clear of the phone dock when the map runs under it.
+            "[scroll-margin:12px_12px_calc(var(--mx-mobile-dock-height,0px)+env(safe-area-inset-bottom)+12px)]",
+            "data-[below-map]:static data-[below-map]:mt-[8px] data-[below-map]:max-h-[60dvh] data-[below-map]:[justify-self:end]",
+          )} role="group" aria-labelledby="mx-global-inspection-title"
           data-below-map={placement === "below-map" || undefined}
           style={placement === "below-map" ? undefined : placement ? { left: placement.x, top: placement.y } : { visibility: "hidden" }}
           onPointerEnter={cancelDismiss} onPointerLeave={() => {
@@ -427,14 +467,14 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
           }}>
           <div id="mx-global-inspection-title" ref={inspectionHeading} tabIndex={-1} className="mx-global-inspect-head font-medium text-muted-foreground">{name(inspection)} · {t(...INDEX_NAMES[MAP_INDEX[inspection]])}</div>
           {/* Not open hides the move, flat keeps it in ink, no quote shows none. */}
-          <div className="mx-global-inspect-move"
+          <div className={cn("mx-global-inspect-move flex items-baseline gap-[8px] text-[16px] font-semibold", globalToneClass)}
             data-tone={inspectedMove?.move != null && !inspectedMove.notOpen && !inspectedStatus ? tone(inspectedMove.move) : undefined}>
-            {inspectedMove?.move == null || inspectedMove.notOpen ? <span data-status="">{inspectedStatus}</span>
-              : <>{change(inspectedMove.move)}{inspectedStatus && <span data-status="">{inspectedStatus}</span>}</>}
+            {inspectedMove?.move == null || inspectedMove.notOpen ? <span className={inspectionStatusClass} data-status="">{inspectedStatus}</span>
+              : <>{change(inspectedMove.move)}{inspectedStatus && <span className={inspectionStatusClass} data-status="">{inspectedStatus}</span>}</>}
           </div>
           <dl className="mx-global-inspect-rows m-0">
-            <div><dt>{t("贡献", "Contribution")}</dt>
-              <dd>{inspectedContribution == null ? contributionText(inspection) : pp(inspectedContribution)}</dd></div>
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-[12px]"><dt className="text-muted-foreground">{t("贡献", "Contribution")}</dt>
+              <dd className="m-0 text-end font-medium">{inspectedContribution == null ? contributionText(inspection) : pp(inspectedContribution)}</dd></div>
           </dl>
           {ready && <div ref={setReadingSlot}/>}
           <Link ref={detailLink} href={url(inspection)} prefetch={false} data-slot="button"
@@ -454,14 +494,17 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
           </Link>
         </div>}
       </div>
-      <div className="mx-global-ranking">
+      <div className={cn("mx-global-ranking", globalPanelSurface,
+        "rounded-b-(--radius-panel) p-[10px_12px_17px_17px] [border-top:0] [grid-area:ranking]",
+        "@min-[1052px]/world-markets:pt-0 phone-viewport:p-[9px_11px_15px]",
+      )}>
         <QueryReadStatus label={t("全球行情", "Global quotes")} failed={query.isError && !answer} ready={!!answer} error={query.error} />
         {query.isError && !answer ? <QueryError retry={query.refetch} showDataStatusLink={false} />
           : query.isPending ? <Pending label={t("正在加载贡献", "Loading contributions")} compact />
           : !priced ? <div className="mx-global-status my-2 flex items-center gap-2 text-muted-foreground" role="status">
             <div><strong>{t("暂无可用的贡献估算", "No contribution estimate available")}</strong>
-              <p>{noContribution}</p>
-              {answer && <p>{t("本地行情覆盖", "Local quote coverage")} · {coveredMarkets} / {answer.markets.length}
+              <p className="my-[4px]">{noContribution}</p>
+              {answer && <p className="my-[4px]">{t("本地行情覆盖", "Local quote coverage")} · {coveredMarkets} / {answer.markets.length}
                 {answer.asOf && <> · <time dateTime={answer.asOf}>{formatDateTime(answer.asOf, locale, timeZone)}</time></>}</p>}
             </div>
             <Button variant="link" className="mx-index-retry px-0" type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>
@@ -469,31 +512,31 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
             </Button>
           </div> : null}
         {priced && <>
-          <ul className="mx-global-rows m-0 list-none p-0">
+          <ul className="mx-global-rows m-0 list-none p-0 [&>li]:[border-top:1px_solid_var(--border)]">
             {rows.map(({ market, indexId, move, contribution, notOpen }) => {
               const selected = active === market || (market === "em" && active != null && EM_MARKETS.has(active));
               const index = INDEX_NAMES[indexId];
               const status = quoteStatus(move, notOpen);
               const label = <span className="mx-global-row-label self-center py-1 pr-[3px]">
-                <strong>{name(market)} · {index ? t(...index) : indexId}</strong>
-                <small>{notOpen ? preOpen : <><span className="sr-only">{status ? status + t("，", ", ") : ""}{t("涨跌 ", "Move ")}</span>{change(move)}</>}</small>
+                <strong className="self-center font-semibold">{name(market)} · {index ? t(...index) : indexId}</strong>
+                <small className="block text-[13px] text-muted-foreground">{notOpen ? preOpen : <><span className="sr-only">{status ? status + t("，", ", ") : ""}{t("涨跌 ", "Move ")}</span>{change(move)}</>}</small>
               </span>;
               const content = <>{label}<ContributionBar value={contribution} limit={limit} /><span className="mx-global-pp self-center text-right [overflow-wrap:anywhere]"><span className="sr-only">{t("贡献 ", "Contribution ")}</span>{pp(contribution)}</span></>;
               return <li key={market}>
-                {market === "em" ? <Link className="mx-global-row" href="/sectors?market=global&index=msci-em" prefetch={false}
+                {market === "em" ? <Link className={globalRowLinkClass} href="/sectors?market=global&index=msci-em" prefetch={false}
                   data-linked={selected || undefined} {...bindings(market)}>{content}</Link>
-                : <Link className="mx-global-row" href={url(market)} prefetch={false} data-market={market} data-linked={selected || undefined}
+                : <Link className={globalRowLinkClass} href={url(market)} prefetch={false} data-market={market} data-linked={selected || undefined}
                   onClick={(event) => open(event, market)} {...bindings(market)}>
                   {content}
                 </Link>}
               </li>;
             })}
-            <li className="mx-global-row mx-global-residual">
-              <strong>{t("汇率与其他", "Currency and other")}</strong>
+            <li className={cn(globalRowClass, "mx-global-residual min-h-[44px]")}>
+              <strong className="self-center font-semibold">{t("汇率与其他", "Currency and other")}</strong>
               <ContributionBar value={residual} limit={limit} /><span className="mx-global-pp self-center text-right [overflow-wrap:anywhere]">{pp(residual)}</span>
             </li>
           </ul>
-          <div className="mx-global-total flex items-center justify-between gap-3 border-t border-border px-[5px] pt-1.5 text-base"><strong>{t("合计", "Total")}</strong><strong data-tone={tone(total)}>{change(total)}</strong></div>
+          <div className="mx-global-total flex items-center justify-between gap-3 border-t border-border px-[5px] pt-1.5 text-base"><strong>{t("合计", "Total")}</strong><strong className={cn("text-[22px] tracking-[-0.02em]", globalToneClass)} data-tone={tone(total)}>{change(total)}</strong></div>
         </>}
       </div>
     </section>
@@ -515,8 +558,8 @@ function MapLabel({ market, label, position: [x, y], point, phone, hitSize = 100
       className={phone ? "mx-global-label-phone tm-world-label-phone" : "mx-global-label-desktop tm-world-label-desktop"}
       aria-hidden="true"
     >
-      {point && <path className="mx-global-leader tm-world-leader" d={`M${point.join(",")} L${x},${y}`} />}
-      <rect className="mx-global-hit tm-world-hit" x={x - width / 2} y={y - height / 2} width={width} height={height} rx="4" />
+      {point && <path className={cn("mx-global-leader tm-world-leader", disableMapShapeTouch)} d={`M${point.join(",")} L${x},${y}`} />}
+      <rect className={cn("mx-global-hit tm-world-hit", phone && "phone-viewport:pointer-coarse:[pointer-events:all]")} x={x - width / 2} y={y - height / 2} width={width} height={height} rx="4" />
       {label && <text data-label-market={market} x={x} y={y} textAnchor="middle" dominantBaseline="central">{label}</text>}
     </g>
   );

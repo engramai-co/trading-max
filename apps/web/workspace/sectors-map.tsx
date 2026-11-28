@@ -50,6 +50,13 @@ function fill(change: number | null | undefined, scheme: "light" | "dark"): CSSP
   return { "--mx-heat-mix": heatMix(change, scheme) } as CSSProperties;
 }
 
+export const sectorMapLayout = [
+  "mx-sectors-body grid grid-cols-[minmax(0,2fr)_minmax(300px,1fr)] gap-[22px] [align-items:start]",
+  "[@media(max-width:899px)]:grid-cols-1 phone-viewport:hidden",
+].join(" ");
+
+export const sectorListLayout = "mx-sectors-phone hidden phone-viewport:block";
+
 export function SectorMap({ groups, kind, selected, onSelect, label, flat = false }: {
   groups: SectorGroup[];
   kind: SectorGroupingKind;
@@ -84,7 +91,7 @@ export function SectorMap({ groups, kind, selected, onSelect, label, flat = fals
     <div
       ref={map}
       className={cn(
-        "mx-sector-map relative overflow-clip rounded-[var(--radius-heat-tile)] bg-card transition-opacity duration-150 motion-reduce:transition-none",
+        "mx-sector-map relative overflow-clip rounded-[var(--radius-heat-tile)] bg-card transition-opacity duration-150 motion-reduce:transition-none [.mx-sectors-body[data-fetching]_&]:opacity-55",
         flat
           ? "h-[clamp(440px,calc(100dvh-336px),760px)]"
           : "h-[clamp(440px,calc(100dvh-230px),760px)] max-[899px]:h-[clamp(360px,50vh,520px)]",

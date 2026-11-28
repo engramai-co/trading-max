@@ -6,13 +6,19 @@ import { Card } from "@/components/ui/card";
 import { useLocale } from "@/components/locale-provider";
 import type { components } from "@/lib/api-schema";
 import type { SectorGroup } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { formatCalendarDate, formatDateTime, formatDeltaPercent, formatNumber } from "@/ui/formatters";
 import { api, currency, percent } from "./data";
 import { industryName } from "./exposure-names";
 import { Empty, Help, Pending, QueryError, QueryReadStatus, Segments, Tag, useCopy } from "./foundation";
 import { issuerName, strongestGroup } from "./sectors-data";
-import { SectorDetail, SectorList, SectorRanks, type SectorDetailBoard } from "./sectors-detail";
-import { changeTone, SectorMap } from "./sectors-map";
+import {
+  SectorDetail, SectorList, SectorRanks, sectorFactsClass, sectorMemberNameClass, sectorMembersListClass,
+  sectorSubgroupsClass, type SectorDetailBoard,
+} from "./sectors-detail";
+import { changeTone, SectorMap, sectorListLayout, sectorMapLayout } from "./sectors-map";
+
+const ledgerHeading = "mx-0 mt-0 mb-mx-xs text-[13px] font-semibold";
 
 export type GlobalSectorBoard = components["schemas"]["GlobalSectorBoard"];
 type Sector = GlobalSectorBoard["sectors"][number];
@@ -40,7 +46,7 @@ export function GlobalViewSwitch({ value, onChange, query }: {
 }) {
   const t = useCopy();
   const answer = query.data;
-  return <div className="mx-global-view-switch ms-auto flex flex-wrap items-center gap-x-2 gap-y-1"><Segments label={t("全球视图", "Global view")} value={value}
+  return <div className="mx-global-view-switch ms-auto flex flex-wrap items-center gap-x-2 gap-y-1 phone-viewport:max-w-[70%]"><Segments label={t("全球视图", "Global view")} value={value}
     onChange={onChange} options={[
       { value: "regions", label: t("地区", "Regions") },
       { value: "sectors", label: t("板块", "Sectors") },
@@ -139,10 +145,10 @@ export function GlobalSectors({ query, demo, phone, sector, onSelect, hrefFor, o
     indexFacts={<WorldSectorFacts sector={selected} answer={answer} />} />;
   return <>
     {status}
-    {phone ? <div className="mx-sectors-phone">
+    {phone ? <div className={sectorListLayout}>
       {explicit ? detail : <SectorList groups={groups} board={board} sessions={[]} kind="gics" indexOnly
         focusKey={returnTo} onFocused={onFocused} hrefFor={hrefFor} onOpen={onOpen} />}
-    </div> : <div className="mx-sectors-body mx-global-sectors-body">
+    </div> : <div className={cn(sectorMapLayout, "mx-global-sectors-body")}>
       <SectorMap groups={groups} kind="gics" selected={group?.key ?? null} onSelect={onSelect} label={heading} flat />
       {detail}
     </div>}
@@ -162,7 +168,7 @@ function WorldSectorFacts({ sector, answer }: { sector: Sector; answer: GlobalSe
   const exposure = sector.exposureGbp;
   const contribution = sector.contribution;
   return <>
-    {(contribution != null || hasRanks || (basis && exposure != null)) && <dl className="mx-sector-facts">
+    {(contribution != null || hasRanks || (basis && exposure != null)) && <dl className={sectorFactsClass}>
       {contribution != null && <div>
         <dt>{t("对 MSCI 世界的估算贡献", "Estimated contribution to MSCI World")}</dt>
         <dd>{formatNumber(contribution * 100, locale, { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: "exceptZero" })} pp</dd>
@@ -178,19 +184,19 @@ function WorldSectorFacts({ sector, answer }: { sector: Sector; answer: GlobalSe
       </div>}
     </dl>}
     {groups.length > 0 && <div className="mx-global-sector-ledger">
-      <h3>{t("行业组", "Industry groups")}</h3>
-      <ol className="mx-sector-subgroups">
-        {groups.map(({ gics, label, move }) => <li key={gics} className="mx-sector-subgroup">
-          <span className="mx-sector-subgroup-name">{label}</span>
+      <h3 className={ledgerHeading}>{t("行业组", "Industry groups")}</h3>
+      <ol className={sectorSubgroupsClass}>
+        {groups.map(({ gics, label, move }) => <li key={gics} className="mx-sector-subgroup flex min-h-[36px] w-full items-center gap-[8px] text-[0.8125rem]">
+          <span className="mx-sector-subgroup-name min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-normal">{label}</span>
           <span className={"mx-sector-subgroup-change min-w-16 text-right font-semibold mx-" + changeTone(move)}>{formatDeltaPercent(move, locale, 2)}</span>
         </li>)}
       </ol>
     </div>}
-    {sector.holdings.length > 0 && <div className="mx-sector-members mx-global-sector-ledger">
-      <h3>{t("主要成分股", "Top constituents")}</h3>
-      <ul>
+    {sector.holdings.length > 0 && <div className="mx-sector-members mx-global-sector-ledger border-t border-border pt-[12px]">
+      <h3 className={ledgerHeading}>{t("主要成分股", "Top constituents")}</h3>
+      <ul className={sectorMembersListClass}>
         {sector.holdings.map(({ name, weight }, index) => <li key={name + index}>
-          <span className="mx-sector-member-name" title={issuerName(name)}>{issuerName(name)}</span>
+          <span className={sectorMemberNameClass} title={issuerName(name)}>{issuerName(name)}</span>
           <span className="mx-sector-member-change min-w-16 text-right font-semibold">{percent(weight, false, 2)}</span>
         </li>)}
       </ul>

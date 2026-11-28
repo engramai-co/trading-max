@@ -813,6 +813,9 @@ export function roundTripVerdict(summary: AccountDecisions["roundTripSummary"] |
   };
 }
 
+const decisionTable = "mx-decision-table [&_td]:whitespace-nowrap [&_tbody_th]:whitespace-nowrap";
+const decisionTableMetrics = "mx-metric-grid mx-metric-grid-three mb-[22px] phone-viewport:mb-(--mx-space-heading)";
+
 export function RoundTrips({ data }: { data: AccountDecisions }) {
   const t = useCopy();
   const { locale } = useLocale();
@@ -836,14 +839,14 @@ export function RoundTrips({ data }: { data: AccountDecisions }) {
   ];
   return (
     <Panel
-      className="mx-decision-table"
+      className={decisionTable}
       title={t("日内往返", "Same-day round trips")}
       help={t(
         "同一天买入又卖出同一代码时，配对的股数算一次往返：结果是（卖出均价 − 买入均价）× 股数，已扣除费用。当日价差上限是同样股数在当天最高价与最低价之间能赚到的最多金额，用来对照，不是事先可以做到的策略。多买或多卖的部分仍作为买卖决定计算。",
         "When the same ticker is bought and sold on the same day, the matched shares are a round trip: (average sell − average buy) × shares, after costs. The day's range is the most the same shares could have taken between that day's high and low; it is a yardstick, not a strategy available in advance. Shares bought or sold beyond the round trip still count as buy or sell decisions.",
       )}
     >
-      <div className="mx-metric-grid mx-metric-grid-three">
+      <div className={decisionTableMetrics}>
         <Metric label={t("当日价差上限", "Day's range on those shares")} value={verdict.range == null ? "—" : currency(verdict.range)} />
         <Metric label={t("抓住的价差", "Share of the range taken")} value={verdict.captured == null ? "—" : percent(verdict.captured, false, 0)} />
       </div>
@@ -882,14 +885,14 @@ export function BestCloses({ rows }: { rows: ClosedTrade[] }) {
   ];
   return (
     <Panel
-      className="mx-decision-table"
+      className={decisionTable}
       title={t("与持有期最高收盘对照", "Against the best close while held")}
       help={t(
         "按建仓日收盘价估算：若在持有期内最高或最低收盘价全部卖出，结果会是多少。用于看清每笔交易错过了多少，而不是可以事先做到的策略。",
         "Estimated from the close on the opening day: the result of selling everything at the highest or lowest close while held. It shows what each trade left behind, not a strategy available in advance.",
       )}
     >
-      <div className="mx-metric-grid mx-metric-grid-three">
+      <div className={decisionTableMetrics}>
         <Metric
           label={t("比持有期最高收盘少赚", "Below the best close while held")}
           value={currency(givenBack)}
@@ -994,7 +997,8 @@ export function ModelAtDecision({ row }: { row: Pick<TradeDecision, "ticker" | "
   if (!model) return null;
   const day = formatReadingTime(model.savedAt, locale, timeZone, "day");
   return (
-    <Link className="mx-text-link mx-decision-model"
+    <Link className="mx-text-link mx-decision-model col-span-full mt-[-6px] mr-0 mb-[14px] ml-mx-md justify-self-start [font-size:12px]
+      pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:inset-[-12px_-8px] pointer-coarse:after:content-['']"
       href={`/research?ticker=${encodeURIComponent(row.ticker)}&view=ledger&notebook=models&model=${encodeURIComponent(model.id)}`}>
       {locale === "zh" ? `当时的估值模型 · ${day}保存` : `Valuation model at the time · saved ${day}`}
     </Link>

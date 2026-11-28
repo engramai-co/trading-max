@@ -2103,6 +2103,31 @@ test("a phone citation focuses a newly loaded fall timeline", async ({ page }, i
   await expect(panel(page, "事后错过的收益")).toContainText("£14");
 });
 
+test("recent journal chips use the hover styling for their control", async ({ page, isMobile }) => {
+  test.skip(isMobile || !process.env.PLAYWRIGHT_BASE_URL, "Requires a fine pointer and an isolated web build.");
+  await page.addInitScript(() => localStorage.setItem("mantine-color-scheme-value", "dark"));
+  await serve(page, () => ({ benchmark: 0.02, events: false, observations: true, twin: true }));
+  await page.route("**/api/backend/assistant/status", (route) => route.fulfill({ json: { ready: true } }));
+  await page.goto("/review?account=A");
+  await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", "dark");
+
+  const link = entry(page, "2026-10-16").locator(".mx-journal-chips").getByRole("link", { name: /SYNB/ });
+  await link.hover();
+  await expect(link).toHaveCSS("color", "rgb(126, 179, 255)");
+  await expect(link).toHaveCSS("border-top-color", "rgb(126, 179, 255)");
+
+  const button = entry(page, "2026-10-14").locator(".mx-journal-chips").getByRole("button", { name: /SYND\.AS/ }).first();
+  await button.hover();
+  await expect.poll(() => button.evaluate((chip) => {
+    const { backgroundColor, borderTopColor, color } = getComputedStyle(chip);
+    return { backgroundColor, borderTopColor, color };
+  })).toEqual({
+    backgroundColor: "rgb(39, 39, 42)",
+    borderTopColor: "rgba(0, 0, 0, 0)",
+    color: "rgb(244, 244, 245)",
+  });
+});
+
 test("basket review includes unpriced purchases and discloses their missing outcome", async ({ page }) => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires an isolated web build.");
   await serve(page, () => ({ benchmark: 0.02, events: false, unpricedBasket: true }));

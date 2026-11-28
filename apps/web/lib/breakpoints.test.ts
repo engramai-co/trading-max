@@ -60,7 +60,7 @@ describe("breakpoints single source of truth", () => {
   it("stays aligned with the matching shell, assistant, global-markets, and research-index CSS media queries", () => {
     const shellCss = readFileSync(resolve(__dirname, "../app/styles/23-workspace-shell.css"), "utf8");
     const assistantCss = readFileSync(resolve(__dirname, "../app/styles/19-assistant.css"), "utf8");
-    const globalMarketsCss = readFileSync(resolve(__dirname, "../app/styles/13-markets-layout.css"), "utf8");
+    const globalMarkets = readFileSync(resolve(__dirname, "../workspace/global-markets.tsx"), "utf8");
     const researchIndex = readFileSync(resolve(__dirname, "../workspace/research-index.tsx"), "utf8");
     const researchIndexChartTsx = readFileSync(resolve(__dirname, "../workspace/research-index-chart.tsx"), "utf8");
 
@@ -70,8 +70,9 @@ describe("breakpoints single source of truth", () => {
     expect(shellCss).toContain(`@media ${MEDIA_QUERIES.phone}`);
     expect(assistantCss).toContain(`@media ${MEDIA_QUERIES.phoneDock}`);
     expect(assistantCss).toContain(`@media ${MEDIA_QUERIES.compactDesktop}`);
-    expect(globalMarketsCss).toContain(`@media ${MEDIA_QUERIES.phone}`);
-    expect(globalMarketsCss).toContain("@container world-markets (min-width: 1052px)");
+    expect(globalMarkets).toContain("phone-viewport:");
+    expect(globalMarkets).toContain("phone-viewport:pointer-coarse:");
+    expect(globalMarkets).toContain("@min-[1052px]/world-markets:");
     const indexMediaVariant = `[@media(max-width:${BREAKPOINTS.researchIndexMaxEm}em)]`;
     expect(researchIndex).toContain(indexMediaVariant);
     expect(researchIndexChartTsx).toContain(indexMediaVariant);

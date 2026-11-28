@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.94.0] - 2026-11-28
+
+### Changed
+
+- Most Review and Markets styles now live with their components. The layout and appearance are intended to stay the same.
+
 ## [1.93.2] - 2026-11-28
 
 ### Changed

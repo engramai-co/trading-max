@@ -23,6 +23,7 @@
 
 import { useAssistantPageContext } from "./assistant/context";
 import { useBreakpoint } from "@/lib/hooks";
+import { cn } from "@/lib/utils";
 import { ArrowLeft } from "lucide-react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
@@ -42,9 +43,14 @@ import { INDEX_MARKETS, INDEX_RANGES, indexHref, indexMarket, type IndexScope } 
 import { useRouteState } from "./route-state";
 import { SessionClock, useMinute, usePhaseNames } from "./sectors-clock";
 import { SectorDetail, SectorList } from "./sectors-detail";
-import { SectorMap } from "./sectors-map";
+import { SectorMap, sectorListLayout, sectorMapLayout } from "./sectors-map";
 import { SectorMarketSwitch } from "./sectors-market-switch";
 import { SECTOR_MARKETS, marketPhase, sectorMarket, strongestGroup } from "./sectors-data";
+
+const sectorToolbar = [
+  "mx-sectors-bar flex w-full flex-wrap items-center gap-x-[18px] gap-y-3 max-[767px]:gap-2",
+  "phone-viewport:[&>.mx-segments]:flex-[1_1_100%]",
+].join(" ");
 
 type GlobalMarketReturn = { market: IndexScope; trigger: "map" | "row"; scroll: number };
 
@@ -332,7 +338,7 @@ function CurrentSectors() {
     <>
       {/* Stylesheets choose between the map and the phone list, so neither flashes before the width is known. */}
       {!phone && (
-        <div className="mx-sectors-body" data-fetching={query.isPlaceholderData ? "" : undefined}>
+        <div className={sectorMapLayout} data-fetching={query.isPlaceholderData ? "" : undefined}>
           <SectorMap groups={groups} kind={kind} selected={selected} onSelect={select}
             label={locale === "zh" ? `${names[market]}板块地图` : `${names[market]} sector map`} />
           {detail && <SectorDetail key={market + kind + detail.key} group={detail} board={board}
@@ -341,7 +347,7 @@ function CurrentSectors() {
             openSubgroup={subgroup?.group === detail.key ? subgroup.key : null} />}
         </div>
       )}
-      {phone && <div className="mx-sectors-phone" data-fetching={query.isPlaceholderData ? "" : undefined}>
+      {phone && <div className={sectorListLayout} data-fetching={query.isPlaceholderData ? "" : undefined}>
         {phoneDetail ? (
           <SectorDetail key={phoneDetail.key} group={phoneDetail} board={board} inspection={demonstration || refreshFailed ? undefined : {market,observed:board.fetchedAt,selected:true}} sessions={status?.sessions ?? []}
             kind={kind} openSubgroup={null} focusOnOpen />
@@ -356,22 +362,25 @@ function CurrentSectors() {
     <Page
       title={t("市场", "Markets")}
       titleHidden
-      className={`mx-sectors-page${market === "global" && !openedIndex ? " mx-global-page" : ""}`}
+      className={cn(
+        "mx-sectors-page [&_.mx-page-actions]:min-w-0 [&_.mx-page-actions]:flex-1 [&_.mx-page-actions]:self-stretch",
+        market === "global" && !openedIndex && "mx-global-page @container/world-markets gap-mx-md [&_.mx-page-heading]:pb-0",
+      )}
       actions={
         openedIndex && phone ? (
-          <div className="mx-sectors-bar flex w-full flex-wrap items-center gap-x-[18px] gap-y-3 max-[767px]:gap-2">{indexBack}</div>
+          <div className={sectorToolbar}>{indexBack}</div>
         ) : drilled ? (
-          <div className="mx-sectors-bar flex w-full flex-wrap items-center gap-x-[18px] gap-y-3 max-[767px]:gap-2">
+          <div className={sectorToolbar}>
             {back}
             {clock}
           </div>
         ) : (
-          <div className="mx-sectors-bar flex w-full flex-wrap items-center gap-x-[18px] gap-y-3 max-[767px]:gap-2">
+          <div className={sectorToolbar}>
             {marketSwitch}
             {!openedIndex && market === "global" && <GlobalViewSwitch value={view} query={world}
               onChange={(value) => update({ view: value === "sectors" ? value : null, sector: null })} />}
             {!openedIndex && clock}
-            {!openedIndex && groupingSwitch && <div className="mx-sectors-grouping ml-auto max-[767px]:ml-0">{groupingSwitch}</div>}
+            {!openedIndex && groupingSwitch && <div className="mx-sectors-grouping ml-auto max-[767px]:ml-0 phone-viewport:flex-[1_1_100%]">{groupingSwitch}</div>}
           </div>
         )
       }

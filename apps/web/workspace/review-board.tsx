@@ -31,6 +31,7 @@ import {
   verdictWord,
 } from "./review-decisions";
 import { toolHorizon, type Habit } from "./review-patterns";
+import { reviewEmpty } from "./review-styles";
 type Evidence = components["schemas"]["InvestmentReviewEvidence"];
 type FillEffect = components["schemas"]["FillEffect"];
 type HoldingMove = components["schemas"]["HoldingMove"];
@@ -90,7 +91,9 @@ export function ReviewDisclosure({ label, className, children }: {
 }) {
   return (
     <details className={cn("mx-review-disclosure", className)}>
-      <summary>{label}</summary>
+      <summary className="min-block-[40px] cursor-pointer focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-[44px] [.mx-review-disclosure:not(.mx-chart-data)>&]:font-semibold [.mx-review-disclosure:not(.mx-chart-data)>&]:text-link">
+        {label}
+      </summary>
       {children}
     </details>
   );
@@ -302,7 +305,8 @@ export function ReviewLead({ rows, horizon, days, combinedScope, trips, children
         {combinedScope && <>{combinedScope} · </>}
         {t("买卖相对不交易", "Buys and sells vs no trade")} · {windowLabel}
       </p>
-      <div role="group" aria-labelledby={basisId} className="mx-metric-grid mx-metric-grid-three mx-review-verdicts">
+      <div role="group" aria-labelledby={basisId} className="mx-metric-grid mx-metric-grid-three mx-review-verdicts
+        [&_.mx-number]:[font-size:30px] [&_.mx-number]:tracking-[-0.02em] phone-viewport:[&_.mx-number]:text-(length:--mx-text-metric)">
         <Verdict label={t("买入后", "Buys")} side="buy" summary={sideVerdict(rows, "buy", horizon)} />
         <Verdict label={t("卖出后", "Sells")} side="sell" summary={sideVerdict(rows, "sell", horizon)} />
         {trips.count > 0 && (
@@ -313,6 +317,13 @@ export function ReviewLead({ rows, horizon, days, combinedScope, trips, children
     </Card>
   );
 }
+
+const accountRow = "mx-review-accounts-row grid grid-cols-[minmax(120px,1.3fr)_repeat(4,minmax(0,1fr))_16px] items-center gap-[12px] tabular-nums text-inherit no-underline review-accounts-compact:grid-cols-[minmax(0,1fr)_auto_auto_14px] review-accounts-compact:gap-x-mx-sm review-accounts-compact:gap-y-[4px] narrow-viewport:gap-x-mx-xs";
+const accountCell = "whitespace-nowrap text-right";
+const accountStat = "mx-review-account-stat " + accountCell;
+const accountDetail = "review-accounts-compact:row-start-2 review-accounts-compact:[font-size:0.75rem]";
+const accountStatLabel = "mx-review-account-stat-label absolute [inline-size:1px] [block-size:1px] [clip-path:inset(50%)] overflow-hidden";
+const accountDetailLabel = cn(accountStatLabel, "review-accounts-compact:static review-accounts-compact:[clip-path:none] review-accounts-compact:text-muted-foreground");
 
 /** Each account's verdicts in one row; a row opens that account's review. */
 export function ReviewAccounts({ accounts, horizon, onOpen }: {
@@ -336,17 +347,19 @@ export function ReviewAccounts({ accounts, horizon, onOpen }: {
   };
   const columns = [t("买入后", "Buys"), t("卖出后", "Sells"), t("日内往返", "Round trips"), "TWR"];
   return (
-    <div className="mx-review-accounts">
-      <div className="mx-review-accounts-row mx-review-accounts-head" aria-hidden="true">
-        <span>{t("账户", "Account")}</span>
-        {columns.map((label) => <span key={label}>{label}</span>)}
-        <span />
+    <div className="mx-review-accounts @container/review-accounts mt-[22px] border-t border-t-border phone-viewport:mt-(--mx-space-items)">
+      <div className={cn(accountRow, "mx-review-accounts-head border-b border-b-border py-mx-sm [font-size:12px] font-medium text-muted-foreground")} aria-hidden="true">
+        <span className="whitespace-nowrap text-left">{t("账户", "Account")}</span>
+        {columns.map((label, index) => <span key={label} className={cn(accountCell, index >= 2 && "review-accounts-compact:hidden")}>{label}</span>)}
+        <span className={accountCell} />
       </div>
-      <ul>
-        {accounts.map(({ code, rows, review, twr }) => (
+      <ul className="m-0 list-none p-0">
+        {accounts.map(({ code, rows, review, twr }, index) => (
           <li key={code}>
             <Link
-              className="mx-review-accounts-row focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring forced-colors:focus-visible:outline-[Highlight]"
+              className={cn(accountRow,
+                "group/account pt-[12px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring forced-colors:focus-visible:outline-[Highlight] pointer-coarse:min-block-[44px]",
+                index < accounts.length - 1 && "border-b border-b-border pb-[12px]")}
               href={"/review?account=" + code}
               onClick={(event) => {
                 if (!isPlainClick(event)) return;
@@ -354,12 +367,16 @@ export function ReviewAccounts({ accounts, horizon, onOpen }: {
                 onOpen(code);
               }}
             >
-              <strong>{accountName(profile, code)}</strong>
-              <span className="mx-review-account-stat"><span className="mx-review-account-stat-label">{columns[0]}</span>{" "}{verdict(rows, "buy")}</span>
-              <span className="mx-review-account-stat"><span className="mx-review-account-stat-label">{columns[1]}</span>{" "}{verdict(rows, "sell")}</span>
-              <span className="mx-review-account-stat"><span className="mx-review-account-stat-label">{columns[2]}</span>{" "}{trips(review)}</span>
-              <span className="mx-review-account-stat"><span className="mx-review-account-stat-label">TWR</span>{" "}<span className={twr == null ? "mx-muted" : "mx-" + tone(twr)}>{percent(twr, true)}</span></span>
-              <ArrowUpRight size={16} aria-hidden="true" />
+              <strong className="font-semibold group-hover/account:text-link">{accountName(profile, code)}</strong>
+              <span className={accountStat}><span className={accountStatLabel}>{columns[0]}</span>{" "}{verdict(rows, "buy")}</span>
+              <span className={accountStat}><span className={accountStatLabel}>{columns[1]}</span>{" "}{verdict(rows, "sell")}</span>
+              <span className={cn(accountStat, accountDetail, "review-accounts-compact:[grid-column:1/3] review-accounts-compact:text-start")}>
+                <span className={accountDetailLabel}>{columns[2]}</span>{" "}{trips(review)}
+              </span>
+              <span className={cn(accountStat, accountDetail, "review-accounts-compact:col-start-3")}>
+                <span className={accountDetailLabel}>TWR</span>{" "}<span className={twr == null ? "mx-muted" : "mx-" + tone(twr)}>{percent(twr, true)}</span>
+              </span>
+              <ArrowUpRight size={16} aria-hidden="true" className="[justify-self:end] text-muted-foreground [transition:color_var(--motion-fast)] group-hover/account:text-link review-accounts-compact:[grid-area:1/4]" />
             </Link>
           </li>
         ))}
@@ -367,6 +384,9 @@ export function ReviewAccounts({ accounts, horizon, onOpen }: {
     </div>
   );
 }
+
+const decisionLine = "mx-row-link mx-review-line grid grid-cols-[minmax(0,1fr)_auto_20px] gap-x-mx-md phone-viewport:gap-x-(--mx-space-items)";
+const decisionArrow = "[justify-self:end] text-muted-foreground";
 
 /** One decision in a short list: the security, what was done and when, and what it did since. */
 function DecisionLine({
@@ -388,8 +408,8 @@ function DecisionLine({
   const change = horizon === "horizon" ? row.returnHorizon : row.returnToDate;
   const detail = [decisionAction(row, t).trim(), formatCalendarDate(row.date, locale), currency(row.amountGbp), account].filter(Boolean);
   const contents = <>
-      <Instrument ticker={row.ticker} small detail={<span className="mx-review-line-meta">
-        {detail.map((part, index) => <span key={index}>{index > 0 && " · "}{part}</span>)}
+      <Instrument ticker={row.ticker} small detail={<span className="mx-review-line-meta block text-xs leading-[1.6] text-muted-foreground whitespace-normal">
+        {detail.map((part, index) => <span key={index} className="inline-block [max-inline-size:100%] align-top not-last:me-[0.25em]">{index > 0 && " · "}{part}</span>)}
       </span>} />
       <span className={"mx-row-value mx-" + effectTone(effect)}>
         <span>{signedMoney(effect)}</span>
@@ -398,17 +418,17 @@ function DecisionLine({
     </>;
   if (!expansion) {
     return (
-      <Link className="mx-row-link mx-review-line" href={href}>
+      <Link className={decisionLine} href={href}>
         {contents}
-        <ArrowUpRight size={16} aria-hidden="true" />
+        <ArrowUpRight size={16} aria-hidden="true" className={decisionArrow} />
       </Link>
     );
   }
   const open = expansion.location === "extremes" && expansion.selected === row;
-  return <div className="mx-review-expandable" data-open={open || undefined}>
-    <div className="mx-review-expand-head">
-      <Button variant={null} size={null} className="mx-row-link mx-review-line grid whitespace-normal border-0 font-[inherit] motion-safe:active:scale-100" aria-expanded={open} aria-controls={open ? expansion.id : undefined}
-        onClick={event => expansion.toggle(row,"extremes",event.currentTarget)}>{contents}<ChevronDown size={16} aria-hidden="true"/></Button>
+  return <div className="mx-review-expandable group/decision" data-open={open || undefined}>
+    <div className="mx-review-expand-head flex items-center gap-mx-xs group-data-open/decision:rounded-(--radius-control) group-data-open/decision:bg-selection group-data-open/decision:[&_:is(small,.mx-muted)]:text-foreground">
+      <Button variant={null} size={null} className={cn(decisionLine, "min-w-0 flex-1 shrink-0 border-0 bg-transparent text-start whitespace-normal text-inherit font-[inherit] motion-safe:active:scale-100")} aria-expanded={open} aria-controls={open ? expansion.id : undefined}
+        onClick={event => expansion.toggle(row,"extremes",event.currentTarget)}>{contents}<ChevronDown size={16} aria-hidden="true" className={cn(decisionArrow, "group-data-open/decision:[transform:rotate(180deg)]")} /></Button>
       <Link className={buttonVariants({ variant: "ghost", size: "icon" })} href={href} aria-label={t("查看这笔决定", "View this decision") + " · " + row.ticker}><ArrowUpRight size={16} aria-hidden="true"/></Link>
     </div>{open && expansion.reading}</div>;
 }
@@ -436,7 +456,7 @@ export function DecisionExtremes({
       <DecisionLine key={keys[index]} row={row} horizon={horizon} expansion={expansion}
         account={showAccount ? accountName(profile, row.account) : undefined}
         href={decisionHref(row.account, row, linkContext)} />
-    )) : <p className="mx-review-empty">{empty}</p>;
+    )) : <p className={reviewEmpty}>{empty}</p>;
   };
   return (
     <div className="mx-grid mx-review-extremes">
@@ -448,6 +468,18 @@ export function DecisionExtremes({
 
 const VISIBLE_ENTRIES = 6;
 const MORE_ENTRIES = 40;
+
+const journalList = "mx-review-journal m-0 list-none p-0";
+const journalLine = "mx-journal-line m-0 flex flex-wrap items-baseline gap-x-mx-sm gap-y-[2px]";
+const journalAct = "mx-journal-act font-semibold text-foreground";
+const journalChips = "mx-journal-chips m-0 flex list-none flex-wrap gap-mx-xs p-0";
+const journalFocus = "focus-visible:rounded-[999px] focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+const journalChipLayout = "[max-inline-size:100%] gap-mx-xs px-[9px] py-[2px]";
+const journalChipLink = cn(journalChipLayout, journalFocus,
+  "inline-flex min-block-[40px] items-center rounded-(--radius-control) border border-solid border-border-strong [font-size:12px] text-foreground no-underline whitespace-normal",
+  "hover:border-link hover:text-link pointer-coarse:min-block-[44px] motion-safe:[transition:border-color_var(--motion-fast),color_var(--motion-fast)] motion-reduce:transition-none");
+const journalMark = "mx-journal-mark inline-block rounded-[50%] bg-foreground justify-self-center";
+const journalSellMark = "rounded-[1px] [transform:rotate(45deg)]";
 
 function JournalItem({
   entry,
@@ -480,21 +512,21 @@ function JournalItem({
       : sides.size > 1
         ? (locale === "zh" ? `调仓 ${entry.rows.length} 笔` : `Rebalanced ${entry.rows.length}`)
         : (entry.rows[0].side === "buy" ? t("买入", "Bought") : t("卖出", "Sold")) + (locale === "zh" ? ` ${entry.rows.length} 笔` : ` ${entry.rows.length}`);
-    function tradeTrigger(row: ScopedDecision, content: ReactNode, className?: string) {
+    function tradeTrigger(row: ScopedDecision, content: ReactNode, chip = false) {
       if (!expansion) {
-        return <Link className={className} href={decisionHref(row.account, row, { horizon: "date" })}>{content}</Link>;
+        return <Link className={chip ? journalChipLink : cn(journalAct, journalFocus, "inline-flex min-block-[40px] items-center no-underline hover:text-link pointer-coarse:min-block-[44px]")} href={decisionHref(row.account, row, { horizon: "date" })}>{content}</Link>;
       }
       const open = expansion.selected === row && expansion.location === "recent";
-      return <Button variant="ghost" size={null} className={cn("mx-journal-trigger", className)} aria-expanded={open}
+      return <Button variant="ghost" size={null} className={cn("mx-journal-trigger min-block-[40px] pointer-coarse:min-block-[44px]", chip ? journalChipLayout : "mx-journal-act")} aria-expanded={open}
         aria-controls={open ? expansion.id : undefined}
         onClick={event => expansion.toggle(row, "recent", event.currentTarget)}>{content} <ChevronDown size={16} aria-hidden="true" /></Button>;
     }
     body = (
       <>
-        <p className="mx-journal-line">
+        <p className={journalLine}>
           {single
-            ? tradeTrigger(single, label, "mx-journal-act")
-            : <strong className="mx-journal-act">{label}</strong>}
+            ? tradeTrigger(single, label)
+            : <strong className={journalAct}>{label}</strong>}
           {single && (
             <span className="mx-muted">
               {[single.quantity != null ? (locale === "zh" ? `${single.quantity.toLocaleString("zh-CN", { maximumFractionDigits: 4 })} 股` : `${single.quantity.toLocaleString("en-GB", { maximumFractionDigits: 4 })} shares`) : null,
@@ -504,23 +536,23 @@ function JournalItem({
           {!single && account && <span className="mx-muted">{account}</span>}
         </p>
         {!single && (
-          <ul className="mx-journal-chips">
+          <ul className={journalChips}>
             {entry.rows.map((row, index) => (
               <li key={chipKeys[index]}>
                 {tradeTrigger(row, <>
-                  {sides.size > 1 && <span className={"mx-journal-mark mx-journal-mark-" + row.side} aria-hidden="true" />}
+                  {sides.size > 1 && <span className={cn(journalMark, "mx-journal-mark-" + row.side, "size-[6px]", row.side === "sell" && journalSellMark)} aria-hidden="true" />}
                   <span className="sr-only">{decisionAction(row, t)}</span>
                   {row.ticker} <span className="mx-muted">{currency(row.amountGbp)}{row.unpriced && " · " + t("行情缺失，未计入", "Unmeasured · price unavailable")}</span>
-                </>)}
+                </>, true)}
               </li>
             ))}
           </ul>
         )}
         {entry.shifts.length > 0 && (
-          <p className="mx-journal-shift">
+          <p className="mx-journal-shift m-0 flex flex-wrap gap-x-mx-md gap-y-[2px] [font-size:12px] tabular-nums text-muted-foreground">
             {entry.shifts.map((shift) => (
               <span key={shift.key}>
-                {shareLabel(shift.key, t)} {share(shift.before)} <span aria-label={t("至", "to")}>→</span> <strong>{share(shift.after)}</strong>
+                {shareLabel(shift.key, t)} {share(shift.before)} <span aria-label={t("至", "to")}>→</span> <strong className="font-semibold text-foreground">{share(shift.after)}</strong>
               </span>
             ))}
           </p>
@@ -533,20 +565,20 @@ function JournalItem({
       : (
         <>
           <span className={"mx-" + effectTone(effect)}>{signedMoney(effect)}</span>
-          {single && change != null && <small>{t("之后 ", "then ") + percent(change, true, 1)}</small>}
+          {single && change != null && <small className="[font-size:12px] font-normal text-muted-foreground">{t("之后 ", "then ") + percent(change, true, 1)}</small>}
         </>
       );
   } else if (entry.kind === "moves") {
     body = (
       <>
-        <p className="mx-journal-line">
-          <strong className="mx-journal-act">{t("没操作", "No trade")}</strong>
+        <p className={journalLine}>
+          <strong className={journalAct}>{t("没操作", "No trade")}</strong>
           {account && <span className="mx-muted">{account}</span>}
         </p>
-        <ul className="mx-journal-chips">
+        <ul className={journalChips}>
           {entry.rows.map((row) => (
             <li key={row.ticker}>
-              <Link href={"/research?ticker=" + encodeURIComponent(row.ticker) + "&view=technical"}>
+              <Link className={journalChipLink} href={"/research?ticker=" + encodeURIComponent(row.ticker) + "&view=technical"}>
                 {row.ticker} <span className={"mx-" + tone(row.change)}>{percent(row.change, true, 1)}</span>
               </Link>
             </li>
@@ -556,29 +588,34 @@ function JournalItem({
     );
   } else if (entry.kind === "drift") {
     body = (
-      <p className="mx-journal-line">
-        <strong className="mx-journal-act">{t("占比漂移 ", "Weight drift ") + entry.row.ticker}</strong>
+      <p className={journalLine}>
+        <strong className={journalAct}>{t("占比漂移 ", "Weight drift ") + entry.row.ticker}</strong>
         <span>{share(entry.row.before)} <span aria-label={t("至", "to")}>→</span> <strong>{share(entry.row.after)}</strong></span>
         {account && <span className="mx-muted">{account}</span>}
       </p>
     );
   } else {
     body = (
-      <p className="mx-journal-line">
-        <strong className="mx-journal-act">{t("现金偏多", "Cash held")}</strong>
+      <p className={journalLine}>
+        <strong className={journalAct}>{t("现金偏多", "Cash held")}</strong>
         <span>{t("高点 ", "peak ") + share(entry.row.peakShare)}</span>
         <span className="mx-muted">{[locale === "zh" ? `${entry.row.sessions} 个交易日` : `${entry.row.sessions} trading days`, account].filter(Boolean).join(" · ")}</span>
       </p>
     );
   }
   return (
-    <li className="mx-journal-item">
-      <span className="mx-journal-date">{when}</span>
-      <span className={"mx-journal-mark mx-journal-mark-" + mark} aria-hidden="true" />
-      <div className="mx-journal-body">{body}</div>
-      <span className="mx-journal-figure">{figure}</span>
+    <li className="mx-journal-item grid grid-cols-[116px_10px_minmax(0,1fr)_auto] items-baseline gap-x-[14px] gap-y-[4px] not-first:border-t not-first:border-t-border py-[13px] first:pt-[2px]
+      phone-viewport:grid-cols-[10px_minmax(0,1fr)_auto] phone-viewport:gap-x-(--mx-space-items) phone-viewport:gap-y-mx-xs phone-viewport:py-(--mx-space-items) phone-viewport:first:pt-[2px]">
+      <span className="mx-journal-date [font-size:12px] text-muted-foreground whitespace-nowrap phone-viewport:col-span-full">{when}</span>
+      <span className={cn(journalMark, "mx-journal-mark-" + mark,
+        mark === "sell" ? "size-[7px]" : "size-[8px]",
+        mark === "sell" && journalSellMark,
+        mark === "none" && "border-[1.5px] border-solid border-muted-foreground bg-transparent",
+        mark === "mixed" && "border-[1.5px] border-solid border-foreground [background:linear-gradient(90deg,var(--foreground)_50%,transparent_50%)]")} aria-hidden="true" />
+      <div className="mx-journal-body grid min-w-0 gap-[7px]">{body}</div>
+      <span className="mx-journal-figure grid justify-items-end font-semibold whitespace-nowrap tabular-nums">{figure}</span>
       {expansion?.location === "recent" && entry.kind === "trade" && expansion.selected && entry.rows.includes(expansion.selected) &&
-        <div className="mx-journal-reading">{expansion.reading}</div>}
+        <div className="mx-journal-reading col-span-full">{expansion.reading}</div>}
     </li>
   );
 }
@@ -632,19 +669,19 @@ export function RecentJournal({ decisions, evidence, accounts, showAccount, expa
     >
       {entries.length ? (
         <>
-          <ol className="mx-review-journal">
+          <ol className={journalList}>
             {entries.slice(0, VISIBLE_ENTRIES).map((entry) => <JournalItem key={entry.key} entry={entry} showAccount={showAccount} expansion={expansion} />)}
           </ol>
           {entries.length > VISIBLE_ENTRIES && (
             <ReviewDisclosure label={t("更多记录", "More")}>
-              <ol className="mx-review-journal">
+              <ol className={journalList}>
                 {entries.slice(VISIBLE_ENTRIES, VISIBLE_ENTRIES + MORE_ENTRIES).map((entry) => <JournalItem key={entry.key} entry={entry} showAccount={showAccount} expansion={expansion} />)}
               </ol>
             </ReviewDisclosure>
           )}
         </>
       ) : (
-        <p className="mx-review-empty">{t("最近没有买卖或需要留意的变化", "Nothing traded or worth a note lately")}</p>
+        <p className={reviewEmpty}>{t("最近没有买卖或需要留意的变化", "Nothing traded or worth a note lately")}</p>
       )}
     </Panel>
   );

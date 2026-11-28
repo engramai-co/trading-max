@@ -4,6 +4,7 @@ import { ArrowRight, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useLocale } from "@/components/locale-provider";
 import { formatDateSpan } from "@/ui/formatters";
@@ -97,9 +98,9 @@ function HabitsSpace({ unavailable = false }: { unavailable?: boolean }) {
     try { return localStorage.getItem("tm-reading-review-habits") === "open"; }
     catch { return false; }
   });
-  return <Card as="div" className="mx-review-habits-space px-[18px] py-2" data-expanded={expanded || undefined} aria-hidden={!unavailable || undefined}>
+  return <Card as="div" className="mx-review-habits-space min-block-(--mx-habits-head-height) px-[18px] py-2 aria-hidden:invisible phone:data-expanded:[block-size:calc(var(--mx-habits-head-height)+18rem)]" data-expanded={expanded || undefined} aria-hidden={!unavailable || undefined}>
     <strong>{t("习惯", "Habits")}</strong>
-    <p>{t("模型暂不可用。", "The model is unavailable.")} <Link href="/settings?tab=assistant" prefetch={false} tabIndex={unavailable ? undefined : -1}>{t("{name} 设置", "{name} settings").replace("{name}", ASSISTANT_NAME)}</Link></p>
+    <p className="m-0">{t("模型暂不可用。", "The model is unavailable.")} <Link href="/settings?tab=assistant" prefetch={false} tabIndex={unavailable ? undefined : -1}>{t("{name} 设置", "{name} settings").replace("{name}", ASSISTANT_NAME)}</Link></p>
   </Card>;
 }
 
@@ -238,7 +239,8 @@ export function ReviewWorkspace() {
       ? unavailableTitle : undefined;
   return (
     <Page
-      className="mx-review-page"
+      className="mx-review-page [&_.mx-page-title>.mx-segments]:flex-wrap
+        pointer-coarse:[&_.mx-page-title>.mx-segments>button]:flex-[1_0_auto] pointer-coarse:[&_.mx-page-title>.mx-segments>button]:min-inline-[44px]"
       title={t("投资复盘", "Investment review")}
       nav={<ScopeSwitch value={scope} onChange={(value) => update({ account: value === "all" ? null : value, decision: null, reviewOrdinal: null, snapshotId: null, habit:null, reviewWindow:null })} />}
       actions={
@@ -278,7 +280,8 @@ export function ReviewWorkspace() {
           <QueryError title={all ? undefined : unavailableTitle} error={query.error} retry={query.refetch} />
         )
       ) : (
-        <div className="mx-data-body mx-review-body grid grid-cols-[minmax(0,1fr)] gap-[22px] max-phone:gap-[var(--mx-space-section)] [&>*]:m-0">
+        <div className="mx-data-body mx-review-body grid grid-cols-[minmax(0,1fr)] gap-[22px] max-phone:gap-[var(--mx-space-section)] [&>*]:m-0
+          [--mx-habits-head-height:66px] phone-viewport:[--mx-habits-head-height:max(70px,calc(2lh+30px))] phone:pointer-coarse:[--mx-habits-head-height:70px]">
           {shown === "C" ? (
             <AccountAnalysis key="C" data={data} code="C" />
           ) : (
@@ -502,7 +505,7 @@ function AccountAnalysis({ data, code }: { data: DashboardLens; code: AccountCod
       <section
         ref={evidence}
         tabIndex={-1}
-        className="mx-review-evidence"
+        className="mx-review-evidence flex scroll-mt-[20px] flex-col gap-[22px] phone-viewport:gap-(--mx-space-section)"
         aria-label={t("账户分析", "Account analysis")}
       >
         <TabsScope value={tab} onChange={(view) => update({ reviewView: view })}>
@@ -594,6 +597,15 @@ function AccountAnalysis({ data, code }: { data: DashboardLens; code: AccountCod
   );
 }
 
+const highlight = cn(
+  "mx-review-highlight grid min-w-0 grid-cols-[auto_minmax(0,1fr)] [align-content:start] justify-items-start gap-y-[9px]",
+  `[grid-template-areas:"title_go"_"subject_subject"_"value_value"] [&>.mx-tag]:col-span-full`,
+  "not-first:border-l not-first:border-l-border not-first:pl-mx-lg",
+  "phone-viewport:flex phone-viewport:min-h-[44px] phone-viewport:flex-wrap phone-viewport:content-center phone-viewport:items-center phone-viewport:justify-between",
+  "phone-viewport:gap-x-(--mx-space-group) phone-viewport:gap-y-(--mx-space-tight) phone-viewport:py-(--mx-space-tight)",
+  "phone-viewport:not-first:border-t phone-viewport:not-first:border-t-border phone-viewport:not-first:pl-0",
+);
+
 function ReviewHighlights({
   review,
   cfd,
@@ -635,19 +647,19 @@ function ReviewHighlights({
   ];
   return (
     <Card as="section" className="mx-review-highlights-panel" aria-label={t("账户要点", "Account highlights")}>
-      <div className="mx-review-highlights">
+      <div className="mx-review-highlights grid grid-cols-3 gap-mx-lg phone-viewport:-my-(--mx-space-tight) phone-viewport:grid-cols-1 phone-viewport:gap-y-0 phone-viewport:gap-x-(--mx-space-items)">
         {cards.map((card) => {
           // The title, subject and amount stack on wider screens. On a phone the subject, amount and
           // arrow follow the title on its line, or move under it together when they do not fit.
           const body = (
             <>
-              <span className="mx-highlight-title">{card.title}</span>
-              <span className="mx-highlight-figure">
-                <strong className="mx-highlight-subject">{card.label}</strong>
-                <span className={"mx-highlight-value mx-" + (tone(card.value) ?? "neutral")}>
+              <span className="mx-highlight-title [grid-area:title] [font-size:12px] leading-[1.9] text-muted-foreground phone-viewport:text-(length:--mx-text-label) phone-viewport:leading-[1.5] phone-viewport:font-medium">{card.title}</span>
+              <span className="mx-highlight-figure contents phone-viewport:ml-auto phone-viewport:flex phone-viewport:items-center phone-viewport:gap-(--mx-space-items)">
+                <strong className="mx-highlight-subject [grid-area:subject] [font-size:13px] font-[550] [overflow-wrap:anywhere] group-hover/highlight:text-link phone-viewport:text-right phone-viewport:font-semibold">{card.label}</strong>
+                <span className={cn("mx-highlight-value [grid-area:value] [font-size:24px] leading-[1.4] tracking-[-0.6px] phone-viewport:text-(length:--mx-text-metric) phone-viewport:leading-[1.25] phone-viewport:tracking-[-0.02em]", "mx-" + (tone(card.value) ?? "neutral"))}>
                   {currency(card.value, "GBP", 2)}
                 </span>
-                {card.available && <ArrowRight className="mx-highlight-go" size={16} aria-hidden="true" />}
+                {card.available && <ArrowRight className="mx-highlight-go ml-mx-xs self-center [grid-area:go] text-muted-foreground group-hover/highlight:text-link motion-safe:[transition:color_var(--motion-fast)] motion-reduce:transition-none phone-viewport:ml-0" size={16} aria-hidden="true" />}
               </span>
               {card.partial && <Tag tone="warn">{t("覆盖不完整", "Partial coverage")}</Tag>}
             </>
@@ -657,16 +669,14 @@ function ReviewHighlights({
             <Button
               variant={null}
               size={null}
-              className="mx-review-highlight grid rounded-[var(--radius-heat-tile)] border-0 whitespace-normal
-                [font:inherit] leading-[inherit] text-start motion-safe:active:scale-100
-                not-first:border-l not-first:border-border max-phone:flex max-phone:justify-between max-phone:not-first:border-l-0 max-phone:not-first:border-t"
+              className={cn(highlight, "group/highlight cursor-pointer rounded-(--radius-heat-tile) border-0 bg-transparent p-0 [font:inherit] leading-[inherit] whitespace-normal text-start text-inherit not-first:border-border motion-safe:active:scale-100 max-phone:flex max-phone:justify-between max-phone:not-first:border-l-0 max-phone:not-first:border-t")}
               key={card.title}
               onClick={() => onEvidence(card.target, card.target === "phases" ? summary.phase?.id : undefined)}
             >
               {body}
             </Button>
           ) : (
-            <div className="mx-review-highlight" key={card.title}>
+            <div className={cn(highlight, "phone-viewport:not-first:[border-left:0]")} key={card.title}>
               {body}
             </div>
           );

@@ -26,7 +26,7 @@ import { api, isReadTimeout, readApi } from "@/workspace/data";
 import { Empty, Help, Pending, QueryError, QueryReadStatus, Segments, TextLink, useCopy } from "./foundation";
 import { useGlobalContribution, type GlobalMarketContribution } from "./global-markets-data";
 import Link from "./link";
-import { IndexBreadthPanel, IndexValuationPanel, IndexVixPanel } from "./market-index-depth";
+import { IndexBreadthPanel, IndexValuationPanel, IndexVixPanel, indexTitleClass } from "./market-index-depth";
 import {
   alignIndices, comparable, indexHistoryRows, indexHref, researchIndexHref, useIndexCatalog,
   type IndexContext, type IndexContribution, type IndexHistory, type IndexIdentity, type IndexMarket,
@@ -66,6 +66,22 @@ const GLOBAL_CARD_NAMES: Record<string, string> = {
   "msci-em": "MSCI EM",
   "msci-em-imi": "MSCI EM IMI",
 };
+
+const indexSummaryClass = [
+  "box-border min-h-(--mx-action-size) w-fit rounded-(--radius-control) p-[8px] leading-[1.5]",
+  "focus-visible:outline-offset-2 hover:bg-(--ghost-hover) pointer-coarse:py-[11px]",
+].join(" ");
+const benchmarkCardsClass = "grid grid-cols-2 gap-mx-xs phone:has-[>:only-child]:grid-cols-1 phone-viewport:gap-(--mx-space-group)";
+const indexDetailClass = "mx-index-detail grid min-w-0 gap-[22px] tabular-nums phone-viewport:gap-(--mx-space-section)";
+const indexHeadingClass = "m-0 text-[23px] leading-[1.15] focus:[outline:none] phone-viewport:text-(length:--mx-text-page)";
+const indexMetricsClass = [
+  "mx-index-metrics m-0 flex flex-wrap gap-x-[26px] gap-y-2.5 border-t border-border pt-3 max-[767px]:grid max-[767px]:gap-2",
+  "[&_dt]:text-[12px] [&_dt]:text-muted-foreground [&_dd]:m-0 [&_dd]:text-[19px] [&_dd]:font-[620] [&_dd]:wrap-anywhere",
+  "phone-viewport:[&_dd]:text-(length:--mx-text-metric) phone-viewport:[&>div]:flex",
+  "phone-viewport:[&>div]:items-baseline phone-viewport:[&>div]:justify-between phone-viewport:[&>div]:gap-(--mx-space-group)",
+].join(" ");
+const indexReadingRowClass = "grid items-baseline gap-[8px] border-b border-border py-[7px] text-[13px]";
+const indexLegendLineClass = "before:m-[0_5px_3px_0] before:inline-block before:h-[2px] before:w-mx-sm before:content-['']";
 
 function RetryIndices({ retry, busy }: { retry: () => void; busy?: boolean }) {
   const t = useCopy();
@@ -126,7 +142,7 @@ export function IndexStrip({ market, open, selected, marketName, globalClock }: 
       });
     }
     return <section className="mx-index-strip mx-index-global min-w-0 tabular-nums" aria-label={t("市场指数", "Market indices")}>
-      {(stamp || error) && <div className="mx-index-stamp mx-sectors-clock">
+      {(stamp || error) && <div className="mx-index-stamp mx-sectors-clock mx-0 -mt-[5px] mb-0 text-[13px]">
         {stamp && <>
           <span>{phase}</span>
           <span data-quote-time="">{closedDay
@@ -139,36 +155,43 @@ export function IndexStrip({ market, open, selected, marketName, globalClock }: 
           <RetryIndices busy={query.isFetching} retry={() => void query.refetch()} /></>}
       </div>}
       {query.isPending && <Pending label={t("正在加载指数", "Loading indices")} compact />}
-      {quotes.size > 0 && <div className="mx-global-benchmarks">
+      {quotes.size > 0 && <div className={cn(
+        "mx-global-benchmarks mt-[15px] grid grid-cols-3 gap-mx-lg phone:grid-cols-[1fr_2fr_2fr_1fr] phone:max-tablet:gap-[12px]",
+        "phone-viewport:grid-cols-1 phone-viewport:gap-mx-xs",
+      )}>
         {GLOBAL_GROUPS.map(({ name, ids }) => <section className="mx-global-benchmark" key={name[1]}>
-          <h2>{t(name[0], name[1])}</h2>
-          <div>{ids.map((id) => {
+          <h2 className="mx-[2px] mt-0 mb-[7px] text-[16px] font-semibold text-muted-foreground phone-viewport:mb-px phone-viewport:text-[12px]">{t(name[0], name[1])}</h2>
+          <div className={benchmarkCardsClass}>{ids.map((id) => {
             const quote = quotes.get(id);
             return quote && card(quote);
           })}</div>
         </section>)}
         {[...quotes.values()].some(({ index }) => GLOBAL_PRICE_PROXIES.has(index.id)) && <details className="mx-global-benchmark mx-global-proxy">
-          <summary>{t("ETF 市价代理", "ETF price proxies")}</summary>
-          <div>{[...quotes.values()].filter(({ index }) => GLOBAL_PRICE_PROXIES.has(index.id)).map(card)}</div>
+          <summary className={cn(indexSummaryClass, "text-[0.875rem]")}>{t("ETF 市价代理", "ETF price proxies")}</summary>
+          <div className={benchmarkCardsClass}>{[...quotes.values()].filter(({ index }) => GLOBAL_PRICE_PROXIES.has(index.id)).map(card)}</div>
         </details>}
       </div>}
     </section>;
   }
   return (
     <section className="mx-index-strip min-w-0 tabular-nums" aria-label={t("市场指数", "Market indices")}>
-      <h2 className={marketName ? "mx-index-scope" : "sr-only"}>{marketName ?? t("市场指数", "Market indices")}</h2>
+      <h2 className={marketName ? "mx-index-scope mx-[2px] mt-0 mb-mx-xs text-[15px]" : "sr-only"}>{marketName ?? t("市场指数", "Market indices")}</h2>
       {query.isPending ? <Pending label={t("正在加载指数", "Loading indices")} compact /> : null}
       {query.data && <details className="mx-index-directory" open={!marketName || undefined}>
-        <summary>{t("全部指数", "All indices")}</summary>
+        <summary className={indexSummaryClass}>{t("全部指数", "All indices")}</summary>
         {(["official", "proxy"] as const).map((kind) => {
           const group = query.data.quotes.filter(({ index }) => (index.kind === "etf-price") === (kind === "proxy"));
-          return group.length > 0 && <section key={kind} className="mx-index-group">
-            <h3>{kind === "proxy" ? t("ETF 市价代理", "ETF price proxies") : t("官方指数", "Official indices")}</h3>
-            <div className="mx-index-cards">{group.map(card)}</div>
+          return group.length > 0 && <section key={kind} className="mx-index-group [margin-block:6px_12px]">
+            <h3 className="mx-[2px] mt-0 mb-[5px] text-[0.75rem] text-muted-foreground">{kind === "proxy" ? t("ETF 市价代理", "ETF price proxies") : t("官方指数", "Official indices")}</h3>
+            <div className={cn(
+              "mx-index-cards grid auto-cols-[minmax(140px,min(260px,calc((100%-40px)/5)))] grid-flow-col gap-mx-sm overflow-x-auto p-[2px] scroll-auto",
+              "[scrollbar-width:auto] [scrollbar-color:var(--scrollbar-thumb)_var(--scrollbar-track)]",
+              "phone-viewport:grid-flow-row phone-viewport:grid-cols-2 phone-viewport:gap-(--mx-space-group) phone-viewport:overflow-visible",
+            )}>{group.map(card)}</div>
           </section>;
         })}
       </details>}
-      {(newest || error) && <div className="mx-index-stamp flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+      {(newest || error) && <div className="mx-index-stamp mx-[2px] mt-[5px] mb-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
         {newest && <time dateTime={newest}>{t("指数截至 ", "Indices as of ")}{formatDateTime(newest, locale, timeZone)}</time>}
         {error && <>
           <span>{newest ? t("部分报价未更新", "Some quotes haven’t updated") : t("暂时无法读取指数", "Indices are unavailable")}</span>
@@ -224,9 +247,9 @@ function IndexCard({ quote, open, selected, nameOverride, primaryBenchmark, glob
         className={cn(
           "mx-index-card tm-heat-surface relative grid min-w-0 rounded-[var(--radius-heat-tile)] border border-border text-foreground no-underline hover:border-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring forced-colors:focus-visible:outline-[Highlight]",
           selected && "outline-2 -outline-offset-2 outline-link focus-visible:outline-offset-2 focus-visible:outline-ring",
-          primaryBenchmark && "min-[768px]:border-border-strong",
+          primaryBenchmark && "phone:border-border-strong",
           globalBenchmark
-            ? "grid-rows-[auto_auto_25px] gap-2 px-3 pb-2 pt-2.5 max-[1179px]:min-[768px]:px-2 max-[959px]:min-[768px]:grid-rows-[auto_auto_21px] max-[767px]:min-h-11 max-[767px]:grid-rows-[auto_auto] max-[767px]:content-center max-[767px]:gap-px max-[767px]:rounded-none max-[767px]:border-0 max-[767px]:border-b max-[767px]:border-border max-[767px]:bg-transparent max-[767px]:px-[5px] max-[767px]:py-[3px]"
+            ? "grid-rows-[auto_auto_25px] gap-2 px-3 pb-2 pt-2.5 max-[1179px]:phone:px-2 max-[959px]:phone:grid-rows-[auto_auto_21px] max-[767px]:min-h-11 max-[767px]:grid-rows-[auto_auto] max-[767px]:content-center max-[767px]:gap-px max-[767px]:rounded-none max-[767px]:border-0 max-[767px]:border-b max-[767px]:border-border max-[767px]:bg-transparent max-[767px]:px-[5px] max-[767px]:py-[3px]"
             : "grid-rows-[auto_auto_25px] gap-[7px] px-3 pb-[7px] pt-2.5",
         )}
         data-tone={tone}
@@ -238,7 +261,7 @@ function IndexCard({ quote, open, selected, nameOverride, primaryBenchmark, glob
           className={cn(
             "mx-index-name grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5 font-semibold [overflow-wrap:anywhere]",
             globalBenchmark
-              ? "text-[14px] max-[1179px]:min-[768px]:block max-[1179px]:max-[1179px]:min-[768px]:text-[12px] max-[767px]:text-[12px] max-[767px]:leading-[1.25]"
+              ? "text-[14px] max-[1179px]:phone:block max-[1179px]:max-[1179px]:phone:text-[12px] max-[767px]:text-[12px] max-[767px]:leading-[1.25]"
               : "text-[13px]",
           )}
         >
@@ -249,7 +272,7 @@ function IndexCard({ quote, open, selected, nameOverride, primaryBenchmark, glob
           className={cn(
             "mx-index-figures flex min-w-0 flex-wrap items-baseline justify-between gap-1.5",
             globalBenchmark
-              ? "max-[1179px]:min-[768px]:gap-[3px] max-[959px]:min-[768px]:flex-col max-[959px]:min-[768px]:gap-px"
+              ? "max-[1179px]:phone:gap-[3px] max-[959px]:phone:flex-col max-[959px]:phone:gap-px"
               : "flex-wrap",
           )}
         >
@@ -257,7 +280,7 @@ function IndexCard({ quote, open, selected, nameOverride, primaryBenchmark, glob
             className={cn(
               "min-w-0 max-w-full break-words font-[650] leading-[1.1] tabular-nums max-[767px]:font-semibold",
               globalBenchmark
-                ? "text-[22px] max-[1179px]:min-[768px]:text-[clamp(13px,1.65vw,19px)] max-[767px]:text-[15px]"
+                ? "text-[22px] max-[1179px]:phone:text-[clamp(13px,1.65vw,19px)] max-[767px]:text-[15px]"
                 : "text-[21px] max-[767px]:text-[20px]",
             )}
           >
@@ -266,7 +289,12 @@ function IndexCard({ quote, open, selected, nameOverride, primaryBenchmark, glob
           <span
             className={cn(
               "tabular-nums",
-              globalBenchmark ? "mx-index-move text-[13px] max-[1179px]:min-[768px]:text-[12px]" : "text-[13px]",
+              globalBenchmark ? cn(
+                "mx-index-move text-[13px] max-[1179px]:phone:text-[12px]",
+                "phone:[.mx-global-benchmark_.mx-index-card[data-tone=up]_&]:text-(color:--mx-benchmark-gain-ink)",
+                "phone:[.mx-global-benchmark_.mx-index-card[data-tone=down]_&]:text-(color:--mx-benchmark-loss-ink)",
+                "phone:forced-colors:[.mx-global-benchmark_.mx-index-card[data-tone]_&]:text-inherit",
+              ) : "text-[13px]",
             )}
           >
             {move}
@@ -391,8 +419,8 @@ export function IndexDetail({ id, market, period: requestedPeriod, gbp, comparis
   if (!index) {
     if (catalog.isSuccess) return <Empty headingLevel={2} title={t("没有这个市场指数", "Index not found in this market")}
       description={t("从市场的全部指数中选择其他指数。", "Choose another index from the market’s index list.")} />;
-    return <>{catalogStatus}<div className="mx-index-detail"><Card as="section" className="mx-index-history grid gap-3">
-      <div className="mx-index-title"><h2 ref={title} tabIndex={-1}>{id}</h2></div>
+    return <>{catalogStatus}<div className={indexDetailClass}><Card as="section" className="mx-index-history grid gap-3">
+      <div className={indexTitleClass}><h2 ref={title} tabIndex={-1} className={indexHeadingClass}>{id}</h2></div>
       {catalog.isError ? <QueryError headingLevel={3} retry={catalog.refetch} error={catalog.error} showDataStatusLink={false} />
         : <Pending label={t("正在加载指数", "Loading index")} />}
     </Card></div></>;
@@ -496,11 +524,11 @@ export function IndexDetail({ id, market, period: requestedPeriod, gbp, comparis
     if (peer) void peerQuery.refetch();
   };
   return (
-    <>{catalogStatus}<div className="mx-index-detail">
+    <>{catalogStatus}<div className={indexDetailClass}>
       <ChartRecords>
       <Card as="section" className="mx-index-history grid gap-3">
-        <div className="mx-index-title">
-          <h2 ref={title} tabIndex={-1}>{chartName}</h2>
+        <div className={indexTitleClass}>
+          <h2 ref={title} tabIndex={-1} className={indexHeadingClass}>{chartName}</h2>
           <Help label={t("指数数据与口径", "Index data and basis")}>
               <p>{index.symbol ?? index.compiler} · {index.kind === "volatility" ? t("波动率点数", "Volatility points") : seriesCurrency}</p>
               {index.kind === "etf-price" && <p>{t("这里显示基金上市价格。它可能偏离所跟踪的指数。", "This is the listed fund price. It can differ from its benchmark.")}</p>}
@@ -526,7 +554,13 @@ export function IndexDetail({ id, market, period: requestedPeriod, gbp, comparis
             </TextLink>
           </div>
         </div>
-        {hasHistory && <div className="mx-index-controls flex flex-wrap items-center gap-x-3 gap-y-2">
+        {hasHistory && <div className={cn(
+          "mx-index-controls flex flex-wrap items-center gap-x-3 gap-y-2",
+          "phone-viewport:[&>.mx-segments:first-child]:flex-[1_1_100%]",
+          "phone-viewport:[&>.mx-segments:has(>button:nth-of-type(9))]:gap-0",
+          "phone-viewport:[&>.mx-segments:has(>button:nth-of-type(9))>button]:min-w-[44px]",
+          "phone-viewport:[&>.mx-segments:has(>button:nth-of-type(9))>button]:flex-[1_0_20%]",
+        )}>
           {index.ranges.length > 1 && <Segments label={t("时间范围", "Range")} value={targetPeriod}
             options={index.ranges.map((value) => ({ value, label: value === "MAX" ? t("全部", "All") : value }))}
             onChange={(value) => update({ range: value === "1Y" ? null : value })} />}
@@ -596,9 +630,9 @@ export function IndexDetail({ id, market, period: requestedPeriod, gbp, comparis
             };
           }} />}
         {matched.length > 0 && peer && <div className="mx-index-legend flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
-          <span>{chartName} <strong>{seriesReturn(commonEnd?.left)}</strong></span>
-          <span>{name(peer)} <strong>{seriesReturn(commonEnd?.right)}</strong></span>
-          <span>{t("区间收益 · 起点归 100", "Period return · Rebased to 100")}</span>
+          <span className={cn(indexLegendLineClass, "before:[background:var(--foreground)]")}>{chartName} <strong>{seriesReturn(commonEnd?.left)}</strong></span>
+          <span className={cn(indexLegendLineClass, "before:[background:none] before:[border-top:2px_dashed_var(--chart-2)]")}>{name(peer)} <strong>{seriesReturn(commonEnd?.right)}</strong></span>
+          <span className="text-muted-foreground">{t("区间收益 · 起点归 100", "Period return · Rebased to 100")}</span>
         </div>}
         {peer && !matched.length && !peerQuery.isPending && !peerQuery.isError && <p className="mx-index-note m-0 text-[0.8125rem] text-muted-foreground">{t("没有可比较的共同日期。请选择其他时间范围。", "No common observations to compare. Choose another range.")}</p>}
         <div className="mx-index-stamp flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
@@ -612,7 +646,7 @@ export function IndexDetail({ id, market, period: requestedPeriod, gbp, comparis
               ? t("走势请求超时", "History request timed out") : t("走势未能更新", "History did not update")}
               {showingPrevious && <> · {t("上一次走势", "Previous chart")} · {period}</>}</span><RetryIndices retry={retry} busy={query.isFetching || peerQuery.isFetching} /></>}
         </div>
-        <dl className="mx-index-metrics m-0 flex flex-wrap gap-x-[26px] gap-y-2.5 border-t border-border pt-3 max-[767px]:grid max-[767px]:gap-2">
+        <dl className={indexMetricsClass}>
           <div><dt>{t("最大回撤", "Max drawdown")}</dt><dd>{formatPercent(history?.maxDrawdown, locale, 2)}</dd></div>
           <div><dt>{t("年化波动率", "Annualised volatility")}</dt><dd>{formatPercent(history?.volatility, locale, 2)}</dd></div>
         </dl>
@@ -653,7 +687,7 @@ function IndexContextPanels({ id, phone }: { id: string; phone: boolean }) {
     <>
       {status}
       {basket && <Card as="section" className="mx-index-basket grid gap-3">
-        <div className="mx-index-title">
+        <div className={indexTitleClass}>
           <h3>{t("成分篮子", "Constituent basket")} · {basket.fund}</h3>
           <span>{basket.proxyUniverse && `${basket.proxyUniverse} · `}
             {!basket.proxyUniverse && basket.asOf
@@ -671,7 +705,7 @@ function IndexContextPanels({ id, phone }: { id: string; phone: boolean }) {
             {basket.estimatedMove != null && basket.fetchedAt && <p>{(basket.pricesSource ?? "Yahoo Finance").replace("IEX real-time / SIP", t("IEX 实时 / SIP", "IEX real-time / SIP"))} · {t("抓取于", "Retrieved")} {formatDateTime(basket.fetchedAt, locale, timeZone)}</p>}
           </Help>
         </div>
-        {!basket.proxyUniverse && basket.estimatedMove != null && <><dl className="mx-index-metrics m-0 flex flex-wrap gap-x-[26px] gap-y-2.5 border-t border-border pt-3 max-[767px]:grid max-[767px]:gap-2">
+        {!basket.proxyUniverse && basket.estimatedMove != null && <><dl className={indexMetricsClass}>
           <div><dt>{t("上涨", "Up")}</dt><dd>{basket.coverage > 0 ? basket.breadth.up : "—"}</dd></div>
           <div><dt>{t("持平", "Flat")}</dt><dd>{basket.coverage > 0 ? basket.breadth.flat : "—"}</dd></div>
           <div><dt>{t("下跌", "Down")}</dt><dd>{basket.coverage > 0 ? basket.breadth.down : "—"}</dd></div>
@@ -695,16 +729,18 @@ function IndexContextPanels({ id, phone }: { id: string; phone: boolean }) {
       {context.vix && <IndexVixPanel vix={context.vix} stale={!!context.vixStale} />}
       {context.valuationReference && <IndexValuationPanel snapshot={context.valuation} reference={context.valuationReference} />}
       <Card as="section" className="mx-index-holdings grid gap-3">
-        <div className="mx-index-title">
+        <div className={indexTitleClass}>
           <h3>{t("我持有的跟踪 ETF", "Tracking ETFs I hold")}</h3>
           {context.portfolioAsOf && <span>{formatDateTime(context.portfolioAsOf, locale, timeZone)}</span>}
         </div>
         {context.funds?.length ? <>
-          <dl className="mx-index-metrics m-0 flex flex-wrap gap-x-[26px] gap-y-2.5 border-t border-border pt-3 max-[767px]:grid max-[767px]:gap-2"><div><dt>{t("合并敞口", "Combined exposure")}</dt><dd>{formatCurrency(context.exposureGbp, locale)}</dd></div></dl>
-          <ul className="mx-index-funds">
-            {context.funds.map((fund) => <li key={fund.isin}>
+          <dl className={indexMetricsClass}><div><dt>{t("合并敞口", "Combined exposure")}</dt><dd>{formatCurrency(context.exposureGbp, locale)}</dd></div></dl>
+          <ul className="mx-index-funds m-0 list-none p-0">
+            {context.funds.map((fund) => <li key={fund.isin} className={cn(indexReadingRowClass,
+              "grid-cols-[auto_minmax(0,1fr)_repeat(3,auto)] phone-viewport:grid-cols-[minmax(0,1fr)_auto_auto]",
+            )}>
               <Link href={`/research?ticker=${encodeURIComponent(fund.ticker)}&view=tracking`} className="mx-text-link">{fund.ticker}</Link>
-              <span>{fund.name}</span>
+              <span className="phone-viewport:col-[1/3] phone-viewport:row-start-2">{fund.name}</span>
               <span>{fund.shares == null ? "—" : `${formatNumber(fund.shares, locale)} ${formatNumber(fund.shares, locale) === "1" ? t("份", "share") : t("份", "shares")}`}</span>
               <strong>{formatCurrency(fund.valueGbp, locale)}</strong>
               <Link href={`/research?ticker=${encodeURIComponent(fund.ticker)}&view=fundamentals`} className="mx-text-link">{t("穿透持仓", "Look through")}</Link>
@@ -723,13 +759,13 @@ function ContributionList({ title, items, showWeight = false, showContribution =
   const { locale } = useLocale();
   return (
     <div>
-      {title && <h4>{title}</h4>}
-      <ul className="mx-index-contribution-list">
-        {items.length ? items.map((item) => <li key={item.key}>
+      {title && <h4 className="m-0 text-[13px]">{title}</h4>}
+      <ul className="mx-index-contribution-list m-0 list-none p-0">
+        {items.length ? items.map((item) => <li key={item.key} className={cn(indexReadingRowClass, "grid-cols-[minmax(0,1fr)_repeat(2,auto)]")}>
           <span>{item.name}</span>
           {showWeight && <span>{formatPercent(item.weight, locale, 2)}</span>}
           {showContribution && <strong>{pointsText(item.contribution == null ? null : item.contribution * 100, locale, t("百分点", "pp"))}</strong>}
-        </li>) : <li>—</li>}
+        </li>) : <li className={cn(indexReadingRowClass, "grid-cols-[minmax(0,1fr)_repeat(2,auto)]")}>—</li>}
       </ul>
     </div>
   );
