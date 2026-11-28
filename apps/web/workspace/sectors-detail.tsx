@@ -43,11 +43,22 @@ function BreadthBar({ breadth, className }: { breadth: SectorBreadth; className?
   );
 }
 
+const symbolClass = "mx-sector-symbol min-w-[56px] flex-none font-semibold";
+export const sectorFactsClass = [
+  "mx-sector-facts m-0 grid grid-cols-2 gap-x-[20px] gap-y-mx-md",
+  "[&>div>dt]:mb-mx-xs [&>div>dt]:text-[12px] [&>div>dt]:text-muted-foreground",
+  "[&>div>dd]:m-0 [&>div>dd]:flex [&>div>dd]:min-w-0 [&>div>dd]:flex-wrap [&>div>dd]:items-center",
+  "[&>div>dd]:gap-x-[8px] [&>div>dd]:gap-y-mx-xs [&>div>dd]:text-[13px]",
+].join(" ");
+export const sectorSubgroupsClass = "mx-sector-subgroups m-0 list-none border-t border-border p-0 [&>li]:border-b [&>li]:border-border";
+export const sectorMembersListClass = "m-0 list-none p-0 [&>li]:flex [&>li]:min-h-[36px] [&>li]:items-center [&>li]:gap-[8px] [&>li]:text-[13px]";
+export const sectorMemberNameClass = "mx-sector-member-name min-w-0 flex-1 truncate text-muted-foreground";
+
 function SymbolLink({ member, symbol }: { member?: SectorMember; symbol: string }) {
   const label = displaySymbol(symbol);
   return member?.researchTicker
-    ? <Link href={"/research?ticker=" + encodeURIComponent(member.researchTicker)} className="mx-sector-symbol">{label}</Link>
-    : <span className="mx-sector-symbol">{label}</span>;
+    ? <Link href={"/research?ticker=" + encodeURIComponent(member.researchTicker)} className={cn(symbolClass, "text-link no-underline [&:hover]:underline")}>{label}</Link>
+    : <span className={symbolClass}>{label}</span>;
 }
 
 export function SectorDetail({ group, board, sessions, kind, openSubgroup, focusOnOpen = false, indexFacts, context, inspection }: {
@@ -75,9 +86,9 @@ export function SectorDetail({ group, board, sessions, kind, openSubgroup, focus
   const share = board.exposureBasisGbp ? group.exposureGbp / board.exposureBasisGbp : null;
   const { up, flat, down } = group.breadth;
   return (
-    <Card as="section" className="mx-sector-detail flex flex-col gap-[18px] max-[767px]:gap-3" aria-label={name}>
-      <header className="mx-sector-detail-head flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2 ref={heading} tabIndex={-1}>{name}</h2>
+    <Card as="section" className="mx-sector-detail flex flex-col gap-[18px] motion-safe:animate-[mx-sector-in_180ms_var(--mx-ease)_both] max-[767px]:gap-3" aria-label={name}>
+      <header className="mx-sector-detail-head flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 wrap-anywhere">
+        <h2 ref={heading} tabIndex={-1} className="m-0 text-[15px] font-semibold">{name}</h2>
         <strong className={"mx-sector-detail-change text-[1.75rem] leading-[1.2] font-semibold tracking-[-0.02em] max-[767px]:text-2xl mx-" + tone}>{indexFacts && group.change == null ? t("无报价", "No quote") : formatDeltaPercent(group.change, locale, 2)}</strong>
         {context}
       </header>
@@ -89,12 +100,12 @@ export function SectorDetail({ group, board, sessions, kind, openSubgroup, focus
         ]}} />}
       <SectorSpark group={group} board={board} session={sessionFor(board, sessions)} omitEmpty={Boolean(indexFacts)} />
       {indexFacts ?? <>
-      <dl className="mx-sector-facts">
+      <dl className={sectorFactsClass}>
         <div>
           <dt>{t("涨跌家数", "Breadth")}</dt>
-          <dd className="mx-sector-breadth-detail">
+          <dd className="mx-sector-breadth-detail flex-col [&.mx-sector-breadth-detail]:items-stretch">
             <BreadthBar breadth={group.breadth} className="h-1.5" />
-            <span>
+            <span className="flex gap-mx-sm">
               <span className="mx-up">{t("涨", "Up")} {up}</span>
               {flat > 0 && <span>{t("平", "Flat")} {flat}</span>}
               <span className="mx-down">{t("跌", "Down")} {down}</span>
@@ -133,7 +144,7 @@ export function SectorDetail({ group, board, sessions, kind, openSubgroup, focus
       </dl>
       {kind === "gics" && group.subgroups.length > 0
         ? <Subgroups key={openSubgroup === null ? "closed" : "open:" + openSubgroup} group={group} openSubgroup={openSubgroup} />
-        : <Members members={group.members} />}
+        : <Members members={group.members} topLevel />}
       </>}
     </Card>
   );
@@ -246,17 +257,18 @@ function Subgroups({ group, openSubgroup }: { group: SectorGroup; openSubgroup: 
   // A tile click remounts the list (keyed by the group it opened) with that group expanded.
   const [open, setOpen] = useState<string | null>(openSubgroup);
   return (
-    <ul className="mx-sector-subgroups">
+    <ul className={sectorSubgroupsClass}>
       {/* Industry groups by their move; the unclassified rest closes the list. */}
       {group.subgroups.toSorted((a, b) => Number(a.key === "") - Number(b.key === "") || byChange(a, b)).map((subgroup) => {
         const name = subgroup.key ? industryName(subgroup.name, locale) : t("其他", "Other");
         const expanded = open === subgroup.key;
         return (
           <li key={subgroup.key}>
-            <Button variant="ghost" type="button" className="mx-sector-subgroup w-full justify-start px-0 text-left" aria-expanded={expanded}
+            <Button variant="ghost" type="button" className="mx-sector-subgroup group/subgroup w-full justify-start px-0 text-left" aria-expanded={expanded}
               onClick={() => setOpen(expanded ? null : subgroup.key)}>
-              <ChevronRight size={16} aria-hidden="true" />
-              <span className="mx-sector-subgroup-name">{name}</span>
+              <ChevronRight size={16} aria-hidden="true"
+                className="flex-none text-muted-foreground [transition:transform_160ms_var(--mx-ease)] motion-reduce:[transition:none] group-aria-expanded/subgroup:[transform:rotate(90deg)]" />
+              <span className="mx-sector-subgroup-name min-w-0 flex-1 truncate">{name}</span>
               {subgroup.exposureGbp > 0 && <span className="mx-sector-held text-xs text-muted-foreground">{currency(subgroup.exposureGbp, "GBP", 0)}</span>}
               <span className={"mx-sector-subgroup-change min-w-16 text-right font-semibold mx-" + changeTone(subgroup.change)}>
                 {formatDeltaPercent(subgroup.change, locale, 2)}
@@ -270,19 +282,19 @@ function Subgroups({ group, openSubgroup }: { group: SectorGroup; openSubgroup: 
   );
 }
 
-function Members({ members }: { members: SectorMember[] }) {
+function Members({ members, topLevel = false }: { members: SectorMember[]; topLevel?: boolean }) {
   const t = useCopy();
   const { locale } = useLocale();
   const [all, setAll] = useState(false);
   const sorted = members.toSorted(byChange);
   const shown = all ? sorted : sorted.slice(0, MEMBERS_SHOWN);
   return (
-    <div className="mx-sector-members">
-      <ul>
+    <div className={cn("mx-sector-members", topLevel && "border-t border-border")}>
+      <ul className={cn(sectorMembersListClass, !topLevel && "pl-[22px]")}>
         {shown.map((member) => (
           <li key={member.symbol}>
             <SymbolLink member={member} symbol={member.symbol} />
-            <span className="mx-sector-member-name">{issuerName(member.name)}</span>
+            <span className={sectorMemberNameClass}>{issuerName(member.name)}</span>
             {member.exposureGbp > 0 && <span className="mx-sector-held text-xs text-muted-foreground">{currency(member.exposureGbp, "GBP", 0)}</span>}
             <span className={"mx-sector-member-change min-w-16 text-right font-semibold mx-" + changeTone(member.change)}>
               {formatDeltaPercent(member.change, locale, 2)}
@@ -291,7 +303,7 @@ function Members({ members }: { members: SectorMember[] }) {
         ))}
       </ul>
       {sorted.length > MEMBERS_SHOWN && (
-        <Button variant="link" type="button" className="mx-sector-more px-0" onClick={() => setAll(!all)}>
+        <Button variant="link" type="button" className={cn("mx-sector-more px-0", topLevel && "ml-0")} onClick={() => setAll(!all)}>
           {all ? t("收起", "Show fewer") : locale === "zh" ? `显示全部 ${sorted.length} 只` : `Show all ${sorted.length}`}
         </Button>
       )}
@@ -324,7 +336,11 @@ export function SectorList({ groups, board, sessions, kind, focusKey, onFocused,
   const session = sessionFor(board, sessions);
   const spots = positions(board, session);
   return (
-    <ol ref={list} className="mx-panel mx-sector-list" data-index-only={indexOnly || undefined}>
+    <ol ref={list} className={cn(
+      "mx-panel mx-sector-list m-0 list-none [&_li+li]:border-t [&_li+li]:border-border",
+      "phone-viewport:px-(--mx-space-panel) phone-viewport:[&:not(.mx-page_*)]:py-0",
+      "[.mx-sectors-phone[data-fetching]_&]:opacity-55",
+    )} data-index-only={indexOnly || undefined}>
       {groups.toSorted(indexOnly ? byChange : byStanding).map((group) => {
         const name = groupName(group, kind, locale);
         const tone = changeTone(group.change);
@@ -336,6 +352,10 @@ export function SectorList({ groups, board, sessions, kind, focusKey, onFocused,
               className={cn(
                 buttonVariants({ variant: "ghost" }),
                 "mx-sector-list-link grid w-full justify-normal gap-x-3 gap-y-1.5 rounded-[var(--radius-heat-tile)] px-0 py-3 text-left whitespace-normal",
+                "grid-cols-[minmax(0,1fr)_72px_minmax(64px,auto)_16px] [@media(max-width:359px)]:grid-cols-[minmax(0,1fr)_minmax(64px,auto)_16px]",
+                indexOnly
+                  ? `[grid-template-areas:"name_spark_change_caret"] [@media(max-width:359px)]:[grid-template-areas:"name_change_caret"]`
+                  : `[grid-template-areas:"name_spark_change_caret"_"meta_meta_meta_caret"] [@media(max-width:359px)]:[grid-template-areas:"name_change_caret"_"meta_meta_caret"]`,
                 indexOnly ? "min-h-[52px] pointer-coarse:min-h-[52px]" : "min-h-16 pointer-coarse:min-h-16",
               )}>
               <span className="mx-sector-list-name line-clamp-2 min-w-0 text-[0.9375rem] leading-[1.3] font-semibold [grid-area:name]">{name}</span>
@@ -360,7 +380,7 @@ export function SectorList({ groups, board, sessions, kind, focusKey, onFocused,
                   </span>
                 )}
               </span>}
-              <ChevronRight size={16} className="mx-sector-list-caret" aria-hidden="true" />
+              <ChevronRight size={16} className="mx-sector-list-caret text-muted-foreground [grid-area:caret]" aria-hidden="true" />
             </Link>
           </li>
         );

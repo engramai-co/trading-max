@@ -183,16 +183,16 @@ export function ReviewHabits({
   );
   usePageRole(active ? card : null);
   const rows = reading ? (
-    <div className="mx-habit-list">
+    <div className="mx-habit-list py-mx-xs">
       {reading.lines.map((line) => {
         const key = line.section;
         if (!isHabit(key)) return null;
         return (
-          <div key={key} className="mx-habit-line" data-selected={key === habit || undefined}>
+          <div key={key} className="mx-habit-line flex items-baseline gap-[12px] border-t border-t-border data-selected:bg-selection data-selected:[&_.mx-muted]:text-foreground" data-selected={key === habit || undefined}>
             <Button
               variant={null}
               size={null}
-              className="whitespace-normal font-[inherit] motion-safe:active:scale-100"
+              className="flex min-h-[40px] flex-1 shrink-0 items-center gap-[12px] px-[4px] py-mx-xs text-start whitespace-normal font-[inherit] motion-safe:active:scale-100 pointer-coarse:min-block-[44px] [&_svg]:flex-none"
               aria-pressed={key === habit}
               onClick={() => {
                 showSheet(false);
@@ -222,17 +222,17 @@ export function ReviewHabits({
         <Button
           variant={null}
           size={null}
-          className="mx-digest mx-phone-habits grid rounded-[var(--radius-panel)] border-panel-edge whitespace-normal [font:inherit] leading-[inherit] motion-safe:active:scale-100"
+          className="mx-digest mx-phone-habits grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-[8px] rounded-(--radius-panel) border-panel-edge text-start whitespace-normal [font:inherit] leading-[inherit] motion-safe:active:scale-100"
           ref={opener}
           onClick={() => showSheet(true)}
           aria-expanded={sheet}
         >
           <span aria-hidden="true">✦</span>
-          <span className="mx-phone-habits-label">
+          <span className="mx-phone-habits-label grid min-w-0">
             <span><strong>{card.title}</strong> · {card.object}</span>
-            <span className="mx-digest-summary">{reading?.lines[0] && readerText(reading.lines[0], locale, timeZone)}</span>
+            <span className="mx-digest-summary min-h-[1lh]">{reading?.lines[0] && readerText(reading.lines[0], locale, timeZone)}</span>
           </span>
-          <ChevronRight aria-hidden="true" size={16} />
+          <ChevronRight aria-hidden="true" size={16} className="ms-auto" />
         </Button>
         {sheet && (
           <InlineReading

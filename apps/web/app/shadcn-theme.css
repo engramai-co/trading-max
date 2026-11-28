@@ -13,6 +13,9 @@
   --spacing-mx-xl: 32px;
 }
 
+/* Review account columns follow the width of their panel. */
+@custom-variant review-accounts-compact (@container review-accounts (max-width: 570px));
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

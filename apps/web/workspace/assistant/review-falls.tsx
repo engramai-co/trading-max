@@ -9,6 +9,7 @@ import { signedMoney } from "../review-decisions";
 import type { fallObservations } from "../review-patterns";
 import Link from "../link";
 import { accountName, useWorkspaceProfile } from "../profile";
+import { reviewEmpty } from "../review-styles";
 
 export function FallTimeline({
   moves,
@@ -79,7 +80,7 @@ export function FallTimeline({
             </Link>
           ))
         ) : (
-          <p className="mx-review-empty">{t("此区间暂无匹配记录", "No matching record in this window")}</p>
+          <p className={reviewEmpty}>{t("此区间暂无匹配记录", "No matching record in this window")}</p>
         )}
       </Panel>
     );
