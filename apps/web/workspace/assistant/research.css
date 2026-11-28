@@ -1,5 +1,5 @@
 /* Share the global layer so deferred rules keep their original specificity. */
-@layer mantine {
+@layer surfaces {
 .mx-earnings-brief time {
   margin-inline-start: 8px;
   color: var(--mx-muted);

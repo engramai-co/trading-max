@@ -5,8 +5,7 @@ import { MEDIA_QUERIES, type MediaQueryName } from "@/lib/breakpoints";
 
 /**
  * Subscribes to a CSS media query via matchMedia + useSyncExternalStore.
- * Returns `initialValue` (default false) during SSR and initial hydration,
- * matching Mantine's SSR snapshot behavior without hydration mismatches.
+ * Returns `initialValue` (default false) during SSR and initial hydration.
  */
 export function useMediaQuery(query: string, initialValue = false): boolean {
   const subscribe = useCallback(

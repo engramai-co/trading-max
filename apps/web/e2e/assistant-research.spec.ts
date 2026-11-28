@@ -316,7 +316,7 @@ for (const language of ["zh","en"]) for (const theme of ["light","dark"] as cons
       if (folder) await page.screenshot({scale:"css",path:join(folder,[info.project.name,language,theme,name].join("-")+".png")});
     };
     await page.goto("/research?ticker=SYNT");
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", theme);
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", theme);
     await expect(page.locator(".mx-tech-preview-grid")).toBeVisible();
     expect(reads).not.toContain("your-position");
     await page.locator("[data-assistant-trigger]").click();
@@ -877,7 +877,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "zh"));
     const {reads, summaries} = await profile(page);
     await page.goto("/research?ticker=SYNT");
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", theme);
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", theme);
     const english = page.locator(".mx-business-excerpt");
     await expect(english).toHaveAttribute("lang", "en");
     const trigger = page.getByRole("button", {name:"✦ 中文摘要"});
@@ -923,7 +923,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "zh"));
     await profile(page);
     await page.goto("/research?ticker=SYNT");
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", theme);
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", theme);
     // The two-sentence excerpt does not contain the third sentence.
     await expect(page.locator(".mx-business-excerpt")).not.toContainText("Exampleton");
     await page.getByRole("button", {name:"✦ 中文摘要"}).click();

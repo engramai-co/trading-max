@@ -176,7 +176,7 @@ afterEach(() => {
 });
 
 describe("project hooks SSR snapshots and helpers", () => {
-  it("returns Mantine-compatible SSR snapshots for media, motion, os, storage, and debounce hooks", () => {
+  it("returns stable SSR snapshots for media, motion, os, storage, and debounce hooks", () => {
     function Probe() {
       const phone = useBreakpoint("phone");
       const custom = useMediaQuery(MEDIA_QUERIES.wide, true);
@@ -204,7 +204,7 @@ describe("project hooks SSR snapshots and helpers", () => {
     );
   });
 
-  it("detects operating systems identically to @mantine/hooks useOs", () => {
+  it("detects desktop and mobile operating systems", () => {
     expect(detectOs("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")).toBe("macos");
     expect(detectOs("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", true)).toBe("ios");
     expect(detectOs("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)")).toBe("ios");

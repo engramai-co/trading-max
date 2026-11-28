@@ -1,6 +1,6 @@
 import type { EChartsOption, SeriesOption } from "echarts";
 import type { ChartColours } from "@/ui/charts/palette";
-import { FONT_STACK } from "@/ui/theme";
+import { FONT_STACK } from "@/ui/charts/font";
 import { LINE_DASH_PATTERNS } from "./chart-readout";
 import type { ChartLine } from "./charts";
 import { sampleLine } from "@/lib/portfolio/line-sampling";

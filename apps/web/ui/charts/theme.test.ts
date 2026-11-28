@@ -8,7 +8,7 @@ import {
   lumaSeriesPalette,
   mergeLiveZoom,
 } from "@/ui/charts/theme";
-import { FONT_STACK } from "@/ui/theme";
+import { FONT_STACK } from "@/ui/charts/font";
 import { chartColours, darkChartColours } from "@/tests/fixtures/theme-colours";
 
 describe("toCanvasColour", () => {

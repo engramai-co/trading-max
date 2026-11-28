@@ -676,7 +676,7 @@ test.describe("research section navigation", () => {
       ticker: "AAPL", currency: "USD", points: [{ date: days[1], close: 100 }, { date: days[2], close: 120 }],
     } }));
     await page.goto("/research?ticker=AAPL&view=analyst");
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "light");
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", "light");
     const chart = page.locator(".mx-target-chart");
     await chart.scrollIntoViewIfNeeded();
     await expect(chart.getByRole("group", { name: /^Historical prices/ })).toHaveAttribute("data-tm-chart-ready", "true");
@@ -1025,7 +1025,7 @@ test.describe("research section navigation", () => {
         } }) + "\n",
       }));
       await page.goto("/research?ticker=AAPL&view=fundamentals");
-      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", theme);
+      await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", theme);
       const brief = page.locator(".mx-earnings-brief");
       await expect(brief).toContainText("AAPL · FY2026 Q4");
       await expect(page.locator("#research-performance")).toBeAttached();

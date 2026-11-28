@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { tradingMaxTheme } from "@/ui/theme";
 
 const webRoot = resolve(__dirname, "..");
 const themeCssPath = resolve(webRoot, "app/shadcn-theme.css");
@@ -43,8 +42,8 @@ function parseThemeSpacingTokens(css: string): Record<string, string> {
   return result;
 }
 
-describe("Mantine pixel spacing parity", () => {
-  it("defines pixel spacing tokens in app/shadcn-theme.css matching ui/theme.ts", () => {
+describe("Pixel spacing utilities", () => {
+  it("defines pixel spacing tokens in app/shadcn-theme.css", () => {
     const css = readFileSync(themeCssPath, "utf8");
     const tokens = parseThemeSpacingTokens(css);
 
@@ -55,7 +54,6 @@ describe("Mantine pixel spacing parity", () => {
       lg: "24px",
       xl: "32px",
     });
-    expect(tradingMaxTheme.spacing).toEqual(tokens);
     for (const value of Object.values(tokens)) {
       expect(value).toMatch(/^\d+px$/);
     }

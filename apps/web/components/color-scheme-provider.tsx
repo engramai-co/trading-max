@@ -34,14 +34,6 @@ type ColorSchemeContextValue = {
   toggleColorScheme: () => void;
 };
 
-type MantineCompatibleColorSchemeManager = {
-  get: (defaultValue: ColorScheme) => ColorScheme;
-  set: (value: ColorScheme) => void;
-  subscribe: (onUpdate: (colorScheme: ColorScheme) => void) => void;
-  unsubscribe: () => void;
-  clear: () => void;
-};
-
 const preferenceListeners = new Set<() => void>();
 const osListeners = new Set<() => void>();
 let currentPreference: ColorScheme = DEFAULT_COLOR_SCHEME;
@@ -231,46 +223,6 @@ function clearStoredPreference(
   if (prev !== defaultValue) {
     notifyPreferenceListeners();
   }
-}
-
-/**
- * Adapter that lets MantineProvider follow this provider's single store without
- * registering its own localStorage/storage listeners or recursing on updates.
- */
-export function createMantineColorSchemeManager(
-  defaultColorScheme: ColorScheme = DEFAULT_COLOR_SCHEME,
-): MantineCompatibleColorSchemeManager {
-  const get = (fallback = defaultColorScheme) =>
-    preferenceForPath(ensurePreferenceInitialized(fallback), currentPathname());
-  let unsubscribeStore: (() => void) | null = null;
-  let lastNotified: ColorScheme | null = null;
-  return {
-    get,
-    set: (value) => {
-      if (!isColorScheme(value)) return;
-      if (get() === value) return;
-      lastNotified = value;
-      writeStoredPreference(value, true);
-    },
-    subscribe: (onUpdate) => {
-      unsubscribeStore?.();
-      lastNotified = get();
-      unsubscribeStore = subscribePreference(() => {
-        const next = get();
-        if (next === lastNotified) return;
-        lastNotified = next;
-        onUpdate(next);
-      });
-    },
-    unsubscribe: () => {
-      unsubscribeStore?.();
-      unsubscribeStore = null;
-    },
-    clear: () => {
-      lastNotified = defaultColorScheme;
-      clearStoredPreference(defaultColorScheme, true);
-    },
-  };
 }
 
 /** Test-only reset helper so unit tests start from a clean module state. */

@@ -85,7 +85,7 @@ test.describe("chart evidence and fullscreen", () => {
       const html = page.locator("html");
       for (const scheme of ["dark", "light"] as const) {
         await page.emulateMedia({ colorScheme: scheme });
-        await expect(html).toHaveAttribute("data-mantine-color-scheme", scheme);
+        await expect(html).toHaveAttribute("data-tm-color-scheme", scheme);
         const expected = await html.evaluate((root) => {
           const swatch = document.createElement("span");
           swatch.style.color = "var(--card)";
@@ -196,7 +196,7 @@ test.describe("chart evidence and fullscreen", () => {
 
     const html = page.locator("html");
     await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
-    await expect(html).toHaveAttribute("data-mantine-color-scheme", "light");
+    await expect(html).toHaveAttribute("data-tm-color-scheme", "light");
     await hold.evaluate((style) => style.parentNode?.removeChild(style));
     await expect(plot).toHaveAttribute("data-tm-chart-ready", "true");
     await index.getByRole("button", { name: "Fullscreen", exact: true }).click();
@@ -216,7 +216,7 @@ test.describe("chart evidence and fullscreen", () => {
 
     const applied = await plot.getAttribute("data-tm-chart-applied-at");
     await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
-    await expect(html).toHaveAttribute("data-mantine-color-scheme", "dark");
+    await expect(html).toHaveAttribute("data-tm-color-scheme", "dark");
     await expect(plot).not.toHaveAttribute("data-tm-chart-applied-at", applied!);
     expect(await visibleRecords()).toBe(zoomed);
   });

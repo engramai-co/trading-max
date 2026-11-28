@@ -61,8 +61,7 @@ for (const scheme of ["dark", "light"] as const) {
   test(`pending switches use disabled colours and respect reduced motion in ${scheme}`, async ({ page }) => {
     await page.addInitScript((value) => localStorage.setItem("mantine-color-scheme-value", value), scheme);
     await open(page);
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
-    await expect(page.locator("html")).toHaveAttribute("data-respect-reduced-motion", "true");
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", scheme);
 
     const checked = page.getByRole("switch", { name: "Write briefs in the background" });
     const unchecked = page.getByRole("switch", { name: "Share saved valuation assumptions" });
@@ -180,7 +179,7 @@ for (const locale of ["en", "zh"] as const) {
       await page.addInitScript((scheme) => localStorage.setItem("mantine-color-scheme-value", scheme), colorScheme);
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       await open(page, locale);
-      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+      await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", colorScheme);
       const shotDir = process.env.SETTINGS_SCREENSHOT_DIR;
       const prefix = [testInfo.project.name, locale, colorScheme].join("-");
       const panel = page.locator(".mx-panel").filter({ has: page.getByRole("heading", { name: ASSISTANT_NAME }) });

@@ -1,5 +1,5 @@
 /* Share the global layer so deferred rules keep their original specificity. */
-@layer mantine {
+@layer surfaces {
 .mx-inline-reading button:not(.mx-reading-source),
 .mx-reading-actions button,
 .mx-digest button:not(.mx-reading-source),

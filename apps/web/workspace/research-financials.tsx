@@ -15,7 +15,7 @@ import { EvidenceTable } from "./evidence-table";
 import { Legend, Plot } from "./charts";
 import { compact, compactTick, number, percent, safeUrl } from "@/workspace/data";
 import { useChartColours } from "@/ui/charts/palette";
-import { FONT_STACK } from "@/ui/theme";
+import { FONT_STACK } from "@/ui/charts/font";
 import type { ChartReadout, ReadingKey } from "./chart-readout";
 import { Empty, Metric, Panel, Pending, QueryError, QueryReadStatus, Segments, useCopy } from "./foundation";
 import { minus } from "./reading-figures";

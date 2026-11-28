@@ -13,7 +13,6 @@ import {
 } from "@/lib/color-scheme";
 import {
   ColorSchemeProvider,
-  createMantineColorSchemeManager,
   resetColorSchemeStoreForTests,
   resolveColorScheme,
   useColorScheme,
@@ -342,42 +341,28 @@ describe("color-scheme script and provider", () => {
     },
   );
 
-  it("resolves colour schemes, updates meta tags, and bridges Mantine colorSchemeManager without recursion", () => {
+  it("follows OS and cross-tab appearance changes on the web", () => {
     expect(resolveColorScheme("auto", "dark")).toBe("dark");
     expect(resolveColorScheme("light", "dark")).toBe("light");
     expect(resolveColorScheme("dark", "light")).toBe("dark");
 
-    const env = createFakeBrowser({ stored: "dark", prefersDark: false });
-    const manager = createMantineColorSchemeManager("dark");
-    expect(manager.get("dark")).toBe("dark");
-
-    // Simulate Mantine's subscribe callback calling manager.set back on every update.
-    const seen: string[] = [];
-    manager.subscribe((next) => {
-      seen.push(next);
-      manager.set(next);
-    });
-
-    manager.set("auto");
-    expect(env.storage.get(COLOR_SCHEME_STORAGE_KEY)).toBe("auto");
+    const env = createFakeBrowser({ stored: "auto", prefersDark: false });
+    const root = createRoot(env.fakeDocument.createElement("div") as unknown as Element);
+    act(() => root.render(el(ColorSchemeProvider, { children: null })));
     expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("light");
     expect(env.metaContents.get("color-scheme")).toBe("light");
     expect(env.metaContents.get("theme-color")).toBe(THEME_COLOR_BY_SCHEME.light);
 
-    // OS switches to dark while scheme is auto: attribute and metas follow immediately.
-    env.setPrefersDark(true);
+    act(() => env.setPrefersDark(true));
     expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("dark");
     expect(env.metaContents.get("color-scheme")).toBe("dark");
     expect(env.metaContents.get("theme-color")).toBe(THEME_COLOR_BY_SCHEME.dark);
 
-    // Cross-tab storage update propagates once without recursing.
-    env.dispatchStorage("light");
+    act(() => env.dispatchStorage("light"));
     expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("light");
     expect(env.metaContents.get("color-scheme")).toBe("light");
     expect(env.metaContents.get("theme-color")).toBe(THEME_COLOR_BY_SCHEME.light);
-    expect(seen).toEqual(["light"]);
-
-    manager.unsubscribe();
+    act(() => root.unmount());
   });
 
   it("falls back to dark in both init script and provider when localStorage getter throws", () => {
@@ -411,7 +396,6 @@ describe("color-scheme script and provider", () => {
     expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("dark");
     expect(env.metaContents.get("color-scheme")).toBe("dark");
     expect(env.metaContents.get("theme-color")).toBe(THEME_COLOR_BY_SCHEME.dark);
-    expect(createMantineColorSchemeManager().get("dark")).toBe("dark");
 
     act(() => {
       root.unmount();
@@ -420,9 +404,6 @@ describe("color-scheme script and provider", () => {
 
   it("applies the current stored value instead of a stale queued storage event newValue and ignores other keys", () => {
     const env = createFakeBrowser({ stored: "dark", prefersDark: false });
-    const manager = createMantineColorSchemeManager("dark");
-    const managerUpdates: string[] = [];
-    manager.subscribe((next) => managerUpdates.push(next));
 
     let latestState = "";
     let latestSet: ((value: "light" | "dark" | "auto") => void) | null = null;
@@ -443,7 +424,6 @@ describe("color-scheme script and provider", () => {
       root.render(el(ColorSchemeProvider, { children: el(Probe) }));
     });
     expect(latestState).toBe("dark:dark:dark");
-    expect(manager.get("dark")).toBe("dark");
     expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("dark");
 
     // This tab chooses light after another tab queued a dark storage event.
@@ -452,7 +432,6 @@ describe("color-scheme script and provider", () => {
     });
     expect(env.storage.get(COLOR_SCHEME_STORAGE_KEY)).toBe("light");
     expect(latestState).toBe("light:light:light");
-    expect(manager.get("dark")).toBe("light");
     expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("light");
     expect(env.metaContents.get("color-scheme")).toBe("light");
     expect(env.metaContents.get("theme-color")).toBe(THEME_COLOR_BY_SCHEME.light);
@@ -462,8 +441,6 @@ describe("color-scheme script and provider", () => {
       env.dispatchQueuedStorage("dark");
     });
     expect(latestState).toBe("light:light:light");
-    expect(manager.get("dark")).toBe("light");
-    expect(managerUpdates).toEqual(["light"]);
     expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("light");
 
     // Conversely, if storage now holds dark while state held light and a stale light event arrives, follow stored dark.
@@ -472,8 +449,6 @@ describe("color-scheme script and provider", () => {
       env.dispatchQueuedStorage("light");
     });
     expect(latestState).toBe("dark:dark:dark");
-    expect(manager.get("dark")).toBe("dark");
-    expect(managerUpdates).toEqual(["light", "dark"]);
     expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("dark");
 
     // Unrelated keys must be ignored even if storage differs.
@@ -482,7 +457,6 @@ describe("color-scheme script and provider", () => {
       env.dispatchQueuedStorage("light", "unrelated-key");
     });
     expect(latestState).toBe("dark:dark:dark");
-    expect(manager.get("dark")).toBe("dark");
     expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("dark");
 
     // Blocked storage during a storage event leaves current state untouched.
@@ -491,10 +465,8 @@ describe("color-scheme script and provider", () => {
       env.dispatchQueuedStorage("light");
     });
     expect(latestState).toBe("dark:dark:dark");
-    expect(manager.get("dark")).toBe("dark");
     expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("dark");
 
-    manager.unsubscribe();
     act(() => {
       root.unmount();
     });

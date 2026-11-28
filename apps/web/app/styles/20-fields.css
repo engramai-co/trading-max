@@ -76,11 +76,11 @@ input[data-slot="input-group-control"].tm-field-control {
   display: none;
 }
 
-html[data-mantine-color-scheme="dark"] .tm-field-control {
+html[data-tm-color-scheme="dark"] .tm-field-control {
   color-scheme: dark;
 }
 
-html[data-mantine-color-scheme="light"] .tm-field-control {
+html[data-tm-color-scheme="light"] .tm-field-control {
   color-scheme: light;
 }
 

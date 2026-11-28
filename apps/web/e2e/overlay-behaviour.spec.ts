@@ -383,7 +383,7 @@ test.describe("workspace overlays", () => {
     await expect(alert.locator(".tm-overlay-body")).toHaveCSS("overflow-y", "auto");
 
     await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "light");
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", "light");
     await expect(alert).not.toHaveCSS("box-shadow", "none");
   });
 

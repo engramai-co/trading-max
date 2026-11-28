@@ -1788,7 +1788,7 @@ test.describe("review assistant", () => {
         });
         await page.route("**/api/logos/**", (route) => route.abort());
         await page.goto("/review");
-        await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", theme);
+        await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", theme);
         const openHabits = () =>
           (mobile ? page.locator(".mx-phone-habits") : page.locator(".mx-digest-toggle")).click();
         await openHabits();

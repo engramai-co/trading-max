@@ -201,7 +201,7 @@ for (const locale of ["zh", "en"] as const) {
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
       await syntheticHoldings(page);
       await page.goto("/holdings");
-      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+      await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", scheme);
       const row = isMobile ? page.getByRole("button", { name: /SYNUS/ })
         : page.getByRole("row").filter({ hasText: "SYNUS" });
       if (!isMobile) await expect(row.getByRole("cell", { name: /3\.25/ })).toBeVisible();

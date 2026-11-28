@@ -1,6 +1,6 @@
 {
   "name": "trading-max-web",
-  "version": "1.92.0",
+  "version": "1.93.0",
   "private": true,
   "license": "Apache-2.0",
   "repository": {
@@ -38,8 +38,6 @@
     "@assistant-ui/react": "0.15.38",
     "@assistant-ui/react-ai-sdk": "1.4.25",
     "@base-ui/react": "^1.9.0",
-    "@mantine/core": "^9.8.0",
-    "@mantine/hooks": "^9.8.0",
     "@tanstack/react-query": "^5.107.1",
     "ai": "^7.0.183",
     "class-variance-authority": "^0.7.1",

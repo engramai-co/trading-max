@@ -613,7 +613,7 @@ test.describe("market index layer", () => {
         })),
       } }));
       await page.goto("/sectors?market=us");
-      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+      await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", scheme);
       for (const [card, head] of [["sp-500", "45"], ["nasdaq-100", "40"]]) {
         const surfaces = [
           page.locator("#index-card-" + card),
@@ -639,7 +639,7 @@ test.describe("market index layer", () => {
         })),
       } }));
       await page.goto("/sectors?market=global");
-      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+      await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", scheme);
       for (const [id, direction] of [["msci-acwi", "up"], ["msci-world", "down"]]) {
         const card = page.locator("#index-card-" + id);
         await expect(card).toHaveAttribute("data-tone", direction);
@@ -754,7 +754,7 @@ test.describe("market index layer", () => {
     const china = board.getByRole("link", { name: /中国.*沪深 300.*1.23|China.*CSI 300.*1.23/ });
     await expect(china).toHaveAttribute("href", "/sectors?market=cn");
     await expect(china).toHaveAttribute("data-tone", "down");
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", colorScheme);
     if (!mobile) {
       await expect(china).toHaveAccessibleName(/2.3%/);
       // Overview sector/world tiles keep a real keyboard focus outline in forced colours.
@@ -1449,7 +1449,7 @@ test.describe("market index layer", () => {
         await page.goto(`/sectors?market=${market}`);
         await expect(page.locator(".mx-index-cards a.mx-index-card").first()).toBeVisible();
         await expect(page.locator(".mx-sector-block:visible, .mx-sector-list a:visible").first()).toBeVisible();
-        await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+        await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", colorScheme);
         await page.evaluate(() => document.fonts.ready);
         await settle(page);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -1485,7 +1485,7 @@ test.describe("market index layer", () => {
         await expect(page.getByRole("link", { name: /标普 500|S&P 500/ })
           .and(page.locator('a[href*="/sectors"]'))).toBeVisible();
         await expect(page.locator(".mx-sector-block:visible, .mx-sector-list a:visible").first()).toBeVisible();
-        await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+        await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", scheme);
         await settle(page);
         await page.screenshot({ path: path.join(folder!, `market-${width}-${scheme}.png`), fullPage: true });
         await page.goto("/sectors?market=us&index=sp-500&compare=nasdaq-100");

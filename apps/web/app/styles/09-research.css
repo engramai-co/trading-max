@@ -242,7 +242,7 @@
 .mx-option-chain tr.mx-near-spot {
   background: var(--selection);
 }
-html[data-mantine-color-scheme="light"] .mx-option-chain tr.mx-near-spot .mx-strike small {
+html[data-tm-color-scheme="light"] .mx-option-chain tr.mx-near-spot .mx-strike small {
   color: color-mix(in srgb, var(--link) 78%, var(--foreground));
 }
 /* Narrow screens scroll the T-shaped chain sideways; the strike column stays in view. */

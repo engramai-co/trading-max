@@ -1311,7 +1311,7 @@ for (const locale of ["en", "zh"] as const) {
       await expect(page.getByRole("row", {
         name: locale === "en" ? /Discounted exit price \/ value/ : /期末卖出价现值占每股价值/,
       })).toContainText("100.0%");
-      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+      await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", scheme);
 
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     });
@@ -1346,7 +1346,7 @@ for (const example of ["bounded-margin", "ambiguous-margin"] as const) {
       } });
     });
     await page.goto(`/research?ticker=${ticker}&view=valuation`);
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "light");
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", "light");
     const row = page.locator(".mx-valuation-readout");
     const reverse = row.locator(".mx-metric").filter({ hasText: "Target margin implied by price" });
     const expected = example === "bounded-margin" ? ">100.0%" : "—";
@@ -1398,7 +1398,7 @@ for (const locale of ["en", "zh"] as const) {
       await expect(detail).not.toContainText(locale === "en" ? "Target margin" : "目标利润率");
       await expect(detail).not.toContainText(locale === "en" ? "Exit multiple" : "退出倍数");
       await expect(page.locator("#research-sensitivity, #research-worksheet")).toHaveCount(0);
-      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+      await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", scheme);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       if (!isMobile) await page.setViewportSize({ width: 1440, height: 900 });
       const dir = process.env.VALUATION_QA_SCREENSHOTS_DIR;
@@ -1504,7 +1504,7 @@ for (const locale of ["en", "zh"] as const) for (const scheme of ["light", "dark
       status: 409, json: { detail: "valuation-draft-review-required" },
     }); });
     await page.goto("/research?ticker=SYNT&view=valuation");
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", scheme);
     const editor = page.locator("#valuation-assumptions");
     const entry = editor.getByRole("button", { name: en ? "✦ Draft" : "✦ 起草", exact: true });
     await expect(entry).toBeVisible();
@@ -1586,7 +1586,7 @@ for (const locale of ["en", "zh"] as const) for (const scheme of ["light", "dark
     const editor = page.locator("#valuation-assumptions");
     const entry = editor.getByRole("button", {name: en ? "✦ Draft" : "✦ 起草"});
     await page.goto("/research?ticker=SYNT&view=valuation");
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", scheme);
     await entry.click();
     await expect(editor.locator(".mx-draft-row")).toHaveCount(1);
     const accept = editor.getByRole("button", {name:en ? "Accept Year-one ROE" : "接受 第一年 ROE"});
