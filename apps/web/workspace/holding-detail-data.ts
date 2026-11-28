@@ -67,3 +67,9 @@ export function holdingQuantityUnit(isFund: boolean, locale: "zh" | "en", quanti
     : { fund: quantity === 1 ? "unit" : "units", share: quantity === 1 ? "share" : "shares" };
   return isFund ? labels.fund : labels.share;
 }
+
+export function holdingWeightBasis(locale: "zh" | "en") {
+  return locale === "zh"
+    ? "占全部投资账户价值的比例，包含现金"
+    : "Share of total value across all investment accounts, including cash";
+}

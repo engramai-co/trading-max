@@ -146,34 +146,6 @@
   .mx-holdings-sort {
     display: block;
   }
-  .mx-holding-mobile {
-    display: block;
-    width: 100%;
-    border: 0;
-    border-bottom: 1px solid var(--mx-border);
-    background: transparent;
-    text-align: left;
-    color: inherit;
-    padding: 17px 0;
-  }
-  .mx-holding-mobile:last-child {
-    border-bottom: 0;
-  }
-  .mx-holding-mobile > div {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-  }
-  .mx-holding-mobile footer {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    justify-content: space-between;
-    margin-top: 12px;
-    font-size: 12px;
-    color: var(--mx-muted);
-  }
   .mx-search-input {
     width: 100%;
   }

@@ -1,6 +1,5 @@
 "use client";
 
-import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement as el, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -12,7 +11,9 @@ import { HoldingDetail } from "./holding-detail";
 import { HoldingsWorkspace } from "./holdings";
 import { OverviewHoldings } from "./overview-holdings";
 
-const { day, positions } = vi.hoisted(() => ({ day: "2026-11-26", positions: [] as Holding[] }));
+const { day, positions, recordLayout } = vi.hoisted(() => ({
+  day: "2026-11-26", positions: [] as Holding[], recordLayout: { compact: false },
+}));
 const holding: Holding = {
   ticker: "SYN", name: "Synthetic US stock", account: "A", listingMarket: "US",
   isFund: false, quantity: 2, currentPrice: 25, priceCurrency: "USD",
@@ -30,6 +31,7 @@ vi.mock("@/lib/dashboard-lenses", () => ({
 vi.mock("./route-state", () => ({ useRouteState: () => ({ params: new URLSearchParams(), update: vi.fn() }) }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
 vi.mock("./current-day", () => ({ useCurrentDay: () => ({ today: day, now: Date.parse(day) }) }));
+vi.mock("./holdings-layout", () => ({ useCompactRecords: () => recordLayout.compact }));
 vi.mock("@/ui/pointer", () => ({ useFinePointer: () => true }));
 vi.mock("@/components/ui/hover-card", () => ({
   // Mount the preview inline for this server render. Playwright checks the live portal.
@@ -39,8 +41,7 @@ vi.mock("@/components/ui/hover-card", () => ({
 
 function render(child: ReactNode) {
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return renderToStaticMarkup(el(MantineProvider, {},
-    el(QueryClientProvider, { client: query }, el(LocaleProvider, { children: child }))));
+  return renderToStaticMarkup(el(QueryClientProvider, { client: query }, el(LocaleProvider, { children: child })));
 }
 
 it("replaces the overview desktop cell and phone reading without recoloring a normal zero", () => {
@@ -59,7 +60,15 @@ it("keeps the holdings day column and phone line when every closed reading lacks
   positions.splice(0, positions.length, holding);
   const html = render(el(HoldingsWorkspace));
   expect(html).toContain(closed + "</td>");
-  expect(html).toContain('class="mx-holding-day">今日 ' + closed + "</small>");
+  expect(html).not.toContain("mx-mobile-holdings");
+  recordLayout.compact = true;
+  try {
+    const compact = render(el(HoldingsWorkspace));
+    expect(compact).toContain('class="mx-holding-day">今日 ' + closed + "</small>");
+    expect(compact).not.toContain("mx-desktop-holdings");
+  } finally {
+    recordLayout.compact = false;
+  }
 });
 
 it("shows the closure in the drawer’s day move and keeps its unrealized move", () => {

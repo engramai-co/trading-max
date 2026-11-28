@@ -2,7 +2,7 @@
 
 import { HoverCard, HoverCardContent } from "@/components/ui/hover-card";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useLocale, type Locale } from "@/components/locale-provider";
 import { inRange } from "@/lib/portfolio/nav";
 import type { ResearchPriceSeries } from "@/lib/types";
@@ -134,6 +134,7 @@ export function SecurityPeek({
   session,
   quote,
   range = "3M",
+  portalContainer,
   children,
 }: {
   ticker?: string | null;
@@ -142,15 +143,18 @@ export function SecurityPeek({
   session?: PeekSession;
   quote?: PeekQuote;
   range?: PeekRange;
+  portalContainer?: RefObject<HTMLElement | null>;
   children: ReactNode;
 }) {
   const pointer = useFinePointer();
   if (!pointer || !ticker || ticker === "—") return <>{children}</>;
-  return <Peek ticker={ticker} priceTicker={priceTicker} position={position} session={session} quote={quote} range={range}>{children}</Peek>;
+  return <Peek ticker={ticker} priceTicker={priceTicker} position={position} session={session} quote={quote}
+    range={range} portalContainer={portalContainer}>{children}</Peek>;
 }
 
-function Peek({ ticker, priceTicker, position, session, quote, range, children }: {
+function Peek({ ticker, priceTicker, position, session, quote, range, portalContainer, children }: {
   ticker: string; priceTicker?: string | null; position?: PeekPosition; session?: PeekSession; quote?: PeekQuote; range: PeekRange; children: ReactNode;
+  portalContainer?: RefObject<HTMLElement | null>;
 }) {
   const description = useId();
   const [opened, setOpened] = useState(false);
@@ -204,7 +208,7 @@ function Peek({ ticker, priceTicker, position, session, quote, range, children }
         onPointerLeave={() => schedule(false)}>
         {children}
       </div>
-      <HoverCardContent id={description} anchor={target} align="start" alignOffset={0} sideOffset={6}
+      <HoverCardContent id={description} anchor={target} align="start" alignOffset={0} sideOffset={6} portalContainer={portalContainer}
         className="mx-peek" onClick={(event) => event.stopPropagation()}
         onPointerEnter={cancel} onPointerLeave={() => schedule(false)}>
         {session ? <SessionPeek ticker={ticker} position={position} session={session} /> :

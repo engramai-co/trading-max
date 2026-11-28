@@ -136,7 +136,7 @@ test("an undated ISA quote shows the price and its missing time on both position
   const detail = page.getByRole("dialog");
   await expect(detail.locator(".mx-position-summary")).toContainText("£7.00");
   await expect(detail.locator(".mx-position-summary")).toContainText("Time unavailable");
-  await detail.locator("summary").filter({hasText:"Quote and calculation"}).click();
+  await detail.getByRole("button", { name: "Quote and calculation" }).click();
   await expect(detail.getByText("Time unavailable",{exact:true})).toHaveCount(2);
   if (process.env.TM_INSPECTION_SHOTS) {
     await page.screenshot({path:join(process.env.TM_INSPECTION_SHOTS,(isMobile ? "phone" : "desktop")+"-undated-isa.png")});
@@ -209,7 +209,7 @@ for (const locale of ["zh", "en"] as const) {
       await target.focus();
       await target.press("Enter");
       const dialog = page.getByRole("dialog");
-      await dialog.locator("summary").filter({ hasText: /报价与计算|Quote and calculation/ }).press("Enter");
+      await dialog.getByRole("button", { name: /报价与计算|Quote and calculation/ }).press("Enter");
       const fx = dialog.getByText(/^(汇率影响|FX impact)$/);
       await expect(fx).toBeVisible();
       await expect(dialog.getByText(/[-−]£3\.25/)).toBeVisible();
@@ -351,7 +351,7 @@ test("retained ISA peek isolates same-ETF quotes across accounts and publication
       });
     }
     const json = path.endsWith("/health") ? { service: "trading_max-api", status: "ok", latestRunId }
-      : path.endsWith("/profile") ? { accountLabels: {} }
+      : path.endsWith("/profile") ? { accountLabels: { A: "Trading account", B: "Long-term ISA" } }
         : path.endsWith("/refresh/attention") ? { checkedAt: brokerAsOf, issues: [] }
           : path.endsWith("/research/shell") ? { status: { runId: latestRunId, overall: "fresh", artifacts: [] }, watchlistCategories: [], instruments: [] }
             : {};
@@ -360,13 +360,13 @@ test("retained ISA peek isolates same-ETF quotes across accounts and publication
 
   const rows = isMobile ? page.locator(".mx-mobile-holdings button") : page.getByRole("row");
   await page.goto("/holdings");
-  const latestIsaRow = rows.filter({ hasText: "SYNETF" }).filter({ hasText: /Stocks\sISA/ });
+  const latestIsaRow = rows.filter({ hasText: "SYNETF" }).filter({ hasText: /Long-term ISA/ });
   await expect(latestIsaRow).toContainText("£130.00");
   if (!isMobile) {
     await latestIsaRow.locator(".mx-peek-target").hover();
     const peek = page.locator(".mx-peek:visible");
     await expect(peek).toContainText("£130.00");
-    await expect(peek).toContainText("Stocks\u00a0ISA");
+    await expect(peek).toContainText("Long-term ISA");
     await expect(peek.locator(`time[datetime="${isaLatestAt}"]`)).toHaveText("Today 16:25");
     await expect(peek).not.toContainText("£125.00");
     await expect(peek).not.toContainText("£115.50");
@@ -374,7 +374,7 @@ test("retained ISA peek isolates same-ETF quotes across accounts and publication
 
   await page.goto(`/holdings?account=B&snapshotId=${retainedRunId}&evidence=list_holdings`);
   const accountSelect = page.getByRole("combobox", { name: "Choose account" });
-  await expect(accountSelect).toHaveText("Stocks\u00a0ISA");
+  await expect(accountSelect).toHaveText("Long-term ISA");
   const retainedIsaRows = rows.filter({ hasText: "SYNETF" });
   await expect(retainedIsaRows).toHaveCount(1);
   await expect(retainedIsaRows).toContainText("£115.50");
@@ -384,7 +384,7 @@ test("retained ISA peek isolates same-ETF quotes across accounts and publication
     const peek = page.locator(".mx-peek:visible");
     await expect(peek).toContainText("£115.50");
     await expect(peek).toContainText("+1.50%");
-    await expect(peek).toContainText("Stocks\u00a0ISA");
+    await expect(peek).toContainText("Long-term ISA");
     await expect(peek).toContainText("Cited snapshot");
     await expect(peek.locator(`time[datetime="${isaRetainedAt}"]`)).toHaveText("25 Nov 16:10");
     await expect(peek).not.toContainText("£110.00");
@@ -397,7 +397,7 @@ test("retained ISA peek isolates same-ETF quotes across accounts and publication
   await page.getByRole("tab", { name: "Look-through", exact: true }).click();
   await expect(page).toHaveURL(/account=B/);
   await expect(page).toHaveURL(/view=lookthrough/);
-  await expect(page.locator(".mx-exposure-denominator")).toHaveText("of invested assets across all investment accounts");
+  await expect(page.locator(".mx-exposure-denominator")).toHaveText("of invested assets across Trading account and Long-term ISA");
   await expect(page.getByRole("button", { name: /SYNUN/ }).first()).toBeVisible();
   expect(lookthroughUrls.length).toBeGreaterThan(0);
   expect(lookthroughUrls.every((url) => !url.searchParams.has("account"))).toBe(true);
@@ -407,7 +407,7 @@ test("retained ISA peek isolates same-ETF quotes across accounts and publication
   await page.getByRole("tab", { name: "Direct holdings", exact: true }).click();
   await expect(page).toHaveURL(/account=B/);
   await expect(page).not.toHaveURL(/view=lookthrough/);
-  await expect(accountSelect).toHaveText("Stocks\u00a0ISA");
+  await expect(accountSelect).toHaveText("Long-term ISA");
   await expect(retainedIsaRows).toHaveCount(1);
   await expect(retainedIsaRows).toContainText("£115.50");
   await expect(retainedIsaRows.locator(".mx-holding-quote-basis time")).toHaveAttribute("datetime", isaRetainedAt);
@@ -464,4 +464,66 @@ test("WebKit landscape confines direct holdings to their own scroll region", asy
   await expect(region).toBeVisible();
   expect(await region.evaluate((node) => node.scrollWidth)).toBeGreaterThan(await region.evaluate((node) => node.clientWidth));
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(845);
+});
+
+test("direct filters announce results and restore the search focus when cleared", async ({ page, isMobile }) => {
+  test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local fixture.");
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  await syntheticHoldings(page);
+  await page.goto("/holdings");
+
+  const search = page.getByRole("searchbox", { name: "Filter holdings" });
+  const selector = isMobile ? ".mx-mobile-holdings" : ".mx-desktop-holdings";
+  const otherSelector = isMobile ? ".mx-desktop-holdings" : ".mx-mobile-holdings";
+  await expect(page.locator(selector)).toContainText("2 units");
+  await expect(page.locator(otherSelector)).toHaveCount(0);
+  if (isMobile) {
+    const basis = page.getByRole("button", { name: "Weight explained", exact: true });
+    await expect(page.locator(selector).getByRole("button", { name: /SYNUK/ })).not.toHaveAccessibleName(/including cash/);
+    await basis.tap();
+    const help = page.getByRole("dialog", { name: "Weight", exact: true });
+    await expect(help.getByText("Share of total value across all investment accounts, including cash")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(basis).toBeFocused();
+  }
+  const details = page.getByRole("checkbox", { name: isMobile ? "Cost & quote" : "Cost & FX" });
+  await expect(details).toBeChecked();
+  await details.press("Space");
+  await expect(details).not.toBeChecked();
+  await expect(page.getByText("Broker snapshot ·", { exact: false })).toHaveCount(0);
+
+  await search.fill("SYNUK");
+  await expect(page.getByRole("status").filter({ hasText: "1 / 2 holdings" })).toHaveCount(1);
+  await page.getByRole("button", { name: "Clear search" }).press("Enter");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("");
+  await expect(page.getByRole("status").filter({ hasText: "2 / 2 holdings" })).toHaveCount(1);
+
+  await search.fill("no such holding");
+  await expect(page.getByRole("status").filter({ hasText: "No matching holdings" })).toHaveCount(1);
+  await page.getByRole("button", { name: "Clear filters" }).press("Space");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("");
+});
+
+test("the earnings date exposes its research snapshot from a holding detail", async ({ page }) => {
+  test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local fixture.");
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  await syntheticHoldings(page);
+  const generatedAt = "2026-11-25T15:10:00Z";
+  await page.route("**/api/backend/research/SYNUS/lens/overview?**", (route) => route.fulfill({
+    json: { ticker: "SYNUS", generatedAt, nextEarningsDate: "2026-12-02" },
+  }));
+  await page.goto("/holdings");
+  await page.getByRole("button", { name: /SYNUS/ }).press("Enter");
+  const holding = page.getByRole("dialog", { name: "Holding detail" });
+  const earnings = holding.getByRole("button", { name: "Next earnings · 2 Dec" });
+  await expect(earnings).toBeVisible();
+  await earnings.press("Space");
+  const evidence = page.getByRole("dialog", { name: "Next earnings" });
+  await expect(evidence).toContainText("Research snapshot");
+  await expect(evidence.locator(`time[datetime="${generatedAt}"]`)).toHaveText("25 Nov 15:10");
+  await page.keyboard.press("Escape");
+  await expect(earnings).toBeFocused();
+  await expect(holding).toBeVisible();
 });

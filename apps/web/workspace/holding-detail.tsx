@@ -1,10 +1,11 @@
 "use client";
 
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, ChevronRight } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { useLocale } from "@/components/locale-provider";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import type { Holding } from "@/lib/types";
 import { formatCalendarDate, formatDateTime } from "@/ui/formatters";
 import { currency, number, percent, tone } from "./data";
@@ -14,7 +15,7 @@ import { Facts, Help, Instrument, Metric, Tag, useCopy } from "./foundation";
 import { etfDetailQuery, etfPortfolioQuery, fieldEvidence, findETF, overlapDisplay, trackingDisplay } from "./etf-data";
 import { researchLensQuery } from "./research-queries";
 import { EvidenceReading, useEvidenceTime } from "./etf-reading";
-import { holdingQuantityUnit, holdingQuote } from "./holding-detail-data";
+import { holdingQuantityUnit, holdingQuote, holdingWeightBasis } from "./holding-detail-data";
 import Link from "./link";
 
 function PositionMove({ label, amount, ratio, closed }: {
@@ -37,6 +38,19 @@ function PositionMove({ label, amount, ratio, closed }: {
         )}
       </dd>
     </div>
+  );
+}
+
+function PositionDisclosure({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Collapsible className="mx-position-calculation">
+      <CollapsibleTrigger render={<Button variant="ghost" fullWidth
+        className="group/disclosure justify-start gap-1 px-0 text-xs whitespace-normal text-start hover:text-link" />}>
+        <ChevronRight size={12} aria-hidden="true" className="group-data-[panel-open]/disclosure:rotate-90" />
+        {label}
+      </CollapsibleTrigger>
+      <CollapsibleContent keepMounted>{children}</CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -79,6 +93,7 @@ export function HoldingDetail({ holding, account, positionAsOf, runId, today, no
   const unit = holdingQuantityUnit(holding.isFund, locale, holding.quantity);
   const quantity = number(holding.quantity, 5);
   const weight = percent(holding.allocationPct);
+  const weightLabel = t("组合占比", "Portfolio weight");
   const dilutedCostLabel = holding.isFund ? t("摊薄成本 / 份", "Diluted cost / unit") : t("摊薄成本 / 股", "Diluted cost / share");
   return (
     <div className="mx-position-detail">
@@ -93,7 +108,9 @@ export function HoldingDetail({ holding, account, positionAsOf, runId, today, no
         <Metric label={t("券商快照报价", "Broker snapshot price")} value={quote.price}
           note={positionAsOf ? <time dateTime={positionAsOf}>{formatDateTime(positionAsOf, locale, timeZone, now)}</time> : t("时间未提供", "Time unavailable")} />
         <Metric label={t("买入总成本", "Total purchase cost")} value={currency(holding.costGbp, "GBP", 2)} />
-        <Metric label={t("组合占比", "Portfolio weight")} value={weight} />
+        <Metric label={<Help label={weightLabel} triggerContent={weightLabel}>
+          <p>{holdingWeightBasis(locale)}</p>
+        </Help>} value={weight} />
       </div>
       <div className="mx-position-impact">
         <Metric label={t("当前市值", "Current market value")} value={currency(holding.currentValueGbp, "GBP", 2)} />
@@ -116,10 +133,9 @@ export function HoldingDetail({ holding, account, positionAsOf, runId, today, no
       ]} />
       {holding.isFund && runId ? <FundPosition holding={holding} runId={runId} />
         : !holding.isFund && <NextStockEvent ticker={holding.ticker} runId={runId} today={today} now={now} />}
-      <details className="mx-position-calculation">
-        <summary>{t("报价与计算", "Quote and calculation")}</summary>
+      <PositionDisclosure label={t("报价与计算", "Quote and calculation")}>
         <Facts rows={calculation} />
-      </details>
+      </PositionDisclosure>
       <div className="mx-position-actions">
         <Link href={researchHref} data-slot="button" className={buttonVariants()}>
           {t("查看研究", "View research")}
@@ -138,12 +154,19 @@ export function HoldingDetail({ holding, account, positionAsOf, runId, today, no
 
 function NextStockEvent({ ticker, runId, today, now }: { ticker: string; runId?: string; today: string; now: number }) {
   const t = useCopy();
-  const { locale } = useLocale();
+  const { locale, timeZone } = useLocale();
   const { data } = useQuery(researchLensQuery(ticker, "overview", runId, "summary"));
   const date = data?.nextEarningsDate;
   if (!date || date < today) return null;
   const label = t("下次财报", "Next earnings");
-  return <Facts rows={[[label, <time key="earnings" dateTime={date} title={t("研究快照", "Research snapshot") + " · " + data.generatedAt}>{formatCalendarDate(date, locale, now)}</time>]]} />;
+  const displayedDate = formatCalendarDate(date, locale, now);
+  return <Facts rows={[[label, <Help key="earnings" label={label}
+    triggerLabel={label + " · " + displayedDate}
+    triggerContent={<time dateTime={date}>{displayedDate}</time>}>
+    <p>{t("研究快照", "Research snapshot")} · <time dateTime={data.generatedAt}>
+      {formatDateTime(data.generatedAt, locale, timeZone, now)}
+    </time></p>
+  </Help>]]} />;
 }
 
 function FundPosition({ holding, runId }: { holding: Holding; runId: string }) {
@@ -182,8 +205,7 @@ function FundPosition({ holding, runId }: { holding: Holding; runId: string }) {
     <>
       {fundRows.length > 0 && <Facts rows={fundRows} />}
       {unavailable.length > 0 && <p className="mx-muted">{t("基金资料未齐：", "Fund data missing: ")}{unavailable.join(t("、", ", "))}</p>}
-      <details className="mx-position-calculation">
-        <summary>{t("基金底层持仓", "Underlying holdings")}</summary>
+      <PositionDisclosure label={t("基金底层持仓", "Underlying holdings")}>
         {reading?.holdingsState === "holdings-stale" && <Tag tone="warn">{t("持仓未更新", "Holdings stale")}</Tag>}
         {top.length ? <>
           <Help label={t("发行商持仓权重", "Issuer holdings weights")}>
@@ -196,7 +218,7 @@ function FundPosition({ holding, runId }: { holding: Holding; runId: string }) {
             : reading?.holdingsState === "data-failed" || detail.isError ? t("持仓数据读取失败", "Holdings data failed")
             : t("暂无持仓披露", "No holdings disclosure")
         }</p>}
-      </details>
+      </PositionDisclosure>
     </>
   );
 }

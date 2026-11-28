@@ -15,11 +15,6 @@
       "@mantine/core": [
         "createTheme"
       ]
-    },
-    "workspace/holding-market-closed.test.ts": {
-      "@mantine/core": [
-        "MantineProvider"
-      ]
     }
   }
 }

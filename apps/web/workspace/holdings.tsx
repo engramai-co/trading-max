@@ -1,12 +1,14 @@
 "use client";
 
+import { Card } from "@/components/ui/card";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceSheet } from "./overlay";
 import { SearchInput } from "@/components/ui/search-input";
 import { useAssistantPageContext } from "./assistant/context";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ArrowDown, Search } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
+import { useCompactRecords } from "./holdings-layout";
 import { Button, CloseButton } from "@/components/ui/button";
 import { useAllocationChartColours } from "@/ui/charts/palette";
 import { usePublicationFailure } from "@/ui/publication-provider";
@@ -31,16 +33,18 @@ import {
   Pending,
   QueryError,
   QueryReadStatus,
+  StatusMessage,
   TabPanel,
   Tabs,
   TabsScope,
   Tag,
+  Tip,
   UpdateFailure,
   useCopy,
 } from "./foundation";
 import { Lookthrough } from "./look-through";
 import { HoldingDetail } from "./holding-detail";
-import { holdingPeekQuote, holdingPositionAsOf } from "./holding-detail-data";
+import { holdingPeekQuote, holdingPositionAsOf, holdingQuantityUnit, holdingWeightBasis } from "./holding-detail-data";
 import { useRouteState } from "./route-state";
 import { SecurityPeek } from "./security-peek";
 import { accountName, useWorkspaceProfile } from "./profile";
@@ -87,6 +91,7 @@ function Positions() {
   const failure = query.isRefetchError ? { updatedAt: query.dataUpdatedAt, retry: query.refetch } : publicationFailure;
   const search = params.get("q") ?? "";
   const searchInput = useRef<HTMLInputElement>(null);
+  const weightBasisId = useId();
   const requestedSort = holdingSort(params.get("positionSort"));
   const detailTrigger = useRef<HTMLButtonElement>(null);
   const [selected, setSelected] = useState<{ holding: Holding; runId?: string; positionAsOf?: string | null; scope: string } | null>(null);
@@ -102,6 +107,9 @@ function Positions() {
   const [limit, setLimit] = useState(20);
   const [detailed, setDetailed] = useState(true);
   const [sortStatus, setSortStatus] = useState("");
+  const [hasSearched, setHasSearched] = useState(false);
+  const [recordProbe, setRecordProbe] = useState<HTMLSpanElement | null>(null);
+  const compactRecords = useCompactRecords(recordProbe);
   const { today, now } = useCurrentDay();
   const scoped = useMemo(
     () =>
@@ -116,9 +124,25 @@ function Positions() {
   const direction = holdingSortDirection(sort, params.get("direction"));
   const ascending = direction === "asc";
   const matching = search.toLowerCase().trim();
-  const rows = scoped
-    .filter(holding => (holding.ticker + " " + holding.name).toLowerCase().includes(matching))
+  const searchable = useMemo(() => scoped.map((holding) => ({
+    holding,
+    text: (holding.ticker + " " + holding.name).toLowerCase(),
+  })), [scoped]);
+  const rows = searchable.filter(({ text }) => text.includes(matching))
+    .map(({ holding }) => holding)
     .sort((a, b) => compareHoldings(a, b, sort, direction));
+  const visibleRows = rows.slice(0, limit);
+  const noMatches = t("没有匹配的持仓", "No matching holdings");
+  const weightBasis = holdingWeightBasis(locale);
+  const quantityLabel = (holding: Holding) =>
+    number(holding.quantity, 4) + " " + holdingQuantityUnit(holding.isFund, locale, holding.quantity);
+
+  function clearSearch() {
+    setHasSearched(true);
+    setLimit(20);
+    update({ q: null });
+    searchInput.current?.focus({ preventScroll: true });
+  }
   const positionStamp = (holding: Holding) => holdingPositionAsOf(holding, positionData);
   const snapshotBasis = (holding: Holding) => {
     const at = positionStamp(holding);
@@ -177,19 +201,23 @@ function Positions() {
   }
 
   function sortHeading(key: HoldingSort, numeric = false) {
-    return <TableHead scope="col" className={numeric ? "mx-align-right" : undefined}
-      aria-sort={sort === key ? (ascending ? "ascending" : "descending") : undefined}>
-      <Button type="button" className={`tm-table-sort w-full px-2 text-muted-foreground ${numeric ? "justify-end" : "justify-start"}`} variant="ghost" size="table"
+    const control = <Button type="button" className={`tm-table-sort w-full px-2 text-muted-foreground ${numeric ? "justify-end" : "justify-start"}`} variant="ghost" size="table"
+        aria-describedby={key === "allocation" ? weightBasisId : undefined}
         onClick={() => changeSort(key, sort === key ? (ascending ? "desc" : "asc") : holdingSortDirection(key, null))}>
         {sortLabels[key]}
         {sort === key && <ArrowDown aria-hidden="true" size={16} className="-mx-[2px] shrink-0" />}
-      </Button>
+      </Button>;
+    return <TableHead scope="col" className={numeric ? "mx-align-right" : undefined}
+      aria-sort={sort === key ? (ascending ? "ascending" : "descending") : undefined}>
+      {key === "allocation"
+        ? <Tip label={weightBasis} describes={false} decorative>{control}</Tip>
+        : control}
     </TableHead>;
   }
   if (cited && query.isError) return <Empty title={t("引用的数据版本暂不可用","Cited publication unavailable")} />;
   return (
     <>
-          <div className="mx-panel mx-holdings-summary">
+          <Card as="div" className="mx-holdings-summary">
             <div className="mx-toolbar">
               <SelectPicker
                 aria-label={t("选择账户", "Choose account")}
@@ -229,8 +257,10 @@ function Positions() {
                 value={`${scoped.filter((h) => h.pnlGbp > 0).length} / ${scoped.length}`}
               />
             </div>}
-          </div>
+          </Card>
           <Panel className="mx-holdings-list tm-table-variants">
+            <span className="tm-table-mode-probe" ref={setRecordProbe} aria-hidden="true" />
+            <span className="sr-only" id={weightBasisId}>{weightBasis}</span>
             <div className="mx-toolbar">
               <SearchInput
                 className="mx-search-input"
@@ -240,6 +270,7 @@ function Positions() {
                 leading={<Search aria-hidden="true" size={18} />}
                 value={search}
                 onChange={(e) => {
+                  setHasSearched(true);
                   setLimit(20);
                   update({ q: e.currentTarget.value || null });
                 }}
@@ -247,14 +278,14 @@ function Positions() {
                   search && (
                     <CloseButton
                       aria-label={t("清除搜索", "Clear search")}
-                      onClick={() => { update({ q: null }); searchInput.current?.focus(); }}
+                      onClick={clearSearch}
                     />
                   )
                 }
               />
               <div className="flex flex-wrap items-center gap-mx-sm">
                 <Checkbox
-                  label={t("成本与汇率", "Cost & FX")}
+                  label={compactRecords ? t("成本与报价", "Cost & quote") : t("成本与汇率", "Cost & FX")}
                   checked={detailed}
                   onCheckedChange={(checked) => setDetailed(checked)}
                 />
@@ -276,9 +307,17 @@ function Positions() {
                     changeSort(holdingSort(key), order === "asc" ? "asc" : "desc");
                   }}
                 />
+                {compactRecords && <Help label={t("占比", "Weight")}>
+                  <p>{weightBasis}</p>
+                </Help>}
               </div>
             </div>
             <p role="status" className="sr-only">{sortStatus}</p>
+            <StatusMessage message={positionData && (search || hasSearched)
+              ? rows.length || !search
+                ? rows.length + " / " + scoped.length + t(" 条持仓", " holdings")
+                : noMatches
+              : undefined} />
             <QueryReadStatus key={cited ?? "live"} failed={!positionData && query.isError}
               refreshFailed={!!failure?.updatedAt} ready={!!positionData} error={query.error} />
             {query.isPending ? (
@@ -287,7 +326,7 @@ function Positions() {
               <QueryError retry={query.refetch} error={query.error} />
             ) : rows.length ? (
               <>
-                <Table containerProps={{ className: "mx-table-wrap mx-desktop-holdings tm-table-wide" }} label={t("直接持仓", "Direct holdings")} className="mx-table">
+                {!compactRecords ? <Table containerProps={{ className: "mx-table-wrap mx-desktop-holdings tm-table-wide mx-holdings-active" }} label={t("直接持仓", "Direct holdings")} className="mx-table">
                   <TableHeader>
                     <TableRow>
                       {sortHeading("ticker")}
@@ -320,11 +359,13 @@ function Positions() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {rows.slice(0, limit).map((h) => (
+                    {visibleRows.map((h) => (
                       <TableRow key={h.account + ":" + h.ticker}>
                         <TableHead scope="row">
                           <button
+                            type="button"
                             className="mx-table-button"
+                            aria-haspopup="dialog"
                             onClick={(event) => selectHolding(h, event.currentTarget)}
                           >
                             <span className="sr-only">{t("查看持仓 ", "View holding ")}</span>
@@ -364,7 +405,7 @@ function Positions() {
                             {currency(h.currentValueGbp, "GBP", 2)}
                           </strong>
                           <small>
-                            {number(h.quantity, 4)} {number(h.quantity, 4) === "1" ? t("股", "share") : t("股", "shares")}
+                            {quantityLabel(h)}
                           </small>
                         </TableCell>
                         {hasDay && (
@@ -423,12 +464,13 @@ function Positions() {
                       </TableRow>
                     ))}
                   </TableBody>
-                </Table>
-                <div className="mx-mobile-holdings tm-table-compact">
-                  {rows.slice(0, limit).map((h) => (
+                </Table> : <div className="mx-mobile-holdings tm-table-compact mx-holdings-active">
+                  {visibleRows.map((h) => (
                     <button
-                      key={h.account + h.ticker}
+                      type="button"
+                      key={h.account + ":" + h.ticker}
                       className="mx-holding-mobile"
+                      aria-haspopup="dialog"
                       onClick={(event) => selectHolding(h, event.currentTarget)}
                     >
                       <div>
@@ -456,7 +498,7 @@ function Positions() {
                       <footer>
                         <span>
                           {accountName(profile, h.account)} ·{" "}
-                          {number(h.quantity, 4)} {number(h.quantity, 4) === "1" ? t("股", "share") : t("股", "shares")}
+                          {quantityLabel(h)}
                         </span>
                         <span className="mx-weight">
                           <span className="mx-mini-bar" aria-hidden="true">
@@ -480,7 +522,7 @@ function Positions() {
                       )}
                     </button>
                   ))}
-                </div>
+                </div>}
                 {rows.length > limit && (
                   <Button
                     variant="ghost"
@@ -496,7 +538,7 @@ function Positions() {
               <Empty
                 title={
                   search
-                    ? t("没有匹配的持仓", "No matching holdings")
+                    ? noMatches
                     : t("这个账户还没有持仓", "No holdings in this account")
                 }
                 description={t(
@@ -507,7 +549,7 @@ function Positions() {
                   search && (
                     <Button
                       variant="secondary"
-                      onClick={() => update({ q: null })}
+                      onClick={clearSearch}
                     >
                       {t("清除筛选", "Clear filters")}
                     </Button>
@@ -520,7 +562,8 @@ function Positions() {
         open={selected !== null && selected.scope === account}
         onClose={() => setSelected(null)}
         title={t("持仓明细", "Holding detail")}
-        finalFocus={detailTrigger}
+        finalFocus={() => detailTrigger.current?.isConnected
+          ? detailTrigger.current : searchInput.current ?? true}
         closeLabel={t("关闭持仓明细", "Close holding detail")}
         className="mx-position-drawer"
       >

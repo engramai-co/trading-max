@@ -2,9 +2,6 @@ import type { Locale } from "@/components/locale-provider";
 import type { LookthroughPosition } from "@/lib/types";
 import { countryCode, countryName, industryName } from "./exposure-names";
 
-/** Rows mounted per yielded batch during incremental expansion. */
-export const LOOKTHROUGH_BATCH_SIZE = 50;
-
 type OwnershipCategory = "direct" | "indirect" | "both";
 export type LookthroughOwnership = "all" | OwnershipCategory;
 export type LookthroughSort = "total" | "direct" | "indirect" | "name";
@@ -74,7 +71,7 @@ export function prepareLookthroughPositions(
   const industryCache = new Map<string, string>();
   const sectorSet = new Set<string>();
   const countryMap = new Map<string, LookthroughOption>();
-  const seenKeys = new Set<string>();
+  const keyOccurrences = new Map<string, number>();
 
   const getCountryKey = (raw: string | null | undefined) => {
     const k = raw ?? "";
@@ -127,8 +124,11 @@ export function prepareLookthroughPositions(
     else if (indirect > 0 && direct === 0) ownership = "indirect";
     else if (direct > 0 && indirect > 0) ownership = "both";
 
-    const key = p.entityId && !seenKeys.has(p.entityId) ? `entity:${p.entityId}` : `row:${i}`;
-    seenKeys.add(p.entityId);
+    const identity = p.entityId ? `entity:${p.entityId}`
+      : p.isin ? `isin:${p.isin}` : p.ticker ? `ticker:${p.ticker}` : `name:${p.name}`;
+    const occurrence = keyOccurrences.get(identity) ?? 0;
+    keyOccurrences.set(identity, occurrence + 1);
+    const key = JSON.stringify([identity, occurrence]);
 
     const searchText = [
       p.name,

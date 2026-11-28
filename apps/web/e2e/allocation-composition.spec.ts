@@ -206,6 +206,9 @@ test.describe("company composition", () => {
     await expect(pages).toBeVisible();
     await search.fill("CO40");
     await expect(page.getByRole("button", { name: /Synthetic Company 40/ })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Company view", exact: true })
+      .getByRole("button", { name: /Unfiltered portfolio/ })).toBeVisible();
+    await expect(page.getByText("Composition across all investment accounts", { exact: true })).toHaveCount(0);
     await expect(details).toContainText("Alpha Corporation");
     await expect(details).toContainText("50.0%");
     await page.getByRole("group", { name: "Company view", exact: true }).getByRole("button", { name: "Rank", exact: true }).click();

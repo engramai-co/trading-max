@@ -4,6 +4,20 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.90.0] - 2026-11-28
+
+### Changed
+
+- On phones, tap the help button beside the Holdings sort to see how **Weight** is calculated. The detailed view is labelled **Cost & quote**, and ETF quantities are shown in units.
+- When you open Look-through from one account, the basis line names both investment accounts using your configured labels. When filters are active, **Unfiltered portfolio** identifies the composition view.
+- In **Sources & coverage**, open **Invested asset coverage** to see the amounts behind both it and **GICS eligible asset coverage**.
+
+### Fixed
+
+- Filtering a large Look-through list stays responsive while **Show all** is adding rows and after the full list appears.
+- A Look-through refresh keeps keyboard focus on the same company when its rank changes.
+- Holding details show long company names in full. Tap the next earnings date or open it with the keyboard to see the research snapshot time.
+
 ## [1.89.0] - 2026-11-28
 
 ### Changed
