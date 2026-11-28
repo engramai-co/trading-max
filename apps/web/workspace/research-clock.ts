@@ -6,6 +6,15 @@ import { scheduleExpired } from "./research-price-basis";
 
 type Quote = NonNullable<Parameters<typeof scheduleExpired>[0]> & { timezone?: string | null };
 
+export function watchResearchClock(check: () => void) {
+  const timer = window.setInterval(check, 60_000);
+  window.addEventListener("focus", check);
+  return () => {
+    window.clearInterval(timer);
+    window.removeEventListener("focus", check);
+  };
+}
+
 const dateFormats = new Map<string, Intl.DateTimeFormat | null>();
 
 /** A calendar date (YYYY-MM-DD) in an exchange's time zone; UTC's when the zone is unknown. */
@@ -58,14 +67,13 @@ export function useLensRefresh(ticker: string, quote: Quote | undefined) {
   const [, setTurns] = useState(0);
   useEffect(() => {
     let last = lensDay(quote, new Date());
-    const timer = window.setInterval(() => {
+    return watchResearchClock(() => {
       const next = lensDay(quote, new Date());
       if (lensTurned(last, next)) {
         void client.invalidateQueries({ queryKey: ["workspace-research", ticker] });
         setTurns((turns) => turns + 1);
       }
       last = next;
-    }, 60_000);
-    return () => window.clearInterval(timer);
+    });
   }, [client, quote, ticker]);
 }

@@ -2,7 +2,8 @@
 
 import { WorkspaceDialog } from "./overlay";
 import { useResearchChartWindow } from "./assistant/context";
-import { useBreakpoint } from "@/lib/hooks";
+import { useBreakpoint, useMediaQuery } from "@/lib/hooks";
+import { BREAKPOINTS } from "@/lib/breakpoints";
 import { markerHeadroom } from "./assistant/marker-layout";
 import { MomentOverlay, useKeyMoments } from "./assistant/moment-controls";
 import { researchLensQuery, researchPriceQuery } from "./research-queries";
@@ -12,6 +13,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { ChevronDown, Minus, Plus } from "lucide-react";
 import { Toolbar } from "@base-ui/react/toolbar";
 import { ChartToolbar } from "./chart-toolbar";
+import { CompactRangeControl } from "./dashboard-controls";
 import { Checkbox, CheckboxGroup } from "@/components/ui/checkbox";
 import { useQuery } from "@tanstack/react-query";
 import type { ECharts, SeriesOption } from "echarts";
@@ -82,6 +84,7 @@ export function PriceHistory({
   const { params, update } = useRouteState("push");
   const ranges = priceRanges;
   const full = params.get("chart") === "full";
+  const shortPhone = useMediaQuery(`(max-width: ${BREAKPOINTS.phoneMax}px) and (max-height: 740px) and (pointer: coarse)`);
   const range = ranges.includes(params.get("priceRange") ?? "")
     ? params.get("priceRange")!
     : "3M";
@@ -100,6 +103,7 @@ export function PriceHistory({
   const macd = full && params.get("macd") === "on";
   const comparison = params.get("benchmark") ?? "none";
   const [eventTrack, setEventTrack] = useState<boolean>();
+  const [compactActionsContainer, setCompactActionsContainer] = useState<HTMLDivElement | null>(null);
   const chart = useRef<ECharts | null>(null);
   const [selection, setSelection] = useState<number | null>(null);
   const inlineChart = useRef<HTMLDivElement | null>(null);
@@ -327,26 +331,37 @@ export function PriceHistory({
         : {}),
     });
   };
+  const rangeOptions = ranges.filter((v) => full || compactPriceRanges.includes(v) || v === range)
+    .map((value) => ({
+      value, label: value === "ALL" ? t("全部", "All") : value,
+      compact: value === "3M" || value === "YTD" || value === "1Y",
+    }));
+  const rangeProps = {
+    label: t("价格区间", "Price range"),
+    value: range,
+    options: rangeOptions,
+    onChange: (value: string) => {
+      update({ priceRange: value, interval: full && supportsPriceRange(interval, value) ? interval : null });
+      reset();
+    },
+  };
+  const compactActions = compactChart && shortPhone && !full;
+  const commonTools = (
+    <div className={`mx-price-common flex min-w-0 flex-wrap items-center ${compactActions ? "gap-0.5" : "gap-mx-xs"}`}>
+      <Segments label={t("价格样式", "Price style")} value={style} onChange={(v) => update({ priceStyle: v })}
+        options={[{ value: "candles", label: t("K 线", "Candles") }, { value: "line", label: t("线", "Line") }]} />
+      <Checkbox label="SMA" checked={averages}
+        onCheckedChange={(checked) => update({ ma: checked ? "on" : null, highlightMa: null })} />
+      <Checkbox label={t("事件", "Events")} checked={showEvents}
+        onCheckedChange={(checked) => setEventTrack(checked)} />
+    </div>
+  );
   const tools = (
     <div className="mx-price-tools">
-      <Segments
-        label={t("价格区间", "Price range")}
-        value={range}
-        onChange={(v) => {
-          update({ priceRange: v, interval: full && supportsPriceRange(interval, v) ? interval : null });
-          reset();
-        }}
-        options={ranges.filter((v) => full || compactPriceRanges.includes(v) || v === range)
-          .map((v) => ({ value: v, label: v === "ALL" ? t("全部", "All") : v }))}
-      />
-      <div className="mx-price-common flex min-w-0 flex-wrap items-center gap-mx-xs">
-        <Segments label={t("价格样式", "Price style")} value={style} onChange={(v) => update({ priceStyle: v })}
-          options={[{ value: "candles", label: t("K 线", "Candles") }, { value: "line", label: t("线", "Line") }]} />
-        <Checkbox label="SMA" checked={averages}
-          onCheckedChange={(checked) => update({ ma: checked ? "on" : null, highlightMa: null })} />
-        <Checkbox label={t("事件", "Events")} checked={showEvents}
-          onCheckedChange={(checked) => setEventTrack(checked)} />
-      </div>
+      {compactActions
+        ? <CompactRangeControl {...rangeProps} compact />
+        : <Segments {...rangeProps} />}
+      {!compactActions && commonTools}
       {full && <Collapsible className="basis-full">
         <CollapsibleTrigger render={<Button variant="ghost" className="group/disclosure" />}>
           <ChevronDown size={16} aria-hidden="true" className="-rotate-90 group-data-[panel-open]/disclosure:rotate-0" />
@@ -398,7 +413,18 @@ export function PriceHistory({
   const content = (
     <>
       {tools}
+      {compactActions && (
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          {commonTools}
+          <div ref={setCompactActionsContainer} />
+        </div>
+      )}
       <QueryReadStatus key={ticker + interval} label={t("价格走势", "Price history")} failed={!listingUnavailable && query.isError && !priceData} ready={!listingUnavailable && !!priceData && !!points.length} error={query.error} />
+      {!listingUnavailable && query.isError && shown && points.length > 0 && <div className="mx-freshness-group">
+        <Freshness date={dates.at(-1)} />
+        <UpdateFailure updatedAt={shown.updatedAt} retry={query.refetch} />
+      </div>}
+      <div className="mx-data-body" aria-busy={updating || undefined}>
       {listingUnavailable ? (
         <Empty title={t("暂无此上市证券的价格记录", "Price history unavailable for this listing")} />
       ) : query.isPending && !priceData ? (
@@ -411,11 +437,6 @@ export function PriceHistory({
         />
       ) : (
         <>
-          {query.isError && shown && <div className="mx-freshness-group">
-            <Freshness date={dates.at(-1)} />
-            <UpdateFailure updatedAt={shown.updatedAt} retry={query.refetch} />
-          </div>}
-          <div className="mx-data-body" aria-busy={updating || undefined}>
           {full && requested && requested !== interval && (
             <p role="status">
               {t(
@@ -468,6 +489,7 @@ export function PriceHistory({
             customGestures
             initialSelection={selection}
             onSelectionChange={setSelection}
+            actionsContainer={compactActions ? compactActionsContainer : undefined}
             readout={{
               positions: plottedCloses.flatMap((v, index) => v == null ? [] : [index]),
               latest: normalized ? signedPercent(value(points.at(-1)!.close)) : priceFigure(points.at(-1)!.close),
@@ -751,6 +773,10 @@ export function PriceHistory({
               };
             }}
           />
+        </>
+      )}
+      {!listingUnavailable && priceData && points.length > 0 && (
+        <>
           {/* A single series needs no legend; a comparison names both lines. */}
           {comparable && (
             <Legend
@@ -771,7 +797,7 @@ export function PriceHistory({
             </span>
           </div>
           {moments.coverage}
-          {showEvents && <PriceEventTrack moments={moments}
+          {showEvents && <PriceEventTrack technical moments={moments}
             days={full || eventTrack === true ? days : days.filter((day) => day.marker)}
             openEarnings={(event) => update({ view: "analyst", analystView: "events", eventId: event.id, eventDate: event.date, chart: null })}
           />}
@@ -798,14 +824,14 @@ export function PriceHistory({
                   ] as const
                 ).map((key, i) => ({
                   label: [
-                    "Open",
-                    "High",
-                    "Low",
-                    "Close",
-                    "Volume",
+                    t("开盘", "Open"),
+                    t("最高", "High"),
+                    t("最低", "Low"),
+                    t("收盘", "Close"),
+                    t("成交量", "Volume"),
                     "RSI 14",
                     "MACD",
-                    "Signal",
+                    t("信号线", "Signal"),
                   ][i],
                   numeric: true,
                   value: (p: (typeof points)[number]) =>
@@ -816,18 +842,18 @@ export function PriceHistory({
             </ChartRecordsPanel>
           </ChartRecords>
           </div>
-          </div>
         </>
       )}
+      </div>
     </>
   );
   return (
     <>
       <Panel
         bare={compactChart}
-        className={compactChart ? "mx-tech-chart" : undefined}
+        className={compactChart ? `mx-tech-chart${shortPhone ? " mx-tech-chart-short" : ""}` : undefined}
         title={[t("价格走势", "Price history"), quoteUnit(unit).currency].filter(Boolean).join(" · ")}
-        action={<Button ref={fullButton} variant="secondary" onClick={() => toggleFull(true)}>{t("完整图表", "Full chart")}</Button>}
+        action={<Button ref={fullButton} className="max-w-full whitespace-normal" variant="secondary" onClick={() => toggleFull(true)}>{t("完整图表", "Full chart")}</Button>}
         help={<>
           <p>{t(
             "均线与指标按当前 K 线粒度计算：RSI 14 使用 Wilder 平滑，MACD 为 12/26/9。交易和公司事件另列于时间轴，不把当日收盘价当成交价。读数里的涨跌相对前一根 K 线的收盘价，盘中相对前一交易日的最后一根。",

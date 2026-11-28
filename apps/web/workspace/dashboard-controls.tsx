@@ -27,15 +27,29 @@ export function DashboardRanges({ value, onChange, label, intraday = true, custo
   const phone = useBreakpoint("phone");
   const options = PORTFOLIO_RANGES.filter((range) => intraday || range !== "1D")
     .map((range) => ({ value: range, label: rangeName(range, t("全部", "All")), compact: phoneRanges.has(range) }));
+  return <CompactRangeControl label={label} value={value} onChange={onChange} options={options} compact={phone} shortcuts custom={custom} />;
+}
+
+/** Three ranges and a More menu on compact screens, using the same option values. */
+export function CompactRangeControl<T extends string>({ value, onChange, label, options, compact, shortcuts = false, custom = false }: {
+  value: T;
+  onChange: (range: T) => void;
+  label: string;
+  options: { value: T; label: string; compact: boolean }[];
+  compact: boolean;
+  shortcuts?: boolean;
+  custom?: boolean;
+}) {
+  const t = useCopy();
   const more = options.filter((item) => !item.compact);
   const selected = custom ? undefined : more.find((item) => item.value === value);
   const moreLabel = t("更多区间", "More periods");
 
   return (
     <div className="mx-dashboard-ranges">
-      <Segments<Range | ""> label={label} value={custom ? "" : value} onChange={(next) => {
+      <Segments<T | ""> label={label} value={custom ? "" : value} onChange={(next) => {
         if (next) onChange(next);
-      }} options={options} shortcuts compact={phone} />
+      }} options={options} shortcuts={shortcuts} compact={compact} />
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger render={<button className="mx-range-more" data-selected={Boolean(selected)} type="button"
             aria-label={moreLabel + (selected ? " · " + selected.label : "")}>

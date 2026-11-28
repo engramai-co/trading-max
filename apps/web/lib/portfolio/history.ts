@@ -48,7 +48,7 @@ function lastWeekday(day: string) {
   while (!weekday(day)) day = shiftedDay(day, -1);
   return day;
 }
-function monthsBefore(day: string, months: number) {
+export function monthsBefore(day: string, months: number) {
   const date = new Date(day);
   const end = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - months + 1, 0));
   return new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(),

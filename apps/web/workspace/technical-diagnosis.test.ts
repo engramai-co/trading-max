@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TechnicalScoreSummary } from "@/lib/types";
-import { factorMeaning, impactTone, isLatestSession, stateName } from "./technical-diagnosis";
+import { factorMeaning, impactTone, stateName, technicalScoreDay } from "./technical-diagnosis";
 
 const en = (_zh: string, english: string) => english;
 
@@ -18,11 +18,44 @@ describe("technical diagnosis presentation", () => {
   it("does not turn an unscored row into a neutral or bullish diagnosis", () => {
     expect(stateName({ score: null, state: "强势趋势" } as TechnicalScoreSummary, en)).toBe("Not scored");
   });
-  it("dates a score only when it is older than the last weekday session", () => {
-    expect(isLatestSession("2026-11-03", "2026-11-04")).toBe(true);
-    expect(isLatestSession("2026-11-02", "2026-11-04")).toBe(false);
-    // Monday reads Friday's close as the latest session.
-    expect(isLatestSession("2026-11-06", "2026-11-09")).toBe(true);
-    expect(isLatestSession("2026-11-05", "2026-11-09")).toBe(false);
+  it("expects the prior weekday if the listing has no calendar", () => {
+    expect(technicalScoreDay(undefined, new Date("2026-11-04T23:00Z")).session).toBe("2026-11-03");
+    expect(technicalScoreDay(undefined, new Date("2026-11-09T00:00Z")).session).toBe("2026-11-06");
+  });
+
+  it("uses the New York holiday and early close while a tab stays open", () => {
+    const quote = {
+      timezone: "America/New_York",
+      schedule: {
+        sessions: [
+          { date: "2026-11-25", open: "2026-11-25T14:30Z", close: "2026-11-25T21:00Z" },
+          { date: "2026-11-27", open: "2026-11-27T14:30Z", close: "2026-11-27T18:00Z" },
+        ],
+        until: "2026-11-30T14:30Z",
+      },
+    };
+    expect(technicalScoreDay(quote, new Date("2026-11-27T17:59Z")).session).toBe("2026-11-25");
+    expect(technicalScoreDay(quote, new Date("2026-11-27T18:00Z")).session).toBe("2026-11-27");
+  });
+
+  it("never rolls back a confirmed close when the schedule has no end", () => {
+    const quote = {
+      timezone: "America/New_York",
+      schedule: {
+        sessions: [{ date: "2026-11-30", open: "2026-11-30T14:30Z", close: "2026-11-30T21:00Z" }],
+        until: null,
+      },
+    };
+    expect(technicalScoreDay(quote, new Date("2026-11-30T20:59Z")).session).toBe("2026-11-27");
+    expect(technicalScoreDay(quote, new Date("2026-11-30T21:00Z")).session).toBe("2026-11-30");
+    expect(technicalScoreDay(quote, new Date("2026-11-30T23:00Z")).session).toBe("2026-11-30");
+    expect(technicalScoreDay(quote, new Date("2026-12-03T12:00Z")).session).toBe("2026-12-02");
+  });
+
+  it("uses the listing's date at London and Tokyo midnight", () => {
+    expect(technicalScoreDay({ timezone: "Europe/London" }, new Date("2026-08-31T23:00Z")))
+      .toEqual({ today: "2026-09-01", session: "2026-08-31" });
+    expect(technicalScoreDay({ timezone: "Asia/Tokyo" }, new Date("2026-11-05T15:00Z")))
+      .toEqual({ today: "2026-11-06", session: "2026-11-05" });
   });
 });
