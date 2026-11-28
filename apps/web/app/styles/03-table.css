@@ -175,9 +175,6 @@
   --tm-compact-layout: flex;
   flex-direction: column;
 }
-.mx-exposure-active.mx-mobile-holdings {
-  display: flex;
-}
 @media (max-width: 767px) {
   .tm-table-wide {
     display: none;

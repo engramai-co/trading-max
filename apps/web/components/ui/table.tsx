@@ -12,6 +12,7 @@ function Table({
   pinFirst = true,
   pinFooter = false,
   stickyHeader = false,
+  deferInitialOverflow = false,
   children,
   ...props
 }: React.ComponentProps<"table"> & {
@@ -22,6 +23,7 @@ function Table({
   pinFirst?: boolean
   pinFooter?: boolean
   stickyHeader?: boolean
+  deferInitialOverflow?: boolean
 }) {
   const { ref: containerRef, ...region } = containerProps ?? {}
   const scrollRef = React.useRef<HTMLDivElement>(null)
@@ -79,7 +81,7 @@ function Table({
       })
     }
 
-    syncOverflow()
+    if (!deferInitialOverflow) syncOverflow()
     const resize = new ResizeObserver(syncOverflow)
     resize.observe(scrollport)
     resize.observe(table)
@@ -93,7 +95,7 @@ function Table({
       scrollport.removeEventListener("focusin", revealFocusedCell)
       if (focusFrame !== undefined) cancelAnimationFrame(focusFrame)
     }
-  }, [label, pinFirst, pinFooter, region.tabIndex])
+  }, [label, pinFirst, pinFooter, region.tabIndex, deferInitialOverflow])
 
   React.useLayoutEffect(() => {
     const scrollport = scrollRef.current

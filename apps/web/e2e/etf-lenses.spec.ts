@@ -307,8 +307,8 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
     await expect(drawer.locator(".mx-position-summary")).toContainText("组合占比");
     await expect(drawer).toContainText(reading.indexName);
     await expect(drawer).toContainText("0.30%");
-    await drawer.locator("summary").filter({ hasText: "基金底层持仓" }).click();
-    await expect(drawer).toContainText("62.00%");
+    await drawer.getByRole("button", { name: "基金底层持仓", exact: true }).click();
+    await expect(drawer.getByText("62.00%", { exact: true })).toBeVisible();
     expect(requests).toContain("/dashboard/etfs/" + isin);
     expect(requests.some((path) => path.endsWith("/fund"))).toBe(false);
     await shot(page, info.project.name, "drawer", "light");

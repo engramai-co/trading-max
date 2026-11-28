@@ -16,6 +16,7 @@ function HoverCardTrigger({ ...props }: PreviewCardPrimitive.Trigger.Props) {
 function HoverCardContent({
   className,
   anchor,
+  portalContainer,
   side = "bottom",
   sideOffset = 4,
   align = "center",
@@ -25,9 +26,9 @@ function HoverCardContent({
   Pick<
     PreviewCardPrimitive.Positioner.Props,
     "anchor" | "align" | "alignOffset" | "side" | "sideOffset"
-  >) {
+  > & { portalContainer?: PreviewCardPrimitive.Portal.Props["container"] }) {
   return (
-    <PreviewCardPrimitive.Portal data-slot="hover-card-portal">
+    <PreviewCardPrimitive.Portal data-slot="hover-card-portal" container={portalContainer}>
       <PreviewCardPrimitive.Positioner
         anchor={anchor}
         align={align}
