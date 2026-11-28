@@ -93,6 +93,12 @@ export function indexLogDomain(series: (number | null)[][]) {
   };
 }
 
+export const riskSeriesLayout = [
+  "mt-2.5 grid grid-cols-2 gap-x-[18px] border-t border-border",
+  "[@media(max-width:48em)]:grid-cols-1 [@media(max-width:48em)]:[&>section+section]:border-t",
+  "[@media(max-width:48em)]:[&>section+section]:border-border",
+].join(" ");
+
 export function ResearchIndexChart({ index, catalogue, snapshotId, preview = false, demonstration = false }: {
   index: IndexIdentity; catalogue: IndexIdentity[]; snapshotId?: string; preview?: boolean; demonstration?: boolean;
 }) {
@@ -199,11 +205,21 @@ export function ResearchIndexChart({ index, catalogue, snapshotId, preview = fal
       )}</DataBasis>
     </>}>
       {preview && security && <PositionReading security={security} name={labels[0]} snapshotId={snapshotId} />}
-      {tools && <div className="mx-index-research-chart-tools">
+      {tools && <div className={[
+        "mb-3.5 flex flex-wrap items-start justify-between gap-x-[22px] gap-y-2.5",
+        "[&_.tm-picker]:min-w-[164px] [&_.tm-picker]:max-w-[380px] [@media(max-width:48em)]:[&_.tm-picker]:max-w-[min(310px,100%)]",
+        // Nine ranges keep two balanced rows on touch phones, in their existing order.
+        index.ranges.length === 9 ? [
+          "[@media(pointer:coarse)_and_(max-width:767px)]:[&>.mx-segments]:grid",
+          "[@media(pointer:coarse)_and_(max-width:767px)]:[&>.mx-segments]:w-full",
+          "[@media(pointer:coarse)_and_(max-width:767px)]:[&>.mx-segments]:grid-cols-[repeat(5,minmax(44px,1fr))]",
+          "[@media(pointer:coarse)_and_(max-width:767px)]:[&>.mx-segments>button]:min-w-0",
+        ].join(" ") : "",
+      ].join(" ")}>
         <Segments label={t("时间范围", "Range")} value={period}
           options={index.ranges.map((value) => ({ value, label: value === "MAX" ? t("全部", "All") : value }))}
           onChange={setRange} />
-        <div>
+        <div className="flex flex-wrap items-center gap-2.5">
           {available.length > 0 && <SearchMultiPicker clearable maxValues={2}
             value={peers.map((item) => item.id)} onChange={setCompare}
             label={t("比较指数", "Compare with index")}
@@ -217,21 +233,21 @@ export function ResearchIndexChart({ index, catalogue, snapshotId, preview = fal
       {hasRange && query.isPending ? <Pending label={t("正在加载走势", "Loading index history")} /> : query.isError
         ? <QueryError retry={query.refetch} showDataStatusLink={false} /> : dates.length < 2
           ? <Empty title={t("此范围没有走势", "No history for this range")} /> : <>
-            <div className="mx-index-research-chart-top">
+            <div className="mx-index-research-chart-top ms-1 me-3.5 flex flex-wrap justify-between pt-1 text-muted-foreground">
               <span>{t("区间收益", "Period return")} <strong className={performance == null ? "" : performance > 0 ? "mx-up" : performance < 0 ? "mx-down" : ""}>
                 {formatDeltaPercent(performance, locale, 2)}
               </strong></span>
               <span>{comparing ? t("基准化 · 100", "Rebased · 100") : [unit, index.kind === "index" ? index.currency : null].filter(Boolean).join(" · ")}</span>
             </div>
-            {history?.coverageReason && <small className="mx-index-research-caveat">
+            {history?.coverageReason && <small className="text-warning">
               {history.coverageReason === "source-interval-mismatch"
                 ? t("来源未返回日线。频率：", "Daily data unavailable. Source interval: ") + (history.sourceInterval ?? t("未知", "unknown"))
                 : t("日线覆盖不完整", "Daily coverage is incomplete")}
             </small>}
             {peers.length > comparisons.length && !requested.some((result) => result.isPending)
-              && <small className="mx-index-research-caveat">{t("部分对比没有相同频率的历史。", "Some comparisons lack history at the same interval.")}</small>}
+              && <small className="text-warning">{t("部分对比没有相同频率的历史。", "Some comparisons lack history at the same interval.")}</small>}
             {comparisons.length > 0 && !comparing &&
-              <small className="mx-index-research-caveat">{t("对比序列没有足够的共同日期。", "The comparison series have too few shared dates.")}</small>}
+              <small className="text-warning">{t("对比序列没有足够的共同日期。", "The comparison series have too few shared dates.")}</small>}
             <Plot controller={chart} overlay={moments.items.length > 0 && <MomentOverlay chart={chart} moments={moments} points={momentPoints} name={labels[0]} />} height={phone ? 235 : preview ? 276 : 330} label={label}
               readout={readout}
               option={(colours) => {
@@ -269,7 +285,7 @@ export function ResearchIndexChart({ index, catalogue, snapshotId, preview = fal
             </ChartRecordsPanel>}
             {moments.coverage}
             {moments.items.length > 0 && <PriceEventTrack days={[]} moments={moments} />}
-            {!preview && (daily || weekly) && <div className="mx-index-research-risk">
+            {!preview && (daily || weekly) && <div className={riskSeriesLayout}>
               <RiskChart dates={dates} values={drawdown} title={t("回撤", "Drawdown")} signed />
               <RiskChart dates={dates} values={volatility} title={t("滚动波动率 · 20 点", "Rolling volatility · 20 bars")} />
             </div>}
@@ -301,10 +317,10 @@ export function RiskChart({ dates, values, title, primary = false, signed = fals
     marks: (i) => values[i] == null ? [] : [{ value: values[i]!, colour }],
     gap: (i) => values[Math.round(i)] == null,
   };
-  return <ChartRecords render={<section className="mx-index-research-risk-chart relative" aria-label={title} />}>
-    <h3 className={positions.length ? "pe-11" : undefined}>{title}</h3>
+  return <ChartRecords render={<section className="relative min-w-0" aria-label={title} />}>
+    <h3 className={"mb-[3px] mt-3 text-[13px]" + (positions.length ? " pe-11" : "")}>{title}</h3>
     {positions.length > 0 && <ChartRecordsTrigger label={t("查看精确读数", "View exact values")} placement="heading" />}
-    {values.every((value) => value == null) ? <p>{t("历史数据不足", "Insufficient history")}</p>
+    {values.every((value) => value == null) ? <p className="text-xs text-muted-foreground">{t("历史数据不足", "Insufficient history")}</p>
       : <Plot height={155} label={title}
         readout={readout}
         option={(chartColours) => ({

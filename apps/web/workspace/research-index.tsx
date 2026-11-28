@@ -5,7 +5,7 @@ import { WorkspaceSheet } from "./overlay";
 import { useAssistant } from "./assistant/context";
 import { ChevronDown, Ellipsis, Trash } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { quoteUnit, quoteValue } from "./financial-values";
 import { useComputedColorScheme } from "@/components/color-scheme-provider";
 import { useLocale } from "@/components/locale-provider";
@@ -64,7 +64,10 @@ export function IndexResearchWorkspace() {
   });
   const [listOpen, setListOpen] = useState(false);
   const listTrigger = useRef<HTMLElement>(null);
+  const indexHeading = useRef<HTMLHeadingElement>(null);
+  const navigatingFrom = useRef<string | null>(null);
   function openList(event: React.MouseEvent<HTMLElement>) {
+    navigatingFrom.current = null;
     listTrigger.current = event.currentTarget;
     setListOpen(true);
   }
@@ -72,6 +75,14 @@ export function IndexResearchWorkspace() {
   const catalogue = catalog.data ?? [];
   const id = params.get("index") ?? "";
   const index = catalogue.find((item) => item.id === id);
+  useLayoutEffect(() => {
+    if (listOpen || navigatingFrom.current == null || navigatingFrom.current === id || !index) return;
+    const switcher = indexHeading.current?.querySelector("button");
+    if (switcher) {
+      switcher.focus({ preventScroll: true });
+      navigatingFrom.current = null;
+    }
+  }, [id, index, listOpen]);
   const shell = useQuery({
     queryKey: researchShellKey,
     queryFn: ({ signal }) => readApi<ResearchShell>("/research/shell", signal),
@@ -122,35 +133,39 @@ export function IndexResearchWorkspace() {
       }} />
   );
   return (
-    <Page title={t("研究", "Research")} titleHidden className="mx-research-page mx-index-research" actions={
-      <>
-        {!index && <Button className="mx-universe-toggle" variant="secondary"
-          aria-expanded={listOpen} onClick={openList}>
-          {t("研究清单", "Research list")}
-          <ChevronDown size={16} aria-hidden="true" />
-        </Button>}
-        {index && <IndexListActions id={index.id} />}
-      </>
+    <Page title={t("研究", "Research")} titleHidden className="mx-research-page mx-index-research tabular-nums" actions={
+      index && <IndexListActions id={index.id} />
     }>
       <QueryReadStatus key={id} label={t("指数清单", "Index catalog")} failed={catalog.isError} ready={!!index && !catalog.isError} error={catalog.error} />
       {catalog.isPending ? <Pending shape="research" quiet /> : catalog.isError
         ? <QueryError retry={catalog.refetch} /> : !index
-          ? <Panel><Empty headingLevel={2} title={t("未找到此指数", "Index not found")} /></Panel> : <>
-            <Panel className="mx-index-research-hero">
+          ? <Panel><Empty headingLevel={2}
+            title={id ? t("未找到此指数", "Index not found") : t("选择一个指数", "Choose an index")}
+            action={<Button variant="secondary" aria-expanded={listOpen} onClick={(event) => {
+              universe.setCategory("indices");
+              universe.setFilter("");
+              universe.setHeldOnly(false);
+              openList(event);
+            }}>
+              {t("研究清单", "Research list")}
+              <ChevronDown size={16} aria-hidden="true" />
+            </Button>}
+          /></Panel> : <>
+            <Panel className="mx-index-research-hero mb-[18px] flex items-center justify-between gap-x-7 gap-y-4 [@media(max-width:48em)]:flex-col [@media(max-width:48em)]:items-start [@media(max-width:48em)]:gap-2">
               <div>
-                <h2>
+                <h2 ref={indexHeading} className="m-0 text-[clamp(22px,2.4vw,32px)] leading-[1.24] tracking-[-.025em]">
                   <SecuritySwitcher name={name} open={listOpen} onClick={openList} />
                 </h2>
-                <div className="mx-index-research-basis">
+                <div className="mt-[7px] flex flex-wrap items-center gap-x-2.5 gap-y-[5px] text-xs text-muted-foreground">
                   <span>{[index.compiler, variantLabel(index, t), index.kind === "etf-price" ? quoteUnit(index.currency).currency : index.currency].filter(Boolean).join(" · ")}</span>
                 </div>
               </div>
-              {quote?.level != null ? <div className="mx-index-research-level">
-                <strong><span className="mx-security-amount">{index.kind === "etf-price" ? quoteValue(quote.level, index.currency, { style: "number" }) : formatNumber(quote.level, locale, { maximumFractionDigits: 2 })}</span></strong>
+              {quote?.level != null ? <div className="mx-index-research-level flex max-w-full flex-wrap items-baseline justify-end gap-x-2.5 gap-y-0.5 text-right [@media(max-width:48em)]:justify-start [@media(max-width:48em)]:text-left">
+                <strong className="text-[clamp(25px,3vw,37px)] font-semibold tracking-[-.025em]"><span className="mx-security-amount">{index.kind === "etf-price" ? quoteValue(quote.level, index.currency, { style: "number" }) : formatNumber(quote.level, locale, { maximumFractionDigits: 2 })}</span></strong>
                 {quote.change != null && <span className={quote.change > 0 ? "mx-up" : quote.change < 0 ? "mx-down" : ""}>
                   {index.kind === "volatility" ? formatNumber(quote.change, locale, { signDisplay: "exceptZero", maximumFractionDigits: 2 }) : formatDeltaPercent(quote.change, locale, 2)}
                 </span>}
-                {quote.asOf && <small className={quote.state === "stale" ? "mx-index-research-caveat" : undefined}>
+                {quote.asOf && <small className={cn("basis-full text-xs [@media(max-width:48em)]:basis-auto", quote.state === "stale" ? "text-warning" : "text-muted-foreground")}>
                   {quote.state === "stale" ? t("未更新", "Stale") + " · " : ""}
                   {quote.state === "observed" && quote.sessionDate
                     ? formatCalendarDate(quote.sessionDate, locale)
@@ -161,7 +176,7 @@ export function IndexResearchWorkspace() {
             <TabsScope value={view} onChange={(next) => update({ view: next === "overview" ? null : next })}>
               <Tabs label={t("研究视角", "Research perspectives")} value={view}
                 options={views.map((value) => ({ value, ...tabLabels[value] }))} />
-              <TabPanel value={view} className="mx-index-research-body">
+              <TabPanel value={view} className="grid min-w-0 gap-3.5 *:min-w-0">
               {view === "overview" && <QueryReadStatus key={id} label={name}
                 failed={overview.isError} ready={!!overview.data && !overview.isError} error={overview.error} />}
               {view !== "overview" && view !== "price" && <QueryReadStatus key={id + view} label={name}
@@ -177,14 +192,14 @@ export function IndexResearchWorkspace() {
                       : <TrackingProducts products={selected.data?.products ?? []} />}
               </TabPanel>
             </TabsScope>
-            <Link className="mx-text-link mx-index-research-market" href={indexHref(index)}>
+            <Link className="mx-text-link mt-2.5 inline-block py-[9px]" href={indexHref(index)}>
               {t("在市场页查看", "Open in Markets")}
             </Link>
           </>}
       {!listOpen && finderOverlay}
       <WorkspaceSheet
         open={listOpen}
-        finalFocus={listTrigger}
+        finalFocus={() => indexHeading.current?.querySelector("button") ?? listTrigger.current}
         onClose={() => setListOpen(false)}
         title={t("研究清单", "Research list")}
         closeLabel={t("关闭研究清单", "Close research list")}
@@ -200,7 +215,10 @@ export function IndexResearchWorkspace() {
           ticker=""
           indexId={id}
           onSelect={openTicker}
-          onNavigateToIndex={() => setListOpen(false)}
+          onNavigateToIndex={() => {
+            navigatingFrom.current = id;
+            setListOpen(false);
+          }}
         />}
         {listOpen && finderOverlay}
       </WorkspaceSheet>
@@ -235,15 +253,17 @@ function IndexOverview({ index, data }: { index: IndexIdentity; data: IndexResea
   const basket = data.composition;
   return <>
     {(data.technical || basket || data.valuation || data.exposure) && <Panel title={t("指数概况", "Index overview")}>
-      <div className="mx-index-research-overview">
+      <div className="flex flex-wrap gap-x-[30px] gap-y-2.5 [&>:last-child]:flex-1">
         {data.technical && <TechnicalScoreCard data={data.technical} compact />}
         <Facts rows={[
           ...(basket?.up != null ? [[t("涨 / 平 / 跌 / 未覆盖", "Up / Flat / Down / Uncovered"),
             [basket.up, basket.flat, basket.down, basket.uncovered].map((value) => value ?? "—").join(" / ")]] as const : []),
           ...(data.valuation?.pe != null ? [[t("市盈率", "P/E"),
             formatNumber(data.valuation.pe, locale, { maximumFractionDigits: 1 }) + " · " + data.valuation.source]] as const : []),
-          ...(data.exposure ? [[t("我的合计敞口", "My combined exposure"),
-            <span key="my-exposure">{formatCurrency(data.exposure.totalGbp, locale, "GBP")}
+          ...(data.exposure ? [[t("已匹配敞口", "Matched exposure"),
+            <span key="my-exposure">{data.exposure.matchedIsins === 0
+              ? t("没有匹配的持仓", "No matching holdings")
+              : formatCurrency(data.exposure.totalGbp, locale, "GBP")}
               <Help label={t("我的敞口口径", "My exposure basis")}>
                 <p>{(data.exposure.matchedIsins === 1
                   ? t("按成分 ISIN 合并直接持股与基金穿透。已匹配到 {count} 个 ISIN。", "Direct and fund look-through holdings are folded by constituent ISIN. {count} ISIN matched.")
@@ -277,18 +297,18 @@ function relation(value: IndexProduct["relationship"], t: Copy) {
 function ProductRows({ products, simple = false }: { products: IndexProduct[]; simple?: boolean }) {
   const t = useCopy();
   const { locale } = useLocale();
-  return <ul className="mx-index-research-products">
-    {products.map((fund) => <li key={fund.isin}>
-      <div>
+  return <ul className="m-0 list-none p-0">
+    {products.map((fund) => <li key={fund.isin} className="grid grid-cols-2 items-start gap-x-[18px] gap-y-2 border-t border-border py-2.5">
+      <div className="grid gap-[3px] wrap-anywhere">
         <Link className="mx-text-link" href={`/research?ticker=${encodeURIComponent(fund.ticker)}`}>{fund.ticker}</Link>
         <span>{fund.name !== fund.ticker ? fund.name : ""}</span>
-        {!simple && <small>{[fund.domicile, fund.shareCurrency, fund.hedged ? t("对冲", "Hedged") : t("未对冲", "Unhedged"),
+        {!simple && <small className="text-muted-foreground">{[fund.domicile, fund.shareCurrency, fund.hedged ? t("对冲", "Hedged") : t("未对冲", "Unhedged"),
           fund.replication, fund.incomeUse].filter(Boolean).join(" · ")}</small>}
       </div>
-      <div>
+      <div className="grid gap-[3px] text-right wrap-anywhere">
         <span>{relation(fund.relationship, t)}</span>
-        {fund.valueGbp != null && <strong>{formatCurrency(fund.valueGbp, locale, "GBP")}</strong>}
-        {!simple && (fund.expenseRatio != null || fund.size != null || fund.trackingDifference != null) && <small>
+        {fund.valueGbp != null && <strong className="max-w-full overflow-x-auto whitespace-nowrap">{formatCurrency(fund.valueGbp, locale, "GBP")}</strong>}
+        {!simple && (fund.expenseRatio != null || fund.size != null || fund.trackingDifference != null) && <small className="text-muted-foreground">
           {[
             fund.expenseRatio != null ? `TER ${formatPercent(fund.expenseRatio, locale, 2)}` : null,
             fund.size != null && fund.sizeCurrency ? [fund.sizeBasis === "share-class" ? t("份额类别资产", "Share-class assets") : t("基金资产", "Fund assets"),
@@ -315,8 +335,8 @@ function TrackingProducts({ products }: { products: IndexProduct[] }) {
     {groups.map(({ key, label }) => {
       const matching = products.filter((fund) => fund.group === key);
       if (!matching.length && key !== "same-benchmark") return null;
-      return <section key={key} className="mx-index-research-product-group" aria-label={label}>
-        <h3>{label}</h3>
+      return <section key={key} className="[&+section]:mt-4" aria-label={label}>
+        <h3 className="m-0 mb-1 text-sm">{label}</h3>
         {matching.length ? <ProductRows products={matching} /> : <p className="mx-form-help">{
           products.some((fund) => fund.group === "held" && fund.relationship === "exact")
             ? t("尚无其他已核实基金", "No other verified funds yet") : t("尚无已核实基金", "No verified funds yet")
@@ -353,7 +373,7 @@ function IndexMembers({ index, basket }: { index: IndexIdentity; basket?: IndexC
       {!basket ? <Empty title={index.id === "nikkei-225"
         ? t("日经 225 按价格加权，暂无已验证权重。", "Nikkei 225 is price weighted. Verified weights are unavailable.")
         : t("暂无已确认的成分篮子", "No verified constituent basket")} /> : <>
-        <div className="mx-index-research-provenance">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-[5px] text-xs text-muted-foreground">
           {basket.sourceUrl && safeUrl(basket.sourceUrl)
             ? <a className="mx-text-link" href={basket.sourceUrl} target="_blank" rel="noreferrer">{basket.source}</a> : basket.source}
           <span>{basket.basketBasis === "market-proxy" ? t("市场代理篮子", "Market proxy basket")

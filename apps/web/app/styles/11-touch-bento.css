@@ -1,7 +1,6 @@
 /* Touch: keep compact visuals while small controls reach a 44px hit area directly. */
 @media (pointer: coarse) {
-  .mx-text-link,
-  .mx-cell-button {
+  .mx-text-link {
     min-height: 44px;
   }
   .mx-info {

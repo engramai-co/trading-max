@@ -2077,6 +2077,66 @@ test.describe("research notes", () => {
     if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
   });
 
+  test("note validation focuses the first field and preserves the draft", async ({ page }) => {
+    await researchNoteFixture(page);
+    await page.goto("/research?ticker=SYNT&view=ledger&notebook=notes");
+    await page.getByRole("button", { name: "New note" }).click();
+    const dialog = page.getByRole("dialog", { name: "New note" });
+    const title = dialog.getByRole("textbox", { name: /^Title/ });
+    const evidence = dialog.getByRole("textbox", { name: /Evidence links/ });
+    const save = dialog.getByRole("button", { name: "Save note" });
+    await expect(save).toBeEnabled();
+    await title.fill("   ");
+    await save.press("Enter");
+    await expect(title).toBeFocused();
+    await expect(title).toHaveAccessibleDescription("Enter a title.");
+    await title.fill("Synthetic note");
+    await evidence.fill("ftp://example.test");
+    await evidence.press("Tab");
+    await expect(evidence).toHaveAccessibleDescription(/Enter one valid HTTP or HTTPS link/);
+    await save.press("Enter");
+    await expect(evidence).toBeFocused();
+    await expect(title).toHaveValue("Synthetic note");
+    await evidence.fill("https://example.test/evidence");
+    await save.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("heading", { name: "Synthetic note" })).toBeVisible();
+  });
+
+  test("note validation accepts a long HTTP evidence link", async ({ page }) => {
+    const { journal } = await researchNoteFixture(page);
+    const url = "https://example.test/" + "a".repeat(2100);
+    await page.goto("/research?ticker=SYNT&view=ledger&notebook=notes");
+    await page.getByRole("button", { name: "New note" }).click();
+    const dialog = page.getByRole("dialog", { name: "New note" });
+    await dialog.getByRole("textbox", { name: /^Title/ }).fill("Long evidence URL");
+    await dialog.getByRole("textbox", { name: /Evidence links/ }).fill(url);
+    await dialog.getByRole("button", { name: "Save note" }).press("Enter");
+    await expect(dialog).toBeHidden();
+    expect(journal.notes.at(-1)?.revisions.at(-1)?.content.evidenceUrls).toEqual([url]);
+  });
+
+  test("note validation keeps a partially entered review date from being cleared", async ({ page }) => {
+    const { journal } = await researchNoteFixture(page);
+    await page.goto("/research?ticker=SYNT&view=ledger&notebook=notes");
+    await page.getByRole("button", { name: "New note" }).click();
+    const dialog = page.getByRole("dialog", { name: "New note" });
+    await dialog.getByRole("textbox", { name: /^Title/ }).fill("Note with a review date");
+    const date = dialog.getByLabel("Review date");
+    await date.press("1");
+    expect(await date.evaluate((control: HTMLInputElement) => control.validity.badInput)).toBe(true);
+    const save = dialog.getByRole("button", { name: "Save note" });
+    await save.press("Enter");
+    await expect(date).toBeFocused();
+    await expect(date).toHaveAccessibleDescription("Enter a complete and valid review date.");
+    expect(journal.notes).toHaveLength(1);
+    await date.fill("2026-11-25");
+    await expect(date).not.toHaveAttribute("aria-invalid", "true");
+    await save.press("Enter");
+    await expect(dialog).toBeHidden();
+    expect(journal.notes.at(-1)?.revisions.at(-1)?.content.reviewDate).toBe("2026-11-25");
+  });
+
   test("editor keeps unsaved drafts across dismissals per ticker and discards explicitly", async ({ page }) => {
     await researchNoteFixture(page);
 
@@ -2308,7 +2368,8 @@ test.describe("research notes", () => {
       await expect(page.getByRole("heading", { name: "Already committed thesis" })).toHaveCount(1);
       await newNote.click();
       await expect(title).toHaveValue("");
-      await expect(dialog.getByRole("button", { name: "Save note" })).toBeDisabled();
+      await expect(dialog.getByRole("button", { name: "Save note" })).toBeEnabled();
+      await expect(dialog.getByRole("button", { name: "Discard draft" })).toHaveCount(0);
     } finally {
       release();
     }

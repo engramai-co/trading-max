@@ -326,11 +326,13 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
       ticker: "AAPL", currency: "USD", spot: 100, capturedAt: "2026-11-16T15:00:00Z",
       availability: { state: "current", currentExpiries: [expiry] }, availableExpiries: [expiry],
       expiries: [{ expiry, callOpenInterest: 1000, putOpenInterest: 1000, putCallOiRatio: 1, gammaProfile: [] }],
-      contracts: (["call", "put"] as const).map((side) => ({
-        expiry, side, strike: 100, multiplier: 100, currency: "USD",
-        contractSymbol: "AAPL261120" + (side === "call" ? "C" : "P") + "00100000",
-        bid: 4, ask: 4.4, lastPrice: 4.2, impliedVolatility: 0.3, delta: 0.5, gamma: 0.01, volume: 10,
-        openInterest: 1000, gex1pct: 1000,
+      contracts: [
+        { side: "call", strike: 100, bid: 4, ask: 4.4, contractSymbol: "AAPL261120C00100000" },
+        { side: "put", strike: 100, bid: 4.5, ask: 4.4, contractSymbol: "AAPL261120P00100000" },
+        { side: "call", strike: 110, bid: 4, ask: 0, contractSymbol: "AAPL261120C00110000" },
+      ].map((contract) => ({
+        ...contract, expiry, multiplier: 100, currency: "USD", lastPrice: 4.2, impliedVolatility: 0.3,
+        delta: 0.5, gamma: 0.01, volume: 10, openInterest: 1000, gex1pct: 1000,
       })),
     };
     await page.route("**/api/backend/research/AAPL/lens/options?**", async (route) => {
@@ -347,6 +349,19 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
     const box = (await buttons.first().boundingBox())!;
     expect(box.width).toBeGreaterThanOrEqual(43.5);
     expect(box.height).toBeGreaterThanOrEqual(isMobile ? 43.5 : 31.5);
+    const crossed = row.getByRole("button", { name: /Put .*4.50 Crossed quote/ });
+    await expect(crossed).toBeVisible();
+    await crossed.press("Enter");
+    const details = page.getByRole("dialog", { name: "AAPL261120P00100000" });
+    await expect(details).toContainText("Missing or crossed quote");
+    await details.getByRole("button", { name: "Close contract details" }).press("Escape");
+    await expect(crossed).toBeFocused();
+    const missingAsk = page.locator(".mx-option-chain tbody tr").nth(1);
+    await expect(missingAsk.getByRole("button")).toHaveAccessibleName(/^Call .*4\.00$/);
+    await expect(missingAsk.getByText("Crossed quote")).toHaveCount(0);
+    await page.getByRole("checkbox", { name: "Valid two-sided quotes" }).check();
+    await expect(crossed).toHaveCount(0);
+    await expect(buttons).toHaveCount(1);
   });
 
   test("compact research cards use 40px buttons at narrow fine-pointer widths while table rows keep 32px", async ({ page, isMobile }) => {

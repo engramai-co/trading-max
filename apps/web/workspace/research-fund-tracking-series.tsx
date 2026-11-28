@@ -5,11 +5,11 @@ import dynamic from "next/dynamic";
 import { useLocale } from "@/components/locale-provider";
 import { useChartColours } from "@/ui/charts/palette";
 import { formatCalendarDate, formatDeltaPercent, formatNumber, formatPercent } from "@/ui/formatters";
-import { Notice, useCopy } from "./foundation";
+import { useCopy } from "./foundation";
 import type { ChartReadout } from "./chart-readout";
 import { minus } from "./reading-figures";
 import { ChartRecords, ChartRecordsTrigger } from "./chart-records";
-import { IndexSeriesRecords, RiskChart } from "./research-index-chart";
+import { IndexSeriesRecords, RiskChart, riskSeriesLayout } from "./research-index-chart";
 
 type DailyTracking = components["schemas"]["DailyTracking"];
 const Plot = dynamic(() => import("./charts").then((module) => module.Plot));
@@ -19,25 +19,29 @@ export function DailyTrackingSeries({ data, hedgeUnconfirmed }: {
 }) {
   const t = useCopy();
   const { locale } = useLocale();
-  const points = data?.points ?? [];
+  if (!data?.points.length) return null;
+  const { points, summary } = data;
   const dates = points.map(({ date }) => date);
-  const summary = data?.summary;
-  if (hedgeUnconfirmed || data?.state === "hedged-comparison-unconfirmed") {
+  if (hedgeUnconfirmed || data.state === "hedged-comparison-unconfirmed") {
+    const nav = points.map((row) => row.nav ?? null);
+    const benchmark = points.map((row) => row.benchmarkLevel ?? null);
+    const hasNav = nav.some((value) => value != null);
+    const hasBenchmark = benchmark.some((value) => value != null);
+    if (!hasNav && !hasBenchmark) return null;
     return <>
-      <Notice tone="warn">
-        {t("对冲口径未确认。英镑对冲净值与美元净回报指数分开展示。", "Hedged comparison unconfirmed. GBP hedged NAV and the USD net-return index are shown separately.")}
-      </Notice>
-      {data && points.length > 0 && <div className="mx-index-research-risk">
-        <RawSeries dates={dates} values={points.map((row) => row.nav ?? null)}
-          title={t("份额净值", "Share-class NAV") + " · " + data.navCurrency} />
-        <RawSeries dates={dates} values={points.map((row) => row.benchmarkLevel ?? null)}
-          title={t("基准指数", "Benchmark index") + " · " + data.benchmarkCurrency} />
-      </div>}
+      {hasNav && hasBenchmark && <p className="text-warning">
+        {t("份额净值与指数分别展示。", "The share-class NAV and index are shown separately.")}
+      </p>}
+      <div className={riskSeriesLayout + " [&>section:only-child]:col-span-full"}>
+        {hasNav && <RawSeries dates={dates} values={nav}
+          title={t("份额净值", "Share-class NAV") + " · " + data.navCurrency} />}
+        {hasBenchmark && <RawSeries dates={dates} values={benchmark}
+          title={t("基准指数", "Benchmark index") + " · " + data.benchmarkCurrency} />}
+      </div>
     </>;
   }
-  if (!data) return null;
   return <>
-    {summary && <div className="mx-index-research-provenance">
+    {summary && <div className="flex flex-wrap items-center gap-x-2.5 gap-y-[5px] text-xs text-muted-foreground">
       <span>{data.navCurrency} · {t("份额净值总回报 / 指数净回报", "NAV total return / index net return")}</span>
       <span>{formatCalendarDate(summary.firstDate, locale)} – {formatCalendarDate(summary.lastDate, locale)}</span>
       <span>{t("共同观察", "Common observations")} {formatNumber(summary.commonObservations, locale)}</span>
@@ -45,7 +49,7 @@ export function DailyTrackingSeries({ data, hedgeUnconfirmed }: {
       <span>{t("年化跟踪差", "Annualised tracking difference")} {formatDeltaPercent(summary.trackingDifference, locale, 2)}</span>
       <span>{t("年化跟踪误差", "Annualised tracking error")} {formatPercent(summary.trackingError, locale, 2)}</span>
     </div>}
-    <div className="mx-index-research-risk">
+    <div className={riskSeriesLayout}>
       <RiskChart dates={dates} values={points.map((row) => row.cumulativeDifference ?? null)}
         title={t("累计跟踪差", "Cumulative tracking difference")} primary signed />
       <RiskChart dates={dates} values={points.map((row) => row.rollingTrackingError ?? null)}
@@ -58,6 +62,7 @@ function RawSeries({ dates, values, title }: { dates: string[]; values: (number 
   const { locale } = useLocale();
   const t = useCopy();
   const colours = useChartColours();
+  const singleObservation = values.filter((value) => value != null).length === 1;
   const value = (i: number) => minus(formatNumber(values[i], locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   // One line per chart, so the reading is its date and level; the title carries the currency.
   const readout: ChartReadout = {
@@ -66,8 +71,8 @@ function RawSeries({ dates, values, title }: { dates: string[]; values: (number 
     marks: (i) => values[i] == null ? [] : [{ value: values[i]!, colour: colours.brand }],
     latest: dates.length ? value(dates.length - 1) : "—",
   };
-  return <ChartRecords render={<section className="mx-index-research-risk-chart relative" aria-label={title} />}>
-    <h3 className={dates.length ? "pe-11" : undefined}>{title}</h3>
+  return <ChartRecords render={<section className="relative min-w-0" aria-label={title} />}>
+    <h3 className={"mb-[3px] mt-3 text-[13px]" + (dates.length ? " pe-11" : "")}>{title}</h3>
     {dates.length > 0 && <ChartRecordsTrigger label={t("查看精确读数", "View exact values")} placement="heading" />}
     <Plot label={title} height={170} readout={readout}
       option={(colours) => ({
@@ -75,7 +80,7 @@ function RawSeries({ dates, values, title }: { dates: string[]; values: (number 
         grid: { top: 15, left: 61, right: 14, bottom: 28 },
         xAxis: { type: "category", data: dates, axisLabel: { formatter: (day: string) => day.slice(0, 4) } },
         yAxis: { type: "value", scale: true, splitNumber: 4 },
-        series: [{ type: "line", data: values, showSymbol: false, lineStyle: { color: colours.brand }, itemStyle: { color: colours.brand } }],
+        series: [{ type: "line", data: values, showSymbol: singleObservation, lineStyle: { color: colours.brand }, itemStyle: { color: colours.brand } }],
       })} />
     {dates.length > 0 && <IndexSeriesRecords dates={dates} label={title} figure={value} />}
   </ChartRecords>;

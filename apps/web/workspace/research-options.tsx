@@ -8,7 +8,8 @@ import type { ResearchLensSnapshot } from "@/lib/types";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useLocalStorage } from "@/lib/hooks";
 import type { BarSeriesOption, EChartsOption, LineSeriesOption } from "echarts";
-import { useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CircleAlert } from "lucide-react";
 import { useLocale, type Locale } from "@/components/locale-provider";
 import { Button } from "@/components/ui/button";
 import { useChartColours, type ChartColours } from "@/ui/charts/palette";
@@ -88,10 +89,16 @@ export const MAX_EXPIRIES = EXPIRY_LINES.length;
 
 /** Open interest summed by strike, calls then puts. */
 export function interestByStrike(contracts: ReadonlyArray<Pick<Contract, "strike" | "side" | "openInterest">>) {
-  const strikes = [...new Set(contracts.map((c) => c.strike))].sort((a, b) => a - b);
-  const counts = SIDES.map((side) => strikes.map((strike) =>
-    sum(contracts.filter((c) => c.strike === strike && c.side === side).map((c) => c.openInterest))));
-  return { strikes, counts };
+  const byStrike = new Map<number, Record<Side, number | null>>();
+  for (const { strike, side, openInterest } of contracts) {
+    const entry = byStrike.get(strike) ?? { call: null, put: null };
+    if (openInterest != null && Number.isFinite(openInterest)) {
+      entry[side] = (entry[side] ?? 0) + openInterest;
+    }
+    byStrike.set(strike, entry);
+  }
+  const strikes = Array.from(byStrike.keys()).sort((a, b) => a - b);
+  return { strikes, counts: SIDES.map((side) => strikes.map((strike) => byStrike.get(strike)![side])) };
 }
 
 /** Each side's bars take its colour, so the legend swatch and the reading's key match them. */
@@ -282,6 +289,17 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
     [allStrikes, setAllStrikes] = useState(false),
     [detail, setDetail] = useState<Contract | null>(null);
   const options = data.options;
+  const historical = params.get("chainMode") === "history";
+  const focusArchive = useRef(false);
+  const snapshotControls = useRef<HTMLDivElement>(null);
+  const detailTrigger = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!historical || !focusArchive.current) return;
+    focusArchive.current = false;
+    snapshotControls.current?.querySelector<HTMLElement>('button[aria-pressed="true"]')?.focus();
+  }, [historical]);
+  const activeCols = columns.length ? columns : baseColumns;
+  const callCols = useMemo(() => activeCols.toReversed(), [activeCols]);
   const peer = data.optionsPeer;
   const title = peer
     ? t("{ticker} 期权链", "{ticker} option chain").replace("{ticker}", peer.fund.ticker)
@@ -307,7 +325,6 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
             : t("行情源没有可用的期权链，也没有保存的合约。可更新研究后重试。", "The quote source returned no chain and there are no saved contracts. Refresh research and try again.")} />
       </Panel>
     );
-  const historical = params.get("chainMode") === "history";
   const current = options.availability?.currentExpiries ?? [];
   const available = options.expiries.map((e) => e.expiry).sort();
   const dates = historical ? available : current;
@@ -327,21 +344,26 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
     puts = scoped.filter((c) => c.side === "put");
   const coi = sum(calls.map((c) => c.openInterest)),
     poi = sum(puts.map((c) => c.openInterest));
-  const gexContracts = scoped.filter((c) => c.gex1pct != null);
+  const gexContracts = mode === "gamma" ? scoped.filter((c) => c.gex1pct != null) : [];
   const gex = sum(gexContracts.map((c) => c.gex1pct));
   const active = selected[0] ?? "";
-  const oneExpiry = filtered.filter((c) => c.expiry === active);
-  const all = [...new Set(oneExpiry.map((c) => c.strike))].sort(
-    (a, b) => a - b,
-  );
+  const oneExpiry = mode === "chain" || mode === "iv" ? filtered.filter((c) => c.expiry === active) : [];
+  const paired = new Map<number, Partial<Record<Side, Contract>>>();
+  if (mode === "chain") {
+    for (const contract of oneExpiry) {
+      const pair = paired.get(contract.strike) ?? {};
+      pair[contract.side] ??= contract;
+      paired.set(contract.strike, pair);
+    }
+  }
+  const all = Array.from(paired.keys()).sort((a, b) => a - b);
   const strikes = allStrikes ? all : nearMoneyStrikes(all, options.spot, 19);
   const nearest = nearMoneyStrikes(all, options.spot, 1)[0];
   const activeSummary = options.expiries.find((e) => e.expiry === active);
-  const activeCols = columns.length ? columns : baseColumns;
-  const callCols = [...activeCols].reverse();
   const sideNames: Record<Side, string> = { call: t("看涨", "Calls"), put: t("看跌", "Puts") };
   // Open interest by strike across the selected expirations; a reading names the strike as the axis does.
-  const interest = interestByStrike(filtered);
+  const interest = mode === "interest" && dates.length
+    ? interestByStrike(filtered) : { strikes: [], counts: [] };
   const interestAt = (i: number) => interestRows(colours, sideNames, interest.counts, i);
   const interestNearest = interest.strikes.indexOf(nearMoneyStrikes(interest.strikes, options.spot, 1)[0]);
   const interestReadout: ChartReadout = {
@@ -351,9 +373,11 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
     latest: interestNearest >= 0 ? interestAt(interestNearest).map((row) => row.label + " " + row.value).join(" · ") : "—",
   };
   // Net gamma per 1% move across spot scenarios, one line per selected expiration.
-  const gammaLines: GammaLine[] = options.expiries
-    .filter((e) => selected.includes(e.expiry))
-    .map((e) => ({ name: formatCalendarDate(e.expiry, locale), profile: e.gammaProfile }));
+  const gammaLines: GammaLine[] = mode === "gamma" && dates.length
+    ? options.expiries
+      .filter((e) => selected.includes(e.expiry))
+      .map((e) => ({ name: formatCalendarDate(e.expiry, locale), profile: e.gammaProfile }))
+    : [];
   const gammaSpots = [...new Set(gammaLines.flatMap((line) => line.profile.map((p) => p.spot)))].sort((a, b) => a - b);
   const gammaNearest = gammaSpots.reduce<number | null>((best, spot) =>
     best == null || Math.abs(spot - options.spot) < Math.abs(best - options.spot) ? spot : best, null);
@@ -371,6 +395,31 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
   const fullReason = locale === "zh" ? `已选满 ${MAX_EXPIRIES} 个到期日` : `limit of ${MAX_EXPIRIES} expirations reached`;
   const listedExpiries = options.availableExpiries?.length ?? 0;
   const partialExpiries = listedExpiries > 0 && available.length < listedExpiries;
+  const crossedWarning = t("交叉报价", "Crossed quote");
+  const openingQuote = (contract: Contract | undefined, column: string, side: Side, strike: number) => {
+    const figure = cell(contract, column, cc);
+    const crossed = contract && (column === "bid" || column === "ask")
+      && contract.bid != null && contract.ask != null && contract.ask > 0 && contract.bid > contract.ask;
+    const reading = crossed ? <>
+      <CircleAlert size={12} className="shrink-0 text-warning" aria-hidden="true" />
+      <span className="sr-only">{crossedWarning} </span>{figure}
+    </> : figure;
+    if (column !== activeCols[0] || !contract) {
+      return crossed ? <span className="inline-flex items-center gap-1">{reading}</span> : reading;
+    }
+    return <Button
+      type="button" variant="link" size="table"
+      className="mx-cell-button w-full min-w-11 justify-end gap-1 px-[9px] font-[inherit] text-[length:inherit] leading-[inherit]"
+      onClick={(event) => {
+        detailTrigger.current = event.currentTarget;
+        setDetail(contract);
+      }}
+      aria-label={[side === "call" ? t("看涨", "Call") : t("看跌", "Put"),
+        value(strike), columnNames[column], figure, crossed ? crossedWarning : null].filter(Boolean).join(" ")}
+    >
+      {reading}
+    </Button>;
+  };
   const models = object(options.modelInputs),
     rate = object(models.rate);
   return (
@@ -389,7 +438,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
         }
       >
         {relationship}
-        <div className="mx-toolbar">
+        <div className="mx-toolbar" ref={snapshotControls}>
           <Segments
             label={t("期权快照", "Chain snapshot")}
             value={historical ? "history" : "current"}
@@ -434,7 +483,10 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
             action={available.length > 0 && !historical &&
               <Button
                 variant="secondary"
-                onClick={() => update({ chainMode: "history", expiries: null })}
+                onClick={() => {
+                  focusArchive.current = true;
+                  update({ chainMode: "history", expiries: null });
+                }}
               >
                 {t("查看历史快照", "View historical snapshot")}
               </Button>
@@ -527,7 +579,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
                     </span>
                   )}
                 </div>
-                <Table containerProps={{ className: "mx-table-wrap mx-option-chain", ref: centreChain }} label={t("看涨与看跌配对链", "Paired calls and puts")} key={active + "|" + activeCols.join(",") + "|" + allStrikes} pinFirst={false} stickyHeader className="mx-table">
+                <Table containerProps={{ className: "mx-table-wrap mx-option-chain overscroll-x-contain", ref: centreChain }} label={t("看涨与看跌配对链", "Paired calls and puts")} key={active + "|" + activeCols.join(",") + "|" + allStrikes} pinFirst={false} stickyHeader className="mx-table">
                   <TableHeader>
                     <TableRow>
                       <TableHead scope="colgroup" colSpan={activeCols.length}>{t("看涨", "Calls")}</TableHead>
@@ -554,12 +606,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
                   </TableHeader>
                   <TableBody>
                     {strikes.map((strike) => {
-                      const call = oneExpiry.find(
-                          (c) => c.strike === strike && c.side === "call",
-                        ),
-                        put = oneExpiry.find(
-                          (c) => c.strike === strike && c.side === "put",
-                        );
+                      const { call, put } = paired.get(strike)!;
                       return (
                         <TableRow
                           key={strike}
@@ -567,60 +614,22 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
                             strike === nearest ? "mx-near-spot" : undefined
                           }
                         >
-                          {callCols.map((k) => {
-                            const primary = k === activeCols[0];
-                            return (
-                              <TableCell
-                                key={k}
-                                className={
-                                  call?.inTheMoney ? "mx-option-itm" : undefined
-                                }
-                              >
-                                {primary && call ? (
-                                  <button
-                                    type="button"
-                                    className="mx-cell-button"
-                                    onClick={() => setDetail(call)}
-                                    aria-label={`${t("看涨", "Call")} ${value(strike)} ${columnNames[k]} ${cell(call, k, cc)}`}
-                                  >
-                                    {cell(call, k, cc)}
-                                  </button>
-                                ) : (
-                                  cell(call, k, cc)
-                                )}
-                              </TableCell>
-                            );
-                          })}
+                          {callCols.map((k) => (
+                            <TableCell key={k} className={call?.inTheMoney ? "mx-option-itm" : undefined}>
+                              {openingQuote(call, k, "call", strike)}
+                            </TableCell>
+                          ))}
                           <TableHead scope="row" className="mx-strike">
                             {quoteValue(strike, cc, { style: "figure" })}
                             {strike === nearest && (
                               <small>{t("近现价", "Nearest spot")}</small>
                             )}
                           </TableHead>
-                          {activeCols.map((k) => {
-                            const primary = k === activeCols[0];
-                            return (
-                              <TableCell
-                                key={k}
-                                className={
-                                  put?.inTheMoney ? "mx-option-itm" : undefined
-                                }
-                              >
-                                {primary && put ? (
-                                  <button
-                                    type="button"
-                                    className="mx-cell-button"
-                                    onClick={() => setDetail(put)}
-                                    aria-label={`${t("看跌", "Put")} ${value(strike)} ${columnNames[k]} ${cell(put, k, cc)}`}
-                                  >
-                                    {cell(put, k, cc)}
-                                  </button>
-                                ) : (
-                                  cell(put, k, cc)
-                                )}
-                              </TableCell>
-                            );
-                          })}
+                          {activeCols.map((k) => (
+                            <TableCell key={k} className={put?.inTheMoney ? "mx-option-itm" : undefined}>
+                              {openingQuote(put, k, "put", strike)}
+                            </TableCell>
+                          ))}
                         </TableRow>
                       );
                     })}
@@ -791,6 +800,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
       <WorkspaceSheet
         open={!!detail}
         onClose={() => setDetail(null)}
+        finalFocus={detailTrigger}
         closeLabel={t("关闭合约详情", "Close contract details")}
         title={detail?.contractSymbol || t("合约详情", "Contract details")}
         width={440}
