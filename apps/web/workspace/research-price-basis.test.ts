@@ -6,6 +6,7 @@ import {
   lensFallback,
   previousClose,
   priceBasis,
+  quoteObservedAt,
   quoteTime,
   scheduleExpired,
   sessionsMissed,
@@ -65,6 +66,13 @@ const close = {
   listing: "US:SYNT",
   schedule: nyse,
 };
+describe("ordering quote observations", () => {
+  it("uses the early session close and preserves precise intraday or extended-hours times", () => {
+    expect(quoteObservedAt(close, "2026-11-27")).toBe(Date.parse("2026-11-27T18:00:00Z"));
+    expect(quoteObservedAt(close, "2026-11-27T18:05:00Z")).toBe(Date.parse("2026-11-27T18:05:00Z"));
+  });
+});
+
 const held = {
   held: true,
   brokerPrice: 194.37,

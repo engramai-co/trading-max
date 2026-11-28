@@ -419,10 +419,6 @@
   .mx-page :is(.mx-chart-data > summary, .mx-event-link) {
     min-height: 44px;
   }
-  .mx-page .mx-security-switcher {
-    min-width: 44px;
-    min-height: 44px;
-  }
   .mx-page :is(.mx-table tbody a, .mx-document-feed a, .mx-assumption-picker button) {
     position: relative;
   }

@@ -55,6 +55,7 @@ export type ResearchPrice = {
   asOf: string | null;
 };
 
+const SESSION_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MINUTE = 60_000;
 /** A delayed quote is late once it is older than its delay plus this margin. */
 const LATE_MINUTES = 15;
@@ -93,7 +94,7 @@ function sessionOf({ sessions, until }: Calendar, instant: Date) {
 
 function quoteObservation(asOf: string, known: Calendar | null) {
   // A daily bar names the exchange's completed session, with no time zone.
-  if (/^\d{4}-\d{2}-\d{2}$/.test(asOf)) {
+  if (SESSION_DATE.test(asOf)) {
     const index = known?.sessions.findIndex((s) => s.date === asOf) ?? -1;
     return { kind: "close", index, date: asOf } as const;
   }
@@ -104,6 +105,15 @@ function quoteObservation(asOf: string, known: Calendar | null) {
   return session && instant.valueOf() >= session.close
     ? { kind: "close", index, date: session.date } as const
     : { kind: "time", index, instant } as const;
+}
+
+/** Resolve a daily close to its exchange session for ordering observations. */
+export function quoteObservedAt(quote: Quote | undefined, asOf: string | null) {
+  if (asOf && SESSION_DATE.test(asOf)) {
+    const session = calendar(quote)?.sessions.find((session) => session.date === asOf);
+    if (session) return session.close;
+  }
+  return validInstant(asOf)?.valueOf() ?? null;
 }
 
 /** Whether the quote's schedule has run out: a session it does not list may have opened. */

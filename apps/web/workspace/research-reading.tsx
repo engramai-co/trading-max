@@ -1,9 +1,10 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { useLocalStorage } from "@/lib/hooks";
-import { Pin } from "lucide-react";
+import { List, Pin } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { useCopy } from "./foundation";
+import { Tip, useCopy } from "./foundation";
 import { Plot } from "./plot";
 import { useRouteState } from "./route-state";
 
@@ -39,14 +40,6 @@ export const financialSections = [
 ] as const;
 
 type Section = readonly [id: string, zh: string, en: string];
-
-function OutlineIcon() {
-  return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
-    <circle cx="4" cy="4.5" r="2" />
-    <circle cx="4" cy="11.5" r="2" />
-    <path d="M8.5 4.5h5.5M8.5 11.5h5.5" />
-  </svg>;
-}
 
 export function ResearchReading({ sections, parameter, children, before, initial }: {
   sections: readonly Section[];
@@ -232,16 +225,22 @@ export function ResearchReading({ sections, parameter, children, before, initial
       <div className="mx-section-rail">
       <div className="mx-section-panel">
         <div className="mx-section-tools">
-          {indexOpen && <button type="button" className="mx-section-pin" aria-pressed={indexPinned}
-            aria-label={t("固定本页分节", "Pin sections")} title={indexPinned ? t("取消固定", "Unpin") : t("固定", "Pin")}
-            onClick={() => setIndexPinned((pinned) => !pinned)}>
-            <Pin size={16} fill={indexPinned ? "currentColor" : "none"} aria-hidden="true" />
-          </button>}
-        <button type="button" className="mx-section-toggle" aria-expanded={indexOpen} aria-controls={indexId}
-          aria-label={t("本页分节", "Sections on this page")} title={indexOpen ? t("收起分节", "Hide sections") : t("展开分节", "Show sections")}
-          onClick={() => setIndexOpen((open) => !open)}>
-          <OutlineIcon />
-        </button>
+          {indexOpen && (
+            <Tip describes={false} label={indexPinned ? t("取消固定", "Unpin") : t("固定", "Pin")}>
+              <Button variant="ghost" size="icon" className="mx-section-pin" aria-pressed={indexPinned}
+                aria-label={t("固定本页分节", "Pin sections")}
+                onClick={() => setIndexPinned((pinned) => !pinned)}>
+                <Pin size={16} fill={indexPinned ? "currentColor" : "none"} aria-hidden="true" />
+              </Button>
+            </Tip>
+          )}
+          <Tip describes={false} label={indexOpen ? t("收起分节", "Hide sections") : t("展开分节", "Show sections")}>
+            <Button variant="ghost" size="icon" className="mx-section-toggle" aria-expanded={indexOpen} aria-controls={indexId}
+              aria-label={t("本页分节", "Sections on this page")}
+              onClick={() => setIndexOpen((open) => !open)}>
+              <List size={16} aria-hidden="true" />
+            </Button>
+          </Tip>
         </div>
       <nav id={indexId} ref={nav} className="mx-section-index" aria-label={t("本页分节", "On this page")}>
         {sections.map(([id, zh, en]) => {

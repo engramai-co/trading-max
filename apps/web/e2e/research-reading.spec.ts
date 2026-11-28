@@ -784,6 +784,8 @@ test.describe("research section index", () => {
       // Phones keep the index as the sticky strip.
       await expect(index.getByRole("link", { name: "Seasonality" })).toBeVisible();
       await expect(toggle).toBeHidden();
+      const outlineBox = (await index.boundingBox())!;
+      expect((await reading.boundingBox())!.y).toBeGreaterThanOrEqual(outlineBox.y + outlineBox.height);
       return;
     }
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -792,19 +794,11 @@ test.describe("research section index", () => {
     const width = (await reading.boundingBox())!.width;
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    // Floating: the reading keeps its width and the faint index sits above it.
+    // Floating: the outline uses the shared popover surface and keeps the same reading width.
     await expect(pin).toHaveAttribute("aria-pressed", "false");
     expect((await reading.boundingBox())!.width).toBe(width);
-    // Frosted glass: a translucent tint over the blurred reading.
-    const glass = await page.locator(".mx-section-panel").evaluate((element) => {
-      const style = getComputedStyle(element);
-      return { tint: style.backgroundColor, blur: style.backdropFilter };
-    });
-    expect(glass.tint).toMatch(/\/ 0\.\d+\)$|^rgba\(/);
-    expect(glass.blur).toContain("blur(");
-    await toggle.evaluate((element) => (element as HTMLElement).blur());
-    await page.mouse.move(10, 600);
-    await expect.poll(() => index.evaluate((element) => getComputedStyle(element).opacity)).toBe("0.55");
+    await expect(page.locator(".mx-section-panel")).toHaveCSS("border-radius", "22px");
+    await expect(index).toHaveCSS("opacity", "1");
     await index.getByRole("link", { name: "Seasonality" }).click();
     await expect(page.locator("#research-seasonality h2").first()).toBeFocused();
     await expect(index.getByRole("link", { name: "Seasonality" })).toHaveAttribute("aria-current", "location");

@@ -311,8 +311,16 @@ test.describe("workspace navigation refinements", () => {
     expect(searches).toEqual(["Synthetic Example"]);
     await expect(page).toHaveURL((url) => url.pathname + url.search === address);
     const finderInput = finder.getByRole("searchbox");
-    await finderInput.click();
+    await expect(finderInput).toHaveValue("Synthetic Example");
+    await finderInput.press("ArrowDown");
+    await expect(finder.getByRole("button", { name: /^(查看|Open) SYNX · NasdaqGS$/ })).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(finderInput).toBeFocused();
     await finderInput.fill("");
+    await expect(finder.getByText("Synthetic Example Holdings")).toHaveCount(0);
+    await expect(finder.getByRole("button", { name: /^(提交搜索|Submit search)$/ })).toBeDisabled();
+    await finderInput.press("Enter");
+    expect(searches).toEqual(["Synthetic Example"]);
     await finderInput.evaluate((el) => {
       const form = el.closest("form");
       const log: Array<{

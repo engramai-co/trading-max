@@ -1,91 +1,3 @@
-/* Research: let the data set the visual form and keep the primary canvas wide. */
-.mx-research-page > .mx-page-heading {
-  align-items: center;
-  padding-bottom: 0;
-}
-.mx-research-page > .mx-page-heading h1 {
-  font-size: 28px;
-}
-.mx-research-content > .mx-grid {
-  align-items: stretch;
-}
-.mx-security-panel {
-  padding-block: 18px;
-}
-.mx-security-panel .mx-security-name h2 {
-  font-size: 24px;
-}
-/* The name is the switcher: it reads as the heading and opens the research list. */
-.mx-security-switcher {
-  margin: -6px -8px;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  letter-spacing: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 150ms var(--mx-ease);
-}
-.mx-security-switcher svg {
-  margin-left: 6px;
-  vertical-align: -2px;
-  color: var(--mx-muted);
-}
-.mx-security-switcher[aria-expanded="true"] {
-  background: var(--mx-soft);
-}
-.mx-security-switcher:focus-visible {
-  outline: 2px solid var(--mx-brand);
-  outline-offset: 0;
-}
-@media (hover: hover) {
-  .mx-security-switcher:hover {
-    background: var(--mx-soft);
-  }
-}
-/* One tool row: stepping, comparing and adding lead; updating and managing close it. */
-.mx-research-page .mx-page-actions {
-  --mx-tool: 40px;
-  flex: 1 1 auto;
-}
-.mx-research-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
-/* An empty research list starts from search alone. */
-.mx-research-start {
-  display: flex;
-  justify-content: center;
-  padding: 48px 0;
-}
-.mx-menu-note {
-  color: var(--mx-muted);
-  font-size: 12px;
-}
-.mx-finder-results {
-  margin-top: 20px;
-}
-.mx-finder-empty {
-  margin: 20px 0 4px;
-  color: var(--mx-muted);
-}
-@media (pointer: coarse) {
-  .mx-research-page .mx-page-actions {
-    --mx-tool: 44px;
-  }
-  .mx-security-switcher {
-    margin-block: -8px;
-    padding-block: 8px;
-  }
-}
-.mx-security-panel .mx-security-price strong {
-  font-size: 28px;
-}
 .mx-action-short {
   display: none;
 }
@@ -125,33 +37,6 @@
   }
   .mx-action-short {
     display: inline;
-  }
-  /* Phones keep the refresh icon; its name stays 更新研究 and a spinner shows it working. */
-  .mx-research-refresh .mx-research-refresh-label {
-    display: none;
-  }
-  .mx-security-panel .mx-security-header {
-    display: block;
-  }
-  .mx-security-panel .mx-security-price {
-    margin-top: 12px;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    column-gap: 12px;
-    row-gap: 2px;
-  }
-  .mx-security-panel .mx-security-price small {
-    margin-top: 0;
-  }
-  .mx-security-panel .mx-security-price small:last-child {
-    flex-basis: 100%;
-  }
-  .mx-research-page > .mx-page-heading {
-    gap: 12px;
-  }
-  .mx-research-page .mx-page-actions {
-    align-self: stretch;
   }
 }
 .mx-us-fund-peers .mx-table :is(th, td) {
@@ -441,26 +326,6 @@ html[data-mantine-color-scheme="light"] .mx-option-chain tr.mx-near-spot .mx-str
   }
 }
 @media (max-width: 767px) {
-  .mx-research-page > .mx-page-heading {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 14px;
-  }
-  .mx-research-page > .mx-page-heading h1 {
-    font-size: 25px;
-  }
-  .mx-security-panel .mx-security-header {
-    gap: 14px;
-  }
-  .mx-security-panel .mx-security-name h2 {
-    font-size: 21px;
-  }
-  .mx-security-panel .mx-security-price strong {
-    font-size: 27px;
-  }
-  .mx-security-panel .mx-security-meta {
-    margin-top: 5px;
-  }
   .mx-company-context {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;

@@ -20,10 +20,9 @@ export function researchLensQuery(
     ),
     staleTime: 60_000,
     retry: (count, error) => count < 1 && !isReadTimeout(error),
-    // A refresh can retain this security's view; navigation must never borrow
-    // another company's numbers or another lens's partial fields.
+    // A refresh can retain the same security, lens, detail and access tier.
     placeholderData: (previous, query) =>
-      query?.queryKey[2] === view && query?.queryKey[3] === detail
+      query?.queryKey[2] === view && query.queryKey[3] === detail && (query.queryKey[5] === "preview") === preview
         ? previousForIdentity(previous, previous?.ticker, ticker) : undefined,
   });
 }

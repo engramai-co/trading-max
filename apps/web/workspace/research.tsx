@@ -21,7 +21,7 @@ import {
   Search,
 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { isImeComposing } from "./shortcut-platform";
 import { api, isReadTimeout, jsonRequest, readApi } from "@/workspace/data";
 import { Tip,
@@ -53,14 +53,13 @@ import { resolveResearchIdentity } from "./research-identity";
 import { ResearchNotebook } from "./research-notebook";
 import { OptionsView } from "./research-options";
 import { PricePreview } from "./research-price-preview";
-import { basisPrice, lensFallback } from "./research-price-basis";
+import { basisPrice, lensFallback, quoteObservedAt } from "./research-price-basis";
 import { SeasonalitySection, TechnicalWorkspace } from "./research-technical";
 import { UniverseHeading, UniverseList, useResearchUniverse } from "./research-universe";
 import { ValuationWorkbench } from "./research-valuation-workbench";
 import { researchLensQuery, researchPriceQuery } from "./research-queries";
 import { usePublicationFailure } from "@/ui/publication-provider";
 import { useChartRuntime } from "@/ui/charts/use-echarts";
-import { previousForIdentity } from "./loading-state";
 import { useRetainedResult } from "./retained-result";
 import { useRouteState } from "./route-state";
 
@@ -117,6 +116,7 @@ export function ResearchWorkspace() {
 function SecurityResearchWorkspace() {
   const t = useCopy();
   const { params, update } = useRouteState("push");
+  const { update: replace } = useRouteState("replace");
   const wide = useBreakpoint("wide");
   const [pinned, setPinned] = useLocalStorage({
     key: "mx-research-list-pinned",
@@ -186,20 +186,33 @@ function SecurityResearchWorkspace() {
   const readOnly = Boolean(selected && selected.watchlisted === false && !selected.held);
   useEffect(() => {
     if (ticker && requestedTicker && requestedTicker !== ticker) {
-      update({ ticker });
+      replace({ ticker });
     }
-  }, [ticker, requestedTicker, update]);
+  }, [ticker, requestedTicker, replace]);
   const requestedTab: ResearchTab = researchTabs.includes(params.get("view") as ResearchTab)
     ? params.get("view") as ResearchTab : "overview";
-  const cached = client.getQueriesData<ResearchLensSnapshot>({ queryKey: ["workspace-research", ticker] })
-    .map(([key, data]) => ({ data, updatedAt: client.getQueryState(key)?.dataUpdatedAt ?? 0 }))
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .find(({ data }) => data?.ticker === ticker)?.data;
-  const isFund = Boolean(selected?.isFund || ["ETF", "MUTUALFUND"].includes(cached?.context?.assetType ?? ""));
-  const tab = readOnly && !(isFund ? ["overview", "technical", "tracking", "peers"] : ["overview", "technical"]).includes(requestedTab)
-    ? "overview"
-    : isFund ? fundResearchTab(requestedTab, params.get("fundMode"))
-    : ["tracking", "peers"].includes(requestedTab) ? "overview" : requestedTab;
+  const isFund = Boolean(selected?.isFund || selected && client
+    .getQueriesData<ResearchLensSnapshot>({ queryKey: ["workspace-research", ticker] })
+    .some(([, data]) => data?.ticker === ticker && ["ETF", "MUTUALFUND"].includes(data.context?.assetType ?? "")));
+  const enrolledTabs: ResearchTab[] = isFund
+    ? ["overview", "fundamentals", "technical", "tracking", "peers", "options", "ledger"]
+    : ["overview", "fundamentals", "technical", "analyst", "valuation", "options", "ledger"];
+  const availableTabs: ResearchTab[] = readOnly
+    ? isFund ? ["overview", "technical", "tracking", "peers"] : ["overview", "technical"]
+    : enrolledTabs;
+  const requestedPerspective = requestedTab === "financials" ? "fundamentals" : requestedTab;
+  const restricted = readOnly && !availableTabs.includes(requestedPerspective);
+  const candidate = restricted ? "overview" : isFund ? fundResearchTab(requestedTab, params.get("fundMode")) : requestedTab;
+  const tab = availableTabs.includes(candidate === "financials" ? "fundamentals" : candidate) ? candidate : "overview";
+  const [restrictedLink, setRestrictedLink] = useState<{ ticker: string; view: ResearchTab }>();
+  if (restricted && (restrictedLink?.ticker !== ticker || restrictedLink?.view !== requestedPerspective)) {
+    setRestrictedLink({ ticker, view: requestedPerspective });
+  } else if (!restricted && restrictedLink && (restrictedLink.ticker !== ticker || !readOnly || tab !== "overview")) {
+    setRestrictedLink(undefined);
+  }
+  useEffect(() => {
+    if (restricted) replace({ view: null, fundMode: null }, { focusResearchSection: false });
+  }, [restricted, replace, requestedTab, ticker]);
   const fetching = selected?.status === "pending" || selected?.status === "running";
   const awaitingHeldFund = Boolean(isFund && selected?.held && fetching && ["overview", "tracking", "fundamentals", "peers"].includes(tab));
 
@@ -214,9 +227,33 @@ function SecurityResearchWorkspace() {
     ...researchLensQuery(ticker, lensName, revision, detail, readOnly),
     enabled: Boolean(selected),
   });
-  const quote = previousForIdentity(lens.data, lens.data?.ticker, ticker) ?? cached;
-  // A held line on the quote's listing is quoted at its broker price everywhere on the page.
-  const price = basisPrice(selected, quote?.context?.quote, lensFallback(quote));
+  const activeQuote = lens.data?.ticker === ticker ? lens.data : undefined;
+  const activePrice = basisPrice(selected, activeQuote?.context?.quote, lensFallback(activeQuote));
+  const observedQuote = activePrice.price != null && !lens.isPlaceholderData && activeQuote
+    ? { data: activeQuote, readOnly } : undefined;
+  const lastQuote = useRetainedResult(observedQuote, (a, b) => a.data === b.data && a.readOnly === b.readOnly);
+  // Public fundamentals identifies an ETF without publishing a quote. Its independently
+  // addressed Overview can have a newer observation than the quote kept during navigation.
+  const headerQuote = useQuery({
+    ...researchLensQuery(ticker, "overview", revision, "summary", readOnly),
+    enabled: Boolean(selected && isFund && tab !== "overview" && activePrice.price == null),
+  });
+  const activeListing = activeQuote?.context?.quote.listing;
+  let fallback: { data: ResearchLensSnapshot; price: typeof activePrice; observedAt: number } | undefined;
+  if (activePrice.price == null) {
+    const retained = lastQuote?.readOnly === readOnly ? lastQuote.data : undefined;
+    for (const data of [headerQuote.data, retained]) {
+      if (!data || data.ticker !== ticker) continue;
+      const documentQuote = data.context?.quote;
+      if (activeQuote?.context?.quote && (!documentQuote?.listing || documentQuote.listing !== activeListing)) continue;
+      const price = basisPrice(selected, documentQuote, lensFallback(data));
+      if (price.price == null || activePrice.currency && price.currency !== activePrice.currency) continue;
+      const observedAt = quoteObservedAt(documentQuote, price.asOf) ?? -Infinity;
+      if (!fallback || observedAt > fallback.observedAt) fallback = { data, price, observedAt };
+    }
+  }
+  const quote = fallback?.data ?? activeQuote;
+  const price = activeQuote ? activePrice : fallback?.price ?? activePrice;
   // Lenses name the next report by the exchange's date and carry its sessions:
   // a lens left open refetches when that date turns or the sessions run out.
   useLensRefresh(ticker, quote?.context?.quote);
@@ -227,21 +264,18 @@ function SecurityResearchWorkspace() {
   const technicalPrice = tab === "technical";
   const earnings = useEarningsBrief(ticker, lensName, lens.data?.runId ?? revision ?? undefined, Boolean(selected && !isFund && (lensName === "analyst" || lensName === "fundamentals")), lens.isPlaceholderData ? undefined : lens.data);
   const currentLens = !overviewWaiting && !awaitingHeldFund && !lens.isPlaceholderData && lens.data ? {
-    ticker, tab, data: lens.data, technicalPrice, updatedAt: lens.dataUpdatedAt,
+    ticker, tab, readOnly, data: lens.data, updatedAt: lens.dataUpdatedAt,
   } : undefined;
   const lastLens = useRetainedResult(currentLens, (a, b) =>
-    a.ticker === b.ticker && a.tab === b.tab && a.data === b.data &&
-    a.technicalPrice === b.technicalPrice && a.updatedAt === b.updatedAt);
+    a.ticker === b.ticker && a.tab === b.tab && a.readOnly === b.readOnly && a.data === b.data && a.updatedAt === b.updatedAt);
 
-  const shown = previousForIdentity(lastLens, lastLens?.ticker, ticker);
-  const displayTab = shown?.tab ?? tab;
-  const assistantLens = tab === "technical" ? "technical"
-    : displayTab === "financials" ? "fundamentals" : displayTab;
+  const shown = lastLens?.ticker === ticker && lastLens.tab === tab && lastLens.readOnly === readOnly ? lastLens : undefined;
+  const assistantLens = tab === "financials" ? "fundamentals" : tab;
   useAssistantPageContext({
     page: "research",
     ticker: selected ? ticker : undefined,
     lens: selected ? assistantLens : undefined,
-    snapshotId: tab === "technical" && displayTab !== "technical" ? undefined : shown?.data.runId,
+    snapshotId: shown?.data.runId,
   });
   const displayData = shown?.data;
   const switching = Boolean(shown && (!currentLens || lens.isPlaceholderData) && !lens.isError);
@@ -316,38 +350,16 @@ function SecurityResearchWorkspace() {
   const position = displayed.findIndex((i) => i.ticker === ticker);
   const previous = position > 0 ? displayed[position - 1] : undefined;
   const next = position >= 0 ? displayed[position + 1] : undefined;
-  // J and K step through the visible research list, like the arrow buttons.
-  useEffect(() => {
-    function step(event: KeyboardEvent) {
-      // Plain J/K only: no modifiers, no IME composition, nothing already handled.
-      if (
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey ||
-        event.shiftKey ||
-        event.repeat ||
-        isImeComposing(event) ||
-        event.defaultPrevented
-      )
-        return;
-      const key = event.key.toLowerCase();
-      const target = key === "j" ? next : key === "k" ? previous : undefined;
-      const origin = event.target instanceof Element ? event.target : null;
-      if (
-        !target ||
-        hasOpenDialog() ||
-        origin?.closest(
-          "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role=dialog], [role=alertdialog], [role=combobox], [role=listbox], [role=menu]",
-        )
-      )
-        return;
-      event.preventDefault();
-      update({ ticker: target.ticker });
-      setUniverseOpen(false);
-    }
-    window.addEventListener("keydown", step);
-    return () => window.removeEventListener("keydown", step);
-  }, [next, previous, update]);
+  // Plain keys are available only while one of the adjacent step buttons has focus.
+  function step(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+        event.repeat || isImeComposing(event) || event.defaultPrevented || hasOpenDialog()) return;
+    const key = event.key.toLowerCase();
+    const target = key === "j" ? next : key === "k" ? previous : undefined;
+    if (!target) return;
+    event.preventDefault();
+    selectTicker(target.ticker);
+  }
   const universeHeading = (hideTitle = false) => (
     <UniverseHeading
       hideTitle={hideTitle}
@@ -370,6 +382,7 @@ function SecurityResearchWorkspace() {
       instruments={instruments}
       ticker={ticker}
       onSelect={selectTicker}
+      onNavigateToIndex={() => setUniverseOpen(false)}
     />
   );
   const titles: Record<ResearchTab, string> = {
@@ -384,6 +397,8 @@ function SecurityResearchWorkspace() {
     peers: t("同类", "Peers"),
     ledger: t("研究记录", "Journal"),
   };
+  const perspectiveTitle = (value: ResearchTab) =>
+    isFund && value === "fundamentals" ? t("持仓与重叠", "Holdings & overlap") : titles[value];
   // Phone labels keep all seven lenses in view; each is part of its full title.
   const shortTitles: Record<ResearchTab, string> = {
     overview: t("概览", "Overview"),
@@ -406,6 +421,11 @@ function SecurityResearchWorkspace() {
         }}
         key={finderQuery}
         initial={finderQuery || (selected ? "" : ticker)}
+        onSelectIndex={() => {
+          handover.chosen();
+          setFinder(false);
+          setUniverseOpen(false);
+        }}
         onSelect={(result) => {
           handover.chosen();
           client.setQueryData(previewKey(result.ticker), result);
@@ -436,30 +456,34 @@ function SecurityResearchWorkspace() {
           )}
           {selected && (
             <>
-              <Tip describes={false} label={<>{t("上一个", "Previous")} <kbd>K</kbd></>}>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  aria-label={t("上一个", "Previous")}
-                  aria-keyshortcuts="K"
-                  disabled={!previous}
-                  onClick={() => previous && selectTicker(previous.ticker)}
-                >
-                  <ChevronLeft size={18} aria-hidden="true" />
-                </Button>
-              </Tip>
-              <Tip describes={false} label={<>{t("下一个", "Next")} <kbd>J</kbd></>}>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  aria-label={t("下一个", "Next")}
-                  aria-keyshortcuts="J"
-                  disabled={!next}
-                  onClick={() => next && selectTicker(next.ticker)}
-                >
-                  <ChevronRight size={18} aria-hidden="true" />
-                </Button>
-              </Tip>
+              <div role="group" aria-label={t("切换研究对象", "Step through research list")} className="contents" onKeyDown={step}>
+                <Tip describes={false} label={<>{t("上一个", "Previous")} <kbd>K</kbd></>}>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    aria-label={t("上一个", "Previous")}
+                    aria-keyshortcuts="K"
+                    focusableWhenDisabled
+                    disabled={!previous}
+                    onClick={() => previous && selectTicker(previous.ticker)}
+                  >
+                    <ChevronLeft size={18} aria-hidden="true" />
+                  </Button>
+                </Tip>
+                <Tip describes={false} label={<>{t("下一个", "Next")} <kbd>J</kbd></>}>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    aria-label={t("下一个", "Next")}
+                    aria-keyshortcuts="J"
+                    focusableWhenDisabled
+                    disabled={!next}
+                    onClick={() => next && selectTicker(next.ticker)}
+                  >
+                    <ChevronRight size={18} aria-hidden="true" />
+                  </Button>
+                </Tip>
+              </div>
               {!isFund && <ResearchComparison ticker={ticker} instruments={instruments} />}
             </>
           )}
@@ -482,7 +506,7 @@ function SecurityResearchWorkspace() {
         </>
       }
     >
-      {(shell.isPending || Boolean(selected && waitingForResearch)) &&
+      {shell.isPending &&
         <LoadingStatus label={t("正在读取研究…", "Loading research…")} />}
       <QueryReadStatus label={t("研究清单", "Research list")} failed={shell.isError && !shell.data} ready={!!shell.data} error={shell.error} />
       {!shell.data ? (
@@ -592,7 +616,7 @@ function SecurityResearchWorkspace() {
                   ticker={ticker}
                   selected={selected}
                   quote={quote}
-                  quotePending={!quote && lens.isPending}
+                  quotePending={lens.isPending || headerQuote.isFetching}
                   failure={failure && (failure.dataUpdatedAt || shown?.updatedAt) ? {
                     updatedAt: failure.dataUpdatedAt || shown!.updatedAt,
                     retry: failure.refetch,
@@ -600,24 +624,28 @@ function SecurityResearchWorkspace() {
                   listOpen={listOpen}
                   onSwitch={openUniverse}
                 />
-                <TabsScope value={tab === "financials" ? "fundamentals" : tab} onChange={(v) => update({
+                {restrictedLink && readOnly && restrictedLink.ticker === ticker && (
+                  <p className="mb-0 mt-0 text-sm text-muted-foreground" role="status">
+                    {enrolledTabs.includes(restrictedLink.view)
+                      ? t("加入研究清单后可查看“", "Add to the research list to open “") +
+                        perspectiveTitle(restrictedLink.view) + t("”。", "”.")
+                      : t("此视角不可用，已显示概览。", "This perspective is unavailable. Showing Overview.")}
+                  </p>
+                )}
+                <TabsScope value={tab === "financials" ? "fundamentals" : tab} onChange={(v) => {
+                  setRestrictedLink(undefined);
+                  update({
                     view: v === "overview" ? null : v,
                     fundMode: null, analystView: v === "analyst" ? "ratings" : null, valuationView: null, estimateRef: null,
                     technicalView: null, financialMode: null,
-                  }, { focusResearchSection: false })}>
+                  }, { focusResearchSection: false });
+                }}>
                 <Tabs
                   label={t("研究视角", "Research perspectives")}
                   value={tab === "financials" ? "fundamentals" : tab}
-
-                  options={(readOnly
-                    ? (isFund ? ["overview", "technical", "tracking", "peers"] : ["overview", "technical"]) as ResearchTab[]
-                    : isFund
-                    ? ["overview", "fundamentals", "technical", "tracking", "peers", "options", "ledger"] as ResearchTab[]
-                    : ["overview", "fundamentals", "technical", "analyst", "valuation", "options", "ledger"] as ResearchTab[]
-                  ).map((value) => ({
+                  options={availableTabs.map((value) => ({
                     value,
-                    label: isFund && value === "fundamentals" ? t("持仓与重叠", "Holdings & overlap")
-                      : titles[value],
+                    label: perspectiveTitle(value),
                     short: isFund && value === "fundamentals" ? t("持仓", "Holdings")
                       : shortTitles[value],
                   }))}
@@ -625,9 +653,9 @@ function SecurityResearchWorkspace() {
                 <TabPanel value={tab === "financials" ? "fundamentals" : tab} className="mx-research-lens">
                 {tab === "overview" && <QueryReadStatus key={ticker} label={t("价格图表", "Price chart")}
                   failed={runtime.status === "failed" && !!shown} ready={runtime.status === "ready" && !!shown} />}
-                <QueryReadStatus key={ticker + tab} label={titles[tab]}
-                  failed={lens.isError && !displayData && selected.status !== "failed" && !(displayTab === "technical" && (shown?.technicalPrice ?? technicalPrice))}
-                  ready={!!displayData && !lens.isError && displayTab === tab} error={lens.error} />
+                <QueryReadStatus key={ticker + tab} label={perspectiveTitle(tab)}
+                  failed={lens.isError && !displayData && selected.status !== "failed" && !technicalPrice}
+                  ready={!!displayData && !lens.isError} error={lens.error} />
                 {failure && shown && isReadTimeout(failure.error) && <Notice tone="warn">
                   {t("研究请求超时，仍显示上一次资料。", "Research request timed out. Showing the previous reading.")}
                 </Notice>}
@@ -642,31 +670,30 @@ function SecurityResearchWorkspace() {
                 ) : waitingForResearch ? (
                   tab === "overview" && prices.data && runtime.status === "ready"
                     ? <PricePreview ticker={ticker} query={prices} pending />
-                    : <Panel className="mx-research-wait"><Pending shape="chart" height={338} quiet /></Panel>
+                    : <Panel><Pending key={ticker + tab} shape="chart" height={338}
+                        label={t("正在读取", "Loading ") + perspectiveTitle(tab) + "…"} /></Panel>
                 ) : (
                 <div className="mx-data-body mx-research-read" aria-busy={switching || undefined}>
-                {tab === "overview" && displayTab === tab && !prices.isPlaceholderData && (prices.data?.publishedSeriesId || prices.data?.observedSeriesId) && <PositionReading
+                {tab === "overview" && !prices.isPlaceholderData && (prices.data?.publishedSeriesId || prices.data?.observedSeriesId) && <PositionReading
                   security={{ticker: prices.data.ticker, published_series_id: (prices.data.publishedSeriesId || prices.data.observedSeriesId)!}} snapshotId={prices.data.snapshotId ?? shell.data?.status.runId ?? undefined} />}
-                {displayTab === "overview" && shown && (!isFund || selected.status !== "pending") && (runtime.status === "failed"
+                {tab === "overview" && shown && (!isFund || selected.status !== "pending") && (runtime.status === "failed"
                   ? <QueryError retry={runtime.retry} />
                   : <PricePreview ticker={ticker} query={prices} summary={displayData?.technicalSummary} />
                 )}
-                {(tab === "technical" || displayTab === "technical") && <>
-                          {(tab === "technical" ? technicalPrice : shown?.technicalPrice) && (
+                {technicalPrice && (
                             <TechnicalWorkspace
                               key={ticker}
                               ticker={ticker}
                               runId={revision ?? ""}
                               snapshotId={shell.data?.status.runId ?? undefined}
-                              data={displayTab === "technical" ? displayData : undefined}
+                              data={displayData}
                               pending={lens.isPending}
                               error={lens.isError}
                               retry={() => { void lens.refetch(); }}
                               seasonality={isFund ? undefined : <SeasonalitySection ticker={ticker} revision={revision} preview={readOnly} />}
                             />
-                          )}
-                </>}
-                {displayTab === "technical" && (shown?.technicalPrice ?? technicalPrice) ? null : selected.status === "failed" && !displayData ? (
+                )}
+                {technicalPrice ? null : selected.status === "failed" && !displayData ? (
                   <Panel>
                     <Empty
                       title={t(
@@ -689,11 +716,12 @@ function SecurityResearchWorkspace() {
                     />
                   </Panel>
                 ) : lens.isError && !displayData ? (
-                  <QueryError retry={lens.refetch} error={lens.error} />
+                  <QueryError retry={lens.refetch} error={lens.error}
+                    title={t("暂时无法读取“", "Could not load “") + perspectiveTitle(tab) + "”"} />
                 ) : (
                   displayData && (
                     <>
-                      {displayTab === "overview" && (
+                      {tab === "overview" && (
                         <>
                           {isFund ? (
                             <FundWorkbench
@@ -709,10 +737,10 @@ function SecurityResearchWorkspace() {
                           )}
                         </>
                       )}
-                      {displayTab === "valuation" && !isFund && (
+                      {tab === "valuation" && !isFund && (
                         <ValuationWorkbench key={displayData.ticker} publication={shell.data?.status.runId} data={displayData} revision={revision} price={price} />
                       )}
-                      {displayTab === "fundamentals" &&
+                      {tab === "fundamentals" &&
                         (isFund ? (
                           <FundWorkbench
                             mode="holdings"
@@ -721,9 +749,9 @@ function SecurityResearchWorkspace() {
                           />
                         ) : (
                           <FinancialWorkbench key={ticker} data={displayData} ticker={ticker} revision={revision} preview={readOnly}
-                            earningsBrief={tab === displayTab ? earnings : null} />
+                            earningsBrief={earnings} />
                         ))}
-                      {displayTab === "financials" &&
+                      {tab === "financials" &&
                         (isFund ? (
                           <FundWorkbench
                             mode="holdings"
@@ -738,22 +766,22 @@ function SecurityResearchWorkspace() {
                             ticker={ticker}
                             revision={revision}
                             preview={readOnly}
-                            earningsBrief={tab === displayTab ? earnings : null}
+                            earningsBrief={earnings}
                           />
                         ))}
-                      {isFund && (displayTab === "tracking" || displayTab === "peers") && (
+                      {isFund && (tab === "tracking" || tab === "peers") && (
                         <FundWorkbench
-                          mode={displayTab}
+                          mode={tab}
                           data={displayData}
                           onExplore={exploreHolding}
                           usPeers={instruments.find((item) => item.ticker === displayData.ticker)?.usFundPeers}
                         />
                       )}
-                      {displayTab === "analyst" && !isFund && (
+                      {tab === "analyst" && !isFund && (
                         <AnalystView earningsBrief={tab === "analyst" ? earnings : null} key={ticker} data={displayData} revision={revision} price={price} />
                       )}
-                      {displayTab === "options" && <OptionsView key={displayData.ticker} data={displayData} />}
-                      {displayTab === "ledger" && (
+                      {tab === "options" && <OptionsView key={displayData.ticker} data={displayData} />}
+                      {tab === "ledger" && (
                         <>
                           <ResearchNotebook key={ticker} data={displayData} fund={isFund} />
                           {isFund && <FundJournal data={displayData} />}
