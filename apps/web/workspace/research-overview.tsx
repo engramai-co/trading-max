@@ -1,4 +1,5 @@
 "use client";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { ResearchLensSnapshot, ResearchShell } from "@/lib/types";
@@ -215,7 +216,10 @@ export function CompanyOverview({
             onClick={() => update({ view: "analyst", analystView: "events" })}
           >
             <span>{t("下次财报", "Next report")}</span>
-            <strong>{formatCalendarDate(date, locale)}</strong>
+            <strong>
+              <time dateTime={date}>{formatCalendarDate(date, locale)}</time>{" "}
+              <Badge tone="warn">{t("预计日期", "Estimated date")}</Badge>
+            </strong>
           </Button>
         )}
         <div className="mx-document-feed">

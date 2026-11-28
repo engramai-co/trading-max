@@ -137,7 +137,9 @@ button.mx-text-link {
 .mx-rating-history-rows li {
   display: grid;
   grid-column: 1 / -1;
+  grid-template-columns: minmax(10ch, 14ch) minmax(0, 1fr) minmax(4ch, 8ch);
   grid-template-columns: subgrid;
+  column-gap: 12px;
   align-items: center;
   font-size: 12px;
 }
@@ -181,6 +183,7 @@ button.mx-text-link {
 }
 .mx-target-summary {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: flex-end;
   justify-content: flex-start;
@@ -199,6 +202,11 @@ button.mx-text-link {
   padding-bottom: 3px;
   text-align: right;
 }
+.mx-target-summary > .mx-target-comparison {
+  max-inline-size: 100%;
+  white-space: normal;
+  text-align: start;
+}
 .mx-target-summary b {
   font-size: 16px;
   font-weight: 550;
@@ -210,42 +218,32 @@ button.mx-text-link {
   font-size: 12px;
   color: var(--mx-muted);
 }
-.mx-target-chart-heading > :last-child {
+.mx-target-snapshot-heading {
+  display: grid;
   text-align: center;
+}
+.mx-target-snapshot-heading > span {
+  grid-area: 1 / 1;
 }
 .mx-target-chart {
   position: relative;
 }
-.mx-target-chart::after {
-  content: "";
-  position: absolute;
-  top: 16px;
-  bottom: 28px;
-  right: 80px;
-  border-left: 1px solid var(--mx-border);
-  pointer-events: none;
-}
 .mx-price-context-status {
   position: absolute;
   z-index: 1;
-  left: 42px;
-  width: calc(100% - 130px);
-  top: 80px;
-  padding: 12px 4px;
+  top: 12px;
+  left: 6px;
+  max-width: calc(100% - 18px);
+  width: fit-content;
+  padding: 4px 8px;
   font-size: 12px;
   line-height: 1.7;
-  text-align: center;
-  color: var(--mx-muted);
-  background: var(--mx-surface);
+  text-align: start;
+  color: var(--warning);
+  background: var(--card);
 }
-.mx-price-context-status button {
+.mx-price-context-status > span {
   display: block;
-  margin: 8px auto 0;
-  padding: 4px 12px;
-  border: 1px solid var(--mx-border);
-  border-radius: 4px;
-  color: var(--mx-brand);
-  background: var(--mx-soft);
 }
 .mx-target-dateline {
   display: flex;
@@ -417,16 +415,4 @@ button.mx-text-link {
   align-items: baseline;
   gap: 4px 8px;
   font-variant-numeric: tabular-nums;
-}
-.mx-target-chart::after {
-  content: none;
-}
-.mx-target-chart .mx-price-context-status {
-  top: 12px;
-  left: 6px;
-  max-width: calc(100% - 100px);
-  width: fit-content;
-  padding: 4px 8px;
-  text-align: start;
-  color: var(--mx-warning);
 }

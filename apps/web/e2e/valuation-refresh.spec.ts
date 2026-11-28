@@ -939,7 +939,7 @@ test.describe("expectations timing", () => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local preview.");
 
   for (const [zone, time] of [["Europe/London", "21:05"], ["Asia/Shanghai", "29 Jul, 04:05"]] as const) {
-    test(`earnings times read on the reader's clock · ${zone}`, async ({ page }) => {
+    test(`earnings times read on the reader's clock · ${zone}`, async ({ page, isMobile }) => {
       await page.addInitScript((value) => {
         localStorage.setItem("trading_max-locale", "en");
         localStorage.setItem("trading_max-time-zone", value);
@@ -947,6 +947,7 @@ test.describe("expectations timing", () => {
       await expectations(page, "2026-11-17");
       await page.goto("/research?ticker=SYNT&view=analyst&analystView=events");
       const events = page.getByRole("region", { name: "Earnings calendar" }).first();
+      if (isMobile) await events.getByRole("button", { name: "Details", exact: true }).click();
       await expect(events).toContainText(time);
       await expect(events).not.toContainText(/GMT|UTC/);
     });

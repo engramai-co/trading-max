@@ -401,6 +401,7 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
       await page.setViewportSize({ width: 390, height: 844 });
       const forecastBtn = forecasts.locator(".mx-compact-records").getByRole("button", { name: "Use as model reference" }).first();
       const eventBtn = events.locator(".mx-compact-records").getByRole("button", { name: "View price" }).first();
+      await events.getByRole("button", { name: "Details", exact: true }).click();
       await expect(forecastBtn).toBeVisible();
       await expect(eventBtn).toBeVisible();
       await expect(forecastBtn).toHaveAttribute("data-size", "default");
@@ -428,6 +429,7 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
     await page.setViewportSize({ width: 700, height: 900 });
     await expect(wideForecastBtn).toBeHidden();
     await expect(wideEventBtn).toBeHidden();
+    await events.getByRole("button", { name: "Details", exact: true }).click();
     const compactForecastBtn = forecasts.locator(".mx-compact-records").getByRole("button", { name: "Use as model reference" }).first();
     const compactEventBtn = events.locator(".mx-compact-records").getByRole("button", { name: "View price" }).first();
     await expect(compactForecastBtn).toBeVisible();

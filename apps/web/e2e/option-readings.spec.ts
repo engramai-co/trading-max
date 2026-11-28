@@ -336,7 +336,7 @@ test.describe("option and rating charts read through the reading card", () => {
       ] } } });
     });
     await page.goto("/research?ticker=AAPL&view=analyst&analystView=ratings");
-    const history = page.locator("summary").filter({ hasText: "Historical rating distribution" });
+    const history = page.getByRole("button", { name: "Historical rating distribution" });
     const months = page.getByRole("list", { name: "Analyst counts by rating category" });
     await expect(months).toBeHidden();
     await history.press("Enter");
@@ -352,6 +352,8 @@ test.describe("option and rating charts read through the reading card", () => {
     // Only ratings with analysts take a share of the bar, and no chart is drawn for them.
     await expect(rows.first().locator(".mx-rating-history-bar > span")).toHaveCount(4);
     await expect(page.getByRole("group", { name: "Analyst counts by rating category" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Rating counts", exact: true }).press("Space");
+    await expect(page.getByRole("table", { name: "Rating count details" })).toBeVisible();
   });
 
   test("the expiration picker stops at five and says why the rest are unavailable", async ({ page, isMobile }) => {

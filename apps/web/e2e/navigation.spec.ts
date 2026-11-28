@@ -288,9 +288,9 @@ test.describe("workspace navigation refinements", () => {
     await page.goto(address);
     // Research keeps one search: the workspace's.
     await expect(page.getByRole("button", { name: searchName })).toHaveCount(1);
-    const readings = page.locator("details").filter({ has: page.locator("summary", { hasText: /^(季度读数|Quarterly readings)$/ }) });
-    await readings.locator("summary").click();
-    await expect(readings).toHaveAttribute("open", "");
+    const readings = page.getByRole("button", { name: /^(季度读数|Quarterly readings)$/ });
+    await readings.click();
+    await expect(readings).toHaveAttribute("aria-expanded", "true");
     // The page scrolls smoothly; an instant scroll gives a position to compare.
     await page.evaluate(() => window.scrollBy({ top: 300, behavior: "instant" }));
     const scrolled = await page.evaluate(() => window.scrollY);
@@ -458,7 +458,7 @@ test.describe("workspace navigation refinements", () => {
     await expect(page).toHaveURL((url) => url.pathname + url.search === address);
     await expect(page.getByRole("tab", { name: /预期与事件|Estimates/ })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("button", { name: /^(年度|Annual)$/ })).toHaveAttribute("aria-pressed", "true");
-    await expect(readings).toHaveAttribute("open", "");
+    await expect(readings).toHaveAttribute("aria-expanded", "true");
     expect(Math.abs(await page.evaluate(() => window.scrollY) - scrolled)).toBeLessThanOrEqual(2);
     expect(await page.evaluate(() => history.length)).toBe(entries);
     await expect(page.getByRole("banner").getByRole("button", { name: searchName })).toBeFocused();

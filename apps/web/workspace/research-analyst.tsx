@@ -3,11 +3,12 @@
 import { SearchInput } from "@/components/ui/search-input";
 import { quoteValue } from "./financial-values";
 import { useLocale } from "@/components/locale-provider";
-import { formatCalendarDate, formatEventTime } from "@/ui/formatters";
+import { formatCalendarDate, formatDate, formatEventTime } from "@/ui/formatters";
 
 import type { ResearchLensSnapshot } from "@/lib/types";
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { ArrowUpRight } from "lucide-react";
 import {
   nextEarningsDate,
   estimateChange90,
@@ -20,6 +21,7 @@ import {
 } from "./analyst-data";
 import { analystSections, DeferredPlot, ResearchReading } from "./research-reading";
 import { useChartColours } from "@/ui/charts/palette";
+import { ChartRecords, ChartRecordsPanel, ChartRecordsTrigger } from "./chart-records";
 import { readingText, type Reading } from "./chart-readout";
 import { fixed, readingTone, signedNumber, signedPercent, telling } from "./reading-format";
 import { DataBasis } from "./reading-card";
@@ -28,6 +30,7 @@ import { numeric } from "@/lib/numeric";
 import { EvidenceTable } from "./evidence-table";
 import { Empty, Panel, TextLink, useCopy } from "./foundation";
 import { ratingLabel } from "./market-terms";
+import { exchangeDate } from "./research-clock";
 import { filingTitle } from "./research-filings";
 import { AnalystExpectations } from "./research-expectations";
 import { AnalystEstimates, forecastPeriodLabel } from "./research-forecasts";
@@ -66,8 +69,7 @@ export function AnalystView({
 
 /** Quarter ends read as month and year; estimates keep their marker. */
 function quarterLabel(date: string, future: boolean, locale: "zh" | "en", estimate: string) {
-  const month = new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en-GB", { year: "numeric", month: "short", timeZone: "UTC" })
-    .format(new Date(date + "T00:00:00Z"));
+  const month = formatDate(date, locale, { year: "numeric", month: "short", timeZone: "UTC" });
   return future ? month + " " + estimate : month;
 }
 
@@ -201,74 +203,76 @@ function EpsTimeline({ data }: { data: ResearchLensSnapshot }) {
       /> : <div className="mx-chart-readout grid min-w-0 gap-1 pt-2 pb-1 text-xs tabular-nums"><div className="mx-chart-readout-values flex min-h-[1.5em] flex-wrap items-baseline gap-x-3 gap-y-[3px] text-muted-foreground [&_span:first-child]:text-foreground">
         {readingText(readEps(rows[0]), locale).split("\n").map((line, i) => <span key={i}>{line}</span>)}
       </div></div>}
-      <details className="mx-chart-data">
-        <summary>{t("季度读数", "Quarterly readings")}</summary>
-        <EvidenceTable
-          label={t("季度 EPS 明细", "Quarterly EPS details")}
-          rows={rows}
-          columns={[
-            {
-              label: t("季度截至", "Quarter ending"),
-              value: (r) => formatCalendarDate(r.date, locale) + (r.future ? t(" · 预期", " · est.") : ""),
-            },
-            {
-              label: t("已公布", "Reported"),
-              value: (r) => number(r.actual, 2),
-              numeric: true,
-            },
-            {
-              label: t("预期", "Estimate"),
-              value: (r) => number(r.estimate, 2),
-              numeric: true,
-            },
-            {
-              label: t("超预期", "Surprise"),
-              value: (r) => <Surprise gap={difference(r)} places={digits(r)} />,
-              numeric: true,
-            },
-            {
-              label: t("超预期幅度", "Surprise %"),
-              value: (r) => <Surprise gap={difference(r)} places={digits(r)} share={r.surprise} />,
-              numeric: true,
-            },
-            {
-              label: t("财报", "Statement"),
-              value: (r) =>
-                !r.future &&
-                data.financialFacts?.periods.some(
-                  (p) =>
-                    p.kind === "quarterly" &&
-                    (p.providerEnd === r.date || p.actualEnd === r.date),
-                ) ? (
-                  <Button
-                    variant="ghost"
-                    size="table"
-                    onClick={() => {
-                      const p = data.financialFacts?.periods.find(
-                        (p) =>
-                          p.kind === "quarterly" &&
-                          (p.providerEnd === r.date || p.actualEnd === r.date),
-                      );
-                      update({
-                        view: "fundamentals",
-                        frequency: "quarterly",
-                        period: p?.id ?? null,
-                        fact: p ? "eps" : null,
-                        eventPeriod: r.date,
-                      });
-                    }}
-                  >
-                    {t("查看", "Open")}
-                  </Button>
-                ) : r.future ? (
-                  "—"
-                ) : (
-                  t("该期暂无报表", "Statement unavailable")
-                ),
-            },
-          ]}
-        />
-      </details>
+      <ChartRecords render={<div className="mx-chart-data" />}>
+        <ChartRecordsTrigger label={t("季度读数", "Quarterly readings")} />
+        <ChartRecordsPanel bordered={false}>
+          <EvidenceTable
+            label={t("季度 EPS 明细", "Quarterly EPS details")}
+            rows={rows}
+            columns={[
+              {
+                label: t("季度截至", "Quarter ending"),
+                value: (r) => formatCalendarDate(r.date, locale) + (r.future ? t(" · 预期", " · est.") : ""),
+              },
+              {
+                label: t("已公布", "Reported"),
+                value: (r) => number(r.actual, 2),
+                numeric: true,
+              },
+              {
+                label: t("预期", "Estimate"),
+                value: (r) => number(r.estimate, 2),
+                numeric: true,
+              },
+              {
+                label: t("超预期", "Surprise"),
+                value: (r) => <Surprise gap={difference(r)} places={digits(r)} />,
+                numeric: true,
+              },
+              {
+                label: t("超预期幅度", "Surprise %"),
+                value: (r) => <Surprise gap={difference(r)} places={digits(r)} share={r.surprise} />,
+                numeric: true,
+              },
+              {
+                label: t("财报", "Statement"),
+                value: (r) =>
+                  !r.future &&
+                  data.financialFacts?.periods.some(
+                    (p) =>
+                      p.kind === "quarterly" &&
+                      (p.providerEnd === r.date || p.actualEnd === r.date),
+                  ) ? (
+                    <Button
+                      variant="ghost"
+                      size="table"
+                      onClick={() => {
+                        const p = data.financialFacts?.periods.find(
+                          (p) =>
+                            p.kind === "quarterly" &&
+                            (p.providerEnd === r.date || p.actualEnd === r.date),
+                        );
+                        update({
+                          view: "fundamentals",
+                          frequency: "quarterly",
+                          period: p?.id ?? null,
+                          fact: p ? "eps" : null,
+                          eventPeriod: r.date,
+                        });
+                      }}
+                    >
+                      {t("查看", "Open")}
+                    </Button>
+                  ) : r.future ? (
+                    "—"
+                  ) : (
+                    t("该期暂无报表", "Statement unavailable")
+                  ),
+              },
+            ]}
+          />
+        </ChartRecordsPanel>
+      </ChartRecords>
     </Panel>
   );
 }
@@ -371,30 +375,32 @@ function EstimateRevisions({ data }: { data: ResearchLensSnapshot }) {
           ],
         })}
       />
-      <details className="mx-chart-data">
-        <summary>{t("修订读数与口径", "Readings and basis")}</summary>
-        <EvidenceTable
-          label={t("预期修订读数", "Estimate revision readings")}
-          rows={[selected]}
-          columns={days.map((d, i) => ({
-            label: labels[i],
-            value: (row: Record<string, unknown>) => number(row[d], 2),
-            numeric: true,
-          }))}
-        />
-        <p>{t("90 天 EPS 预期变化", "90-day EPS estimate change")} <span className={direction90 && "mx-" + direction90}>{percent(change90, true)}</span></p>
-        {r && (
+      <ChartRecords render={<div className="mx-chart-data" />}>
+        <ChartRecordsTrigger label={t("修订读数与口径", "Readings and basis")} />
+        <ChartRecordsPanel bordered={false}>
+          <EvidenceTable
+            label={t("预期修订读数", "Estimate revision readings")}
+            rows={[selected]}
+            columns={days.map((d, i) => ({
+              label: labels[i],
+              value: (row: Record<string, unknown>) => number(row[d], 2),
+              numeric: true,
+            }))}
+          />
+          <p>{t("90 天 EPS 预期变化", "90-day EPS estimate change")} <span className={direction90 && "mx-" + direction90}>{percent(change90, true)}</span></p>
+          {r && (
+            <p>
+              {locale === "zh"
+                ? `近 7 天上修 ${number(r.upLast7days, 0)} · 下修 ${number(r.downLast7Days ?? r.downLast7days, 0)}；近 30 天上修 ${number(r.upLast30days, 0)} · 下修 ${number(r.downLast30days, 0)}`
+                : `7 days: ${number(r.upLast7days, 0)} up · ${number(r.downLast7Days ?? r.downLast7days, 0)} down; 30 days: ${number(r.upLast30days, 0)} up · ${number(r.downLast30days, 0)} down`}
+            </p>
+          )}
           <p>
-            {locale === "zh"
-              ? `近 7 天上修 ${number(r.upLast7days, 0)} · 下修 ${number(r.downLast7Days ?? r.downLast7days, 0)}；近 30 天上修 ${number(r.upLast30days, 0)} · 下修 ${number(r.downLast30days, 0)}`
-              : `7 days: ${number(r.upLast7days, 0)} up · ${number(r.downLast7Days ?? r.downLast7days, 0)} down; 30 days: ${number(r.upLast30days, 0)} up · ${number(r.downLast30days, 0)} down`}
+            {forecastPeriodLabel(a, key(selected), t)} ·{" "}
+            {formatCalendarDate(str(a.asOf), locale)} · Yahoo Finance
           </p>
-        )}
-        <p>
-          {forecastPeriodLabel(a, key(selected), t)} ·{" "}
-          {formatCalendarDate(str(a.asOf), locale)} · Yahoo Finance
-        </p>
-      </details>
+        </ChartRecordsPanel>
+      </ChartRecords>
     </Panel>
   );
 }
@@ -421,8 +427,9 @@ function RatingHistory({ data }: { data: ResearchLensSnapshot }) {
     return months + (months === 1 ? t(" 个月前", " month ago") : t(" 个月前", " months ago"));
   };
   if (!recommendations.length) return null;
-  return <details className="mx-chart-data mx-rating-history">
-          <summary>{t("评级分布历史", "Historical rating distribution")}</summary>
+  return <ChartRecords render={<div className="mx-chart-data mx-rating-history" />}>
+        <ChartRecordsTrigger label={t("评级分布历史", "Historical rating distribution")} />
+        <ChartRecordsPanel bordered={false}>
           <ul className="mx-rating-history-rows" aria-label={t("各类评级的分析师数量", "Analyst counts by rating category")}>
             {recommendations.map((row, index) => {
               const counts = ratingKeys.map((key) => numeric(row[key]) ?? 0);
@@ -442,22 +449,25 @@ function RatingHistory({ data }: { data: ResearchLensSnapshot }) {
           <ul className="mx-rating-history-key" aria-hidden="true">
             {labels.map((label, i) => <li key={label}><span style={{ background: `var(--mx-rating-${i})` }} />{label}</li>)}
           </ul>
-          <details className="mx-chart-data">
-            <summary>{t("评级数量", "Rating counts")}</summary>
-            <EvidenceTable
-              label={t("评级数量明细", "Rating count details")}
-              rows={recommendations}
-              columns={[
-                { label: t("期间", "Period"), value: (r) => period(r.period) },
-                ...ratingKeys.map((key, i) => ({
-                  label: labels[i],
-                  value: (r: Record<string, unknown>) => number(r[key], 0),
-                  numeric: true,
-                })),
-              ]}
-            />
-          </details>
-        </details>;
+          <ChartRecords render={<div className="mx-chart-data" />}>
+            <ChartRecordsTrigger label={t("评级数量", "Rating counts")} />
+            <ChartRecordsPanel bordered={false}>
+              <EvidenceTable
+                label={t("评级数量明细", "Rating count details")}
+                rows={recommendations}
+                columns={[
+                  { label: t("期间", "Period"), value: (r) => period(r.period) },
+                  ...ratingKeys.map((key, i) => ({
+                    label: labels[i],
+                    value: (r: Record<string, unknown>) => number(r[key], 0),
+                    numeric: true,
+                  })),
+                ]}
+              />
+            </ChartRecordsPanel>
+          </ChartRecords>
+        </ChartRecordsPanel>
+      </ChartRecords>;
 }
 
 function InstitutionalActions({ data }: { data: ResearchLensSnapshot }) {
@@ -544,9 +554,14 @@ export function EarningsEvents({ data }: { data: ResearchLensSnapshot }) {
     { params, update } = useRouteState("push");
   const a = object(data.analyst);
   const rows = objects(a.earningsEvents);
+  const hasOnlyEstimate = (row: (typeof rows)[number]) =>
+    numeric(row.actualEps) == null && numeric(row.estimatedEps) != null;
   const selected = rows.find((r) => r.id === params.get("eventId"));
   const displayed = selected ? [selected] : rows;
-  const next = nextEarningsDate(data, new Date());
+  const now = new Date();
+  const today = exchangeDate(now, data.context?.quote?.timezone);
+  const next = nextEarningsDate(data, now);
+  const nextReport = next && t("下次财报 ", "Next earnings ") + formatCalendarDate(next, locale) + t(" · 预计日期", " · Estimated date");
   const filings = objects(object(data.researchEvidence).filings).filter(
     (f) =>
       !selected ||
@@ -555,36 +570,36 @@ export function EarningsEvents({ data }: { data: ResearchLensSnapshot }) {
   );
   return (
     <Panel title={t("财报事件", "Earnings events")}>
-      {rows.length > 0 && next && !displayed.some((event) => str(event.date).slice(0, 10) === next) && (
-        <p>{t("下次财报 ", "Next earnings ") + formatCalendarDate(next, locale)}</p>
+      {rows.length > 0 && nextReport && !displayed.some((event) => str(event.date).slice(0, 10) === next) && (
+        <p>{nextReport}</p>
       )}
       {!rows.length ? (
         <Empty
-          title={
-            next
-              ? t("下次财报 ", "Next earnings ") + formatCalendarDate(next, locale)
-              : t("暂无可用财报日历", "Earnings calendar unavailable")
-          }
+          title={nextReport ?? t("暂无可用财报日历", "Earnings calendar unavailable")}
         />
       ) : (
         <EvidenceTable
-          compactRecords
+          compactDetailsLabel={t("详情", "Details")}
           label={t("财报日历", "Earnings calendar")}
           rows={displayed}
+          rowKey={(r) => str(r.id)}
           columns={[
             {
               label: t("事件日期", "Event date"),
-              value: (r) => (
-                <button
-                  className="mx-text-link"
+              value: (r, { compact }) => (
+                <Button
+                  variant="link"
+                  size={compact ? "default" : "table"}
+                  className="max-w-full justify-start px-0 text-start whitespace-normal"
                   onClick={() => update({ eventId: str(r.id) })}
                 >
                   {formatCalendarDate(str(r.date), locale)}
-                </button>
+                </Button>
               ),
             },
             {
               label: t("时间", "Time"),
+              compactSecondary: true,
               value: (r) =>
                 r.instant
                   ? formatEventTime(str(r.instant), str(r.date), locale, timeZone)
@@ -599,16 +614,19 @@ export function EarningsEvents({ data }: { data: ResearchLensSnapshot }) {
             },
             {
               label: "EPS · " + str(a.reportingCurrency),
+              compactSecondary: hasOnlyEstimate,
               value: (r) => number(r.actualEps, 2),
               numeric: true,
             },
             {
               label: t("预期 EPS", "Estimated EPS"),
+              compactSecondary: (r) => !hasOnlyEstimate(r),
               value: (r) => number(r.estimatedEps, 2),
               numeric: true,
             },
             {
               label: t("超预期", "Surprise"),
+              compactSecondary: hasOnlyEstimate,
               value: (r) => {
                 const actual = numeric(r.actualEps), estimate = numeric(r.estimatedEps);
                 return <Surprise gap={actual == null || estimate == null ? null : actual - estimate} places={telling([actual, estimate])} />;
@@ -617,25 +635,30 @@ export function EarningsEvents({ data }: { data: ResearchLensSnapshot }) {
             },
             {
               label: t("价格", "Price"),
-              value: (r, { compact }) => (
-                <Button
-                  variant="ghost"
-                  size={compact ? "default" : "table"}
-                  onClick={() =>
-                    update({
-                      view: "technical",
-                      technicalView: null,
-                      chart: null,
-                      priceRange: "1Y",
-                      interval: "1d",
-                      eventId: str(r.id),
-                      eventDate: str(r.date),
-                    })
-                  }
-                >
-                  {t("查看走势", "View price")}
-                </Button>
-              ),
+              compactSecondary: true,
+              value: (r, { compact }) => {
+                const date = str(r.date).slice(0, 10);
+                if (!date || (r.status !== "reported" && date >= today)) return "—";
+                return (
+                  <Button
+                    variant="ghost"
+                    size={compact ? "default" : "table"}
+                    onClick={() =>
+                      update({
+                        view: "technical",
+                        technicalView: null,
+                        chart: null,
+                        priceRange: "1Y",
+                        interval: "1d",
+                        eventId: str(r.id),
+                        eventDate: date,
+                      })
+                    }
+                  >
+                    {t("查看走势", "View price")}
+                  </Button>
+                );
+              },
             },
           ]}
         />
@@ -649,8 +672,9 @@ export function EarningsEvents({ data }: { data: ResearchLensSnapshot }) {
             {filings.map((f, i) => (
               <article key={i}>
                 <time dateTime={str(f.date).slice(0, 10)}>{formatCalendarDate(str(f.date), locale)}</time>
-                <a href={safeUrl(str(f.url))} target="_blank" rel="noreferrer">
-                  {filingTitle(str(f.form), str(f.title), t)} ↗
+                <a className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring forced-colors:focus-visible:outline-[Highlight]" href={safeUrl(str(f.url))} target="_blank" rel="noreferrer">
+                  {filingTitle(str(f.form), str(f.title), t)}{" "}
+                  <ArrowUpRight size={14} className="inline align-text-bottom" aria-hidden="true" />
                 </a>
               </article>
             ))}
