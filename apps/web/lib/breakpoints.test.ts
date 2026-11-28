@@ -16,7 +16,7 @@ function parseLengthDeclarations(css: string, unit: "px" | "em"): Record<string,
 }
 
 describe("breakpoints single source of truth", () => {
-  it("matches every @theme breakpoint and :root threshold in app/shadcn-theme.css", () => {
+  it("matches every @theme breakpoint and viewport threshold in app/shadcn-theme.css", () => {
     const css = readFileSync(themeCssPath, "utf8");
     const pxVars = parseLengthDeclarations(css, "px");
     const emVars = parseLengthDeclarations(css, "em");
@@ -76,5 +76,35 @@ describe("breakpoints single source of truth", () => {
     expect(researchIndex).toContain(indexMediaVariant);
     expect(researchIndexChartTsx).toContain(indexMediaVariant);
     expect(researchIndexChartTsx).toContain('useBreakpoint("researchIndexPhone")');
+  });
+
+  it("defines one shared Tailwind variant for each viewport query", () => {
+    const css = readFileSync(themeCssPath, "utf8");
+    const lengths: Record<string, string> = {};
+    for (const [token, value] of Object.entries(parseLengthDeclarations(css, "px"))) lengths[token] = `${value}px`;
+    for (const [token, value] of Object.entries(parseLengthDeclarations(css, "em"))) lengths[token] = `${value}em`;
+    // Each shared variant is defined once, so a later copy cannot silently override it.
+    const definition = (name: string) => {
+      const definitions = css.split(new RegExp(`@custom-variant ${name}[ ({]`, "u")).slice(1);
+      expect(definitions, name).toHaveLength(1);
+      return definitions[0];
+    };
+    const variantQuery = (name: string) => definition(name)
+      .match(/@media ([^{]+) \{/u)?.[1]
+      .replace(/\s+/gu, " ")
+      .replace(/--theme\((--mx-bp-[a-z-]+)\)/gu, (_, token: string) => lengths[token]);
+
+    expect(variantQuery("narrow-viewport")).toBe(MEDIA_QUERIES.narrow);
+    expect(variantQuery("phone-viewport")).toBe(MEDIA_QUERIES.phone);
+    expect(variantQuery("tablet-viewport")).toBe(`(max-width: ${BREAKPOINTS.tabletMax}px)`);
+    expect(variantQuery("compact-viewport")).toBe(MEDIA_QUERIES.compactDesktop);
+    expect(variantQuery("dock-viewport")).toBe(MEDIA_QUERIES.phoneDock);
+    expect(variantQuery("landscape-dock")).toBe(MEDIA_QUERIES.shortLandscapeDock);
+    expect(variantQuery("research-index-phone")).toBe(MEDIA_QUERIES.researchIndexPhone);
+    expect(definition("narrow-english-dock"))
+      .toMatch(/^\{\s*@media \(max-width: 359px\) \{\s*&:where\(html\[lang\^="en"\] \*\) \{\s*@slot;/u);
+    expect(definition("app-chrome")).toMatch(
+      /^\(&:where\(html\[data-desktop-chrome="overlay"\] \.mx-desktop-app, html\[data-desktop-chrome="overlay"\] \.mx-desktop-app \*\)\);/u,
+    );
   });
 });

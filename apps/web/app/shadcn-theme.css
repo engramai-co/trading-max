@@ -67,7 +67,8 @@
   --color-world-land: var(--world-land);
 }
 
-:root {
+/* These values are also used by Tailwind at build time for the exact media queries. */
+@theme static {
   --mx-bp-narrow-max: 375px;
   --mx-bp-phone-max: 767px;
   --mx-bp-tablet-max: 959px;
@@ -76,6 +77,53 @@
   --mx-bp-desktop-max: 1199px;
   --mx-bp-wide-min: 1280px;
   --mx-bp-research-index-max: 48em;
+}
+
+/* Inclusive max-width variants preserve the JS queries at fractional viewport widths. */
+@custom-variant compact-viewport {
+  @media (max-width: --theme(--mx-bp-desktop-max)) {
+    @slot;
+  }
+}
+@custom-variant tablet-viewport {
+  @media (max-width: --theme(--mx-bp-tablet-max)) {
+    @slot;
+  }
+}
+@custom-variant dock-viewport {
+  @media (max-width: --theme(--mx-bp-phone-max)),
+    (max-width: --theme(--mx-bp-tablet-max)) and (max-height: --theme(--mx-bp-phone-landscape-max-height)) and (pointer: coarse) {
+    @slot;
+  }
+}
+@custom-variant phone-viewport {
+  @media (max-width: --theme(--mx-bp-phone-max)) {
+    @slot;
+  }
+}
+@custom-variant landscape-dock {
+  @media (max-width: --theme(--mx-bp-tablet-max)) and (max-height: --theme(--mx-bp-phone-landscape-max-height))
+    and (orientation: landscape) and (pointer: coarse) {
+    @slot;
+  }
+}
+@custom-variant narrow-english-dock {
+  @media (max-width: 359px) {
+    &:where(html[lang^="en"] *) {
+      @slot;
+    }
+  }
+}
+@custom-variant app-chrome (&:where(html[data-desktop-chrome="overlay"] .mx-desktop-app, html[data-desktop-chrome="overlay"] .mx-desktop-app *));
+@custom-variant narrow-viewport {
+  @media (max-width: --theme(--mx-bp-narrow-max)) {
+    @slot;
+  }
+}
+@custom-variant research-index-phone {
+  @media (max-width: --theme(--mx-bp-research-index-max)) {
+    @slot;
+  }
 }
 
 @layer theme {
