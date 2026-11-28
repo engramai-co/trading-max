@@ -1,6 +1,7 @@
 "use client";
 
 import { Table, TableHeader, TableBody, TableFooter, TableRow, TableHead, TableCell } from "@/components/ui/table";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import type { ResearchLensSnapshot } from "@/lib/types";
 import { quoteUnit, quoteValue } from "./financial-values";
 import { useLocale } from "@/components/locale-provider";
@@ -18,17 +19,64 @@ const keys = ["bear", "base", "bull"] as const;
 export function ValuationSensitivity({ result }: { result: Preview }) {
   const t = useCopy();
   const residual = result.basis.family === "residual-income";
+  const container = useRef<HTMLDivElement>(null);
+  const setContainer = useCallback((element: HTMLDivElement | null) => { container.current = element; }, []);
+  useLayoutEffect(() => {
+    const scrollport = container.current;
+    const base = scrollport?.querySelector<HTMLTableCellElement>("[data-base]");
+    const rowHeader = base?.parentElement?.querySelector("th");
+    if (!scrollport || !base || !rowHeader) return;
+
+    let lastInitialPosition = scrollport.scrollLeft;
+    const revealBase = () => {
+      // Only position this table. Moving the page or focus would interrupt reading.
+      if (Math.abs(scrollport.scrollLeft - lastInitialPosition) > 1) return;
+      const viewport = scrollport.getBoundingClientRect();
+      const left = rowHeader.getBoundingClientRect().right;
+      const right = viewport.left + scrollport.clientWidth;
+      const cell = base.getBoundingClientRect();
+      if (cell.right <= right && cell.left >= left) return;
+      const precedingCell = base.previousElementSibling;
+      const bothFit = precedingCell && cell.right - precedingCell.getBoundingClientRect().left <= right - left;
+      const delta = bothFit ? cell.right - right : cell.left - left - 2;
+      scrollport.scrollLeft += delta;
+      lastInitialPosition = scrollport.scrollLeft;
+    };
+    revealBase();
+    const resize = new ResizeObserver(revealBase);
+    resize.observe(scrollport);
+    resize.observe(base);
+    return () => resize.disconnect();
+  }, []);
+
   return (
       <Panel
         title={residual ? t("ROE × 股权成本","ROE × cost of equity") : t("增长 × 折现率", "Growth × cost of equity")}
         action={
           <span className="mx-unit">
-            {result.horizon}
+            {t("中性情景", "Base scenario")} · {result.horizon}
             {t(" 年", " years")} · {quoteUnit(result.basis.currency).currency}
           </span>
         }
       >
-        <Table containerProps={{ className: "mx-table-scroll" }} label={t("二维敏感性矩阵", "Two-dimensional sensitivity matrix")} className="mx-sensitivity-matrix">
+        <Table
+          label={t("二维敏感性矩阵", "Two-dimensional sensitivity matrix")}
+          className="mx-sensitivity-matrix"
+          containerProps={{
+            className: "mx-table-scroll mx-sensitivity-scroll",
+            ref: setContainer,
+            onKeyDown: (event) => {
+              const scrollport = event.currentTarget;
+              if (event.target !== scrollport || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
+                  scrollport.scrollWidth <= scrollport.clientWidth) return;
+              if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                // WebKit on touch viewports does not pan a focused scroll region with arrow keys.
+                event.preventDefault();
+                scrollport.scrollLeft += event.key === "ArrowLeft" ? -48 : 48;
+              }
+            },
+          }}
+        >
           <TableHeader>
             <TableRow>
               <TableHead scope="col">{residual ? t("折现率 / ROE","Discount / ROE") : t("折现率 / 增长", "Discount / growth")}</TableHead>
@@ -47,14 +95,12 @@ export function ValuationSensitivity({ result }: { result: Preview }) {
                     <TableCell
                       key={col}
                       data-base={(row === 2 && col === 2) || undefined}
-                      data-direction={
-                        cell.upside >= 0 ? "positive" : "negative"
-                      }
+                      className="tm-heat-subtle"
                       data-tone={cell.upside >= 0 ? "up" : "down"}
                     >
-                      {row === 2 && col === 2 && <span className="sr-only">{t("基准假设", "Base assumptions")} </span>}
                       <strong>{quoteValue(cell.value, result.basis.currency, { style: "figure" })}</strong>
                       <span>{percent(cell.upside, true, 1)}</span>
+                      {row === 2 && col === 2 && <span className="mx-sensitivity-base">{t("基准假设", "Base assumptions")}</span>}
                     </TableCell>
                   ))}
               </TableRow>
@@ -85,16 +131,39 @@ export function ValuationWorksheet({
   const earnings = result.basis.family === "net-income";
   const financed = projection.years.some(year => year.financing != null);
   const totalsLabelColumns = residual ? 4 : financed ? 7 : 6;
+  const price = (value: number | null | undefined) => quoteValue(value, result.basis.currency);
+  const totals = [
+    {
+      label: residual ? t("期初净资产 + 剩余收益现值", "Opening book + PV of residual earnings")
+        : earnings ? t("净利润现值", "Present value of earnings") : t("预测现金流现值", "Projected cash-flow present value"),
+      value: price(projection.operatingValue),
+    },
+    {
+      label: residual ? t("期末溢价现值", "Discounted terminal premium")
+        : t("终值现值", "Terminal present value") + " · " + percent(projection.terminalContribution),
+      value: price(residual ? projection.terminalPremiumPresentValue : projection.terminalPresentValue),
+    },
+    { label: t("每股价值", "Value per share"), value: price(projection.value) },
+    ...(residual ? [{
+      label: t("期末卖出价现值占每股价值", "Discounted exit price / value"), value: percent(projection.terminalContribution),
+    }] : []),
+    ...(projection.equityFloorAdjustment > 0 ? [{
+      label: t("股权零下限调整", "Equity zero-floor adjustment"), value: price(projection.equityFloorAdjustment),
+    }] : []),
+  ];
   return (
       <Panel
         title={t("年度计算底稿", "Annual projection")}
         action={
-          <SelectPicker
-            aria-label={t("底稿情景", "Worksheet scenario")}
-            value={worksheet}
-            onChange={(v) => onWorksheet(v ?? "base")}
-            options={keys.map((k) => ({ value: k, label: scenarioNames[k] }))}
-          />
+          <div className="flex min-w-0 flex-wrap items-center gap-2 max-md:grid">
+            <span className="mx-unit" aria-hidden="true">{t("底稿情景", "Worksheet scenario")}</span>
+            <SelectPicker
+              aria-label={t("底稿情景", "Worksheet scenario")}
+              value={worksheet}
+              onChange={(v) => onWorksheet(v ?? "base")}
+              options={keys.map((k) => ({ value: k, label: scenarioNames[k] }))}
+            />
+          </div>
         }
       >
         <Table containerProps={{ className: "mx-table-scroll" }} label={t("现金流预测明细", "Cash-flow projection details")} className="mx-financial-table" pinFooter>
@@ -147,41 +216,25 @@ export function ValuationWorksheet({
               </TableRow>
             ))}
           </TableBody>
-          <TableFooter>
-            <TableRow>
+          <TableFooter className="mx-worksheet-wide-totals">
+            {totals.map(({ label, value }) => <TableRow key={label}>
               <TableHead scope="row" colSpan={totalsLabelColumns}>
-                <span className="mx-worksheet-total-label">{residual
-                  ? t("期初净资产 + 剩余收益现值", "Opening book + PV of residual earnings")
-                  : earnings
-                    ? t("净利润现值", "Present value of earnings")
-                    : t("预测现金流现值", "Projected cash-flow present value")}</span>
+                <span className="mx-worksheet-total-label">{label}</span>
               </TableHead>
-              <TableCell colSpan={2}>{quoteValue(projection.operatingValue, result.basis.currency)}</TableCell>
-            </TableRow>
-            <TableRow>
-              <TableHead scope="row" colSpan={totalsLabelColumns}>
-                <span className="mx-worksheet-total-label">{residual ? t("期末溢价现值", "Discounted terminal premium") :
-                  <>{t("终值现值", "Terminal present value")} · {percent(projection.terminalContribution)}</>}</span>
-              </TableHead>
-              <TableCell colSpan={2}>{quoteValue(residual ? projection.terminalPremiumPresentValue : projection.terminalPresentValue, result.basis.currency)}</TableCell>
-            </TableRow>
-            <TableRow>
-              <TableHead scope="row" colSpan={totalsLabelColumns}><span className="mx-worksheet-total-label">{t("每股价值", "Value per share")}</span></TableHead>
-              <TableCell colSpan={2}>{quoteValue(projection.value, result.basis.currency)}</TableCell>
-            </TableRow>
-            {residual && <TableRow>
-              <TableHead scope="row" colSpan={totalsLabelColumns}><span className="mx-worksheet-total-label">{t("期末卖出价现值占每股价值", "Discounted exit price / value")}</span></TableHead>
-              <TableCell colSpan={2}>{percent(projection.terminalContribution)}</TableCell>
-            </TableRow>}
-            {projection.equityFloorAdjustment > 0 && (
-              <TableRow>
-                <TableHead scope="row" colSpan={totalsLabelColumns}><span className="mx-worksheet-total-label">{t("股权零下限调整", "Equity zero-floor adjustment")}</span></TableHead>
-                <TableCell colSpan={2}>{quoteValue(projection.equityFloorAdjustment, result.basis.currency)}</TableCell>
-              </TableRow>
-            )}
+              <TableCell colSpan={2}>{value}</TableCell>
+            </TableRow>)}
           </TableFooter>
         </Table>
-        <details className="mx-chart-data">
+        <Table containerProps={{ className: "mx-worksheet-compact-totals" }}
+          label={t("底稿合计", "Worksheet totals")} className="mx-financial-table" pinFirst={false}>
+          <TableBody>
+            {totals.map(({ label, value }) => <TableRow key={label}>
+              <TableHead scope="row">{label}</TableHead>
+              <TableCell>{value}</TableCell>
+            </TableRow>)}
+          </TableBody>
+        </Table>
+        <details className="mx-chart-data mx-valuation-disclosure">
           <summary>{t("输入与来源", "Inputs & sources")}</summary>
           <dl className="mx-evidence-inputs">
             {residual ? <>

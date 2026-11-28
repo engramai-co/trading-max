@@ -1,7 +1,8 @@
 "use client";
 
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
-import { Lock, X } from "lucide-react";
+import { CloseButton } from "@/components/ui/button";
+import { Lock } from "lucide-react";
 import type { components } from "@/lib/api-schema";
 import { useLocale, type Locale } from "@/components/locale-provider";
 import { formatCalendarDate, formatReadingTime, localeTag } from "@/ui/formatters";
@@ -159,9 +160,7 @@ export function EvidenceReview({ review, error, pending, retry, selected, curren
         "A restatement is a change to a figure of the period the saved version used; its effect is shown separately and included in the new financial base. A conflict is two sources disagreeing about one figure, and the model never blends them. Locked assumptions are never changed.",
       )}</p>
     </Help>
-    <button type="button" className="mx-evidence-close" aria-label={t("收起新证据", "Close new evidence")} onClick={close}>
-      <X size={16} aria-hidden="true" />
-    </button>
+    <CloseButton className="ms-auto" aria-label={t("收起新证据", "Close new evidence")} onClick={close} />
   </div>;
   const code = error instanceof ApiError ? error.message : null;
   const status = <QueryReadStatus label={t("新证据", "New evidence")}
@@ -268,7 +267,7 @@ export function EvidenceReview({ review, error, pending, retry, selected, curren
           {pair(e.saved, e.current, e.metric === "consensusEps" ? "currency" : "ratio", e.currency, locale)}</span>
       </li>)}
     </ul>
-    <details className="mx-evidence-detail">
+    <details className="mx-evidence-detail mx-valuation-disclosure">
       <summary>{t("明细", "Details")}</summary>
       <Facts rows={details.map(([label, value]) => [label, label === t("锁定的假设", "Locked assumptions")
         ? <span className="mx-evidence-locks"><Lock size={16} aria-hidden="true" />{value}</span> : value])} />

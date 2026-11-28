@@ -272,45 +272,31 @@ test.describe("valuation refresh", () => {
     await expect(page.getByRole("link", { name: "Historical valuation" })).toHaveAttribute("aria-current", "location");
   });
 
-  test("worksheet totals keep labels and values together after panning", async ({ page, isMobile }) => {
+  test("phone worksheet totals stay readable while the year rows pan", async ({ page, isMobile }) => {
     test.skip(!isMobile, "Narrow worksheet");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     await synthetic(page, false);
     await page.goto("/research?ticker=SYNT&view=valuation&valuationView=worksheet");
     const region = page.getByRole("region", { name: "Cash-flow projection details" });
-    await expect(region.getByRole("rowheader", { name: "Value per share" })).toBeVisible();
-    const labelLines = await region.locator("tfoot th").evaluateAll(headers => headers.map(header => {
-      const text = document.createRange();
-      const lines = new Set<number>();
-      const words = document.createTreeWalker(header, NodeFilter.SHOW_TEXT);
-      while (words.nextNode()) {
-        text.selectNodeContents(words.currentNode);
-        for (const rect of text.getClientRects()) if (rect.width > 0) lines.add(Math.round(rect.top));
-      }
-      return lines.size;
-    }));
-    expect(labelLines).toEqual(labelLines.map(() => 1));
-    await region.evaluate(node => { node.scrollLeft = node.scrollWidth; });
-    const measure = () => region.evaluate(node => {
-      const viewport = node.getBoundingClientRect();
-      return [...node.querySelectorAll("tfoot tr")].map(row => {
-        const label = row.querySelector("th")!;
+    const totals = page.getByRole("region", { name: "Worksheet totals" });
+    await expect(region.getByRole("rowheader", { name: "Value per share" })).toHaveCount(0);
+    await expect(region.getByRole("rowheader")).toHaveCount(5);
+    await expect(totals.getByRole("row", { name: /^Value per share/ })).toContainText("US$150.00");
+
+    for (const atEnd of [false, true]) {
+      await region.evaluate((node, end) => { node.scrollLeft = end ? node.scrollWidth : 0; }, atEnd);
+      const pairs = await totals.getByRole("row").evaluateAll(rows => rows.map(row => {
+        const viewport = row.closest('[role="region"]')!.getBoundingClientRect();
         const range = document.createRange();
-        range.selectNodeContents(label);
-        const text = range.getBoundingClientRect();
-        range.selectNodeContents(row.querySelector("td:last-child")!);
+        range.selectNodeContents(row.querySelector("th")!);
+        const label = range.getBoundingClientRect();
+        range.selectNodeContents(row.querySelector("td")!);
         const value = range.getBoundingClientRect();
-        const labelText = label.querySelector("span")?.firstChild ?? label.firstChild!;
-        const firstWord = labelText.textContent!.match(/^\S+/)![0];
-        range.setStart(labelText, 0);
-        range.setEnd(labelText, firstWord.length);
-        return { label: label.textContent, visible: text.left >= viewport.left && text.right < value.left &&
-          value.right <= viewport.right + 1, wholeWord: range.getClientRects().length === 1 };
-      });
-    });
-    expect((await measure()).length).toBeGreaterThanOrEqual(3);
-    await expect.poll(async () => (await measure()).filter(row => !row.visible || !row.wholeWord)).toEqual([]);
+        return label.left >= viewport.left && label.right < value.left && value.right <= viewport.right + 1;
+      }));
+      expect(pairs).toEqual([true, true, true]);
+    }
   });
 
   test("a worksheet bookmark waits for its heading to mount", async ({ page }) => {
@@ -433,6 +419,129 @@ test.describe("valuation refresh", () => {
       }
     });
   }
+
+  test("keyboard editing keeps focus and validates unfinished assumptions on blur or save", async ({ page, isMobile }) => {
+    if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+    const state = await synthetic(page, false);
+    await page.goto("/research?ticker=SYNT&view=valuation");
+    const editor = page.locator("#valuation-assumptions");
+    const assumption = editor.getByRole("button", { name: /^Target FCF margin/ });
+    const input = editor.getByLabel("Target FCF margin", { exact: true });
+    const lock = editor.getByRole("button", { name: "Lock", exact: true });
+    const save = editor.getByRole("button", { name: "Save model version", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Save model version" });
+    const message = editor.getByText("Enter a value between -100 – 100%", { exact: true });
+
+    await assumption.focus();
+    await page.keyboard.press("Enter");
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("15%");
+    const dimensions = await input.evaluate(el => ({
+      height: el.getBoundingClientRect().height,
+      textSize: parseFloat(getComputedStyle(el).fontSize),
+      coarse: matchMedia("(pointer: coarse)").matches,
+    }));
+    expect(dimensions.height).toBeGreaterThanOrEqual(dimensions.coarse ? 44 : 40);
+    expect(dimensions.textSize).toBeGreaterThanOrEqual(dimensions.coarse ? 16 : 14);
+    await page.keyboard.press("Tab");
+    await expect(lock).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(input).toBeFocused();
+
+    await input.press("ArrowUp");
+    await expect(input).toHaveValue("15.5%");
+    await expect.poll(() => state.posts.at(-1)?.scenarios.base.targetFcfMargin).toBe(0.155);
+    await expect(save).toBeEnabled();
+    const requests = state.posts.length;
+    await input.fill("");
+    await expect(message).toBeHidden();
+    await expect(input).not.toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByText("Complete the input", { exact: true })).toBeHidden();
+
+    await input.press("Tab");
+    await expect(message).toBeVisible();
+    await expect(input).toHaveAccessibleDescription("Enter a value between -100 – 100%");
+    expect(state.posts).toHaveLength(requests);
+    await save.click();
+    await expect(dialog).toBeHidden();
+    await expect(input).toBeFocused();
+
+    await input.fill("18");
+    await expect(message).toBeHidden();
+    await expect(input).not.toHaveAttribute("aria-invalid", "true");
+    await expect.poll(() => state.posts.at(-1)?.scenarios.base.targetFcfMargin).toBe(0.18);
+    await expect(save).toBeEnabled();
+    await input.fill("101");
+    await expect(message).toBeHidden();
+    await save.click();
+    await expect(dialog).toBeHidden();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("101%");
+    await expect(message).toBeVisible();
+
+    await input.fill("18");
+    await expect(save).toBeEnabled();
+    await save.click();
+    const reason = dialog.getByRole("textbox", { name: "Reason for this view" });
+    await reason.fill("First line");
+    await reason.press("Enter");
+    await reason.pressSequentially("Second line");
+    await expect(reason).toHaveValue("First line\nSecond line");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(save).toBeFocused();
+  });
+
+  test("one pointer activation switches assumptions after an invalid edit", async ({ page, isMobile }) => {
+    if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+    const state = await synthetic(page, false);
+    await page.goto("/research?ticker=SYNT&view=valuation");
+    const editor = page.locator("#valuation-assumptions");
+    const growth = editor.getByLabel("Revenue growth · years 1–5", { exact: true });
+    const next = editor.getByRole("button", { name: /^Target FCF margin/ });
+    await growth.fill("");
+    await next.scrollIntoViewIfNeeded();
+    const box = (await next.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { delay: 100 });
+    await expect(editor.getByLabel("Target FCF margin", { exact: true })).toBeFocused();
+    await expect(editor.getByRole("button", { name: /^Revenue growth · years 1–5/ })).toContainText("10%");
+    expect(state.posts).toHaveLength(0);
+  });
+
+  test("save returns focus on Escape and on keyboard confirmation, and reflects an invalid edit", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+    await synthetic(page, false);
+    let saves = 0;
+    await page.route("**/api/backend/research/SYNT/models", route => {
+      saves++;
+      return route.fulfill({ json: { models: [] } });
+    });
+    await page.goto("/research?ticker=SYNT&view=valuation");
+    const editor = page.locator("#valuation-assumptions");
+    const save = editor.getByRole("button", { name: "Save model version", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Save model version" });
+    await save.press("Enter");
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(save).toBeFocused();
+    expect(saves).toBe(0);
+
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Save version", exact: true }).press("Enter");
+    await expect(dialog).toBeHidden();
+    const saved = editor.getByRole("button", { name: "Saved", exact: true });
+    await expect(saved).toBeDisabled();
+    await expect.soft(saved).toBeFocused({ timeout: 1500 });
+    expect(saves).toBe(1);
+
+    await editor.getByLabel("Revenue growth · years 1–5", { exact: true }).fill("");
+    await expect(save).toBeEnabled();
+    await expect(saved).toHaveCount(0);
+  });
 
   test("a failed broker refresh keeps edited assumptions and retries inline", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
@@ -745,7 +854,51 @@ test.describe("valuation refresh", () => {
     await expect(index.getByRole("link", { name: "Sensitivity" })).toHaveAttribute("aria-current", "location");
     await expect(growth).toHaveValue("17%");
     const matrix = page.getByRole("region", { name: "Two-dimensional sensitivity matrix" });
+    const cards = page.getByRole("group", { name: "Select a valuation scenario" }).getByRole("button");
+    const stacks = await cards.evaluateAll(items => items.map(item => {
+      const label = item.firstElementChild!.getBoundingClientRect();
+      const value = item.querySelector("strong")!.getBoundingClientRect();
+      return value.top > label.bottom && Math.abs(value.left - label.left) < 1;
+    }));
+    expect(stacks).toEqual([true, true, true]);
+    const scenario = page.getByRole("group", { name: "Edit scenario" });
+    const worksheet = page.locator("#research-worksheet");
+    const picker = worksheet.getByRole("combobox", { name: "Worksheet scenario" });
+    await scenario.getByRole("button", { name: "Bull", exact: true }).click();
+    await expect(page.locator("#research-sensitivity")).toContainText("Base scenario");
+    await expect(matrix.getByText("Base assumptions", { exact: true })).toBeVisible();
+    await expect(picker).toHaveText("Base");
+    await picker.press("Enter");
+    await expect(picker).toHaveAttribute("aria-expanded", "true");
+    await page.getByRole("option", { name: "Bear", exact: true }).click();
+    await expect(picker).toHaveText("Bear");
+    await expect(picker).toBeFocused();
+    await expect(scenario.getByRole("button", { name: "Bull", exact: true })).toHaveAttribute("aria-pressed", "true");
     if (isMobile) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const baseCellFits = () => matrix.evaluate(el => {
+        const base = el.querySelector("[data-base]")!;
+        const header = base.parentElement!.firstElementChild!;
+        const cell = base.getBoundingClientRect();
+        return cell.left >= header.getBoundingClientRect().right - 1.5 &&
+          cell.right <= el.getBoundingClientRect().right + 1.5;
+      });
+      await expect.poll(baseCellFits).toBe(true);
+      const totals = worksheet.getByRole("region", { name: "Worksheet totals" });
+      const total = totals.getByRole("row", { name: /^Value per share/ }).getByRole("cell");
+      await expect(total).toHaveText("US$150.00");
+      await expect(totals).not.toHaveAttribute("tabindex", "0");
+      await expect(matrix).toHaveAttribute("tabindex", "0");
+      await matrix.focus();
+      const initialScroll = await matrix.evaluate(el => el.scrollLeft);
+      await matrix.press("ArrowRight");
+      await expect.poll(() => matrix.evaluate(el => el.scrollLeft)).toBeGreaterThan(initialScroll);
+      await expect.poll(() => matrix.evaluate(el => {
+        const header = el.querySelector("tbody th")!;
+        const range = document.createRange();
+        range.selectNodeContents(header);
+        return range.getBoundingClientRect().left - el.getBoundingClientRect().left;
+      })).toBeGreaterThanOrEqual(0);
       for (const width of [320, 360, 390, 430]) {
         await page.setViewportSize({ width, height: 844 });
         expect(await matrix.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
@@ -1154,7 +1307,7 @@ for (const locale of ["en", "zh"] as const) {
         await page.screenshot({ scale: "css", path: join(dir, `residual-income-${info.project.name}-${locale}-${scheme}.png`) });
       }
       await page.getByRole("link", { name: locale === "en" ? "Worksheet" : "计算底稿", exact: true }).click();
-      await expect(page.getByText(locale === "en" ? "Discounted terminal premium" : "期末溢价现值", { exact: true })).toBeVisible();
+      await expect(page.getByRole("rowheader", { name: locale === "en" ? "Discounted terminal premium" : "期末溢价现值", exact: true })).toBeVisible();
       await expect(page.getByRole("row", {
         name: locale === "en" ? /Discounted exit price \/ value/ : /期末卖出价现值占每股价值/,
       })).toContainText("100.0%");

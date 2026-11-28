@@ -27,8 +27,6 @@
 @import "./styles/09-research-shell.css" layer(mantine);
 @import "./styles/09-research.css" layer(mantine);
 @import "./styles/10-research-tasks.css" layer(mantine);
-@import "./styles/10a-valuation-maintenance.css" layer(mantine);
-@import "./styles/10b-evidence-notices.css" layer(mantine);
 @import "./styles/11-touch-bento.css" layer(mantine);
 @import "./styles/12-phone-rhythm.css" layer(mantine);
 @import "./styles/13-markets-layout.css" layer(mantine);
@@ -36,6 +34,7 @@
 @import "./styles/18-overlay.css" layer(mantine);
 @import "./styles/19-assistant.css" layer(mantine);
 @import "./styles/19-research-reading.css" layer(mantine);
+@import "./styles/19-research-valuation.css" layer(mantine);
 @import "./styles/20-fields.css" layer(mantine);
 @import "./styles/21-pickers.css" layer(mantine);
 @import "./styles/22-feedback.css" layer(mantine);

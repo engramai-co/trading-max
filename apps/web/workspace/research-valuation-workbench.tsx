@@ -2,14 +2,15 @@
 
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceDialog } from "./overlay";
-import { FormField, TextareaField } from "@/components/ui/form-field";
+import { FieldError } from "@/components/ui/field";
+import { TextareaField } from "@/components/ui/form-field";
 import { NumericInput } from "@/components/ui/numeric-input";
 import { useBuildNavigationGuard } from "@/ui/publication-provider";
 import type { ResearchLensSnapshot } from "@/lib/types";
 import { useDebouncedValue } from "@/lib/hooks";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { Lock, LockOpen, RotateCw } from "lucide-react";
+import { CircleAlert, Lock, LockOpen, RotateCw } from "lucide-react";
 import {
   keepPreviousData,
   useMutation,
@@ -17,7 +18,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { useRetainedResult } from "./retained-result";
 import { useLocale } from "@/components/locale-provider";
 import type { DraftActions, DraftView } from "./valuation-draft-editor";
@@ -88,6 +89,11 @@ type EditorValues = { inputs: Scenarios; references: NonNullable<Preview["refere
 type ManualChanges = { fields: Record<string, Partial<ScenarioInput>>; references: EditorValues["references"] };
 const fieldOf = Object.fromEntries(Object.entries(inputKey).map(([field, key]) => [key, field])) as
   Record<keyof ScenarioInput, InputField>;
+
+function assumptionValue(raw: string | number, { min, max }: { min: number; max: number }) {
+  const value = numeric(raw);
+  return value !== null && value >= min && value <= max ? value : null;
+}
 
 function initialValues(preview: Preview, changes?: ManualChanges): EditorValues {
   const inputs = Object.fromEntries(keys.map(key => [key, { ...preview.scenarios[key].inputs, ...changes?.fields[key] }]));
@@ -281,7 +287,7 @@ export function ValuationWorkbench({
         id="valuation-assumptions" className="mx-model-inputs" help={methodology}
         action={<div className="flex flex-wrap items-center gap-mx-xs">
           {source && <span className="mx-unit mx-assumption-source">{source}</span>}
-          {editor && <span ref={setEvidenceAction} className="mx-slot" />}
+          {editor && <span ref={setEvidenceAction} className="contents" />}
           {enabled && <span className="mx-valuation-draft-action" ref={setDraftAction}>
             {!editor && block && <Button variant="secondary" disabled aria-describedby="valuation-draft-block">{t("✦ 起草", "✦ Draft")}</Button>}
           </span>}
@@ -428,9 +434,80 @@ function ModelEditor({
   const [selected, setSelected] = useState<string>("base");
   const [activeField, setActiveField] =
     useState<keyof ScenarioInput>(residual ? "initialRoe" : "revenueCagr");
+  const fields: {
+    key: keyof ScenarioInput;
+    label: string;
+    min: number;
+    max: number;
+    scale: number;
+    suffix: string;
+  }[] = residual ? [
+    {key:"initialRoe",label:t("第一年 ROE","Year-one ROE"),min:-80,max:200,scale:100,suffix:"%"},
+    {key:"payout",label:t("派息率","Payout ratio"),min:0,max:100,scale:100,suffix:"%"},
+    {key:"discountRate",label:t("股权资本成本","Cost of equity"),min:1,max:60,scale:100,suffix:"%"},
+    {key:"terminalPb",label:t("终值市净率","Terminal P/B"),min:0,max:15,scale:1,suffix:"×"},
+  ] : [
+    {
+      key: "revenueCagr",
+      label: t("前五年营收增长", "Revenue growth · years 1–5"),
+      min: -80,
+      max: 200,
+      scale: 100,
+      suffix: "%",
+    },
+    {
+      key: "targetFcfMargin",
+      label: earnings ? t("目标净利率","Target net margin") : t("目标现金流率", "Target FCF margin"),
+      min: -100,
+      max: 100,
+      scale: 100,
+      suffix: "%",
+    },
+    {
+      key: "discountRate",
+      label: t("股权资本成本", "Cost of equity"),
+      min: 1,
+      max: 60,
+      scale: 100,
+      suffix: "%",
+    },
+    {
+      key: "exitFcfMultiple",
+      label: earnings ? t("终值市盈率","Terminal P/E") : t("终值现金流倍数", "Terminal FCF multiple"),
+      min: 0,
+      max: 100,
+      scale: 1,
+      suffix: "×",
+    },
+    {
+      key: "shareCagr",
+      label: t("每年股数变化", "Annual share-count change"),
+      min: -30,
+      max: 100,
+      scale: 100,
+      suffix: "%",
+    },
+  ];
+  if (!residual && initial.formulaVersion !== "equity-proxy-projection-v1")
+    fields.push({
+      key: "rampYears",
+      label: t("达到目标的年数", "Years to target margin"),
+      min: 1,
+      max: 10,
+      scale: 1,
+      suffix: "",
+    });
   const [saveOpen, setSaveOpen] = useState(false);
+  const saveTrigger = useRef<HTMLElement>(null);
   const [draftValue, setDraftValue] = useState<number | string | null>(null);
-  const [invalidInput, setInvalidInput] = useState(false);
+  const [validateInput, setValidateInput] = useState(false);
+  const activeRange = fields.find(field => field.key === activeField);
+  const invalidInput = draftValue !== null && activeRange !== undefined && assumptionValue(draftValue, activeRange) === null;
+  const showInputError = invalidInput && validateInput;
+  const clearInput = () => {
+    setDraftValue(null);
+    setValidateInput(false);
+  };
   const [reason, setReason] = useState("");
   const [references, setReferences] = useState<
     NonNullable<Preview["references"]>
@@ -461,6 +538,7 @@ function ModelEditor({
     ...valuationPreviewQuery(initial, debounced),
     initialData: request === JSON.stringify(previewRequest(initial)) ? initial : undefined,
     placeholderData: keepPreviousData,
+    enabled: !invalidInput,
   });
   const baseline = useQuery({
     ...valuationPreviewQuery(initial, previewRequest(initial, horizon)),
@@ -468,12 +546,13 @@ function ModelEditor({
   });
   const initialAtHorizon =
     horizon === initial.horizon ? initial : baseline.data;
-  const result = query.data ?? initial;
-  const busy =
-    invalidInput || refreshing || query.isFetching || request !== liveFingerprint;
+  const settledResult = useRetainedResult(!invalidInput ? query.data : undefined, Object.is);
+  const result = settledResult ?? initial;
+  const calculating = !invalidInput && (refreshing || query.isFetching || request !== liveFingerprint);
+  const busy = invalidInput || calculating;
   const familySelection = requestedFamily ? "override" : initial.familySelection ?? "automatic";
   const [savedVersion, setSavedVersion] = useState<{fingerprint:string; selection:string; locks:string}>();
-  const saved = savedVersion?.fingerprint === liveFingerprint && savedVersion.selection === familySelection &&
+  const saved = !invalidInput && savedVersion?.fingerprint === liveFingerprint && savedVersion.selection === familySelection &&
     savedVersion.locks === lockKey;
   const dirty = Boolean(draft) || saveOpen || invalidInput || !saved && (
     draftValue !== null || liveFingerprint !== JSON.stringify(previewRequest(initial)) ||
@@ -573,8 +652,7 @@ function ModelEditor({
     const manual = unstageAccepted();
     setInputs(manual.inputs);
     setReferences(manual.references);
-    setDraftValue(null);
-    setInvalidInput(false);
+    clearInput();
     setEditingProposal(null);
     actions.current?.reset();
     save.reset();
@@ -585,6 +663,7 @@ function ModelEditor({
       const manual = unstageAccepted();
       setInputs(manual.inputs);
       setReferences(manual.references);
+      clearInput();
       setEditingProposal(null);
       setSaveOpen(false);
     }
@@ -627,69 +706,6 @@ function ModelEditor({
     base: t("中性", "Base"),
     bull: t("乐观", "Bull"),
   };
-  const fields: {
-    key: keyof ScenarioInput;
-    label: string;
-    min: number;
-    max: number;
-    scale: number;
-    suffix: string;
-  }[] = residual ? [
-    {key:"initialRoe",label:t("第一年 ROE","Year-one ROE"),min:-80,max:200,scale:100,suffix:"%"},
-    {key:"payout",label:t("派息率","Payout ratio"),min:0,max:100,scale:100,suffix:"%"},
-    {key:"discountRate",label:t("股权资本成本","Cost of equity"),min:1,max:60,scale:100,suffix:"%"},
-    {key:"terminalPb",label:t("终值市净率","Terminal P/B"),min:0,max:15,scale:1,suffix:"×"},
-  ] : [
-    {
-      key: "revenueCagr",
-      label: t("前五年营收增长", "Revenue growth · years 1–5"),
-      min: -80,
-      max: 200,
-      scale: 100,
-      suffix: "%",
-    },
-    {
-      key: "targetFcfMargin",
-      label: earnings ? t("目标净利率","Target net margin") : t("目标现金流率", "Target FCF margin"),
-      min: -100,
-      max: 100,
-      scale: 100,
-      suffix: "%",
-    },
-    {
-      key: "discountRate",
-      label: t("股权资本成本", "Cost of equity"),
-      min: 1,
-      max: 60,
-      scale: 100,
-      suffix: "%",
-    },
-    {
-      key: "exitFcfMultiple",
-      label: earnings ? t("终值市盈率","Terminal P/E") : t("终值现金流倍数", "Terminal FCF multiple"),
-      min: 0,
-      max: 100,
-      scale: 1,
-      suffix: "×",
-    },
-    {
-      key: "shareCagr",
-      label: t("每年股数变化", "Annual share-count change"),
-      min: -30,
-      max: 100,
-      scale: 100,
-      suffix: "%",
-    },
-  ];
-  if (!residual && initial.formulaVersion !== "equity-proxy-projection-v1")
-    fields.push({
-      key: "rampYears",
-      label: t("达到目标的年数", "Years to target margin"),
-      min: 1,
-      max: 10,
-      scale: 1,
-      suffix: "",
-    });
   const describe = (field: InputField, value: number | null | undefined) => {
     const spec = fields.find((item) => item.key === inputKey[field]);
     const label = spec?.label ?? field;
@@ -714,8 +730,8 @@ function ModelEditor({
   const editedBase = JSON.stringify(base.inputs) !== JSON.stringify(initial.scenarios.base.inputs);
   const stale = Boolean(onRetry) || query.isError;
   useLayoutEffect(() => {
-    onReading({ initial, result, edited: editedBase, source: sourceLabel, stale, busy });
-  }, [initial, result, editedBase, sourceLabel, stale, busy, onReading]);
+    onReading({ initial, result, edited: editedBase, source: sourceLabel, stale, busy: calculating });
+  }, [initial, result, editedBase, sourceLabel, stale, calculating, onReading]);
   return (
     <>
       {draftModule && <draftModule.DraftController initial={initial} requestedFamily={requestedFamily} horizon={horizon}
@@ -772,8 +788,11 @@ function ModelEditor({
                     { value: "10", label: t("10 年", "10 years") },
                   ]}
                 />
-                <span role="status" className="mx-preview-status">
-                  {invalidInput ? t("请完成输入", "Complete the input") : busy ? t("计算中…", "Calculating…") : ""}
+                <span className="mx-preview-status">
+                  <span role="status">{calculating ? t("计算中…", "Calculating…") : ""}</span>
+                  {invalidInput && <span className={showInputError ? undefined : "invisible"}>
+                    {t("请完成输入", "Complete the input")}
+                  </span>}
                 </span>
               </div>
             }
@@ -786,8 +805,7 @@ function ModelEditor({
               selected={selected}
               onSelect={(key) => {
                 setSelected(key);
-                setDraftValue(null);
-                setInvalidInput(false);
+                clearInput();
               }}
             />
             {onRetry && !refreshing && (
@@ -830,7 +848,7 @@ function ModelEditor({
                 {t("预览计算失败，当前仍为上次结果。", "Preview failed. The previous result is retained.")}
               </p>
             )}
-            <details className="mx-disclosure">
+            <details className="mx-disclosure mx-valuation-disclosure">
               <summary>{t("比较情景假设", "Compare scenario assumptions")}</summary>
               <Table containerProps={{ className: "mx-table-scroll" }} label={t("情景对比", "Scenario comparison")} className="mx-financial-table">
                 <TableHeader>
@@ -878,8 +896,7 @@ function ModelEditor({
             value={selected}
             onChange={(v) => {
               setSelected(v);
-              setDraftValue(null);
-              setInvalidInput(false);
+              clearInput();
             }}
             options={keys.map((key) => ({
               value: key,
@@ -917,8 +934,7 @@ function ModelEditor({
                     },
                   ]);
                   setActiveField("revenueCagr");
-                  setDraftValue(null);
-                  setInvalidInput(false);
+                  clearInput();
                   update({ estimateRef: null });
                 }}
               >
@@ -939,12 +955,11 @@ function ModelEditor({
               if (draftModule && draft && p && p.value !== old && decision !== "rejected" && decision !== "edited" &&
                 editingProposal !== selected + field.key) {
                 return <draftModule.ProposalRow key={field.key} draft={draft} proposal={p} label={field.label} scale={field.scale} suffix={field.suffix} disabled={staleDraft}
-                  edit={() => { focusField.current = field.key; setActiveField(field.key); setEditingProposal(selected + field.key); setDraftValue(null); setInvalidInput(false); }}
+                  edit={() => { focusField.current = field.key; setActiveField(field.key); setEditingProposal(selected + field.key); clearInput(); }}
                   decide={next => {
                     if (next === "rejected") focusField.current = field.key;
                     actions.current?.decide(p, next);
-                    setDraftValue(null);
-                    setInvalidInput(false);
+                    clearInput();
                     setInputs(prev => ({ ...prev, [selected]: { ...prev[selected], [field.key]: next === "accepted" ? p.value : old } }));
                     if (field.key === "revenueCagr") {
                       setReferences(refs => [
@@ -961,71 +976,78 @@ function ModelEditor({
                 // The selected row is the input; its label names the field once.
                 <div key={field.key} className="mx-assumption-edit" data-locked={fieldLocked || undefined}>
                   <label id={"assumption-label-" + field.key} htmlFor={"assumption-" + field.key}>{field.label}</label>
-                  <FormField id={"assumption-" + field.key} fieldClassName="w-28 shrink-0" announceError
-                    error={
-                      invalidInput
-                        ? `${t("请输入", "Enter a value between ")}${field.min} – ${field.max}${field.suffix}`
-                        : undefined
-                    }>
-                    {attributes => <NumericInput
-                      {...attributes}
-                      key={selected + field.key}
-                      readOnly={fieldLocked}
-                      value={draftValue ?? Number(((inputs[selected][field.key] ?? 0) * field.scale).toFixed(3))}
-                      onChange={(v) => {
-                        if (fieldLocked) return;
-                        setDraftValue(v);
-                        const value = numeric(v);
-                        setInvalidInput(value == null || value < field.min || value > field.max);
-                        if (value != null && value >= field.min && value <= field.max) {
-                          if (p) actions.current?.decide(p, "edited");
-                          setInputs((previous) => ({
-                            ...previous,
-                            [selected]: {
-                              ...previous[selected],
-                              [field.key]: value / field.scale,
-                            },
-                          }));
-                          if (field.key === "revenueCagr")
-                            setReferences((v) => v.filter((r) => r.scenario !== selected));
-                        }
-                      }}
-                      min={field.min}
-                      max={field.max}
-                      step={field.key === "rampYears" || field.key === "exitFcfMultiple" ? 1 : 0.5}
-                      decimalScale={field.key === "rampYears" ? 0 : 2}
-                      suffix={field.suffix}
-                    />}
-                  </FormField>
-                  <button type="button" className="mx-lock" aria-pressed={fieldLocked}
+                  <NumericInput
+                    id={"assumption-" + field.key}
+                    key={selected + field.key}
+                    required={!fieldLocked}
+                    readOnly={fieldLocked}
+                    aria-invalid={showInputError}
+                    aria-describedby={showInputError ? "assumption-error" : undefined}
+                    value={draftValue ?? Number(((inputs[selected][field.key] ?? 0) * field.scale).toFixed(3))}
+                    onChange={(raw) => {
+                      if (fieldLocked) return;
+                      setDraftValue(raw);
+                      const value = assumptionValue(raw, field);
+                      if (value === null) return;
+                      setValidateInput(false);
+                      if (p) actions.current?.decide(p, "edited");
+                      setInputs((previous) => ({
+                        ...previous,
+                        [selected]: { ...previous[selected], [field.key]: value / field.scale },
+                      }));
+                      if (field.key === "revenueCagr")
+                        setReferences((v) => v.filter((r) => r.scenario !== selected));
+                    }}
+                    onBlur={() => { if (invalidInput) setValidateInput(true); }}
+                    clampOnBlur={false}
+                    min={field.min}
+                    max={field.max}
+                    step={field.key === "rampYears" || field.key === "exitFcfMultiple" ? 1 : 0.5}
+                    decimalScale={field.key === "rampYears" ? 0 : 2}
+                    suffix={field.suffix}
+                  />
+                  <Button variant="ghost" size="icon" className="text-muted-foreground aria-pressed:text-link"
+                    aria-pressed={fieldLocked}
                     aria-label={t("锁定", "Lock")} aria-describedby={"assumption-label-" + field.key}
                     disabled={invalidInput}
                     onClick={() => toggleLock(selected, field.key)}>
                     {fieldLocked ? <Lock size={16} aria-hidden="true" /> : <LockOpen size={16} aria-hidden="true" />}
-                  </button>
+                  </Button>
+                  <div className="mx-assumption-feedback" aria-live="polite">
+                    {/* Reserve the wrapped feedback while editing so blur cannot move a pointer target. */}
+                    {invalidInput && <FieldError
+                      key={showInputError ? "error" : "space"}
+                      id={showInputError ? "assumption-error" : undefined}
+                      className={showInputError ? undefined : "invisible"}
+                    >
+                      <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                      {t("请输入", "Enter a value between ") + field.min + " – " + field.max + field.suffix}
+                    </FieldError>}
+                  </div>
                 </div>
               ) : (
-                <button
+                <Button
                   key={field.key}
                   id={"assumption-" + field.key}
-                  type="button"
+                  variant="ghost"
+                  className="w-full justify-between whitespace-normal px-2.5 py-2 text-start text-xs font-normal"
                   onClick={() => {
+                    focusField.current = field.key;
                     setActiveField(field.key);
-                    setDraftValue(null);
-                    setInvalidInput(false);
+                    clearInput();
                   }}
                 >
-                  <span>{field.label}</span>
-                  <strong>
+                  <span className="min-w-0 wrap-anywhere">{field.label}</span>
+                  <strong className="shrink-0 whitespace-nowrap tabular-nums">
                     {number((inputs[selected][field.key] ?? 0) * field.scale, 2)}
                     {field.suffix}
                     {lockMark}
                   </strong>
-                </button>
+                </Button>
               );
             })}
           </div>
-          <details className="mx-model-sources" id="valuation-assumption-sources">
+          <details className="mx-model-sources mx-valuation-disclosure" id="valuation-assumption-sources">
             <summary>{t("参数依据", "Assumption sources")}</summary>
             {draftModule && draft && <draftModule.DraftEvidence draft={draft} />}
             <Facts
@@ -1046,8 +1068,7 @@ function ModelEditor({
           <Button
             variant="ghost"
             onClick={() => {
-              setDraftValue(null);
-              setInvalidInput(false);
+              clearInput();
               actions.current?.reset();
               setEditingProposal(null);
               setInputs(Object.fromEntries(keys.map((k) => [k, initial.scenarios[k].inputs])));
@@ -1058,11 +1079,20 @@ function ModelEditor({
             {t("重置假设", "Reset assumptions")}
           </Button>
           <Button
+            ref={saveTrigger}
             fullWidth
-            onClick={() => setSaveOpen(true)}
+            onClick={() => {
+              if (invalidInput) {
+                flushSync(() => setValidateInput(true));
+                document.getElementById("assumption-" + activeField)?.focus();
+                return;
+              }
+              setSaveOpen(true);
+            }}
             loading={save.isPending}
             loadingLabel={t("保存中…", "Saving…")}
-            disabled={busy || query.isError || saved || staleDraft || Boolean(drafting.phase)}
+            disabled={!invalidInput && (calculating || query.isError || saved || staleDraft || Boolean(drafting.phase))}
+            focusableWhenDisabled={saved || undefined}
           >
             {saved ? t("已保存", "Saved") : t("保存模型版本", "Save model version")}
           </Button>
@@ -1089,7 +1119,7 @@ function ModelEditor({
               }
             />
           </div>
-          <details className="mx-chart-data">
+          <details className="mx-chart-data mx-valuation-disclosure">
             <summary>{t("基数与资本结构", "Basis & capital structure")}</summary>
             <Facts
               rows={[
@@ -1130,6 +1160,7 @@ function ModelEditor({
         open={saveOpen}
         onClose={() => setSaveOpen(false)}
         title={t("保存模型版本", "Save model version")}
+        finalFocus={() => saveTrigger.current}
       >
         <Facts
           rows={[
