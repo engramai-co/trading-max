@@ -612,3 +612,21 @@ details.mx-review-disclosure > summary:focus-visible {
     transition: none;
   }
 }
+
+/* Under the decision's row, aligned with its text. */
+.mx-decision-model {
+  grid-column: 1 / -1;
+  justify-self: start;
+  margin: -6px 0 14px 16px;
+  font-size: 12px;
+}
+@media (pointer: coarse) {
+  .mx-decision-model {
+    position: relative;
+  }
+  .mx-decision-model::after {
+    content: "";
+    position: absolute;
+    inset: -12px -8px;
+  }
+}

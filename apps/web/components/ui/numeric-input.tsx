@@ -136,6 +136,7 @@ type NumericInputProps = Omit<
   min?: number;
   max?: number;
   step?: number;
+  clampOnBlur?: boolean;
 };
 
 export function NumericInput({
@@ -144,6 +145,7 @@ export function NumericInput({
   min = -Infinity,
   max = Infinity,
   step = 1,
+  clampOnBlur = true,
   readOnly,
   decimalScale,
   decimalSeparator = ".",
@@ -187,7 +189,7 @@ export function NumericInput({
       onBlur={(event) => {
         const current = latestValue.current;
         const parsed = typeof current === "number" ? current : parseFloat(current);
-        if (!readOnly && !Number.isNaN(parsed)) {
+        if (!readOnly && !Number.isNaN(parsed) && (clampOnBlur || parsed >= min && parsed <= max)) {
           const clamped = Math.min(max, Math.max(min, parsed));
           const next = typeof current === "string" && /^-?\d+\.$/.test(current) ? `${clamped}.` : clamped;
           if (next !== current && (parsed !== clamped || decimalPlaces(current) < 15)) updateValue(next);

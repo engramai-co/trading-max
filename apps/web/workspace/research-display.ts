@@ -139,7 +139,7 @@ export function orderedStatement(rows: Json[], statement: string) {
     const i = order.indexOf(name(row));
     return i < 0 ? order.length : i;
   };
-  return [...rows].sort((a, b) => rank(a) - rank(b));
+  return rows.toSorted((a, b) => rank(a) - rank(b));
 }
 
 export function relativeToPrice(price: unknown, reference: unknown) {

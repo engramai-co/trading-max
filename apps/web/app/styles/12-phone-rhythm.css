@@ -68,7 +68,7 @@
   }
   /* Type roles: titles 15/600, body 13/400, labels 12/500. */
   .mx-page :is(.mx-panel-heading h2, .mx-account-card h2, .mx-connection-card h3, .mx-setting-row h3, .mx-danger-zone h3,
-    .mx-import-drop h3, .mx-section-label, .mx-sensitivity-heading h3) {
+    .mx-import-drop h3, .mx-section-label) {
     font-size: var(--mx-text-title);
     font-weight: 600;
     line-height: 1.45;
@@ -419,23 +419,13 @@
   .mx-page :is(.mx-chart-data > summary, .mx-event-link) {
     min-height: 44px;
   }
-  .mx-page :is(.mx-table tbody a, .mx-document-feed a, .mx-assumption-picker button) {
+  .mx-page :is(.mx-table tbody a, .mx-document-feed a) {
     position: relative;
   }
   .mx-page :is(.mx-table tbody a, .mx-document-feed a)::after {
     content: "";
     position: absolute;
     inset: min(0px, calc(50% - 22px));
-  }
-  /* The assumption rows sit 4px apart; past their 1px border, the hit areas meet in the gap. The sources disclosure
-     sits 16px from them and from the reset below, so its hit area fits between. */
-  .mx-page .mx-assumption-picker button::after {
-    content: "";
-    position: absolute;
-    inset: -3px 0;
-  }
-  .mx-page .mx-model-sources {
-    margin-block: 16px;
   }
   /* The day drivers wrap at phone widths. Their rows sit 44px apart and 12px clear of the controls above and below,
      so each link's 44px hit area is its own. */

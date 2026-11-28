@@ -1,12 +1,14 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import type { ECharts } from "echarts";
 import { useLocalStorage } from "@/lib/hooks";
 import { List, Pin } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Tip, useCopy } from "./foundation";
 import { Plot } from "./plot";
 import { useRouteState } from "./route-state";
+import { flushSync } from "react-dom";
 
 export const valuationSections = [
   ["history", "历史估值", "Historical valuation"],
@@ -263,20 +265,48 @@ export function ResearchReading({ sections, parameter, children, before, initial
 }
 
 /** Reserve the plot's space until the reader approaches it, including inside disclosures. */
-export function DeferredPlot(props: ComponentProps<typeof Plot>) {
+export function DeferredPlot({ initiallyEager = false, includeInPrint = false, ...props }: ComponentProps<typeof Plot> & {
+  initiallyEager?: boolean;
+  includeInPrint?: boolean;
+}) {
   const box = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
+  const printController = useRef<ECharts>(null);
+  const controller = props.controller ?? printController;
+  const [visible, setVisible] = useState(initiallyEager);
   useEffect(() => {
+    if (visible) return;
     const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) {
-        setVisible(true);
-        observer.disconnect();
-      }
+      if (entry.isIntersecting) setVisible(true);
     }, { rootMargin: "100px 0px" });
     if (box.current) observer.observe(box.current);
     return () => observer.disconnect();
-  }, []);
-  return <div ref={box} style={{ minHeight: props.height ?? 300 }}>{visible && <Plot {...props} />}</div>;
+  }, [visible]);
+  useEffect(() => {
+    const container = box.current;
+    if (!includeInPrint || !container) return;
+    const resize = () => controller.current?.resize({ animation: { duration: 0 } });
+    const beforePrint = () => {
+      // Print layout can begin after this event. Render at the paper width before it draws the canvas.
+      container.setAttribute("data-print-sizing", "");
+      flushSync(() => setVisible(true));
+      resize();
+    };
+    const afterPrint = () => {
+      container.removeAttribute("data-print-sizing");
+      resize();
+    };
+    window.addEventListener("beforeprint", beforePrint);
+    window.addEventListener("afterprint", afterPrint);
+    return () => {
+      window.removeEventListener("beforeprint", beforePrint);
+      window.removeEventListener("afterprint", afterPrint);
+    };
+  }, [controller, includeInPrint]);
+  return (
+    <div ref={box} data-print-chart={includeInPrint || undefined} style={{ minHeight: props.height ?? 300 }}>
+      {visible && <Plot {...props} controller={includeInPrint ? controller : props.controller} />}
+    </div>
+  );
 }
 
 /** True once the section approaches the viewport, or at once when a link asks for it. */

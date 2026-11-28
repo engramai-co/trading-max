@@ -117,8 +117,7 @@ test("ordinary Research turns keep the default ticker and visible price window",
 test("Research Overview keeps the displayed chart publication during refresh", async ({page}) => {
   await fixtures(page);
   let refreshed = false;
-  let releasePrice: () => void = () => {};
-  const priceGate = new Promise<void>(resolve => { releasePrice = resolve; });
+  const { promise: priceGate, resolve: releasePrice } = Promise.withResolvers<void>();
   const runId = () => refreshed ? "new-research" : snapshot;
   await page.route("**/api/backend/health", route =>
     route.fulfill({json:{service:"trading_max-api", status:"ok", latestRunId:runId()}}));
@@ -447,8 +446,7 @@ test("a priced fund opens position and moment readings and omits company earning
 });
 
 test("ratings stay visible and stable while the earnings cache is pending", async ({page}) => {
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => { release = resolve; });
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
   const reads = await fixtures(page,true,gate);
   await page.goto("/research?ticker=SYNT&view=analyst");
   await expect.poll(() => reads.includes("earnings-brief")).toBe(true);
@@ -704,8 +702,8 @@ test("financials summary keeps the earnings brief before its first section", asy
 });
 
 test("Ratings keeps a verified brief ahead of the cached section with no estimate fields", async ({page},info) => {
-  let release!: () => void;
-  await fixtures(page, true, new Promise<void>(resolve => { release = resolve; }));
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+  await fixtures(page, true, gate);
   await page.addInitScript(() => localStorage.setItem("trading_max-locale","en"));
   await page.route("**/api/backend/research/SYNT/lens/analyst?**", route => {
     const url = new URL(route.request().url());
@@ -974,7 +972,18 @@ test("the overview offers no summary in English", async ({page}, info) => {
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   const {summaries} = await profile(page);
   await page.goto("/research?ticker=SYNT");
-  await expect(page.locator(".mx-business-excerpt")).toBeVisible();
+  const excerpt = page.locator(".mx-business-excerpt");
+  const disclosure = page.getByRole("button", {name: "Read full description"});
+  await expect(excerpt).toBeVisible();
+  await expect(excerpt).toHaveAttribute("lang", "en");
+  await expect(disclosure).toHaveAttribute("aria-controls", (await excerpt.getAttribute("id"))!);
+  await disclosure.press("Space");
+  const collapse = page.getByRole("button", {name: "Show less"});
+  await expect(collapse).toHaveAttribute("aria-expanded", "true");
+  await expect(collapse).toBeFocused();
+  await expect(page.locator(".mx-business-description")).toHaveText(description);
+  await collapse.press("Enter");
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator(".mx-summary-trigger")).toHaveCount(0);
   expect(summaries).toEqual([]);
   if (process.env.ASSISTANT_SCREENSHOTS) {

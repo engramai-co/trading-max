@@ -13,18 +13,10 @@
   font-variant-numeric: tabular-nums;
   color: var(--mx-muted);
 }
-.mx-fact-button {
-  cursor: pointer;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  padding: 0;
-  min-width: 0;
-  border-radius: 6px;
-}
-.mx-fact-button:hover .mx-metric-value {
-  color: var(--mx-brand);
+.mx-fact-button .mx-number,
+.mx-detail-value {
+  white-space: nowrap;
+  overflow-x: auto;
 }
 .mx-financial-table :is(th, td) {
   white-space: nowrap;
@@ -38,7 +30,7 @@
   font-weight: 400;
   margin-top: 4px;
 }
-.mx-financial-table button {
+.mx-financial-table button:not([data-slot="button"]) {
   color: inherit;
   background: none;
   border: 0;
@@ -47,19 +39,46 @@
   padding: 3px 0;
   text-align: inherit;
 }
-.mx-financial-table button:hover {
+.mx-financial-table button:not([data-slot="button"]):hover {
   color: var(--mx-brand);
   text-decoration: underline;
 }
 /* Larger touch targets without moving the layout: the hit area reaches into the cell padding. */
-.mx-financial-table td > button,
+.mx-financial-table td > button:not([data-slot="button"]),
 .mx-ranking-link {
   position: relative;
 }
-.mx-financial-table td > button::after {
+.mx-financial-table td > button:not([data-slot="button"])::after {
   content: "";
   position: absolute;
   inset: -10px -8px;
+}
+/* Let the new hit area extend into the existing padding without widening columns or lifting other rows. */
+.mx-financial-reading[data-slot="button"] {
+  --mx-reading-target: 32px;
+  --mx-reading-row: calc(1lh + 6px);
+  margin-block: min(0px, calc((var(--mx-reading-row) - var(--mx-reading-target)) / 2));
+  margin-inline: -8px;
+  /* The workspace layer sits below the base Button's size utilities. */
+  padding: 3px 8px !important;
+  border: 0 !important;
+  font: inherit !important;
+}
+.mx-segment-reading[data-slot="button"] {
+  --mx-reading-row: max(32px, 1lh + 6px);
+}
+@media (pointer: coarse) {
+  .mx-financial-reading[data-slot="button"] {
+    --mx-reading-target: 44px;
+  }
+}
+@media print {
+  .mx-financial-reading[data-slot="button"] {
+    display: inline-block !important;
+    min-height: 0 !important;
+    margin: 0;
+    padding: 3px 0 !important;
+  }
 }
 .mx-ranking-link::after {
   content: "";
@@ -78,19 +97,6 @@
 }
 .mx-financial-table tfoot {
   font-weight: 600;
-}
-/* Pin the label inside its spanning header so it cannot widen the year column. */
-.mx-worksheet-total-label {
-  display: block;
-  inline-size: max-content;
-  max-inline-size: var(--tm-table-footer-label-width, 100%);
-  white-space: normal;
-  overflow-wrap: break-word;
-}
-@media screen {
-  .mx-worksheet-total-label {
-    translate: var(--tm-table-inline-shift, 0px);
-  }
 }
 .mx-financial-table .mx-submetric {
   color: var(--mx-muted);
@@ -129,159 +135,6 @@
 }
 .mx-source-list code {
   color: var(--mx-muted);
-}
-.mx-model-workbench {
-  display: grid;
-  grid-template-columns: 270px minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
-}
-.mx-model-inputs {
-  position: sticky;
-  top: 20px;
-}
-.mx-model-output {
-  display: grid;
-  gap: 20px;
-  min-width: 0;
-}
-.mx-model-growth {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-}
-.mx-preview-status {
-  min-width: 6.5em;
-  min-height: 1lh;
-  color: var(--mx-muted);
-  font-size: 12px;
-}
-.mx-scenario-spot {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  margin-bottom: 20px;
-  font-size: 13px;
-}
-.mx-scenario-spot span {
-  color: var(--mx-muted);
-}
-.mx-scenario-spot strong {
-  font-size: 22px;
-  font-variant-numeric: tabular-nums;
-}
-.mx-scenario-cards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-.mx-scenario-cards button {
-  display: grid;
-  gap: 7px;
-  padding: 14px;
-  text-align: left;
-  cursor: pointer;
-  color: var(--mx-ink);
-  background: var(--mx-surface);
-  border: 1px solid var(--mx-border);
-  border-radius: 8px;
-  font: inherit;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.mx-scenario-cards button strong {
-  font-size: clamp(15px, 1.7vw, 23px);
-  white-space: nowrap;
-}
-.mx-scenario-cards button:hover,
-.mx-scenario-cards button[data-hover] {
-  background: var(--mx-soft);
-}
-.mx-scenario-cards button[aria-pressed="true"] {
-  border-color: var(--mx-brand);
-  background: color-mix(in srgb, var(--mx-brand) 5%, var(--mx-surface));
-  box-shadow: inset 0 0 0 1px var(--mx-brand);
-}
-@media (max-width: 480px) {
-  .mx-scenario-cards {
-    gap: 6px;
-  }
-  .mx-scenario-cards button {
-    padding: 10px 6px;
-  }
-}
-.mx-sensitivity-matrix {
-  width: 100%;
-  border-spacing: 5px;
-  font-variant-numeric: tabular-nums;
-  font-size: 12px;
-}
-.mx-sensitivity-matrix th {
-  padding: 12px 10px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.mx-sensitivity-matrix th:not(:first-child) {
-  text-align: end;
-}
-.mx-sensitivity-matrix td {
-  min-width: 100px;
-  padding: 15px 12px;
-  text-align: end;
-  border-radius: 5px;
-}
-.mx-sensitivity-matrix td strong {
-  display: block;
-  font-size: 16px;
-  margin-bottom: 4px;
-}
-.mx-sensitivity-matrix td span {
-  font-size: 12px;
-}
-.mx-sensitivity-matrix td[data-direction="positive"] {
-  background: var(--heat-gain-subtle);
-  color: var(--gain);
-}
-.mx-sensitivity-matrix td[data-direction="negative"] {
-  background: var(--heat-loss-subtle);
-  color: var(--loss);
-}
-@supports (background: color-mix(in oklab, red, blue)) {
-  .mx-sensitivity-matrix td[data-direction="positive"] {
-    background: color-mix(in oklab, var(--gain) 10%, var(--card));
-  }
-  .mx-sensitivity-matrix td[data-direction="negative"] {
-    background: color-mix(in oklab, var(--loss) 8%, var(--card));
-  }
-}
-.mx-sensitivity-matrix td[data-base] {
-  outline: 2px solid var(--link);
-  outline-offset: -2px;
-}
-@media (forced-colors: active) {
-  .mx-sensitivity-matrix td[data-base] {
-    outline-color: Highlight;
-  }
-}
-.mx-evidence-inputs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  font-size: 13px;
-}
-.mx-evidence-inputs dd {
-  margin: 0;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-@media (max-width: 1100px) {
-  .mx-model-workbench {
-    grid-template-columns: 1fr;
-  }
-  .mx-model-inputs {
-    position: static;
-  }
 }
 @media (max-width: 767px) {
   .mx-financial-table th,

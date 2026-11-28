@@ -2,6 +2,7 @@ import { expect, test, webkit, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { formatCalendarDate } from "../ui/formatters";
 import { tapRecordsBottom } from "./chart-records";
+import type { components } from "../lib/api-schema";
 import type { IndexConstituent } from "../workspace/market-indices-data";
 
 const index = {
@@ -42,7 +43,11 @@ const shell = {
 };
 
 const publishedSeriesId = "f".repeat(20);
-async function indexFixture(page: Page, baseURL: string, locale: "zh" | "en" = "zh", unconfirmedTracking = false, constituentRows: IndexConstituent[] = members) {
+type FundOverrides = Partial<Pick<components["schemas"]["FundResearch"], "benchmarkRelationship" | "oneYearTracking" | "dailyTracking">>;
+async function indexFixture(
+  page: Page, baseURL: string, locale: "zh" | "en" = "zh", unconfirmedTracking = false,
+  constituentRows: IndexConstituent[] = members, fundOverrides: FundOverrides = {},
+) {
   const origin = new URL(baseURL).origin;
   await page.clock.install({ time: new Date(stamp) });
   await page.addInitScript((value) => localStorage.setItem("trading_max-locale", value), locale);
@@ -73,6 +78,7 @@ async function indexFixture(page: Page, baseURL: string, locale: "zh" | "en" = "
           cumulativeDifference: -i / 10000, rollingTrackingError: i / 10000,
         })),
       },
+      ...fundOverrides,
     } });
     if (path.endsWith("/research")) return route.fulfill({ json: {
       index, depth: "L2", quote: { level: 612, change: .009, asOf: stamp, state: "closed" },
@@ -114,7 +120,7 @@ async function exercise(page: Page, baseURL: string, name: string) {
   await expect(page.getByRole("heading", { name: index.nameZh })).toBeVisible();
   // Coverage depth is internal: the page shows what it has, not an L-grade.
   await expect(page.getByText("L2", { exact: true })).toHaveCount(0);
-  await expect(page.getByText("我的合计敞口")).toBeVisible();
+  await expect(page.getByText("已匹配敞口")).toBeVisible();
   // The holding's value never reaches the address; the port is the server's, not the page's.
   const address = new URL(page.url());
   expect(address.pathname + address.search).not.toContain(String(privateValue));
@@ -186,6 +192,29 @@ test("a fund benchmark opens an index with private exposure, constituents and ch
   await exercise(page, baseURL!, info.project.name);
 });
 
+test("index recovery distinguishes an empty choice from a failed lookup and returns focus", async ({ page, baseURL }) => {
+  await indexFixture(page, baseURL!, "en");
+  const recovery = page.getByRole("button", { name: "Research list", exact: true });
+  const list = page.getByRole("dialog", { name: "Research list" });
+  await page.goto("/research?type=index");
+  await expect(page.getByRole("heading", { level: 2, name: "Choose an index" })).toBeVisible();
+  await recovery.press("Enter");
+  await expect(list.getByRole("link", { name: /Synthetic broad market/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(recovery).toBeFocused();
+  await page.goto("/research?type=index&index=unknown");
+  await expect(page.getByRole("heading", { level: 2, name: "Index not found" })).toBeVisible();
+  await recovery.press("Enter");
+  await list.getByRole("link", { name: /Synthetic broad market/ }).click();
+  await expect(list).toBeHidden();
+  const first = page.getByRole("button", { name: "Synthetic broad market, open research list" });
+  await expect(first).toBeFocused();
+  await first.press("Enter");
+  await list.getByRole("link", { name: /Synthetic second/ }).click();
+  await expect(list).toBeHidden();
+  await expect(page.getByRole("button", { name: "Synthetic second, open research list" })).toBeFocused();
+});
+
 test("phone taps at the bottom of research chart disclosures open the exact records", async ({ page, baseURL, isMobile }) => {
   test.skip(!isMobile, "Requires a touch context.");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -228,6 +257,48 @@ test("phone taps at the bottom of unconfirmed tracking chart disclosures open th
     await tapRecordsBottom(chart.getByRole("button", { name: "View exact values" }));
     await expect(chart.getByRole("table")).toBeVisible();
   }
+});
+
+const exactFundBenchmark = {
+  benchmarkId: index.id, domicile: "IE", evidenceDate: "2026-10-06", evidenceUrl: product.evidenceUrl,
+  hedged: false, isin: fundIsin, relation: "exact", shareCurrency: "GBP", ticker: "SYNF.L",
+} as const;
+
+test("tracking discloses an annual currency mismatch with an exact benchmark", async ({ page, baseURL, isMobile }) => {
+  await indexFixture(page, baseURL!, "en", false, members, {
+    benchmarkRelationship: exactFundBenchmark,
+    oneYearTracking: { state: "incomparable", currency: "GBP", benchmarkCurrency: "USD" },
+  });
+  await page.goto("/research?ticker=SYNF.L&view=tracking");
+  await expect.soft(page.getByText("Different currencies", { exact: true })).toBeVisible();
+  const reading = page.getByRole("button", { name: "1-year tracking difference · Incomparable" });
+  if (isMobile) await reading.tap();
+  else await reading.click();
+  await expect(page.getByRole("dialog", { name: "1-year tracking difference" })).toContainText("Period end unavailable");
+});
+
+test("tracking shows only daily series with observations", async ({ page, baseURL }) => {
+  await indexFixture(page, baseURL!, "en", true, members, {
+    dailyTracking: {
+      isin: fundIsin, benchmarkId: index.id, state: "hedged-comparison-unconfirmed",
+      navCurrency: "GBP", benchmarkCurrency: "USD", benchmarkUnit: "index-points",
+      sourceUrl: product.evidenceUrl, returnBasis: "net-total-return",
+      points: [{ date: "2026-10-06", nav: 100 }],
+    },
+  });
+  await page.goto("/research?ticker=SYNF.L&view=tracking");
+  await expect(page.getByRole("region", { name: "Share-class NAV · GBP", exact: true })).toBeVisible();
+  await expect.soft(page.getByRole("region", { name: "Benchmark index · USD", exact: true })).toHaveCount(0);
+  await expect(page.getByText("The share-class NAV and index are shown separately.", { exact: true })).toHaveCount(0);
+});
+
+test("tracking names the family and unknown basis when the index catalogue fails", async ({ page, baseURL }) => {
+  await indexFixture(page, baseURL!, "en", true, members, {
+    benchmarkRelationship: { ...exactFundBenchmark, relation: "unconfirmed", comparisonId: alternative.id },
+  });
+  await page.route("**/api/backend/indices/catalog", route => route.fulfill({ status: 503, json: { detail: "Synthetic outage" } }));
+  await page.goto("/research?ticker=SYNF.L&view=tracking");
+  await expect(page.getByRole("link", { name: "synthetic-second · Basis unavailable" })).toHaveAttribute("href", "/research?type=index&index=synthetic-second");
 });
 
 test("index reading questions keep the selected series and typed chat uses page context", async ({ page, baseURL, isMobile }) => {

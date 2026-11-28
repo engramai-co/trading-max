@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { SearchInput } from "@/components/ui/search-input";
 import { useLocale } from "@/components/locale-provider";
@@ -7,12 +8,14 @@ import { formatCalendarDate, formatDate } from "@/ui/formatters";
 
 import type { ResearchLensSnapshot } from "@/lib/types";
 import { useState } from "react";
+import { ArrowUpRight } from "lucide-react";
 import { Plot } from "./charts";
 import type { ChartReadout, ReadingItem } from "./chart-readout";
 import { compact, compactTick, number, object, objects, percent, safeUrl, str } from "@/workspace/data";
 import { numeric } from "@/lib/numeric";
 import { Empty, Facts, Metric, Panel, Segments, useCopy } from "./foundation";
 import { useRouteState } from "./route-state";
+import { DeferredPlot } from "./research-reading";
 import { chartNumber } from "./research-chart-format";
 import { dividendSummary } from "./research-dividends";
 import { EvidenceTable } from "./evidence-table";
@@ -318,8 +321,10 @@ export function BusinessSegments({ data }: { data: ResearchLensSnapshot }) {
             return (
               <TableRow key={str(s.id)}>
                 <TableHead scope="row">
-                  <button
-                    className="mx-inline-control"
+                  <Button
+                    variant="ghost"
+                    size="table"
+                    className="mx-financial-reading mx-segment-reading text-inherit aria-pressed:bg-accent aria-pressed:underline underline-offset-4"
                     aria-pressed={selectedMembers.includes(str(s.member))}
                     onClick={() =>
                       update({
@@ -334,7 +339,7 @@ export function BusinessSegments({ data }: { data: ResearchLensSnapshot }) {
                     }
                   >
                     {str(s.name)}
-                  </button>
+                  </Button>
                 </TableHead>
                 <TableCell>
                   {compact(current, locale)}
@@ -385,7 +390,7 @@ export function BusinessSegments({ data }: { data: ResearchLensSnapshot }) {
                     target="_blank"
                     rel="noreferrer"
                   >
-                    {t("原始披露", "Original filing")} ↗
+                    {t("原始披露", "Original filing")} <ArrowUpRight size={14} className="inline" aria-hidden="true" />
                   </a>
                 ) : (
                   "—"
@@ -401,7 +406,7 @@ export function BusinessSegments({ data }: { data: ResearchLensSnapshot }) {
           target="_blank"
           rel="noreferrer"
         >
-          {t("查看原始披露", "Read original filing")} ↗
+          {t("查看原始披露", "Read original filing")} <ArrowUpRight size={14} className="inline" aria-hidden="true" />
         </a>
       )}
     </Panel>
@@ -466,7 +471,7 @@ export function CompanyOwnership({ data }: { data: ResearchLensSnapshot }) {
   );
 }
 
-export function DividendHistory({ data }: { data: ResearchLensSnapshot }) {
+export function DividendHistory({ data, eager }: { data: ResearchLensSnapshot; eager: boolean }) {
   const t = useCopy();
   const { locale } = useLocale();
   const colours = useChartColours();
@@ -535,7 +540,9 @@ export function DividendHistory({ data }: { data: ResearchLensSnapshot }) {
         ]}
       />
       {series.length ? (
-        <Plot
+        <DeferredPlot
+          initiallyEager={eager}
+          includeInPrint
           label={
             mode === "ttm"
               ? t("滚动十二个月分红", "Trailing twelve-month dividends")

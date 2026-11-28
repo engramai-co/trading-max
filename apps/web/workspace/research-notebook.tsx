@@ -8,6 +8,8 @@ import type { components } from "@/lib/api-schema";
 import type { ResearchLensSnapshot } from "@/lib/types";
 import { skipToken, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { ArrowUpRight } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { quoteUnit, quoteValue } from "./financial-values";
@@ -45,6 +47,8 @@ type Journal = components["schemas"]["ResearchJournal"];
 type Note = components["schemas"]["ResearchNote"];
 type NoteInput = components["schemas"]["ResearchNoteInput"];
 type NoteEditor = { note?: Note; draft: NoteDraft };
+const noteFields = ["title", "urls"] as const;
+type NoteField = (typeof noteFields)[number] | "reviewDate";
 type NoteError = "conflict" | "resolution" | "save";
 type NoteErrors = ReadonlyMap<string | undefined, NoteError>;
 type NoteChange =
@@ -65,6 +69,9 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
   const newNoteButton = useRef<HTMLButtonElement>(null);
   const returnFocusTo = useRef<HTMLElement | null>(null);
   const [history, setHistory] = useState<Note | null>(null);
+  const historyTrigger = useRef<HTMLElement>(null);
+  const [checked, setChecked] = useState<Partial<Record<NoteField, boolean>>>({});
+  const [invalidReviewDate, setInvalidReviewDate] = useState<string | null>(null);
   const draft = editor?.draft ?? emptyNoteDraft();
   const dirty = Boolean(editor) && isNoteDraftDirty(draft, noteBaselineDraft(editor?.note));
   const showEditor = (next: NoteEditor | null) => {
@@ -149,6 +156,8 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
   const applyEditorResult = useEffectEvent((change: NoteChange, note?: Note) => {
     const current = editorRef.current;
     if (!current || current.note?.id !== change.id || change.action === "archive") return;
+    setChecked({});
+    setInvalidReviewDate(null);
     showEditor(note ? { note, draft: noteBaselineDraft(note) } : null);
   });
   useEffect(() => client.getMutationCache().subscribe((event) => {
@@ -160,6 +169,8 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
   }), [client, data.ticker]);
   const edit = (note?: Note, trigger?: HTMLElement | null) => {
     const draft = openNoteDraft(data.ticker, note);
+    setChecked({});
+    setInvalidReviewDate(null);
     returnFocusTo.current =
       trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     showEditor({ note, draft });
@@ -180,18 +191,44 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
     setNoteError(current.note?.id);
     showEditor(null);
   };
-  const resolveConflict = (action: "load" | "keep") => {
+  const fieldErrors = {
+    title: draft.title.trim() ? undefined : t("请输入标题。", "Enter a title."),
+    urls: (() => {
+      const links = toNoteInput(draft).evidenceUrls ?? [];
+      if (links.length > 20) return t("最多输入 20 条证据链接。", "Enter up to 20 evidence links.");
+      if (links.some((link) => !safeUrl(link))) {
+        return t("每行输入一个有效的 HTTP 或 HTTPS 链接。", "Enter one valid HTTP or HTTPS link per line.");
+      }
+    })(),
+  };
+  const validate = (form: HTMLFormElement) => {
+    const date = form.elements.namedItem("reviewDate");
+    const invalidDate = date instanceof HTMLInputElement && !date.validity.valid ? date : null;
+    const first = noteFields.find((field) => fieldErrors[field]) ?? (invalidDate ? "reviewDate" : null);
+    if (!first) return true;
+    flushSync(() => {
+      setChecked({ title: true, urls: true, reviewDate: true });
+      setInvalidReviewDate(invalidDate?.value ?? null);
+    });
+    const target = form.elements.namedItem(first);
+    if (target instanceof HTMLElement) target.focus();
+    return false;
+  };
+  const resolveConflict = (action: "load" | "keep", form: HTMLFormElement | null) => {
     const current = editorRef.current;
     if (!current?.note) return;
     const id = current.note.id;
-    changeNote(action === "load"
-      ? { action, id }
-      : { action, id, content: toNoteInput(current.draft, current.note) });
+    if (action === "load") {
+      changeNote({ action, id });
+    } else if (form && validate(form)) {
+      const reviewDate = new FormData(form).get("reviewDate");
+      changeNote({ action, id, content: toNoteInput(current.draft, current.note, reviewDate) });
+    }
   };
   const opened = Boolean(editor);
   const notes = (query.data?.notes ?? [])
     .filter((n) => Boolean(n.revisions.at(-1)?.content.archived) === archived)
-    .toReversed();
+    .reverse();
   return (
     <>
       {!fund && <Segments
@@ -246,7 +283,7 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
                 return (
                   <article key={note.id}>
                     <div className="mx-note-heading">
-                      <h3>{content.title}</h3>
+                      <h3 className="min-w-0 wrap-anywhere">{content.title}</h3>
                       <time dateTime={revision.savedAt}>{formatDateTime(revision.savedAt, locale, timeZone)}</time>
                     </div>
                     {content.thesis && (
@@ -269,8 +306,8 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
                       </p>
                     )}
                     {content.modelId && !fund && (
-                      <button
-                        className="mx-text-link"
+                      <Button
+                        type="button" variant="link" className="gap-1 px-0"
                         onClick={() =>
                           update({
                             notebook: "models",
@@ -278,18 +315,19 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
                           })
                         }
                       >
-                        {t("关联模型", "Linked model")} ↗
-                      </button>
+                        {t("关联模型", "Linked model")} <ArrowUpRight size={14} aria-hidden="true" />
+                      </Button>
                     )}
                     {!!content.evidenceUrls?.length && (
                       <ul className="mx-note-links">
-                        {content.evidenceUrls.map((url) => (
-                          <li key={url}>
-                            <a href={url} target="_blank" rel="noreferrer">
-                              {new URL(url).hostname} ↗
+                        {content.evidenceUrls.map((url, index) => {
+                          const href = safeUrl(url);
+                          return href && <li key={index}>
+                            <a className="inline-flex items-center gap-1 wrap-anywhere" href={href} target="_blank" rel="noreferrer">
+                              {new URL(href).hostname} <ArrowUpRight size={14} className="shrink-0" aria-hidden="true" />
                             </a>
-                          </li>
-                        ))}
+                          </li>;
+                        })}
                       </ul>
                     )}
                     <div className="flex flex-wrap items-center gap-mx-xs">
@@ -301,7 +339,10 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
                       </Button>
                       <Button
                         variant="ghost"
-                        onClick={() => setHistory(note)}
+                        onClick={(event) => {
+                          historyTrigger.current = event.currentTarget;
+                          setHistory(note);
+                        }}
                       >
                         {t("历史版本", "Revisions")} ({note.revisions.length})
                       </Button>
@@ -354,10 +395,11 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
       >
         <form
           className="mx-note-form"
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
             const current = editorRef.current;
-            if (!current || conflict) return;
+            if (!current || conflict || !validate(e.currentTarget)) return;
             const reviewDate = new FormData(e.currentTarget).get("reviewDate");
             changeNote({
               action: "save",
@@ -371,6 +413,11 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
             label={t("标题", "Title")}
             name="title"
             required
+            error={checked.title ? fieldErrors.title : undefined}
+            onBlur={(event) => {
+              if (event.relatedTarget instanceof HTMLButtonElement && event.relatedTarget.type === "submit") return;
+              if (draft.title) setChecked((previous) => ({ ...previous, title: true }));
+            }}
             readOnly={readOnly}
             maxLength={200}
             value={draft.title}
@@ -396,6 +443,11 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
           <TextareaField
             label={t("证据链接 · 每行一个", "Evidence links · one per line")}
             name="urls"
+            error={checked.urls ? fieldErrors.urls : undefined}
+            onBlur={(event) => {
+              if (event.relatedTarget instanceof HTMLButtonElement && event.relatedTarget.type === "submit") return;
+              if (draft.urls) setChecked((previous) => ({ ...previous, urls: true }));
+            }}
             rows={2}
             readOnly={readOnly}
             value={draft.urls}
@@ -409,7 +461,7 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
             onChange={(v) => updateDraft({ modelId: v })}
             options={(query.data?.models ?? []).map((m) => ({
               value: m.id,
-              label: `${m.savedAt.slice(0, 16).replace("T", " ")} · ${m.preview.horizon}Y · ${quoteValue(m.preview.scenarios.base.value, m.preview.basis.currency)}`,
+              label: `${formatDateTime(m.savedAt, locale, timeZone)} · ${m.preview.horizon}Y · ${quoteValue(m.preview.scenarios.base.value, m.preview.basis.currency)}`,
             }))}
           />
           <TextField
@@ -417,10 +469,16 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
             name="reviewDate"
             readOnly={readOnly}
             label={t("复核日期", "Review date")}
-            value={draft.reviewDate ?? ""}
-            onChange={(e) =>
-              updateDraft({ reviewDate: e.currentTarget.value || null })
-            }
+            value={invalidReviewDate ?? draft.reviewDate ?? ""}
+            error={checked.reviewDate && invalidReviewDate !== null
+              ? t("请输入完整有效的复核日期。", "Enter a complete and valid review date.") : undefined}
+            onInput={({ currentTarget }) => {
+              const { validity, value } = currentTarget;
+              // Native date controls expose partial edits as an empty value.
+              // Keep the last complete draft date until the entry is valid.
+              setInvalidReviewDate(validity.valid ? null : value);
+              if (validity.valid) updateDraft({ reviewDate: value || null });
+            }}
           />
           {editorError && <p role="alert">{noteErrorText(editorError)}</p>}
           {conflict && (
@@ -431,7 +489,7 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
                 loading={editingAction === "load"}
                 loadingLabel={t("载入中…", "Loading…")}
                 disabled={readOnly}
-                onClick={() => resolveConflict("load")}
+                onClick={() => resolveConflict("load", null)}
               >
                 {t("载入最新版本", "Load latest")}
               </Button>
@@ -439,8 +497,8 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
                 type="button"
                 loading={editingAction === "keep"}
                 loadingLabel={t("保存中…", "Saving…")}
-                disabled={readOnly || !draft.title.trim()}
-                onClick={() => resolveConflict("keep")}
+                disabled={readOnly}
+                onClick={(event) => resolveConflict("keep", event.currentTarget.closest("form"))}
               >
                 {t("用我的内容覆盖", "Keep my version")}
               </Button>
@@ -452,7 +510,7 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
               className="flex-1"
               loading={editingAction === "save"}
               loadingLabel={t("保存中…", "Saving…")}
-              disabled={readOnly || conflict || !draft.title.trim()}
+              disabled={readOnly || conflict}
             >
               {t("保存笔记", "Save note")}
             </Button>
@@ -472,6 +530,7 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
       <WorkspaceSheet
         width={620}
         open={Boolean(history)}
+        finalFocus={historyTrigger}
         onClose={() => setHistory(null)}
         title={t("笔记历史", "Note history")}
       >
@@ -480,9 +539,7 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
             .toReversed()
             .map((r) => (
               <article key={r.revision}>
-                <time>
-                  {formatDateTime(r.savedAt, locale, timeZone)} · #{r.revision}
-                </time>
+                <time dateTime={r.savedAt}>{formatDateTime(r.savedAt, locale, timeZone)}</time> · #{r.revision}
                 <h3>{r.content.title}</h3>
                 <p className="mx-preserve-lines">{r.content.thesis}</p>
                 {r.content.invalidation && (
@@ -501,7 +558,7 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
 
 function ModelVersions({ journal }: { journal: Journal }) {
   const t = useCopy();
-  const { locale } = useLocale();
+  const { locale, timeZone } = useLocale();
   const { params, update } = useRouteState("push");
   const models = journal.models ?? [];
   const notice = useEvidenceNotice(journal.ticker);
@@ -531,7 +588,7 @@ function ModelVersions({ journal }: { journal: Journal }) {
     : [];
   const options = models.map((m) => ({
     value: m.id,
-    label: `${m.savedAt.slice(0, 16).replace("T", " ")} UTC · ${m.preview.horizon}Y`,
+    label: `${formatDateTime(m.savedAt, locale, timeZone)} · ${m.preview.horizon}Y`,
   }));
   return (
     <>
@@ -559,7 +616,9 @@ function ModelVersions({ journal }: { journal: Journal }) {
         }
       >
         {!models.length ? (
-          <Empty title={t("在估值页保存一个模型版本", "Save a model version from Valuation")} />
+          <Empty title={<Link className="mx-text-link" href={`/research?ticker=${encodeURIComponent(journal.ticker)}&view=valuation&valuationView=scenario`}>
+            {t("在估值页保存一个模型版本", "Save a model version from Valuation")}
+          </Link>} />
         ) : (
           <Table containerProps={{ className: "mx-table-scroll" }} label={t("冻结模型对比", "Saved model comparison")} className="mx-financial-table">
             <TableHeader>
@@ -567,7 +626,7 @@ function ModelVersions({ journal }: { journal: Journal }) {
                 <TableHead scope="col">{t("模型内容", "Model detail")}</TableHead>
                 {columns.map((m) => (
                   <TableHead scope="col" key={m.id}>
-                    {m.savedAt.slice(0, 16).replace("T", " ")} UTC
+                    <time dateTime={m.savedAt}>{formatDateTime(m.savedAt, locale, timeZone)}</time>
                     <Button
                       className="flex"
                       variant="ghost"
@@ -723,7 +782,7 @@ function ModelVersions({ journal }: { journal: Journal }) {
                 <TableHead scope="row">{t("数据版本", "Data version")}</TableHead>
                 {columns.map((m) => (
                   <TableCell key={m.id}>
-                    <code title={m.preview.basis.dataVersion}>{m.preview.basis.dataVersion.slice(0, 12)}</code>
+                    <code className="block max-w-[18ch] wrap-anywhere whitespace-normal">{m.preview.basis.dataVersion}</code>
                   </TableCell>
                 ))}
               </TableRow>

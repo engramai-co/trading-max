@@ -4,6 +4,20 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.91.0] - 2026-11-28
+
+### Changed
+
+- Research Overview shows operating facts from the latest period with available figures. When none are available, it links to Financials if that perspective is available. Long company descriptions have a dedicated expand button.
+- Research Overview and the Earnings events summary label the next projected earnings date as estimated. Full forecast period labels are visible on touchscreens and available on keyboard focus.
+- ETF Tracking flags currency or hedging mismatches beside the tracking difference. For an unconfirmed benchmark, it identifies the linked index family’s return basis when known and charts only the available daily series. Index Research now prompts you to choose an index and explicitly identifies when no holdings match.
+
+### Fixed
+
+- Opening an archived options chain moves keyboard focus to **Historical**. Crossed bids and asks are marked beside their prices.
+- Research notes identify invalid titles, evidence links and incomplete review dates in the editor. Saved models use your display timezone and show the full data version.
+- Valuation keeps the last calculated result while an assumption is incomplete, returns focus after the save dialog closes, and keeps worksheet totals readable while scrolling on a phone.
+
 ## [1.90.0] - 2026-11-28
 
 ### Changed

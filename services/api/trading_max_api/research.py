@@ -2105,23 +2105,20 @@ class ResearchLedger:
             }
             facts = payload.financial_facts
             if facts:
-                period = next((p for p in facts.periods if p.id == facts.latest_ttm), None)
-                if period is None:
-                    annual = sorted(
-                        (p for p in facts.periods if p.kind == "annual"),
-                        key=lambda p: p.provider_end,
-                    )
-                    period = annual[-1] if annual else None
+                overview_metrics = {"revenue", "operatingMargin", "netIncome", "freeCashflow"}
+                observations = [o for o in facts.observations if o.metric in overview_metrics]
+                covered = {o.period_id for o in observations if o.value is not None}
+                # A period can be published before any of its readings are usable.
+                period = max(
+                    (p for p in facts.periods if p.id in covered),
+                    key=lambda p: (p.provider_end, p.kind == "ttm", p.kind == "annual"),
+                    default=None,
+                )
                 payload.financial_facts = facts.model_copy(
                     update={
                         "periods": [period] if period else [],
                         "observations": [
-                            o
-                            for o in facts.observations
-                            if period
-                            and o.period_id == period.id
-                            and o.metric
-                            in {"revenue", "operatingMargin", "netIncome", "freeCashflow"}
+                            o for o in observations if period and o.period_id == period.id
                         ],
                     }
                 )

@@ -2,18 +2,18 @@
 
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceSheet } from "./overlay";
-import { useBreakpoint } from "@/lib/hooks";
 import { useLocale } from "@/components/locale-provider";
 import { formatCalendarDate } from "@/ui/formatters";
 
 import type { ResearchLensSnapshot } from "@/lib/types";
 import { useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { ArrowUpRight } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ChartRecords, ChartRecordsPanel, ChartRecordsTrigger } from "./chart-records";
 import { EvidenceTable } from "./evidence-table";
 import { Legend, Plot } from "./charts";
-import { compact, compactTick, number, percent } from "@/workspace/data";
+import { compact, compactTick, number, percent, safeUrl } from "@/workspace/data";
 import { useChartColours } from "@/ui/charts/palette";
 import { FONT_STACK } from "@/ui/theme";
 import type { ChartReadout, ReadingKey } from "./chart-readout";
@@ -40,6 +40,16 @@ import { Sparkbars } from "./sparks";
 import { chartNumber } from "./research-chart-format";
 import { SelectPicker } from "./picker";
 
+let bridgeLabelContext: CanvasRenderingContext2D | null | undefined;
+
+/** Use the canvas font to decide whether a complete amount fits in its label space. */
+function fitsBridgeLabel(text: string, font: string, available: number) {
+  bridgeLabelContext ??= document.createElement("canvas").getContext("2d");
+  if (!bridgeLabelContext) return false;
+  bridgeLabelContext.font = font;
+  return bridgeLabelContext.measureText(text).width <= available;
+}
+
 export function FinancialWorkbench({
   data,
   initialMode,
@@ -61,8 +71,13 @@ export function FinancialWorkbench({
   const { locale } = useLocale();
   const { params, update } = useRouteState("push");
   const colours = useChartColours();
-  const phone = useBreakpoint("phone");
   const [detail, setDetail] = useState<Observation | null>(null);
+  const detailTrigger = useRef<HTMLElement>(null);
+  const openDetail = (observation: Observation | undefined, trigger: HTMLElement) => {
+    if (!observation) return;
+    detailTrigger.current = trigger;
+    setDetail(observation);
+  };
   const facts = data.financialFacts;
   if (!facts?.periods?.length)
     return (
@@ -84,6 +99,7 @@ export function FinancialWorkbench({
     ? params.get("frequency")!
     : "annual";
   const periods = factPeriods(facts, frequency);
+  const newestPeriods = periods.toReversed();
   const period =
     periods.find((p) => p.id === params.get("period")) ?? periods.at(-1);
   const chart = params.get("metricGroup") ?? "income";
@@ -165,7 +181,11 @@ export function FinancialWorkbench({
     }) : undefined,
     latest: periods.length ? historyValue(get(periods.at(-1)!.id, chartMetrics[0])?.value) : "—",
   };
-  // Each step's own amount is on its bar; the reading adds its share of revenue.
+  // The point reader and the records keep all steps when the labels need more room.
+  const bridgeAmount = (amount: number, total: boolean, exact = false) => {
+    const value = exact ? number(amount, 2) : chartNumber(amount, locale);
+    return (!total && amount > 0 ? "+" : "") + minus(value);
+  };
   const revenueTotal = bridge[0]?.to;
   const bridgeReading: ChartReadout = {
     positions: bridge.map((_, index) => index),
@@ -174,8 +194,8 @@ export function FinancialWorkbench({
       if (!step) return null;
       const amount = step.to - step.from;
       return {
-        time: label(step.metric),
-        primary: { value: minus(chartNumber(amount, locale)), tone: step.total ? undefined : readingTone(amount) },
+        time: period?.label ?? "",
+        primary: { label: label(step.metric), value: bridgeAmount(amount, step.total), tone: step.total ? undefined : readingTone(amount) },
         groups: step.metric !== "revenue" && revenueTotal ? [[{ label: t("占营收", "Of revenue"), value: percent(Math.abs(amount) / revenueTotal, false, 1) }]] : undefined,
       };
     },
@@ -244,9 +264,7 @@ export function FinancialWorkbench({
             <SelectPicker
               aria-label={t("选择报告期", "Reporting period")}
               value={period?.id ?? null}
-              options={periods
-                .toReversed()
-                .map((p) => ({ value: p.id, label: p.label }))}
+              options={newestPeriods.map((p) => ({ value: p.id, label: p.label }))}
               onChange={(v) => update({ period: v })}
               style={{ width: 205 }}
             />
@@ -299,11 +317,11 @@ export function FinancialWorkbench({
                           ? t("占营收 ", "Of revenue ") + percent(value / revenue, false, 1)
                           : undefined;
                   return (
-                    <button
-                      type="button"
-                      className="mx-fact-button"
+                    <Button
+                      variant="ghost"
+                      className="mx-fact-button block min-w-0 border-0 p-0 text-start font-normal leading-[inherit] whitespace-normal"
                       key={key}
-                      onClick={() => setDetail(selected(key) ?? null)}
+                      onClick={(event) => openDetail(selected(key), event.currentTarget)}
                     >
                       <Metric
                         label={label(key)}
@@ -317,7 +335,7 @@ export function FinancialWorkbench({
                         tone={key === "revenueGrowth" || key === "freeCashflow" ? (value == null ? undefined : value < 0 ? "down" : undefined) : undefined}
                         note={note}
                       />
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
@@ -458,27 +476,28 @@ export function FinancialWorkbench({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {periods.toReversed().map((p) => (
+                    {newestPeriods.map((p) => (
                       <TableRow
                         key={p.id}
                         data-active={p.id === period.id || undefined}
                       >
                         <TableHead scope="row">
-                          <button onClick={() => update({ period: p.id })}>
+                          <Button variant="ghost" size="table" className="mx-financial-reading"
+                            onClick={() => update({ period: p.id })}>
                             {p.label}
-                          </button>
+                          </Button>
                         </TableHead>
                         {chartMetrics.map((key) => (
                           <TableCell key={key}>
-                            <button
-                              type="button"
+                            <Button
+                              variant="ghost"
+                              size="table"
+                              className="mx-financial-reading"
                               aria-label={`${label(key)} · ${p.label} · ${format(get(p.id, key))}`}
-                              onClick={() =>
-                                setDetail(get(p.id, key) ?? null)
-                              }
+                              onClick={(event) => openDetail(get(p.id, key), event.currentTarget)}
                             >
                               {format(get(p.id, key))}
-                            </button>
+                            </Button>
                           </TableCell>
                         ))}
                       </TableRow>
@@ -498,6 +517,10 @@ export function FinancialWorkbench({
                     height={305}
                     readout={bridgeReading}
                     option={(c) => ({
+                      media: [
+                        { query: { maxWidth: 540 }, option: { xAxis: { axisLabel: { interval: (i: number) => bridge[i]?.total === true } } } },
+                        { option: { xAxis: { axisLabel: { interval: 0 } } } },
+                      ],
                       xAxis: {
                         type: "category",
                         data: bridge.map((b) => label(b.metric)),
@@ -506,6 +529,7 @@ export function FinancialWorkbench({
                           interval: 0,
                           width: 70,
                           overflow: "break",
+                          hideOverlap: true,
                         },
                         axisTick: { show: false },
                       },
@@ -526,15 +550,17 @@ export function FinancialWorkbench({
                             const from = api.coord([i, api.value(1)]);
                             const to = api.coord([i, api.value(2)]);
                             const size = api.size?.([1, 0]);
-                            const width = Math.min(
-                              58,
-                              Math.abs(
-                                Array.isArray(size) ? size[0] : (size ?? 40),
-                              ) * 0.55,
-                            );
+                            const band = Math.abs(Array.isArray(size) ? size[0] : (size ?? 40));
+                            const width = Math.min(58, band * 0.55);
                             const b = bridge[i];
                             const top = Math.min(from[1], to[1]);
-                            // Each step carries its own amount; no separate row repeats it.
+                            const amountLabel = minus(compact(b.to - b.from, locale));
+                            const narrow = api.getWidth() <= 540;
+                            const endpoint = i === 0 || i === bridge.length - 1;
+                            const font = api.font({ fontSize: 12, fontFamily: FONT_STACK });
+                            // Give isolated endpoint labels more room without clipping a number.
+                            const room = band * (narrow ? 1.8 : 1) - 4;
+                            const showLabel = (!narrow || endpoint) && fitsBridgeLabel(amountLabel, font, room);
                             return {
                               type: "group",
                               children: [
@@ -555,12 +581,12 @@ export function FinancialWorkbench({
                                   },
                                 },
                                 // Keep every value in the point reader and records when narrow.
-                                ...(!phone || i === 0 || i === bridge.length - 1 ? [{
+                                ...(showLabel ? [{
                                   type: "text" as const,
                                   style: {
                                     x: from[0],
                                     y: top - 6,
-                                    text: compact(b.to - b.from, locale),
+                                    text: amountLabel,
                                     fill: c.text,
                                     fontSize: 12,
                                     fontFamily: FONT_STACK,
@@ -576,9 +602,10 @@ export function FinancialWorkbench({
                     })}
                   />
                   <ChartRecordsPanel>
+                    <p className="mx-unit my-2">{period.label} · {facts.currency ?? t("币种未提供", "Currency unavailable")}</p>
                     <EvidenceTable chart label={t("利润桥接", "Income bridge")} rows={bridge} columns={[
                       { label: t("项目", "Step"), value: ({ metric }) => label(metric) },
-                      { label: t("金额", "Amount"), numeric: true, value: ({ from, to }) => number(to - from, 2) },
+                      { label: t("金额", "Amount"), numeric: true, value: ({ from, to, total }) => bridgeAmount(to - from, total, true) },
                     ]} />
                   </ChartRecordsPanel>
                 </Panel>
@@ -595,7 +622,7 @@ export function FinancialWorkbench({
                     <TableHead scope="col" className="mx-spark-cell">
                       <span className="sr-only">{t("趋势", "Trend")}</span>
                     </TableHead>
-                    {periods.toReversed().map((p) => (
+                    {newestPeriods.map((p) => (
                       <TableHead scope="col" key={p.id}>
                         {p.label}
                         {p.actualEnd && <small>{formatCalendarDate(p.actualEnd, locale)}</small>}
@@ -619,17 +646,17 @@ export function FinancialWorkbench({
                         <TableCell className="mx-spark-cell">
                           <Sparkbars values={periods.map((p) => get(p.id, key)?.value)} />
                         </TableCell>
-                        {periods.toReversed().map((p) => (
+                        {newestPeriods.map((p) => (
                           <TableCell key={p.id}>
-                            <button
-                              type="button"
+                            <Button
+                              variant="ghost"
+                              size="table"
+                              className="mx-financial-reading"
                               aria-label={`${label(key)} · ${p.label} · ${format(get(p.id, key))}`}
-                              onClick={() =>
-                                setDetail(get(p.id, key) ?? null)
-                              }
+                              onClick={(event) => openDetail(get(p.id, key), event.currentTarget)}
                             >
                               {format(get(p.id, key))}
-                            </button>
+                            </Button>
                           </TableCell>
                         ))}
                       </TableRow>
@@ -644,7 +671,7 @@ export function FinancialWorkbench({
       <div id="research-business"><BusinessSegments data={data} /></div>
       <div id="research-ownership">
         <CompanyOwnership data={data} />
-        <DividendHistory data={data} />
+        <DividendHistory data={data} eager={!period || params.get("financialMode") === "ownership"} />
       </div>
       <CompleteStatements ticker={ticker} revision={revision} preview={preview} frequency={frequency} />
       </ResearchReading>
@@ -655,6 +682,7 @@ export function FinancialWorkbench({
           setDetail(null);
           update({ fact: null });
         }}
+        finalFocus={() => detailTrigger.current?.isConnected ? detailTrigger.current : true}
         closeLabel={t("关闭报表详情", "Close financial details")}
         title={activeDetail ? label(activeDetail.metric) : ""}
       >
@@ -717,24 +745,26 @@ export function FinancialWorkbench({
             />
             <h3>{t("数据来源", "Source evidence")}</h3>
             <ul className="mx-source-list">
-              {(activeDetail.evidence ?? []).map((source, i) => (
-                <li key={i}>
+              {(activeDetail.evidence ?? []).map((source, i) => {
+                const url = safeUrl(source.url ?? "");
+                return <li key={i}>
                   <strong>{source.field}</strong>
                   <span>{source.source}</span>
                   {source.publishedAt && <time>{source.publishedAt}</time>}
-                  {source.url && (
-                    <a href={source.url} target="_blank" rel="noreferrer">
-                      {t("原始披露", "Original filing")} ↗
+                  {url && (
+                    <a href={url} target="_blank" rel="noreferrer">
+                      {t("原始披露", "Original filing")} <ArrowUpRight size={14} className="inline" aria-hidden="true" />
                     </a>
                   )}
                   <code>{source.version.slice(0, 12)}</code>
-                </li>
-              ))}
+                </li>;
+              })}
             </ul>
             <Button
               variant="secondary"
               onClick={() => {
-                update({ financialMode: "full" });
+                detailTrigger.current = null;
+                update({ financialMode: "full", fact: null });
                 setDetail(null);
               }}
             >

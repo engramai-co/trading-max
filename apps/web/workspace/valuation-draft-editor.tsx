@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { Check, X } from "lucide-react";
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import type { components } from "@/lib/api-schema";
@@ -155,12 +156,17 @@ export function ProposalRow({ draft, proposal, label, scale, suffix, decide, edi
   const [zh,en] = reasons[p.source], [cz,ce] = categories[p.category];
   return <div className="mx-draft-row" data-decision={decision}>
     <div className="mx-draft-values">
-      <button type="button" disabled={disabled} onClick={edit} className="mx-draft-field" aria-label={t("编辑", "Edit") + " " + label}>{label}</button>
+      <Button variant="ghost" disabled={disabled} onClick={edit}
+        className="min-w-0 flex-[1_1_84px] justify-start whitespace-normal wrap-anywhere px-0 py-1 text-start text-xs font-normal"
+        aria-label={t("编辑", "Edit") + " " + label}>{label}</Button>
       <del><span className="sr-only">{t("原值","Previous value")}</span> {format(old)}</del>
       <span className="mx-draft-candidate"><strong><span className="sr-only">{t("建议值","Proposed value")}</span> {format(p.value)}</strong><small>{t(cz,ce)}</small></span>
-      <div className="mx-draft-actions">
-        <button type="button" disabled={disabled} aria-label={t("接受", "Accept") + " " + label} aria-pressed={decision === "accepted"} onClick={() => decide("accepted")}><Check size={18} aria-hidden /></button>
-        <button type="button" disabled={disabled} aria-label={t("拒绝", "Reject") + " " + label} onClick={() => decide("rejected")}><X size={18} aria-hidden /></button>
+      <div className="flex gap-1">
+        <Button variant="outline" size="icon" disabled={disabled} aria-label={t("接受", "Accept") + " " + label}
+          aria-pressed={decision === "accepted"} className="aria-pressed:bg-selection aria-pressed:text-link"
+          onClick={() => decide("accepted")}><Check size={18} aria-hidden /></Button>
+        <Button variant="outline" size="icon" disabled={disabled} aria-label={t("拒绝", "Reject") + " " + label}
+          onClick={() => decide("rejected")}><X size={18} aria-hidden /></Button>
       </div>
     </div>
     <div className="mx-draft-reason">{t(zh,en)}{" "}

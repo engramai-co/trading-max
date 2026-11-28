@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import type { ECharts } from "echarts";
 import type { ChartColours } from "@/ui/charts/palette";
 import type { Preview } from "./research-facts";
@@ -109,15 +110,20 @@ export function ValuationScenarioComparison({ preview, selected, onSelect, befor
           const staged = beforeDraft && stagedScenarios.includes(key);
           const displayed = staged ? beforeDraft.scenarios[key] : scenario;
           const floor = " · " + t("按零计", "Zero floor");
-          return <button type="button" key={key} aria-pressed={selected === key} data-hover={hovered === key || undefined}
+          return <Button variant="outline" key={key}
+            className="grid min-w-0 justify-stretch gap-[7px] rounded-[var(--radius-panel)] border-border bg-card p-3.5
+              text-start text-xs font-normal leading-[inherit] whitespace-normal tabular-nums
+              data-[hover]:bg-accent aria-pressed:border-link aria-pressed:bg-selection aria-pressed:data-[hover]:bg-selection
+              max-[480px]:px-1.5 max-[480px]:py-2.5"
+            aria-pressed={selected === key} data-hover={hovered === key || undefined}
             onClick={() => onSelect(key)}
             onPointerEnter={() => light(key)} onPointerLeave={() => light(null)}
             onFocus={() => light(key)} onBlur={() => light(null)}>
-            <span>{name(key)}{displayed.equityFloorAdjustment > 0 && floor}</span>
-            <strong>{quoteValue(displayed.value, preview.basis.currency)}</strong>
-            <span className={`mx-${tone(displayed.upside)}`}>{percent(displayed.upside, true, 2)}</span>
-            {staged && <span className="mx-draft-reading">{t("草稿", "Draft")} {pendingScenarios.includes(key) ? "…" : `${quoteValue(scenario.value, preview.basis.currency)} (${percent(scenario.upside, true, 2)})${scenario.equityFloorAdjustment > 0 ? floor : ""}`}</span>}
-          </button>;
+            <span className="min-w-0 wrap-anywhere">{name(key)}{displayed.equityFloorAdjustment > 0 && floor}</span>
+            <strong className="min-w-0 overflow-x-auto whitespace-nowrap">{quoteValue(displayed.value, preview.basis.currency)}</strong>
+            <span className={`min-w-0 wrap-anywhere mx-${tone(displayed.upside)}`}>{percent(displayed.upside, true, 2)}</span>
+            {staged && <span className="mx-draft-reading min-w-0 wrap-anywhere">{t("草稿", "Draft")} {pendingScenarios.includes(key) ? "…" : `${quoteValue(scenario.value, preview.basis.currency)} (${percent(scenario.upside, true, 2)})${scenario.equityFloorAdjustment > 0 ? floor : ""}`}</span>}
+          </Button>;
         })}
       </div>
       <DeferredPlot

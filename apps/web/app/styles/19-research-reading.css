@@ -273,21 +273,21 @@
     overflow-x: auto;
   }
 }
-/* MaxAI's Chinese summary trigger sits flush under the English description. */
-.mx-summary-trigger {
-  display: inline-flex;
-  align-items: center;
-  min-height: 36px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--mx-brand);
-  font: inherit;
-  cursor: pointer;
+/* Leave room for portrait paper margins and panel padding when sizing the canvas before print layout. */
+[data-print-chart][data-print-sizing] {
+  max-inline-size: 160mm;
 }
-@media (max-width: 767px) {
-  .mx-summary-trigger {
-    min-height: 44px;
+@media print {
+  [data-print-chart] .mx-plot {
+    break-inside: avoid;
+  }
+  /* Smaller paper sizes can scale the complete canvas to the final page column. */
+  [data-print-chart] [data-tm-chart-ready] > div,
+  [data-print-chart] canvas {
+    max-inline-size: 100%;
+  }
+  [data-print-chart] canvas {
+    block-size: auto !important;
   }
 }
 /* A cited sentence of the company description stays tinted while it has focus. */

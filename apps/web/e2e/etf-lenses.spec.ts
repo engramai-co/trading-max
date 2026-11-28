@@ -342,9 +342,21 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
     await page.goto("/research?ticker=TEST&view=options");
     await expect(page.getByText("当前期权数据不可用", { exact: true })).toBeVisible();
     await expect(page.locator('.mx-tag time[datetime="2026-11-03T16:00:00Z"]')).toBeVisible();
-    await page.getByRole("button", { name: "查看历史快照" }).click();
+    await page.getByRole("button", { name: "查看历史快照" }).press("Enter");
     await expect(page).toHaveURL(/chainMode=history/);
+    const historical = page.getByRole("button", { name: "历史", exact: true });
+    await expect(historical).toBeFocused();
+    await expect(historical).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByText("当前期权数据不可用", { exact: true })).toHaveCount(0);
+  });
+
+  test("the empty fund peers view links the issuer profile evidence", async ({ page }) => {
+    await synthetic(page);
+    await page.route("**/api/backend/research/EQQQ.L/fund?detail=peers**", (route) =>
+      route.fulfill({ json: { ticker: "EQQQ.L", isin, fetchedAt: stamp } }));
+    await page.goto("/research?ticker=EQQQ.L&view=peers");
+    await expect(page.getByRole("heading", { name: "暂无已核实的同类份额" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /发行商原文/ })).toHaveAttribute("href", evidence.sourceUrl);
   });
 
   test("the fund header shows the daily move and the correct session close", async ({ page }, info) => {

@@ -1,4 +1,6 @@
 "use client";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { researchPriceQuery } from "./research-queries";
 
@@ -6,6 +8,7 @@ import type { ResearchLensSnapshot } from "@/lib/types";
 import { useQuery } from "@tanstack/react-query";
 import { useLocale } from "@/components/locale-provider";
 import { formatCalendarDate, formatDate, formatDateTime } from "@/ui/formatters";
+import { ChartRecords, ChartRecordsPanel, ChartRecordsTrigger } from "./chart-records";
 import { ratingSummary, recommendationChange, targetAmount, targetSnapshot, targetSplitScale, targetUnitScale } from "./analyst-data";
 import { DeferredPlot } from "./research-reading";
 import { candleSeries, candleValues, priceReading } from "./research-price-candles";
@@ -90,6 +93,8 @@ export function AnalystExpectations({
   const currencyMatches = Boolean(code) && quoteUnit(prices.data?.currency).currency === code;
   const unitScale = targetUnitScale(quote?.quoteUnit, code);
   const targetAsOf = str(analyst.asOf);
+  const targetDateLabel = targetAsOf && formatCalendarDate(targetAsOf, locale);
+  const forwardLabel = t("远期目标价快照", "Forward target snapshot");
   const snapshotDay = targetAsOf.slice(0, 10);
   const spot = observed.currency === code ? observed.price : null;
   const spotDay = spot == null ? "" : (observed.asOf ?? "").slice(0, 10);
@@ -109,6 +114,8 @@ export function AnalystExpectations({
   // Every plotted amount uses the last close's verified share basis.
   const chartScale = (day: string) => splitScale(day, chartDay, unitScale);
   const chartTargets = targetSnapshot(rawTargets, targetAmount(spot, splitScale(spotDay, chartDay, 1)), chartScale(snapshotDay));
+  const forwardTargets = chartTargets.rows.filter((row) => row.key !== "mean" && row.value != null);
+  const hasForwardTargets = forwardTargets.length > 0;
   const median = targets.rows.find((row) => row.key === "median")!;
   const ratingLabels = [
     t("强烈买入", "Strong buy"),
@@ -188,7 +195,7 @@ export function AnalystExpectations({
     ...points.flatMap((p) => [numeric(p.low), numeric(p.high), numeric(p.close)]),
     ...firmPoints.map(([, amount]) => amount),
     chartTargets.spot,
-    ...chartTargets.rows.map((r) => r.value),
+    ...(hasForwardTargets ? chartTargets.rows.map((r) => r.value) : []),
   ].filter((v): v is number => v != null);
   const minValue = values.length ? Math.min(...values) : 0;
   const maxValue = values.length ? Math.max(...values) : 1;
@@ -276,9 +283,18 @@ export function AnalystExpectations({
               <h2>{t("目标价中位数", "Median price target")}</h2>
               <Help label={t("价格与市场预期", "Price & expectations")}>
                 <p>
+                  {hasForwardTargets
+                    ? t(
+                      "左侧是近 12 个月价格和按公布日期标出的机构目标价，右侧是分析师目标价快照，两者使用同一价格刻度。",
+                      "The left shows up to 12 months of prices with firm targets on their announcement dates. The right shows current analyst targets on the same price scale.",
+                    )
+                    : t(
+                      "图中显示近 12 个月价格和按公布日期标出的机构目标价。",
+                      "The chart shows up to 12 months of prices with firm targets on their announcement dates.",
+                    )}
                   {t(
-                    "左侧是近 12 个月价格和按公布日期标出的机构目标价，右侧是分析师目标价快照，两者使用同一价格刻度。机构目标价通常参考未来约 12 个月，本快照没有统一到期日，也不提供逐月预测。",
-                    "The left shows up to 12 months of prices with firm targets on their announcement dates. The right shows current analyst targets on the same price scale. Targets typically look about 12 months ahead, but this snapshot has no common expiry and supplies no monthly forecast.",
+                    "机构目标价通常参考未来约 12 个月，本快照没有统一到期日，也不提供逐月预测。",
+                    " Targets typically look about 12 months ahead, but this snapshot has no common expiry and supplies no monthly forecast.",
                   )}
                 </p>
                 <p>
@@ -299,39 +315,42 @@ export function AnalystExpectations({
             <div>
               <strong>{quoteValue(median.value, code)}</strong>
             </div>
-            <span
-              className={
-                median.change == null ? "mx-muted" : "mx-" + tone(median.change)
-              }
-            >
-              {median.value != null && datedSpot != null && !comparable
-                ? t("拆股记录待核实", "Split coverage unverified")
-                : <><b>{percent(median.change, true)}</b>{" "}{t("相对现价", "vs current price")}</>}
-            </span>
+            {median.value != null && median.change == null
+              ? <Badge className="mx-target-comparison" tone="warn">{t("无法与现价比较", "Price comparison unavailable")}</Badge>
+              : <span className={median.change == null ? "mx-muted" : "mx-" + tone(median.change)}>
+                  <b>{percent(median.change, true)}</b>{" "}{t("相对现价", "vs current price")}
+                </span>}
           </div>
           <div className="mx-target-chart-heading">
             <span>{t("近 12 个月价格", "12-month prices")}<small className="mx-target-key" style={firmPoints.length ? undefined : { visibility: "hidden" }}>{t("历史目标价", "Firm targets")}</small></span>
-            <span>{t("远期目标价快照", "Forward target snapshot")}
-              {targetAsOf && <time dateTime={targetAsOf}> · {formatCalendarDate(targetAsOf, locale)}</time>}
-            </span>
+            {(hasForwardTargets || targetAsOf) && <span className="mx-target-snapshot-heading">
+              {/* Keep the heading height stable while the chart verifies the target basis. */}
+              {!hasForwardTargets && <span className="invisible" aria-hidden="true">{forwardLabel} · {targetDateLabel}</span>}
+              <span>
+                {hasForwardTargets ? forwardLabel + (targetDateLabel ? " · " : "") : t("目标价截至 ", "Target as of ")}
+                {targetAsOf && <time dateTime={targetAsOf}>{targetDateLabel}</time>}
+              </span>
+            </span>}
           </div>
           <div className="mx-target-chart">
             {priceProblem && (
               <div className="mx-price-context-status" role="status">
                 <span>{priceProblem}</span>
                 {prices.isError && (
-                  <button type="button" onClick={() => void prices.refetch()}>
+                  <Button variant="outline" className="mt-2" onClick={() => void prices.refetch()}>
                     {t("重试", "Retry")}
-                  </button>
+                  </Button>
                 )}
               </div>
             )}
             <DeferredPlot
               research
-              label={t(
+              label={hasForwardTargets ? t(
                 "历史价格与分析师目标区间，共用价格刻度，目标快照无时间轴",
                 "Historical prices and analyst target range on one price scale; target snapshot has no time axis",
-              )}
+              ) : firmPoints.length
+                ? t("历史价格与机构目标价", "Historical prices and firm targets")
+                : t("历史价格", "Historical prices")}
               height={232}
               readout={points.length ? {
                 gridIndexes: [0],
@@ -353,8 +372,8 @@ export function AnalystExpectations({
               } : undefined}
               option={(c) => ({
                 grid: [
-                  { left: 40, right: 88, top: 16, bottom: 28 },
-                  { right: 12, width: 65, top: 16, bottom: 28 },
+                  { left: 40, right: hasForwardTargets ? 88 : 12, top: 16, bottom: 28 },
+                  ...(hasForwardTargets ? [{ right: 12, width: 65, top: 16, bottom: 28 }] : []),
                 ],
                 xAxis: [
                   {
@@ -372,7 +391,7 @@ export function AnalystExpectations({
                     axisTick: { show: false },
                     axisLine: { lineStyle: { color: c.border } },
                   },
-                  { type: "value", gridIndex: 1, min: 0, max: 1, show: false },
+                  ...(hasForwardTargets ? [{ type: "value" as const, gridIndex: 1, min: 0, max: 1, show: false }] : []),
                 ],
                 yAxis: [
                   {
@@ -385,7 +404,7 @@ export function AnalystExpectations({
                       formatter: (v: number) => quoteValue(v, code, { style: "number", digits: v < 10 ? 1 : 0 }),
                     },
                   },
-                  { type: "value", gridIndex: 1, ...axis, show: false },
+                  ...(hasForwardTargets ? [{ type: "value" as const, gridIndex: 1, ...axis, show: false }] : []),
                 ],
                 series: [
                   hasCandles ? candleSeries(t("价格", "Price"), timeline.map((i) => candles[i] ?? [null, null, null, null]), c) : {
@@ -418,17 +437,16 @@ export function AnalystExpectations({
                     symbolSize: 6,
                     itemStyle: { color: c.axis },
                   },
-                  {
-                    type: "line",
+                  ...(chartTargets.range ? [{
+                    type: "line" as const,
                     xAxisIndex: 1,
                     yAxisIndex: 1,
-                    data: chartTargets.range?.map((value) => [0.12, value]) ?? [],
+                    data: chartTargets.range.map((value) => [0.12, value]),
                     symbol: "none",
                     lineStyle: { color: c.axis, width: 10, opacity: 0.25 },
                     silent: true,
-                  },
-                  ...chartTargets.rows
-                    .filter((row) => row.key !== "mean" && row.value != null)
+                  }] : []),
+                  ...forwardTargets
                     .map((row) => ({
                       type: "scatter" as const,
                       xAxisIndex: 1,
@@ -467,57 +485,59 @@ export function AnalystExpectations({
               {spotLabel || t("价格日期未提供", "Price date unavailable")}
             </span>
           </div>
-          <details className="mx-chart-data">
-            <summary>{t("目标价明细", "Price target details")}</summary>
-          <Table containerProps={{ className: "mx-target-values" }} label={t("目标价明细", "Price target details")}>
-            <TableHeader>
-              <TableRow>
-                <TableHead scope="col">{code}</TableHead>
-                {targets.rows.map((row) => (
-                  <TableHead
-                    scope="col"
-                    key={row.key}
-                    className={
-                      row.key === "median" ? "mx-target-primary" : undefined
-                    }
-                  >
-                    {targetLabels[row.key]}
-                  </TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              <TableRow>
-                <TableHead scope="row">{t("目标价", "Target")}</TableHead>
-                {targets.rows.map((row) => (
-                  <TableCell
-                    key={row.key}
-                    className={
-                      row.key === "median" ? "mx-target-primary" : undefined
-                    }
-                  >
-                    {quoteValue(row.value, code, { style: "number" })}
-                  </TableCell>
-                ))}
-              </TableRow>
-              <TableRow>
-                <TableHead scope="row">{t("相对现价", "vs current price")}</TableHead>
-                {targets.rows.map((row) => (
-                  <TableCell
-                    key={row.key}
-                    className={
-                      row.change == null
-                        ? "mx-muted"
-                        : "mx-" + tone(row.change)
-                    }
-                  >
-                    {percent(row.change, true)}
-                  </TableCell>
-                ))}
-              </TableRow>
-            </TableBody>
-          </Table>
-          </details>
+          <ChartRecords render={<div className="mx-chart-data" />}>
+            <ChartRecordsTrigger label={t("目标价明细", "Price target details")} />
+            <ChartRecordsPanel bordered={false}>
+              <Table containerProps={{ className: "mx-target-values" }} label={t("目标价明细", "Price target details")}>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead scope="col">{code}</TableHead>
+                    {targets.rows.map((row) => (
+                      <TableHead
+                        scope="col"
+                        key={row.key}
+                        className={
+                          row.key === "median" ? "mx-target-primary" : undefined
+                        }
+                      >
+                        {targetLabels[row.key]}
+                      </TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableRow>
+                    <TableHead scope="row">{t("目标价", "Target")}</TableHead>
+                    {targets.rows.map((row) => (
+                      <TableCell
+                        key={row.key}
+                        className={
+                          row.key === "median" ? "mx-target-primary" : undefined
+                        }
+                      >
+                        {quoteValue(row.value, code, { style: "number" })}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                  <TableRow>
+                    <TableHead scope="row">{t("相对现价", "vs current price")}</TableHead>
+                    {targets.rows.map((row) => (
+                      <TableCell
+                        key={row.key}
+                        className={
+                          row.change == null
+                            ? "mx-muted"
+                            : "mx-" + tone(row.change)
+                        }
+                      >
+                        {percent(row.change, true)}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </ChartRecordsPanel>
+          </ChartRecords>
           {targets.rows.some((row) => row.value == null) && (
             <p className="mx-target-availability">
               {t("部分目标价未提供", "Some price targets are unavailable")}

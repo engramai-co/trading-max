@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { formatCalendarDate, formatDate } from "@/ui/formatters";
 import { compact, currency, number, object, objects, percent, str, tone } from "@/workspace/data";
 import { numeric } from "@/lib/numeric";
-import { Empty, Panel, Segments, useCopy } from "./foundation";
+import { Empty, Panel, Segments, Tip, useCopy } from "./foundation";
 import { estimateGroups, shortForecastPeriod } from "./research-display";
 import { useRouteState } from "./route-state";
 
@@ -133,10 +133,27 @@ export function AnalystEstimates({ data }: { data: ResearchLensSnapshot }) {
                   </TableRow>)}</TableBody>
                 </Table>
                 <div className="mx-compact-records tm-table-compact">
-                  {rows.map((row, i) => <section key={i}>
-                    <h4><abbr title={label(row.period ?? row.index)}>{shortForecastPeriod(analyst, row.period ?? row.index) ?? label(row.period ?? row.index)}</abbr> {unit(row)}</h4>
-                    <dl>{fields.map((field) => <div key={field.label}><dt>{field.label}</dt><dd>{field.read(row, true)}</dd></div>)}</dl>
-                  </section>)}
+                  {rows.map((row, i) => {
+                    const period = row.period ?? row.index;
+                    const fullLabel = label(period);
+                    const shortLabel = shortForecastPeriod(analyst, period) ?? fullLabel;
+                    return <section key={i}>
+                      <h4>
+                        {shortLabel !== fullLabel ? <>
+                          <Tip label={fullLabel}>
+                            <abbr tabIndex={0} className="cursor-help rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring forced-colors:focus-visible:outline-[Highlight] pointer-coarse:hidden">
+                              {shortLabel}
+                            </abbr>
+                          </Tip>
+                          <span className="hidden pointer-coarse:inline">{shortLabel}</span>
+                        </> : fullLabel} {unit(row)}
+                      </h4>
+                      {shortLabel !== fullLabel && (
+                        <p className="m-0 hidden text-xs text-muted-foreground pointer-coarse:block">{fullLabel}</p>
+                      )}
+                      <dl>{fields.map((field) => <div key={field.label}><dt>{field.label}</dt><dd>{field.read(row, true)}</dd></div>)}</dl>
+                    </section>;
+                  })}
                 </div>
               </div> : (
                 <Empty

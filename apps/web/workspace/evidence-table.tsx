@@ -6,12 +6,14 @@ import { Button } from "@/components/ui/button";
 import { ChevronFirst, ChevronLast, ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useState, type Key, type ReactNode } from "react";
+import { ChartRecords, ChartRecordsPanel, ChartRecordsTrigger } from "./chart-records";
 import { Empty, useCopy } from "./foundation";
 
 export type EvidenceColumn<T> = {
   label: string;
   value: (row: T, context: { compact: boolean }) => ReactNode;
   numeric?: boolean;
+  compactSecondary?: boolean | ((row: T) => boolean);
 };
 
 /** Paginated, keyboard-readable alternatives to charts and dense detail lists. */
@@ -24,6 +26,7 @@ export function EvidenceTable<T>({
   totalRows,
   showCount = true,
   compactRecords = false,
+  compactDetailsLabel,
   chart = false,
   rowKey,
   sort,
@@ -38,6 +41,8 @@ export function EvidenceTable<T>({
   /** False when the surrounding layout already states the count, such as a disclosure summary. */
   showCount?: boolean;
   compactRecords?: boolean;
+  /** Lead compact records with the pager and disclose columns flagged as secondary. */
+  compactDetailsLabel?: string;
   chart?: boolean;
   rowKey?: (row: T) => Key;
   sort?: { column: number; direction: "ascending" | "descending" };
@@ -63,13 +68,20 @@ export function EvidenceTable<T>({
   const rowId = (row: T, index: number) => rowKey ? rowKey(row) : (current - 1) * pageSize + index;
   const count = totalRows ?? rows.length;
   const caption = `${label} · ${count} ${count === 1 ? t("条记录", "record") : t("条记录", "records")}`;
+  const hasCompactRecords = compactRecords || Boolean(compactDetailsLabel);
+  const recordFields = (row: T, fields: EvidenceColumn<T>[], key?: Key) => <dl key={key}>{fields.map((column) => <div key={column.label}>
+    <dt>{column.label}</dt><dd>{column.value(row, { compact: true })}</dd>
+  </div>)}</dl>;
+  const pagerLabel = compactDetailsLabel ? label + " · " + t("记录分页", "Record pages") : t("记录分页", "Record pages");
+  const pagination = (className: string) => pages > 1 && <Pagination
+    label={pagerLabel} total={pages} value={current} onChange={setPage} className={className} />;
   const table = <>
     <Table
       label={label}
       caption={caption}
       showCaption={showCount && pages > 1}
       className={cn("mx-table", chart && "mx-chart-records-table", className)}
-      containerProps={{ className: cn("mx-table-wrap", compactRecords && "tm-table-wide") }}
+      containerProps={{ className: cn("mx-table-wrap", hasCompactRecords && "tm-table-wide") }}
     >
       <TableHeader>
         <TableRow>
@@ -96,16 +108,29 @@ export function EvidenceTable<T>({
         ))}
       </TableBody>
     </Table>
-    {compactRecords && <div className="mx-compact-records tm-table-compact" aria-label={label} role="region">
-      {pageRows.map((row, index) => <dl key={rowId(row, index)}>{columns.map((column) => <div key={column.label}>
-        <dt>{column.label}</dt><dd>{column.value(row, { compact: true })}</dd>
-      </div>)}</dl>)}
+    {hasCompactRecords && <div className="mx-compact-records tm-table-compact" aria-label={label} role="region">
+      {compactDetailsLabel && pagination("mb-3")}
+      {pageRows.map((row, index) => {
+        const key = rowId(row, index);
+        if (!compactDetailsLabel) return recordFields(row, columns, key);
+        const secondary = columns.filter(({ compactSecondary }) =>
+          typeof compactSecondary === "function" ? compactSecondary(row) : compactSecondary);
+        if (!secondary.length) return recordFields(row, columns, key);
+        return <section key={key}>
+          {recordFields(row, columns.filter((column) => !secondary.includes(column)))}
+          <ChartRecords>
+            <ChartRecordsTrigger label={compactDetailsLabel} />
+            <ChartRecordsPanel bordered={false}>{recordFields(row, secondary)}</ChartRecordsPanel>
+          </ChartRecords>
+        </section>;
+      })}
     </div>}
+    {compactDetailsLabel && pages > 1 && <div className="tm-table-wide">{pagination("mt-4")}</div>}
   </>;
   return (
     <>
-      {compactRecords ? <div className="tm-table-variants">{table}</div> : table}
-      {pages > 1 && (
+      {hasCompactRecords ? <div className="tm-table-variants">{table}</div> : table}
+      {!compactDetailsLabel && pages > 1 && (
         chart ? <nav aria-label={t("记录分页", "Record pages")}>
           <div className="mt-4 flex flex-wrap items-center gap-1">
             <Button aria-label={paginationLabels.first} size="icon" variant="outline" disabled={current === 1} onClick={() => setPage(1)}><ChevronFirst size={16} aria-hidden="true" /></Button>
@@ -117,8 +142,7 @@ export function EvidenceTable<T>({
             <Button aria-label={paginationLabels.next} size="icon" variant="outline" disabled={current === pages} onClick={() => setPage(current + 1)}><ChevronRight size={16} aria-hidden="true" /></Button>
             <Button aria-label={paginationLabels.last} size="icon" variant="outline" disabled={current === pages} onClick={() => setPage(pages)}><ChevronLast size={16} aria-hidden="true" /></Button>
           </div>
-        </nav> : <Pagination label={t("记录分页", "Record pages")} total={pages} value={current}
-          onChange={setPage} className="mt-4" />
+        </nav> : pagination("mt-4")
       )}
     </>
   );

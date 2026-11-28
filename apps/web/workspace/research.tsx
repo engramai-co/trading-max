@@ -733,6 +733,7 @@ function SecurityResearchWorkspace() {
                             <CompanyOverview
                               data={displayData}
                               gics={selected.gics}
+                              financialsAvailable={availableTabs.includes("fundamentals")}
                             />
                           )}
                         </>

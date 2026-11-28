@@ -437,7 +437,8 @@ export function FinancialStatements({
     controlledFrequency === "ttm"
       ? trailingStatement(originalRows, statement, data.financialFacts)
       : originalRows;
-  const dates = statementDates(rows).reverse();
+  const ascendingDates = statementDates(rows);
+  const dates = ascendingDates.toReversed();
   const periodFor = (date: string) =>
     data.financialFacts?.periods?.find(
       (p) =>
@@ -576,7 +577,7 @@ export function FinancialStatements({
                     {label(row)}
                   </TableHead>
                   <TableCell className="mx-spark-cell">
-                    <Sparkbars values={dates.map((_, index) => numeric(row[dates[dates.length - 1 - index]]))} />
+                    <Sparkbars values={ascendingDates.map((date) => numeric(row[date]))} />
                   </TableCell>
                   {dates.map((date) => {
                     const currentPeriod = periodFor(date);

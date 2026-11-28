@@ -2,19 +2,20 @@
 
 import type { components } from "@/lib/api-schema";
 import type { ResearchLensSnapshot } from "@/lib/types";
+import { Button } from "@/components/ui/button";
 import { useLocale } from "@/components/locale-provider";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { currency, number, percent, safeUrl } from "@/workspace/data";
 import { object, readApi, str } from "./data";
 import {
   fieldEvidence, overlapDisplay, signedPoints, trackingDisplay,
-  type Copy, type ETFReading, type FundEvidence,
+  type Copy, type ETFReading,
 } from "./etf-data";
 import { EvidenceReading, useEvidenceTime } from "./etf-reading";
 import { EvidenceTable } from "./evidence-table";
 import { Empty, Facts, Freshness, Help, Panel, Pending, QueryError, QueryReadStatus, Tag, UpdateFailure, useCopy } from "./foundation";
 import Link from "./link";
-import { researchIndexHref } from "./market-indices-data";
+import { researchIndexHref, useIndexCatalog } from "./market-indices-data";
 import { DailyTrackingSeries, PremiumDiscountSeries } from "./research-fund-tracking-series";
 import { researchPriceQuery } from "./research-queries";
 import { usFundRelation } from "./research-fund-reference";
@@ -44,10 +45,10 @@ const income = (value: string | null | undefined, t: Copy) => value === "Accumul
 const hedge = (value: string | null | undefined, t: Copy) => value === "unhedged"
   ? t("未对冲", "Unhedged") : value ? value + t(" 对冲", " hedged") : absent(t);
 
-function SourceValue({ label, value, evidence, t }: { label: string; value: string; evidence?: FundEvidence; t: Copy }) {
-  const when = useEvidenceTime();
-  const description = fieldEvidence(label, value, evidence, t, when);
-  return <span role="group" aria-label={description} title={description}>{value}</span>;
+function FundReading({ display, status }: { display: string; status?: string }) {
+  return <span className="mx-etf-reading">
+    <span>{display}</span>{status && <Tag tone="warn">{status}</Tag>}
+  </span>;
 }
 
 function sourceLink(source: string | null | undefined, label: string) {
@@ -175,8 +176,15 @@ function FundOverview({ fund, data }: { fund: Fund; data: ResearchLensSnapshot }
   const source = t("发行商原文", "Issuer source");
   const metrics = object(object(data.fundamentals).metrics);
   const matchingListing = profile?.listings?.find((item) => item.ticker === data.ticker);
+  const shareSize = formatSize(profile?.shareClassSize) ?? absent(t);
+  const fundSize = formatSize(profile?.fundSize) ?? absent(t);
+  const shareSizeLabel = t("份额类别资产", "Share-class assets");
+  const fundSizeLabel = t("基金资产", "Fund assets");
   return (
-    <Panel title={t("基金概况", "Fund profile")} action={sourceLink(fund.sourceUrl, source)}>
+    <Panel title={t("基金概况", "Fund profile")} action={sourceLink(fund.sourceUrl, source)} help={<>
+      <p>{fieldEvidence(shareSizeLabel, shareSize, facts?.share_class_size, t, when)}</p>
+      <p>{fieldEvidence(fundSizeLabel, fundSize, facts?.fund_size, t, when)}</p>
+    </>}>
       <dl className="mx-etf-summary">
         <div><dt>{t("跟踪质量", "Tracking quality")}</dt><dd><EvidenceReading {...tracking} basisLabel={t("跟踪质量", "Tracking quality")} />{reason && <span className="mx-tracking-basis">{reason}</span>}</dd></div>
         <div><dt>{t("交易摩擦", "Trading costs")}</dt><dd>
@@ -191,7 +199,7 @@ function FundOverview({ fund, data }: { fund: Fund; data: ResearchLensSnapshot }
           </Help>
         </dd></div>
         <div><dt>{t("组合重叠", "Portfolio overlap")}</dt><dd>
-          <EvidenceReading {...overlap} />
+          <FundReading {...overlap} />
           <Help label={t("重叠覆盖率", "Overlap coverage")}>{overlap.description}</Help>
         </dd></div>
       </dl>
@@ -203,8 +211,8 @@ function FundOverview({ fund, data }: { fund: Fund; data: ResearchLensSnapshot }
         [t("英国申报基金状态", "UK reporting fund status"), <UKReporting key="hmrc" fund={fund} />],
         [t("复制方式", "Replication"), [fund.replication, fund.methodology].filter(Boolean).join(" · ") || absent(t)],
         [t("汇率对冲", "Currency hedging"), hedge(fund.hedging, t)],
-        [t("份额类别资产", "Share-class assets"), <SourceValue key="share-size" label={t("份额类别资产", "Share-class assets")} value={formatSize(profile?.shareClassSize) ?? absent(t)} evidence={facts?.share_class_size} t={t} />],
-        [t("基金资产", "Fund assets"), <SourceValue key="fund-size" label={t("基金资产", "Fund assets")} value={formatSize(profile?.fundSize) ?? absent(t)} evidence={facts?.fund_size} t={t} />],
+        [shareSizeLabel, shareSize],
+        [fundSizeLabel, fundSize],
         [t("基金基础币种", "Fund base currency"), fund.baseCurrency ?? absent(t)],
         [t("份额币种", "Share-class currency"), fund.shareCurrency ?? absent(t)],
         [t("交易报价币种", "Listing quote currency"), matchingListing?.quoteCurrency ?? (data.context?.quote.currency || absent(t))],
@@ -222,54 +230,76 @@ function FundTracking({ fund }: { fund: Fund }) {
   const t = useCopy(), reading = fundReading(fund);
   const when = useEvidenceTime();
   const annual = fund.annualReturns ?? [];
+  const familyId = fund.benchmarkRelationship?.relation === "unconfirmed" ? fund.benchmarkRelationship.comparisonId : null;
+  const catalogue = useIndexCatalog(Boolean(familyId));
+  const family = catalogue.data?.find((index) => index.id === familyId);
+  const familyBasis = family && ({
+    price: t("价格指数", "Price return"),
+    "net-return": t("净回报", "Net return"),
+    "total-return": t("总回报", "Total return"),
+    "implied-volatility": t("隐含波动率", "Implied volatility"),
+  })[family.basis];
+  const familyLabel = family
+    ? [t(family.nameZh, family.name), family.currency, familyBasis].filter(Boolean).join(" · ")
+    : familyId + " · " + t("口径未提供", "Basis unavailable");
+  const tracking = trackingDisplay(reading, t, when);
+  const trackingLabel = t("一年跟踪差", "1-year tracking difference");
+  const hedgeUnconfirmed = fund.benchmarkRelationship?.relation === "unconfirmed"
+    || fund.trackingErrorState === "hedged-comparison-unconfirmed"
+    || fund.dailyTracking?.state === "hedged-comparison-unconfirmed";
+  const reason = trackingReason(reading, t)
+    ?? (hedgeUnconfirmed ? t("对冲口径未确认", "Hedged comparison unconfirmed") : null);
   const errorLabel = t("发行商披露的跟踪误差", "Issuer-published tracking error");
   const error = fund.trackingError == null ? absent(t) : percent(fund.trackingError, false, 2);
   return (
-    <Panel title={t("指数与跟踪", "Index & tracking")} action={sourceLink(fund.sourceUrl, t("发行商原文", "Issuer source"))}>
+    <Panel title={t("指数与跟踪", "Index & tracking")} action={sourceLink(fund.sourceUrl, t("发行商原文", "Issuer source"))}
+      help={annual.length > 0 ? <p>{annualBasis(fund)}</p> : undefined}>
       <Facts rows={[
         [t("跟踪指数", "Tracked index"), fund.benchmark
           ? <Link className="mx-text-link" href={researchIndexHref(fund.benchmark)}>{fund.indexName}</Link>
           : fund.indexName ?? absent(t)],
-        ...(fund.benchmarkRelationship?.relation === "unconfirmed" && fund.benchmarkRelationship.comparisonId
-          ? [[t("指数家族", "Index family"), <Link key="family" className="mx-text-link"
-            href={researchIndexHref({ id: fund.benchmarkRelationship.comparisonId })}>{t("查看研究", "View research")}</Link>] as const]
-          .map(([label, value]): [string, React.ReactNode] => [label, value]) : []),
+        ...(familyId ? [[t("指数家族", "Index family"), <Link key="family" className="mx-text-link"
+          href={researchIndexHref({ id: familyId })}>{familyLabel}</Link>] as [string, React.ReactNode]] : []),
         ...(fund.profile?.rebalanceFrequency ? [[t("再平衡频率", "Rebalancing frequency"), fund.profile.rebalanceFrequency] as const] : []).map(([k, v]): [string, string] => [k, v]),
-        [t("一年跟踪差", "1-year tracking difference"), <EvidenceReading key="tracking" basisLabel={t("一年跟踪差", "1-year tracking difference")} {...trackingDisplay(reading, t, when)} />],
-        [errorLabel, <SourceValue key="tracking-error" label={errorLabel} value={error} evidence={fund.profile?.evidence?.tracking_error} t={t} />],
+        [trackingLabel, <span key="tracking" className="mx-etf-evidence">
+          <EvidenceReading {...tracking} basisLabel={trackingLabel} />
+          {reason && <span className="text-warning">{reason}</span>}
+        </span>],
+        [errorLabel, <span key="tracking-error" className="mx-etf-evidence">
+          <span>{error}</span>
+          <Help label={errorLabel}><p>{fieldEvidence(errorLabel, error, fund.profile?.evidence?.tracking_error, t, when)}</p></Help>
+        </span>],
         [t("日度跟踪", "Daily tracking"), fund.dailyTracking?.points.length
           ? sourceLink(fund.dailyTracking.sourceUrl, t("发行商文件", "Issuer file"))
-          : fund.benchmarkRelationship?.relation === "exact"
-            ? t("暂无可比的日度净值与指数历史", "No comparable daily NAV and index history")
-            : absent(t)],
+          : hedgeUnconfirmed
+            ? t("暂无日度净值与指数历史", "No daily NAV and index history")
+            : t("暂无可比的日度净值与指数历史", "No comparable daily NAV and index history")],
         [t("溢折价", "Premium / discount"), fund.premiumDiscount?.points.length
           ? sourceLink(fund.premiumDiscount.sourceUrl, t("发行商资料", "Issuer data")) : absent(t)],
         [t("买卖价差", "Bid–ask spread"), absent(t)],
       ]} />
       <PremiumDiscountSeries data={fund.premiumDiscount} />
-      <DailyTrackingSeries data={fund.dailyTracking} hedgeUnconfirmed={
-        fund.benchmarkRelationship?.relation === "unconfirmed" || fund.trackingErrorState === "hedged-comparison-unconfirmed"
-      } />
+      <DailyTrackingSeries data={fund.dailyTracking} hedgeUnconfirmed={hedgeUnconfirmed} />
       {fund.profile?.indexRules && <details className="mx-details"><summary>{t("指数规则", "Index rules")}</summary><p>{fund.profile.indexRules}</p></details>}
       {annual.length ? <EvidenceTable
         label={t("年度净值与指数总回报", "Annual NAV and benchmark total returns")}
-        rows={[...annual].sort((a, b) => b.year - a.year)}
+        rows={annual.toSorted((a, b) => b.year - a.year)}
         columns={[
           { label: t("年度", "Year"), value: (row) => row.year },
           { label: `NAV · ${fund.returnCurrency ?? "—"}`, numeric: true,
-            value: (row) => <EvidenceReading display={percent(row.navReturn, true, 2)} description={t("份额净值总回报", "Share-class NAV total return") + " " + percent(row.navReturn, true, 2) + " · " + annualBasis(fund, row.year)} /> },
+            value: (row) => percent(row.navReturn, true, 2) },
           { label: t("指数", "Index"), numeric: true,
-            value: (row) => <EvidenceReading display={percent(row.benchmarkReturn, true, 2)} description={t("基准总回报", "Benchmark total return") + " " + percent(row.benchmarkReturn, true, 2) + " · " + annualBasis(fund, row.year)} /> },
+            value: (row) => percent(row.benchmarkReturn, true, 2) },
           { label: t("跟踪差 · pp", "Tracking difference · pp"), numeric: true,
-            value: (row) => <EvidenceReading display={signedPoints(row.trackingDifference * 100)} description={t("跟踪差", "Tracking difference") + " " + signedPoints(row.trackingDifference * 100) + " pp · " + annualBasis(fund, row.year)} /> },
+            value: (row) => signedPoints(row.trackingDifference * 100) },
         ]}
       /> : <Empty title={t("暂无可比的年度总回报", "No comparable annual total returns")} />}
     </Panel>
   );
 }
 
-function annualBasis(fund: Fund, year: number) {
-  return [fund.issuer, fund.returnBasis, fund.indexName, fund.returnCurrency, String(year)].filter(Boolean).join(" · ");
+function annualBasis(fund: Fund) {
+  return [fund.issuer, fund.returnBasis, fund.indexName, fund.returnCurrency].filter(Boolean).join(" · ");
 }
 
 function underlying(holding: Holding) {
@@ -280,7 +310,7 @@ function FundHoldings({ fund, onExplore }: { fund: Fund; onExplore: (ticker: str
   const t = useCopy(), reading = fundReading(fund);
   const when = useEvidenceTime();
   const snapshot = fund.holdings;
-  const all = [...(snapshot?.holdings ?? [])].filter(underlying).sort((a, b) => b.weightPct - a.weightPct);
+  const all = (snapshot?.holdings ?? []).filter(underlying).sort((a, b) => b.weightPct - a.weightPct);
   const top = all.slice(0, 10);
   const overlap = overlapDisplay(reading, t, when);
   const weight = (n: number) => percent(n / 100, false, 2);
@@ -295,21 +325,23 @@ function FundHoldings({ fund, onExplore }: { fund: Fund; onExplore: (ticker: str
   ];
   return (
     <>
-      <Panel title={t("持仓与重叠", "Holdings & overlap")} action={sourceLink(fund.sourceUrl, t("发行商原文", "Issuer source"))}>
+      <Panel title={t("持仓与重叠", "Holdings & overlap")} action={sourceLink(fund.sourceUrl, t("发行商原文", "Issuer source"))}
+        help={<>{top.length > 0 && <p>{topBasis}</p>}<p>{overlap.description}</p></>}>
         <Facts rows={[
-          [t("组合重叠", "Portfolio overlap"), <EvidenceReading key="overlap" {...overlap} />],
-          [t("覆盖率 · 基金 / 其余组合", "Coverage · fund / rest"), <span key="coverage" title={overlap.description}>{overlap.fundCoverage} / {overlap.restCoverage}</span>],
+          [t("组合重叠", "Portfolio overlap"), <FundReading key="overlap" {...overlap} />],
+          [t("覆盖率 · 基金 / 其余组合", "Coverage · fund / rest"), overlap.fundCoverage + " / " + overlap.restCoverage],
           ...(all.length ? [
-            [t("持仓数 / 已披露权重", "Holdings / disclosed weight"), <span key="total" title={topBasis}>{number(all.length, 0)} / {weight(totalWeight)}</span>],
-            [t("前十大集中度", "Top-ten concentration"), <span key="concentration" title={topBasis}>{weight(topWeight)}</span>],
+            [t("持仓数 / 已披露权重", "Holdings / disclosed weight"), number(all.length, 0) + " / " + weight(totalWeight)],
+            [t("前十大集中度", "Top-ten concentration"), weight(topWeight)],
           ] as [string, React.ReactNode][] : []),
         ]} />
         {fund.holdingsState === "holdings-stale" && <Tag tone="warn">{t("持仓未更新", "Holdings stale")}</Tag>}
         {top.length ? <EvidenceTable label={t("前十大持仓", "Top ten holdings")} rows={top} columns={[
           { label: t("名称", "Name"), value: (row) => row.ticker && row.assetClass.toLowerCase().includes("equit")
-            ? <button className="mx-text-link" onClick={() => onExplore(row.ticker)}>{row.name || row.ticker}</button>
+            ? <Button type="button" variant="link" size="table" className="h-auto px-0 text-start text-[length:inherit] whitespace-normal wrap-anywhere"
+                onClick={() => onExplore(row.ticker)}>{row.name || row.ticker}</Button>
             : row.name || row.ticker || row.isin },
-          { label: t("权重", "Weight"), numeric: true, value: (row) => <span title={topBasis}>{weight(row.weightPct)}</span> },
+          { label: t("权重", "Weight"), numeric: true, value: (row) => weight(row.weightPct) },
           { label: t("板块", "Sector"), value: (row) => row.industry ?? absent(t) },
           { label: t("国家/地区", "Country"), value: (row) => row.country ?? absent(t) },
         ]} /> : <Empty title={fund.holdingsState === "data-failed"
@@ -317,9 +349,10 @@ function FundHoldings({ fund, onExplore }: { fund: Fund; onExplore: (ticker: str
           : t("暂无持仓披露", "No holdings disclosure")} />}
         {allocations.map(({ label, values, evidence }) => <details className="mx-details" key={label}>
           <summary>{label}</summary>
-          {Object.keys(values ?? {}).length ? <Facts rows={Object.entries(values ?? {}).sort((a, b) => b[1] - a[1]).map(([key, n]) =>
-            [key, <SourceValue key={key} label={label + " " + key} value={weight(n)} evidence={evidence} t={t} />],
-          )} /> : <p>{absent(t)}</p>}
+          {Object.keys(values ?? {}).length ? <>
+            <Help label={label}><p>{fieldEvidence(label, "", evidence, t, when)}</p></Help>
+            <Facts rows={Object.entries(values ?? {}).sort((a, b) => b[1] - a[1]).map(([key, n]) => [key, weight(n)])} />
+          </> : <p>{absent(t)}</p>}
         </details>)}
         <details className="mx-details">
           <summary>{t("重叠明细", "Overlap breakdown")}</summary>
@@ -327,10 +360,10 @@ function FundHoldings({ fund, onExplore }: { fund: Fund; onExplore: (ticker: str
             rows={fund.matches}
             columns={[
               { label: t("名称", "Name"), value: (row) => row.name },
-              { label: t("基金", "Fund"), numeric: true, value: (row) => <span title={overlap.description}>{percent(row.fundWeight, false, 2)}</span> },
-              { label: t("直接持有", "Direct"), numeric: true, value: (row) => <span title={overlap.description}>{row.restDirectWeight > 0 ? percent(row.restDirectWeight, false, 2) : "—"}</span> },
+              { label: t("基金", "Fund"), numeric: true, value: (row) => percent(row.fundWeight, false, 2) },
+              { label: t("直接持有", "Direct"), numeric: true, value: (row) => row.restDirectWeight > 0 ? percent(row.restDirectWeight, false, 2) : "—" },
               { label: t("经其他基金", "Via other funds"), value: (row) => Object.keys(row.restViaFund).length
-                ? <ul className="mx-etf-contributors">{Object.entries(row.restViaFund).map(([isin, value]) => <li key={isin} title={overlap.description}>{isin} · {percent(value, false, 2)}</li>)}</ul> : "—" },
+                ? <ul className="mx-etf-contributors">{Object.entries(row.restViaFund).map(([isin, value]) => <li key={isin}>{isin} · {percent(value, false, 2)}</li>)}</ul> : "—" },
             ]}
           /> : <p>{reading.overlap.value === 0 ? t("没有已识别的共同持仓", "No identified holdings in common") : absent(t)}</p>}
         </details>
@@ -347,7 +380,7 @@ function USFundPeers({ peers }: { peers: USFundPeer[] }) {
       { label: "ETF", value: (row) => <Link
         className="mx-text-link"
         href={`/research?ticker=${encodeURIComponent(row.fund.ticker)}`}
-        title={row.fund.name}
+        aria-label={row.fund.ticker + " · " + row.fund.name}
       >{row.fund.ticker}</Link> },
       { label: t("跟踪指数", "Tracked index"), value: (row) => sourceLink(row.fund.sourceUrl, row.fund.benchmark) },
       { label: t("关系", "Relationship"), value: (row) => <span className="mx-etf-evidence">
@@ -367,13 +400,19 @@ function FundPeers({ data, separate }: { data: ResearchLensSnapshot; separate: b
   const when = useEvidenceTime();
   const query = useQuery(fundQuery(data.ticker, data.runId, "peers"));
   const comparison = query.data?.peerComparison;
+  // Public peers responses carry identity only. The profile is the issuer-evidence source.
+  const evidenceProfile = useQuery({
+    ...fundQuery(data.ticker, data.runId, "profile"),
+    enabled: Boolean(query.isSuccess && !comparison && !query.data?.sourceUrl),
+  });
   const title = separate ? t("UCITS 同类", "UCITS peers") : t("同类", "Peers");
   const status = <QueryReadStatus key={data.ticker} label={title} failed={query.isError}
     ready={!!comparison && !query.isError} error={query.error} />;
   if (query.isPending) return <>{status}<Pending /></>;
   if (query.isError) return <>{status}<QueryError retry={query.refetch} /></>;
   if (!comparison) return <>{status}<Panel title={title}>
-    <Empty title={t("暂无已核实的同类份额", "No verified peers available")} />
+    <Empty title={t("暂无已核实的同类份额", "No verified peers available")}
+      action={sourceLink(query.data?.sourceUrl ?? evidenceProfile.data?.sourceUrl, t("发行商原文", "Issuer source"))} />
   </Panel></>;
   const fee = t("费率", "Fee");
   const size = t("份额类别资产", "Share-class assets");
@@ -385,23 +424,32 @@ function FundPeers({ data, separate }: { data: ResearchLensSnapshot; separate: b
       <p>{[comparison.benchmark, comparison.domicile, hedge(comparison.hedging, t), income(comparison.incomeUse, t)].join(" · ")}</p>
       <p>{t("分位按数值从低到高排列，并列取中间位置。每项只与有同口径读数的份额比较。", "Percentiles rank values from low to high, with ties at the midpoint. Each metric uses only share classes with comparable readings.")}</p>
       <p>{t("快照时间", "Snapshot time")} · {when(comparison.publishedAt)}</p>
+      <dl className="wrap-anywhere">{comparison.funds.map((row) => (
+        <div key={row.isin} className="my-3">
+          <dt className="font-semibold">{row.name}</dt>
+          {row.fee && <dd className="m-0">{fieldEvidence(row.fee.basis, percent(row.fee.value, false, 2), row.fee.evidence, t, when)}</dd>}
+          {row.shareClassSize && <dd className="m-0">{fieldEvidence(size, currency(row.shareClassSize.value, row.shareClassSize.basis, 0), row.shareClassSize.evidence, t, when)}</dd>}
+          {row.tracking && <dd className="m-0">{trackingDisplay({ tracking: row.tracking, indexName: comparison.benchmark }, t, when).description}</dd>}
+          {row.overlap && <dd className="m-0">{overlapDisplay({ overlap: row.overlap, evidence: row.overlapEvidence ? { holdings_date: row.overlapEvidence } : undefined }, t, when).description}</dd>}
+        </div>
+      ))}</dl>
     </>
   }>
     <EvidenceTable label={t("同类 ETF 对比", "Compare peer ETFs")} rows={comparison.funds} columns={[
       { label: "ETF", value: (row) => row.heldTicker
-        ? <Link className="mx-text-link" href={`/research?ticker=${encodeURIComponent(row.heldTicker)}&view=peers`} title={row.name}>{row.heldTicker}</Link>
+        ? <Link className="mx-text-link" href={`/research?ticker=${encodeURIComponent(row.heldTicker)}&view=peers`} aria-label={row.heldTicker + " · " + row.name}>{row.heldTicker}</Link>
         : sourceLink(row.sourceUrl, row.name) ?? row.name },
       { label: fee, numeric: true, value: (row) => row.fee
-        ? <SourceValue t={t} label={row.fee.basis} value={percent(row.fee.value, false, 2)} evidence={row.fee.evidence} />
+        ? percent(row.fee.value, false, 2)
         : "—" },
       { label: size, numeric: true, value: (row) => row.shareClassSize
-        ? <SourceValue t={t} label={size} value={currency(row.shareClassSize.value, row.shareClassSize.basis, 0)} evidence={row.shareClassSize.evidence} />
+        ? currency(row.shareClassSize.value, row.shareClassSize.basis, 0)
         : "—" },
       { label: tracking, numeric: true, value: (row) => row.tracking
-        ? <EvidenceReading {...trackingDisplay({ tracking: row.tracking, indexName: comparison.benchmark }, t, when)} />
+        ? <FundReading {...trackingDisplay({ tracking: row.tracking, indexName: comparison.benchmark }, t, when)} />
         : "—" },
       { label: overlap, numeric: true, value: (row) => row.overlap
-        ? <EvidenceReading {...overlapDisplay({ overlap: row.overlap, evidence: row.overlapEvidence ? { holdings_date: row.overlapEvidence } : undefined }, t, when)} />
+        ? <FundReading {...overlapDisplay({ overlap: row.overlap }, t, when)} />
         : "—" },
     ]} />
     <details className="mx-details">
@@ -413,9 +461,12 @@ function FundPeers({ data, separate }: { data: ResearchLensSnapshot; separate: b
           t("快照时间", "Snapshot time") + ": " + when(comparison.publishedAt),
         ].join(" · ");
         return [label, rank
-          ? <span className="mx-etf-evidence" key={key} title={title}>
-            {"P" + number(rank.percentile, 0)}
-            <small>· {rank.count}{rank.count === 1 ? t(" 只", " fund") : t(" 只", " funds")}</small>
+          ? <span key={key} className="inline-flex flex-wrap items-baseline gap-x-2">
+            <span className="mx-etf-evidence">
+              {"P" + number(rank.percentile, 0)}
+              <small>· {rank.count}{rank.count === 1 ? t(" 只", " fund") : t(" 只", " funds")}</small>
+            </span>
+            {title && <Help label={label}><p className="wrap-anywhere">{title}</p></Help>}
           </span>
           : "—"];
       })} />
@@ -428,8 +479,8 @@ export function FundJournal({ data }: { data: ResearchLensSnapshot }) {
   const when = useEvidenceTime();
   const fund = useQuery(fundQuery(data.ticker, data.runId, "journal"));
   const prices = useQuery(researchPriceQuery(data.ticker, data.runId, "1d"));
-  const marks = [...(prices.data?.tradeMarkers ?? [])].sort((a, b) => b.date.localeCompare(a.date));
-  const disclosures = [...(fund.data?.disclosures ?? [])].sort((a, b) => b.observedAt.localeCompare(a.observedAt));
+  const marks = (prices.data?.tradeMarkers ?? []).toSorted((a, b) => b.date.localeCompare(a.date));
+  const disclosures = (fund.data?.disclosures ?? []).toSorted((a, b) => b.observedAt.localeCompare(a.observedAt));
   return <>
     <Panel title={t("交易记录", "Trade records")}>
       <QueryReadStatus failed={prices.isError} ready={!!prices.data && !prices.isError} error={prices.error} />

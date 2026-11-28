@@ -250,9 +250,9 @@ export function PeHistoryChart({ trailing, forward, sales, disclosure }: { trail
   return (
     <Panel
       title={t("历史估值", "Historical valuation")}
-      className="mx-pe-history"
+      className="mx-pe-history [&_.mx-plot]:tabular-nums"
       action={
-        <div className="mx-pe-history-controls">
+        <div className="flex flex-wrap items-center gap-2">
           <Segments
             label={t("历史估值口径", "Historical valuation basis")}
             value={basis}
@@ -325,7 +325,7 @@ export function PeHistoryChart({ trailing, forward, sales, disclosure }: { trail
           />
         </>
       )}
-      {basis !== "sales" && <details className="mx-chart-data"><summary>{t("披露时的估值", "Valuation at disclosure")}</summary>{disclosure}</details>}
+      {basis !== "sales" && <details className="mx-chart-data mx-valuation-disclosure"><summary>{t("披露时的估值", "Valuation at disclosure")}</summary>{disclosure}</details>}
     </Panel>
   );
 }
