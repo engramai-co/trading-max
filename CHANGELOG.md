@@ -4,6 +4,20 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.92.0] - 2026-11-28
+
+### Changed
+
+- On short phones, the Technical price chart shows **3M**, **YTD** and **1Y** directly. Open **More periods** for the other ranges.
+- Screen readers now announce the same rounded return shown in each seasonality cell. Tab enters the matrix once, and the arrow keys move between cells. Selected year records are paginated in groups of 20.
+
+### Fixed
+
+- On short phones, chart controls sit above the plot and candles are visible above the bottom dock. The display controls keep keyboard focus when prices arrive.
+- Technical scores use completed exchange sessions to identify older readings. The one-year Compare window uses 28 February as the cutoff when its end date is 29 February.
+- Price records show Chinese column headings in the Chinese interface. Original readings use larger text for the matching-currency benchmark note.
+- Printed seasonality keeps the year-path heading clear of the final matrix row.
+
 ## [1.91.0] - 2026-11-28
 
 ### Changed
