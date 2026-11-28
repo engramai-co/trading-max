@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { researchLensQuery, researchPriceQuery } from "./research-queries";
 
@@ -17,6 +17,21 @@ describe("research requests", () => {
     await client.fetchQuery(researchPriceQuery("TEST", "study-1", "1d", "3M"));
     await client.fetchQuery(researchPriceQuery("OTHER", "study-1"));
     expect(fetch).toHaveBeenCalledTimes(3);
+    client.clear();
+  });
+
+  it.each([true, false])("retains lens placeholders only within preview=%s", (preview) => {
+    const client = new QueryClient();
+    const first = researchLensQuery("TEST", "overview", "study-1", "summary", preview);
+    const snapshot = { ticker: "TEST" };
+    client.setQueryData<typeof snapshot>(first.queryKey, snapshot);
+    const observer = new QueryObserver(client, { ...first, enabled: false });
+    const next = researchLensQuery("TEST", "overview", "study-2", "summary", preview);
+    observer.setOptions({ ...next, enabled: false });
+    expect(observer.getCurrentResult().data).toBe(snapshot);
+    const otherTier = researchLensQuery("TEST", "overview", "study-2", "summary", !preview);
+    observer.setOptions({ ...otherTier, enabled: false });
+    expect(observer.getCurrentResult().data).toBeUndefined();
     client.clear();
   });
 

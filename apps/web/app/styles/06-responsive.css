@@ -11,9 +11,6 @@
   .mx-table tbody tr:hover {
     background: var(--mx-soft);
   }
-  .mx-watchlist-item:hover {
-    background: var(--mx-soft);
-  }
 }
 @media (min-width: 1600px) {
   .mx-panel {
@@ -29,12 +26,6 @@
   }
   .mx-research-layout {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .mx-universe {
-    display: none;
-  }
-  .mx-universe-toggle {
-    display: inline-flex;
   }
 }
 @media (max-width: 959px) {
@@ -188,25 +179,6 @@
   }
   .mx-toolbar {
     align-items: stretch;
-  }
-  .mx-security-header {
-    gap: 20px;
-  }
-  .mx-security-name {
-    gap: 12px;
-  }
-  .mx-security-name h2 {
-    font-size: 21px;
-  }
-  .mx-security-price {
-    text-align: left;
-  }
-  .mx-security-price strong {
-    font-size: 32px;
-  }
-  .mx-security-name .mx-monogram {
-    width: 46px;
-    height: 46px;
   }
   .mx-setting-row {
     align-items: flex-start;

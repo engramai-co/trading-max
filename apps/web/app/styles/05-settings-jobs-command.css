@@ -37,19 +37,6 @@
   font-size: 12px;
   color: var(--mx-muted);
 }
-/* Research finder field and close control. */
-.mx-search-body {
-  padding-top: var(--mb-padding, var(--mantine-spacing-md));
-}
-.mx-search-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.mx-search-row > :first-child {
-  flex: 1;
-  min-width: 0;
-}
 .mx-disclosure {
   border: 1px solid var(--mx-border);
   border-radius: 7px;

@@ -1,13 +1,14 @@
 "use client";
 
 import { SearchInput } from "@/components/ui/search-input";
+import { cn } from "@/lib/utils";
 
 import type { ResearchShell } from "@/lib/types";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Pin, Search } from "lucide-react";
+import { Check, Pin, Search } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { evidenceNoticesQuery } from "./evidence-notices";
 import { Instrument, useCopy } from "./foundation";
 import Link from "./link";
@@ -16,6 +17,12 @@ import {
 } from "./market-indices-data";
 import { useListedIndices } from "./listed-indices";
 import { SelectPicker } from "./picker";
+import { useRouteState } from "./route-state";
+
+const watchlistItemClass = cn(
+  buttonVariants({ variant: "ghost" }),
+  "mx-watchlist-item flex w-full justify-start px-2 py-[11px] text-left font-normal whitespace-normal aria-[current=page]:bg-[var(--selection)]",
+);
 
 type ResearchInstrument = ResearchShell["instruments"][number];
 
@@ -69,7 +76,7 @@ export function UniverseHeading({
   return (
     <span className="mx-universe-heading">
       {!hideTitle && <span>{t("研究清单", "Research list")}</span>}
-      <span className="flex flex-wrap items-center gap-1">
+      <span className="flex shrink-0 flex-wrap items-center gap-1">
         {wide && (
           <Button
             aria-label={
@@ -116,6 +123,7 @@ export function UniverseList({
   ticker,
   indexId,
   onSelect,
+  onNavigateToIndex,
 }: {
   state: ReturnType<typeof useResearchUniverse>;
   categories: ResearchShell["watchlistCategories"];
@@ -124,8 +132,10 @@ export function UniverseList({
   /** The index open beside the list, if any. */
   indexId?: string;
   onSelect: (ticker: string) => void;
+  onNavigateToIndex: () => void;
 }) {
   const t = useCopy();
+  const { params } = useRouteState();
   const listed = useListedIndices();
   const notices = useQuery(evidenceNoticesQuery).data?.notices;
   const isIndexCategory = category === "indices";
@@ -185,39 +195,55 @@ export function UniverseList({
         onCheckedChange={(checked) => setHeldOnly(checked)}
         label={t("仅看持仓", "Holdings only")}
       />
-      <div className="mx-watchlist">
-        {!isIndexCategory && displayed.map((i) => (
-          <button
-            key={i.ticker}
-            className="mx-watchlist-item"
-            data-selected={ticker === i.ticker || undefined}
-            onClick={() => onSelect(i.ticker)}
-          >
-            <Instrument ticker={i.ticker} name={i.name} small />
-            {notices?.some((notice) => notice.ticker === i.ticker.toUpperCase()) && (
-              <span className="mx-evidence-dot" role="img" aria-label={t("有新证据", "New evidence")} />
-            )}
-            {i.held && (
-              <span
-                className="mx-status-dot"
-                role="img"
-                aria-label={t("已持有", "Held")}
-              />
-            )}
-          </button>
-        ))}
+      <ul className="mx-watchlist list-none p-1" role="list">
+        {!isIndexCategory && displayed.map((i) => {
+          const destination = new URLSearchParams(params);
+          destination.set("ticker", i.ticker);
+          destination.delete("find");
+          if (indexId !== undefined) {
+            destination.delete("type");
+            destination.delete("index");
+            destination.delete("view");
+          }
+          return (
+            <li key={i.ticker}>
+              <Link
+                className={watchlistItemClass}
+                aria-current={ticker === i.ticker ? "page" : undefined}
+                href={"/research?" + destination.toString()}
+                prefetch={false}
+                onNavigate={(event) => {
+                  event.preventDefault();
+                  onSelect(i.ticker);
+                }}
+              >
+                <Instrument ticker={i.ticker} name={i.name} small />
+                {notices?.some((notice) => notice.ticker === i.ticker.toUpperCase()) && (
+                  <span className="mx-evidence-dot" role="img" aria-label={t("有新证据", "New evidence")} />
+                )}
+                {i.held && (
+                  <span className="mx-status-dot" role="img" aria-label={t("已持有", "Held")} />
+                )}
+                {ticker === i.ticker && <Check className="ml-auto" size={14} aria-hidden="true" />}
+              </Link>
+            </li>
+          );
+        })}
         {indices.toSorted(order).map((index) => (
-          <Link
-            key={index.id}
-            className="mx-watchlist-item mx-research-index-result"
-            data-selected={indexId === index.id || undefined}
-            href={researchIndexHref(index)}
-          >
-            <Instrument ticker={t(index.nameZh, index.name)} name={index.symbol ?? index.compiler} small />
-            <span className="mx-form-help">{t("指数", "Index")}</span>
-          </Link>
+          <li key={index.id}>
+            <Link
+              className={watchlistItemClass}
+              aria-current={indexId === index.id ? "page" : undefined}
+              href={researchIndexHref(index)}
+              onNavigate={onNavigateToIndex}
+            >
+              <Instrument ticker={t(index.nameZh, index.name)} name={index.symbol ?? index.compiler} small />
+              <span className="mx-form-help">{t("指数", "Index")}</span>
+              {indexId === index.id && <Check size={14} aria-hidden="true" />}
+            </Link>
+          </li>
         ))}
-      </div>
+      </ul>
       {(isIndexCategory || !displayed.length) && !indices.length && (
         <p className="mx-form-help">
           {t("没有匹配项", "No matches")}

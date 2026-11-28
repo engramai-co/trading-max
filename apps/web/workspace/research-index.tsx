@@ -26,6 +26,7 @@ import {
 import { useListedIndices } from "./listed-indices";
 import { ResearchIndexChart } from "./research-index-chart";
 import { SecurityFinder, useSearchHandover } from "./research-finder";
+import { SecuritySwitcher } from "./research-header";
 import { TechnicalScoreCard } from "./research-technical";
 import { UniverseHeading, UniverseList, useResearchUniverse } from "./research-universe";
 import { useRouteState } from "./route-state";
@@ -110,6 +111,10 @@ export function IndexResearchWorkspace() {
       <SecurityFinder opened={finder} key={finderQuery} initial={finderQuery} onClose={() => {
         setFinder(false);
         handover.closed();
+      }} onSelectIndex={() => {
+        handover.chosen();
+        setFinder(false);
+        setListOpen(false);
       }} onSelect={(security) => {
         handover.chosen();
         update({ type: null, index: null, view: null, ticker: security.ticker });
@@ -131,22 +136,17 @@ export function IndexResearchWorkspace() {
       {catalog.isPending ? <Pending shape="research" quiet /> : catalog.isError
         ? <QueryError retry={catalog.refetch} /> : !index
           ? <Panel><Empty headingLevel={2} title={t("未找到此指数", "Index not found")} /></Panel> : <>
-            <section className="mx-panel mx-index-research-hero">
+            <Panel className="mx-index-research-hero">
               <div>
                 <h2>
-                  <button type="button" className="mx-security-switcher"
-                    aria-label={name + t("，打开研究清单", ", open research list")}
-                    aria-expanded={listOpen} onClick={openList}>
-                    {name}
-                    <ChevronDown size={16} aria-hidden="true" />
-                  </button>
+                  <SecuritySwitcher name={name} open={listOpen} onClick={openList} />
                 </h2>
                 <div className="mx-index-research-basis">
                   <span>{[index.compiler, variantLabel(index, t), index.kind === "etf-price" ? quoteUnit(index.currency).currency : index.currency].filter(Boolean).join(" · ")}</span>
                 </div>
               </div>
               {quote?.level != null ? <div className="mx-index-research-level">
-                <strong>{index.kind === "etf-price" ? quoteValue(quote.level, index.currency, { style: "number" }) : formatNumber(quote.level, locale, { maximumFractionDigits: 2 })}</strong>
+                <strong><span className="mx-security-amount">{index.kind === "etf-price" ? quoteValue(quote.level, index.currency, { style: "number" }) : formatNumber(quote.level, locale, { maximumFractionDigits: 2 })}</span></strong>
                 {quote.change != null && <span className={quote.change > 0 ? "mx-up" : quote.change < 0 ? "mx-down" : ""}>
                   {index.kind === "volatility" ? formatNumber(quote.change, locale, { signDisplay: "exceptZero", maximumFractionDigits: 2 }) : formatDeltaPercent(quote.change, locale, 2)}
                 </span>}
@@ -157,7 +157,7 @@ export function IndexResearchWorkspace() {
                     : formatDateTime(quote.asOf, locale, timeZone)}
                 </small>}
               </div> : !overview.isPending || demonstration ? <span>{t("无报价", "No quote")}</span> : null}
-            </section>
+            </Panel>
             <TabsScope value={view} onChange={(next) => update({ view: next === "overview" ? null : next })}>
               <Tabs label={t("研究视角", "Research perspectives")} value={view}
                 options={views.map((value) => ({ value, ...tabLabels[value] }))} />
@@ -200,6 +200,7 @@ export function IndexResearchWorkspace() {
           ticker=""
           indexId={id}
           onSelect={openTicker}
+          onNavigateToIndex={() => setListOpen(false)}
         />}
         {listOpen && finderOverlay}
       </WorkspaceSheet>

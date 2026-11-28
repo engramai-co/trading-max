@@ -3,9 +3,10 @@
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { ResearchLensSnapshot, ResearchShell } from "@/lib/types";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChevronDown, Ellipsis, RotateCw, Trash } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useLocale } from "@/components/locale-provider";
 import { Button } from "@/components/ui/button";
 import { formatCalendarDate, formatDateTime } from "@/ui/formatters";
@@ -54,6 +55,64 @@ function PriceTimeLabel({ time }: { time: PriceTime }) {
   );
 }
 
+export function SecuritySwitcher({ name, open, onClick }: {
+  name: string;
+  open: boolean;
+  onClick: React.MouseEventHandler<HTMLElement>;
+}) {
+  const t = useCopy();
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      className="mx-security-switcher -mx-2 max-w-[calc(100%+1rem)] gap-1.5 px-[7px] py-[3px] text-left text-[length:inherit] leading-[inherit] font-[weight:inherit] tracking-[inherit] whitespace-normal pointer-coarse:min-w-11"
+      aria-label={name + t("，打开研究清单", ", open research list")}
+      aria-expanded={open}
+      onClick={onClick}
+    >
+      <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
+      <ChevronDown className="text-muted-foreground" size={16} aria-hidden="true" />
+    </Button>
+  );
+}
+
+/** Give the reading a tab stop while its contents need horizontal scrolling. */
+function useScrollableReading<T extends HTMLElement>(label: string, value: string | undefined) {
+  const ref = useRef<T>(null);
+  const [overflow, setOverflow] = useState(false);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) {
+      setOverflow(false);
+      return;
+    }
+    const measure = () => setOverflow(element.clientWidth > 0 && element.scrollWidth > element.clientWidth);
+    const observer = new ResizeObserver(measure);
+    measure();
+    observer.observe(element);
+    // The price-change element becomes inline on wider layouts.
+    if (element.parentElement) observer.observe(element.parentElement);
+    return () => observer.disconnect();
+  }, [value]);
+  function scrollWithArrow(event: KeyboardEvent<T>) {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const step = event.key === "ArrowRight" ? 40 : event.key === "ArrowLeft" ? -40 : 0;
+    if (!step) return;
+    // WebKit can focus an overflow region without scrolling it on arrow keys.
+    const element = event.currentTarget;
+    const before = element.scrollLeft;
+    element.scrollBy({ left: step, behavior: "instant" });
+    if (element.scrollLeft !== before) event.preventDefault();
+  }
+  return {
+    ref,
+    tabIndex: overflow ? 0 : undefined,
+    role: overflow ? "group" : undefined,
+    "aria-label": overflow ? label : undefined,
+    onKeyDown: overflow ? scrollWithArrow : undefined,
+  };
+}
+
 /**
  * Name, listing and price of the selected stock or fund, shown once. The name is the
  * switcher: it opens the research list (or focuses the pinned one).
@@ -76,7 +135,7 @@ export function SecurityHeader({
   failure?: { updatedAt: number; retry: () => unknown };
   /** Whether the research list is open or pinned beside the page. */
   listOpen: boolean;
-  onSwitch: React.MouseEventHandler<HTMLButtonElement>;
+  onSwitch: React.MouseEventHandler<HTMLElement>;
 }) {
   const t = useCopy();
   const now = useMinuteClock();
@@ -88,6 +147,15 @@ export function SecurityHeader({
   );
   // Older services report only the look-through exposure.
   const heldValue = selected.directValueGbp ?? selected.exposureGbp;
+  const holding = selected.held ? t("已持有 ", "Held ") + currency(heldValue, "GBP", 2) : undefined;
+  const amount = basis.price == null ? undefined : quoteValue(
+    basis.price, basis.currency, { unknownLabel: t("币种未提供", "Currency unavailable") },
+  );
+  const change = basis.changePct == null ? undefined : percent(basis.changePct, true, 2) +
+    (basis.change == null ? "" : " (" + quoteValue(basis.change, basis.currency) + ")");
+  const holdingScroll = useScrollableReading<HTMLSpanElement>(t("持仓金额", "Holding value"), holding);
+  const amountScroll = useScrollableReading<HTMLSpanElement>(t("价格", "Price"), amount);
+  const changeScroll = useScrollableReading<HTMLElement>(t("价格变动", "Price change"), change);
   const name = selected.name || ticker;
   const usPeer = selected.usFundPeers?.[0];
   return (
@@ -97,23 +165,14 @@ export function SecurityHeader({
           <Avatar
             key={ticker + (selected.fundIsin ?? "")}
             aria-hidden="true"
-            className="mx-company-logo size-12 rounded-[var(--radius-tooltip)] after:hidden"
+            className="mx-company-logo size-12 shrink-0 rounded-[var(--radius-tooltip)] after:hidden"
           >
             <AvatarImage src={companyLogoSrc(ticker, selected.fundIsin)} alt="" className="rounded-none object-contain" />
             <AvatarFallback className="rounded-[inherit] font-semibold">{ticker.slice(0, 2)}</AvatarFallback>
           </Avatar>
-          <div>
+          <div className="min-w-0">
             <h2>
-              <button
-                type="button"
-                className="mx-security-switcher"
-                aria-label={name + t("，打开研究清单", ", open research list")}
-                aria-expanded={listOpen}
-                onClick={onSwitch}
-              >
-                {name}
-                <ChevronDown size={16} aria-hidden="true" />
-              </button>
+              <SecuritySwitcher name={name} open={listOpen} onClick={onSwitch} />
             </h2>
             <div className="mx-security-meta">
               {selected.name && <strong>{ticker}</strong>}
@@ -135,9 +194,7 @@ export function SecurityHeader({
                   {t("美国同类", "US peer")} · {usPeer.fund.ticker}
                 </Link>
               )}
-              {selected.held && (
-                <Tag>{t("已持有 ", "Held ") + currency(heldValue, "GBP", 2)}</Tag>
-              )}
+              {holding && <Badge {...holdingScroll}>{holding}</Badge>}
             </div>
           </div>
         </div>
@@ -147,18 +204,10 @@ export function SecurityHeader({
           ) : basis.price == null ? (
             <small>{t("暂无价格", "Price unavailable")}</small>
           ) : <strong>
-            {quoteValue(
-              basis.price,
-              basis.currency,
-              { unknownLabel: t("币种未提供", "Currency unavailable") },
-            )}
+            <span className="mx-security-amount" {...amountScroll}>{amount}</span>
           </strong>}
-          {basis.changePct != null && (
-            <small className={"mx-security-change mx-" + tone(basis.changePct)}>
-              {percent(basis.changePct, true, 2)}
-              {basis.change != null &&
-                " (" + quoteValue(basis.change, basis.currency) + ")"}
-            </small>
+          {change !== undefined && (
+            <small className={"mx-security-change mx-" + tone(basis.changePct)} {...changeScroll}>{change}</small>
           )}
           <div className="mx-quote-as-of">
             {basis.time && <PriceTimeLabel time={basis.time} />}
@@ -199,7 +248,7 @@ export function SecurityActions({
     <div className="mx-research-actions">
       {/* Phones show the icon alone; the name stays 更新研究 in every state. */}
       {onAdd ? <Button loading={busy} loadingLabel={t("加入中…", "Adding…")} disabled={addDisabled} onClick={onAdd}>{t("加入研究清单", "Add to research list")}</Button> : <Button
-        className="mx-research-refresh [@media(max-width:767px)]:w-[var(--mx-tool)] [@media(max-width:767px)]:min-w-[var(--mx-tool)] [@media(max-width:767px)]:px-0"
+        className="mx-research-refresh [@media(max-width:767px)]:w-[var(--mx-action-size)] [@media(max-width:767px)]:min-w-[var(--mx-action-size)] [@media(max-width:767px)]:px-0"
         aria-label={t("更新研究", "Update research")}
         variant="secondary"
         loading={busy}
