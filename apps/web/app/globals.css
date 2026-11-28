@@ -1,5 +1,5 @@
-/* Cascade layer order: Preflight stays off during migration; Mantine and authored surface styles share the mantine layer so their relative specificity is unchanged while Tailwind utilities win cleanly above them. */
-@layer theme, base, mantine, components, utilities;
+/* Keep the surface styles below component utilities and leave Tailwind Preflight disabled. */
+@layer theme, base, surfaces, components, utilities;
 
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
@@ -7,47 +7,45 @@
 @import "shadcn/tailwind.css";
 @import "./shadcn-theme.css";
 
-@import "@mantine/core/styles.layer.css";
-
 /* Authored styles, in cascade order. Add rules to the file for their surface; keep this list ordered. */
-@import "./styles/01-foundation.css" layer(mantine);
-@import "./styles/01a-workspace-primitives.css" layer(mantine);
-@import "./styles/02-page.css" layer(mantine);
-@import "./styles/03-components.css" layer(mantine);
-@import "./styles/03-table.css" layer(mantine);
-@import "./styles/03a-choice-controls.css" layer(mantine);
-@import "./styles/04-research-workbench.css" layer(mantine);
-@import "./styles/05-settings-jobs-command.css" layer(mantine);
-@import "./styles/06-responsive.css" layer(mantine);
-@import "./styles/07-connections-health.css" layer(mantine);
-@import "./styles/08-detail-review-exposure.css" layer(mantine);
-@import "./styles/08a-status-readings.css" layer(mantine);
-@import "./styles/08b-review.css" layer(mantine);
-@import "./styles/08c-holdings.css" layer(mantine);
-@import "./styles/09-research-shell.css" layer(mantine);
-@import "./styles/09-research.css" layer(mantine);
-@import "./styles/09a-research-technicals.css" layer(mantine);
-@import "./styles/10-research-tasks.css" layer(mantine);
-@import "./styles/11-touch-bento.css" layer(mantine);
-@import "./styles/12-phone-rhythm.css" layer(mantine);
-@import "./styles/13-markets-layout.css" layer(mantine);
-@import "./styles/14a-overview-layout.css" layer(mantine);
-@import "./styles/18-overlay.css" layer(mantine);
-@import "./styles/19-assistant.css" layer(mantine);
-@import "./styles/19-research-reading.css" layer(mantine);
-@import "./styles/19-research-valuation.css" layer(mantine);
-@import "./styles/20-fields.css" layer(mantine);
-@import "./styles/21-pickers.css" layer(mantine);
-@import "./styles/22-feedback.css" layer(mantine);
+@import "./styles/01-foundation.css" layer(surfaces);
+@import "./styles/01a-workspace-primitives.css" layer(surfaces);
+@import "./styles/02-page.css" layer(surfaces);
+@import "./styles/03-components.css" layer(surfaces);
+@import "./styles/03-table.css" layer(surfaces);
+@import "./styles/03a-choice-controls.css" layer(surfaces);
+@import "./styles/04-research-workbench.css" layer(surfaces);
+@import "./styles/05-settings-jobs-command.css" layer(surfaces);
+@import "./styles/06-responsive.css" layer(surfaces);
+@import "./styles/07-connections-health.css" layer(surfaces);
+@import "./styles/08-detail-review-exposure.css" layer(surfaces);
+@import "./styles/08a-status-readings.css" layer(surfaces);
+@import "./styles/08b-review.css" layer(surfaces);
+@import "./styles/08c-holdings.css" layer(surfaces);
+@import "./styles/09-research-shell.css" layer(surfaces);
+@import "./styles/09-research.css" layer(surfaces);
+@import "./styles/09a-research-technicals.css" layer(surfaces);
+@import "./styles/10-research-tasks.css" layer(surfaces);
+@import "./styles/11-touch-bento.css" layer(surfaces);
+@import "./styles/12-phone-rhythm.css" layer(surfaces);
+@import "./styles/13-markets-layout.css" layer(surfaces);
+@import "./styles/14a-overview-layout.css" layer(surfaces);
+@import "./styles/18-overlay.css" layer(surfaces);
+@import "./styles/19-assistant.css" layer(surfaces);
+@import "./styles/19-research-reading.css" layer(surfaces);
+@import "./styles/19-research-valuation.css" layer(surfaces);
+@import "./styles/20-fields.css" layer(surfaces);
+@import "./styles/21-pickers.css" layer(surfaces);
+@import "./styles/22-feedback.css" layer(surfaces);
 
-@import "./styles/23-workspace-shell.css" layer(mantine);
-@import "./styles/24-read-states.css" layer(mantine);
-@import "./styles/command-palette.css" layer(mantine);
+@import "./styles/23-workspace-shell.css" layer(surfaces);
+@import "./styles/24-read-states.css" layer(surfaces);
+@import "./styles/command-palette.css" layer(surfaces);
 
 /* Generate utilities from application code only. */
 @source "../{app,components,lib,ui,workspace}/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}";
 @source not "../**/*.{test,spec}.*";
 @source not "../**/{tests,__tests__,__mocks__}/**";
 
-/* Follow Mantine's single html color-scheme attribute for dark: utilities. */
-@custom-variant dark (&:where([data-mantine-color-scheme="dark"], [data-mantine-color-scheme="dark"] *));
+/* Use the resolved html color scheme for dark: utilities. */
+@custom-variant dark (&:where([data-tm-color-scheme="dark"], [data-tm-color-scheme="dark"] *));

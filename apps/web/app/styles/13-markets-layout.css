@@ -446,7 +446,7 @@ a.mx-sector-symbol:hover {
   gap: 24px;
   margin-top: 15px;
 }
-html[data-mantine-color-scheme="light"] .mx-global-benchmarks {
+html[data-tm-color-scheme="light"] .mx-global-benchmarks {
   --mx-benchmark-gain-ink: #163c23;
   --mx-benchmark-loss-ink: #592019;
 }

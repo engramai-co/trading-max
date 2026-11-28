@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.93.0] - 2026-11-28
+
+### Changed
+
+- Each page’s first-load bundle contains about 35 KB less CSS and 8.5 KB less JavaScript, measured with gzip.
+
 ## [1.92.0] - 2026-11-28
 
 ### Changed

@@ -1,5 +1,5 @@
 import type { MetadataRoute } from "next";
-import { darkCanvas } from "@/ui/theme";
+import { THEME_COLOR_BY_SCHEME } from "@/lib/color-scheme";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
@@ -11,8 +11,8 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: "/",
     scope: "/",
     display: "standalone",
-    background_color: darkCanvas,
-    theme_color: darkCanvas,
+    background_color: THEME_COLOR_BY_SCHEME.dark,
+    theme_color: THEME_COLOR_BY_SCHEME.dark,
     icons: [
       { src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
       { src: "/brand/trading-max-icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readAllocationChartColours } from "@/ui/charts/palette";
 import { toCanvasColour } from "@/ui/charts/canvas-colour";
-import { darkCanvas, lightCanvas } from "@/ui/theme";
+import { THEME_COLOR_BY_SCHEME } from "@/lib/color-scheme";
 import { ALLOCATION_SLICE_OPACITY } from "@/workspace/allocation-composition";
 import { chartColours, darkChartColours, parseBlock, resolveToken, themeCss, tokensByScheme } from "../tests/fixtures/theme-colours";
 
@@ -261,8 +261,8 @@ describe("Palette A neutral-ink colour tokens and WCAG contrast contract", () =>
   }
 
   it("keeps TypeScript theme and ECharts palettes synced with CSS tokens", () => {
-    expect(darkCanvas).toBe(tokensByScheme.dark["--background"]);
-    expect(lightCanvas).toBe(tokensByScheme.light["--background"]);
+    expect(THEME_COLOR_BY_SCHEME.dark).toBe(tokensByScheme.dark["--background"]);
+    expect(THEME_COLOR_BY_SCHEME.light).toBe(tokensByScheme.light["--background"]);
 
     const canvasSafe = /^rgba?\(\d+, \d+, \d+(?:, (?:0|1|0?\.\d+))?\)$/;
     for (const [scheme, palette] of [

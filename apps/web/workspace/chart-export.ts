@@ -1,5 +1,5 @@
 import type { ECharts } from "echarts";
-import { FONT_STACK } from "@/ui/theme";
+import { FONT_STACK } from "@/ui/charts/font";
 
 export type ChartRecord = {
   time: string;

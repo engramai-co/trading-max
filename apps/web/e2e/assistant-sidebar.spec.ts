@@ -142,7 +142,7 @@ for (const language of ["zh", "en"]) for (const theme of ["light", "dark"] as co
     },language);
     await fixtures(page);
     await page.goto("/");
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", theme);
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", theme);
     const digest = page.locator(".mx-digest");
     await expect(digest.locator(".mx-digest-toggle")).toHaveAttribute("aria-expanded","false");
     await expect(digest.locator(".mx-digest-summary")).toContainText("£18.40");

@@ -9,7 +9,7 @@ import type {
 } from "echarts";
 import type { ChartColours } from "@/ui/charts/palette";
 import { canvasShadow, withCanvasAlpha } from "@/ui/charts/canvas-colour";
-import { FONT_STACK } from "@/ui/theme";
+import { FONT_STACK } from "@/ui/charts/font";
 
 /** Fixed Luma series palette: primary cobalt, neutral comparison, amber accent, teal secondary, violet fifth. */
 export function lumaSeriesPalette(colours: ChartColours): string[] {

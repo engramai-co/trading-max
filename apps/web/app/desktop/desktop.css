@@ -1,5 +1,5 @@
 /* Share the global layer so deferred rules keep their original specificity. */
-@layer mantine {
+@layer surfaces {
 .mx-desktop-warning > svg:first-child {
   color: var(--mx-warning);
 }

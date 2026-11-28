@@ -110,7 +110,7 @@ test.describe("reconstruction market data", () => {
     test(`offers missing-key recovery and keeps Save gated in ${scheme}`, async ({ page }) => {
       await page.addInitScript((value) => localStorage.setItem("mantine-color-scheme-value", value), scheme);
       const { panel, unexpected } = await open(page, () => overview([]));
-      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+      await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", scheme);
       await panel.getByRole("button", { name: "Connect Alpaca", exact: true }).click();
       const dialog = page.getByRole("dialog");
       const button = dialog.getByRole("button", { name: "Test connection", exact: true });
@@ -576,7 +576,7 @@ for (const scheme of ["dark", "light"] as const) {
       models: ["synthetic-model"], defaultModel: "synthetic-model", authMethod: "api_key",
     }];
     const { unexpected } = await open(page, () => server);
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", scheme);
     await page.getByRole("tab", { name: "Model connections", exact: true }).click();
     await page.getByRole("button", { name: "Choose a provider", exact: true }).click();
     await page.getByRole("button", { name: "Continue", exact: true }).click();

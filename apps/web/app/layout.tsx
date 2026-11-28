@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { connection } from "next/server";
 import { ColorSchemeScript } from "@/components/color-scheme-script";
-import { colorSchemeHtmlProps, DEFAULT_COLOR_SCHEME } from "@/lib/color-scheme";
+import { colorSchemeHtmlProps, DEFAULT_COLOR_SCHEME, THEME_COLOR_BY_SCHEME } from "@/lib/color-scheme";
 import { desktopSnapshotCache, snapshotCacheScope } from "@/lib/snapshot-cache-server";
 
 import { PresentationShell } from "@/workspace/presentation-shell";
@@ -9,7 +9,6 @@ import { SettingsDraftProvider } from "@/workspace/settings-draft-provider";
 import { LocaleProvider } from "@/components/locale-provider";
 import { TradingMaxProvider } from "@/ui/provider";
 import { Toaster } from "@/components/ui/toast";
-import { darkCanvas, tradingMaxTheme } from "@/ui/theme";
 
 import "./globals.css";
 
@@ -49,14 +48,13 @@ export default async function RootLayout({
       lang="zh-CN"
       data-locale="zh"
       data-scroll-behavior="smooth"
-      data-respect-reduced-motion={tradingMaxTheme.respectReducedMotion ? "true" : undefined}
       {...colorSchemeHtmlProps}
     >
       <head>
         {/* React hoists and matches meta elements by content. Keep the paint-time
             hints outside that reconciliation so hydration cannot duplicate them. */}
         <noscript dangerouslySetInnerHTML={{
-          __html: `<meta name="color-scheme" content="light dark"><meta name="theme-color" content="${darkCanvas}">`,
+          __html: `<meta name="color-scheme" content="light dark"><meta name="theme-color" content="${THEME_COLOR_BY_SCHEME.dark}">`,
         }} />
         <ColorSchemeScript defaultColorScheme={DEFAULT_COLOR_SCHEME} overviewScope={scope} />
       </head>

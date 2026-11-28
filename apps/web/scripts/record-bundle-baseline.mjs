@@ -100,7 +100,6 @@ export async function collectBundleBaseline() {
     toolchain: {
       next: pkg.dependencies.next,
       react: pkg.dependencies.react,
-      mantineCore: pkg.dependencies["@mantine/core"],
       tailwindcss: pkg.devDependencies.tailwindcss,
       shadcn: pkg.devDependencies.shadcn,
     },

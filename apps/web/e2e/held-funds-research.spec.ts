@@ -15,7 +15,7 @@ test.describe("held funds in research", () => {
     await page.addInitScript((scheme) => localStorage.setItem("mantine-color-scheme-value", scheme), "light");
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/?range=1D");
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "light");
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", "light");
 
     const fixtureTicker = process.env.HELD_FUND_QA_TICKER;
     test.skip(!fixtureTicker, "Requires the isolated preview with an unlisted held fund.");

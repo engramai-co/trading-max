@@ -1,10 +1,9 @@
-import { darkCanvas, lightCanvas } from "@/ui/theme";
-
 export type ColorScheme = "light" | "dark" | "auto";
 export type ResolvedColorScheme = "light" | "dark";
 
+// Retain the key used by existing installations to store their appearance preference.
 export const COLOR_SCHEME_STORAGE_KEY = "mantine-color-scheme-value";
-export const COLOR_SCHEME_ATTRIBUTE = "data-mantine-color-scheme";
+export const COLOR_SCHEME_ATTRIBUTE = "data-tm-color-scheme";
 export const DEFAULT_COLOR_SCHEME: ColorScheme = "dark";
 const DESKTOP_PATH = /^\/desktop(?:\/|$)/;
 
@@ -17,8 +16,8 @@ export function preferenceForPath(preference: ColorScheme, pathname: string): Co
 }
 
 export const THEME_COLOR_BY_SCHEME: Record<ResolvedColorScheme, string> = {
-  dark: darkCanvas,
-  light: lightCanvas,
+  dark: "#09090b",
+  light: "#fafafa",
 };
 
 export function isColorScheme(value: unknown): value is ColorScheme {

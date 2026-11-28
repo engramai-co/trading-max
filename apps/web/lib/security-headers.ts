@@ -18,7 +18,7 @@ export function contentSecurityPolicy(development = false): string {
     development
       ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
       : "script-src 'self' 'unsafe-inline'",
-    // Mantine runtime styles, React inline style props, and ECharts HTML tooltips.
+    // React inline style props, and ECharts HTML tooltips.
     "style-src 'self' 'unsafe-inline'",
     // Local brand/texture assets, the same-origin /api/company-logo/[ticker] server
     // proxy, data: URIs for chart PNG export (chart.getDataURL), and blob: images.

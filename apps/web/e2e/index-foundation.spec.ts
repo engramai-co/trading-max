@@ -86,7 +86,7 @@ async function runPeerFlow(page: Page, baseURL: string, name: string) {
     await mkdir(folder, { recursive: true });
     await page.screenshot({ path: `${folder}/peer-${name}-light.png`, animations: "disabled", scale: "css" });
     await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "dark");
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", "dark");
     await page.screenshot({ path: `${folder}/peer-${name}-dark.png`, animations: "disabled", scale: "css" });
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);

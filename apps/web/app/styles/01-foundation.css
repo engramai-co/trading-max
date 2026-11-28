@@ -29,7 +29,7 @@
 :root:has(> head > meta[name="color-scheme"][content="light"]) {
   color-scheme: light;
 }
-:root[data-mantine-color-scheme="light"] {
+:root[data-tm-color-scheme="light"] {
   --mx-shadow: 0 3px 14px rgb(17 24 39 / 3%);
 }
 /* Phones: one spacing rhythm and five type roles, used by 12-phone-rhythm.css. Wider windows keep literal values. */
@@ -50,7 +50,9 @@
     --mx-text-label: 12px;
   }
 }
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 html {
@@ -59,9 +61,18 @@ html {
 }
 body {
   margin: 0;
+  font-family: "Avenir Next", Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+  font-size: 0.9375rem;
+  line-height: 1.55;
   background: var(--mx-canvas);
   color: var(--mx-ink);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+@media screen and (max-device-width: 31.25em) {
+  body {
+    -webkit-text-size-adjust: 100%;
+  }
 }
 button,
 a,
@@ -69,8 +80,15 @@ input,
 select {
   -webkit-tap-highlight-color: transparent;
 }
-button {
+input,
+button,
+textarea,
+select {
   font: inherit;
+}
+button,
+select {
+  text-transform: none;
 }
 a {
   color: inherit;

@@ -219,7 +219,7 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
     await ledger.evaluate((node) => node.closest(".mx-overview-holdings")?.scrollIntoView({ block: "center", behavior: "instant" }));
     await shot(page, info.project.name, "overview", "light");
     await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "dark");
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", "dark");
     await shot(page, info.project.name, "overview", "dark");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   });
@@ -313,7 +313,7 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
     expect(requests.some((path) => path.endsWith("/fund"))).toBe(false);
     await shot(page, info.project.name, "drawer", "light");
     await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "dark");
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", "dark");
     await shot(page, info.project.name, "drawer", "dark");
     await page.getByRole("button", { name: "关闭持仓明细" }).click();
     await page.locator("button:visible").filter({ hasText: "TEST" }).first().click();
@@ -400,7 +400,7 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
     await page.keyboard.press("Escape");
     await shot(page, info.project.name, "research", "light");
     await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "dark");
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", "dark");
     await shot(page, info.project.name, "research", "dark");
     await page.goto("/research?ticker=EQQQ.L&view=fundamentals&fundMode=tracking");
     await expect(lenses.getByRole("tab", { name: "指数与跟踪" })).toHaveAttribute("aria-selected", "true");
@@ -431,7 +431,7 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
     await expect(page.getByRole("heading", { name: "技术诊断" })).toBeVisible();
     await shot(page, info.project.name, "technical", "dark");
     await page.emulateMedia({ colorScheme: "light" });
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "light");
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", "light");
     await shot(page, info.project.name, "technical", "light");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.goto("/research?ticker=TEST");

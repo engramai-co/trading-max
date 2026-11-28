@@ -47,7 +47,7 @@ test.describe("allocation composition", () => {
     });
     for (const [colorScheme, colour] of [["light", "rgb(131, 149, 174)"], ["dark", "rgb(143, 163, 191)"]] as const) {
       await page.emulateMedia({ colorScheme });
-      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+      await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", colorScheme);
       await expect(leadKey).toHaveCSS("background-color", colour);
       const canvas = page.getByRole("group", { name: "Allocation composition", exact: true }).locator("canvas").first();
       await expect.poll(() => canvas.evaluate((node: HTMLCanvasElement) => {

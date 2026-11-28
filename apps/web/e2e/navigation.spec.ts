@@ -757,7 +757,7 @@ test.describe("workspace navigation refinements", () => {
     await page.keyboard.press("Space");
     await expect(menu).toHaveCount(0);
     await expect(trigger).toBeFocused();
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "light");
+    await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", "light");
     await trigger.press("Enter");
     await expect(appearance.getByRole("menuitemradio", { checked: true })).toHaveText("System · Light");
     await page.keyboard.press("Escape");

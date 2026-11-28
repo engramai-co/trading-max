@@ -110,7 +110,7 @@
   }
 
   :root,
-  html[data-mantine-color-scheme="dark"] {
+  html[data-tm-color-scheme="dark"] {
     --background: #09090b;
     --foreground: #f4f4f5;
     --card: #121214;
@@ -196,7 +196,7 @@
     --shadow-dialog: 0 24px 64px rgb(0 0 0 / 0.6);
   }
 
-  html[data-mantine-color-scheme="light"] {
+  html[data-tm-color-scheme="light"] {
     --background: #fafafa;
     --foreground: #18181b;
     --card: #ffffff;
@@ -285,12 +285,12 @@
 
   @media (prefers-contrast: more) {
     :root,
-    html[data-mantine-color-scheme="dark"] {
+    html[data-tm-color-scheme="dark"] {
       --scrollbar-thumb: #f4f4f5;
       --scrollbar-track: #09090b;
     }
 
-    html[data-mantine-color-scheme="light"] {
+    html[data-tm-color-scheme="light"] {
       --scrollbar-thumb: #18181b;
       --scrollbar-track: #ffffff;
     }
@@ -389,7 +389,7 @@
     --mx-world-mix: var(--mx-world-heat-light);
     outline: none;
   }
-  html[data-mantine-color-scheme="dark"] .tm-world-region {
+  html[data-tm-color-scheme="dark"] .tm-world-region {
     --mx-world-mix: var(--mx-world-heat-dark);
   }
   .tm-world-shape {
