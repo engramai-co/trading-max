@@ -9,6 +9,7 @@ import { formatNumber } from "@/ui/formatters";
 import { number, str } from "@/workspace/data";
 import { quoteValue } from "./financial-values";
 import { useCopy } from "./foundation";
+import { Button } from "@/components/ui/button";
 
 type Marker = NonNullable<ResearchPriceSeries["tradeMarkers"]>[number];
 type Event = { date: string; id: string; kind: "split" | "dividend" | "earnings"; value?: unknown; currency?: string };
@@ -65,10 +66,11 @@ export function priceEventDays(markers: Marker[], corporate: Record<string, unkn
   return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export function PriceEventTrack({ days, openEarnings, moments }: {
+export function PriceEventTrack({ days, openEarnings, moments, technical = false }: {
   days: PriceEventDay[];
   moments?: { items: NumberedMoment[]; current?: NumberedMoment; open: (date: string, trigger: HTMLButtonElement) => void };
   openEarnings?: (event: Event) => void;
+  technical?: boolean;
 }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
@@ -79,6 +81,11 @@ export function PriceEventTrack({ days, openEarnings, moments }: {
     : kind === "dividend" ? t("分红", "Dividend") : t("财报", "Earnings");
   const dates = [...new Set([...days.map(d => d.date), ...(moments?.items.map(m => m.date) ?? [])])].sort();
   const byDay = new Map(days.map(d => [d.date, d]));
+  const MarkerButton = technical ? Button : "button";
+  const markerStyle = technical ? {
+    variant: "outline" as const,
+    className: "grid min-w-[72px] gap-1.5 px-2 py-2 font-normal leading-[inherit]",
+  } : {};
   if (!dates.length) return null;
   return (
     <section className="mx-price-events" aria-label={t("事件时间轴", "Event timeline")}>
@@ -88,16 +95,16 @@ export function PriceEventTrack({ days, openEarnings, moments }: {
           const moment = moments?.items.find(m => m.date === stamp);
           const date = formatCalendarDate(stamp, locale);
           const label = entry && (entry.marker?.kind ?? eventLabel(entry.company[0].kind));
-          return <Fragment key={stamp}>{entry && <button type="button" aria-controls={id} aria-expanded={entry === day}
+          return <Fragment key={stamp}>{entry && <MarkerButton type="button" {...markerStyle} aria-controls={id} aria-expanded={entry === day}
             aria-label={`${date} · ${label}${entry.count > 1 ? ` (+${entry.count - 1})` : ""}`}
             onClick={() => setSelected(entry === day ? undefined : entry.date)}>
             <time dateTime={entry.date}>{date}</time>{" "}
             <strong>{label}{entry.count > 1 ? ` +${entry.count - 1}` : ""}</strong>
-          </button>}
-          {moment && <button type="button" className="mx-track-moment" aria-expanded={moments?.current?.date === stamp}
+          </MarkerButton>}
+          {moment && <MarkerButton type="button" {...markerStyle} className={(markerStyle.className ?? "") + " mx-track-moment"} aria-expanded={moments?.current?.date === stamp}
             aria-label={t("关键时刻", "Key moment") + " " + moment.number + " · " + date}
             onClick={e => moments?.open(stamp, e.currentTarget)}><time dateTime={stamp}>{date}</time>
-            <span className="mx-moment-number">{moment.number}</span></button>}</Fragment>;
+            <span className="mx-moment-number">{moment.number}</span></MarkerButton>}</Fragment>;
         })}
       </div>
       <div id={id} hidden={!day}>

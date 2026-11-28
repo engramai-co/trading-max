@@ -3,11 +3,14 @@
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import type { ResearchLensSnapshot } from "@/lib/types";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { useLocale } from "@/components/locale-provider";
 import { useChartColours, type ChartColours } from "@/ui/charts/palette";
 import { formatCalendarDate, formatDate } from "@/ui/formatters";
 import { Plot } from "./charts";
+import { ChartRecords, ChartRecordsPanel, ChartRecordsTrigger } from "./chart-records";
+import { EvidenceTable } from "./evidence-table";
+import { Button } from "@/components/ui/button";
 import { number, object, objects, percent, str, tone } from "@/workspace/data";
 import { cn } from "@/lib/utils";
 import { numeric } from "@/lib/numeric";
@@ -67,7 +70,6 @@ export function Seasonality({ data, revision }: { data: ResearchLensSnapshot; re
   const { params, update } = useRouteState("push");
   const [measure, setMeasure] = useState("meanReturn"),
     [month, setMonth] = useState(1);
-  const [recordsOpen, setRecordsOpen] = useState(false);
   const [chosen, setChosen] = useState<string[] | null>(null);
   const benchmarkSymbol = params.get("seasonBenchmark") ?? "none";
   const benchmark = useQuery({
@@ -161,17 +163,6 @@ export function Seasonality({ data, revision }: { data: ResearchLensSnapshot; re
           }));
     }
   }
-  const chartPaths = {
-    ...Object.fromEntries(
-      paths.map((year) => [year, objects(yearPaths[year])]),
-    ),
-    ...Object.fromEntries(
-      Object.entries(benchmarkPaths).map(([year, points]) => [
-        `${year} · ${benchmarkSymbol}`,
-        points,
-      ]),
-    ),
-  };
   const dayNumber = (day: string) =>
     (Date.parse("2000-" + day + "T00:00:00Z") -
       Date.parse("2000-01-01T00:00:00Z")) /
@@ -214,6 +205,7 @@ export function Seasonality({ data, revision }: { data: ResearchLensSnapshot; re
       return value == null ? [] : [{ value, colour: key(index).colour }];
     }),
   };
+  const recordsLabel = t("所选年份价格记录", "Selected year records");
   return (
     <>
       <Panel
@@ -292,17 +284,17 @@ export function Seasonality({ data, revision }: { data: ResearchLensSnapshot; re
             const cellTone = tone(row[measure as keyof typeof row]);
             const toned = cellTone === "up" || cellTone === "down";
             return (
-              <button
+              <Button
                 key={Number(row.month)}
-                type="button"
+                variant="ghost"
                 className={cn(
-                  "mx-month-cell tm-heat-subtle min-w-0 cursor-pointer rounded-[7px] border border-transparent px-[3px] py-3.5 font-[inherit] max-phone:py-3",
-                  "hover:enabled:outline hover:enabled:outline-1 hover:enabled:outline-offset-2 hover:enabled:outline-border",
+                  "mx-month-cell block min-w-0 rounded-[var(--radius-heat-tile)] bg-[var(--mx-month-fill)] leading-[inherit] px-[3px] py-3.5 font-normal max-phone:py-3",
+                  "[&:not(:disabled):not([aria-disabled='true'])]:hover:bg-[var(--mx-month-fill)] hover:enabled:outline hover:enabled:outline-1 hover:enabled:outline-offset-2 hover:enabled:outline-border",
                   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                   "aria-pressed:border-link disabled:cursor-default disabled:opacity-55",
                   "forced-colors:aria-pressed:border-[ButtonText] forced-colors:focus-visible:outline-[Highlight]",
-                  !toned && "bg-muted",
-                  "mx-" + cellTone,
+                  cellTone === "up" && "text-gain",
+                  cellTone === "down" && "text-loss",
                 )}
                 data-tone={toned ? cellTone : undefined}
                 aria-pressed={selected.month === row.month}
@@ -316,7 +308,7 @@ export function Seasonality({ data, revision }: { data: ResearchLensSnapshot; re
                 {(numeric(row.observations) ?? 0) < THIN_SAMPLE && (
                   <small className="mx-thin-sample mt-1 block text-warning">n={number(row.observations, 0)}</small>
                 )}
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -342,53 +334,7 @@ export function Seasonality({ data, revision }: { data: ResearchLensSnapshot; re
             ]}
           />
         </div>
-        {!!matrix.length && (
-          <Table containerProps={{ className: "mx-table-scroll" }} label={t("年份与月份收益矩阵", "Year-by-month return matrix")} className="mx-financial-table mx-season-table">
-            <TableHeader>
-              <TableRow>
-                <TableHead scope="col">{t("年份", "Year")}</TableHead>
-                {months.map((m) => (
-                  <TableHead scope="col" key={m}>{m}</TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {visibleYears.map((year) => (
-                <TableRow key={year}>
-                  <TableHead scope="row">{year}</TableHead>
-                  {months.map((_, i) => {
-                    const value = numeric(
-                      cellIndex.get(`${year}-${i + 1}`)
-                        ?.return,
-                    );
-                    const direction =
-                      value == null || value === 0
-                        ? undefined
-                        : value > 0
-                          ? "up"
-                          : "down";
-                    return (
-                      <TableCell
-                        key={i}
-                        className="tm-heat-subtle p-0 text-center"
-                        data-direction={direction}
-                        data-tone={direction}
-                      >
-                        <button
-                          className="w-full border-0 bg-transparent px-2 py-3 text-inherit tabular-nums focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-                          aria-label={`${year} ${months[i]} ${percent(value, true, 2)}`}
-                          onClick={() => setMonth(i + 1)}
-                        >
-                          {percent(value, true, 1)}
-                        </button>
-                      </TableCell>
-                    );
-                  })}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
+        {!!matrix.length && <SeasonalityMatrix years={visibleYears} months={months} cells={cellIndex} onMonth={setMonth} />}
       </Panel>
       {!!availablePaths.length && (
         <Panel
@@ -483,31 +429,123 @@ export function Seasonality({ data, revision }: { data: ResearchLensSnapshot; re
               }),
             })}
           />
-          <details className="mx-chart-data" onToggle={(event) => setRecordsOpen(event.currentTarget.open)}>
-            <summary>{t("所选年份价格记录", "Selected year records")}</summary>
-            <Table containerProps={{ className: "mx-table-scroll" }} label={t("所选年份价格记录", "Selected year records")} className="mx-financial-table">
-              <TableHeader>
-                <TableRow>
-                  <TableHead scope="col">{t("日期", "Date")}</TableHead>
-                  <TableHead scope="col">{t("年内变化", "Year-to-date change")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {recordsOpen && Object.entries(chartPaths).flatMap(([year, values]) =>
-                  values.map((p) => (
-                    <TableRow key={year + str(p.date)}>
-                      <TableHead scope="row">
-                        {formatCalendarDate(str(p.date), locale, 0)}{year.includes(" · ") ? " · " + year.split(" · ")[1] : ""}
-                      </TableHead>
-                      <TableCell>{minus(percent(p.return, true, 2))}</TableCell>
-                    </TableRow>
-                  )),
-                )}
-              </TableBody>
-            </Table>
-          </details>
+          <div className="mx-chart-data">
+            <ChartRecords>
+              <ChartRecordsTrigger label={recordsLabel} />
+              <ChartRecordsPanel bordered={false}>
+                <YearPathRecords key={pathLines.map((line) => line.name).join(",")} label={recordsLabel} lines={pathLines} />
+              </ChartRecordsPanel>
+            </ChartRecords>
+          </div>
         </Panel>
       )}
     </>
   );
+}
+
+/** One tab stop for the matrix; arrows move between the native table's buttons. */
+function SeasonalityMatrix({ years, months, cells, onMonth }: {
+  years: number[];
+  months: string[];
+  cells: Map<string, Record<string, unknown>>;
+  onMonth: (month: number) => void;
+}) {
+  const t = useCopy();
+  const [matrixFocus, setMatrixFocus] = useState({ year: 0, month: 0 });
+  const focusedYear = years.includes(matrixFocus.year) ? matrixFocus.year : years[0];
+  const focusCell = (event: KeyboardEvent<HTMLButtonElement>, year: number, column: number) => {
+    const arrows = ["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft"];
+    const edge = event.key === "Home" || event.key === "End";
+    if (event.defaultPrevented || event.altKey || event.metaKey || event.shiftKey ||
+      (!edge && (event.ctrlKey || !arrows.includes(event.key)))) return;
+    const row = years.indexOf(year);
+    const nextRow = Math.min(years.length - 1, Math.max(0,
+      row + (event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0)));
+    const nextColumn = Math.min(11, Math.max(0,
+      column + (event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0)));
+    event.preventDefault();
+    const targetYear = years[event.ctrlKey && event.key === "Home" ? 0
+      : event.ctrlKey && event.key === "End" ? years.length - 1 : nextRow];
+    const targetMonth = event.key === "Home" ? 0 : event.key === "End" ? 11 : nextColumn;
+    event.currentTarget.closest("table")
+      ?.querySelector<HTMLButtonElement>(`[data-month-cell="${targetYear}-${targetMonth}"]`)?.focus();
+  };
+  return (
+    <Table containerProps={{ className: "mx-table-scroll", tabIndex: -1 }} label={t("年份与月份收益矩阵", "Year-by-month return matrix")} className="mx-financial-table mx-season-table">
+      <TableHeader>
+        <TableRow>
+          <TableHead scope="col">{t("年份", "Year")}</TableHead>
+          {months.map((m) => (
+            <TableHead scope="col" key={m}>{m}</TableHead>
+          ))}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {years.map((year) => (
+          <TableRow key={year}>
+            <TableHead scope="row">{year}</TableHead>
+            {months.map((_, i) => {
+              const value = numeric(
+                cells.get(`${year}-${i + 1}`)
+                  ?.return,
+              );
+              const shown = percent(value, true, 1);
+              const direction =
+                value == null || value === 0
+                  ? undefined
+                  : value > 0
+                    ? "up"
+                    : "down";
+              return (
+                <TableCell
+                  key={i}
+                  className="tm-heat-subtle p-0 text-center"
+                  data-direction={direction}
+                  data-tone={direction}
+                >
+                  <Button
+                    variant="ghost"
+                    size="table"
+                    className="w-full rounded-[var(--radius-heat-tile)] border-0 px-2 py-3 text-inherit text-[length:inherit] font-[weight:inherit] leading-[inherit] tabular-nums focus-visible:-outline-offset-2"
+                    aria-label={`${year} ${months[i]} ${shown}`}
+                    data-month-cell={`${year}-${i}`}
+                    tabIndex={year === focusedYear && i === matrixFocus.month ? 0 : -1}
+                    onFocus={() => setMatrixFocus({ year, month: i })}
+                    onKeyDown={(event) => focusCell(event, year, i)}
+                    onClick={() => onMonth(i + 1)}
+                  >
+                    {shown}
+                  </Button>
+                </TableCell>
+              );
+            })}
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+function YearPathRecords({ label, lines }: {
+  label: string;
+  lines: { name: string; benchmark: boolean; points: Record<string, unknown>[] }[];
+}) {
+  const t = useCopy();
+  const { locale } = useLocale();
+  // The exact-records listing keeps its original order: own years, then benchmark years.
+  const ordered = lines.toSorted((a, b) => Number(a.benchmark) - Number(b.benchmark) ||
+    a.name.localeCompare(b.name));
+  const rows = ordered.flatMap(({ name, points }) => points.map((point) => ({
+    name, date: str(point.date), change: point.return,
+  })));
+  return <EvidenceTable
+    chart
+    label={label}
+    rows={rows}
+    rowKey={(row) => `${row.name}:${row.date}`}
+    columns={[
+      { label: t("日期", "Date"), value: (row) => formatCalendarDate(row.date, locale, 0) + (row.name.includes(" · ") ? " · " + row.name.split(" · ")[1] : "") },
+      { label: t("年内变化", "Year-to-date change"), value: (row) => minus(percent(row.change, true, 2)), numeric: true },
+    ]}
+  />;
 }

@@ -8,6 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useBreakpoint } from "@/lib/hooks";
 import { Maximize2, Minimize2, Minus, Plus } from "lucide-react";
 import { usePathname } from "next/navigation";
+import { createPortal } from "react-dom";
 import { useLocale } from "@/components/locale-provider";
 import { useChartColours, type ChartColours } from "@/ui/charts/palette";
 import { useECharts } from "@/ui/charts/use-echarts";
@@ -56,6 +57,7 @@ export function Plot({
   keyboardPanes,
   pointInstructions,
   inlineActions,
+  actionsContainer,
 }: {
   label: string;
   option: (colours: ChartColours) => EChartsOption;
@@ -78,6 +80,8 @@ export function Plot({
   keyboardPanes?: readonly [string, string];
   pointInstructions?: string;
   inlineActions?: ReactNode;
+  /** Portal the chart actions into a caller's stable toolbar. Null waits for that toolbar to mount. */
+  actionsContainer?: HTMLElement | null;
   onSelectionChange?: (position: number | null) => void;
 }) {
   const t = useCopy();
@@ -328,7 +332,8 @@ export function Plot({
     };
     const outside = (event: globalThis.PointerEvent) => {
       const target = event.target as Node;
-      if (pinned && !host.current?.contains(target) && !actionsPopup.current?.contains(target)) dismissRef.current();
+      if (pinned && !host.current?.contains(target) &&
+        !actionsContainer?.contains(target) && !actionsPopup.current?.contains(target)) dismissRef.current();
     };
     document.addEventListener("keydown", key, true);
     document.addEventListener("pointerdown", outside, true);
@@ -336,7 +341,7 @@ export function Plot({
       document.removeEventListener("keydown", key, true);
       document.removeEventListener("pointerdown", outside, true);
     };
-  }, [open, pinned]);
+  }, [open, pinned, actionsContainer]);
   const route = useRef(pathname);
   useEffect(() => {
     if (route.current === pathname) return;
@@ -361,7 +366,7 @@ export function Plot({
         element.removeAttribute("data-docked-inside");
         return;
       }
-      const actions = host.current?.querySelector<HTMLElement>(":scope > .mx-chart-actions");
+      const actions = (actionsContainer ?? host.current)?.querySelector<HTMLElement>(":scope > .mx-chart-actions");
       const lift = actions?.offsetHeight ? Math.max(0, box.top - actions.getBoundingClientRect().top) : 0;
       // Inside a dialog (the research full chart), dock below the dialog's header, not the page's top bar.
       const dialog = element.closest<HTMLElement>("[role=dialog]");
@@ -464,10 +469,11 @@ export function Plot({
     }
   };
   const hasTools = fullscreen || !!readout?.records;
+  const compactActions = actionsContainer !== undefined;
   const menu = readout?.records && <DropdownMenu modal={false}>
     <DropdownMenuTrigger aria-label={t("更多图表操作", "More chart actions")} render={expanded
       ? <Toolbar.Button render={<Button variant="ghost" />} />
-      : <Button variant="ghost" />}>{t("更多", "More")}</DropdownMenuTrigger>
+      : <Button variant="ghost" className={compactActions ? "min-w-11 px-1.5" : undefined} />}>{t("更多", "More")}</DropdownMenuTrigger>
     <DropdownMenuContent ref={actionsPopup} portalContainer={expanded ? menuContainer : undefined} align="end">
       <DropdownMenuItem onClick={() => void action(async () => {
         const plain = currentText.replaceAll("\n", " · ");
@@ -493,9 +499,7 @@ export function Plot({
     </DropdownMenuContent>
   </DropdownMenu>;
   const feedback = <span className={exportStatus ? "mx-chart-status text-xs text-muted-foreground" : "mx-chart-status sr-only"} role="status">{exportStatus}</span>;
-  const content = (
-    <div ref={host} className={hasTools ? "mx-chart-host min-w-0" : undefined} data-expanded={expanded || undefined}>
-    {hasTools && <div className="mx-chart-actions flex flex-wrap items-center justify-end gap-1 text-sm">
+  const actions = hasTools && <div className="mx-chart-actions flex flex-wrap items-center justify-end gap-1 text-sm">
       {expanded && <strong className="me-auto min-w-0 break-words max-md:basis-full">{label}</strong>}
       {expanded ? <ChartToolbar aria-label={t("图表操作", "Chart actions")} className="flex min-w-0 flex-wrap items-center justify-end gap-1">
         <Toolbar.Group aria-label={t("图表缩放", "Chart zoom")} className="flex flex-wrap gap-1">
@@ -510,7 +514,10 @@ export function Plot({
       {fullscreen && (expanded
         ? <Button data-autofocus variant="ghost" size="icon" ref={closeTrigger} aria-label={t("退出全屏", "Exit fullscreen")} onClick={closeFullscreen}><Minimize2 aria-hidden="true" size={18} /></Button>
         : <Button variant="ghost" size="icon" ref={fullscreenTrigger} aria-label={t("全屏", "Fullscreen")} onClick={() => setExpanded(true)}><Maximize2 aria-hidden="true" size={18} /></Button>)}
-    </div>}
+    </div>;
+  const content = (
+    <div ref={host} className={hasTools ? "mx-chart-host min-w-0" : undefined} data-expanded={expanded || undefined}>
+    {expanded || !compactActions ? actions : actionsContainer && createPortal(actions, actionsContainer)}
     {expanded && <div ref={menuContainer} />}
     {/* The reading is spoken here; it shows as a card beside the cursor, or a strip above the plot on phones. */}
     {readout && <div className="sr-only">
@@ -638,7 +645,7 @@ export function Plot({
           finishAnnouncement();
           const next = event.relatedTarget;
           if (!pinned && (reading || active != null) &&
-            !(next && event.currentTarget.closest(".mx-chart-host")?.contains(next))) dismiss();
+            !(next && (event.currentTarget.closest(".mx-chart-host")?.contains(next) || actionsContainer?.contains(next)))) dismiss();
         }}
         onKeyDown={(event) => {
           if (isImeComposing(event)) return;

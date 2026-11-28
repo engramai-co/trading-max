@@ -1,4 +1,8 @@
 import type { TechnicalScoreFactor, TechnicalScoreSummary } from "@/lib/types";
+import { exchangeDate } from "./research-clock";
+import { completedSession } from "./research-price-basis";
+
+type ScoreQuote = NonNullable<Parameters<typeof completedSession>[0]> & { timezone?: string | null };
 
 export const technicalGroups: Record<string, [string, string]> = {
   trend: ["趋势结构", "Trend structure"],
@@ -25,12 +29,17 @@ export function stateName(data: TechnicalScoreSummary, t: (zh: string, en: strin
   return state ? t(...state) : data.state;
 }
 
-/** Whether a daily score's date is the last completed weekday session before `today` or later. */
-export function isLatestSession(asOf: string, today: string) {
-  const day = new Date(today.slice(0, 10) + "T00:00:00Z");
+/** Use the listing's completed session, or conservatively expect the prior weekday. */
+export function technicalScoreDay(quote: ScoreQuote | undefined, now: Date) {
+  const today = exchangeDate(now, quote?.timezone);
+  const { date, covered } = completedSession(quote, now);
+  if (date && covered) return { today, session: date };
+  const day = new Date(today + "T00:00:00Z");
   do day.setUTCDate(day.getUTCDate() - 1);
   while (day.getUTCDay() === 0 || day.getUTCDay() === 6);
-  return asOf.slice(0, 10) >= day.toISOString().slice(0, 10);
+  const fallback = day.toISOString().slice(0, 10);
+  // An expired calendar can miss a later session, but its published closes still count.
+  return { today, session: date && date > fallback ? date : fallback };
 }
 
 export function factorMeaning(f: TechnicalScoreFactor, t: (zh: string, en: string) => string): string {

@@ -26,6 +26,7 @@
 @import "./styles/08c-holdings.css" layer(mantine);
 @import "./styles/09-research-shell.css" layer(mantine);
 @import "./styles/09-research.css" layer(mantine);
+@import "./styles/09a-research-technicals.css" layer(mantine);
 @import "./styles/10-research-tasks.css" layer(mantine);
 @import "./styles/11-touch-bento.css" layer(mantine);
 @import "./styles/12-phone-rhythm.css" layer(mantine);

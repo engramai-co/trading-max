@@ -1,15 +1,12 @@
 "use client";
 
-// THESIS: a daily state diagnosis explains the chart, not a trading instruction.
-// OWN-WORLD: existing blue/white tokens, tabular scores, quiet divided rows.
-// STORY: overview entry → same ticker's chart → expandable scoring evidence.
-// FIRST VIEWPORT: score rail left; independently loaded chart and diagnosis right.
-// FORM: approved overview entry and merged 分项诊断 comps, 2026-10-06.
-// FINISH: bounded desktop/mobile comparison, fresh finish review, local surface record.
 import type { ResearchLensSnapshot, TechnicalScoreSummary } from "@/lib/types";
 import { ArrowRight, ChevronDown, ChevronRight, Minus, TrendingDown, TrendingUp } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useCallback, useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
 import { useLocale } from "@/components/locale-provider";
 import { formatDate } from "@/ui/formatters";
 import { number, percent } from "./data";
@@ -20,15 +17,23 @@ import { researchLensQuery } from "./research-queries";
 import { ResearchReading, technicalSections, useApproached } from "./research-reading";
 import { Seasonality } from "./research-seasonality";
 import { useRouteState } from "./route-state";
-import { factorMeaning, impactTone, isLatestSession, stateName, technicalGroups } from "./technical-diagnosis";
+import { watchResearchClock } from "./research-clock";
+import { factorMeaning, impactTone, stateName, technicalGroups, technicalScoreDay } from "./technical-diagnosis";
 
-export function TechnicalScoreCard({ data, compact = false, pending = false }: {
-  data?: TechnicalScoreSummary | null; compact?: boolean; pending?: boolean;
+export function TechnicalScoreCard({ data, quote, compact = false, pending = false }: {
+  data?: TechnicalScoreSummary | null; quote?: NonNullable<ResearchLensSnapshot["context"]>["quote"]; compact?: boolean; pending?: boolean;
 }) {
   const t = useCopy();
   const { locale } = useLocale();
   const { update } = useRouteState("push");
-  const [today] = useState(() => new Date().toISOString().slice(0, 10));
+  const asOf = data?.asOf;
+  const getScoreDate = useCallback(() => {
+    if (!asOf) return "";
+    const { today, session } = technicalScoreDay(quote, new Date());
+    if (asOf.slice(0, 10) >= session) return "";
+    return formatDate(asOf, locale, { ...(asOf.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }), month: "short", day: "numeric", timeZone: "UTC" });
+  }, [asOf, locale, quote]);
+  const scoreDate = useSyncExternalStore(watchResearchClock, getScoreDate, () => "");
   const score = data?.score;
   const valid = score != null && Number.isFinite(score) && score >= 0 && score <= 100;
   const breakdown = data?.scoreBreakdown;
@@ -45,11 +50,11 @@ export function TechnicalScoreCard({ data, compact = false, pending = false }: {
       </Help>
     </div>
     {/* The latest session is the normal state; an older score names its date. */}
-    {data?.asOf && !isLatestSession(data.asOf, today) && <time className="mx-tech-asof" dateTime={data.asOf}>{formatDate(data.asOf, locale, { ...(data.asOf.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }), month: "short", day: "numeric", timeZone: "UTC" })}</time>}
+    {scoreDate && <time className="mx-tech-asof" dateTime={asOf}>{scoreDate}</time>}
     {pending && !data ? <Pending /> : <>
       <div className="mx-tech-number"><strong>{valid ? number(score, 0) : "—"}</strong>{valid && <span>/ 100</span>}</div>
       <p className="mx-tech-state">{data && valid ? stateName(data, t) : t("暂无技术评分", "Technical score unavailable")}</p>
-      {!compact && valid && <div className="mx-tech-scale" aria-hidden="true"><progress max={100} value={score} /><div><span>0</span><span>100</span></div></div>}
+      {!compact && valid && <div className="mx-tech-scale" aria-hidden="true"><Progress value={score} className="inline-flex w-full [&_[data-slot=progress-track]]:h-[5px] [&_[data-slot=progress-indicator]]:bg-foreground [&_[data-slot=progress-indicator]]:transition-none forced-colors:[&_[data-slot=progress-indicator]]:bg-[Highlight]" /><div><span>0</span><span>100</span></div></div>}
       {data && valid && !breakdown && <p className="mx-tech-status">{data.scoreExplanationState === "mismatch"
         ? t("评分依据暂不可核对", "Score inputs cannot be reconciled") : t("评分依据尚未就绪", "Score inputs unavailable")}</p>}
       {breakdown && breakdown.availableSignals < breakdown.totalSignals && <span className="mx-tech-coverage">{t("部分依据", "Partial inputs")} · {breakdown.availableSignals}/{breakdown.totalSignals}</span>}
@@ -63,6 +68,7 @@ export function TechnicalScoreCard({ data, compact = false, pending = false }: {
 function TechnicalDiagnosis({ data }: { data: ResearchLensSnapshot }) {
   const t = useCopy();
   const [opened, setOpened] = useState<string | null>("trend");
+  const groupId = useId();
   const tech = data.technical;
   const breakdown = tech?.scoreBreakdown;
   if (!tech) return <Panel bare title={t("技术诊断", "Technical diagnosis")}><Empty title={t("技术诊断尚未就绪", "Technical diagnosis unavailable")} /></Panel>;
@@ -70,17 +76,17 @@ function TechnicalDiagnosis({ data }: { data: ResearchLensSnapshot }) {
     help={t("每组右侧的数字是它对总分的影响：现有评分规则实际加减的分数，不是四个独立的百分制评分。缺失读数不参与评分；原始指标仍可展开查看。", "The number beside each group is its contribution to the total score: the points the existing scoring rules actually add or subtract, not four independent /100 scores. Missing readings add no points; original metrics remain available below.")}>
     {breakdown ? <div>{breakdown.groups.map((g) => {
       const open = opened === g.key;
-      const id = `technical-factor-${g.key}`;
+      const id = `${groupId}-${g.key}`;
       const summary = g.factors.filter((f) => f.contribution != null && f.contribution !== 0)
         .sort((a, b) => Math.abs(b.contribution!) - Math.abs(a.contribution!))[0];
       return <section key={g.key} className="mx-tech-group" data-open={open}>
         {/* Accordion pattern: the heading holds the button, never the other way round. */}
-        <h3 className="mx-tech-group-heading"><button type="button" className="mx-tech-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpened(open ? null : g.key)}>
-          <div><span className="mx-tech-group-name">{t(...technicalGroups[g.key])}</span>
-            {!open && summary && <span className="mx-tech-reason">{factorMeaning(summary, t)}</span>}</div>
+        <h3 className="mx-tech-group-heading"><Button variant="ghost" className="mx-tech-toggle w-full justify-start gap-4 whitespace-normal px-0 py-2.5 text-start max-[700px]:gap-3" aria-expanded={open} aria-controls={id} onClick={() => setOpened(open ? null : g.key)}>
+          <span className="mx-tech-group-copy"><span className="mx-tech-group-name">{t(...technicalGroups[g.key])}</span>
+            {!open && summary && <span className="mx-tech-reason">{factorMeaning(summary, t)}</span>}</span>
           <strong className={impactTone(g.contribution)}>{g.contribution == null ? "—" : `${g.contribution > 0 ? "+" : ""}${g.contribution}`}</strong>
           {open ? <ChevronDown aria-hidden="true" size={18} /> : <ChevronRight aria-hidden="true" size={18} />}
-        </button></h3>
+        </Button></h3>
         <div id={id} hidden={!open} className="mx-tech-evidence">{g.factors.map((f) => <div key={f.key}>
           <span>{factorMeaning(f, t)}</span><span className={impactTone(f.contribution)}>
             {f.contribution == null ? "—" : f.contribution > 0 ? <TrendingUp aria-hidden="true" size={16} /> : f.contribution < 0 ? <TrendingDown aria-hidden="true" size={16} /> : <Minus aria-hidden="true" size={16} />}
@@ -88,11 +94,11 @@ function TechnicalDiagnosis({ data }: { data: ResearchLensSnapshot }) {
           </span>
         </div>)}</div>
       </section>;
-    })}<details className="mx-details"><summary>{t("评分合计", "Score accounting")}</summary>
+    })}<details className="mx-details mx-tech-disclosure"><summary>{t("评分合计", "Score accounting")}</summary>
       <p>{t("中性起点", "Neutral base")} {breakdown.baseScore} + {t("分项净影响", "Net effect")} {breakdown.rawScore - breakdown.baseScore} = {breakdown.rawScore}</p>
       {breakdown.clampAdjustment !== 0 && <p>{t("0–100 边界调整", "0–100 boundary adjustment")} {breakdown.clampAdjustment > 0 ? "+" : ""}{breakdown.clampAdjustment} → {breakdown.score}</p>}
     </details></div> : <Empty title={tech.scoreExplanationState === "mismatch" ? t("评分依据暂不可核对", "Score inputs cannot be reconciled") : t("评分依据尚未就绪", "Score inputs unavailable")} />}
-    <details className="mx-details"><summary>{t("原始指标", "Original readings")}</summary><TechnicalView data={data} embedded /></details>
+    <details className="mx-details mx-tech-disclosure"><summary>{t("原始指标", "Original readings")}</summary><TechnicalView data={data} embedded /></details>
   </Panel>;
 }
 
@@ -104,12 +110,12 @@ export function TechnicalWorkspace({ ticker, runId, snapshotId, data, pending, e
   const t = useCopy();
   return <ResearchReading sections={seasonality ? technicalSections : technicalSections.slice(0, 2)} parameter="technicalView">
     <QueryReadStatus label={t("技术诊断", "Technical diagnosis")} failed={error && !data} ready={!!data} />
-    <div className="mx-tech-workspace">
+    <Card as="div" appearance="plain" className="mx-tech-workspace rounded-[var(--radius-panel)] border border-panel-edge bg-card shadow-[var(--shadow-panel)] max-phone:shadow-none">
       <div id="research-price" className="mx-tech-main"><PriceHistory ticker={ticker} runId={runId} snapshotId={snapshotId} technical compactChart context={data} /></div>
-      <Panel bare className="mx-tech-rail"><TechnicalScoreCard data={data?.technical} pending={pending} />{error && !data && <QueryError retry={retry} />}</Panel>
+      <Panel bare className="mx-tech-rail"><TechnicalScoreCard data={data?.technical} quote={data?.context?.quote} pending={pending} />{error && !data && <QueryError retry={retry} />}</Panel>
       <div id="research-data" className="mx-tech-diagnosis-slot">{data ? <TechnicalDiagnosis data={data} />
         : <Panel bare title={t("技术诊断", "Technical diagnosis")}>{error ? <QueryError retry={retry} /> : pending ? <Pending /> : <Empty title="—" />}</Panel>}</div>
-    </div>
+    </Card>
     {seasonality}
   </ResearchReading>;
 }

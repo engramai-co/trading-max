@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Plot } from "./charts";
 import { number, object, percent } from "@/workspace/data";
 import { numeric } from "@/lib/numeric";
+import { monthsBefore } from "@/lib/portfolio/history";
 import type { ChartReadout, Reading, ReadingItem, ReadingKey } from "./chart-readout";
 import { Empty, Panel, Pending, Segments, useCopy } from "./foundation";
 import { factIndex, metricNames } from "./research-facts";
@@ -164,11 +165,8 @@ export function ResearchComparison({
       .filter((d) => maps.every((m) => m.has(d))) ?? [];
   const end = dates.at(-1);
   if (end) {
-    const from = new Date(end);
-    from.setUTCFullYear(
-      from.getUTCFullYear() - (range === "5Y" ? 5 : range === "3Y" ? 3 : 1),
-    );
-    dates = dates.filter((d) => d >= from.toISOString().slice(0, 10));
+    const from = monthsBefore(end.slice(0, 10), range === "5Y" ? 60 : range === "3Y" ? 36 : 12);
+    dates = dates.filter((date) => date >= from);
   }
   const returnSeries = maps.map((map) => dates.map((date) => {
     const start = map.get(dates[0]), close = map.get(date);

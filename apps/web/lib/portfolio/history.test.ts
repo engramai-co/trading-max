@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { NavPoint } from "@/lib/types";
-import { historyDisplayInterval, portfolioRange, selectPortfolioHistory, tradingDay } from "@/lib/portfolio/history";
+import { historyDisplayInterval, monthsBefore, portfolioRange, selectPortfolioHistory, tradingDay } from "@/lib/portfolio/history";
 import { historyGapSeries, historySeries, historySourceSeries } from "@/lib/portfolio/series";
 import { portfolioMoney } from "@/lib/portfolio/money";
 
@@ -34,6 +34,12 @@ describe("range and trading-day helpers", () => {
 });
 
 describe("unified portfolio history", () => {
+  it("constrains the first date of a trailing range to the target month", () => {
+    expect(monthsBefore("2024-02-29", 12)).toBe("2023-02-28");
+    expect(monthsBefore("2024-02-29", 48)).toBe("2020-02-29");
+    expect(monthsBefore("2025-03-31", 1)).toBe("2025-02-28");
+  });
+
   it("keeps observed values and marks wholly unreconciled cash flows as pending", () => {
     const result = selectPortfolioHistory({ ...input, range: "1D", requireCashFlows: true });
     expect(result.points).toEqual(intraday);

@@ -92,6 +92,16 @@ function sessionOf({ sessions, until }: Calendar, instant: Date) {
   return sessions.findLastIndex((s) => s.open <= time);
 }
 
+/** The latest listed close and whether the schedule still covers the current instant. */
+export function completedSession(quote: Quote | undefined, now: Date) {
+  const known = calendar(quote);
+  const time = now.valueOf();
+  return {
+    date: known?.sessions.findLast((session) => session.close <= time)?.date,
+    covered: known != null && time < known.until,
+  };
+}
+
 function quoteObservation(asOf: string, known: Calendar | null) {
   // A daily bar names the exchange's completed session, with no time zone.
   if (SESSION_DATE.test(asOf)) {

@@ -7,6 +7,7 @@ import { formatCalendarDate } from "@/ui/formatters";
 
 import type { ResearchLensSnapshot } from "@/lib/types";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { compact, number, object, objects, percent, str, type Json } from "@/workspace/data";
 import { numeric } from "@/lib/numeric";
@@ -116,12 +117,14 @@ export function TechnicalView({ data, embedded = false }: { data: ResearchLensSn
               {(["sma20", "sma50", "sma200"] as const).map((key) => (
                 <TableRow key={key}>
                   <TableHead scope="row">
-                    <button
-                      className="mx-text-link"
+                    <Button
+                      variant="link"
+                      size="table"
+                      className="px-0"
                       onClick={() => showAverage(key)}
                     >
                       {key.toUpperCase()}
-                    </button>
+                    </Button>
                   </TableHead>
                   <TableCell>{priceFigure(tech[key], 2)}</TableCell>
                   <TableCell>
@@ -258,7 +261,7 @@ export function TechnicalView({ data, embedded = false }: { data: ResearchLensSn
             ],
           ])}
           {tech.currency !== "USD" && (
-            <small>
+            <small className="text-xs">
               {t(
                 "缺少同币种基准记录",
                 "Matching-currency benchmark records unavailable",
