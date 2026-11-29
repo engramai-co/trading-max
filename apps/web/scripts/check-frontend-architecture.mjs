@@ -1,9 +1,12 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import postcss from "postcss";
+import { compile } from "tailwindcss";
 import ts from "typescript";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+const pxBaselineFile = new URL("./px-spacing-baseline.json", import.meta.url);
 const deferredStyles = ["workspace/assistant/readings.css", "workspace/assistant/research.css"];
 const themeStylesheet = "app/shadcn-theme.css";
 const allowedCss = new Set(["app/globals.css", themeStylesheet, ...deferredStyles]);
@@ -81,7 +84,10 @@ function forbiddenModuleArgument(node) {
 }
 
 export function findForbiddenUiImports(filePath, source) {
-  const tree = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true);
+  return findForbiddenUiImportsInTree(ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true));
+}
+
+function findForbiddenUiImportsInTree(tree) {
   const found = new Set();
 
   function record(specifier) {
@@ -175,6 +181,124 @@ export function findForbiddenStylesheetImports(source) {
   return [...found].sort();
 }
 
+const cssSpacingProperty = /^(?:(?:padding|margin)(?:-(?:top|right|bottom|left|(?:block|inline)(?:-start|-end)?))?|(?:(?:grid-)?(?:row-|column-)?|grid-)gap)$/i;
+const cssInsetProperty = /^(?:top|right|bottom|left|inset(?:-(?:block|inline)(?:-start|-end)?)?)$/i;
+const spacingUtility = /^-?(?:[pm](?:[xytrbles]|bs|be)?|gap(?:-[xy])?|space-[xy]|inset(?:-[xyse]|-bs|-be)?|top|right|bottom|left|start|end)-\[/;
+const arbitraryProperty = /^\[([\w-]+):/;
+const utilityPxCounts = new Map();
+
+async function readSpacingCompilerCss() {
+  const files = [new URL(import.meta.resolve("tailwindcss/theme.css")), join(root, themeStylesheet)];
+  const sources = await Promise.all(files.map((file) => readFile(file, "utf8")));
+  const tokens = new Set();
+  for (const source of sources) {
+    postcss.parse(source).walkAtRules("theme", (rule) => {
+      rule.walkDecls(/^--spacing(?:-|$)/, ({ prop }) => tokens.add(prop));
+    });
+  }
+  // Resolve theme() and --spacing() to references so only authored offsets count.
+  const references = [...tokens].map((token) => `${token}: var(${token});`).join("\n");
+  return `@theme reference inline {\n${references}\n}\n@tailwind utilities;`;
+}
+
+const spacingCompilerCss = await readSpacingCompilerCss();
+
+// Find the utility after responsive and state variants, skipping colons inside
+// arbitrary selectors and values, such as [&:hover]:md:gap-[13px].
+function getUtility(candidate) {
+  let start = 0;
+  let depth = 0;
+  for (let i = 0; i < candidate.length; i++) {
+    const char = candidate[i];
+    if (char === "\\") i += 1;
+    else if (char === "[" || char === "(") depth += 1;
+    else if (char === "]" || char === ")") depth -= 1;
+    else if (char === ":" && depth === 0) start = i + 1;
+  }
+  return candidate.slice(start).replace(/^!|!$/g, "");
+}
+
+// Count literal dimensions, skipping custom property and environment values
+// (including their fallbacks). For calc(), fixed offsets still count.
+function countPixelLengths(value) {
+  const tokens = /\b(?:var|env)\(|[()]|(?<![a-z0-9.#])(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?px(?![a-z0-9.-])/gi;
+  let variableDepth = 0;
+  let count = 0;
+  for (const [token] of value.matchAll(tokens)) {
+    if (token.length > 1 && token.endsWith("(")) variableDepth += 1;
+    else if (variableDepth > 0 && token === "(") variableDepth += 1;
+    else if (variableDepth > 0 && token === ")") variableDepth -= 1;
+    else if (variableDepth === 0 && token.length > 1) count += 1;
+  }
+  return count;
+}
+
+async function compileSpacingUtility(utility) {
+  // An isolated compiler gives this candidate its own declarations.
+  const compiler = await compile(spacingCompilerCss);
+  let count = 0;
+  postcss.parse(compiler.build([utility])).walkDecls(({ prop, value }) => {
+    if (cssSpacingProperty.test(prop) || cssInsetProperty.test(prop)) {
+      count = countPixelLengths(value);
+      // Utilities such as space-y can emit the same value in two declarations.
+      return false;
+    }
+  });
+  return count;
+}
+
+async function countUtilityPxSpacing(tree) {
+  const counts = [];
+  function visit(node) {
+    // Literal pieces cover JSX className, cn(), cva(), and style constants.
+    // Interpolation contributes only if it itself contains a complete literal utility.
+    if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+      for (const candidate of node.text.split(/\s+/)) {
+        if (!candidate.includes("[")) continue;
+        const utility = getUtility(candidate);
+        const property = arbitraryProperty.exec(utility)?.[1];
+        if (!spacingUtility.test(utility) && !(property && (cssSpacingProperty.test(property) || cssInsetProperty.test(property)))) {
+          continue;
+        }
+        if (!utilityPxCounts.has(utility)) utilityPxCounts.set(utility, compileSpacingUtility(utility));
+        counts.push(utilityPxCounts.get(utility));
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  return (await Promise.all(counts)).reduce((total, count) => total + count, 0);
+}
+
+export function countTailwindPxSpacing(filePath, source) {
+  return countUtilityPxSpacing(ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true));
+}
+
+export function countCssPxSpacing(source, filePath) {
+  let count = 0;
+  postcss.parse(source, { from: filePath }).walkDecls(cssSpacingProperty, ({ value }) => {
+    count += countPixelLengths(value);
+  });
+  return count;
+}
+
+export function findPxSpacingViolations(counts, baseline) {
+  const issues = [];
+  for (const [path, count] of Object.entries(counts)) {
+    const previous = Object.hasOwn(baseline, path) ? baseline[path] : 0;
+    if (count > previous) {
+      issues.push(`Hard-coded px spacing increased from ${previous} to ${count}: ${path}. Use the spacing scale.`);
+    }
+  }
+  for (const [path, previous] of Object.entries(baseline)) {
+    const count = Object.hasOwn(counts, path) ? counts[path] : 0;
+    if (count < previous) {
+      issues.push(`Stale px spacing baseline for ${path} (recorded ${previous}, found ${count}). Run npm run check:architecture -- --update-px-baseline to record decreases, deletions, or reviewed renames.`);
+    }
+  }
+  return issues;
+}
+
 export function validateGlobalsManifest(globalsSource, styleFiles, hasThemeStylesheet = false) {
   const issues = [];
   const lines = globalsSource
@@ -225,14 +349,20 @@ async function filesUnder(directory) {
   return nested.flat();
 }
 
-export async function runArchitectureCheck() {
+export async function runArchitectureCheck({ updatePxBaseline = false } = {}) {
   const violations = [];
+  const pxCounts = {};
   const files = await filesUnder(root);
   const cssFiles = files.filter((file) => extname(file) === ".css");
   const hasThemeStylesheet = cssFiles.includes(join(root, themeStylesheet));
   for (const file of cssFiles) {
     const path = relative(root, file);
-    for (const specifier of findForbiddenStylesheetImports(await readFile(file, "utf8"))) {
+    const source = await readFile(file, "utf8");
+    if (path.startsWith("app/")) {
+      const count = countCssPxSpacing(source, file);
+      if (count) pxCounts[path] = count;
+    }
+    for (const specifier of findForbiddenStylesheetImports(source)) {
       violations.push(`Forbidden UI stylesheet import ${specifier}: ${path}`);
     }
     if (!allowedCss.has(path) && !(path.startsWith(stylesDirectory) && !path.slice(stylesDirectory.length).includes("/"))) {
@@ -273,7 +403,12 @@ export async function runArchitectureCheck() {
   for (const file of sourceFiles) {
     const path = relative(root, file);
     const source = await readFile(file, "utf8");
-    for (const specifier of findForbiddenUiImports(file, source)) {
+    const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+    if (file.endsWith(".ts") || file.endsWith(".tsx")) {
+      const count = await countUtilityPxSpacing(tree);
+      if (count) pxCounts[path] = count;
+    }
+    for (const specifier of findForbiddenUiImportsInTree(tree)) {
       violations.push(`Forbidden UI import ${specifier}: ${path}`);
     }
     if (/from\s+["']recharts["']/.test(source)) violations.push(`Recharts import: ${path}`);
@@ -336,11 +471,26 @@ export async function runArchitectureCheck() {
     }
   }
 
+  const orderedCounts = Object.fromEntries(Object.entries(pxCounts).sort(([a], [b]) => a.localeCompare(b)));
+  if (updatePxBaseline) {
+    if (!violations.length) {
+      await writeFile(pxBaselineFile, `${JSON.stringify(orderedCounts, null, 2)}\n`, "utf8");
+      console.log("Updated scripts/px-spacing-baseline.json.");
+    }
+  } else {
+    const baseline = JSON.parse(await readFile(pxBaselineFile, "utf8"));
+    violations.push(...findPxSpacingViolations(orderedCounts, baseline));
+  }
   return violations;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const violations = await runArchitectureCheck();
+  const options = process.argv.slice(2);
+  if (options.length > 1 || (options.length === 1 && options[0] !== "--update-px-baseline")) {
+    console.error("Usage: npm run check:architecture -- [--update-px-baseline]");
+    process.exit(1);
+  }
+  const violations = await runArchitectureCheck({ updatePxBaseline: options.length === 1 });
   if (violations.length) {
     console.error(["Frontend architecture check failed:", ...violations.map((item) => `- ${item}`)].join("\n"));
     process.exit(1);

@@ -4,6 +4,17 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.95.1] - 2026-11-29
+
+### Fixed
+
+- The desktop App quits promptly during ChatGPT sign-in, even when the settings database is busy, and keeps the existing connection if a replacement sign-in is interrupted. This reaches the App with its next release.
+
+### Changed
+
+- Research chart markers and update stages use simpler built-in ordering. No visible change.
+- A new architecture check stops new hard-coded pixel spacing from being added outside the spacing scale.
+
 ## [1.95.0] - 2026-11-29
 
 ### Changed

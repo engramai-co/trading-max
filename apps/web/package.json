@@ -1,6 +1,6 @@
 {
   "name": "trading-max-web",
-  "version": "1.95.0",
+  "version": "1.95.1",
   "private": true,
   "license": "Apache-2.0",
   "repository": {
@@ -13,7 +13,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "check:architecture": "node scripts/check-frontend-architecture.mjs && node --test scripts/check-frontend-architecture.test.mjs",
+    "check:architecture": "node --test scripts/check-frontend-architecture.test.mjs && node scripts/check-frontend-architecture.mjs",
     "generate:api-types": "openapi-typescript ../../contracts/openapi.json -o lib/api-schema.ts",
     "check:api-types": "node scripts/check-api-types.mjs",
     "postbuild": "node ../../deploy/local/prepare-standalone.mjs",
@@ -67,6 +67,7 @@
     "eslint": "^9.39.5",
     "eslint-config-next": "16.4.6",
     "openapi-typescript": "^7.13.0",
+    "postcss": "^8.5.32",
     "semver": "7.8.5",
     "shadcn": "4.23.0",
     "tailwindcss": "^4.3.5",

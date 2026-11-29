@@ -49,27 +49,78 @@ class SqliteDatabase:
         self._migrate()
 
     @contextmanager
-    def transaction(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
-        with self._lock:
-            self.connection.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
+    def _synchronous_full(self, durable: bool) -> Iterator[None]:
+        if not durable:
+            yield
+            return
+        previous = int(self.connection.execute("PRAGMA synchronous").fetchone()[0])
+        self.connection.execute("PRAGMA synchronous=FULL")
+        try:
+            yield
+        finally:
+            self.connection.execute(f"PRAGMA synchronous={previous}")
+
+    @contextmanager
+    def _begin(self, statement: str, stop: threading.Event | None, durable: bool) -> Iterator[None]:
+        if stop is None:
+            with self._lock, self._synchronous_full(durable):
+                self.connection.execute(statement)
+                yield
+            return
+
+        # Retain SQLite's usual busy budget. Release the connection lock between
+        # attempts so a contending writer cannot also block service reads.
+        deadline = None
+        while not stop.is_set():
+            if not self._lock.acquire(timeout=0.05):
+                continue
             try:
+                busy_timeout = self.connection.execute("PRAGMA busy_timeout").fetchone()[0]
+                if deadline is None:
+                    deadline = time.monotonic() + busy_timeout / 1000
+                with self._synchronous_full(durable):
+                    try:
+                        self._begin_without_wait(statement, busy_timeout)
+                    except sqlite3.OperationalError as exc:
+                        remaining = deadline - time.monotonic()
+                        if (exc.sqlite_errorcode & 0xFF) != sqlite3.SQLITE_BUSY or remaining <= 0:
+                            raise
+                    else:
+                        yield
+                        return
+            finally:
+                self._lock.release()
+            stop.wait(min(0.05, remaining))
+        raise InterruptedError("database transaction cancelled")
+
+    def _begin_without_wait(self, statement: str, busy_timeout: int) -> None:
+        self.connection.execute("PRAGMA busy_timeout=0")
+        try:
+            self.connection.execute(statement)
+        finally:
+            self.connection.execute(f"PRAGMA busy_timeout={busy_timeout}")
+
+    @contextmanager
+    def transaction(
+        self, *, immediate: bool = False, stop: threading.Event | None = None, durable: bool = False
+    ) -> Iterator[sqlite3.Connection]:
+        with self._begin("BEGIN IMMEDIATE" if immediate else "BEGIN", stop, durable):
+            try:
+                if stop is not None and stop.is_set():
+                    raise InterruptedError("database transaction cancelled")
                 yield self.connection
+                if stop is not None and stop.is_set():
+                    raise InterruptedError("database transaction cancelled")
                 self.connection.commit()
             except Exception:
                 self.connection.rollback()
                 raise
 
     @contextmanager
-    def durable_write(self) -> Iterator[sqlite3.Connection]:
+    def durable_write(self, *, stop: threading.Event | None = None) -> Iterator[sqlite3.Connection]:
         """Sync the WAL at commit before a caller can publish external state."""
-        with self._lock:
-            previous = int(self.connection.execute("PRAGMA synchronous").fetchone()[0])
-            self.connection.execute("PRAGMA synchronous=FULL")
-            try:
-                with self.transaction(immediate=True) as connection:
-                    yield connection
-            finally:
-                self.connection.execute(f"PRAGMA synchronous={previous}")
+        with self.transaction(immediate=True, stop=stop, durable=True) as connection:
+            yield connection
 
     @contextmanager
     def read(self) -> Iterator[sqlite3.Connection]:
@@ -110,6 +161,16 @@ class SqliteDatabase:
                         (migration.name,),
                     )
 
-    def close(self) -> None:
-        with self._lock:
+    def close(self, *, deadline: float | None = None) -> bool:
+        acquired = (
+            self._lock.acquire()
+            if deadline is None
+            else self._lock.acquire(timeout=max(0.0, deadline - time.monotonic()))
+        )
+        if not acquired:
+            return False
+        try:
             self.connection.close()
+        finally:
+            self._lock.release()
+        return True

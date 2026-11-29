@@ -103,7 +103,7 @@ export function latestStage(job: RefreshJob | null): RefreshJob["stages"][number
     job.stages.find((stage) => stage.status === "running") ??
     job.stages.find((stage) => stage.status === "failed") ??
     job.stages.find((stage) => stage.status === "interrupted") ??
-    [...job.stages].reverse().find((stage) => stage.status !== "queued") ??
+    job.stages.findLast((stage) => stage.status !== "queued") ??
     job.stages[0]
   );
 }

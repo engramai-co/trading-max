@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
+from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -60,6 +62,16 @@ def _integration_id(provider: str, profile: str | None = None) -> str:
     return f"{provider}:{profile or 'default'}"
 
 
+def read_credential_reference(
+    connection: sqlite3.Connection, provider: str, profile: str | None = None
+) -> str | None:
+    row = connection.execute(
+        "SELECT credential_ref FROM integration_settings WHERE integration_id = ?",
+        (_integration_id(provider, profile),),
+    ).fetchone()
+    return row[0] if row else None
+
+
 @dataclass(frozen=True, slots=True)
 class AutomationPreferences:
     live_enabled: bool
@@ -99,10 +111,19 @@ class SettingsRepository:
         )
         self._dispatch_lock = threading.Lock()
 
-    def close(self) -> None:
-        with self._dispatch_lock:
+    def close(self, *, deadline: float | None = None) -> bool:
+        acquired = (
+            self._dispatch_lock.acquire()
+            if deadline is None
+            else self._dispatch_lock.acquire(timeout=max(0.0, deadline - time.monotonic()))
+        )
+        if not acquired:
+            return False
+        try:
             self._dispatch_reader.close()
-        self.database.close()
+        finally:
+            self._dispatch_lock.release()
+        return self.database.close(deadline=deadline)
 
     @staticmethod
     def _profile(row: Any) -> UserProfile:
@@ -697,6 +718,12 @@ class SettingsRepository:
     def credential_reference(self, provider: str, profile: str | None = None) -> str:
         return _integration_id(provider, profile)
 
+    def selected_credential_reference(
+        self, provider: str, profile: str | None = None
+    ) -> str | None:
+        with self.database.read() as connection:
+            return read_credential_reference(connection, provider, profile)
+
     def save_integration(
         self,
         *,
@@ -710,6 +737,10 @@ class SettingsRepository:
         error_code: str | None = None,
         actor: str = "local",
         use_as_default: bool = False,
+        stop: threading.Event | None = None,
+        credential_ref: str | None = None,
+        publish: AbstractContextManager[None] | None = None,
+        durable: bool = False,
     ) -> IntegrationSummary:
         route = (
             parse_route(f"{provider}/{model}", workload="portfolio").route_id
@@ -721,7 +752,16 @@ class SettingsRepository:
         integration_id = _integration_id(provider, profile)
         now = _iso()
         tested_at = now if test_status != "untested" else None
-        with self.database.transaction(immediate=True) as connection:
+        transaction = (
+            self.database.durable_write(stop=stop)
+            if durable
+            else self.database.transaction(immediate=True, stop=stop)
+        )
+        with ExitStack() as completion, transaction as connection:
+            if publish is not None:
+                # Enter only after SQLite admits this writer. Keep publication
+                # serialized with cancellation until the transaction commits.
+                completion.enter_context(publish)
             previous = connection.execute(
                 "SELECT revision FROM integration_settings WHERE integration_id = ?",
                 (integration_id,),
@@ -747,7 +787,7 @@ class SettingsRepository:
                     int(enabled),
                     model,
                     base_url,
-                    integration_id,
+                    credential_ref or integration_id,
                     credential_fingerprint,
                     tested_at,
                     test_status,
@@ -792,9 +832,9 @@ class SettingsRepository:
                     revision=policy_revision,
                     metadata={"default_route": route},
                 )
-        result = self.get_integration(provider, profile)
-        if result is None:  # pragma: no cover - transaction invariant
-            raise RuntimeError("integration metadata was not persisted")
+            result = self.get_integration(provider, profile)
+            if result is None:  # pragma: no cover - transaction invariant
+                raise RuntimeError("integration metadata was not persisted")
         return result
 
     def set_integration_enabled(self, provider: str, enabled: bool) -> IntegrationSummary:

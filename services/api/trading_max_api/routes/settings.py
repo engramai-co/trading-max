@@ -853,6 +853,7 @@ async def test_assistant_provider(
                 app_service(request, "settings_repository"),
                 app_service(request, "credential_store"),
                 requested_route=f"{spec.provider}/{candidate.model}",
+                stop=app_service(request, "shutdown_event"),
             )
             model_connection = connection.to_model_connection()
         else:

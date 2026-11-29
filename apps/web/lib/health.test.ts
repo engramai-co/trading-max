@@ -326,6 +326,17 @@ describe("health formatting and selection", () => {
     });
     expect(latestStage(failedStageJob)?.status).toBe("failed");
   });
+
+  it("selects the last completed stage without reordering the job", () => {
+    const completed = job().stages[0];
+    const later = { ...completed, name: "publish" };
+    const queued = { ...completed, name: "review", status: "queued" as const };
+    const stages = [completed, later, queued];
+
+    expect(latestStage(job({ stages }))).toBe(later);
+    expect(stages).toEqual([completed, later, queued]);
+    expect(latestStage(job({ stages: [queued, { ...queued, name: "later" }] }))).toBe(queued);
+  });
 });
 
 describe("current snapshot flow coverage", () => {

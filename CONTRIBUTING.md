@@ -148,6 +148,8 @@ uv run python tools/check_version_consistency.py
 uv run python tools/check_changelog_entry.py --expected "$(tr -d '[:space:]' < VERSION)"
 ```
 
+Use the spacing scale and record decreases, deletions, and reviewed renames with `npm --prefix apps/web run check:architecture -- --update-px-baseline`.
+
 Public release maintainers additionally run:
 
 ```bash

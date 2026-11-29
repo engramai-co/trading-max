@@ -74,7 +74,7 @@ export async function collectBundleBaseline() {
   ]);
 
   const routes = [];
-  for (const entry of [...routeStats].sort((a, b) => a.route.localeCompare(b.route))) {
+  for (const entry of routeStats.toSorted((a, b) => a.route.localeCompare(b.route))) {
     const js = await readAssetSizes(entry.firstLoadChunkPaths ?? []);
     const css = cssMap.get(entry.route) ?? { rawBytes: 0, gzipBytes: 0, chunkCount: 0 };
     routes.push({
