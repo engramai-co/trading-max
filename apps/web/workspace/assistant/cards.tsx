@@ -13,6 +13,9 @@ import { useAssistant, type RoleCard } from "./context";
 import { readerText, type Evidence, type Reading } from "./evidence";
 import { Citation } from "./citation";
 import { beginCitationNavigation } from "./highlight";
+import { readingLineClass, readingTitleClass } from "./reading-classes";
+
+const readingActionClass = "appearance-none rounded-(--radius-checkbox) border-0 px-mx-sm py-mx-xs hover:bg-(--ghost-hover)";
 
 /** A bottom sheet that opts in closes when one of its citations is followed, so the page can take focus. */
 const FollowCitation = createContext<(() => void) | null>(null);
@@ -64,25 +67,28 @@ function canOpenLiveBoardRecord(evidence: Evidence, liveRecord: LiveBoardRecord)
 }
 export function ObservationLine({line, liveRecord}: {line: Reading["lines"][number]; liveRecord?: LiveBoardRecord}) {
   const {locale, timeZone} = useLocale();
-  return <p className="mx-reading-line">{[line, ...(line.related ?? [])].map((item, i) =>
-    <span key={i} className="mx-reading-observation">{readerText(item, locale, timeZone)} <EvidenceLink evidence={item.evidence} observation={item[locale]} liveRecord={liveRecord} /></span>
+  return <p className={readingLineClass}>{[line, ...(line.related ?? [])].map((item, i) =>
+    <span key={i} className="mx-reading-observation block">{readerText(item, locale, timeZone)} <EvidenceLink evidence={item.evidence} observation={item[locale]} liveRecord={liveRecord} /></span>
   )}</p>;
 }
 export function ReadingLines({card, lines = card.reading?.lines, liveRecord}: {card: RoleCard; lines?: Reading["lines"]; liveRecord?: LiveBoardRecord}) {
   return lines?.map((line, i) => <ObservationLine key={i} line={line} liveRecord={liveRecord} />);
 }
 export function CardTitle({ card }: { card: RoleCard }) {
-  return <h3 className="mx-reading-title"><span aria-hidden="true">✦</span>{card.title}{card.object && " · " + card.object}</h3>;
+  return <h3 className={readingTitleClass}><span aria-hidden="true">✦</span>{card.title}{card.object && " · " + card.object}</h3>;
 }
-export function FollowUps({ card, onContinue }: { card: RoleCard; onContinue?: () => void }) {
+export function FollowUps({ card, onContinue, inDrawer }: { card: RoleCard; onContinue?: () => void; inDrawer?: boolean }) {
   const t = useCopy();
   const { continueInSidebar } = useAssistant();
   function handoff(draft?: string) {
     onContinue?.();
     continueInSidebar(card, draft);
   }
-  return <div className="mx-reading-actions">{card.questions.map(q => <button key={q} disabled={card.pendingBinding} onClick={() => handoff(q)}>{q}</button>)}
-    <button disabled={card.pendingBinding} className="mx-reading-continue" onClick={() => handoff()}>{t("在右栏继续 →", "Continue in sidebar →")}</button>
+  const questionStyle = inDrawer ? "bg-muted text-[13px]/[inherit]" : "bg-transparent";
+  const continueStyle = inDrawer ? "text-[13px]/[inherit] text-link" : "text-inherit";
+  return <div className="mx-reading-actions flex flex-wrap items-center gap-2 pt-3 [border-top:1px_solid_var(--border)]">
+    {card.questions.map(q => <button className={`${readingActionClass} text-inherit ${questionStyle}`} key={q} disabled={card.pendingBinding} onClick={() => handoff(q)}>{q}</button>)}
+    <button disabled={card.pendingBinding} className={`mx-reading-continue ms-auto bg-transparent ${readingActionClass} ${continueStyle}`} onClick={() => handoff()}>{t("在右栏继续 →", "Continue in sidebar →")}</button>
   </div>;
 }
 type ReadingContainerProps = {
@@ -113,11 +119,11 @@ function ReadingSheet({ card, children, onClose, focusClose, returnFocusRef, clo
   }
   // The full-screen sidebar owns the phone screen; the sheet returns when it closes.
   if (open) return null;
-  return <WorkspaceDrawer open onClose={dismiss} title={<span className="mx-reading-title"><span aria-hidden="true">✦</span>{card.title + " · " + card.object}</span>}
+  return <WorkspaceDrawer open onClose={dismiss} title={<span className={readingTitleClass}><span aria-hidden="true">✦</span>{card.title + " · " + card.object}</span>}
     finalFocus={false} closeRef={closeButton} closeLabel={t("关闭解读", "Close reading")}
-    className="mx-reading-sheet">
+    className="mx-reading-sheet bottom-[max(var(--tm-keyboard-inset,0px),calc(68px+env(safe-area-inset-bottom)))] max-h-[min(60dvh,var(--tm-drawer-available,100dvh))]">
     <FollowCitation.Provider value={onFollowCitation ?? (closeOnCitation ? onClose : null)}>
-      {children ?? <ReadingLines card={card} />}<FollowUps card={card} onContinue={onClose} />
+      {children ?? <ReadingLines card={card} />}<FollowUps card={card} onContinue={onClose} inDrawer />
     </FollowCitation.Provider>
   </WorkspaceDrawer>;
 }
@@ -136,7 +142,7 @@ export function AnchoredReading({ card, onClose, children, closeOnCitation, onFo
   const phone = useBreakpoint("phone");
   if (!ready) return null;
   if (phone) return <ReadingSheet card={card} onClose={onClose} closeOnCitation={closeOnCitation} onFollowCitation={onFollowCitation}>{children}</ReadingSheet>;
-  return <div className="mx-anchored-reading"><button className="mx-reading-close" onClick={onClose} aria-label={t("关闭", "Close")}><X size={18} aria-hidden="true" /></button>
+  return <div className="mx-anchored-reading absolute end-0 z-3"><button className="mx-reading-close absolute top-[4px] right-[4px] grid size-[36px] place-items-center appearance-none rounded-[8px] border-0 bg-transparent text-muted-foreground" onClick={onClose} aria-label={t("关闭", "Close")}><X size={18} aria-hidden="true" /></button>
     <ReadingContent card={card}>{children}</ReadingContent></div>;
 }
 export function DigestRow({ storageKey, header, headline, summary, summarySource, children, pending }: { storageKey: string; header: ReactNode; headline: ReactNode; summary?: string; summarySource?: ReactNode; children: ReactNode; pending?: boolean }) {
@@ -148,7 +154,7 @@ export function DigestRow({ storageKey, header, headline, summary, summarySource
     setOpen(!open);
     try { localStorage.setItem("tm-reading-" + storageKey, open ? "closed" : "open"); } catch {}
   }
-  return <section className="mx-digest" data-waiting={pending || undefined}><div className="mx-digest-head"><span aria-hidden="true">✦</span>{header}
-    <button className="mx-digest-toggle" aria-expanded={open} aria-controls={id} onClick={toggle}><span className="mx-digest-label">{headline}{!open && summary && <span className="mx-digest-summary">{summary}</span>}</span><ChevronDown aria-hidden="true" size={16} /></button>{!open && summarySource}</div>
+  return <section className="mx-digest" data-waiting={pending || undefined}><div className="mx-digest-head flex items-center gap-mx-sm text-[15px]/[inherit] font-semibold [&>span]:text-muted-foreground"><span aria-hidden="true">✦</span>{header}
+    <button className="mx-digest-toggle flex min-w-0 flex-1 items-center justify-between gap-mx-sm text-start aria-expanded:[&_svg]:[transform:rotate(180deg)]" aria-expanded={open} aria-controls={id} onClick={toggle}><span className="mx-digest-label grid min-w-0 items-baseline gap-x-3 gap-y-0.5 phone:grid-flow-col phone:grid-cols-[auto_minmax(0,1fr)]">{headline}{!open && summary && <span className="mx-digest-summary truncate font-normal">{summary}</span>}</span><ChevronDown aria-hidden="true" size={16} /></button>{!open && summarySource}</div>
     <div id={id} hidden={!open}>{children}</div></section>;
 }

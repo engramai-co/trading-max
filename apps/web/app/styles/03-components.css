@@ -51,67 +51,12 @@
     white-space: normal;
   }
 }
-/* Items that do not fit collapse into the "+N" button, measured in DecisionEntry. */
-.mx-decision-context {
-  grid-column: 1 / -1;
-  display: flex;
-  gap: 14px;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  font-size: 12px;
-  color: var(--mx-muted);
-}
-.mx-decision-context > span {
-  flex: none;
-}
-.mx-decision-context > span:first-child {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 /* An account decision: the row is its link, and "+N" sits beside it over the end of the line, placed by DecisionEntry. */
-.mx-decision-entry {
-  position: relative;
-}
 .mx-decision-entry > .mx-row-link {
   border-bottom: 1px solid var(--mx-border);
 }
 .mx-decision-entry:last-child > .mx-row-link {
   border-bottom: 0;
-}
-.mx-decision-more {
-  position: absolute;
-  margin: -3px -6px;
-  padding: 3px 6px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--mx-muted);
-  font: inherit;
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.mx-decision-more[aria-expanded="true"] {
-  color: var(--mx-brand);
-  background: var(--mx-brand-soft);
-}
-.mx-decision-more[data-idle] {
-  visibility: hidden;
-}
-.mx-decision-more-list {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-@media (hover: hover) {
-  .mx-decision-more:hover {
-    color: var(--mx-brand);
-  }
 }
 /* A fingertip reaches "+N" without moving the line around it: the target grows sideways and into the row's padding below, never over the text above. */
 @media (pointer: coarse) {
@@ -120,19 +65,6 @@
     position: absolute;
     inset: -2px -6px -10px;
   }
-}
-/* The decision a link opened the page on: its usual row on a soft ground, then the button that lets it go. */
-/* Arriving scrolls it clear of the sticky bar above and the phone dock below. */
-.mx-decision-focus {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  column-gap: 6px;
-  margin-bottom: 22px;
-  padding-inline: 0 8px;
-  border-radius: 10px;
-  background: var(--mx-soft);
-  scroll-margin-block: var(--shell-anchor-gap) 16px;
 }
 /* The row's link reaches the card's edge and pads itself, so its focus ring sits inside the card's corners. */
 .mx-decision-focus > .mx-decision-entry > .mx-row-link {
@@ -143,39 +75,6 @@
 .mx-decision-focus > .mx-decision-entry > .mx-row-link:focus-visible {
   outline-offset: -2px;
 }
-/* Centred on the security's line: matches the row's 14px padding beside the 40px mark. */
-.mx-decision-unfocus {
-  margin-top: 14px;
-  color: var(--mx-muted);
-}
-.mx-decision-watching {
-  margin: 0;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--mx-border);
-  font-size: 13px;
-  font-weight: 550;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.mx-decision-watching > .mx-muted {
-  font-weight: 400;
-}
-.mx-decision-watching:last-child {
-  border-bottom: 0;
-}
-.mx-mini-bar {
-  height: 4px;
-  background: var(--muted);
-  width: 76px;
-  border-radius: 3px;
-  overflow: clip;
-}
-.mx-mini-bar i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-}
 .mx-chart-legend {
   display: flex;
   align-items: center;
@@ -185,74 +84,8 @@
   color: var(--muted-foreground);
   font-size: 12px;
 }
-.mx-source-legend > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-.mx-chart-cursor {
-  position: absolute;
-  inset: 12px auto 28px 0;
-  visibility: hidden;
-  pointer-events: none;
-  /* Solid: a dashed stroke already means an estimate on these charts. */
-  border-inline-start: 1px solid var(--mx-muted);
-}
-.mx-chart-marks {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-.mx-chart-mark {
-  position: absolute;
-  top: -3px;
-  left: -3px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--mark);
-  box-shadow: 0 0 0 2px var(--mx-surface);
-  visibility: hidden;
-}
-.mx-chart-popup {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 4;
-  visibility: hidden;
-  pointer-events: none;
-  max-width: calc(100% - 8px);
-}
-/* Phones: the reading strip covers the panel heading above the plot and its controls, never the
-   plot itself. In the fullscreen dialog it reads in the free band below the plot. */
-.mx-chart-strip {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 4px + var(--mx-strip-lift, 0px));
-  left: 0;
-  z-index: var(--mx-overlay-z);
-}
-.mx-chart-strip[data-below] {
-  top: calc(100% + 4px);
-  bottom: auto;
-}
-.mx-chart-strip[data-docked-inside] {
-  top: var(--mx-strip-offset);
-  bottom: auto;
-}
-.mx-chart-strip[data-docked] {
-  position: fixed;
-  top: var(--mx-strip-top);
-  right: auto;
-  bottom: auto;
-  left: var(--mx-strip-left);
-  width: var(--mx-strip-width);
-}
 
 .mx-plot {
-  position: relative;
-  width: 100%;
-  min-width: 0;
   overflow: hidden;
 }
 .sr-only {
@@ -285,6 +118,7 @@
   font-size: 12px;
   color: var(--muted-foreground);
 }
+/* Shared by Holdings and Look-through, where thousands of rows can be mounted. */
 .mx-table-button {
   text-align: left;
   border: 0;
@@ -295,11 +129,6 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-}
-.mx-th-help {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 .mx-chart-toolbar {
   margin-bottom: 24px;
@@ -335,40 +164,11 @@
 .mx-account-card .mx-facts {
   margin: 18px 0;
 }
-.mx-timeline {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-}
-.mx-timeline-entry {
-  position: relative;
-  border-left: 1px solid var(--mx-border);
-  padding: 0 0 27px 24px;
-  margin-left: 5px;
-}
-.mx-timeline-entry::before {
-  position: absolute;
-  content: "";
-  top: 4px;
-  left: -4px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--mx-brand);
-}
-.mx-timeline-entry:last-child {
-  padding-bottom: 0;
-}
 .mx-timeline-entry time {
   color: var(--mx-muted);
   font-size: 12px;
   display: block;
   margin-bottom: 7px;
-}
-.mx-timeline-entry h3 {
-  font-size: 13px;
-  line-height: 1.7;
-  font-weight: 550;
 }
 .mx-timeline-entry p {
   font-size: 12px;
@@ -383,129 +183,24 @@
 .mx-month-table thead th:not(:first-child) {
   text-align: center;
 }
-.mx-heat-empty {
-  color: var(--muted-foreground);
-}
-
-.mx-money-summary {
-  display: grid;
-  gap: 8px;
-  margin-bottom: 27px;
-}
-.mx-money-timeline {
-  position: relative;
-}
-.mx-money-timeline-heading {
-  position: absolute;
-  inset-inline: 0;
-  pointer-events: none;
-}
 .mx-money-timeline-heading > .mx-chart-legend {
   padding: 0;
   gap: 4px 12px;
-}
-.mx-money-drawdown,
-.mx-money-drawdown-dates,
-.mx-money-event {
-  display: flex;
-  align-items: baseline;
-  gap: 4px 8px;
-}
-.mx-money-drawdown,
-.mx-money-drawdown-dates {
-  flex-wrap: wrap;
-}
-.mx-money-drawdown {
-  font-size: 13px;
-}
-.mx-money-drawdown h2 {
-  margin: 0;
-  font-size: inherit;
-  font-weight: 600;
-}
-.mx-money-drawdown-dates {
-  color: var(--mx-muted);
-  font-size: 12px;
-  margin-inline-start: auto;
-}
-.mx-money-event {
-  gap: 4px;
-  white-space: nowrap;
 }
 .mx-money-event .mx-tag {
   padding-block: 0;
 }
 @media (max-width: 767px) {
-  .mx-money-summary {
-    gap: var(--mx-space-group);
-    margin-bottom: var(--mx-space-heading);
-  }
   .mx-page .mx-money-summary .mx-metric-large .mx-number {
     font-size: min(var(--mx-text-lead), calc((100vw - 64px) / 7.2));
     line-height: 1.12;
     letter-spacing: -0.035em;
   }
-  .mx-money-drawdown {
-    justify-content: space-between;
-  }
-  .mx-money-drawdown-dates {
-    flex-basis: 100%;
-  }
-}
-
-/* One set of segments retains its shortcut order across widths. */
-.mx-dashboard-ranges {
-  display: contents;
-}
-.mx-range-more {
-  display: none;
-}
-.mx-retry-reading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  color: var(--mx-warning);
-  font-size: 13px;
-}
-.mx-prior-range {
-  margin: 0 0 8px;
-  color: var(--mx-muted);
-  font-size: 12px;
 }
 @media (max-width: 767px) {
-  .mx-dashboard-ranges {
-    display: flex;
-    align-items: stretch;
-    gap: 8px;
-    min-width: 0;
-  }
-  .mx-dashboard-ranges > .mx-segments {
-    flex: 1;
-    min-width: 0;
-  }
   .mx-dashboard-ranges > .mx-segments > button {
     flex: 1;
     min-height: 44px;
-  }
-  .mx-dashboard-ranges > .mx-segments > button:not([data-compact-option="true"]) {
-    display: none;
-  }
-  .mx-range-more {
-    display: inline-flex;
-    min-height: 44px;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    padding-inline: 12px;
-    border: 1px solid var(--input);
-    border-radius: var(--radius-control);
-    background: var(--field);
-    color: var(--foreground);
-    font-size: 0.875rem;
-  }
-  .mx-range-more[data-selected="true"] {
-    background: var(--segment-indicator);
   }
 }
 

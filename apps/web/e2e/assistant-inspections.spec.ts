@@ -398,13 +398,23 @@ for (const locale of ["en", "zh"] as const) {
 
       await page.goto("/health");
       await page
+        .locator(".mx-health-hero")
         .getByRole("button", { name: /为什么|Why/ })
-        .first()
         .click();
       await expect(surface).toContainText("Pie");
       await expect(surface.locator(".mx-reading-line").last()).toContainText(
         t("推断", "Inference"),
       );
+      for (const line of await surface.locator("p.mx-reading-line").all()) {
+        await expect(line).toHaveCSS("font-size", isMobile ? "14px" : "12px");
+        const lineHeight = await line.evaluate(node => parseFloat(getComputedStyle(node).lineHeight));
+        expect(lineHeight).toBeCloseTo(isMobile ? 21.7 : 21.6);
+        await expect(line).toHaveCSS("margin-top", isMobile ? "0px" : "8px");
+        await expect(line).toHaveCSS("margin-bottom", isMobile ? "0px" : "12px");
+        const foreground = dark ? "rgb(244, 244, 245)" : "rgb(24, 24, 27)";
+        const muted = dark ? "rgb(161, 161, 170)" : "rgb(102, 102, 110)";
+        await expect(line).toHaveCSS("color", isMobile ? foreground : muted);
+      }
       await captureCitation(page, surface.locator("button.mx-reading-source").first(), ["health",isMobile ? "mobile" : "desktop",locale,dark ? "dark" : "light"].join("-"));
       await capture(
         "health",
@@ -655,6 +665,7 @@ test("a selected sector citation focuses its board only while timestamp and figu
   const source = page.locator(".mx-inline-reading:visible, .mx-reading-sheet:visible").getByRole("button", {name:/^Market /}).first();
   const preview = page.locator(".mx-citation-preview[data-open]");
   await source.click();
+  if (!isMobile) await expect(preview).toHaveCSS("max-inline-size", "320px");
   await preview.getByRole("button", {name:/^Open record/}).click();
   const record = page.locator(".mx-sector-detail:visible h2");
   await expect(record).toBeFocused();
@@ -949,6 +960,17 @@ test("opening a holdings citation record on a phone leaves the MaxAI sheet close
   await expect(page).toHaveURL(/snapshotId=synthetic-loading.*record=1/);
   await expect(reading).toBeHidden();
   await expect(page.getByRole("button", {name:"Information Technology", exact:true})).toBeFocused();
+});
+
+test("the assistant reading drawer clears the phone dock on a short viewport", async ({ page, isMobile }) => {
+  test.skip(!isMobile);
+  await page.setViewportSize({ width: 390, height: 420 });
+  await setup(page, "en", false);
+  await page.goto("/holdings?view=lookthrough&dimension=sector&category=Information%20Technology");
+  const reading = page.locator(".mx-reading-sheet");
+  await expect(reading).toBeVisible();
+  await expect.soft(reading).toHaveCSS("bottom", "68px", { timeout: 1500 });
+  await expect(reading).toHaveCSS("max-height", "252px");
 });
 
 test("opening a Returns citation record on a phone dismisses its MaxAI sheet and focuses the chart heading", async ({page, isMobile}) => {

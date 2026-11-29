@@ -230,7 +230,7 @@ describe("drivers beside the figure they explain", () => {
     const history = { pendingCashFlows: true, cashFlowCutoffAt: "2026-11-02T09:00:00Z" };
     const tag = renderToStaticMarkup(createElement(LocaleProvider, null, createElement(CutoffTag, { history })));
     expect(tag).toContain('data-slot="badge"');
-    expect(tag).toContain('class="mx-tag mx-tag-warn"');
+    expect(tag).toMatch(/class="mx-tag\b[^"]*\bmx-tag-warn\b/);
     expect(tag).toContain('>截至 09:00</span>');
     expect(cutoffLabel(history, "en", "Europe/London")).toBe("Through 09:00");
     expect(cutoffLabel(history, "en", "Asia/Shanghai")).toBe("Through 17:00");

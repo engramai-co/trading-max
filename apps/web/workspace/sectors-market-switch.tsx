@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { segmentMarkerClass } from "./choice-styles";
 import { Segments, useCopy } from "./foundation";
 import { SearchPicker } from "./picker";
 
@@ -60,8 +61,8 @@ export function SectorMarketSwitch<T extends string>({ value, onChange, options,
       ]}
       renderOption={(option) => {
         const marker = options.find(({ value }) => value === option.value)?.marker;
-        return <span className="mx-segment-label">
-          {marker && <span className="mx-segment-marker" aria-hidden="true" />}
+        return <span className="mx-segment-label inline-block">
+          {marker && <span className={segmentMarkerClass} aria-hidden="true" />}
           {option.label}
           {marker && <span className="sr-only">{`, ${marker}`}</span>}
         </span>;
@@ -88,7 +89,7 @@ export function SectorMarketSwitch<T extends string>({ value, onChange, options,
               <DropdownMenuLabel>{group}</DropdownMenuLabel>
               {options.map((option) => (
                 <DropdownMenuItem key={option.value} aria-current={option.value === value ? "true" : undefined} onClick={() => pick(option.value)}>
-                  {option.marker && <span className="mx-segment-marker" aria-label={option.marker} />} {option.label}
+                  {option.marker && <span className={segmentMarkerClass} aria-label={option.marker} />} {option.label}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuGroup>

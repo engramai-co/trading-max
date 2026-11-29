@@ -698,7 +698,7 @@ test("financials summary keeps the earnings brief before its first section", asy
   }));
   const shots = process.env.ASSISTANT_SCREENSHOTS;
   if (shots) await page.screenshot({scale:"css",fullPage:true,path:join(shots,info.project.name+"-financials-summary.png")});
-  expect(first.preceding[0], JSON.stringify(first)).toBe("mx-earnings-brief");
+  expect(first.preceding[0]?.split(/\s+/), JSON.stringify(first)).toContain("mx-earnings-brief");
 });
 
 test("Ratings keeps a verified brief ahead of the cached section with no estimate fields", async ({page},info) => {

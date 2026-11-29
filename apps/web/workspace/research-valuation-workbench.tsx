@@ -78,6 +78,7 @@ import {
   type LockedInput,
 } from "./valuation-queries";
 import { SelectPicker } from "./picker";
+import { draftStatusClass, valuationSummaryClass } from "./valuation-styles";
 
 type DraftModule = typeof import("./valuation-draft-editor");
 type EvidenceModule = typeof import("./valuation-maintenance");
@@ -280,15 +281,24 @@ export function ValuationWorkbench({
         sales={<FilingMultiples data={data} price={price} mode="ps" />}
         disclosure={<FilingMultiples data={data} price={price} mode="pe" />} />
     </div>
-    <div id="research-scenario" className={editor ? "mx-model-workbench" : undefined}
+    <div id="research-scenario" className={editor ? [
+      "mx-model-workbench [align-items:start] grid-cols-[minmax(0,1fr)_minmax(0,1fr)]",
+      "[@container_research-reading_(max-width:920px)]:grid-cols-1",
+      "[@container_research-reading_(min-width:921px)]:data-draft-enabled:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]",
+      "data-switching:[&_:is(.mx-model-output,.mx-model-reference-grid,.mx-model-fields>*,.mx-model-inputs_.mx-info,.mx-model-inputs_.mx-model-jump)]:invisible",
+    ].join(" ") : undefined}
       data-draft-enabled={enabled || undefined} aria-busy={switching || currentReading?.busy} data-switching={switching || undefined}>
-      {editor && <div className="mx-model-output" ref={setOutput} inert={switching} />}
+      {editor && <div className="mx-model-output col-span-full grid min-w-0 gap-[20px]
+        [@media(max-width:700px)]:[&_.mx-metric-grid-three]:grid-cols-2
+        [@container_research-reading_(min-width:921px)]:[.mx-model-workbench[data-draft-enabled]_&]:[grid-column:1]" ref={setOutput} inert={switching} />}
       <Panel title={editor ? t("调整假设", "Adjust assumptions") : t("情景模型", "Scenario model")}
-        id="valuation-assumptions" className="mx-model-inputs" help={methodology}
+        id="valuation-assumptions" className="mx-model-inputs static top-[20px] scroll-mt-[20px]
+          [@container_research-reading_(min-width:921px)]:[.mx-model-workbench[data-draft-enabled]_&]:[&>.mx-panel-heading]:gap-x-[4px]" help={methodology}
         action={<div className="flex flex-wrap items-center gap-mx-xs">
           {source && <span className="mx-unit mx-assumption-source">{source}</span>}
           {editor && <span ref={setEvidenceAction} className="contents" />}
-          {enabled && <span className="mx-valuation-draft-action" ref={setDraftAction}>
+          {enabled && <span className="mx-valuation-draft-action [@container_research-reading_(min-width:921px)]:inline-grid
+            [@container_research-reading_(min-width:921px)]:justify-items-end [@container_research-reading_(min-width:921px)]:[&>*]:[grid-area:1/1]" ref={setDraftAction}>
             {!editor && block && <Button variant="secondary" disabled aria-describedby="valuation-draft-block">{t("✦ 起草", "✦ Draft")}</Button>}
           </span>}
           {editor && <a href="#valuation-results" data-slot="button"
@@ -296,7 +306,7 @@ export function ValuationWorkbench({
         </div>}>
         <QueryReadStatus key={family} label={t("估值模型", "Valuation model")} failed={!reason && state.view === "error"} ready={!!preview && state.view !== "error"} error={query.error} />
       {chooser}
-        {editor ? <div className="mx-model-fields" inert={switching}>
+        {editor ? <div className="mx-model-fields contents" inert={switching}>
           <ModelEditor key={reload + editorIdentity(editor)}
             requestedFamily={family} currentBasis={state.view === "editor" && !query.isError ? state.preview.id : null}
             draftAction={!switching && draftModule ? draftAction : null} draftModule={draftModule} defaultBlock={block ?? null}
@@ -324,9 +334,11 @@ export function ValuationWorkbench({
         ]} /> : state.view === "error" ? (
           reason ? <div id="valuation-draft-block"><Empty title={blockedMessage} /></div> : <QueryError error={query.error} retry={query.refetch} />
         ) : <Pending />}
-        {reverseOnly && enabled && block && <p id="valuation-draft-block" className="mx-draft-status">{blockedMessage}</p>}
+        {reverseOnly && enabled && block && <p id="valuation-draft-block" className={draftStatusClass}>{blockedMessage}</p>}
       </Panel>
-      {editor && <div className="mx-model-reference-grid" ref={setReference} inert={switching} />}
+      {editor && <div className="mx-model-reference-grid grid grid-cols-1 gap-[20px] [&>:only-child]:col-span-full
+        [@container_research-reading_(min-width:921px)]:[.mx-model-workbench[data-draft-enabled]_&]:col-span-full
+        [@container_research-reading_(min-width:921px)]:[.mx-model-workbench[data-draft-enabled]_&]:grid-cols-2" ref={setReference} inert={switching} />}
       {!preview && state.view === "error" && <ModelAlternatives data={data} financial={family === "residual-income"} />}
     </div>
     {editor && !switching && <ModelDetails key={editorIdentity(editor)} result={currentReading?.result ?? editor} />}
@@ -677,7 +689,7 @@ function ModelEditor({
     )]));
     void reloadBasis({ fields, references: manual.references.filter(r => "revenueCagr" in fields[r.scenario]) });
   }
-  const reReview = staleDraft && <div className="mx-draft-status" role="alert">
+  const reReview = staleDraft && <div className={draftStatusClass} role="alert">
     {t("估值口径或父模型已改变。", "The valuation basis or parent model changed.")}{" "}
     <button type="button" className="mx-text-link" onClick={reloadForReview}>
       {t("重新载入并重审", "Reload for review")}
@@ -751,7 +763,9 @@ function ModelEditor({
         </span>}
       </>, evidenceAction)}
       {draftAction && createPortal(<>
-        <span className="mx-valuation-draft-reservation" aria-hidden="true">
+        {/* Reserve both translated captions before either can appear. */}
+        <span className="mx-valuation-draft-reservation invisible hidden
+          [@container_research-reading_(min-width:921px)]:grid [@container_research-reading_(min-width:921px)]:[&>*]:[grid-area:1/1]" aria-hidden="true">
           {[cancelDraftLabel, discardDraftLabel].map(label => (
             <span key={label} className={buttonVariants({ variant: "secondary" })}>{label}</span>
           ))}
@@ -765,11 +779,11 @@ function ModelEditor({
           {drafting.phase ? cancelDraftLabel : t("✦ 起草", "✦ Draft")}
         </Button>}
       </>, draftAction)}
-      {draftModule && draftBlock && <p className="mx-draft-status" id="valuation-draft-block">{draftBlockMessage(draftBlock, t, "complete-ttm-currency-and-share-count-required")}</p>}
+      {draftModule && draftBlock && <p className={draftStatusClass} id="valuation-draft-block">{draftBlockMessage(draftBlock, t, "complete-ttm-currency-and-share-count-required")}</p>}
       {output && createPortal(
           <Panel
             title={t("情景估值", "Scenario valuation")}
-            id="valuation-results"
+            id="valuation-results" className="scroll-mt-[20px] [@container_research-reading_(max-width:920px)]:scroll-mt-[56px]"
             action={
               <div className="flex flex-wrap items-center gap-mx-xs">
                 <a
@@ -788,7 +802,7 @@ function ModelEditor({
                     { value: "10", label: t("10 年", "10 years") },
                   ]}
                 />
-                <span className="mx-preview-status">
+                <span className="mx-preview-status min-w-[6.5em] min-h-[1lh] text-[12px] text-muted-foreground">
                   <span role="status">{calculating ? t("计算中…", "Calculating…") : ""}</span>
                   {invalidInput && <span className={showInputError ? undefined : "invisible"}>
                     {t("请完成输入", "Complete the input")}
@@ -809,7 +823,7 @@ function ModelEditor({
               }}
             />
             {onRetry && !refreshing && (
-              <div className="mx-model-refresh" role="alert">
+              <div className="mx-model-refresh m-0 mt-[12px] flex flex-wrap items-center gap-[8px]" role="alert">
                 <Tag tone="warn">{t("未能按最新价格重算", "Not revalued at the latest price")}</Tag>
                 <Button
                   variant="ghost"
@@ -830,7 +844,8 @@ function ModelEditor({
               !query.isError &&
               inputs[selected] &&
               JSON.stringify(inputs[selected]) !== JSON.stringify(initial.scenarios[selected].inputs) && (
-                <div className="mx-model-change" role="status">
+                <div className="mx-model-change m-0 mt-mx-md flex justify-between gap-mx-md border-t border-border pt-[12px]
+                  text-[12px] [&_strong]:tabular-nums [@media(max-width:700px)]:flex-wrap" role="status">
                   <span>
                     {scenarioNames[selected]} · {t("相对初始假设", "vs initial assumptions")}
                   </span>
@@ -848,8 +863,8 @@ function ModelEditor({
                 {t("预览计算失败，当前仍为上次结果。", "Preview failed. The previous result is retained.")}
               </p>
             )}
-            <details className="mx-disclosure mx-valuation-disclosure">
-              <summary>{t("比较情景假设", "Compare scenario assumptions")}</summary>
+            <details className="mx-disclosure mx-valuation-disclosure rounded-(--radius-heat-tile) [padding-block:5px]">
+              <summary className={valuationSummaryClass}>{t("比较情景假设", "Compare scenario assumptions")}</summary>
               <Table containerProps={{ className: "mx-table-scroll" }} label={t("情景对比", "Scenario comparison")} className="mx-financial-table">
                 <TableHeader>
                   <TableRow>
@@ -943,7 +958,9 @@ function ModelEditor({
             </div>
           )}
           <div
-            className="mx-assumption-picker"
+            className="mx-assumption-picker mt-[18px] grid grid-cols-1 gap-[4px]
+              [@media(max-width:1100px)_and_(width>700px)]:grid-cols-2
+              data-reviewing:[block-size:26rem] data-reviewing:overflow-y-auto data-reviewing:[align-content:start] data-reviewing:[scrollbar-gutter:stable]"
             data-reviewing={Boolean(drafting.phase || draft) || undefined}
             role="group"
             aria-label={t("选择要调整的假设", "Choose an assumption to adjust")}
@@ -970,14 +987,16 @@ function ModelEditor({
                   }} />;
               }
               const fieldLocked = isLocked(selected, field.key);
-              const lockMark = fieldLocked && <><Lock className="mx-lock-mark" size={16} aria-hidden="true" />
+              const lockMark = fieldLocked && <><Lock className="mx-lock-mark ms-[4px] text-muted-foreground align-[-1px]" size={16} aria-hidden="true" />
                 <span className="sr-only">{t("已锁定", "Locked")}</span></>;
               return field.key === activeField ? (
                 // The selected row is the input; its label names the field once.
-                <div key={field.key} className="mx-assumption-edit" data-locked={fieldLocked || undefined}>
-                  <label id={"assumption-label-" + field.key} htmlFor={"assumption-" + field.key}>{field.label}</label>
+                <div key={field.key} className="mx-assumption-edit flex flex-wrap items-center justify-between gap-x-mx-xs gap-y-[4px]
+                    rounded-(--radius-heat-tile) border border-border bg-muted py-[5px] pr-[5px] pl-mx-sm text-[12px]" data-locked={fieldLocked || undefined}>
+                  <label className="[min-inline-size:0] me-auto wrap-anywhere" id={"assumption-label-" + field.key} htmlFor={"assumption-" + field.key}>{field.label}</label>
                   <NumericInput
                     id={"assumption-" + field.key}
+                    className="[min-inline-size:0] flex-[0_0_7rem] text-end font-semibold tabular-nums [.mx-assumption-edit[data-locked]_&]:text-muted-foreground"
                     key={selected + field.key}
                     required={!fieldLocked}
                     readOnly={fieldLocked}
@@ -1013,7 +1032,7 @@ function ModelEditor({
                     onClick={() => toggleLock(selected, field.key)}>
                     {fieldLocked ? <Lock size={16} aria-hidden="true" /> : <LockOpen size={16} aria-hidden="true" />}
                   </Button>
-                  <div className="mx-assumption-feedback" aria-live="polite">
+                  <div className="mx-assumption-feedback basis-full empty:absolute empty:[inline-size:1px] empty:[block-size:1px] empty:overflow-hidden" aria-live="polite">
                     {/* Reserve the wrapped feedback while editing so blur cannot move a pointer target. */}
                     {invalidInput && <FieldError
                       key={showInputError ? "error" : "space"}
@@ -1047,8 +1066,9 @@ function ModelEditor({
               );
             })}
           </div>
-          <details className="mx-model-sources mx-valuation-disclosure" id="valuation-assumption-sources">
-            <summary>{t("参数依据", "Assumption sources")}</summary>
+          <details className="mx-model-sources mx-valuation-disclosure m-0 my-[12px] text-[12px] [&_p]:leading-[1.7]
+              phone-viewport:pointer-coarse:[margin-block:16px]" id="valuation-assumption-sources">
+            <summary className={valuationSummaryClass}>{t("参数依据", "Assumption sources")}</summary>
             {draftModule && draft && <draftModule.DraftEvidence draft={draft} />}
             <Facts
               rows={fields.map((field) => {
@@ -1107,7 +1127,7 @@ function ModelEditor({
           }
           help={methodology}
         >
-          <div className="mx-metric-grid">
+          <div className="mx-metric-grid grid-cols-[1fr_1fr] not-phone-viewport:[&_.mx-number]:text-[26px]">
             {residual ? <Metric label={t("普通股净利润", "Common earnings")} value={quoteValue(result.basis.commonEarnings, result.basis.currency, { style: "compact", locale })} /> :
               <Metric label={t("营收", "Revenue")} value={quoteValue(result.basis.revenue, result.basis.currency, { style: "compact", locale })} />}
             <Metric
@@ -1119,8 +1139,8 @@ function ModelEditor({
               }
             />
           </div>
-          <details className="mx-chart-data mx-valuation-disclosure">
-            <summary>{t("基数与资本结构", "Basis & capital structure")}</summary>
+          <details className="mx-chart-data mx-valuation-disclosure [&_.mx-facts>div]:py-[8px]">
+            <summary className={valuationSummaryClass}>{t("基数与资本结构", "Basis & capital structure")}</summary>
             <Facts
               rows={[
                 [

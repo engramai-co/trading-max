@@ -35,6 +35,30 @@ describe("research requests", () => {
     client.clear();
   });
 
+  it("keeps prefetched seasonality fresh until its revision changes or is invalidated", async () => {
+    const client = new QueryClient();
+    const fetch = vi.fn(async () => Response.json({ ticker: "TEST" }));
+    vi.stubGlobal("fetch", fetch);
+    const options = researchLensQuery("TEST", "technical", "study-1", "seasonality");
+    const age = { updatedAt: Date.now() - 61_000 };
+    await client.prefetchQuery(options);
+    client.setQueryData(options.queryKey, (data) => data, age);
+    await client.fetchQuery(options);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await client.invalidateQueries({ queryKey: options.queryKey });
+    await client.fetchQuery(options);
+    await client.fetchQuery(researchLensQuery("TEST", "technical", "study-2", "seasonality"));
+    expect(fetch).toHaveBeenCalledTimes(3);
+
+    const unversioned = researchLensQuery("TEST", "technical", undefined, "seasonality");
+    await client.prefetchQuery(unversioned);
+    client.setQueryData(unversioned.queryKey, (data) => data, age);
+    await client.fetchQuery(unversioned);
+    expect(fetch).toHaveBeenCalledTimes(5);
+    client.clear();
+  });
+
   it("aborts an obsolete request all the way to fetch", async () => {
     const client = new QueryClient();
     let signal: AbortSignal | undefined;

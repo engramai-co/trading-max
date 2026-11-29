@@ -56,6 +56,6 @@ export function ReadingCard({ reading, variant = "card" }: { reading: Reading; v
  */
 export function DataBasis({ children }: { children: ReactNode }) {
   const { locale } = useLocale();
-  return <p className="mx-help-basis"><strong>{locale === "zh" ? "数据口径" : "Data basis"}</strong>{" "}{children}</p>;
+  return <p className="mx-help-basis [&_strong]:font-semibold"><strong>{locale === "zh" ? "数据口径" : "Data basis"}</strong>{" "}{children}</p>;
 }
 

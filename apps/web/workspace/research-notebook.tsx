@@ -43,6 +43,9 @@ import { noticeKinds, useEvidenceNotice } from "./evidence-notices";
 import Link from "./link";
 import { SelectPicker } from "./picker";
 
+const noteListClass = "mx-note-list grid [.mx-notes-bar+&]:mt-5 [&_article]:py-6 [&_article]:border-b [&_article]:border-border [&_article:first-child]:pt-0 [&_article:last-child]:border-b-0";
+const noteCopyClass = "mx-preserve-lines leading-[1.7] wrap-anywhere whitespace-pre-wrap";
+
 type Journal = components["schemas"]["ResearchJournal"];
 type Note = components["schemas"]["ResearchNote"];
 type NoteInput = components["schemas"]["ResearchNoteInput"];
@@ -255,7 +258,7 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
         <Panel>
           {/* The 研究笔记 segment names this list; the heading stays for assistive technology. */}
           <h2 className="sr-only">{t("研究笔记", "Research notes")}</h2>
-          <div className="mx-notes-bar">
+          <div className="mx-notes-bar flex flex-wrap items-center justify-end gap-3 [&>p]:mr-auto [&>p]:text-muted-foreground">
             {!notes.length && (
               <p>
                 {archived
@@ -275,26 +278,26 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
             </div>
           </div>
           {notes.length > 0 && (
-            <div className="mx-note-list">
+            <div className={noteListClass}>
               {notes.map((note) => {
                 const revision = note.revisions.at(-1)!;
                 const content = revision.content;
                 const noteError = !editor && errors?.get(note.id);
                 return (
                   <article key={note.id}>
-                    <div className="mx-note-heading">
+                    <div className="mx-note-heading flex items-baseline justify-between gap-4 phone-viewport:flex-col phone-viewport:items-start phone-viewport:gap-2 [&_h3]:m-0 [&_time]:text-[12px] [&_time]:text-muted-foreground [&_time]:tabular-nums">
                       <h3 className="min-w-0 wrap-anywhere">{content.title}</h3>
                       <time dateTime={revision.savedAt}>{formatDateTime(revision.savedAt, locale, timeZone)}</time>
                     </div>
                     {content.thesis && (
-                      <p className="mx-preserve-lines">{content.thesis}</p>
+                      <p className={noteCopyClass}>{content.thesis}</p>
                     )}
                     {content.invalidation && (
-                      <div className="mx-note-invalidation">
+                      <div className="mx-note-invalidation my-5 border-l-2 border-border pl-4 [&_p]:my-2">
                         <strong>
                           {t("需要重新评估的条件", "Reconsider if")}
                         </strong>
-                        <p className="mx-preserve-lines">
+                        <p className={noteCopyClass}>
                           {content.invalidation}
                         </p>
                       </div>
@@ -319,7 +322,7 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
                       </Button>
                     )}
                     {!!content.evidenceUrls?.length && (
-                      <ul className="mx-note-links">
+                      <ul className="mx-note-links pl-[18px]">
                         {content.evidenceUrls.map((url, index) => {
                           const href = safeUrl(url);
                           return href && <li key={index}>
@@ -394,7 +397,7 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
         }
       >
         <form
-          className="mx-note-form"
+          className="mx-note-form grid gap-[18px]"
           noValidate
           onSubmit={(e) => {
             e.preventDefault();
@@ -534,16 +537,16 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
         onClose={() => setHistory(null)}
         title={t("笔记历史", "Note history")}
       >
-        <div className="mx-note-list">
+        <div className={noteListClass}>
           {history?.revisions
             .toReversed()
             .map((r) => (
               <article key={r.revision}>
                 <time dateTime={r.savedAt}>{formatDateTime(r.savedAt, locale, timeZone)}</time> · #{r.revision}
                 <h3>{r.content.title}</h3>
-                <p className="mx-preserve-lines">{r.content.thesis}</p>
+                <p className={noteCopyClass}>{r.content.thesis}</p>
                 {r.content.invalidation && (
-                  <p className="mx-preserve-lines">
+                  <p className={noteCopyClass}>
                     {t("重新评估条件：", "Reconsider if: ")}
                     {r.content.invalidation}
                   </p>
@@ -804,7 +807,7 @@ function ModelVersions({ journal }: { journal: Journal }) {
               {quoteUnit(detail.preview.basis.currency).currency}
             </p>
             {detail.reason && (
-              <div className="mx-saved-reason">
+              <div className="mx-saved-reason [&_p]:wrap-anywhere [&_p]:whitespace-pre-wrap">
                 <h3>{t("判断理由", "Rationale")}</h3>
                 <p>{detail.reason}</p>
               </div>

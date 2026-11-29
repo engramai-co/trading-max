@@ -2,7 +2,10 @@ import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 
 function Empty({ className, ...props }: ComponentProps<"div">) {
-  return <div data-slot="empty" className={cn("mx-empty min-w-0", className)} {...props} />;
+  return <div data-slot="empty" className={cn(
+    "mx-empty flex min-w-0 flex-col items-center justify-center text-center",
+    className,
+  )} {...props} />;
 }
 
 function EmptyTitle({ as: Heading = "h3", ...props }: ComponentProps<"h3"> & { as?: "h2" | "h3" }) {

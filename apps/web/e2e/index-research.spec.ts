@@ -192,6 +192,17 @@ test("a fund benchmark opens an index with private exposure, constituents and ch
   await exercise(page, baseURL!, info.project.name);
 });
 
+test("index overview keeps the full-size technical score on phones", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await indexFixture(page, baseURL!, "en");
+  await page.goto(`/research?type=index&index=${index.id}`);
+  const score = page.locator(".mx-tech-number strong");
+  await expect(score).toHaveText("68");
+  await expect(score).toHaveCSS("font-size", "64px");
+  await page.addStyleTag({ content: "html { font-size: 125% !important; }" });
+  await expect(score).toHaveCSS("font-size", "80px");
+});
+
 test("index recovery distinguishes an empty choice from a failed lookup and returns focus", async ({ page, baseURL }) => {
   await indexFixture(page, baseURL!, "en");
   const recovery = page.getByRole("button", { name: "Research list", exact: true });

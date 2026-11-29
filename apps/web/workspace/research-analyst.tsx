@@ -1,5 +1,7 @@
 "use client";
 
+import { documentFeedClass } from "./research-styles";
+
 import { SearchInput } from "@/components/ui/search-input";
 import { quoteValue } from "./financial-values";
 import { useLocale } from "@/components/locale-provider";
@@ -668,7 +670,7 @@ export function EarningsEvents({ data }: { data: ResearchLensSnapshot }) {
           <Button variant="ghost" onClick={() => update({ eventId: null })}>
             {t("全部事件", "All events")}
           </Button>
-          <div className="mx-document-feed">
+          <div className={documentFeedClass}>
             {filings.map((f, i) => (
               <article key={i}>
                 <time dateTime={str(f.date).slice(0, 10)}>{formatCalendarDate(str(f.date), locale)}</time>

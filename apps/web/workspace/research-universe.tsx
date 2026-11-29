@@ -21,7 +21,8 @@ import { useRouteState } from "./route-state";
 
 const watchlistItemClass = cn(
   buttonVariants({ variant: "ghost" }),
-  "mx-watchlist-item flex w-full justify-start px-2 py-[11px] text-left font-normal whitespace-normal aria-[current=page]:bg-[var(--selection)]",
+  "mx-watchlist-item flex w-full justify-start px-2 py-[11px] text-left font-normal whitespace-normal aria-[current=page]:bg-selection",
+  "[&_.mx-monogram]:size-[30px] [&_.mx-monogram]:text-[12px] [&_.mx-instrument-name]:max-w-[113px] [&_.mx-instrument]:gap-2 aria-[current]:[&_.mx-instrument-name]:text-foreground",
 );
 
 type ResearchInstrument = ResearchShell["instruments"][number];
@@ -74,7 +75,7 @@ export function UniverseHeading({
 }) {
   const t = useCopy();
   return (
-    <span className="mx-universe-heading">
+    <span className="mx-universe-heading mb-3.5 flex items-center justify-between gap-4 text-[14px] font-semibold [.tm-overlay-header_&]:mb-0">
       {!hideTitle && <span>{t("研究清单", "Research list")}</span>}
       <span className="flex shrink-0 flex-wrap items-center gap-1">
         {wide && (
@@ -195,7 +196,7 @@ export function UniverseList({
         onCheckedChange={(checked) => setHeldOnly(checked)}
         label={t("仅看持仓", "Holdings only")}
       />
-      <ul className="mx-watchlist list-none p-1" role="list">
+      <ul className="mx-watchlist mx-[-13px] mt-[11px] mb-0 max-h-[calc(100dvh-360px)] min-h-[200px] list-none overflow-y-auto scroll-p-[4px] p-1" role="list">
         {!isIndexCategory && displayed.map((i) => {
           const destination = new URLSearchParams(params);
           destination.set("ticker", i.ticker);

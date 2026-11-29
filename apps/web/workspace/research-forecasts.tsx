@@ -1,5 +1,6 @@
 "use client";
 
+import { compactTableClass, tableVariantsClass } from "@/components/ui/table-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import type { ResearchLensSnapshot } from "@/lib/types";
 import type { ReactNode } from "react";
@@ -93,7 +94,7 @@ export function AnalystEstimates({ data }: { data: ResearchLensSnapshot }) {
         />
       }
     >
-      <div className="mx-grid mx-forecast-grid">
+      <div className="mx-grid mx-forecast-grid [&_h3]:mx-0 [&_h3]:mt-0 [&_h3]:mb-[14px] [&_h3]:text-[14px] [&_h3]:font-semibold [&>section]:min-w-0 [&>section+section]:border-l [&>section+section]:border-border [&>section+section]:pl-[22px] phone-viewport:[&>section+section]:border-l-0 phone-viewport:[&>section+section]:border-t phone-viewport:[&>section+section]:pt-[22px] phone-viewport:[&>section+section]:pl-0">
         {measures.map((measure) => {
           const rows =
             estimateGroups(measure.rows).find((group) => group.key === period)
@@ -110,7 +111,7 @@ export function AnalystEstimates({ data }: { data: ResearchLensSnapshot }) {
           type Row = (typeof rows)[number];
           const fields: { label: string; read: (r: Row, compact?: boolean) => ReactNode }[] = [
             { label: t("平均预期", "Average"), read: (r: Row) => format(r.avg, str(r.currency)) },
-            { label: t("预期区间", "Range"), read: (r: Row) => <>{format(r.low, str(r.currency))}<span className="mx-range-separator">—</span>{format(r.high, str(r.currency))}</> },
+            { label: t("预期区间", "Range"), read: (r: Row) => <>{format(r.low, str(r.currency))}<span className="mx-range-separator mx-[5px] inline text-[12px] text-muted-foreground">—</span>{format(r.high, str(r.currency))}</> },
             { label: t("去年同期", "Year ago"), read: (r: Row) => format(r[measure.prior], str(r.currency)) },
             { label: t("同比增长", "YoY growth"), read: (r: Row) => <span className={"mx-" + tone(r.growth)}>{percent(r.growth, true, 1)}</span> },
             { label: t("分析师人数", "Analysts"), read: (r: Row) => number(r.numberOfAnalysts, 0) },
@@ -123,16 +124,16 @@ export function AnalystEstimates({ data }: { data: ResearchLensSnapshot }) {
           return (
             <section key={measure.title}>
               <h3>{measure.title}</h3>
-              {rows.length ? <div className="tm-table-variants">
-                <Table containerProps={{ className: "mx-table-wrap tm-table-wide" }} label={measure.title + t("预期", " estimates")} className="mx-table mx-forecast-table">
+              {rows.length ? <div className={tableVariantsClass}>
+                <Table containerProps={{ className: "mx-table-wrap tm-table-wide" }} label={measure.title + t("预期", " estimates")} className="mx-table mx-forecast-table [&_:is(th,td)]:px-[8px] [&_:is(th,td)]:py-[12px] [&_td]:text-right [&_thead_th:not(:first-child)]:text-right phone-viewport:[&_:is(th,td)]:px-[5px]">
                   <TableHeader><TableRow><TableHead scope="col">{t("报告期", "Period")}</TableHead>
                     {rows.map((row, i) => <TableHead scope="col" key={i}>{label(row.period ?? row.index)}{unit(row)}</TableHead>)}
                   </TableRow></TableHeader>
-                  <TableBody>{fields.map((field, index) => <TableRow key={field.label} className={index === 0 ? "mx-forecast-average" : undefined}>
+                  <TableBody>{fields.map((field, index) => <TableRow key={field.label} className={index === 0 ? "mx-forecast-average [&_td]:text-[20px] [&_td]:font-semibold [&_td]:whitespace-nowrap phone-viewport:[&_td]:text-[length:var(--mx-text-body)] phone-viewport:[&_td]:font-normal" : undefined}>
                     <TableHead scope="row">{field.label}</TableHead>{rows.map((row, i) => <TableCell key={i}>{field.read(row, false)}</TableCell>)}
                   </TableRow>)}</TableBody>
                 </Table>
-                <div className="mx-compact-records tm-table-compact">
+                <div className={"mx-compact-records " + compactTableClass}>
                   {rows.map((row, i) => {
                     const period = row.period ?? row.index;
                     const fullLabel = label(period);

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const deferredStyles = ["app/desktop/desktop.css", "workspace/assistant/readings.css", "workspace/assistant/research.css"];
+const deferredStyles = ["workspace/assistant/readings.css", "workspace/assistant/research.css"];
 const themeStylesheet = "app/shadcn-theme.css";
 const allowedCss = new Set(["app/globals.css", themeStylesheet, ...deferredStyles]);
 // Authored styles live in ordered surface files that app/globals.css imports.

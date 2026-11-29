@@ -73,17 +73,41 @@ import { overviewLedgerRows, overviewScopedHoldings } from "./overview-holdings-
 import { OverviewSectors, retryOverviewMarket } from "./overview-sectors";
 import { useChartRuntime } from "@/ui/charts/use-echarts";
 import { useRetainedResult } from "./retained-result";
-import { DashboardRanges, InlineRetry, WaitingAsOf, rangeName } from "./dashboard-controls";
+import { DashboardRanges, InlineRetry, WaitingAsOf, rangeName, waitingAsOfClass } from "./dashboard-controls";
 import { SelectPicker } from "./picker";
 
 const OverviewBrief = dynamic(() => import("./assistant/overview").then(module => module.OverviewBrief));
+
+const briefReservation = "mx-overview-brief [&:not(:has(.mx-digest))]:[display:var(--mx-overview-brief-display,none)] [&:not(:has(.mx-digest:not([data-waiting])))]:[min-block-size:var(--mx-overview-brief-size,0px)]";
+const estimatePlaceholder = "mx-overview-estimate-placeholder [display:var(--mx-overview-estimate-placeholder,none)] [inline-size:7rem] [block-size:16px] my-[calc((var(--mx-action-size)-16px)/2)] rounded-(--radius-control) bg-(--mx-placeholder)";
+const attributionPlaceholder = "mx-overview-attribution-placeholder [display:var(--mx-overview-attribution-placeholder,none)] [inline-size:11rem] [block-size:12px] my-[4px] rounded-(--radius-tooltip) bg-(--mx-placeholder)";
+const overviewLead = "mx-overview-lead hidden phone-viewport:[--mx-overview-lead-font:clamp(30px,10vw,40px)] phone-viewport:[align-content:start] phone-viewport:gap-(--mx-space-tight) phone-viewport:mb-(--mx-space-items)";
+const historyDetails = "mx-overview-history-details flex flex-col phone-viewport:hidden";
+// The boot script supplies saved geometry before React restores the matching cache entry.
+const layoutBootstrap = cn(
+  "mx-overview-read",
+  "data-layout-bootstrap:[--mx-overview-sectors-size:var(--mx-boot-sectors-size)]",
+  "data-layout-bootstrap:[--mx-overview-brief-size:var(--mx-boot-brief-size)] data-layout-bootstrap:[--mx-overview-brief-display:var(--mx-boot-brief-display)]",
+  "[html[data-mx-boot-history]_&[data-layout-bootstrap]]:[--mx-overview-summary-size:var(--mx-boot-summary-size)]",
+  "[html[data-mx-boot-history]_&[data-layout-bootstrap]]:[--mx-overview-history-size:var(--mx-boot-history-size)]",
+  "[html[data-mx-boot-history]_&[data-layout-bootstrap]]:[--mx-overview-plot-top:var(--mx-boot-plot-top)]",
+  "[html[data-mx-boot-history]_&[data-layout-bootstrap]]:[--mx-overview-estimate-placeholder:var(--mx-boot-estimate-placeholder)]",
+  "[html[data-mx-boot-history]_&[data-layout-bootstrap]]:[--mx-overview-attribution-placeholder:var(--mx-boot-attribution-placeholder)]",
+);
+
+const summaryPanel = cn(
+  "mx-summary [@media(max-width:420px)]:[.mx-overview-portfolio:has(.mx-overview-lead-figure>[data-wide-amount])>&]:px-[calc(var(--mx-space-panel)+var(--mx-overview-extra-gutter))]",
+  "phone-viewport:[:is([data-summary-reserved],html[data-mx-boot-history]_[data-layout-bootstrap])_.mx-overview-portfolio[data-waiting]_&]:flex",
+  "phone-viewport:[:is([data-summary-reserved],html[data-mx-boot-history]_[data-layout-bootstrap])_.mx-overview-portfolio[data-waiting]_&]:flex-col",
+  "phone-viewport:[:is([data-summary-reserved],html[data-mx-boot-history]_[data-layout-bootstrap])_.mx-overview-portfolio[data-waiting]_&]:[block-size:100%]",
+);
 
 export function OverviewWorkspace({ localWorkspace = false }: { localWorkspace?: boolean }) {
   const t = useCopy();
   const { params } = useRouteState();
   const snapshotId = params.get("snapshotId");
   return (
-    <Page className="mx-overview-page" title={t("组合总览", "Portfolio overview")} titleHidden>
+    <Page className="mx-overview-page [&>.mx-page-tools]:contents" title={t("组合总览", "Portfolio overview")} titleHidden>
       {params.get("evidence") === "portfolio_overview" ? (
         <CitedAccountBalances snapshotId={snapshotId} scope={params.get("scope") ?? "broker_total"} />
       ) : <OverviewContent localWorkspace={localWorkspace} />}
@@ -260,20 +284,20 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
   // Data problems speak here; a holding's readings are marked in its own row below.
   const attention = demonstration ? [] : attentionItems({ brokerAsOf: data?.brokerAsOf, refresh: refresh.data, now });
   return (
-    <ReadingBoundary.Provider value={reading.report}><div ref={overview} className="mx-overview-read" style={pendingStyle}
+    <ReadingBoundary.Provider value={reading.report}><div ref={overview} className={cn(layoutBootstrap, "relative grid gap-[inherit]")} style={pendingStyle}
       data-summary-reserved={!!reservedLayout || undefined}
       data-short-range={range === "1D" || range === "1W" || undefined}
       data-sectors-reserved={sectorsHeight !== undefined || undefined}
       data-layout-bootstrap={booting && initialWaiting || undefined}>
       <StatusMessage message={offline ? offlineLabel : undefined} />
-      <Card as="div" className="mx-overview-portfolio" data-waiting={initialWaiting || undefined}>
+      <Card as="div" className="mx-overview-portfolio data-waiting:[block-size:var(--mx-overview-summary-size,auto)] [@media(max-width:420px)]:has-[.mx-overview-lead-figure>[data-wide-amount]]:[--mx-overview-extra-gutter:6px] [@media(max-width:420px)]:has-[.mx-overview-lead-figure>[data-wide-amount]]:mx-[calc(-1*var(--mx-overview-extra-gutter))]" data-waiting={initialWaiting || undefined}>
         <ReadStatus failure={accountReadFailure} ready={!initialWaiting && query.isSuccess && !!data}
           recovered={t("账户价值已恢复。", "Account value is available again.")} />
         <section
-          className="mx-summary"
+          className={summaryPanel}
           aria-label={t("账户价值", "Account value")}
         >
-          <div className="mx-summary-top">
+          <div className="mx-summary-top @container grid grid-cols-[minmax(0,1fr)_auto] [@media(max-width:400px)]:[&:lang(en)]:grid-cols-1">
             <SelectPicker
               aria-label={t("组合账户", "Portfolio account")}
               intrinsic
@@ -290,18 +314,18 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
               onChange={(v) => update({ scope: v === "total" ? null : v })}
             />
             {(!initialError || summaryFailure) && (
-              <span className="mx-freshness-group">
-                {initialWaiting ? offline ? <span className="mx-waiting-as-of">{offlineLabel}</span>
+              <span className="mx-freshness-group [max-inline-size:60cqi] [@media(max-width:400px)]:[.mx-summary-top:lang(en)>&]:[justify-self:start] [@media(max-width:400px)]:[.mx-summary-top:lang(en)>&]:[max-inline-size:100%]">
+                {initialWaiting ? offline ? <span className={waitingAsOfClass}>{offlineLabel}</span>
                     : <WaitingAsOf label={t("正在读取账户价值…", "Loading account value…")} />
                   : initialError ? null
                     : demonstration ? <DemoAsOf date={data?.brokerAsOf} /> : <Freshness date={data?.brokerAsOf} />}
                 {summaryFailure && <UpdateFailure {...summaryFailure} />}
-                {offline && !initialWaiting && <span className="mx-waiting-as-of">{offlineLabel}</span>}
+                {offline && !initialWaiting && <span className={waitingAsOfClass}>{offlineLabel}</span>}
               </span>
             )}
           </div>
           {initialError ? (
-            <div className="mx-overview-summary-failure">
+            <div className="mx-overview-summary-failure flex flex-wrap items-center gap-x-mx-md gap-y-[8px]">
               <InlineRetry label={accountUnavailable} retry={() => {
                 if (sharedRecovery) {
                   retryWorkspace();
@@ -320,13 +344,13 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
             dayAttribution={data?.dayAttribution}
             windowAttribution={data?.windowAttribution}
           />
-          {!initialWaiting ? <div className="mx-overview-totals">
+          {!initialWaiting ? <div className={overviewTotals}>
             <Metric
               large
               label={t("账户价值", "Account value")}
               value={currency(value, "GBP", 2)}
             />
-            <div className="mx-overview-statistics">
+            <div className={overviewStatistics}>
               <Metric
                 label={t("浮动盈亏", "Unrealised P&L")}
                 value={currency(pnl, "GBP", 2)}
@@ -340,7 +364,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
             </div>
           </div> : <Pending shape="summary" quiet />}
           <Attention items={attention} />
-          {!attention.length && initialWaiting && !reservedLayout && <div className="mx-overview-attention-placeholder" aria-hidden="true" />}
+          {!attention.length && initialWaiting && !reservedLayout && <div className="mx-overview-attention-placeholder [min-block-size:calc(var(--mx-action-size)+24px)] phone-viewport:[min-block-size:82px] [html[data-mx-boot-history]_[data-layout-bootstrap]_&]:hidden" aria-hidden="true" />}
           </>}
         </section>
         {!initialWaiting && data && scope !== "total" && !selected && (
@@ -354,7 +378,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
           </div>
         )}
       </Card>
-      <div className="mx-overview-row">
+      <div className="mx-overview-row grid grid-cols-[minmax(0,1.6fr)_minmax(320px,1fr)] items-stretch gap-[22px] tablet-viewport:grid-cols-1 phone-viewport:gap-(--mx-space-section)">
         <OverviewHistory
           range={range}
           selection={displayed?.selection ?? selection}
@@ -384,20 +408,37 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
         retry={sharedRecovery ? undefined : query.refetch} showDataStatusLink={!sharedRecovery} />
       {!initialWaiting && data && <Narrative snapshot={data.runId} lens="daily_cio_brief" page="overview" />}
       {!initialWaiting && data && assistantReady
-        ? <div className="mx-overview-brief"><OverviewBrief snapshot={data.runId} scope={scope} /></div>
+        ? <div className={briefReservation}><OverviewBrief snapshot={data.runId} scope={scope} /></div>
         : briefWaiting &&
-          <div className="mx-overview-brief" aria-hidden="true">
-            <Skeleton className="mx-loading-shape" />
+          <div className={briefReservation} aria-hidden="true">
+            <Skeleton className="mx-loading-shape [min-block-size:inherit] rounded-(--radius-tooltip)" />
           </div>}
     </div></ReadingBoundary.Provider>
   );
 }
+
+const overviewTotals = cn(
+  "mx-overview-totals grid min-h-[84px] grid-cols-[minmax(13rem,1fr)_minmax(0,max-content)] [align-items:start] gap-[28px]",
+  "phone-viewport:min-h-0 phone-viewport:grid-cols-1 phone-viewport:gap-(--mx-space-tight)",
+  "phone-viewport:[&>.mx-metric-large]:flex phone-viewport:[&>.mx-metric-large]:flex-wrap phone-viewport:[&>.mx-metric-large]:items-baseline phone-viewport:[&>.mx-metric-large]:gap-x-(--mx-space-group) phone-viewport:[&>.mx-metric-large]:gap-y-0",
+  "phone-viewport:[&>.mx-metric-large_.mx-number]:mt-0 phone-viewport:[&>.mx-metric-large_.mx-number]:text-[length:var(--mx-text-metric)] phone-viewport:[&>.mx-metric-large_.mx-number]:tracking-[-0.02em]",
+);
+
+const overviewStatistics = cn(
+  "mx-overview-statistics grid gap-[8px] [border-inline-start:1px_solid_var(--border)] ps-[28px]",
+  "phone-viewport:flex phone-viewport:flex-wrap phone-viewport:gap-x-(--mx-space-panel) phone-viewport:gap-y-(--mx-space-tight) phone-viewport:[border-inline-start:0] phone-viewport:ps-0",
+  "[&_.mx-metric]:flex [&_.mx-metric]:flex-wrap [&_.mx-metric]:items-baseline [&_.mx-metric]:justify-between [&_.mx-metric]:gap-x-[12px] [&_.mx-metric]:gap-y-0",
+  "[&_.mx-number]:ms-auto [&_.mx-number]:text-[16px] [&_.mx-number]:text-end",
+  "phone-viewport:[&_.mx-metric]:justify-start phone-viewport:[&_.mx-metric]:gap-x-mx-xs phone-viewport:[&_.mx-metric-label]:text-[length:var(--mx-text-body)]",
+  "phone-viewport:[&_.mx-number]:ms-0 phone-viewport:[&_.mx-number]:mt-0 phone-viewport:[&_.mx-number]:text-[length:var(--mx-text-body)]",
+);
+
 function Attention({ items }: { items: AttentionItem[] }) {
   const t = useCopy();
   const { locale } = useLocale();
   const zh = locale === "zh";
   if (!items.length) return null;
-  const attentionButton = cn(buttonVariants({ variant: "outline" }), "text-[0.8125rem] font-normal");
+  const attentionButton = cn(buttonVariants({ variant: "outline" }), "text-[0.8125rem] font-normal [@media(max-width:700px)]:snap-start");
   const warningDot = <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" />;
   const age = (hours: number) => {
     const days = Math.floor(hours / 24);
@@ -405,12 +446,12 @@ function Attention({ items }: { items: AttentionItem[] }) {
     return zh ? `账户数据 ${hours} 小时未更新` : `No account update for ${hours} ${hours === 1 ? "hour" : "hours"}`;
   };
   return (
-    <nav className="mx-attention" aria-label={t("需要关注", "Needs attention")}>
+    <nav className="mx-attention mt-mx-lg flex flex-wrap items-center gap-[8px] phone-viewport:mt-(--mx-space-group) phone-viewport:pointer-coarse:mt-[12px] [@media(max-width:700px)]:mx-[-4px] [@media(max-width:700px)]:[margin-block-end:-8px] [@media(max-width:700px)]:flex-nowrap [@media(max-width:700px)]:[scroll-snap-type:x_proximity] [@media(max-width:700px)]:overflow-x-auto [@media(max-width:700px)]:p-[4px] [@media(max-width:700px)]:scroll-px-[4px] [@media(max-width:700px)]:[scrollbar-width:thin] [@media(max-width:700px)]:[scrollbar-color:var(--scrollbar-thumb)_var(--scrollbar-track)]" aria-label={t("需要关注", "Needs attention")}>
       {items.map((item) =>
         item.kind === "refresh" ? (
           <Link key="refresh" href="/health" data-slot="button" className={attentionButton}>
             {warningDot}
-            <strong>{item.scope === "accounts"
+            <strong className="font-[650] phone-viewport:font-semibold">{item.scope === "accounts"
               ? t("账户更新连续失败", "Account updates failing")
               : t("收益更新连续失败", "Performance updates failing")}</strong>
             <span className="text-muted-foreground">{item.minutes >= 60
@@ -430,10 +471,15 @@ function Attention({ items }: { items: AttentionItem[] }) {
   );
 }
 /** Keep a signed figure together when it moves to another row. At larger text sizes the first digits keep the sign. */
-function PeriodAmount({ value }: { value: number | null }) {
+function PeriodAmount({ value, lead = false }: { value: number | null; lead?: boolean }) {
   const amount = signedCurrency(value, "GBP", 2);
   const groups = amount.split(/(?<=,)/);
-  return <strong className={value == null ? undefined : "mx-" + tone(value)} data-wide-amount={amount.length >= 13 || undefined}>
+  return <strong className={cn(
+    "[inline-size:max-content] [max-inline-size:100%]",
+    value != null && "mx-" + tone(value),
+    lead && "phone-viewport:flex-none phone-viewport:text-[length:var(--mx-overview-lead-font)] phone-viewport:leading-[1.12] phone-viewport:font-semibold phone-viewport:tracking-[-0.035em]",
+    lead && "[@media(max-width:420px)]:data-wide-amount:[--mx-overview-amount-gutter:calc(var(--mx-space-panel)+var(--mx-overview-extra-gutter)-4px)] [@media(max-width:420px)]:data-wide-amount:ms-[calc(-1*var(--mx-overview-amount-gutter))] [@media(max-width:420px)]:data-wide-amount:[inline-size:calc(100%+2*var(--mx-overview-amount-gutter))] [@media(max-width:420px)]:data-wide-amount:[max-inline-size:none]",
+  )} data-wide-amount={amount.length >= 13 || undefined}>
     {groups.map((part, index) => <Fragment key={index}>
       {index > 0 && <wbr />}
       <span className="whitespace-nowrap">{part}</span>
@@ -451,7 +497,7 @@ function OverviewDrivers({ drivers, range, pnl, cutOff }: {
   if (drivers) return <DayDrivers span={range === "1W" ? "5D" : "1D"} drivers={drivers} />;
   // The drivers use £5 as the floor for a material unexplained amount. The cutoff already has a coverage message.
   if (cutOff || (range !== "1D" && range !== "1W") || pnl == null || Math.abs(pnl) < 5) return null;
-  return <p className="mx-overview-drivers-unavailable">
+  return <p className="mx-overview-drivers-unavailable m-0 mb-(--mx-space-group) text-[length:var(--mx-text-label)] text-muted-foreground [.mx-overview-lead>&]:[margin-block-end:0]">
     {t("持仓归因暂不可用。", "Holding attribution unavailable.")}
   </p>;
 }
@@ -478,10 +524,10 @@ function OverviewLead({ selection, data, failed, retained, dayAttribution, windo
   const { range, scope } = selection;
   if (!data) {
     return failed ? null : (
-      <div className="mx-overview-lead mx-overview-lead-pending" aria-hidden="true">
-        <Skeleton className="mx-loading-shape" />
-        <Skeleton className="mx-overview-estimate-placeholder" />
-        <Skeleton className="mx-overview-attribution-placeholder" />
+      <div className={cn(overviewLead, "mx-overview-lead-pending phone-viewport:block")} aria-hidden="true">
+        <Skeleton className="mx-loading-shape rounded-(--radius-tooltip) phone-viewport:[min-block-size:calc(var(--mx-action-size)+1.12*var(--mx-overview-lead-font)+var(--mx-space-tight))]" />
+        <Skeleton className={estimatePlaceholder} />
+        <Skeleton className={attributionPlaceholder} />
       </div>
     );
   }
@@ -503,21 +549,21 @@ function OverviewLead({ selection, data, failed, retained, dayAttribution, windo
     : history.endDay === localDay(timeZone) ? t("今日", "Today")
       : periodSpan(points.length ? points : history.endDay ? [{ date: history.endDay }] : [], locale, timeZone) || t("今日", "Today");
   return (
-    <div className="mx-overview-lead">
-      <div className="mx-overview-lead-head">
-        <span className="mx-overview-lead-label">{retained
+    <div className={cn(overviewLead, "phone-viewport:grid")}>
+      <div className="mx-overview-lead-head phone-viewport:flex phone-viewport:items-baseline phone-viewport:justify-between phone-viewport:gap-(--mx-space-items)">
+        <span className="mx-overview-lead-label phone-viewport:text-[length:var(--mx-text-label)] phone-viewport:font-medium phone-viewport:text-muted-foreground phone-viewport:tabular-nums">{retained
           ? (range === "1D" ? label + " · " : "") + t("当前显示 ", "Showing ") + rangeName(range, t("全部", "All"))
           : label}</span>
-        <TextLink href={portfolioPerformanceHref(scope, range)}>
+        <TextLink href={portfolioPerformanceHref(scope, range)} className="phone-viewport:px-0">
           <ChartLine aria-hidden="true" size={16} />
           {t("收益分析", "View performance")}
         </TextLink>
       </div>
-      <div className="mx-overview-lead-figure">
-        <PeriodAmount value={money.pnl} />
+      <div className="mx-overview-lead-figure phone-viewport:flex phone-viewport:min-w-0 phone-viewport:flex-wrap phone-viewport:items-baseline phone-viewport:gap-x-(--mx-space-group) phone-viewport:gap-y-0 phone-viewport:tabular-nums [@media(max-width:420px)]:has-[>[data-wide-amount]]:grid [@media(max-width:420px)]:has-[>[data-wide-amount]]:grid-cols-1 [@media(max-width:420px)]:has-[>[data-wide-amount]]:justify-items-start">
+        <PeriodAmount value={money.pnl} lead />
         {money.pnl != null && (
           <span
-            className={"mx-" + tone(money.pnl)}
+            className={"mx-" + tone(money.pnl) + " phone-viewport:text-[length:var(--mx-text-title)]"}
           >
             {percent(money.pnlPercents.at(-1), true, 2)}
           </span>
@@ -588,7 +634,12 @@ function OverviewHistory({
   }) : null;
   return (
     <Panel
-      className={"mx-overview-history" + (reservation ? " mx-overview-history-reserved" : "")}
+      className={cn(
+        "mx-overview-history flex flex-col phone-viewport:[&_.mx-dashboard-ranges]:col-span-full",
+        "phone:[&>.mx-panel-heading]:mb-[20px] phone:[&>.mx-panel-heading]:flex-row phone:[&>.mx-panel-heading]:flex-wrap phone:[&>.mx-panel-heading]:items-start phone:[&>.mx-panel-heading]:gap-[12px]",
+        "[html[data-mx-boot-history]_[data-layout-bootstrap]_&]:relative [html[data-mx-boot-history]_[data-layout-bootstrap]_&]:[min-block-size:var(--mx-overview-history-size)]",
+        reservation && "mx-overview-history-reserved relative [min-block-size:var(--mx-overview-history-size)]",
+      )}
       title={t("区间净盈亏", "Period net P&L")}
       help={<HistoryHelp />}
       helpAnchor={figureAnchor}
@@ -604,13 +655,13 @@ function OverviewHistory({
         ready={!initialWaiting && !!data && runtime.status === "ready" && !failed}
         recovered={t("盈亏记录已恢复。", "P&L history is available again.")} />
       {initialWaiting || !data && !failed ? (
-        <div className="mx-overview-history-pending">
-          <div className="mx-overview-history-details" aria-hidden="true">
+        <div className="mx-overview-history-pending flex flex-col">
+          <div className={historyDetails} aria-hidden="true">
             <div className="mx-period-figure">
-              <Skeleton as="span" className="mx-period-figure-placeholder" />
-              <Skeleton as="span" className="mx-overview-estimate-placeholder" />
+              <Skeleton as="span" className="mx-period-figure-placeholder w-[155px] [block-size:var(--mx-action-size)] rounded-(--radius-tooltip) bg-(--mx-placeholder)" />
+              <Skeleton as="span" className={estimatePlaceholder} />
             </div>
-            <Skeleton className="mx-overview-attribution-placeholder" />
+            <Skeleton className={attributionPlaceholder} />
           </div>
           {reservation !== "empty" && <Pending shape="chart" height={pendingPlotHeight} quiet={initialWaiting || offline} label={t("正在读取 ", "Loading ") +
             rangeName(requestedRange, t("全部", "all")) + t(" 盈亏记录…", " P&L history…")} />}
@@ -618,15 +669,15 @@ function OverviewHistory({
       ) : runtime.status === "failed" ? (
         <QueryError retry={runtime.retry} />
       ) : !data ? (
-        <div className="mx-overview-unavailable mx-overview-unavailable-history">
+        <div className="mx-overview-unavailable mx-overview-unavailable-history grid min-h-[326px] place-items-center phone-viewport:min-h-[327px]">
           <InlineRetry label={unavailable} retry={retry} />
         </div>
       ) : (
         <div className="mx-data-body" aria-busy={waiting && !failed || undefined}>
-          {range !== requestedRange && <p className="mx-prior-range">
+          {range !== requestedRange && <p className="mx-prior-range mt-0 mx-0 mb-2 text-[var(--mx-muted)] text-[12px]">
             {t("当前显示 ", "Showing ")}{rangeName(range, t("全部", "all"))}
           </p>}
-          <div className="mx-overview-history-details">
+          <div className={historyDetails}>
             <div className="mx-period-figure" ref={setFigureAnchor}>
               <PeriodAmount value={money.pnl} />
               {money.pnl != null && (

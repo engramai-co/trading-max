@@ -12,8 +12,11 @@ import { Facts, Panel, useCopy } from "./foundation";
 import type { Preview } from "./research-facts";
 import { evidenceGroups, metricNames } from "./research-facts";
 import { SelectPicker } from "./picker";
+import { contextFactsClass, valuationSummaryClass } from "./valuation-styles";
 
 const keys = ["bear", "base", "bull"] as const;
+const sensitivityHeading = "px-mx-sm py-[12px] font-medium whitespace-nowrap";
+const evidenceInputValue = "m-0 text-end tabular-nums";
 
 /** Growth × cost-of-equity grid around the base scenario. */
 export function ValuationSensitivity({ result }: { result: Preview }) {
@@ -61,9 +64,12 @@ export function ValuationSensitivity({ result }: { result: Preview }) {
       >
         <Table
           label={t("二维敏感性矩阵", "Two-dimensional sensitivity matrix")}
-          className="mx-sensitivity-matrix"
+          className="mx-sensitivity-matrix w-full [border-spacing:0_5px] text-[12px]"
           containerProps={{
-            className: "mx-table-scroll mx-sensitivity-scroll",
+            // The sticky row headings need the table's intrinsic width in WebKit.
+            // Keep the shared print rule in control of the scroll cue's content.
+            className: "mx-table-scroll mx-sensitivity-scroll grid-cols-[minmax(max-content,1fr)] " +
+              "[@media_screen]:after:start-auto [@media_screen]:after:end-0",
             ref: setContainer,
             onKeyDown: (event) => {
               const scrollport = event.currentTarget;
@@ -79,28 +85,31 @@ export function ValuationSensitivity({ result }: { result: Preview }) {
         >
           <TableHeader>
             <TableRow>
-              <TableHead scope="col">{residual ? t("折现率 / ROE","Discount / ROE") : t("折现率 / 增长", "Discount / growth")}</TableHead>
+              <TableHead scope="col" className={sensitivityHeading}>{residual ? t("折现率 / ROE","Discount / ROE") : t("折现率 / 增长", "Discount / growth")}</TableHead>
               {result.sensitivity.slice(0, 5).map((cell, i) => (
-                <TableHead scope="col" key={i}>{percent(cell.growth)}</TableHead>
+                <TableHead scope="col" key={i} className={`${sensitivityHeading} text-end`}>{percent(cell.growth)}</TableHead>
               ))}
             </TableRow>
           </TableHeader>
           <TableBody>
             {[0, 1, 2, 3, 4].map((row) => (
               <TableRow key={row}>
-                <TableHead scope="row">{percent(result.sensitivity[row * 5].discountRate)}</TableHead>
+                <TableHead scope="row" className={sensitivityHeading}>{percent(result.sensitivity[row * 5].discountRate)}</TableHead>
                 {result.sensitivity
                   .slice(row * 5, row * 5 + 5)
                   .map((cell, col) => (
                     <TableCell
                       key={col}
                       data-base={(row === 2 && col === 2) || undefined}
-                      className="tm-heat-subtle"
+                      className="tm-heat-subtle min-w-[105px] rounded-(--radius-heat-tile) border-x-[2.5px] border-x-card
+                        bg-clip-padding px-[12px] py-[15px] text-end align-top whitespace-nowrap
+                        data-[tone=up]:text-gain data-[tone=down]:text-loss data-base:outline-solid data-base:outline-2 data-base:outline-offset-[-2px]
+                        data-base:outline-link forced-colors:data-base:outline-[Highlight]"
                       data-tone={cell.upside >= 0 ? "up" : "down"}
                     >
-                      <strong>{quoteValue(cell.value, result.basis.currency, { style: "figure" })}</strong>
+                      <strong className="mb-[4px] block text-[16px]">{quoteValue(cell.value, result.basis.currency, { style: "figure" })}</strong>
                       <span>{percent(cell.upside, true, 1)}</span>
-                      {row === 2 && col === 2 && <span className="mx-sensitivity-base">{t("基准假设", "Base assumptions")}</span>}
+                      {row === 2 && col === 2 && <span className="mx-sensitivity-base block text-foreground">{t("基准假设", "Base assumptions")}</span>}
                     </TableCell>
                   ))}
               </TableRow>
@@ -216,44 +225,48 @@ export function ValuationWorksheet({
               </TableRow>
             ))}
           </TableBody>
-          <TableFooter className="mx-worksheet-wide-totals">
+          <TableFooter className="mx-worksheet-wide-totals phone-viewport:[@media_screen]:hidden">
             {totals.map(({ label, value }) => <TableRow key={label}>
               <TableHead scope="row" colSpan={totalsLabelColumns}>
-                <span className="mx-worksheet-total-label">{label}</span>
+                {/* Keep the spanning label from widening the year column. */}
+                <span className="mx-worksheet-total-label block [inline-size:max-content] [max-inline-size:var(--tm-table-footer-label-width,100%)]
+                  whitespace-normal wrap-break-word [@media_screen]:[translate:var(--tm-table-inline-shift,0px)]">{label}</span>
               </TableHead>
               <TableCell colSpan={2}>{value}</TableCell>
             </TableRow>)}
           </TableFooter>
         </Table>
-        <Table containerProps={{ className: "mx-worksheet-compact-totals" }}
+        <Table containerProps={{ className: "mx-worksheet-compact-totals hidden phone-viewport:[@media_screen]:grid " +
+          "phone-viewport:[@media_screen]:mbs-[8px] phone-viewport:[@media_screen]:[border-block-start:1px_solid_var(--border)]" }}
           label={t("底稿合计", "Worksheet totals")} className="mx-financial-table" pinFirst={false}>
           <TableBody>
             {totals.map(({ label, value }) => <TableRow key={label}>
-              <TableHead scope="row">{label}</TableHead>
-              <TableCell>{value}</TableCell>
+              <TableHead scope="row" className="not-phone-viewport:font-semibold phone-viewport:[@media_screen]:whitespace-normal
+                phone-viewport:[@media_screen]:wrap-anywhere">{label}</TableHead>
+              <TableCell className="text-end not-phone-viewport:font-semibold">{value}</TableCell>
             </TableRow>)}
           </TableBody>
         </Table>
         <details className="mx-chart-data mx-valuation-disclosure">
-          <summary>{t("输入与来源", "Inputs & sources")}</summary>
-          <dl className="mx-evidence-inputs">
+          <summary className={valuationSummaryClass}>{t("输入与来源", "Inputs & sources")}</summary>
+          <dl className="mx-evidence-inputs grid grid-cols-[1fr_1fr] gap-[12px] text-[13px]">
             {residual ? <>
               <dt>{t("普通股净利润", "Common earnings")}</dt>
-              <dd>{quoteValue(result.basis.commonEarnings, result.basis.currency, { digits: 0 })}</dd>
+              <dd className={evidenceInputValue}>{quoteValue(result.basis.commonEarnings, result.basis.currency, { digits: 0 })}</dd>
               <dt>{t("每股净资产", "Book value per share")}</dt>
-              <dd>{quoteValue(result.basis.bookPerShare, result.basis.currency)}</dd>
+              <dd className={evidenceInputValue}>{quoteValue(result.basis.bookPerShare, result.basis.currency)}</dd>
             </> : <>
             <dt>{t("起始营收", "Starting revenue")}</dt>
-            <dd>{quoteValue(result.basis.revenue, result.basis.currency, { digits: 0 })}</dd>
+            <dd className={evidenceInputValue}>{quoteValue(result.basis.revenue, result.basis.currency, { digits: 0 })}</dd>
             <dt>
               {earnings
                 ? t("起始净利率", "Starting net margin")
                 : t("起始现金流率", "Starting FCF margin")}
             </dt>
-            <dd>{percent(result.basis.startMargin, false, 2)}</dd>
+            <dd className={evidenceInputValue}>{percent(result.basis.startMargin, false, 2)}</dd>
             </>}
             <dt>{t("总股数", "Shares outstanding")}</dt>
-            <dd>{number(result.basis.shares, 0)}</dd>
+            <dd className={evidenceInputValue}>{number(result.basis.shares, 0)}</dd>
           </dl>
           <ul className="mx-source-list">
             {(result.references ?? []).map((reference, i) => (
@@ -379,6 +392,7 @@ export function GrowthContext({
       )}
     >
       <Facts
+        className={contextFactsClass}
         rows={[
           [t("历史 3 年 CAGR", "Historical 3Y CAGR"), cagr(3)],
           [t("历史 5 年 CAGR", "Historical 5Y CAGR"), cagr(5)],

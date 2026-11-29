@@ -1,5 +1,6 @@
 "use client";
 
+import { compactTableClass } from "@/components/ui/table-styles";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { useQuery } from "@tanstack/react-query";
@@ -21,6 +22,7 @@ import { holdingsLedger, overviewHoldingsState, readingColumns, type HoldingsLed
 import type { LedgerRows, LedgerWidth } from "@/lib/overview-layout-storage";
 import { ledgerWidthClass, observeLedgerReservation } from "@/lib/overview-ledger-reservation";
 import { SecurityPeek } from "./security-peek";
+import { cn } from "@/lib/utils";
 
 /**
  * What the donut's centre shows while something is pointed at. A row lights itself; a segment lights
@@ -33,6 +35,60 @@ const INNER = 63;
 /** Seam between segments, in radians. */
 const SEAM = 0.014;
 const REST = "rest";
+
+const ledgerLayout = cn(
+  "mx-ledger grid grid-cols-[auto_minmax(0,1fr)] [align-items:start] [--mx-ledger-width-class:wide] tablet-viewport:grid-cols-1",
+  "[@container_holdings-ledger_(max-width:1190px)]:[--mx-ledger-width-class:stacked]",
+  "[@container_holdings-ledger_(max-width:1190px)]:[--mx-ledger-date-display:block]",
+  "[@container_holdings-ledger_(max-width:1190px)]:[--mx-ledger-date-gap:0]",
+  "[@container_holdings-ledger_(max-width:1190px)]:[--mx-ledger-day-extra:0px]",
+);
+const ledgerChart = cn(
+  "mx-ledger-chart grid [place-items:start_center] self-stretch mr-[28px] pt-mx-sm pr-mx-xl pl-[4px] [border-right:1px_solid_var(--border)]",
+  "compact-viewport:mr-[20px] compact-viewport:pr-[22px]",
+  "tablet-viewport:mr-0 tablet-viewport:mb-[20px] tablet-viewport:pt-0 tablet-viewport:pr-0 tablet-viewport:pl-0 tablet-viewport:[border-right:0] phone-viewport:mb-(--mx-space-items)",
+);
+const ledgerDonut = "mx-ledger-donut sticky top-[88px] aspect-square w-[224px] compact-viewport:w-[184px] tablet-viewport:relative tablet-viewport:top-auto";
+
+// The hidden sizing sample uses the same tracks, cells and row geometry as the ledger.
+const ledgerTable = cn(
+  "mx-ledger-table w-full table-fixed border-collapse tabular-nums [--mx-ledger-figure-width:104px] compact-viewport:[--mx-ledger-figure-width:84px]",
+  "[&_:is(th,td)]:pl-[18px] [&_:is(th,td)]:pr-0 [&_:is(th,td)]:text-right [&_:is(th,td)]:whitespace-nowrap",
+  "[&_.mx-ledger-row>:is(th,td)]:py-mx-xs [&_.mx-ledger-row>:is(th,td)]:text-[13px] [&_.mx-ledger-row>:is(th,td)]:font-normal",
+  "[&_:is(th,td):first-child]:pl-0 [&_:is(th,td):first-child]:text-left",
+  "[&_tbody+tbody_.mx-ledger-head_th]:pt-mx-md",
+  "[&_:is(td).mx-ledger-day]:ps-0 [&_:is(td).mx-ledger-day]:whitespace-normal [&_.mx-ledger-day>span:not(.mx-ledger-date)]:inline-block [&_.mx-ledger-day>span:not(.mx-ledger-date)]:[max-inline-size:100%] [&_.mx-ledger-day>span:not(.mx-ledger-date)]:whitespace-nowrap",
+);
+const ledgerHead = cn(
+  "mx-ledger-head [&_th]:pt-0 [&_th]:pb-mx-sm [&_th]:[border-bottom:1px_solid_var(--border)] [&_th]:text-[12px] [&_th]:font-medium [&_th]:text-muted-foreground",
+  "[&_th:first-child]:font-semibold [&_th:first-child]:text-foreground",
+);
+const ledgerRow = "mx-ledger-row cursor-pointer [border-bottom:1px_solid_var(--border)] [transition:background-color_150ms_var(--mx-ease)] last:[border-bottom:0] data-focus:bg-muted hover:bg-muted motion-reduce:[transition:none]";
+const ledgerFocus = "focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2";
+const ledgerLink = cn("mx-ledger-link flex min-w-0 items-center gap-[12px] rounded-(--radius-heat-tile) text-inherit no-underline", ledgerFocus);
+const ledgerDot = "mx-ledger-dot size-2 shrink-0 rounded-full bg-(--mx-dot) data-rest:bg-allocation-rest";
+const ledgerDate = "mx-ledger-date [display:var(--mx-ledger-date-display,inline-block)] me-[var(--mx-ledger-date-gap,6px)]";
+const ledgerPhoneGroup = "mx-ledger-phone-group phone-viewport:[.mx-ledger-phone-group+&]:mt-(--mx-space-items)";
+const ledgerListHeading = cn(
+  "mx-ledger-list-heading phone-viewport:m-[0_0_var(--mx-space-tight)_18px] phone-viewport:flex phone-viewport:items-baseline phone-viewport:justify-between phone-viewport:text-[length:var(--mx-text-label)] phone-viewport:text-muted-foreground",
+  "phone-viewport:[&_:is(h3,.mx-ledger-group-name)]:m-0 phone-viewport:[&_:is(h3,.mx-ledger-group-name)]:text-[length:var(--mx-text-body)] phone-viewport:[&_:is(h3,.mx-ledger-group-name)]:font-semibold phone-viewport:[&_:is(h3,.mx-ledger-group-name)]:text-foreground",
+);
+const ledgerPhoneColumns = "phone-viewport:ml-[18px] phone-viewport:grid phone-viewport:grid-cols-4 phone-viewport:gap-(--mx-space-group)";
+const ledgerListHead = cn(
+  "mx-ledger-list-head", ledgerPhoneColumns,
+  "phone-viewport:[border-bottom:1px_solid_var(--border)] phone-viewport:pb-(--mx-space-group) phone-viewport:text-[length:var(--mx-text-label)] phone-viewport:leading-[1.5] phone-viewport:text-muted-foreground",
+  "phone-viewport:[&_span]:break-keep phone-viewport:[&_span]:wrap-anywhere",
+);
+const ledgerList = "phone-viewport:m-0 phone-viewport:list-none phone-viewport:p-0";
+const ledgerItem = "mx-ledger-item phone-viewport:relative phone-viewport:block phone-viewport:py-(--mx-space-items) phone-viewport:text-inherit phone-viewport:no-underline phone-viewport:[li+&]:[border-top:1px_solid_var(--border)]";
+const ledgerItemHead = cn(
+  "mx-ledger-item-head", ledgerFocus,
+  "phone-viewport:flex phone-viewport:min-w-0 phone-viewport:items-center phone-viewport:gap-mx-sm phone-viewport:after:absolute phone-viewport:after:inset-0 phone-viewport:after:content-['']",
+  "phone-viewport:[&>:is(.mx-instrument,span:not(.mx-ledger-dot))]:flex-1 phone-viewport:[&>:is(.mx-instrument,span:not(.mx-ledger-dot))]:min-w-0",
+  "phone-viewport:[&>strong]:text-[length:var(--mx-text-body)] phone-viewport:[&>strong]:font-semibold phone-viewport:[&>strong]:tabular-nums",
+);
+const ledgerReadings = cn(ledgerPhoneColumns, "phone-viewport:mt-(--mx-space-tight) phone-viewport:mb-0");
+const ledgerReading = "phone-viewport:m-0 phone-viewport:flex phone-viewport:flex-wrap phone-viewport:items-baseline phone-viewport:gap-x-[4px] phone-viewport:gap-y-[2px] phone-viewport:text-[length:var(--mx-text-body)] phone-viewport:whitespace-nowrap phone-viewport:tabular-nums";
 
 function point(angle: number, radius: number) {
   return (100 + radius * Math.sin(angle)).toFixed(2) + " " + (100 - radius * Math.cos(angle)).toFixed(2);
@@ -72,7 +128,7 @@ function FlaggedReading({ facts, kinds, label, value, className, basis, status }
 }) {
   const { locale } = useLocale();
   const matched = facts.filter(fact => kinds.includes(fact.kind));
-  const flag = matched.length > 0 && <i className="mx-ledger-flag"
+  const flag = matched.length > 0 && <i className="mx-ledger-flag mr-mx-xs inline-block size-mx-xs rounded-[50%] bg-loss align-[0.1em] data-[tone=warning]:bg-warning phone-viewport:[.mx-ledger-item_&:not(.mx-ledger-etf_*)]:mr-0 phone-viewport:[.mx-ledger-etf_&]:mr-[4px]"
     data-tone={matched.some(fact => fact.kind === "loss") ? "down" : "warning"} aria-hidden="true" />;
   const result = <span className={className}>{value}</span>;
   if (!matched.length && !basis) return result;
@@ -92,7 +148,7 @@ function figures(row: LedgerRow, t: Copy, when: EvidenceTime) {
       value={percent(row.pnl, true, 1)} className={changeClass(row.pnl, 1)} />,
     score: <FlaggedReading facts={row.facts} kinds={["score", "rsi"]} label={t("技术评分", "Technical score")}
       value={String(row.score ?? "—")} />,
-    tracking: tracking && <span className="mx-ledger-etf">
+    tracking: tracking && <span className="mx-ledger-etf whitespace-nowrap">
       <FlaggedReading facts={row.facts} kinds={["tracking"]} label={t("一年跟踪差", "1-year tracking difference")}
         value={hasTracking ? tracking.display : "—"} basis={tracking.description} status={tracking.status} />
     </span>,
@@ -105,9 +161,9 @@ function figures(row: LedgerRow, t: Copy, when: EvidenceTime) {
 function LedgerColumns() {
   return <colgroup>
     <col />
-    <col className="mx-ledger-figure-column" />
-    <col className="mx-ledger-day-column" />
-    <col span={3} className="mx-ledger-figure-column" />
+    <col className="mx-ledger-figure-column w-(--mx-ledger-figure-width)" />
+    <col className="mx-ledger-day-column w-[calc(var(--mx-ledger-figure-width)+var(--mx-ledger-day-extra,12px))]" />
+    <col span={3} className="mx-ledger-figure-column w-(--mx-ledger-figure-width)" />
   </colgroup>;
 }
 
@@ -163,7 +219,7 @@ export function OverviewHoldings({
   const rowFocus = (row: LedgerRow): Focus => ({ segment: segmentOf(row), label: row.ticker, weight: row.weight });
   const lit = (row: LedgerRow) => (focus?.segment === segmentOf(row) ? "" : undefined);
   const dot = (row: LedgerRow) => (
-    <i className="mx-ledger-dot size-2 shrink-0 rounded-full" aria-hidden="true" data-rest={row.colour === null ? "" : undefined}
+    <i className={ledgerDot} aria-hidden="true" data-rest={row.colour === null ? "" : undefined}
       style={row.colour === null ? undefined : ({ "--mx-dot": palette[row.colour] } as CSSProperties)} />
   );
   const pointer = (next: Focus) => ({ onPointerEnter: () => setFocus(next), onPointerLeave: () => setFocus(null) });
@@ -177,7 +233,7 @@ export function OverviewHoldings({
   };
   return (
     <Panel
-      className="mx-overview-holdings"
+      className="mx-overview-holdings @container/holdings-ledger [&>.mx-panel-heading]:flex-row [&>.mx-panel-heading]:flex-wrap phone:[&>.mx-panel-heading]:mb-[20px] phone:[&>.mx-panel-heading]:items-start phone:[&>.mx-panel-heading]:gap-[12px] phone-viewport:[&>.mx-panel-heading]:items-center"
       title={holdingsLabel}
       help={locale === "zh"
         ? `占比按已投资市值计算，不含现金。最多标记 ${SIGNAL_LIMIT} 只持仓；每只显示所有触及阈值的读数。红色：浮亏 ≥ ${percent(-THRESHOLD.loss, false, 0)}。黄色：技术评分 ≤ ${THRESHOLD.score}、RSI ≥ ${THRESHOLD.rsiHigh} 或 ≤ ${THRESHOLD.rsiLow}、模型空间 ≤ ${percent(THRESHOLD.upside, true, 0)}。基金的一年跟踪差可比且在有效期内，≤ ${signedPoints(THRESHOLD.trackingPp)} 个百分点时标记。“未更新”标记表示跟踪差已过期或日期未验证。`
@@ -194,17 +250,17 @@ export function OverviewHoldings({
       ) : state === "empty" ? (
         <Empty title={t("还没有持仓", "No holdings yet")} />
       ) : (
-        <div className="mx-ledger">
+        <div className={ledgerLayout}>
           <Donut ledger={ledger} palette={palette} focus={focus} setFocus={setFocus} restLabel={restLabel}
             countLabel={countLabel}
             title={locale === "zh" ? countLabel : <>{ledger.count}<small className="ms-1 text-[13px] font-medium tracking-normal text-muted-foreground">{ledger.count === 1 ? "holding" : "holdings"}</small></>} />
-          <Table label={t("持仓配置", "Holdings allocation")} className="mx-ledger-table" containerProps={{ className: "tm-table-wide" }}>
+          <Table label={t("持仓配置", "Holdings allocation")} className={ledgerTable} containerProps={{ className: "tm-table-wide" }}>
             <LedgerColumns />
             {ledger.groups.map(({ kind, rows }) => {
               const groupId = ledgerId + "-" + kind;
               const columns = readingColumns(kind, t, day);
               return <TableBody key={kind} data-asset-class={kind}>
-                <TableRow className="mx-ledger-head">
+                <TableRow className={ledgerHead}>
                   <TableHead scope="col" id={groupId}>{groupLabel(kind)}</TableHead>
                   <TableHead scope="col" id={groupId + "-weight"}>{weightLabel}</TableHead>
                   {columns.map((column) => <TableHead scope="col" key={column.key} id={groupId + "-" + column.key}>{column.label}</TableHead>)}
@@ -214,9 +270,9 @@ export function OverviewHoldings({
                   const rowId = groupId + "-row-" + index;
                   const headers = (column: string) => rowId + " " + groupId + "-" + column;
                   return (
-                    <TableRow className="mx-ledger-row" key={row.ticker} {...pointer(rowFocus(row))} onClick={open} data-focus={lit(row)}>
+                    <TableRow className={ledgerRow} key={row.ticker} {...pointer(rowFocus(row))} onClick={open} data-focus={lit(row)}>
                       <TableHead scope="row" id={rowId} headers={groupId}>
-                        <Link className="mx-ledger-link" href={row.href} {...keys(rowFocus(row))}>
+                        <Link className={ledgerLink} href={row.href} {...keys(rowFocus(row))}>
                           {dot(row)}
                           <SecurityPeek ticker={row.ticker} position={{ valueGbp: row.value, weightPct: row.weight }}
                             session={{
@@ -230,7 +286,7 @@ export function OverviewHoldings({
                       </TableHead>
                       <TableCell headers={headers("weight")}>{percent(row.weight)}</TableCell>
                       {columns.map(({ key }) => <TableCell key={key} className={key === "day" ? "mx-ledger-day" : undefined} headers={headers(key)}>
-                        {key === "day" && row.dayDate && <span className="mx-ledger-date"><Tag tone="warn">{dayLabel(row.dayDate)}</Tag></span>}
+                        {key === "day" && row.dayDate && <span className={ledgerDate}><Tag tone="warn">{dayLabel(row.dayDate)}</Tag></span>}
                         {cells[key]}
                       </TableCell>)}
                     </TableRow>
@@ -240,32 +296,32 @@ export function OverviewHoldings({
             })}
           </Table>
           {/* Phones keep name and weight above the figures; each group introduces its own columns. */}
-          <div className="mx-ledger-list tm-table-compact">
+          <div className={"mx-ledger-list " + compactTableClass}>
             {ledger.groups.map(({ kind, rows }) => {
               const headingId = ledgerId + "-phone-" + kind;
               const columns = readingColumns(kind, t, day);
-              return <section key={kind} className="mx-ledger-phone-group" aria-labelledby={headingId} data-asset-class={kind}>
-                <div className="mx-ledger-list-heading">
+              return <section key={kind} className={ledgerPhoneGroup} aria-labelledby={headingId} data-asset-class={kind}>
+                <div className={ledgerListHeading}>
                   <h3 id={headingId}>{groupLabel(kind)}</h3>
                   <span aria-hidden="true">{weightLabel}</span>
                 </div>
-                <div className="mx-ledger-list-head" aria-hidden="true">
+                <div className={ledgerListHead} aria-hidden="true">
                   {columns.map((column) => <span key={column.key}>{column.short}</span>)}
                 </div>
-                <ol role="list">
+                <ol role="list" className={ledgerList}>
                   {rows.map((row) => {
                     const cells = figures(row, t, when);
                     return (
-                      <li className="mx-ledger-item" key={row.ticker}>
-                          <Link className="mx-ledger-item-head" href={row.href} {...keys(rowFocus(row))}>
+                      <li className={ledgerItem} key={row.ticker}>
+                          <Link className={ledgerItemHead} href={row.href} {...keys(rowFocus(row))}>
                             {dot(row)}
                             <Instrument ticker={row.ticker} name={row.name} isin={row.isin} small />
                             <strong><span className="sr-only">{weightLabel} </span>{percent(row.weight)}</strong>
                           </Link>
-                          <dl>
+                          <dl className={ledgerReadings}>
                             {columns.map(({ key, label }) => <div key={key}>
                               <dt className="sr-only">{key === "day" ? dayLabel(row.dayDate ?? ledger.columnDay) : label}</dt>
-                              <dd>
+                              <dd className={ledgerReading}>
                                 {key === "day" && row.dayDate && <Tag tone="warn">{dayLabel(row.dayDate)}</Tag>}
                                 {cells[key]}
                               </dd>
@@ -307,9 +363,9 @@ function LedgerPlaceholder({ rows, savedHeight, savedWidth }: { rows?: LedgerRow
   const count = rows && rows.stocks + rows.funds;
   const groups = rows && Number(rows.stocks > 0) + Number(rows.funds > 0);
   if (count === 0) return <Skeleton className="mx-ledger-rows-placeholder" style={{ height }} />;
-  return <div ref={placeholder} className="mx-ledger mx-ledger-pending" aria-hidden="true" data-measured={height !== undefined || undefined}
+  return <div ref={placeholder} className={cn(ledgerLayout, "mx-ledger-pending [html[data-mx-boot-ledger=empty]_[data-layout-bootstrap]_&]:block")} aria-hidden="true" data-measured={height !== undefined || undefined}
     style={{ height, "--mx-ledger-rows": count, "--mx-ledger-groups": groups } as CSSProperties}>
-    <div className="mx-ledger-chart"><Skeleton className="mx-ledger-donut mx-ledger-donut-placeholder" /></div>
+    <div className={cn(ledgerChart, "[html[data-mx-boot-ledger=empty]_[data-layout-bootstrap]_&]:hidden")}><Skeleton className={cn(ledgerDonut, "mx-ledger-donut-placeholder")} /></div>
     <Skeleton className="mx-ledger-rows-placeholder" />
     {(height === undefined || !!dateTagged) && <div ref={probe} className="mx-ledger-probe">
       <LedgerSizingSample />
@@ -326,36 +382,36 @@ function LedgerSizingSample() {
     <span className="mx-monogram" /><span><strong>0</strong><span className="mx-instrument-name">0</span></span>
   </span>;
   return <>
-    {["single", "both"].map(sample => <Table key={sample} className="mx-ledger-table" containerProps={{ className: "tm-table-wide" }} data-probe-table={sample}>
+    {["single", "both"].map(sample => <Table key={sample} className={ledgerTable} containerProps={{ className: "tm-table-wide" }} data-probe-table={sample}>
       <LedgerColumns />
       {kinds.slice(0, sample === "both" ? 2 : 1).map(kind => <TableBody key={kind}>
-        <TableRow className="mx-ledger-head">{Array.from({ length: 6 }, (_, index) => <TableHead scope="row" key={index}>0</TableHead>)}</TableRow>
-        {samples.map((tagged, index) => <TableRow key={index} className="mx-ledger-row" data-probe-tagged={tagged || undefined}>
-          <TableHead scope="row"><span className="mx-ledger-link"><i className="mx-ledger-dot size-2 shrink-0 rounded-full" />{instrument}</span></TableHead>
+        <TableRow className={ledgerHead}>{Array.from({ length: 6 }, (_, index) => <TableHead scope="row" key={index}>0</TableHead>)}</TableRow>
+        {samples.map((tagged, index) => <TableRow key={index} className={ledgerRow} data-probe-tagged={tagged || undefined}>
+          <TableHead scope="row"><span className={ledgerLink}><i className={ledgerDot} />{instrument}</span></TableHead>
           <TableCell>0</TableCell>
-          <TableCell className="mx-ledger-day">{tagged && <span className="mx-ledger-date"><Tag tone="warn">19 Nov</Tag></span>}<span>+1.00%</span></TableCell>
+          <TableCell className="mx-ledger-day">{tagged && <span className={ledgerDate}><Tag tone="warn">19 Nov</Tag></span>}<span>+1.00%</span></TableCell>
           {Array.from({ length: 3 }, (_, cell) => <TableCell key={cell}>0</TableCell>)}
         </TableRow>)}
       </TableBody>)}
     </Table>)}
     {(["en", "zh"] as const).map(locale => {
       const t = (zh: string, en: string) => locale === "zh" ? zh : en;
-      return <div key={locale} className="mx-ledger-list tm-table-compact" data-probe-phone={locale} lang={locale}>
-        {kinds.map(kind => <div key={kind} className="mx-ledger-phone-group" data-asset-class={kind}>
-          <div className="mx-ledger-list-heading">
+      return <div key={locale} className={"mx-ledger-list " + compactTableClass} data-probe-phone={locale} lang={locale}>
+        {kinds.map(kind => <div key={kind} className={ledgerPhoneGroup} data-asset-class={kind}>
+          <div className={ledgerListHeading}>
             <span className="mx-ledger-group-name">{kind === "funds" ? t("基金", "Funds") : t("股票", "Stocks")}</span>
             <span>{t("占比", "Weight")}</span>
           </div>
-          <div className="mx-ledger-list-head">
+          <div className={ledgerListHead}>
             {readingColumns(kind, t, t("今日", "Today")).map(column => <span key={column.key}>{column.short}</span>)}
           </div>
-          <ol role="list">{samples.map((tagged, index) => <li key={index} className="mx-ledger-item" data-probe-tagged={tagged || undefined}>
-            <span className="mx-ledger-item-head"><i className="mx-ledger-dot size-2 shrink-0 rounded-full" />{instrument}<strong>0</strong></span>
-            <dl>
-              <div><dt className="sr-only">0</dt><dd>
+          <ol role="list" className={ledgerList}>{samples.map((tagged, index) => <li key={index} className={ledgerItem} data-probe-tagged={tagged || undefined}>
+            <span className={ledgerItemHead}><i className={ledgerDot} />{instrument}<strong>0</strong></span>
+            <dl className={ledgerReadings}>
+              <div><dt className="sr-only">0</dt><dd className={ledgerReading}>
                 {tagged && <Tag tone="warn">{t("11月19日", "19 Nov")}</Tag>}<span>+1.00%</span>
               </dd></div>
-              {Array.from({ length: 3 }, (_, cell) => <div key={cell}><dt className="sr-only">0</dt><dd>0</dd></div>)}
+              {Array.from({ length: 3 }, (_, cell) => <div key={cell}><dt className="sr-only">0</dt><dd className={ledgerReading}>0</dd></div>)}
             </dl>
           </li>)}</ol>
         </div>)}
@@ -392,11 +448,12 @@ function Donut({ ledger, palette, focus, setFocus, title, countLabel, restLabel 
   const spoken = countLabel + t("，", ", ") + currency(ledger.total) + t("：", ": ")
     + segments.map((segment) => segment.label + " " + percent(segment.weight)).join(t("，", ", "));
   return (
-    <div className="mx-ledger-chart">
-      <div className="mx-ledger-donut" role="img" aria-label={t("持仓分布，", "Allocation, ") + spoken}>
-        <svg viewBox="0 0 200 200" data-focus={focus ? "" : undefined} aria-hidden="true">
+    <div className={ledgerChart}>
+      <div className={ledgerDonut} role="img" aria-label={t("持仓分布，", "Allocation, ") + spoken}>
+        <svg className="block size-full [&[data-focus]_path[data-current]]:stroke-foreground [&[data-focus]_path[data-current]]:stroke-[2px]" viewBox="0 0 200 200" data-focus={focus ? "" : undefined} aria-hidden="true">
           {paths.map((segment) => (
             <path key={segment.key} d={segment.d}
+              className="fill-(--mx-dot) data-rest:fill-allocation-rest data-rest:stroke-muted-foreground data-rest:stroke-[1px] motion-reduce:[transition:none]"
               data-rest={segment.colour ? undefined : ""}
               data-current={focus?.segment === segment.key ? "" : undefined}
               style={segment.colour ? ({ "--mx-dot": segment.colour } as CSSProperties) : undefined}

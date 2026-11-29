@@ -46,12 +46,63 @@ import { documentTitle, useDocumentTitle } from "./document-title";
 import { useBrowserOnline } from "@/ui/query-client";
 import { useIndexCatalog } from "./market-indices-data";
 import { useListedIndices } from "./listed-indices";
-import { NavigationGroup, NavigationHint, NavigationIcon, railLink } from "./navigation-group";
+import { NavigationGroup, NavigationHint, NavigationIcon, mobileDockLink, railLink, shellFocus, skipLink } from "./navigation-group";
 import {
   findsSecurity, needsSecurity, pageAliases, recentVisit, rememberVisit, searchWorkspace,
   type SearchIndex, type SearchResult,
 } from "./command-search";
 import { CommandPalette, type CommandResult } from "./command-palette";
+
+const workspace = [
+  "mx-app min-h-dvh [--shell-rail-width:76px] [--shell-page-gutter:34px] [--shell-page-top:20px] [--shell-page-bottom:44px]",
+  "min-[1600px]:[--shell-page-gutter:48px] min-[1600px]:[--shell-page-top:24px] min-[1600px]:[--shell-page-bottom:48px]",
+  "compact-viewport:[--shell-page-gutter:26px] compact-viewport:[--shell-page-top:16px] compact-viewport:[--shell-page-bottom:26px]",
+  "dock-viewport:[--shell-rail-width:0px] dock-viewport:[--shell-page-gutter:18px] dock-viewport:[--shell-page-top:26px] dock-viewport:[--shell-page-bottom:32px]",
+  "phone-viewport:[--shell-page-gutter:var(--mx-space-panel)] phone-viewport:[--shell-page-top:var(--mx-space-panel)]",
+].join(" ");
+
+const sidebar = [
+  "mx-sidebar fixed inset-y-0 left-0 z-(--z-nav) flex [inline-size:var(--shell-rail-width)] flex-col overflow-y-auto",
+  "[scroll-padding-block:8px] [border-inline-end:1px_solid_var(--sidebar-border)] bg-sidebar px-[12px] pt-mx-lg pb-mx-md text-sidebar-foreground",
+  "dock-viewport:hidden app-chrome:pt-[36px]",
+].join(" ");
+
+const topbar = [
+  "mx-topbar sticky inset-bs-0 z-(--z-sticky) flex [min-block-size:var(--shell-topbar-height)] items-center justify-between gap-[14px]",
+  "[border-bottom:1px_solid_transparent] bg-background px-(--shell-page-gutter) [transition:border-color_var(--motion-fast)]",
+  "in-[html[data-scrolled]]:border-b-border",
+  "dock-viewport:gap-[8px] dock-viewport:pt-(--shell-safe-top) dock-viewport:pl-[max(8px,var(--shell-safe-left))] dock-viewport:pr-[max(8px,var(--shell-safe-right))]",
+  "landscape-dock:inset-bs-[calc(var(--shell-sticky-height)-var(--shell-topbar-height))]",
+  "app-chrome:z-[120] app-chrome:has-[:is(.mx-assistant-trigger,.mx-tag)]:pt-[28px]",
+].join(" ");
+
+const topbarTitle = [
+  "block truncate font-semibold opacity-0 [transform:translateY(4px)] [transition:opacity_var(--motion-base),transform_var(--motion-base)]",
+  "in-[html[data-scrolled]]:opacity-100 in-[html[data-scrolled]]:[transform:none] motion-reduce:[transform:none]",
+].join(" ");
+
+const topbarPreference = "mx-topbar-preference dock-viewport:hidden!";
+const menuContent = [
+  "[max-inline-size:min(var(--available-width,100vw),calc(100vw-max(8px,var(--shell-safe-left))-max(8px,var(--shell-safe-right))))]",
+  "[max-block-size:min(var(--available-height,100dvh),calc(100dvh-var(--shell-topbar-height)-var(--shell-dock-clearance)-8px))]",
+].join(" ");
+const menuItem = "[min-block-size:36px] pointer-coarse:[min-block-size:44px] [overflow-wrap:anywhere] outline-offset-2 " + shellFocus;
+
+const main = [
+  "m-auto [max-inline-size:1800px] [padding-block:var(--shell-page-top)_var(--shell-page-bottom)]",
+  "pl-[max(var(--shell-page-gutter),var(--shell-safe-left))] pr-[max(var(--shell-page-gutter),var(--shell-safe-right))]",
+  "[min-block-size:calc(100dvh-var(--shell-topbar-height)-var(--shell-dock-clearance))] outline-none",
+  "phone-viewport:text-[length:var(--mx-text-body)] phone-viewport:font-normal phone-viewport:leading-[1.5]",
+].join(" ");
+
+const mobileDock = [
+  "mx-mobile-dock hidden dock-viewport:fixed dock-viewport:inset-x-0 dock-viewport:bottom-0 dock-viewport:z-(--z-nav) dock-viewport:flex",
+  "dock-viewport:[border-top:1px_solid_var(--border)]",
+  "dock-viewport:pt-[5px] dock-viewport:pb-[calc(6px+var(--shell-safe-bottom))]",
+  "dock-viewport:pl-[max(8px,var(--shell-safe-left))] dock-viewport:pr-[max(8px,var(--shell-safe-right))]",
+  "narrow-english-dock:pl-(--shell-safe-left) narrow-english-dock:pr-(--shell-safe-right)",
+  "landscape-dock:pt-px landscape-dock:pb-[calc(2px+var(--shell-safe-bottom))]",
+].join(" ");
 
 function SearchRouteObserver({ onChange }: { onChange: (search: string) => void }) {
   const params = useSearchParams();
@@ -402,7 +453,7 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
       onValueChange={(value) => { if (isColorScheme(value)) setColorScheme(value); }}
     >
       {appearances.map((item) => (
-        <DropdownMenuRadioItem key={item.value} value={item.value} closeOnClick>
+        <DropdownMenuRadioItem key={item.value} value={item.value} className={menuItem} closeOnClick>
           <item.Icon size={18} className="size-[18px]" aria-hidden="true" />
           {item.label}
         </DropdownMenuRadioItem>
@@ -415,12 +466,12 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
   const theme = (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger
-        className={buttonVariants({ variant: "ghost", size: "icon", className: "mx-topbar-preference" })}
+        className={buttonVariants({ variant: "ghost", size: "icon", className: topbarPreference + " " + shellFocus })}
         aria-label={t("选择外观", "Choose appearance")}
       >
         <Contrast size={20} aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="mx-appearance-menu">{appearanceItems}</DropdownMenuContent>
+      <DropdownMenuContent align="end" className={"mx-appearance-menu w-[190px] " + menuContent}>{appearanceItems}</DropdownMenuContent>
     </DropdownMenu>
   );
   // Phones reach the six main pages from the dock. This one menu holds only
@@ -428,19 +479,19 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
   const more = (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger
-        className={buttonVariants({ variant: "ghost", size: "icon", className: "mx-topbar-more" })}
+        className={buttonVariants({ variant: "ghost", size: "icon", className: "mx-topbar-more hidden! dock-viewport:inline-flex! app-chrome:hidden! " + shellFocus })}
         aria-label={t("更多", "More")}
       >
         <Ellipsis size={20} aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="mx-more-menu">
+      <DropdownMenuContent align="end" className={"mx-more-menu w-[220px] " + menuContent}>
         {navigation.filter((n) => n.group === 2).map((n) => (
           <DropdownMenuItem
             key={n.href}
             nativeButton={false}
             render={<Link href={n.href} />}
             aria-current={active?.href === n.href ? "page" : undefined}
-            className="no-underline aria-[current=page]:font-semibold"
+            className={"no-underline aria-[current=page]:font-semibold " + menuItem}
           >
             <n.icon size={18} className="size-[18px]" aria-hidden="true" />
             {n.label}
@@ -451,6 +502,7 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
           <>
             <DropdownMenuSeparator role="separator" />
             <DropdownMenuItem
+              className={menuItem}
               aria-label={nextLocale.action}
               onClick={() => setLocale(nextLocale.value)}
             >
@@ -487,7 +539,7 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
       offset={position === "right" ? 12 : 8}
     >
       <Button
-        className={className}
+        className={className + " " + shellFocus}
         variant="ghost"
         size="icon"
         data-search-trigger
@@ -507,47 +559,47 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
     </Tip>
   );
   return (
-    <div className={desktop ? "mx-app mx-desktop-app" : "mx-app"} data-assistant-open={assistant.open || undefined}>
+    <div className={desktop ? workspace + " mx-desktop-app app-chrome:[--shell-page-top:20px]" : workspace} data-assistant-open={assistant.open || undefined}>
       <Suspense fallback={null}><SearchRouteObserver onChange={setRouteSearch} /></Suspense>
-      <a className="mx-skip" href="#main-content" inert={assistantOverlay || undefined}>
+      <a className={skipLink} href="#main-content" inert={assistantOverlay || undefined}>
         {t("跳到正文", "Skip to content")}
       </a>
-      <aside className="mx-sidebar" inert={assistantOverlay || undefined}>
+      <aside className={sidebar} inert={assistantOverlay || undefined}>
         <Link
           href="/"
-          className={buttonVariants({ variant: "ghost", size: "icon", className: "mx-brand" })}
+          className={buttonVariants({ variant: "ghost", size: "icon", className: "mx-brand self-center [margin-block-end:24px] app-chrome:hidden! " + shellFocus })}
           aria-label={t("Trading Max · 组合总览", "Trading Max · Overview")}
         >
-          <BrandMark size={32} className="mx-brand-symbol" />
+          <BrandMark size={32} className="mx-brand-symbol block shrink-0" />
         </Link>
-        {desktop && searchTrigger("mx-sidebar-search", "right")}
+        {desktop && searchTrigger("mx-sidebar-search hidden! self-center w-[48px]! min-w-[48px]! h-[48px]! p-0! app-chrome:flex! app-chrome:[margin-block:4px_8px] app-chrome:text-sidebar-foreground!", "right")}
         <nav aria-label={t("主导航", "Primary navigation")}>
           {links([0, 1])}
         </nav>
-        <div className="mx-sidebar-bottom">
-          {desktop ? <DesktopStatus localWorkspace={localWorkspace} demonstration={demonstration} /> : <nav aria-label={t("工作区管理", "Workspace management")}>
+        <div className="mx-sidebar-bottom mt-auto pt-mx-lg">
+          {desktop ? <DesktopStatus localWorkspace={localWorkspace} demonstration={demonstration} /> : <nav className="[border-top:1px_solid_var(--sidebar-border)] pt-[12px]" aria-label={t("工作区管理", "Workspace management")}>
             {links([2])}
           </nav>}
         </div>
 
       </aside>
-      <div className="mx-content" inert={assistantOverlay || undefined}>
-        <header className="mx-topbar" ref={topbarRef}>
-          <div className="mx-topbar-title">
-            <span className="mx-topbar-workspace">
+      <div className="mx-content ms-(--shell-rail-width) [padding-block-end:var(--shell-dock-clearance)]" inert={assistantOverlay || undefined}>
+        <header className={topbar} ref={topbarRef}>
+          <div className="mx-topbar-title [min-inline-size:0] flex-[1] text-[0.8125rem]">
+            <span className="mx-topbar-workspace hidden">
               {profile.data?.displayName ||
                 t("工作区", "Workspace")}
             </span>
-            <span className="mx-breadcrumb-divider" aria-hidden="true">/</span>
-            <strong>{active?.label}</strong>
+            <span className="mx-breadcrumb-divider hidden" aria-hidden="true">/</span>
+            <strong className={topbarTitle}>{active?.label}</strong>
           </div>
-          <div className="mx-topbar-actions">
+          <div className="mx-topbar-actions flex items-center gap-[4px] app-chrome:[&>:not(.mx-assistant-trigger,.mx-tag)]:hidden!">
             {demonstration && <Tag>{t("演示数据", "Demo data")}</Tag>}
             <AssistantEntry />
             {searchTrigger("mx-topbar-search", "bottom-end")}
             {/* In the App, language lives in workspace preferences and appearance follows macOS. */}
             {!desktop && <Button
-              className="mx-topbar-preference"
+              className={topbarPreference + " " + shellFocus}
               variant="ghost"
               size="icon"
               aria-label={nextLocale.action}
@@ -559,24 +611,24 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
             {more}
           </div>
         </header>
-        <main ref={mainRef} id="main-content" tabIndex={-1} onFocus={revealPageFocus}>
+        <main className={main} ref={mainRef} id="main-content" tabIndex={-1} onFocus={revealPageFocus}>
           {children}
         </main>
       </div>
       <AssistantPanel overlay={compactAssistant} page={active?.href.slice(1) || "overview"} scopeLabel={active?.label ?? t("工作区", "Workspace")} searchOpen={searchOpen} />
       <nav inert={assistantOverlay || undefined}
-        className="mx-mobile-dock"
+        className={mobileDock}
         ref={dockRef}
         aria-label={t("快捷导航", "Quick navigation")}
       >
-        <NavigationGroup activeHref={active && active.group < 2 ? active.href : undefined}>
+        <NavigationGroup dock activeHref={active && active.group < 2 ? active.href : undefined}>
         {navigation
           .filter((n) => n.group < 2)
           .map((n) => (
             <Link
               key={n.href}
               href={n.href}
-              className={buttonVariants({ variant: "ghost", className: "mx-mobile-dock-link" })}
+              className={mobileDockLink}
               aria-current={active?.href === n.href ? "page" : undefined}
             >
               <NavigationIcon icon={n.icon} />

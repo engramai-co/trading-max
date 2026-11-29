@@ -3,6 +3,7 @@
 import * as React from "react"
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog"
 import { cn } from "@/lib/utils"
+import { backdropClass, modalLayerClass, modalSurfaceClass } from "./overlay-styles"
 
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
@@ -20,7 +21,7 @@ function SheetClose({ ...props }: SheetPrimitive.Close.Props) {
 }
 
 function SheetPortal({ ...props }: SheetPrimitive.Portal.Props) {
-  return <SheetPrimitive.Portal className="tm-modal-layer" data-slot="sheet-portal" {...props} />
+  return <SheetPrimitive.Portal className={modalLayerClass} data-slot="sheet-portal" {...props} />
 }
 
 function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
@@ -28,7 +29,7 @@ function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
     <SheetPrimitive.Backdrop
       data-slot="sheet-overlay"
       className={cn(
-        "tm-overlay-backdrop",
+        backdropClass,
         className
       )}
       {...props}
@@ -55,7 +56,9 @@ function SheetContent({
         data-slot="sheet-content"
         data-side={side}
         className={cn(
-          "tm-overlay-surface tm-overlay-sheet",
+          modalSurfaceClass,
+          "tm-overlay-sheet [--tm-overlay-padding:24px] inset-y-0 [&:not(.mx-exposure-sheet-docked)]:right-0 left-auto max-h-dvh border w-[min(var(--tm-overlay-width,500px),100%)] [border-radius:var(--radius-dialog)_0_0_var(--radius-dialog)]",
+          "[&:is([data-starting-style],[data-ending-style])]:[transform:translateX(24px)] motion-reduce:[&:is([data-starting-style],[data-ending-style])]:[transform:none]",
           className
         )}
         {...props}

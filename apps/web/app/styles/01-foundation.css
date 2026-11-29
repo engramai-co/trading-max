@@ -118,9 +118,3 @@ h3,
 p {
   margin: 0;
 }
-.mx-mark-ink {
-  fill: var(--mx-ink);
-}
-.mx-mark-accent {
-  fill: var(--mx-mark-accent);
-}

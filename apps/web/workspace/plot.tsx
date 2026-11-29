@@ -3,6 +3,8 @@
 import { Button, CloseButton } from "@/components/ui/button";
 import { Toolbar } from "@base-ui/react/toolbar";
 import { ChartToolbar } from "./chart-toolbar";
+import { cn } from "@/lib/utils";
+import { modalSurfaceClass } from "@/components/ui/overlay-styles";
 import { Dialog, DialogOverlay, DialogPortal, DialogSurface } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useBreakpoint } from "@/lib/hooks";
@@ -533,11 +535,11 @@ export function Plot({
       <span role="status" className="sr-only">{announced}</span>
     </div>}
     <div className="mx-plot-frame relative min-w-0" ref={plotBox}>
-    {stripShown && stripReading && <div className="mx-chart-strip" data-below={expanded || undefined} ref={strip}>
+    {stripShown && stripReading && <div className="mx-chart-strip absolute inset-x-0 bottom-[calc(100%+4px+var(--mx-strip-lift,0px))] z-(--mx-overlay-z) data-below:top-[calc(100%+4px)] data-below:bottom-auto data-docked-inside:top-(--mx-strip-offset) data-docked-inside:bottom-auto data-docked:fixed data-docked:top-(--mx-strip-top) data-docked:right-auto data-docked:bottom-auto data-docked:left-(--mx-strip-left) data-docked:w-(--mx-strip-width)" data-below={expanded || undefined} ref={strip}>
       <div aria-hidden="true"><ReadingCard reading={stripReading} variant="strip" /></div>
       <CloseButton iconSize={18} className="absolute top-1/2 right-1 size-11 -translate-y-1/2" aria-label={t("关闭读数", "Close reading")} onClick={pin ? pin.onClose : dismiss} />
     </div>}
-    <div className="mx-plot" style={{ height: expanded ? `max(${height}px, calc(100dvh - 180px))` : height }}>
+    <div className="mx-plot relative w-full min-w-0" style={{ height: expanded ? `max(${height}px, calc(100dvh - 180px))` : height }}>
       {overlay}
       <div
         role="group"
@@ -738,16 +740,16 @@ export function Plot({
         style={{ height: "100%", width: "100%", touchAction: readout || expanded || customGestures ? "pan-y" : undefined }}
       />
       {onBrush && brushPixels && <div aria-hidden="true" className="mx-chart-brush" style={{left:Math.min(...brushPixels),width:Math.abs(brushPixels[1]-brushPixels[0])}}/>}
-      {readout && <div className="mx-chart-cursor" ref={cursor} aria-hidden="true" />}
-      {readout?.marks && <div className="mx-chart-marks" ref={marksLayer} aria-hidden="true">
-        {marks.map((mark, index) => <span key={index} className="mx-chart-mark" style={{ "--mark": mark.colour } as CSSProperties} />)}
+      {readout && <div className="mx-chart-cursor absolute inset-[12px_auto_28px_0] invisible pointer-events-none [border-inline-start:1px_solid_var(--mx-muted)]" ref={cursor} aria-hidden="true" />}
+      {readout?.marks && <div className="mx-chart-marks absolute inset-0 pointer-events-none" ref={marksLayer} aria-hidden="true">
+        {marks.map((mark, index) => <span key={index} className="mx-chart-mark absolute -top-[3px] -left-[3px] size-mx-xs rounded-[50%] bg-(--mark) shadow-[0_0_0_2px_var(--mx-surface)] invisible" style={{ "--mark": mark.colour } as CSSProperties} />)}
       </div>}
-      {readout && !touchLayout && <div className="mx-chart-popup" ref={popup} aria-hidden="true">
+      {readout && !touchLayout && <div className="mx-chart-popup absolute top-0 left-0 z-4 invisible pointer-events-none max-w-[calc(100%-8px)]" ref={popup} aria-hidden="true">
         {shown && <ReadingCard reading={shown} />}
       </div>}
-      {status !== "ready" && <div className="mx-plot-loading">
+      {status !== "ready" && <div className="mx-plot-loading absolute inset-0">
         {status === "loading" ? <Pending shape="chart" label={t("正在绘制图表…", "Preparing chart…")} />
-          : <Button variant="outline" className="mx-plot-retry" type="button" onClick={retry}>{t("重试绘图", "Retry chart")}</Button>}
+          : <Button variant="outline" className="mx-plot-retry absolute inset-[50%_auto_auto_50%] [translate:-50%_-50%]" type="button" onClick={retry}>{t("重试绘图", "Retry chart")}</Button>}
       </div>}
       <span id={description} className="sr-only">
         {keyboardPanes && t("上下方向键切换收益与回撤。", "Use the up and down arrows to switch between returns and drawdown.")}{" "}
@@ -786,7 +788,11 @@ export function Plot({
     }}>
       <DialogPortal container={chartPortal}>
         <DialogOverlay />
-        <DialogSurface className="tm-chart-dialog tm-overlay-surface" aria-modal="true" aria-label={label}
+        <DialogSurface className={cn(modalSurfaceClass,
+          "tm-chart-dialog inset-0 block max-h-dvh overflow-auto overscroll-contain border-0 rounded-none",
+          "pbs-[max(16px,env(safe-area-inset-top))] pbe-[max(16px,env(safe-area-inset-bottom))]",
+          "ps-[max(16px,env(safe-area-inset-left))] pe-[max(16px,env(safe-area-inset-right))]",
+        )} aria-modal="true" aria-label={label}
           initialFocus={closeTrigger} finalFocus={fullscreenTrigger}>
           {expanded ? content : null}
         </DialogSurface>

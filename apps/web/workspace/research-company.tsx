@@ -1,5 +1,7 @@
 "use client";
 
+import { researchTechnicalDisclosureClass } from "./research-styles";
+
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { SearchInput } from "@/components/ui/search-input";
 import { useLocale } from "@/components/locale-provider";
@@ -52,8 +54,8 @@ export function TechnicalView({ data, embedded = false }: { data: ResearchLensSn
       ? object(tech.relativeStrength?.[benchmark + "_63d"])
       : {};
   const more = (title: string, rows: Array<[string, string]>) => (
-    <details className="mx-technical-more">
-      <summary>{title}</summary>
+    <details className="mx-technical-more mt-3.5 text-[12px]">
+      <summary className={researchTechnicalDisclosureClass + " cursor-pointer py-1.5 pointer-coarse:py-[11px]"}>{title}</summary>
       <Facts rows={rows} />
     </details>
   );
@@ -70,7 +72,7 @@ export function TechnicalView({ data, embedded = false }: { data: ResearchLensSn
     });
   return (
     <Panel
-      className={embedded ? "mx-tech-raw" : undefined}
+      className={embedded ? "mx-tech-raw border-0 bg-transparent p-0 pt-6 shadow-none phone-viewport:p-[var(--mx-space-panel)]" : undefined}
       title={t("技术数据", "Technical data")}
       action={
         <span className="mx-unit">
@@ -82,7 +84,7 @@ export function TechnicalView({ data, embedded = false }: { data: ResearchLensSn
         "Readings use adjusted daily bars as of this date, which may differ from the latest header quote. Averages use session closes; prior 20-session highs and lows exclude the current bar. Indicators describe prices, not trade recommendations.",
       )}
     >
-      <div className="mx-technical-grid">
+      <div className="mx-technical-grid grid grid-cols-2 gap-x-10 gap-y-7 [&>section]:min-w-0 [&_h3]:mt-0 [&_h3]:mr-0 [&_h3]:mb-3 [&_h3]:ml-0 [&_h3]:text-[15px] [&_h3]:font-semibold [&_.mx-facts>div]:py-2.5 [@media(max-width:700px)]:grid-cols-1 [@media(max-width:700px)]:[&>section+section]:border-t [@media(max-width:700px)]:[&>section+section]:border-border [@media(max-width:700px)]:[&>section+section]:pt-5">
         <section>
           <h3>{t("表现与位置", "Performance & levels")}</h3>
           <Facts
@@ -105,7 +107,7 @@ export function TechnicalView({ data, embedded = false }: { data: ResearchLensSn
               ],
             ]}
           />
-          <Table label={t("日均线", "Daily SMA")} className="mx-technical-ma">
+          <Table label={t("日均线", "Daily SMA")} className="mx-technical-ma mt-3 w-full border-collapse text-[12px] tabular-nums [&_:is(th,td)]:border-b [&_:is(th,td)]:border-border [&_:is(th,td)]:px-0 [&_:is(th,td)]:py-2.5 [&_:is(th,td)]:text-right [&_th:first-child]:text-left [&_thead_th]:font-medium [&_thead_th]:text-muted-foreground">
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">{t("日均线", "Daily SMA")}</TableHead>
@@ -536,9 +538,9 @@ export function FinancialStatements({
           />
         )}
       </div>
-      <div className="mx-toolbar mx-statement-filter">
+      <div className="mx-toolbar mx-statement-filter mb-5">
         <SearchInput
-          className="mx-research-filter"
+          className="mx-research-filter phone-viewport:w-full"
           aria-label={t("查找报表科目", "Find a statement line")}
           placeholder={t("查找科目…", "Find a line item…")}
           value={lineFilter}
@@ -552,7 +554,7 @@ export function FinancialStatements({
       </div>
       {rows.length && dates.length ? (
         <>
-          <Table containerProps={{ className: "mx-table-wrap" }} label={t("数据表格", "Data table")} className="mx-table mx-statements">
+          <Table containerProps={{ className: "mx-table-wrap" }} label={t("数据表格", "Data table")} className="mx-table mx-statements min-w-[550px] phone-viewport:[@media_screen]:min-w-full [&_:is(th,td)]:py-3.5 [&_tbody_th]:sticky [&_tbody_th]:left-0 [&_tbody_th]:min-w-[200px] [&_tbody_th]:max-w-[300px] [&_tbody_th]:bg-card! phone-viewport:[&_tbody_th]:min-w-[118px] phone-viewport:[&_tbody_th]:max-w-[140px] phone-viewport:[&_tbody_th]:whitespace-normal">
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">{t("会计科目", "Line item")}</TableHead>

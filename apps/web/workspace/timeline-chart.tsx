@@ -175,10 +175,10 @@ export function TimelineChart({
           if (a!=null && b!=null) onBrush(dates[a], dates[b]);
         })}
       overlay={moneyLayout && <>
-        <div className="mx-money-timeline-heading" style={{ top: moneyLayout.valueHeading }}>
+        <div className="mx-money-timeline-heading absolute inset-x-0 pointer-events-none" style={{ top: moneyLayout.valueHeading }}>
           <Legend items={layers[1].lines.map((line, index) => ({ label: line.name, dashed: line.dashed, dash: line.dash, colour: timelineLineColour(colours, 1, index, line) }))} />
         </div>
-        <div className="mx-money-timeline-heading" style={{ top: moneyLayout.drawdownHeading }}>{drawdownHeading}</div>
+        <div className="mx-money-timeline-heading absolute inset-x-0 pointer-events-none" style={{ top: moneyLayout.drawdownHeading }}>{drawdownHeading}</div>
       </>}
       readout={readout}
       height={plotHeight}
@@ -188,9 +188,9 @@ export function TimelineChart({
   );
   return (
     <>
-      {moneyLayout ? <div className="mx-money-timeline">{plot}</div> : plot}
+      {moneyLayout ? <div className="mx-money-timeline relative">{plot}</div> : plot}
       {sourceKeys.length > 0 && (
-        <div className="mx-chart-legend mx-source-legend pt-1.5">
+        <div className="mx-chart-legend mx-source-legend pt-1.5 [&>span]:inline-flex [&>span]:items-center [&>span]:gap-[7px]">
           {sourceKeys.map((key) => (
             <span key={key.label}>
               <svg className="flex-none" width="18" height="4" aria-hidden="true">

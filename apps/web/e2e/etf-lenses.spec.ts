@@ -225,7 +225,7 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
   });
 
 
-  test("a stale tracking figure shows its caveat and retains the evidence help", async ({ page }) => {
+  test("a stale tracking figure shows its caveat and retains the evidence help", async ({ page, isMobile }) => {
     await synthetic(page);
     await page.route("**/api/backend/dashboard/etfs?**", route => route.fulfill({ json: {
       runId, funds: [{ ...reading, tracking: { ...reading.tracking, state: "stale" } }],
@@ -241,6 +241,8 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
     await expect(basis).toContainText(/截至 10月31日.*未更新/);
     await basis.getByRole("button", { name: "关闭说明" }).click();
     await expect(source).toBeFocused();
+    await page.evaluate(() => { document.documentElement.style.fontSize = "125%"; });
+    await expect(tracking.locator(".mx-ledger-tracking-status")).toHaveCSS("font-size", isMobile ? "12px" : "15px");
   });
 
   test("changing the account clears a pending reading from the previous view", async ({ page }) => {

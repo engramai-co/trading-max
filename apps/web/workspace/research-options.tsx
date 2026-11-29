@@ -1,5 +1,7 @@
 "use client";
 
+import { cn } from "@/lib/utils";
+
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceSheet } from "./overlay";
 import { FormField } from "@/components/ui/form-field";
@@ -34,6 +36,14 @@ import { readingTone, signedNumber, signedPounds } from "./reading-format";
 import { usFundRelation } from "./research-fund-reference";
 import { useRouteState } from "./route-state";
 import { MultiPicker, SearchPicker, SelectPicker } from "./picker";
+
+const optionChainClass = cn(
+  "mx-table min-w-[760px] [&_:is(th,td)]:whitespace-nowrap [&_:is(th,td)]:px-2.5 [&_:is(th,td)]:py-3 [&_:is(th,td)]:text-right",
+  "[&_thead]:bg-card [&_thead_tr:first-child_th]:bg-card [&_thead_tr:first-child_th]:text-[12px] phone-viewport:[&_thead_tr:first-child_th]:text-(length:--mx-text-label) [&_thead_tr:first-child_th]:text-foreground [&_thead_tr:first-child_th:last-child]:text-left",
+  "[&_thead_.mx-strike]:z-3 [&_td:has(>.mx-cell-button)]:p-0",
+);
+const optionStrikeClass = "mx-strike sticky inset-x-0 z-1 min-w-[96px] border-x border-x-border bg-card font-[650] phone-viewport:font-semibold phone-viewport:[box-shadow:-1px_0_0_var(--border),1px_0_0_var(--border)]";
+
 
 type Chain = NonNullable<ResearchLensSnapshot["options"]>;
 type Contract = Chain["contracts"][number];
@@ -579,11 +589,11 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
                     </span>
                   )}
                 </div>
-                <Table containerProps={{ className: "mx-table-wrap mx-option-chain overscroll-x-contain", ref: centreChain }} label={t("看涨与看跌配对链", "Paired calls and puts")} key={active + "|" + activeCols.join(",") + "|" + allStrikes} pinFirst={false} stickyHeader className="mx-table">
+                <Table containerProps={{ className: "mx-table-wrap mx-option-chain min-w-0 max-w-full overscroll-x-contain tabular-nums", ref: centreChain }} label={t("看涨与看跌配对链", "Paired calls and puts")} key={active + "|" + activeCols.join(",") + "|" + allStrikes} pinFirst={false} stickyHeader className={optionChainClass}>
                   <TableHeader>
                     <TableRow>
                       <TableHead scope="colgroup" colSpan={activeCols.length}>{t("看涨", "Calls")}</TableHead>
-                      <TableHead scope="col" className="mx-strike">
+                      <TableHead scope="col" className={optionStrikeClass}>
                         {t("行权价", "Strike")} · {displayCurrency}
                       </TableHead>
                       <TableHead scope="colgroup" colSpan={activeCols.length}>{t("看跌", "Puts")}</TableHead>
@@ -594,7 +604,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
                           {columnNames[k]}
                         </TableHead>
                       ))}
-                      <TableHead scope="col" className="mx-strike">
+                      <TableHead scope="col" className={optionStrikeClass}>
                         {formatCalendarDate(active, locale)}
                       </TableHead>
                       {activeCols.map((k) => (
@@ -611,22 +621,22 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
                         <TableRow
                           key={strike}
                           className={
-                            strike === nearest ? "mx-near-spot" : undefined
+                            strike === nearest ? "mx-near-spot bg-selection hover:bg-muted" : undefined
                           }
                         >
                           {callCols.map((k) => (
-                            <TableCell key={k} className={call?.inTheMoney ? "mx-option-itm" : undefined}>
+                            <TableCell key={k} className={call?.inTheMoney ? "mx-option-itm bg-[color-mix(in_srgb,var(--link)_4%,transparent)]" : undefined}>
                               {openingQuote(call, k, "call", strike)}
                             </TableCell>
                           ))}
-                          <TableHead scope="row" className="mx-strike">
+                          <TableHead scope="row" className={cn(optionStrikeClass, "bg-muted [.mx-near-spot_&]:phone-viewport:bg-selection")}>
                             {quoteValue(strike, cc, { style: "figure" })}
                             {strike === nearest && (
-                              <small>{t("近现价", "Nearest spot")}</small>
+                              <small className="mt-1 block text-[12px] text-link phone-viewport:text-(length:--mx-text-label) [html[data-tm-color-scheme=light]_&]:text-[color-mix(in_srgb,var(--link)_78%,var(--foreground))]">{t("近现价", "Nearest spot")}</small>
                             )}
                           </TableHead>
                           {activeCols.map((k) => (
-                            <TableCell key={k} className={put?.inTheMoney ? "mx-option-itm" : undefined}>
+                            <TableCell key={k} className={put?.inTheMoney ? "mx-option-itm bg-[color-mix(in_srgb,var(--link)_4%,transparent)]" : undefined}>
                               {openingQuote(put, k, "put", strike)}
                             </TableCell>
                           ))}

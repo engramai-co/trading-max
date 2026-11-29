@@ -139,11 +139,11 @@ test.describe("reconstruction market data", () => {
         el.appendChild(probe);
         const expected = getComputedStyle(probe).borderTopColor;
         probe.remove();
-        return { actual: getComputedStyle(el).borderTopColor, expected };
+        return expected;
       });
-      expect(invalidBorder.actual).toBe(invalidBorder.expected);
+      await expect(keyGroup).toHaveCSS("border-top-color", invalidBorder);
       await keyGroup.hover();
-      await expect(keyGroup).toHaveCSS("border-top-color", invalidBorder.expected);
+      await expect(keyGroup).toHaveCSS("border-top-color", invalidBorder);
       expect((await new AxeBuilder({ page }).include('[role="dialog"] form').analyze()).violations).toEqual([]);
       expect(unexpected).toEqual([]);
       await key.fill("synthetic-key");

@@ -38,7 +38,7 @@ export function PeriodSpan({ points, reserve = false }: { points: Array<Pick<Nav
   const { locale, timeZone } = useLocale();
   const span = periodSpan(points, locale, timeZone);
   return span ? <span className="mx-period-span">{span}</span> : reserve
-    ? <span className="mx-period-span mx-period-span-reserved" aria-hidden="true">&nbsp;</span>
+    ? <span className="mx-period-span mx-period-span-reserved min-w-[86px]" aria-hidden="true">&nbsp;</span>
     : null;
 }
 

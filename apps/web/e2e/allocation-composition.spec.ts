@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { readingLineClass, readingTitleClass } from "../workspace/assistant/reading-classes";
 
 const countries = [
   { country: "United States", allocationPct: 0.70, valueGbp: 7000 },
@@ -65,6 +66,56 @@ test.describe("allocation composition", () => {
       await expect(page.locator(".mx-allocation-ranking__track")).toHaveCount(0);
       await controls.getByRole("button", { name: /^(Composition|Mix)$/ }).click();
     }
+  });
+
+  test("allocation plot geometry stays fixed with larger default text", async ({ page }) => {
+    await page.addStyleTag({ content: "html { font-size: 20px !important; }" });
+    const chart = page.getByRole("group", { name: "Allocation composition", exact: true });
+    await expect(chart).toHaveAttribute("data-tm-chart-ready", "true");
+    const composition = page.locator(".mx-allocation-composition");
+    await expect.poll(() => composition.evaluate((node) => ({
+      plotHeight: getComputedStyle(node.querySelector(".mx-allocation-canvas")!).height,
+      centerTop: getComputedStyle(node.querySelector(".mx-allocation-center")!).top,
+      targetMinHeight: getComputedStyle(node.querySelector('.mx-allocation-choices [aria-pressed="true"]')!).minHeight,
+    }))).toEqual({ plotHeight: "320px", centerTop: "160px", targetMinHeight: "44px" });
+  });
+
+  test("nested allocation readings retain detail typography at 125% text", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addStyleTag({ content: "html { font-size: 125% !important; }" });
+    const details = page.locator(".mx-allocation-details");
+    await details.evaluate((node, [titleClass, lineClass]) => {
+      const reading = document.createElement("section");
+      const title = document.createElement("h3");
+      const paragraph = document.createElement("p");
+      reading.className = "mx-inline-reading";
+      title.className = titleClass;
+      title.textContent = "Nested reading";
+      paragraph.className = lineClass;
+      paragraph.textContent = "Synthetic reading text";
+      reading.append(title, paragraph);
+      node.append(reading);
+    }, [readingTitleClass, readingLineClass]);
+    const reading = details.locator(".mx-inline-reading");
+    await expect(reading.locator("h3")).toHaveCSS("font-size", "20px");
+    await expect(reading.locator("h3")).toHaveCSS("margin-bottom", "20px");
+    await expect(reading.locator("p")).toHaveCSS("margin", "0px");
+  });
+
+  test("hover keeps the selected allocation fill", async ({ page, isMobile }) => {
+    test.skip(isMobile, "Exercises mouse hover.");
+    const selected = page.getByRole("button", { name: "United States 70.0%" });
+    const unselected = page.getByRole("button", { name: /United Kingdom/ });
+    await page.mouse.move(0, 0);
+    await expect(selected).toHaveAttribute("aria-pressed", "true");
+    await expect(unselected).toHaveAttribute("aria-pressed", "false");
+    const fill = await selected.evaluate((node) => getComputedStyle(node).backgroundColor);
+    const unselectedFill = await unselected.evaluate((node) => getComputedStyle(node).backgroundColor);
+    expect(fill).not.toBe(unselectedFill);
+    await unselected.hover();
+    await expect(unselected).not.toHaveCSS("background-color", unselectedFill);
+    await selected.hover();
+    await expect(selected).toHaveCSS("background-color", fill);
   });
 
   test("clicking or tapping a slice fixes accurate details, including small and grouped categories", async ({ page, isMobile }) => {

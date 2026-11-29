@@ -1,5 +1,6 @@
 "use client";
 
+import { compactTableClass, tableModeProbeClass, tableVariantsClass } from "@/components/ui/table-styles";
 import { Card } from "@/components/ui/card";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceSheet } from "./overlay";
@@ -8,6 +9,7 @@ import { useAssistantPageContext } from "./assistant/context";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ArrowDown, Search } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
+import { holdingFocusClass, holdingRowValueClass, mobileHoldingClass } from "./holdings-styles";
 import { useCompactRecords } from "./holdings-layout";
 import { Button, CloseButton } from "@/components/ui/button";
 import { useAllocationChartColours } from "@/ui/charts/palette";
@@ -146,7 +148,9 @@ function Positions() {
   const positionStamp = (holding: Holding) => holdingPositionAsOf(holding, positionData);
   const snapshotBasis = (holding: Holding) => {
     const at = positionStamp(holding);
-    return <small className="mx-holding-quote-basis">{t("券商快照", "Broker snapshot")} · {at
+    const className = "mx-holding-quote-basis block text-muted-foreground tabular-nums" +
+      (compactRecords ? " [font-size:inherit]" : "");
+    return <small className={className}>{t("券商快照", "Broker snapshot")} · {at
       ? <time dateTime={at}>{formatDateTime(at, locale, timeZone, now)}</time>
       : t("时间未提供", "Time unavailable")}</small>;
   };
@@ -258,8 +262,8 @@ function Positions() {
               />
             </div>}
           </Card>
-          <Panel className="mx-holdings-list tm-table-variants">
-            <span className="tm-table-mode-probe" ref={setRecordProbe} aria-hidden="true" />
+          <Panel className={"mx-holdings-list " + tableVariantsClass}>
+            <span className={tableModeProbeClass} ref={setRecordProbe} aria-hidden="true" />
             <span className="sr-only" id={weightBasisId}>{weightBasis}</span>
             <div className="mx-toolbar">
               <SearchInput
@@ -290,7 +294,7 @@ function Positions() {
                   onCheckedChange={(checked) => setDetailed(checked)}
                 />
                 {search && (
-                  <span className="mx-metric-note">
+                  <span className="mx-metric-note text-[var(--mx-muted)]">
                     {rows.length} / {scoped.length}
                   </span>
                 )}
@@ -326,14 +330,14 @@ function Positions() {
               <QueryError retry={query.refetch} error={query.error} />
             ) : rows.length ? (
               <>
-                {!compactRecords ? <Table containerProps={{ className: "mx-table-wrap mx-desktop-holdings tm-table-wide mx-holdings-active" }} label={t("直接持仓", "Direct holdings")} className="mx-table">
+                {!compactRecords ? <Table containerProps={{ className: "mx-table-wrap mx-desktop-holdings tm-table-wide mx-holdings-active print:block" }} label={t("直接持仓", "Direct holdings")} className="mx-table">
                   <TableHeader>
                     <TableRow>
                       {sortHeading("ticker")}
                       {detailed && (
                         <>
                           <TableHead scope="col" className="mx-align-right">
-                            <span className="mx-th-help">
+                            <span className="mx-th-help inline-flex items-center gap-1">
                               {t("买入成本", "Purchase cost")}
                               <Help label={t("买入成本", "Purchase cost")}>
                                 {t(
@@ -364,7 +368,7 @@ function Positions() {
                         <TableHead scope="row">
                           <button
                             type="button"
-                            className="mx-table-button"
+                            className={"mx-table-button " + holdingFocusClass}
                             aria-haspopup="dialog"
                             onClick={(event) => selectHolding(h, event.currentTarget)}
                           >
@@ -446,7 +450,7 @@ function Positions() {
                         </TableCell>
                         <TableCell className="mx-align-right">
                           <div className="flex flex-wrap items-center justify-end gap-mx-sm">
-                            <div className="mx-mini-bar" aria-hidden="true">
+                            <div className="mx-mini-bar h-[4px] w-[76px] rounded-[3px] bg-muted overflow-clip [&>i]:block [&>i]:h-full [&>i]:rounded-[inherit]" aria-hidden="true">
                               <i
                                 style={{
                                   backgroundColor: barColour,
@@ -464,18 +468,18 @@ function Positions() {
                       </TableRow>
                     ))}
                   </TableBody>
-                </Table> : <div className="mx-mobile-holdings tm-table-compact mx-holdings-active">
+                </Table> : <div className={"mx-mobile-holdings mx-holdings-active [&.mx-holdings-active]:flex print:flex-col " + compactTableClass}>
                   {visibleRows.map((h) => (
                     <button
                       type="button"
                       key={h.account + ":" + h.ticker}
-                      className="mx-holding-mobile"
+                      className={mobileHoldingClass}
                       aria-haspopup="dialog"
                       onClick={(event) => selectHolding(h, event.currentTarget)}
                     >
                       <div>
                         <Instrument ticker={h.ticker} name={h.name} isin={h.fundIsin} />
-                        <span className="mx-row-value">
+                        <span className={holdingRowValueClass}>
                           {currency(h.currentValueGbp, "GBP", 2)}
                           <small>
                             <span className={"mx-" + tone(h.pnlGbp)}>
@@ -501,7 +505,7 @@ function Positions() {
                           {quantityLabel(h)}
                         </span>
                         <span className="mx-weight">
-                          <span className="mx-mini-bar" aria-hidden="true">
+                          <span className="mx-mini-bar h-[4px] w-[48px] rounded-[3px] bg-muted overflow-clip [&>i]:block [&>i]:h-full [&>i]:rounded-[inherit]" aria-hidden="true">
                             <i style={{ width: `${largestAllocation > 0 ? (h.allocationPct / largestAllocation) * 100 : 0}%`, backgroundColor: barColour }} />
                           </span>
                           <span className="sr-only">{t("占比", "Weight")} </span>
@@ -566,6 +570,8 @@ function Positions() {
           ? detailTrigger.current : searchInput.current ?? true}
         closeLabel={t("关闭持仓明细", "Close holding detail")}
         className="mx-position-drawer"
+        headerClassName="phone-viewport:px-mx-md"
+        bodyClassName="phone-viewport:px-mx-md"
       >
         {selected && (
           <HoldingDetail

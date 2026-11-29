@@ -211,7 +211,7 @@ export function Inspection({
     const line = reading?.lines[0];
     return portal && line
       ? createPortal(
-          <div className="mx-map-reading">
+          <div className="mx-map-reading max-w-[30ch] text-[14px]/[1.5] [&_p]:my-1.5">
             <p>
               <span aria-hidden="true">✦ </span>
               {t(line.zh, line.en)} <EvidenceLink evidence={line.evidence} observation={t(line.zh, line.en)} container={portal} liveRecord={liveRecord} />
@@ -260,7 +260,7 @@ export function Inspection({
       <StatusMessage message={readingStatus} />
       {onUpdate && <button type="button" className="mx-text-link" onClick={onUpdate}>{t("解读最新记录","Read updated records")}</button>}
       {unavailable ? <p>{readingStatus}</p> : !reading ? (
-        <div className="mx-inspection-status">
+        <div className="mx-inspection-status text-[14px]/[1.5]">
           {query.isFetching && partial?.key === key && (
             <ReadingLines card={card} lines={partial.lines} liveRecord={liveRecord} />
           )}

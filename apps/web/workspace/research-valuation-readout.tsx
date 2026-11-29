@@ -19,6 +19,38 @@ export type ModelReading = {
   busy: boolean;
 };
 
+// The reading also stacks inside a narrow App or pinned index column.
+const readoutLayout = [
+  "mx-valuation-readout grid grid-cols-[repeat(2,minmax(0,1fr))_minmax(min-content,1fr)]",
+  "[&>.mx-metric]:min-w-0 [&>.mx-metric]:px-[18px]",
+  "[&>.mx-metric:not(:first-child)]:[border-inline-start:1px_solid_var(--border)]",
+  "[&>.mx-metric:first-child]:ps-0 [&>.mx-metric:last-child]:pe-0",
+  "[&>.mx-metric:nth-child(2)_.mx-metric-label]:flex-nowrap",
+  "not-phone-viewport:[&_.mx-number]:text-[1.125rem]",
+  "not-phone-viewport:[@supports(font-size:1cqi)]:[@container_research-reading_(width>39rem)]:[&_.mx-number]:text-[clamp(1.125rem,calc(0.625rem+1.3cqi),1.75rem)]",
+  "[&_.mx-metric-note]:min-h-[1lh] [&>.mx-metric:last-child_.mx-metric-note]:min-h-[2lh]",
+  "[@container_research-reading_(max-width:39rem)]:grid-cols-1",
+  "[@container_research-reading_(max-width:39rem)]:[&>.mx-metric]:grid",
+  "[@container_research-reading_(max-width:39rem)]:[&>.mx-metric]:grid-cols-[minmax(0,1fr)_fit-content(70%)]",
+  "[@container_research-reading_(max-width:39rem)]:[&>.mx-metric]:items-baseline",
+  "[@container_research-reading_(max-width:39rem)]:[&>.mx-metric]:gap-x-mx-xs [@container_research-reading_(max-width:39rem)]:[&>.mx-metric]:gap-y-0",
+  "[@container_research-reading_(max-width:39rem)]:[&>.mx-metric]:px-0",
+  "[@container_research-reading_(max-width:39rem)]:[&>.mx-metric]:py-[8px]",
+  "[@container_research-reading_(max-width:39rem)]:[&>.mx-metric:not(:first-child)]:[border-inline-start:0]",
+  "[@container_research-reading_(max-width:39rem)]:[&>.mx-metric:not(:first-child)]:[border-block-start:1px_solid_var(--border)]",
+  // Centre the wrapped reverse label without making the row follow its baseline.
+  "[@container_research-reading_(max-width:39rem)]:[&>.mx-metric:nth-child(2)]:items-center",
+  "[@container_research-reading_(max-width:39rem)]:[&>.mx-metric:nth-child(2)_:is(.mx-metric-label,.mx-metric-note)]:min-h-[2lh]",
+  "[@container_research-reading_(max-width:39rem)]:[&_.mx-metric-note]:col-span-full",
+  "[@container_research-reading_(max-width:39rem)]:[&_.mx-metric-note]:mt-0",
+  "[@container_research-reading_(max-width:39rem)]:[&_.mx-metric-note]:text-end",
+  "[@container_research-reading_(max-width:39rem)]:[&_.mx-number]:m-0",
+  "[@container_research-reading_(max-width:39rem)]:[&_.mx-number]:min-w-0",
+  "[@container_research-reading_(max-width:39rem)]:[&_.mx-number]:text-end",
+  "[@container_research-reading_(max-width:39rem)]:[&_.mx-number]:wrap-anywhere",
+  "[@container_research-reading_(max-width:39rem)]:[&_.mx-number]:text-[1.125rem]",
+].join(" ");
+
 type Refresh = { retry?: () => Promise<unknown>; refreshing?: boolean };
 
 function RevenueReading({ result, retry, refreshing }: { result: Preview } & Refresh) {
@@ -48,10 +80,11 @@ function RevenueReading({ result, retry, refreshing }: { result: Preview } & Ref
       {t("目标利润率", "Target margin")} {percent(result.reverseInputs?.targetFcfMargin)}
       {" · "}{t("退出倍数", "Exit multiple")} {number(result.reverseInputs?.exitFcfMultiple, 1)}×
       {result.reverseReason === "positive-target-and-multiple-required" &&
-        <span className="mx-reverse-status">{t("利润率与倍数须为正", "Margin and multiple must be positive")}</span>}
-      <span className="mx-reverse-feedback">
+        <span className="mx-reverse-status block">{t("利润率与倍数须为正", "Margin and multiple must be positive")}</span>}
+      <span className="mx-reverse-feedback grid [&>span]:[grid-area:1/1]">
+        {/* Keep the retry footprint and its focus until focus moves to the reading. */}
         {(showRetry || attempt === "complete") &&
-          <span className="mx-reverse-status" role={showRetry ? "alert" : undefined} data-settled={!showRetry || undefined}>
+          <span className="mx-reverse-status block data-settled:not-focus-within:invisible" role={showRetry ? "alert" : undefined} data-settled={!showRetry || undefined}>
             {t("未能按最新价格重算", "Not revalued at the latest price")}{" "}
             <button ref={button} type="button" className="mx-text-link" aria-disabled={refreshing || attempt === "pending" || !retry}
               onClick={async () => {
@@ -61,7 +94,7 @@ function RevenueReading({ result, retry, refreshing }: { result: Preview } & Ref
                 setAttempt("complete");
               }}>{t("重试", "Retry")}</button>
           </span>}
-        {refreshing && !showRetry && <span className="mx-reverse-status" role="status">{t("计算中…", "Calculating…")}</span>}
+        {refreshing && !showRetry && <span className="mx-reverse-status block" role="status">{t("计算中…", "Calculating…")}</span>}
       </span>
     </>}
     help={t("报告期营收为零。按前五年无中期分配和给定退出倍数计算所需营收。",
@@ -116,18 +149,20 @@ export function ValuationReadout({ data, preview, reading, retry, refreshing, wi
   const percentile = latest?.pe != null && rank != null ? t("历史分位 P", "Percentile P") + number(rank * 100, 0) : null;
   const status = reading?.busy ? t("计算中…", "Calculating…") : reading?.stale ? t("上次结果", "Previous result") : null;
   const modelSource = reading?.edited ? t("本次调整", "Current edit") : reading?.source;
-  return <Panel className="mx-valuation-readout">
+  return <Panel className={readoutLayout}>
     <Metric label={t("滚动 P/E", "Trailing P/E")}
       value={latest?.pe != null ? number(latest.pe, 1) + "×" : notMeaningful ? t("不适用", "Not meaningful") : "—"}
       note={[percentile, latest && formatCalendarDate(latest.date, locale)].filter(Boolean).join(" · ")} />
     <ReverseReading result={result} retry={retry} refreshing={refreshing} />
     <Metric label={t("中性情景", "Base scenario")} value={base && result ? <>
       {quoteValue(base.value, result.basis.currency)}
-      {base.upside != null && <small className={"mx-metric-change mx-" + tone(base.upside)}>{percent(base.upside, true)}</small>}
+      {base.upside != null && <small className={"mx-metric-change whitespace-nowrap mx-" + tone(base.upside)}>{percent(base.upside, true)}</small>}
     </> : "—"}
       note={<>
-        <span className="mx-valuation-source">{[status, modelSource, base && result && result.horizon + t(" 年", "Y"), withheldReason].filter(Boolean).join(" · ")}</span>
-        <ValuationFloorNote adjustment={base?.equityFloorAdjustment} pending={!result && Boolean(refreshing)} />
+        <span className="mx-valuation-source block min-h-[1lh]">{[status, modelSource, base && result && result.horizon + t(" 年", "Y"), withheldReason].filter(Boolean).join(" · ")}</span>
+        <ValuationFloorNote
+          className="[inline-size:max-content] [max-inline-size:40cqi] [@container_research-reading_(max-width:39rem)]:[inline-size:auto] [@container_research-reading_(max-width:39rem)]:[max-inline-size:none]"
+          adjustment={base?.equityFloorAdjustment} pending={!result && Boolean(refreshing)} />
       </>} />
   </Panel>;
 }

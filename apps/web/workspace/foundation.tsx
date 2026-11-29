@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import Link from "./link";
 import { cloneElement, createContext, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
+import { cn } from "@/lib/utils";
+import { choiceItemClass, choiceTrackClass, segmentMarkerClass, selectionIndicatorClass } from "./choice-styles";
 import { useLocale } from "@/components/locale-provider";
 import { Alert } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -183,6 +185,11 @@ export function Tip({
   </Tooltip>;
 }
 
+export const helpBodyClass = [
+  "mx-help-body min-h-0 max-h-[min(420px,60dvh)] overflow-y-auto wrap-anywhere",
+  "[&_p+p:not(.mx-help-basis)]:mt-mx-sm [&_.mx-help-basis]:mt-3",
+].join(" ");
+
 export function OverlayReading({ title, children }: { title: string; children: ReactNode }) {
   const target = useRef<HTMLDivElement>(null);
   const [overflow, setOverflow] = useState(false);
@@ -196,13 +203,26 @@ export function OverlayReading({ title, children }: { title: string; children: R
     if (element.firstElementChild) observer.observe(element.firstElementChild);
     return () => observer.disconnect();
   }, []);
-  return <div className="mx-help-body" ref={target} tabIndex={overflow ? 0 : undefined}
+  return <div className={cn(helpBodyClass, "[&[tabindex]:focus-visible]:[outline:2px_solid_var(--ring)] [&[tabindex]:focus-visible]:outline-offset-2")} ref={target} tabIndex={overflow ? 0 : undefined}
     role={overflow ? "region" : undefined} aria-label={overflow ? title : undefined}>
     <div>{children}</div>
   </div>;
 }
 
+const tagHelpTouch = [
+  "mx-tag-help pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-[6px] pointer-coarse:after:content-['']",
+  "phone-viewport:pointer-coarse:in-[.mx-page]:after:inset-[min(0px,calc(50%-22px))]",
+].join(" ");
+const infoTouch = "mx-info pointer-coarse:size-[44px] pointer-coarse:-mx-[4px] pointer-coarse:-my-[11px]";
+
 /** Phones read help in a bottom drawer; wider windows read it beside the trigger. */
+export const helpPopoverClass = [
+  "mx-help-popover flex flex-col overflow-hidden w-[320px] pt-3 px-4 pb-4",
+  "[max-inline-size:min(calc(100vw-32px),var(--available-width,calc(100vw-24px)))]",
+].join(" ");
+
+export const helpHeadingClass = "mx-help-heading flex flex-none items-center justify-between gap-3 mb-mx-xs text-[13px] [&_strong]:min-w-0 [&_strong]:wrap-anywhere [&_strong]:font-semibold";
+
 export function Help({
   label, children, tag, basis, anchor, triggerContent, triggerLabel,
 }: {
@@ -230,7 +250,13 @@ export function Help({
     <button
       ref={trigger}
       type="button"
-      className={triggerContent !== undefined ? "tm-reading-trigger" : tag ? "mx-tag-help" : "mx-info"}
+      className={triggerContent !== undefined ? [
+        "tm-reading-trigger appearance-none inline-flex items-baseline gap-1 border-0 p-0 rounded-[2px] bg-transparent text-inherit [font:inherit]",
+        "[&]:tabular-nums cursor-pointer [&:is(:hover,[aria-expanded=true])]:underline [&:is(:hover,[aria-expanded=true])]:decoration-dotted",
+        "[&:is(:hover,[aria-expanded=true])]:underline-offset-2 focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2",
+      ].join(" ") : tag ? cn(tagHelpTouch, "inline-flex border-0 p-0 rounded-(--radius-control) bg-transparent text-inherit focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[Highlight]",
+          "[&:is(:hover,[aria-expanded=true])_.mx-tag]:[outline:1px_solid_var(--border-strong)] [&:is(:hover,[aria-expanded=true])_.mx-tag]:-outline-offset-1")
+        : cn(infoTouch, "p-0 border-0 bg-transparent text-[var(--mx-muted)] leading-0 inline-flex items-center justify-center shrink-0 rounded-[50%] [&:is(:hover,[aria-expanded=true])]:text-foreground [&:is(:hover,[aria-expanded=true])]:bg-accent focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[Highlight]")}
       aria-label={triggerLabel ?? (tag ? undefined : explanation)}
       aria-haspopup="dialog"
       aria-expanded={open}
@@ -248,15 +274,15 @@ export function Help({
     {button}
     <WorkspaceDrawer open={open} onClose={() => setOpen(false)} title={label} finalFocus={trigger}
       closeLabel={t("关闭说明", "Close explanation")}
-      className="mx-help-sheet" headerClassName="mx-help-sheet-header" bodyClassName="mx-help-sheet-body">
+      className="mx-help-sheet bottom-[max(var(--tm-keyboard-inset,0px),calc(var(--mx-mobile-dock-height,68px)+env(safe-area-inset-bottom)))] max-h-[min(60dvh,var(--tm-drawer-available,100dvh))]" headerClassName="mx-help-sheet-header py-0 ps-4 pe-mx-xs" bodyClassName="mx-help-sheet-body flex flex-col overflow-hidden">
       {reading}
     </WorkspaceDrawer>
   </>;
   return <Popover open={open} onOpenChange={setOpen} modal="trap-focus">
     <PopoverTrigger render={button} />
-    <PopoverContent className="mx-help-popover" aria-labelledby={titleId}
+    <PopoverContent className={helpPopoverClass} aria-labelledby={titleId}
       anchor={anchor} align="start" sideOffset={8} initialFocus={close} finalFocus={trigger}>
-      <div className="mx-help-heading">
+      <div className={helpHeadingClass}>
         <strong id={titleId}>{label}</strong>
         <CloseButton ref={close} aria-label={t("关闭说明", "Close explanation")} onClick={() => setOpen(false)} />
       </div>
@@ -264,6 +290,20 @@ export function Help({
     </PopoverContent>
   </Popover>;
 }
+
+const pageRhythm = [
+  "mx-page",
+  "min-[1600px]:[&:not(.mx-global-page,.mx-desktop-surface_*)]:gap-[26px]",
+  "phone-viewport:[&:not(.mx-global-page,.mx-desktop-surface_*)]:gap-(--mx-space-section)",
+].join(" ");
+const pageHeading = [
+  "mx-page-heading",
+  "tablet-viewport:[&:not(:is(.mx-overview-page,.mx-research-page,.mx-desktop-surface)_*,.mx-page-tools)]:items-start",
+  "phone-viewport:[&:not(:is(.mx-overview-page,.mx-health-page)_*)]:flex-col",
+  "phone-viewport:gap-(--mx-space-heading) phone-viewport:pb-0 phone-viewport:mb-[calc(var(--mx-space-heading)-var(--mx-space-section))]",
+  "phone-viewport:[&:is(.mx-health-page_*)]:flex-wrap phone-viewport:[&:is(.mx-health-page_*):not(.mx-desktop-surface_*)]:items-center",
+].join(" ");
+const pageTools = " mx-page-tools justify-start [&:where(:not(.mx-desktop-surface_*))]:items-center phone-viewport:[&:is(.mx-research-page_*)]:items-start pb-0";
 
 export function Page({
   eyebrow,
@@ -290,15 +330,18 @@ export function Page({
 }) {
   const heading = <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className={titleHidden ? "sr-only" : undefined}>{title}</h1>;
   return (
-    <div className={"mx-page " + className}>
+    <div className={cn(pageRhythm, "flex flex-col", className)}>
       <ReadScope scope={typeof title === "string" ? title : undefined}>
-        <header className={"mx-page-heading" + (titleHidden ? " mx-page-tools" : "")}>
-          <div>
-            {eyebrow && <div className="mx-eyebrow">{eyebrow}</div>}
-            {nav ? <div className="mx-page-title">{heading}{nav}</div> : heading}
+        <header className={pageHeading + (titleHidden ? pageTools : "")}>
+          <div className={titleHidden ? "contents" : "phone-viewport:min-w-0"}>
+            {eyebrow && <div className="mx-eyebrow tracking-[2px] leading-[1.7] text-[var(--mx-brand)] phone-viewport:mb-[7px] phone-viewport:text-[12px] phone-viewport:font-semibold">{eyebrow}</div>}
+            {nav ? <div className="mx-page-title flex flex-wrap items-center gap-x-[22px] gap-y-3">{heading}{nav}</div> : heading}
             {description && <p>{description}</p>}
           </div>
-          {actions && <div className="mx-page-actions">{actions}</div>}
+          {actions && <div className={[
+            "mx-page-actions flex flex-wrap items-center tablet-viewport:justify-start phone-viewport:gap-(--mx-space-group)",
+            titleHidden && "justify-start gap-[8px]",
+          ].filter(Boolean).join(" ")}>{actions}</div>}
         </header>
         {children}
       </ReadScope>
@@ -306,6 +349,8 @@ export function Page({
   );
 }
 const PanelHeadingScope = createContext(false);
+
+export const panelTitleClass = "mx-panel-title flex min-w-0 items-center gap-[3px]";
 
 export function Panel({
   title,
@@ -342,7 +387,7 @@ export function Panel({
         <div className="mx-panel-heading">
           <div>
             {title && (
-              <div className="mx-panel-title">
+              <div className={panelTitleClass}>
                 <h2>{title}</h2>
                 {help && <Help label={helpLabel ?? title} basis={helpBasis} anchor={helpAnchor}>{help}</Help>}
               </div>
@@ -360,7 +405,12 @@ export function Panel({
 }
 /** One surface whose sections are separated by hairlines instead of separate boxes. */
 export function Bento({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <Card as="div" className={"mx-bento " + className}>{children}</Card>;
+  return <Card as="div" className={[
+    "mx-bento grid grid-cols-2 gap-px overflow-hidden bg-border p-0 tablet-viewport:grid-cols-1",
+    "[&>.mx-bento-cell]:min-w-0 [&>.mx-bento-cell]:bg-card [&>.mx-bento-cell]:p-[23px] [&>.mx-bento-wide]:col-span-full",
+    "tablet-viewport:[&>.mx-bento-cell]:p-[18px] phone-viewport:[&>.mx-bento-cell]:p-(--mx-space-panel)",
+    className,
+  ].join(" ")}>{children}</Card>;
 }
 export function Metric({
   label,
@@ -385,15 +435,15 @@ export function Metric({
 }) {
   const changes = useChangeCount(typeof value === "string" || typeof value === "number" ? String(value) : null);
   return (
-    <div className={"mx-metric" + (large ? " mx-metric-large" : "")}>
-      <div className="mx-metric-label">
+    <div className={cn("mx-metric max-w-full", large && "mx-metric-large")}>
+      <div className="mx-metric-label flex items-center text-[var(--mx-muted)]">
         {label}
         {help && <Help label={helpLabel ?? label} basis={helpBasis}>{help}</Help>}
       </div>
-      <div className={"mx-number" + (tone ? " mx-" + tone : "")}>
-        <span key={changes} className="mx-number-value" data-changed={changes ? "" : undefined}>{value}</span>
+      <div className={cn("mx-number [max-inline-size:100%] wrap-break-word", tone && "mx-" + tone)}>
+        <span key={changes} className="mx-number-value data-changed:inline-block data-changed:animate-[mx-number-in_180ms_var(--mx-ease)]" data-changed={changes ? "" : undefined}>{value}</span>
       </div>
-      {note && <div className="mx-metric-note">{note}</div>}
+      {note && <div className="mx-metric-note text-[var(--mx-muted)]">{note}</div>}
     </div>
   );
 }
@@ -511,12 +561,14 @@ export function LoadingStatus({ label }: { label: string }) {
   const [visible, setVisible] = useState(false);
   useEffect(() => scheduleLoadingStatus(() => setVisible(true)), []);
   return (
-    <div className="mx-loading-status">
-      <span className="mx-loading-message" aria-hidden="true">{label}</span>
+    <div className="mx-loading-status absolute inset-0 z-1 grid place-items-center text-muted-foreground text-[.8125rem] pointer-events-none [.mx-research-page>&]:top-[244px] [.mx-research-page>&]:bottom-auto [.mx-research-page>&]:h-[115px]">
+      <span className="mx-loading-message invisible animate-[tm-reveal-read-placeholder_0s_800ms_forwards] px-mx-sm py-1 rounded-[4px] bg-card" aria-hidden="true">{label}</span>
       <span className="sr-only" role="status">{visible ? label : ""}</span>
     </div>
   );
 }
+
+export const loadingShapeClass = "mx-loading-shape rounded-(--radius-tooltip) [.mx-plot-loading_&]:h-full";
 
 export function Pending({ compact = false, shape, label, height, quiet = false }: {
   compact?: boolean;
@@ -526,9 +578,11 @@ export function Pending({ compact = false, shape, label, height, quiet = false }
   quiet?: boolean;
 }) {
   const t = useCopy();
+  const variant = shape ?? (compact ? "compact" : "generic");
   return (
-    <div className={`mx-loading mx-loading-${shape ?? (compact ? "compact" : "generic")}`} style={{ minHeight: height }}>
-      <Skeleton className="mx-loading-shape" />
+    <div className={`mx-loading mx-loading-${variant} [.mx-plot-loading_&]:h-full`}
+      style={{ minHeight: height }}>
+      <Skeleton className={loadingShapeClass} />
       {!quiet && <LoadingStatus label={label ?? t("正在读取数据…", "Loading data…")} />}
     </div>
   );
@@ -560,7 +614,7 @@ export function UpdateFailure({ updatedAt, retry, showRetry = false }: {
   const action = label + " · " + t("重试", "Retry");
   // The tooltip adds what to check, so it also describes the button.
   return <Tip label={detail}>
-    <Badge tone="warn" className="mx-update-failure" render={<button type="button" />}
+    <Badge tone="warn" className="mx-update-failure relative border-0 cursor-pointer after:absolute after:[inset-block:min(0px,calc(50%-var(--mx-action-size)/2))] after:[inset-inline:min(0px,calc(50%-var(--mx-action-size)/2))] focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[Highlight]" render={<button type="button" />}
       aria-label={action} onClick={() => void retry()}>{showRetry ? action : label}</Badge>
   </Tip>;
 }
@@ -696,15 +750,22 @@ export function Segments<T extends string>({
     const itemProps = {
       value: option.value,
       "data-compact-option": option.compact,
+      className: cn(choiceItemClass,
+        fullWidth && "text-sm/[1.5]",
+        "[[data-overlong-label]>_&]:[max-inline-size:100%]",
+        "focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[Highlight]",
+        "forced-colors:[&:is([aria-pressed=true],[aria-checked=true])]:after:absolute forced-colors:[&:is([aria-pressed=true],[aria-checked=true])]:after:inset-[2px]",
+        "forced-colors:[&:is([aria-pressed=true],[aria-checked=true])]:after:rounded-[inherit] forced-colors:[&:is([aria-pressed=true],[aria-checked=true])]:after:[border:1px_solid_ButtonText]",
+      ),
       "aria-keyshortcuts": shortcut ? "Alt+" + shortcut : undefined,
     };
     const labelContent = (
-      <span className="mx-segment-label">
-        {option.marker && <span className="mx-segment-marker" aria-hidden="true" />}
+      <span className="mx-segment-label inline-block [[data-overlong-label]_&]:max-w-full [[data-overlong-label]_&]:overflow-hidden [[data-overlong-label]_&]:text-ellipsis [[data-overlong-label]_&]:align-middle">
+        {option.marker && <span className={segmentMarkerClass} aria-hidden="true" />}
         {option.short ? (
           <>
-            <span className="mx-segment-long">{option.label}</span>
-            <span className="mx-segment-short">{option.short}</span>
+            <span className="mx-segment-long phone-viewport:hidden">{option.label}</span>
+            <span className="mx-segment-short phone-viewport:inline">{option.short}</span>
           </>
         ) : (
           option.label
@@ -722,7 +783,7 @@ export function Segments<T extends string>({
       <Tip
         key={option.value}
         disabled={!shortcut}
-        label={<span className="mx-tooltip-keys">{option.label}<kbd>{(modifier === "⌥" ? "⌥" : "Alt ") + position}</kbd></span>}
+        label={<span className="mx-tooltip-keys inline-flex items-center">{option.label}<kbd>{(modifier === "⌥" ? "⌥" : "Alt ") + position}</kbd></span>}
       >
         {button}
       </Tip>
@@ -730,19 +791,19 @@ export function Segments<T extends string>({
   });
   const sharedProps = {
     ref: listRef,
-    className: "mx-segments",
+    className: cn("mx-segments data-overlong-label:flex-wrap phone-viewport:flex-wrap", choiceTrackClass),
     "aria-label": label,
     "data-full-width": fullWidth || undefined,
   };
   return radio ? (
     <RadioGroup {...sharedProps} value={value} onValueChange={onChange}>
       {items}
-      <span className="mx-indicator" aria-hidden="true" />
+      <span className={selectionIndicatorClass} aria-hidden="true" />
     </RadioGroup>
   ) : (
     <ToggleGroup {...sharedProps} value={[value]} onValueChange={([next]) => onChange(next ?? value)}>
       {items}
-      <span className="mx-indicator" aria-hidden="true" />
+      <span className={selectionIndicatorClass} aria-hidden="true" />
     </ToggleGroup>
   );
 }
@@ -758,7 +819,12 @@ export function TabsScope<T extends string>({
   children: ReactNode;
 }) {
   return (
-    <TabsRoot className="mx-tab-scope" value={value} onValueChange={onChange}>
+    <TabsRoot className={cn(
+      "mx-tab-scope contents gap-[inherit]",
+      "[&>.mx-tab-content]:flex [&>.mx-tab-content]:flex-col [&>.mx-tab-content]:gap-[inherit] [&>.mx-tab-content]:min-w-0",
+      "[&>.mx-tab-panel:focus-visible]:[outline:2px_solid_var(--ring)] [&>.mx-tab-panel:focus-visible]:outline-offset-2",
+      "forced-colors:[&>.mx-tab-panel:focus-visible]:outline-[Highlight]",
+    )} value={value} onValueChange={onChange}>
       <ReselectTab.Provider value={() => onChange(value)}>{children}</ReselectTab.Provider>
     </TabsRoot>
   );
@@ -769,7 +835,7 @@ export function TabPanel({ value, children, className = "mx-tab-content" }: {
   children: ReactNode;
   className?: string;
 }) {
-  return <TabsContent value={value} className={className + " mx-tab-panel"}>{children}</TabsContent>;
+  return <TabsContent value={value} className={cn(className, "mx-tab-panel")}>{children}</TabsContent>;
 }
 
 function revealTab(list: HTMLElement, tab: HTMLElement) {
@@ -813,7 +879,11 @@ export function Tabs<T extends string>({
   return (
     <TabsList
       ref={listRef}
-      className="mx-tabs"
+      className={cn("mx-tabs min-w-0 overflow-x-auto [scroll-padding-inline:4px]", choiceTrackClass,
+        "data-indicated:[--tm-tab-underline:0px] forced-colors:data-indicated:[--tm-tab-underline:2px]",
+        "phone-viewport:gap-[12px] phone-viewport:px-[2px] phone-viewport:pointer-coarse:gap-0 pointer-coarse:gap-0",
+        "phone-viewport:pointer-coarse:grid phone-viewport:pointer-coarse:grid-flow-col",
+        "phone-viewport:pointer-coarse:auto-cols-[minmax(max-content,1fr)] phone-viewport:pointer-coarse:px-0")}
       aria-label={label}
       activateOnFocus={activation === "automatic"}
       onFocus={(event) => {
@@ -829,27 +899,30 @@ export function Tabs<T extends string>({
           key={option.value}
           value={option.value}
           ref={option.ref}
+          className={cn(choiceItemClass,
+            "focus-visible:[outline:2px_solid_var(--ring)] focus-visible:-outline-offset-2 forced-colors:focus-visible:outline-[Highlight]",
+            "phone-viewport:px-[4px] phone-viewport:pointer-coarse:px-[6px]")}
           onClick={value === option.value ? reselect : undefined}
           {...(!focusedWithin ? { tabIndex: option.value === value ? 0 : -1 } : {})}
           aria-label={option.short ? option.label : undefined}
         >
-          <span className="mx-tab-label">
+          <span className="mx-tab-label relative [[aria-selected=true]>_&]:after:absolute [[aria-selected=true]>_&]:after:inset-[auto_0_-2px] [[aria-selected=true]>_&]:after:[border-block-end:var(--tm-tab-underline,2px)_solid_currentColor]">
             {option.short ? (
               <>
-                <span className="mx-tab-long">{option.label}</span>
-                <span className="mx-tab-short">{option.short}</span>
+                <span className="mx-tab-long phone-viewport:hidden">{option.label}</span>
+                <span className="mx-tab-short phone-viewport:inline">{option.short}</span>
               </>
             ) : option.label}
           </span>
         </TabsTrigger>
       ))}
-      <span className="mx-indicator" aria-hidden="true" />
+      <span className={selectionIndicatorClass} aria-hidden="true" />
     </TabsList>
   );
 }
-export function Facts({ rows }: { rows: Array<[ReactNode, ReactNode]> }) {
+export function Facts({ rows, className }: { rows: Array<[ReactNode, ReactNode]>; className?: string }) {
   return (
-    <dl className="mx-facts">
+    <dl className={cn("mx-facts [&>div]:items-baseline [&>div]:justify-between [&_dt]:text-[var(--mx-muted)] [&_dd]:wrap-anywhere", className)}>
       {rows.map(([label, value], index) => (
         <div key={index}>
           <dt>{label}</dt>

@@ -489,7 +489,7 @@ export function PerformanceContent({
             {unavailable ? <div className="mx-performance-unavailable grid min-h-[260px] content-center"><InlineRetry {...unavailable} /></div>
               : !shown || runtime.status === "loading" ? <PerformancePending money={view === "money"} />
               : <div className="mx-data-body" aria-busy={waiting || undefined}>
-            {rangeMismatch && <p className="mx-prior-range">
+            {rangeMismatch && <p className="mx-prior-range mt-0 mx-0 mb-2 text-[var(--mx-muted)] text-[12px]">
               {t("当前显示 ", "Showing ")}{rangeName(actualRange, t("全部", "all"))}
             </p>}
             {view === "money" && inlineFailure && <div className="mx-money-history-failure mb-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[0.75rem] text-muted-foreground max-phone:[&_.mx-update-failure]:min-h-11">
@@ -634,11 +634,11 @@ function PerformancePending({ money }: { money: boolean }) {
     height: 550, grids: [{ top: 24, height: 225 }, { top: 277, height: 175 }],
   };
   return <>
-    <div className={money ? "mx-money-summary" : "mx-chart-metrics"}>
+    <div className={money ? "mx-money-summary grid gap-2 mb-[27px] phone-viewport:gap-(--mx-space-group) phone-viewport:mb-(--mx-space-heading)" : "mx-chart-metrics"}>
       <Metric large label={money ? t("区间净盈亏", "Period net P&L") : t("组合 TWR", "Portfolio TWR")}
-        value={<Skeleton as="span" className="mx-reading-placeholder" />} />
+        value={<Skeleton as="span" className="mx-reading-placeholder block w-[5.5ch] max-w-full h-[1em] rounded-[4px] bg-(--mx-placeholder)" />} />
       {money && <div className={moneyEquationClassName} aria-hidden="true">
-        {Array.from({ length: 4 }, (_, index) => <Skeleton as="span" className="mx-reading-placeholder my-2 ml-auto w-[min(100%,9ch)] max-phone:my-0.5" key={index} />)}
+        {Array.from({ length: 4 }, (_, index) => <Skeleton as="span" className="mx-reading-placeholder block max-w-full h-[1em] rounded-[4px] bg-(--mx-placeholder) my-2 ml-auto w-[min(100%,9ch)] max-phone:my-0.5" key={index} />)}
       </div>}
     </div>
     <div className="mx-plot-placeholder relative" aria-hidden="true" style={{ height: layout.height }}>
@@ -664,7 +664,7 @@ function RiskReadings({ rows, scope, pending }: { rows: NavPoint[]; scope: Scope
     }
   }
   const date = (point: NavPoint) => formatDate(point.date, locale, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-  const placeholder = <Skeleton as="span" className="mx-reading-placeholder" />;
+  const placeholder = <Skeleton as="span" className="mx-reading-placeholder block w-[5.5ch] max-w-full h-[1em] rounded-[4px] bg-(--mx-placeholder)" />;
   return <div className="mx-risk-readings mb-4 grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] items-start gap-7 max-phone:gap-(--mx-space-items) [&_.mx-metric:not(.mx-metric-large)_.mx-number]:text-[1.5rem] max-phone:[&_.mx-metric:not(.mx-metric-large)_.mx-number]:text-(length:--mx-text-metric)">
     <Metric large label={t("当前回撤", "Current drawdown")}
       value={pending ? placeholder : percent(current, false, 2)} tone={tone(current)} />

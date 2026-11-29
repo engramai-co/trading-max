@@ -389,6 +389,18 @@ test.describe("option and rating charts read through the reading card", () => {
     await chart.press("Escape");
   });
 
+  test("phone chain labels and strike geometry stay fixed at 125% text", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/research?ticker=AAPL&view=options");
+    await page.addStyleTag({ content: "html { font-size: 125% !important; }" });
+    const region = page.getByRole("region", { name: "Paired calls and puts" });
+    const strike = region.getByRole("columnheader", { name: "Strike · USD", exact: true });
+    const nearest = region.getByText("Nearest spot", { exact: true });
+    await expect(strike).toHaveCSS("font-size", "12px");
+    await expect(nearest).toHaveCSS("font-size", "12px");
+    await expect(strike).toHaveCSS("min-width", "96px");
+  });
+
   test("a long options chain scrolls with the page and retains the heading", async ({ page, isMobile }) => {
     test.skip(!isMobile, "Narrow paired matrix");
     await page.route("**/api/backend/research/AAPL/lens/options?**", async route => {

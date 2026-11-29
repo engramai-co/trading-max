@@ -125,7 +125,7 @@ export function SecurityFinder({
           <form className="min-w-0 flex-1" onSubmit={submit} role="search">
             <InputGroup>
               <InputGroupAddon className="p-0">
-                <Button type="submit" variant="default" size="icon" className="tm-finder-submit" disabled={currentText.length < 2} aria-label={t("提交搜索", "Submit search")}>
+                <Button type="submit" variant="default" size="icon" className="tm-finder-submit -my-px" disabled={currentText.length < 2} aria-label={t("提交搜索", "Submit search")}>
                   <Search size={18} aria-hidden="true" />
                 </Button>
               </InputGroupAddon>
@@ -148,12 +148,12 @@ export function SecurityFinder({
               />
             </InputGroup>
           </form>
-          <CloseButton className="mx-search-close [@media(max-width:767px)]:size-11 [@media(max-width:767px)]:min-w-11 [@media(max-width:767px)]:min-h-11 [@media(max-width:959px)_and_(max-height:500px)_and_(pointer:coarse)]:size-11" iconSize={18} aria-label={t("关闭", "Close")} onClick={onClose} />
+          <CloseButton className="mx-search-close dock-viewport:size-[44px] phone-viewport:min-w-[44px] phone-viewport:min-h-[44px]" iconSize={18} aria-label={t("关闭", "Close")} onClick={onClose} />
         </div>
         <div className="sr-only" role="status">
           {resultCount > 0 ? resultCount + (resultCount === 1 ? t(" 条结果", " result") : t(" 条结果", " results")) : ""}
         </div>
-        {indices.length > 0 && <ul role="list" className="mx-index-search list-none p-0" aria-label={t("指数", "Indices")}>
+        {indices.length > 0 && <ul role="list" className="mx-index-search my-3 list-none p-0" aria-label={t("指数", "Indices")}>
           {indices.map((index) => (
             <li key={index.id}>
               <Link className={cn(buttonVariants({ variant: "ghost" }), "mx-row-link min-h-[76px] w-full justify-between gap-4 px-0")}
@@ -178,7 +178,7 @@ export function SecurityFinder({
         ) : results.length ? (
           <ul role="list" className="mx-finder-results mb-0 mt-5 list-none p-0" aria-label={t("股票与基金", "Stocks and funds")}>
             {results.map((r, i) => (
-              <li className="mx-row-link" key={r.figi || r.ticker + i}>
+              <li className="mx-row-link not-last:border-b not-last:border-border" key={r.figi || r.ticker + i}>
                 <Instrument ticker={r.ticker} name={r.name} small />
                 <span className="mx-form-help">{r.exchange}</span>
                 <Button
@@ -193,7 +193,7 @@ export function SecurityFinder({
             ))}
           </ul>
         ) : currentText.length >= 2 && query.data && !indices.length ? (
-          <p className="mx-finder-empty" role="status">
+          <p className="mx-finder-empty mt-5 mr-0 mb-1 ml-0 text-muted-foreground" role="status">
             {t("没有找到“", "No results for “") + search + "”"}
           </p>
         ) : null}

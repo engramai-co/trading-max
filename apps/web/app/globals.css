@@ -21,8 +21,6 @@
 @import "./styles/08-detail-review-exposure.css" layer(surfaces);
 @import "./styles/08a-status-readings.css" layer(surfaces);
 @import "./styles/08b-review.css" layer(surfaces);
-@import "./styles/08c-holdings.css" layer(surfaces);
-@import "./styles/09-research-shell.css" layer(surfaces);
 @import "./styles/09-research.css" layer(surfaces);
 @import "./styles/09a-research-technicals.css" layer(surfaces);
 @import "./styles/10-research-tasks.css" layer(surfaces);
@@ -35,7 +33,6 @@
 @import "./styles/19-research-reading.css" layer(surfaces);
 @import "./styles/19-research-valuation.css" layer(surfaces);
 @import "./styles/20-fields.css" layer(surfaces);
-@import "./styles/21-pickers.css" layer(surfaces);
 @import "./styles/22-feedback.css" layer(surfaces);
 
 @import "./styles/23-workspace-shell.css" layer(surfaces);

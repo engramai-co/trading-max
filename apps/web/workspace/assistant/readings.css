@@ -1,103 +1,14 @@
-/* Share the global layer so deferred rules keep their original specificity. */
+@reference "../../app/shadcn-theme.css";
+
+/* Defaults that share the cascade with page-specific overrides and shared buttons. */
 @layer surfaces {
 .mx-inline-reading button:not(.mx-reading-source),
-.mx-reading-actions button,
-.mx-digest button:not(.mx-reading-source),
-.mx-reading-close {
+.mx-digest button:not(.mx-reading-source) {
   appearance: none;
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
-}
-.mx-digest-head,
-.mx-reading-title {
-  display: flex;
-  align-items: center;
-}
-.mx-reading-close {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  color: var(--mx-muted);
-}
-.mx-reading-source,
-.mx-reading-credit {
-  color: var(--mx-muted);
-  font-size: 12px;
-}
-.mx-reading-source {
-  margin-inline-start: 4px;
-  white-space: nowrap;
-}
-button.mx-reading-source {
-  appearance: none;
-  background: none;
-  border: 0;
-  padding: 0 2px;
-  min-height: 40px;
-  margin-block: -10px;
-  color: var(--muted-foreground);
-  font-size: 0.75rem;
-  line-height: inherit;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-button.mx-reading-source:is(:hover, [aria-expanded="true"]) {
-  color: var(--foreground);
-}
-.mx-citation-preview {
-  box-sizing: border-box;
-  width: max-content;
-  max-width: min(20rem, var(--available-width));
-  padding: 16px;
-  font-size: 0.875rem;
-  line-height: 1.57;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-.mx-citation-preview .mx-citation-title {
-  margin: 0;
-  font-weight: 600;
-  font-size: 0.875rem;
-}
-.mx-citation-preview p {
-  margin: 4px 0 0;
-}
-.mx-citation-context {
-  color: var(--muted-foreground);
-}
-.mx-citation-open {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 40px;
-  margin-bottom: -8px;
-  color: var(--link);
-  font-weight: 500;
-  text-underline-offset: 0.2em;
-}
-button.mx-reading-source:focus-visible,
-.mx-citation-open:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-@media (pointer: coarse) {
-  button.mx-reading-source {
-    min-height: 44px;
-    margin-block: -12px;
-  }
-  .mx-citation-open {
-    min-height: 44px;
-  }
-}
-a.mx-reading-source {
-  text-decoration: underline;
-  text-decoration-color: var(--mx-border);
-  text-underline-offset: 0.18em;
 }
 .mx-inline-reading,
 .mx-digest {
@@ -106,138 +17,32 @@ a.mx-reading-source {
   border-radius: 12px;
   background: var(--mx-surface);
 }
-.mx-reading-title,
-.mx-digest-head {
-  gap: 10px;
-  font-size: 15px;
-  font-weight: 600;
-}
-.mx-reading-title > span,
-.mx-digest-head > span {
-  color: var(--mx-muted);
-}
-.mx-reading-observation {
-  display: block;
-}
-.mx-reading-line {
-  padding: 9px 0;
-  line-height: 1.55;
-  font-size: 14px;
-  color: var(--mx-ink);
-}
-.mx-reading-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--mx-border);
-}
-.mx-reading-actions button {
-  padding: 6px 10px;
-  border-radius: 6px;
-  background: var(--mx-soft);
-  font-size: 13px;
-}
-.mx-reading-actions .mx-reading-continue {
-  margin-inline-start: auto;
-  color: var(--mx-brand);
-  background: none;
-}
 .mx-anchored-reading {
-  position: absolute;
-  z-index: 3;
   width: min(360px, 100%);
-  inset-inline-end: 0;
-}
-.mx-reading-close {
-  position: absolute;
-  inset: 4px 4px auto auto;
-}
-.tm-overlay-drawer.mx-reading-sheet {
-  bottom: max(var(--tm-keyboard-inset, 0px), calc(68px + env(safe-area-inset-bottom)));
-  max-height: min(60dvh, var(--tm-drawer-available, 100dvh));
 }
 .mx-digest-toggle {
-  min-width: 0;
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  text-align: start;
   min-height: 36px;
 }
-.mx-digest-label {
-  display: grid;
-  align-items: baseline;
-  gap: 2px 12px;
-  min-width: 0;
+/* Page rules such as the allocation details heading can enlarge the title. */
+.mx-reading-title {
+  font-size: 15px;
 }
-.mx-digest-summary {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 400;
-}
-@media (min-width: 768px) {
-  .mx-digest-label {
-    grid-auto-flow: column;
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-}
-.mx-digest-toggle[aria-expanded="true"] svg {
-  transform: rotate(180deg);
-}
-.mx-digest-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-  padding: 15px 0;
-  margin-top: 8px;
-  border-top: 1px solid var(--mx-border);
-}
-.mx-digest-grid h4 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-}
-.mx-digest-grid > div + div {
-  border-inline-start: 1px solid var(--mx-border);
-  padding-inline-start: 14px;
-}
-@media (max-width: 767px) {
-  .mx-reading-sheet button:not(.mx-reading-source),
-  .mx-digest button:not(.mx-reading-source) {
-    min-height: 44px;
-  }
-  .mx-digest-grid {
-    grid-template-columns: 1fr;
-  }
-  .mx-digest-grid > div + div {
-    border: 0;
-    padding: 0;
-  }
-}
-@media (hover: hover) {
-  .mx-reading-actions button:hover {
-    background: var(--ghost-hover);
-  }
-}
-.mx-brief-empty {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 0 0;
+.mx-reading-source, .mx-reading-credit {
   color: var(--mx-muted);
-  font-size: 14px;
+  font-size: 12px;
+}
+button.mx-reading-source {
+  font-size: 0.75rem;
+  line-height: inherit;
+}
+.mx-citation-preview p {
+  margin: 4px 0 0;
 }
 .mx-brief-empty button {
   color: var(--mx-brand);
 }
 
-
+/* Reading layout hooks owned by the surrounding pages. */
 .mx-allocation-details .mx-inline-reading,
 .mx-sector-detail .mx-inline-reading,
 .mx-performance-chart .mx-inline-reading {
@@ -246,10 +51,12 @@ a.mx-reading-source {
   border-radius: 0;
   padding: 12px 0;
 }
-.mx-inspection-status,
-.mx-map-reading {
-  font-size: 14px;
-  line-height: 1.5;
+.mx-inspection-anchor {
+  position: relative;
+}
+.mx-inspection-anchor .mx-anchored-reading {
+  width: min(360px, calc(100vw - 48px));
+  right: 0;
 }
 .mx-inspection-status button,
 .mx-map-reading button:not(.mx-reading-source),
@@ -260,29 +67,10 @@ a.mx-reading-source {
   font: inherit;
   cursor: pointer;
 }
-.mx-map-reading {
-  max-width: 30ch;
-}
-.mx-map-reading p {
-  margin: 6px 0;
-}
-.mx-inspection-anchor {
-  position: relative;
-}
-.mx-inspection-anchor .mx-anchored-reading {
-  width: min(360px, calc(100vw - 48px));
-  right: 0;
-}
 .mx-why {
   min-height: 36px;
   padding-inline: 8px;
   white-space: nowrap;
-}
-@media (max-width: 767px) {
-  .mx-why,
-  .mx-map-reading button:not(.mx-reading-source) {
-    min-height: 44px;
-  }
 }
 .mx-chart-brush {
   position: absolute;
@@ -295,16 +83,6 @@ a.mx-reading-source {
 .mx-range-inspect-mobile {
   display: none;
 }
-@media (max-width: 767px) {
-  .mx-range-inspect-mobile {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    color: var(--mx-brand);
-    background: transparent;
-    border: none;
-  }
-}
 .mx-job-with-why {
   display: flex;
   align-items: center;
@@ -316,5 +94,21 @@ a.mx-reading-source {
 }
 .mx-inspection-anchor .mx-inline-reading {
   box-shadow: var(--mx-overlay-elevation);
+}
+@variant phone-viewport {
+  .mx-reading-sheet button:not(.mx-reading-source),
+  .mx-digest button:not(.mx-reading-source),
+  .mx-map-reading button:not(.mx-reading-source),
+  .mx-why {
+    min-height: 44px;
+  }
+  .mx-range-inspect-mobile {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--mx-brand);
+    background: transparent;
+    border: none;
+  }
 }
 }

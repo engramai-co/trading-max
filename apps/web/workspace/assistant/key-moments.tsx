@@ -14,6 +14,7 @@ import { usePageRole } from "./context";
 import { useRoleReading } from "./reading";
 import { placeMarkers } from "./marker-layout";
 import { useResearchOrigin } from "./research";
+import { briefEmptyClass } from "./reading-classes";
 
 type Point = { date: string; category: string; high: number };
 type Mark = NumberedMoment & { x: number; y: number; high: number };
@@ -57,11 +58,11 @@ export function MomentOverlay({ moments, chart, points, name, range }: {
     return () => { cancelAnimationFrame(frame); observer.disconnect(); ready.disconnect(); if (instance && !instance.isDisposed()) instance.off("rendered", schedule); };
   }, [chart, points, moments.items]);
   const active = marks.find(m => m.date === moments.current?.date);
-  return <div className="mx-key-layer" ref={layer}>{marks.map(m => <Fragment key={m.date}><span aria-hidden="true" className="mx-key-stem" style={{left:m.x, top:Math.min(m.y,m.high), height:Math.abs(m.high-m.y)}}/><button type="button"
-    className="mx-key-marker" style={{ left: m.x, top: m.y }} aria-expanded={moments.current?.date === m.date}
+  return <div className="mx-key-layer pointer-events-none absolute inset-0 z-4" ref={layer}>{marks.map(m => <Fragment key={m.date}><span aria-hidden="true" className="mx-key-stem absolute w-px bg-muted-foreground phone-viewport:hidden" style={{left:m.x, top:Math.min(m.y,m.high), height:Math.abs(m.high-m.y)}}/><button type="button"
+    className="mx-key-marker pointer-events-auto absolute inline-grid size-[18px] box-border place-items-center rounded-[50%] border border-solid border-link bg-card p-0 text-[12px]/none font-semibold text-link tabular-nums [transform:translate(-50%,-50%)] phone-viewport:hidden after:absolute after:inset-[-5px] after:content-[''] aria-expanded:border-(--key-moment-bg) aria-expanded:bg-(--key-moment-bg) aria-expanded:text-[color:var(--key-moment-ink)] aria-expanded:outline-[1.5px] aria-expanded:outline-solid aria-expanded:outline-offset-2 aria-expanded:outline-[color:var(--key-moment-bg)] forced-colors:aria-expanded:outline-[Highlight]" style={{ left: m.x, top: m.y }} aria-expanded={moments.current?.date === m.date}
     aria-label={t("关键时刻", "Key moment") + " " + m.number + " · " + formatCalendarDate(m.date, locale)}
     onClick={e => moments.open(m.date, e.currentTarget)}>{m.number}</button></Fragment>)}
-    {moments.current && moments.window && moments.snapshotId && <div className="mx-key-anchor"
+    {moments.current && moments.window && moments.snapshotId && <div className="mx-key-anchor pointer-events-auto absolute z-5 w-[min(360px,100%)] [&_.mx-anchored-reading]:w-full"
       style={{ left: `clamp(4px, ${(active?.x ?? 180) - 180}px, max(4px, 100% - 364px))`, top: (active?.y ?? 0) + 14 }}>
       <MomentReading key={moments.key + moments.current.date} window={moments.window} date={moments.current.date}
         snapshotId={moments.snapshotId} name={name} range={range} close={moments.close} />
@@ -91,7 +92,7 @@ function MomentReading({ window, date, snapshotId, name, range, close }: {
   usePageRole(card);
   return <div ref={wrapper} onKeyDown={e => { if (e.key === "Escape" && !isImeComposing(e)) { e.stopPropagation(); close(); } }}>
     <AnchoredReading card={card} onClose={close}>{result.data ? <ReadingLines card={card} /> :
-      <div className="mx-brief-empty" role="status">{result.isFetching ? <>
+      <div className={briefEmptyClass} role="status">{result.isFetching ? <>
         {t("正在读取当日行情与事件…", "Reading the day’s price and events…")}
         <button onClick={() => { setStopped(true); void client.cancelQueries({ queryKey: ["assistant-reading", request] }); }}>{t("停止", "Stop")}</button>
       </> : stopped ? t("已停止。", "Stopped.") : t("暂无可核实的解读。", "No verified reading is available.")}</div>}

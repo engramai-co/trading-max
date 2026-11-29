@@ -31,6 +31,8 @@ import { readingText, type Reading } from "./chart-readout";
 import { ChartRecords, ChartRecordsPanel, ChartRecordsTrigger } from "./chart-records";
 import { EvidenceTable } from "./evidence-table";
 import { Help, Instrument, Metric, Panel, Segments, useCopy, useEscapeLayer } from "./foundation";
+import { cn } from "@/lib/utils";
+import { helpBodyClass, helpHeadingClass, helpPopoverClass } from "./foundation";
 import Link from "./link";
 import { filingLabel, ratingLabel } from "./market-terms";
 import { ReadingCard } from "./reading-card";
@@ -364,11 +366,11 @@ function DecisionEntry({
   const hidden = context.length - place.shown;
   const hasMore = hidden > 0 || place.clipped;
   return (
-    <div ref={entry} className="mx-decision-entry">
+    <div ref={entry} className="mx-decision-entry relative">
       <Link ref={link} className="mx-row-link mx-decision-row" href={href}>
         {children}
         {context.length > 0 && (
-          <span ref={line} className="mx-decision-context" style={hasMore ? { paddingInlineEnd: place.room } : undefined}>
+          <span ref={line} className="mx-decision-context col-span-full flex gap-[14px] min-w-0 overflow-hidden whitespace-nowrap text-[12px] text-[var(--mx-muted)] [&>span]:flex-none [&>span:first-child]:flex-[0_1_auto] [&>span:first-child]:min-w-0 [&>span:first-child]:overflow-hidden [&>span:first-child]:text-ellipsis" style={hasMore ? { paddingInlineEnd: place.room } : undefined}>
             {context.map((item, index) => (
               <span key={index} data-item="" hidden={index >= place.shown}>
                 {item}
@@ -384,7 +386,7 @@ function DecisionEntry({
               ref={button}
               variant="ghost"
               size={null}
-              className="mx-decision-more absolute border-0 text-xs leading-[inherit]"
+              className="mx-decision-more absolute border-0 text-xs leading-[inherit] -my-[3px] -mx-mx-xs py-[3px] px-mx-xs data-idle:invisible"
               data-idle={hasMore ? undefined : ""}
               aria-haspopup="dialog"
               aria-expanded={opened}
@@ -394,13 +396,13 @@ function DecisionEntry({
               <span className="sr-only">{t(" 项", " more")}</span>
             </Button>
           } />
-          <PopoverContent ref={list} className="mx-help-popover" aria-labelledby={heading}
+          <PopoverContent ref={list} className={helpPopoverClass} aria-labelledby={heading}
             align="end" sideOffset={8} initialFocus={close} finalFocus={button}>
-            <div className="mx-help-heading">
+            <div className={helpHeadingClass}>
               <strong id={heading}>{label}</strong>
               <CloseButton ref={close} aria-label={t("关闭", "Close")} onClick={() => setOpened(false)} />
             </div>
-            <ul className="mx-help-body mx-decision-more-list [overflow-wrap:anywhere]">
+            <ul className={cn(helpBodyClass, "mx-decision-more-list grid gap-mx-xs m-0 p-0 list-none")}>
               {context.map((item, index) => (
                 <li key={index}>{item}</li>
               ))}
@@ -761,7 +763,7 @@ export function DecisionTimeline({ rows, horizon, days, focus, onPick, accountOf
           onPick?.(picked.row);
         }}
         overlay={activeReading && active !== shownTap && (
-          <div ref={tipRef} className="mx-chart-popup mx-reading-tooltip" aria-hidden="true">
+          <div ref={tipRef} className="mx-chart-popup absolute top-0 left-0 z-4 invisible pointer-events-none max-w-[calc(100%-8px)] mx-reading-tooltip" aria-hidden="true">
             <ReadingCard reading={activeReading} />
           </div>
         )}
@@ -1088,11 +1090,11 @@ export function DecisionTimelinePanel({
       {/* Letting go of a decision returns focus here, to the panel the decision led. */}
       <span ref={anchor} className="sr-only" tabIndex={-1}>{title}</span>
       {focus && (
-        <div ref={card} className="mx-decision-focus">
+        <div ref={card} className="mx-decision-focus grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-mx-xs mb-[22px] ps-0 pe-2 rounded-[10px] bg-(--mx-soft) [scroll-margin-block:var(--shell-anchor-gap)_16px]">
           <DecisionRow row={focus} horizon={horizon} days={days} sided />
           {onClear && (
             <CloseButton
-              className="mx-decision-unfocus"
+              className="mx-decision-unfocus mt-3.5 text-[var(--mx-muted)]"
               aria-label={t("取消选中这笔决定", "Deselect this decision")}
               onClick={() => {
                 anchor.current?.focus({ preventScroll: true });

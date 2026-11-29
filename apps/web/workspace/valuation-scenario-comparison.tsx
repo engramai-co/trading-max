@@ -11,6 +11,7 @@ import { quoteValue } from "./financial-values";
 import { percent, tone } from "@/workspace/data";
 import { useCopy } from "./foundation";
 import { minus } from "./reading-figures";
+import { draftMarkClass } from "./valuation-styles";
 
 const KEYS = ["bear", "base", "bull"] as const;
 type ScenarioKey = (typeof KEYS)[number];
@@ -100,11 +101,13 @@ export function ValuationScenarioComparison({ preview, selected, onSelect, befor
   }), [maxBound, minBound, plotted, preview, selected, seriesName, stagedScenarios.length, t]);
   return (
     <div className="mx-scenario-comparison" onPointerEnter={bind}>
-      <div className="mx-scenario-spot">
-        <span>{t("现价", "Current price")}</span>
-        <strong>{quoteValue(preview.basis.spot, preview.basis.currency)}</strong>
+      <div className="mx-scenario-spot mb-[20px] flex items-baseline gap-[12px] text-[13px]">
+        <span className="text-muted-foreground">{t("现价", "Current price")}</span>
+        <strong className="text-[22px] tabular-nums">{quoteValue(preview.basis.spot, preview.basis.currency)}</strong>
       </div>
-      <div className="mx-scenario-cards" role="group" aria-label={t("选择估值情景", "Select a valuation scenario")}>
+      <div className="mx-scenario-cards grid grid-cols-3 gap-mx-sm [@media(max-width:480px)]:gap-mx-xs
+        [.mx-model-workbench:has(.mx-assumption-picker[data-reviewing])_&]:[&_button]:grid-rows-[auto_auto_auto_3lh]
+        [.mx-model-workbench:has(.mx-assumption-picker[data-reviewing])_&]:[&_button]:[align-content:start]" role="group" aria-label={t("选择估值情景", "Select a valuation scenario")}>
         {keys.map((key) => {
           const scenario = preview.scenarios[key];
           const staged = beforeDraft && stagedScenarios.includes(key);
@@ -120,9 +123,9 @@ export function ValuationScenarioComparison({ preview, selected, onSelect, befor
             onPointerEnter={() => light(key)} onPointerLeave={() => light(null)}
             onFocus={() => light(key)} onBlur={() => light(null)}>
             <span className="min-w-0 wrap-anywhere">{name(key)}{displayed.equityFloorAdjustment > 0 && floor}</span>
-            <strong className="min-w-0 overflow-x-auto whitespace-nowrap">{quoteValue(displayed.value, preview.basis.currency)}</strong>
+            <strong className="min-w-0 overflow-x-auto text-[clamp(15px,1.7vw,23px)] whitespace-nowrap">{quoteValue(displayed.value, preview.basis.currency)}</strong>
             <span className={`min-w-0 wrap-anywhere mx-${tone(displayed.upside)}`}>{percent(displayed.upside, true, 2)}</span>
-            {staged && <span className="mx-draft-reading min-w-0 wrap-anywhere">{t("草稿", "Draft")} {pendingScenarios.includes(key) ? "…" : `${quoteValue(scenario.value, preview.basis.currency)} (${percent(scenario.upside, true, 2)})${scenario.equityFloorAdjustment > 0 ? floor : ""}`}</span>}
+            {staged && <span className={`mx-draft-reading min-w-0 wrap-anywhere ${draftMarkClass}`}>{t("草稿", "Draft")} {pendingScenarios.includes(key) ? "…" : `${quoteValue(scenario.value, preview.basis.currency)} (${percent(scenario.upside, true, 2)})${scenario.equityFloorAdjustment > 0 ? floor : ""}`}</span>}
           </Button>;
         })}
       </div>

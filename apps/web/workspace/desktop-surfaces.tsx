@@ -10,7 +10,7 @@ import { auxiliaryPage } from "./desktop-routing";
 import { activityState } from "./desktop-status";
 import { documentTitle, useDocumentTitle } from "./document-title";
 import { useCopy } from "./foundation";
-import { NavigationHint, railLink } from "./navigation-group";
+import { NavigationHint, railLink, skipLink } from "./navigation-group";
 import Link from "./link";
 import { useWorkspaceProfile } from "./profile";
 
@@ -27,10 +27,10 @@ export function DesktopStatus({ localWorkspace = false, demonstration = false }:
     : state.tone === "setup" ? t("等待首次同步", "Awaiting first sync")
     : state.running ? t("正在同步", "Syncing") : t("数据状态", "Data status");
   const warning = !demonstration && (query.isError || state.tone === "degraded" || state.tone === "unavailable");
-  return <nav className="mx-desktop-tools" aria-label={t("工作区管理", "Workspace management")}>
+  return <nav className="mx-desktop-tools flex flex-col gap-[4px] [border-top:1px_solid_var(--sidebar-border)] pt-[12px]" aria-label={t("工作区管理", "Workspace management")}>
     <NavigationHint label={label}>
       <Link href="/health" aria-label={label} className={railLink + (warning ? " mx-desktop-warning" : "")}>
-        {demonstration ? <Info size={20} aria-hidden="true" /> : warning ? <CircleAlert size={20} aria-hidden="true" /> : state.tone === "setup" ? <Info size={20} aria-hidden="true" /> : state.running ? <Activity size={20} aria-hidden="true" /> : <CloudCheck size={20} aria-hidden="true" />}
+        {demonstration ? <Info size={20} aria-hidden="true" /> : warning ? <CircleAlert size={20} className="text-warning" aria-hidden="true" /> : state.tone === "setup" ? <Info size={20} aria-hidden="true" /> : state.running ? <Activity size={20} aria-hidden="true" /> : <CloudCheck size={20} aria-hidden="true" />}
       </Link>
     </NavigationHint>
     <NavigationHint label={t("导入记录", "Import records")}><Link href="/imports" className={railLink} aria-label={t("导入记录", "Import records")}><Upload size={20} aria-hidden="true" /></Link></NavigationHint>
@@ -46,12 +46,23 @@ export function DesktopSurface({ children, localWorkspace, demonstration }: { ch
   const name = profile.data?.displayName || t("当前工作区", "Current workspace");
   useDocumentTitle(documentTitle(surface === "activity" ? t("数据状态", "Data status")
     : surface === "imports" ? t("导入记录", "Import records") : t("工作区设置", "Workspace settings")));
-  return <div className={"mx-desktop-surface mx-desktop-" + surface}>
-    <a className="mx-skip" href="#main-content">{t("跳到正文", "Skip to content")}</a>
-    <header className="mx-desktop-source">
-      <div><strong>{name}</strong><span>{demonstration ? t("演示数据 · 只读", "Demo data · Read-only") : localWorkspace ? t("本地工作区", "Local workspace") : t("当前服务", "Current service")}</span></div>
-      <Link href="/" className="mx-text-link">{t("回到工作区", "Back to workspace")}<ArrowRight aria-hidden="true" size={16} /></Link>
+  return <div className={[
+    "mx-desktop-surface min-h-dvh bg-background",
+    "mx-desktop-" + surface,
+    "[&_.mx-page-heading]:items-start desktop-aux-compact:[&_.mx-page-heading]:flex-col",
+    "[&_.mx-page-heading_h1]:text-[27px] phone-viewport:[&_.mx-page-heading_h1:not(.sr-only)]:text-(length:--mx-text-page)",
+    "[&_.mx-page-heading_p]:max-w-[590px] [&_.mx-page]:gap-[22px]",
+    "[&_.mx-panel]:p-[22px] phone-viewport:[&_.mx-page_.mx-panel:not(.mx-bento,.mx-overview-portfolio)]:p-(--mx-space-panel)",
+    "[&_.mx-panel-title_h2]:text-[16px]",
+  ].join(" ")}>
+    <a className={skipLink} href="#main-content">{t("跳到正文", "Skip to content")}</a>
+    <header className="mx-desktop-source sticky top-0 z-100 flex min-h-[66px] items-center justify-between gap-5 border-b border-b-border bg-background px-[34px] py-3.5 desktop-aux-compact:px-[18px]">
+      <div className="flex min-w-0 items-baseline gap-3 desktop-aux-compact:flex-col desktop-aux-compact:gap-1">
+        <strong className="truncate text-[13px] font-semibold">{name}</strong>
+        <span className="shrink-0 text-[12px] text-muted-foreground">{demonstration ? t("演示数据 · 只读", "Demo data · Read-only") : localWorkspace ? t("本地工作区", "Local workspace") : t("当前服务", "Current service")}</span>
+      </div>
+      <Link href="/" className="mx-text-link flex items-center gap-[7px] text-[12px] whitespace-nowrap">{t("回到工作区", "Back to workspace")}<ArrowRight aria-hidden="true" size={16} /></Link>
     </header>
-    <main id="main-content" tabIndex={-1}>{children}</main>
+    <main id="main-content" tabIndex={-1} className="mx-auto my-0 max-w-[1060px] px-mx-xl pt-[30px] pb-12 desktop-aux-compact:px-[18px] desktop-aux-compact:py-mx-lg">{children}</main>
   </div>;
 }

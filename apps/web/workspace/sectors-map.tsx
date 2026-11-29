@@ -200,7 +200,7 @@ function SectorBlock({ tile, group, kind, selected, onSelect, onKeyDown, measure
     <Tip
       describes={false}
       disabled={complete}
-      label={<span className="mx-tooltip-stack"><span>{name}</span><span>{[change, details].filter(Boolean).join(" · ")}</span></span>}
+      label={<span className="mx-tooltip-stack grid gap-px [&>span:first-child]:font-semibold"><span>{name}</span><span>{[change, details].filter(Boolean).join(" · ")}</span></span>}
     >
       <button
         type="button"
@@ -319,7 +319,7 @@ function SectorBlock({ tile, group, kind, selected, onSelect, onKeyDown, measure
                 <Tip
                   key={cell.key}
                   disabled={cellFit.complete}
-                  label={<span className="mx-tooltip-stack"><span>{cellName}</span><span>{fullChange}</span></span>}
+                  label={<span className="mx-tooltip-stack grid gap-px [&>span:first-child]:font-semibold"><span>{cellName}</span><span>{fullChange}</span></span>}
                 >
                   <span
                     className={cn(

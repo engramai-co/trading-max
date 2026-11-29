@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import type { ECharts } from "echarts";
 import { useLocalStorage } from "@/lib/hooks";
@@ -42,6 +43,27 @@ export const financialSections = [
 ] as const;
 
 type Section = readonly [id: string, zh: string, en: string];
+
+const readingLayoutClass = cn(
+  "mx-reading-layout grid grid-cols-[minmax(0,1fr)_var(--mx-action-size)] [align-items:start] gap-[calc(48px-var(--mx-action-size))]",
+  "data-[index=pin]:grid-cols-[minmax(0,1fr)_142px] data-[index=pin]:gap-mx-lg",
+  "research-reading-narrow:grid-cols-1 research-reading-narrow:gap-[12px] research-reading-narrow:data-[index=pin]:grid-cols-1 research-reading-narrow:data-[index=pin]:gap-[12px]",
+  "[&:has(.mx-tech-chart-short)]:gap-y-0",
+);
+const sectionRailClass = cn(
+  "mx-section-rail sticky top-[calc(var(--shell-sticky-height)+12px)] z-4 col-start-2 row-start-1 grid min-w-0 gap-[8px]",
+  "research-reading-narrow:[grid-area:1/1] research-reading-narrow:top-[var(--shell-sticky-height)] research-reading-narrow:block research-reading-narrow:border-b research-reading-narrow:border-b-border research-reading-narrow:bg-background",
+);
+const floatingSectionPanelClass = cn(
+  "research-reading-wide:absolute research-reading-wide:-top-[5px] research-reading-wide:-right-[5px] research-reading-wide:w-[184px]",
+  "research-reading-wide:rounded-[var(--radius-popover)] research-reading-wide:border research-reading-wide:border-panel-edge research-reading-wide:bg-popover research-reading-wide:px-[4px] research-reading-wide:pt-[4px] research-reading-wide:pb-[8px] research-reading-wide:[box-shadow:var(--shadow-popover)]",
+);
+const sectionLinkClass = cn(
+  "flex min-h-[var(--mx-action-size)] items-center rounded-[var(--radius-control)] border-s-2 border-s-transparent px-mx-sm py-[7px] text-[13px] leading-[1.4] text-muted-foreground no-underline",
+  "aria-[current]:border-link aria-[current]:font-semibold aria-[current]:text-foreground [&:hover]:bg-[var(--ghost-hover)] [&:hover]:text-foreground",
+  "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring forced-colors:focus-visible:outline-[Highlight]",
+  "research-reading-narrow:whitespace-nowrap research-reading-narrow:rounded-none research-reading-narrow:border-s-0 research-reading-narrow:border-s-current research-reading-narrow:border-b-2 research-reading-narrow:border-b-transparent research-reading-narrow:aria-[current]:border-b-link research-reading-narrow:px-[4px] research-reading-narrow:py-[12px]",
+);
 
 export function ResearchReading({ sections, parameter, children, before, initial }: {
   sections: readonly Section[];
@@ -222,52 +244,59 @@ export function ResearchReading({ sections, parameter, children, before, initial
     else if (link.right > bounds.right) bar.scrollLeft += link.right - bounds.right;
   }, [active]);
 
-  return <div className="mx-reading-container">
-    <div className="mx-reading-layout" data-index={indexMode}>
-      <div className="mx-section-rail">
-      <div className="mx-section-panel">
-        <div className="mx-section-tools">
-          {indexOpen && (
-            <Tip describes={false} label={indexPinned ? t("取消固定", "Unpin") : t("固定", "Pin")}>
-              <Button variant="ghost" size="icon" className="mx-section-pin" aria-pressed={indexPinned}
-                aria-label={t("固定本页分节", "Pin sections")}
-                onClick={() => setIndexPinned((pinned) => !pinned)}>
-                <Pin size={16} fill={indexPinned ? "currentColor" : "none"} aria-hidden="true" />
+  return <div className="mx-reading-container @container/research-reading min-w-0">
+    <div className={readingLayoutClass} data-index={indexMode}>
+      <div className={sectionRailClass}>
+        <div className={cn("mx-section-panel grid gap-mx-xs", indexMode === "float" && floatingSectionPanelClass)}>
+          <div className="mx-section-tools flex justify-end gap-[2px] research-reading-narrow:hidden">
+            {indexOpen && (
+              <Tip describes={false} label={indexPinned ? t("取消固定", "Unpin") : t("固定", "Pin")}>
+                <Button variant="ghost" size="icon" className="mx-section-pin" aria-pressed={indexPinned}
+                  aria-label={t("固定本页分节", "Pin sections")}
+                  onClick={() => setIndexPinned((pinned) => !pinned)}>
+                  <Pin size={16} fill={indexPinned ? "currentColor" : "none"} aria-hidden="true" />
+                </Button>
+              </Tip>
+            )}
+            <Tip describes={false} label={indexOpen ? t("收起分节", "Hide sections") : t("展开分节", "Show sections")}>
+              <Button variant="ghost" size="icon" className="mx-section-toggle" aria-expanded={indexOpen} aria-controls={indexId}
+                aria-label={t("本页分节", "Sections on this page")}
+                onClick={() => setIndexOpen((open) => !open)}>
+                <List size={16} aria-hidden="true" />
               </Button>
             </Tip>
-          )}
-          <Tip describes={false} label={indexOpen ? t("收起分节", "Hide sections") : t("展开分节", "Show sections")}>
-            <Button variant="ghost" size="icon" className="mx-section-toggle" aria-expanded={indexOpen} aria-controls={indexId}
-              aria-label={t("本页分节", "Sections on this page")}
-              onClick={() => setIndexOpen((open) => !open)}>
-              <List size={16} aria-hidden="true" />
-            </Button>
-          </Tip>
+          </div>
+          <nav id={indexId} ref={nav} className={cn("mx-section-index gap-[4px] research-reading-narrow:flex research-reading-narrow:gap-[8px] research-reading-narrow:overflow-x-auto", indexMode === "closed" ? "hidden" : "grid")} aria-label={t("本页分节", "On this page")}>
+            {sections.map(([id, zh, en]) => {
+              const next = new URLSearchParams(params.toString());
+              next.set(parameter, id);
+              return <a key={id}
+                className={sectionLinkClass}
+                href={"?" + next.toString()} aria-current={id === active ? "location" : undefined}
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  if (requested === id) visitSection(id);
+                  else update({ [parameter]: id });
+                }}>{t(zh, en)}</a>;
+            })}
+          </nav>
         </div>
-      <nav id={indexId} ref={nav} className="mx-section-index" aria-label={t("本页分节", "On this page")}>
-        {sections.map(([id, zh, en]) => {
-          const next = new URLSearchParams(params.toString());
-          next.set(parameter, id);
-          return <a key={id} href={"?" + next.toString()} aria-current={id === active ? "location" : undefined}
-            onClick={(event) => {
-              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-              event.preventDefault();
-              if (requested === id) visitSection(id);
-              else update({ [parameter]: id });
-            }}>{t(zh, en)}</a>;
-        })}
-      </nav>
       </div>
-      </div>
-      <div ref={content} className="mx-reading-sections">{before}{children}</div>
+      <div ref={content} className={cn(
+        "mx-reading-sections grid min-w-0 grid-cols-1 gap-[20px] [grid-area:1/1] research-reading-narrow:[grid-area:2/1]",
+        parameter === "valuationView" && "[&:where(:has(>#research-scenario))_.mx-panel]:rounded-(--radius-panel)",
+      )}>{before}{children}</div>
     </div>
   </div>;
 }
 
 /** Reserve the plot's space until the reader approaches it, including inside disclosures. */
-export function DeferredPlot({ initiallyEager = false, includeInPrint = false, ...props }: ComponentProps<typeof Plot> & {
+export function DeferredPlot({ initiallyEager = false, includeInPrint = false, printing = false, ...props }: ComponentProps<typeof Plot> & {
   initiallyEager?: boolean;
   includeInPrint?: boolean;
+  /** The parent can first mount this plot during beforeprint. */
+  printing?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const printController = useRef<ECharts>(null);
@@ -303,8 +332,10 @@ export function DeferredPlot({ initiallyEager = false, includeInPrint = false, .
     };
   }, [controller, includeInPrint]);
   return (
-    <div ref={box} data-print-chart={includeInPrint || undefined} style={{ minHeight: props.height ?? 300 }}>
-      {visible && <Plot {...props} controller={includeInPrint ? controller : props.controller} />}
+    <div ref={box} data-print-chart={includeInPrint || undefined}
+      data-print-sizing={includeInPrint && printing || undefined}
+      className={includeInPrint ? "data-print-sizing:[max-inline-size:160mm]" : undefined} style={{ minHeight: props.height ?? 300 }}>
+      {(visible || printing) && <Plot {...props} controller={includeInPrint ? controller : props.controller} />}
     </div>
   );
 }

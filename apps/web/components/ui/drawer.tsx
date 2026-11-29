@@ -3,6 +3,7 @@
 import * as React from "react"
 import { Drawer as DrawerPrimitive } from "@base-ui/react/drawer"
 import { cn } from "@/lib/utils"
+import { backdropClass, modalLayerClass, modalSurfaceClass } from "./overlay-styles"
 
 type DrawerContextProps = {
   hasSnapPoints: boolean
@@ -56,7 +57,7 @@ function DrawerTrigger({ ...props }: DrawerPrimitive.Trigger.Props) {
 }
 
 function DrawerPortal({ ...props }: DrawerPrimitive.Portal.Props) {
-  return <DrawerPrimitive.Portal className="tm-modal-layer" data-slot="drawer-portal" {...props} />
+  return <DrawerPrimitive.Portal className={modalLayerClass} data-slot="drawer-portal" {...props} />
 }
 
 function DrawerClose({ ...props }: DrawerPrimitive.Close.Props) {
@@ -71,7 +72,9 @@ function DrawerOverlay({
     <DrawerPrimitive.Backdrop
       data-slot="drawer-overlay"
       className={cn(
-        "tm-overlay-backdrop tm-drawer-backdrop",
+        backdropClass,
+        "tm-drawer-backdrop [&:not([data-starting-style],[data-ending-style])]:opacity-[calc(1-var(--drawer-swipe-progress,0))]",
+        "data-swiping:[transition:none] data-swiping:data-ending-style:[transition:none] motion-reduce:data-swiping:[transition:none]",
         className
       )}
       {...props}
@@ -88,7 +91,8 @@ function DrawerSwipeHandle({
       data-slot="drawer-swipe-handle"
       aria-hidden="true"
       className={cn(
-        "tm-drawer-handle",
+        "tm-drawer-handle grid flex-none place-items-center min-h-[16px] touch-none cursor-grab",
+        "after:h-[4px] after:w-[40px] after:rounded-(--radius-control) after:bg-switch-off after:content-['']",
         className
       )}
       {...props}
@@ -131,20 +135,28 @@ function DrawerContent({
         ref={resize}
         data-slot="drawer-viewport"
         data-modal={modal}
-        className="tm-drawer-viewport"
+        className="tm-drawer-viewport fixed inset-0 z-(--z-dialog) pointer-events-none"
       >
         <DrawerPrimitive.Popup
           data-slot="drawer-popup"
           data-swipe-axis={swipeAxis}
           data-snap-points={hasSnapPoints ? "" : undefined}
-          className={cn("tm-overlay-surface tm-overlay-drawer", className)}
+          className={cn(modalSurfaceClass,
+            "tm-overlay-drawer inset-x-0 top-auto border",
+            "[&:not(:is(.mx-help-sheet,.mx-reading-sheet))]:bottom-[var(--tm-keyboard-inset,0px)]",
+            "[&:not(:is(.mx-help-sheet,.mx-reading-sheet))]:max-h-[var(--tm-drawer-available,100dvh)]",
+            "[border-radius:var(--radius-dialog)_var(--radius-dialog)_0_0] pointer-events-auto [transform:translateY(var(--drawer-swipe-movement-y,0px))]",
+            "[&:is([data-starting-style],[data-ending-style])]:[transform:translateY(100%)] motion-reduce:[&:is([data-starting-style],[data-ending-style])]:[transform:none]",
+            "data-swiping:[transition:none] data-swiping:data-ending-style:[transition:none] motion-reduce:data-swiping:[transition:none]",
+            className,
+          )}
           {...props}
         >
           {showSwipeHandle && <DrawerSwipeHandle />}
           <DrawerPrimitive.Content
             data-slot="drawer-content"
             className={cn(
-              "tm-drawer-content"
+              "tm-drawer-content flex min-h-0 flex-col pb-[env(safe-area-inset-bottom)]"
             )}
           >
             {children}

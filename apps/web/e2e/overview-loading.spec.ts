@@ -1064,6 +1064,43 @@ test.describe("Overview loading and recovery", () => {
     await expect(holdings.getByText("No holdings yet")).toBeVisible();
   });
 
+  test("the Overview account header gives both offline states their waiting style", async ({ page, context }) => {
+    let releaseLens!: () => void;
+    const lensGate = new Promise<void>((resolve) => { releaseLens = resolve; });
+    await mockOverview(page, { beforeLens: () => lensGate });
+    const card = page.locator(".mx-overview-portfolio");
+    const message = card.locator(".mx-summary-top .mx-waiting-as-of");
+    try {
+      await page.goto("/");
+      await expect(card).toHaveAttribute("data-waiting", "true");
+      await context.setOffline(true);
+      for (const waiting of [true, false]) {
+        if (waiting) await expect(card).toHaveAttribute("data-waiting", "true");
+        else await expect(card).not.toHaveAttribute("data-waiting");
+        await expect(message).toContainText("You’re offline.");
+        expect.soft(await message.evaluate((element) => {
+          const sample = document.createElement("span");
+          sample.style.cssText = "color:var(--muted-foreground);font-size:.75rem;min-height:1.5em";
+          element.append(sample);
+          const want = getComputedStyle(sample);
+          const actual = getComputedStyle(element);
+          const matches = [actual.color === want.color, actual.fontSize === want.fontSize, actual.minHeight === want.minHeight];
+          sample.remove();
+          return matches;
+        }), waiting ? "initial read" : "retained read").toEqual([true, true, true]);
+        if (waiting) {
+          await context.setOffline(false);
+          releaseLens();
+          await expect(card).not.toHaveAttribute("data-waiting");
+          await context.setOffline(true);
+        }
+      }
+    } finally {
+      releaseLens();
+      await context.setOffline(false);
+    }
+  });
+
   test("paused sector and global market reads name the interruption and resume separately", async ({ page, context }) => {
     await mockOverview(page);
     await page.goto("/");

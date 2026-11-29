@@ -46,12 +46,12 @@ export function CompactRangeControl<T extends string>({ value, onChange, label, 
   const moreLabel = t("更多区间", "More periods");
 
   return (
-    <div className="mx-dashboard-ranges">
+    <div className="mx-dashboard-ranges contents phone-viewport:flex phone-viewport:items-stretch phone-viewport:gap-2 phone-viewport:min-w-0 phone-viewport:[&>.mx-segments]:flex-1 phone-viewport:[&>.mx-segments]:min-w-0 phone-viewport:[&>.mx-segments>button:not([data-compact-option=true])]:hidden">
       <Segments<T | ""> label={label} value={custom ? "" : value} onChange={(next) => {
         if (next) onChange(next);
       }} options={options} shortcuts={shortcuts} compact={compact} />
       <DropdownMenu modal={false}>
-        <DropdownMenuTrigger render={<button className="mx-range-more" data-selected={Boolean(selected)} type="button"
+        <DropdownMenuTrigger render={<button className="mx-range-more hidden phone-viewport:inline-flex phone-viewport:min-h-[44px] items-center justify-center gap-1 px-3 border border-input rounded-(--radius-control) bg-field text-foreground text-sm/[inherit] data-[selected=true]:bg-(--segment-indicator) focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[Highlight]" data-selected={Boolean(selected)} type="button"
             aria-label={moreLabel + (selected ? " · " + selected.label : "")}>
             {selected?.label ?? t("更多", "More")} <ChevronDown size={16} className="-mx-[2px] shrink-0" aria-hidden="true" />
           </button>} />
@@ -66,15 +66,17 @@ export function CompactRangeControl<T extends string>({ value, onChange, label, 
   );
 }
 
+export const waitingAsOfClass = "mx-waiting-as-of min-h-[1.5em] text-muted-foreground text-xs/[inherit]";
+
 export function WaitingAsOf({ label }: { label: string }) {
   const [visible, setVisible] = useState(false);
   useEffect(() => scheduleLoadingStatus(() => setVisible(true)), []);
-  return <span className="mx-waiting-as-of" role="status">{visible ? label : ""}</span>;
+  return <span className={waitingAsOfClass} role="status">{visible ? label : ""}</span>;
 }
 
 export function InlineRetry({ label, retry }: { label: string; retry?: () => unknown }) {
   const t = useCopy();
-  return <div className="mx-retry-reading">
+  return <div className="mx-retry-reading flex flex-wrap items-center gap-x-mx-sm gap-y-1 text-[var(--mx-warning)] text-[13px]">
     <span>{label}</span>
     {retry && <Button variant="outline" type="button" aria-label={t("重试：", "Retry: ") + label} onClick={() => void retry()}>{t("重试", "Retry")}</Button>}
   </div>;

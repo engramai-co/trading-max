@@ -55,6 +55,7 @@ import { OptionsView } from "./research-options";
 import { PricePreview } from "./research-price-preview";
 import { basisPrice, lensFallback, quoteObservedAt } from "./research-price-basis";
 import { SeasonalitySection, TechnicalWorkspace } from "./research-technical";
+import { researchPageClass } from "./research-styles";
 import { UniverseHeading, UniverseList, useResearchUniverse } from "./research-universe";
 import { ValuationWorkbench } from "./research-valuation-workbench";
 import { researchLensQuery, researchPriceQuery } from "./research-queries";
@@ -437,7 +438,7 @@ function SecurityResearchWorkspace() {
   );
   return (
     <Page
-      className="mx-research-page"
+      className={researchPageClass}
       title={t("研究", "Research")}
       titleHidden
       actions={
@@ -517,19 +518,19 @@ function SecurityResearchWorkspace() {
         </>
       ) : (
         <div
-          className="mx-research-layout"
+          className="mx-research-layout min-w-0 data-[pinned]:grid data-[pinned]:grid-cols-[228px_minmax(0,1fr)] data-[pinned]:[align-items:start] data-[pinned]:gap-[22px]"
           data-pinned={(pinned && wide) || undefined}
         >
           {pinned && wide && (
             <aside
-              className="mx-research-universe"
+              className="mx-research-universe sticky top-[20px] max-h-[calc(100vh-60px)] overflow-auto rounded-[var(--radius-panel)] border border-panel-edge bg-card p-mx-md shadow-[var(--shadow-panel)]"
               aria-label={t("研究清单", "Research list")}
             >
               <h2>{universeHeading()}</h2>
               {universe}
             </aside>
           )}
-          <div className="mx-research-content">
+          <div className="mx-research-content flex min-w-0 flex-col gap-5 phone-viewport:gap-[var(--mx-space-section)] [&>.mx-grid]:items-stretch [&>.mx-overview-context]:items-start">
             {candidates.length ? (
               <Panel title={t("选择上市地", "Choose a listing")}>
                 <div className="flex flex-col gap-mx-md">
@@ -570,7 +571,7 @@ function SecurityResearchWorkspace() {
               </Panel>
             ) : !selected && !ticker ? (
               <Panel>
-                <div className="mx-research-start">
+                <div className="mx-research-start flex justify-center py-12">
                   <Button onClick={() => setFinder(true)}>
                     <Search size={16} aria-hidden="true" />
                     {t("搜索", "Search")}
@@ -650,7 +651,7 @@ function SecurityResearchWorkspace() {
                       : shortTitles[value],
                   }))}
                 />
-                <TabPanel value={tab === "financials" ? "fundamentals" : tab} className="mx-research-lens">
+                <TabPanel value={tab === "financials" ? "fundamentals" : tab} className="mx-research-lens flex min-w-0 flex-col [gap:inherit]">
                 {tab === "overview" && <QueryReadStatus key={ticker} label={t("价格图表", "Price chart")}
                   failed={runtime.status === "failed" && !!shown} ready={runtime.status === "ready" && !!shown} />}
                 <QueryReadStatus key={ticker + tab} label={perspectiveTitle(tab)}
@@ -673,7 +674,7 @@ function SecurityResearchWorkspace() {
                     : <Panel><Pending key={ticker + tab} shape="chart" height={338}
                         label={t("正在读取", "Loading ") + perspectiveTitle(tab) + "…"} /></Panel>
                 ) : (
-                <div className="mx-data-body mx-research-read" aria-busy={switching || undefined}>
+                <div className="mx-data-body mx-research-read grid gap-[inherit]" aria-busy={switching || undefined}>
                 {tab === "overview" && !prices.isPlaceholderData && (prices.data?.publishedSeriesId || prices.data?.observedSeriesId) && <PositionReading
                   security={{ticker: prices.data.ticker, published_series_id: (prices.data.publishedSeriesId || prices.data.observedSeriesId)!}} snapshotId={prices.data.snapshotId ?? shell.data?.status.runId ?? undefined} />}
                 {tab === "overview" && shown && (!isFund || selected.status !== "pending") && (runtime.status === "failed"
@@ -690,7 +691,8 @@ function SecurityResearchWorkspace() {
                               pending={lens.isPending}
                               error={lens.isError}
                               retry={() => { void lens.refetch(); }}
-                              seasonality={isFund ? undefined : <SeasonalitySection ticker={ticker} revision={revision} preview={readOnly} />}
+                              seasonality={isFund ? undefined : <SeasonalitySection ticker={ticker} revision={revision} preview={readOnly}
+                                summaryReady={!!currentLens} summaryRunId={displayData?.runId} />}
                             />
                 )}
                 {technicalPrice ? null : selected.status === "failed" && !displayData ? (
@@ -806,6 +808,7 @@ function SecurityResearchWorkspace() {
         onClose={() => setUniverseOpen(false)}
         title={t("研究清单", "Research list")}
         headerActions={universeHeading(true)}
+        headerClassName="[&>.tm-overlay-title]:me-auto"
         closeLabel={t("关闭研究清单", "Close research list")}
         width={360}
       >

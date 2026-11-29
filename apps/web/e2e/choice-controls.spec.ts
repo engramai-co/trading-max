@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires the seeded synthetic preview.");
 
@@ -37,6 +37,60 @@ test("keyboard explores Returns before activating a named panel", async ({ page,
   expect(await page.evaluate(() => history.length)).toBe(historyLength);
   await tabs.getByRole("tab", { name: "Return comparison" }).click();
   await expect(selected).toBeVisible();
+});
+
+test("shortcut keycaps retain a four-pixel radius with large text", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Keyboard shortcuts are shown on desktop.");
+  await open(page, "/analytics?view=returns");
+  await page.addStyleTag({ content: ":root { font-size: 20px; }" });
+  const range = page.getByRole("group", { name: "Performance range", exact: true }).getByRole("button").first();
+  await range.hover();
+  const keycap = page.getByRole("tooltip").locator("kbd");
+  await expect(keycap).toHaveCSS("border-top-left-radius", "4px");
+});
+
+async function stylesAtFractionalPhoneWidth(target: Locator, properties: string[]) {
+  return target.evaluate((element, names) => {
+    // The test browsers round iframe viewports to whole pixels. Double pixel-based media
+    // widths and the fixture viewport to evaluate the same 767.5px boundary in CSS.
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "position:fixed;left:-2000px;width:1535px;height:600px;border:0";
+    document.body.append(frame);
+    try {
+      const fixture = frame.contentDocument!;
+      const viewport = frame.contentWindow!;
+      const css = Array.from(document.styleSheets, sheet =>
+        Array.from(sheet.cssRules, rule => rule.cssText).join("\n")).join("\n");
+      const style = fixture.createElement("style");
+      style.textContent = css.replace(/@media[^{}]+/g, query => query.replace(
+        /((?:max-width|width)\s*[:<>=]+\s*)(\d+(?:\.\d+)?)px/g,
+        (_, feature: string, value: string) => feature + Number(value) * 2 + "px",
+      ));
+      fixture.head.append(style);
+      fixture.body.append(element.cloneNode(true));
+      if (viewport.innerWidth !== 1535) throw new Error(`Unexpected fixture width ${viewport.innerWidth}`);
+      const computed = viewport.getComputedStyle(fixture.body.firstElementChild!);
+      return names.map(name => computed.getPropertyValue(name));
+    } finally {
+      frame.remove();
+    }
+  }, properties);
+}
+
+test("Returns empty cells fill the fractional phone width", async ({ page }) => {
+  await open(page, "/analytics?view=returns");
+  await page.getByRole("button", { name: "Periodic returns (TWR)" }).click();
+  const cell = page.locator(".mx-heat-empty").first();
+  await expect(cell).toBeVisible();
+  expect(await stylesAtFractionalPhoneWidth(cell, ["display", "min-height"])).toEqual(["grid", "44px"]);
+});
+
+test("Money placeholders keep compact margins at a fractional phone width", async ({ page }) => {
+  await page.route("**/api/backend/dashboard/history?**", () => {});
+  await open(page, "/analytics?view=money");
+  const placeholder = page.locator(".mx-money-summary .mx-reading-placeholder").nth(1);
+  await expect(placeholder).toBeVisible();
+  expect(await stylesAtFractionalPhoneWidth(placeholder, ["margin-block-start", "margin-block-end"])).toEqual(["2px", "2px"]);
 });
 
 test("phone Returns ranges stay reachable through More", async ({ page, isMobile }) => {

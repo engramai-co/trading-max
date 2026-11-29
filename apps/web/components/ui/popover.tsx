@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
+import { floatingPositionClass, floatingSurfaceClass } from "./overlay-styles";
 import { cn } from "@/lib/utils"
 
 function Popover({ ...props }: PopoverPrimitive.Root.Props) {
@@ -38,12 +39,12 @@ function PopoverContent({
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
-        className="tm-floating-position"
+        className={floatingPositionClass}
       >
         <PopoverPrimitive.Popup
           data-slot="popover-content"
           className={cn(
-            "tm-floating-surface tm-popover",
+            floatingSurfaceClass, "tm-popover",
             className
           )}
           {...props}

@@ -15,6 +15,7 @@ import { draftBlockMessage, inputKey, type Decision, type DraftEvent, type Draft
 import type { LockedInput } from "./valuation-queries";
 
 import { newReview, readDraft } from "./valuation-draft-stream";
+import { draftMarkClass, draftStatusClass } from "./valuation-styles";
 
 type Context = {
   initial: Preview;
@@ -128,7 +129,7 @@ export function DraftStatus({phase, error, cancelled, summary}: Pick<DraftView, 
     : error === "valuation-draft-settings-changed" ? t("模型设置已改变，请重新起草。", "Model settings changed. Start a new draft.")
     : t("起草中断，可重新起草。", "Draft interrupted. Try drafting again."));
   }
-  return <p className="mx-draft-status" role="status" aria-live="polite" aria-atomic="true">{message}</p>;
+  return <p className={draftStatusClass} role="status" aria-live="polite" aria-atomic="true">{message}</p>;
 }
 
 const categories = { consensus: ["一致预期", "Consensus"], reported: ["报告值", "Reported"],
@@ -154,13 +155,17 @@ export function ProposalRow({ draft, proposal, label, scale, suffix, decide, edi
   const old = draft.before.scenarios[p.scenario].inputs[inputKey[p.field]];
   const format = (v: number | null | undefined) => v == null ? "—" : number(v * scale, 3) + suffix;
   const [zh,en] = reasons[p.source], [cz,ce] = categories[p.category];
-  return <div className="mx-draft-row" data-decision={decision}>
-    <div className="mx-draft-values">
+  return <div className="mx-draft-row group/valuation-draft min-w-0 border-b border-border py-[8px]" data-decision={decision}>
+    <div className="mx-draft-values flex flex-wrap items-center gap-x-[7px] gap-y-[4px]">
       <Button variant="ghost" disabled={disabled} onClick={edit}
         className="min-w-0 flex-[1_1_84px] justify-start whitespace-normal wrap-anywhere px-0 py-1 text-start text-xs font-normal"
         aria-label={t("编辑", "Edit") + " " + label}>{label}</Button>
-      <del><span className="sr-only">{t("原值","Previous value")}</span> {format(old)}</del>
-      <span className="mx-draft-candidate"><strong><span className="sr-only">{t("建议值","Proposed value")}</span> {format(p.value)}</strong><small>{t(cz,ce)}</small></span>
+      <del className="text-[12px] text-muted-foreground tabular-nums"><span className="sr-only">{t("原值","Previous value")}</span> {format(old)}</del>
+      <span className="mx-draft-candidate px-mx-xs py-[4px] text-[14px] tabular-nums
+        group-data-[decision=accepted]/valuation-draft:rounded-(--radius-heat-tile) group-data-[decision=accepted]/valuation-draft:bg-selection">
+        <strong className={decision === "accepted" ? draftMarkClass : undefined}><span className="sr-only">{t("建议值","Proposed value")}</span> {format(p.value)}</strong>
+        <small className="block text-[11px] text-muted-foreground">{t(cz,ce)}</small>
+      </span>
       <div className="flex gap-1">
         <Button variant="outline" size="icon" disabled={disabled} aria-label={t("接受", "Accept") + " " + label}
           aria-pressed={decision === "accepted"} className="aria-pressed:bg-selection aria-pressed:text-link"
@@ -169,11 +174,12 @@ export function ProposalRow({ draft, proposal, label, scale, suffix, decide, edi
           onClick={() => decide("rejected")}><X size={18} aria-hidden /></Button>
       </div>
     </div>
-    <div className="mx-draft-reason">{t(zh,en)}{" "}
+    <div className="mx-draft-reason mx-0 mt-[2px] mb-0 text-[12px] leading-[1.5] text-muted-foreground
+      [&_a]:whitespace-nowrap [&_a]:text-inherit [&_a]:underline [&_a]:underline-offset-2">{t(zh,en)}{" "}
       {p.originId && <a href={`#draft-origin-${p.originId}`} onClick={openSources}>{p.source === "sector-template" ? t("模板来源", "Template source") : t("保存的假设", "Saved assumption")}</a>}
       {p.evidenceIds.map(id => {
         const row = draft.result.evidence[id];
-        return row && <span className="mx-draft-citation" key={id}>
+        return row && <span className="mx-draft-citation block" key={id}>
           <EvidenceFigure row={row} />{" "}
           <a href={`#draft-evidence-${id}`} onClick={openSources}>{sourceWord(row.locator.dataset, t)}</a>
         </span>;
@@ -245,7 +251,8 @@ const rate = (v: number | null | undefined) => v == null ? "—" : number(v * 10
 export function DraftEvidence({ draft }: { draft: DraftState }) {
   const t = useCopy();
   const { locale } = useLocale();
-  return <div className="mx-draft-evidence">
+  return <div className="mx-draft-evidence [&>div]:grid [&>div]:gap-[3px] [&>div]:py-mx-xs
+    [&>div]:wrap-anywhere [&>div]:[scroll-margin-block:100px] [&_:is(span,a)]:text-muted-foreground">
     {Object.entries(draft.result.origins).map(([id, origin]) =>
       <div id={`draft-origin-${id}`} key={id} tabIndex={-1}>
         {origin.source === "sector-template" ? <>

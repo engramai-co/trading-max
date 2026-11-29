@@ -12,6 +12,7 @@ import { usePageRole, type RoleCard } from "./context";
 import { readerText } from "./evidence";
 import { overviewBriefHeadline } from "./overview-brief";
 import { fetchReading, useRoleReading } from "./reading";
+import { briefEmptyClass } from "./reading-classes";
 
 const sections = {market: ["市场", "Market"], portfolio: ["你的组合", "Your portfolio"], events: ["事件", "Events"], next: ["接下来", "Coming up"]} as const;
 export function OverviewBrief({ snapshot, scope = "total" }: { snapshot: string; scope?: Scope }) {
@@ -49,10 +50,10 @@ export function OverviewBrief({ snapshot, scope = "total" }: { snapshot: string;
       {v === "daily" ? t("日报", "Daily") : t("周报", "Weekly")}</Button>)}</div>}
     summary={portfolio && readerText(portfolio, locale, timeZone)}
     headline={<span>{overviewBriefHeadline({ scope, objectLabel: card.object, asOfLabel: asOf ? t("截至 ", "As of ") + asOf : null })}</span>}>
-    {reading ? <><div className="mx-digest-grid">
+    {reading ? <><div className="mx-digest-grid mt-2 grid grid-cols-4 gap-4 py-[15px] [border-top:1px_solid_var(--border)] [&_h4]:m-0 [&_h4]:text-[13px]/[inherit] [&_h4]:font-semibold [&>div+div]:ps-3.5 [&>div+div]:[border-inline-start:1px_solid_var(--border)] phone-viewport:grid-cols-1 phone-viewport:[&>div+div]:p-0 phone-viewport:[&>div+div]:[border:0]">
       {Object.entries(sections).map(([section, label]) => <div key={section}><h4>{t(label[0], label[1])}</h4>
         {reading.lines.filter(line => line.section === section).map((line,i) => <ObservationLine key={i} line={line} />)}
-      </div>)}</div><FollowUps card={card} /></> : <div className="mx-brief-empty" role="status">
+      </div>)}</div><FollowUps card={card} /></> : <div className={briefEmptyClass} role="status">
       <p>{generate.isPending ? t("正在读取账户、基准与日历…", "Reading accounts, benchmarks and calendars…") :
         generate.isError || query.isError ? t("简报暂时不可用。", "The brief is unavailable.") :
         generate.isSuccess ? t("可核实的记录不足。", "There are too few verified observations.") : t("尚无已写好的简报。", "No brief has been written yet.")}</p>

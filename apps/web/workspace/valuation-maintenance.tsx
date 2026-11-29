@@ -1,6 +1,7 @@
 "use client";
 
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import { CloseButton } from "@/components/ui/button";
 import { Lock } from "lucide-react";
 import type { components } from "@/lib/api-schema";
@@ -12,11 +13,24 @@ import { Facts, Help, Pending, QueryError, QueryReadStatus, Tag, useCopy } from 
 import { quoteValue } from "./financial-values";
 import { MINUS, readingTone } from "./reading-format";
 import type { Maintenance } from "./valuation-queries";
+import { valuationSummaryClass } from "./valuation-styles";
 
 type Copy = (zh: string, en: string) => string;
 type Walk = components["schemas"]["ScenarioWalk"];
 type Row = { label: string; value: (walk: Walk) => number | null | undefined; kind: "value" | "change" | "sub" | "total" };
 export type InputField = components["schemas"]["LockedInput"]["field"];
+
+const evidenceSectionClass = "mx-evidence m-0 mt-mx-md border-t border-border pt-[12px] text-[12px] [scroll-margin-block:96px] focus:[outline:none] focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+const evidenceCellClass = "pt-[5px] pb-[5px] pr-0 [border-block-end:0] font-normal";
+const evidenceNumericalColumn = "pl-[12px] phone-viewport:pl-mx-xs text-right whitespace-nowrap phone:min-w-[112px]";
+const evidenceHeaderCell = cn(evidenceCellClass, evidenceNumericalColumn, "pt-0 text-muted-foreground");
+const evidenceValueClass = `${evidenceCellClass} ${evidenceNumericalColumn} data-selected:font-semibold data-selected:text-foreground
+  [tr[data-kind=sub]_&]:text-muted-foreground [tr[data-kind=total]_&]:[border-top:1px_solid_var(--border)] [tr[data-kind=total]_&]:text-foreground`;
+const evidenceRowHeadingClass = cn(evidenceCellClass,
+  "pl-0 text-left text-muted-foreground whitespace-normal phone:pr-[20px] phone:whitespace-nowrap",
+  "[tr[data-kind=sub]_&]:pl-[12px] [tr[data-kind=sub]_&]:text-warning",
+  "[tr[data-kind=total]_&]:[border-top:1px_solid_var(--border)] [tr[data-kind=total]_&]:text-foreground",
+);
 
 const keys = ["bear", "base", "bull"] as const;
 const scenarioNames = { bear: ["保守", "Bear"], base: ["中性", "Base"], bull: ["乐观", "Bull"] } as const;
@@ -145,8 +159,8 @@ export function EvidenceReview({ review, error, pending, retry, selected, curren
 }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
-  const heading = <div className="mx-evidence-heading">
-    <h3 id="valuation-evidence-title">{t("新证据", "New evidence")}</h3>
+  const heading = <div className="mx-evidence-heading mb-[4px] flex items-center gap-mx-xs">
+    <h3 id="valuation-evidence-title" className="m-0 text-[13px] font-semibold">{t("新证据", "New evidence")}</h3>
     <Help label={t("新证据", "New evidence")} basis={t(
       "报表、预期和价格来自当前研究数据，同一上市线持有时用券商价。EPS 一致预期的变化来自本地预期记录。",
       "Statements, estimates and prices come from the current research data; a held listing uses the broker price. EPS consensus changes come from the local estimate record.",
@@ -166,11 +180,11 @@ export function EvidenceReview({ review, error, pending, retry, selected, curren
   const status = <QueryReadStatus label={t("新证据", "New evidence")}
     failed={!review && !pending && !!error && code !== "valuation-currency-changed"} ready={!!review} error={error} />;
   if (!review) {
-    return <section id="valuation-evidence" className="mx-evidence" tabIndex={-1} aria-labelledby="valuation-evidence-title" aria-busy={pending}>
+    return <section id="valuation-evidence" className={evidenceSectionClass} tabIndex={-1} aria-labelledby="valuation-evidence-title" aria-busy={pending}>
       {heading}
       {status}
       {pending ? <Pending compact height={196} label={t("正在比较保存的版本…", "Comparing with the saved version…")} />
-        : code === "valuation-currency-changed" ? <p role="alert" className="mx-evidence-empty">
+        : code === "valuation-currency-changed" ? <p role="alert" className="mx-evidence-empty m-0 mt-[8px] text-muted-foreground">
           {t("报价币种已改变，无法与保存的版本比较。", "The quote currency changed, so the saved version cannot be compared.")}</p>
         : error ? <QueryError error={error} retry={retry} /> : null}
     </section>;
@@ -213,26 +227,29 @@ export function EvidenceReview({ review, error, pending, retry, selected, curren
     ...(review.lockedInputs.length ? [[t("锁定的假设", "Locked assumptions"), review.lockedInputs
       .map((lock) => name(lock.scenario) + " · " + describe(lock.field, null).label).join(t("、", ", "))] as [string, string]] : []),
   ];
-  return <section id="valuation-evidence" className="mx-evidence" tabIndex={-1} aria-labelledby="valuation-evidence-title" aria-busy={pending}>
+  return <section id="valuation-evidence" className={evidenceSectionClass} tabIndex={-1} aria-labelledby="valuation-evidence-title" aria-busy={pending}>
     {heading}
     {status}
-    <Table containerProps={{ className: "mx-table-scroll" }} label={t("情景价值的变化", "Change in scenario values")} className="mx-evidence-walk">
+    <Table containerProps={{ className: "mx-table-scroll" }} label={t("情景价值的变化", "Change in scenario values")} className="mx-evidence-walk w-full border-separate border-spacing-0 tabular-nums phone:w-auto
+        [transition:opacity_var(--motion-fast)] motion-reduce:[transition:none] [.mx-evidence[aria-busy=true]_&]:opacity-[.55]">
       <TableHeader><TableRow>
-        <TableCell />
-        {keys.map((key) => <TableHead scope="col" key={key} data-selected={selected === key || undefined}>{name(key)}</TableHead>)}
+        <TableCell className={evidenceHeaderCell} />
+        {keys.map((key) => <TableHead scope="col" className={`${evidenceHeaderCell} data-selected:font-semibold data-selected:text-foreground`} key={key} data-selected={selected === key || undefined}>{name(key)}</TableHead>)}
       </TableRow></TableHeader>
       <TableBody>{rows.map(({ label, value, kind }) => <TableRow key={label} data-kind={kind}>
-        <TableHead scope="row">{label}</TableHead>
+        <TableHead scope="row" className={evidenceRowHeadingClass}>{label}</TableHead>
         {keys.map((key) => {
           const walk = review.scenarios[key];
           const figure = walk ? value(walk) : null;
-          return <TableCell key={key} data-selected={selected === key || undefined}>
+          return <TableCell key={key} className={evidenceValueClass} data-selected={selected === key || undefined}>
             {kind === "value" || kind === "total" ? quoteValue(figure, currency) : signedValue(figure, currency)}
           </TableCell>;
         })}
       </TableRow>)}</TableBody>
     </Table>
-    <ul className="mx-evidence-notes">
+    <ul className="mx-evidence-notes m-0 mt-[8px] grid list-none gap-[4px] p-0 empty:hidden
+      [&_li]:block [&_li]:wrap-anywhere [&_li]:leading-[1.5]
+      [&_li>:is(.mx-tag-help,.mx-tag)]:me-mx-xs [&_li>:is(.mx-tag-help,.mx-tag)]:align-baseline">
       {review.restatements.map((r) => <li key={"r" + r.periodId + r.metric}>
         <Help label={t("重述", "Restated")} tag={<Tag tone="warn">{t("重述", "Restated")}</Tag>}>
           <p>{restated ? t("保存时用的这一期数字在最新报表里变了。它对估值的影响单独列在「其中重述」，计入新财务基数。",
@@ -267,10 +284,10 @@ export function EvidenceReview({ review, error, pending, retry, selected, curren
           {pair(e.saved, e.current, e.metric === "consensusEps" ? "currency" : "ratio", e.currency, locale)}</span>
       </li>)}
     </ul>
-    <details className="mx-evidence-detail mx-valuation-disclosure">
-      <summary>{t("明细", "Details")}</summary>
-      <Facts rows={details.map(([label, value]) => [label, label === t("锁定的假设", "Locked assumptions")
-        ? <span className="mx-evidence-locks"><Lock size={16} aria-hidden="true" />{value}</span> : value])} />
+    <details className="mx-evidence-detail mx-valuation-disclosure mt-[8px] max-w-[640px]">
+      <summary className={valuationSummaryClass}>{t("明细", "Details")}</summary>
+      <Facts className="[&>div]:py-mx-xs [&_dd]:font-normal [&_dt]:flex-none" rows={details.map(([label, value]) => [label, label === t("锁定的假设", "Locked assumptions")
+        ? <span className="mx-evidence-locks inline-flex items-center gap-[4px]"><Lock size={16} aria-hidden="true" />{value}</span> : value])} />
     </details>
   </section>;
 }

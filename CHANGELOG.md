@@ -4,6 +4,16 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.95.0] - 2026-11-29
+
+### Changed
+
+- Most styles for Overview, Holdings and Look-through, Data status, Settings, Research, Valuation, MaxAI, navigation and the shared controls now live with their components. The layout and appearance are intended to stay the same.
+
+### Fixed
+
+- Printing Price & technicals from a phone without scrolling to Monthly seasonality now includes the seasonality matrix, the year paths and any selected benchmark.
+
 ## [1.94.0] - 2026-11-28
 
 ### Changed

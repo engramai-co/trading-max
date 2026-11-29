@@ -1,5 +1,6 @@
 "use client";
 
+import { tableModeProbeClass, tableVariantsClass } from "@/components/ui/table-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceSheet } from "./overlay";
 import { SearchInput } from "@/components/ui/search-input";
@@ -77,6 +78,7 @@ import { useAssistant, useAssistantPageContext } from "./assistant/context";
 import { useSearchParams } from "next/navigation";
 import { Narrative } from "./narrative";
 import { SearchPicker, SelectPicker } from "./picker";
+import { holdingDetailNameClass, holdingFocusClass, holdingRowValueClass, mobileHoldingClass } from "./holdings-styles";
 import { useCompactRecords } from "./holdings-layout";
 import { useEvidenceTime } from "./etf-reading";
 import { accountName, useWorkspaceProfile } from "./profile";
@@ -85,6 +87,10 @@ import { accountName, useWorkspaceProfile } from "./profile";
 const COVERAGE_FLOOR = 0.98;
 const PHONE_PAGE_SIZE = 25;
 const DESKTOP_PAGE_SIZE = 100;
+const companyContainmentClass = "[@media_screen]:data-[company-containment]:[contain:layout_paint_style]";
+const exposureRowClass =
+  "mx-exposure-row flex flex-wrap items-center gap-x-2 gap-y-mx-sm [&>:is(.mx-search-input,.tm-picker)]:min-w-0 [&>:is(.mx-search-input,.tm-picker)]:flex-[1_1_120px]";
+const exposurePagingClass = "mx-exposure-paging flex flex-wrap items-center justify-between gap-3";
 const CompanyLogos = createContext(true);
 const CompanyPeekContainer = createContext<RefObject<HTMLDivElement | null> | undefined>(undefined);
 
@@ -92,10 +98,10 @@ function CompanyInstrument({ ticker, name }: { ticker: string; name: string }) {
   const showLogo = useContext(CompanyLogos);
   return (
     <div className="mx-instrument mx-instrument-small">
-      <span className="mx-monogram mx-company-logo mx-exposure-logo" aria-hidden="true">
+      <span className="mx-monogram mx-company-logo mx-exposure-logo relative isolate" aria-hidden="true">
         {/* The existing logo endpoint serves a plain lazy image for each record. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        {showLogo && <img key={ticker} src={companyLogoSrc(ticker)} alt="" loading="lazy" decoding="async"
+        {showLogo && <img key={ticker} className="invisible absolute inset-0 data-[loaded]:visible" src={companyLogoSrc(ticker)} alt="" loading="lazy" decoding="async"
           onLoad={event => { event.currentTarget.dataset.loaded = ""; }} />}
         <span>{ticker.slice(0, 2)}</span>
       </span>
@@ -127,7 +133,7 @@ const DesktopHoldingRow = memo(function DesktopHoldingRow({
       <TableHead scope="row" role="rowheader">
         <button
           type="button"
-          className="mx-table-button"
+          className={"mx-table-button " + holdingFocusClass}
           aria-haspopup="dialog"
           onClick={(event) => onSelect(p, event.currentTarget)}
         >
@@ -170,7 +176,7 @@ const MobileHoldingCard = memo(function MobileHoldingCard({
   return (
     <button
       type="button"
-      className="mx-holding-mobile"
+      className={mobileHoldingClass + " [[data-company-group]:not(:last-child)_&]:last:border-b [[data-company-group]:not(:last-child)_&]:last:border-b-border"}
       data-company-key={item.key}
       aria-haspopup="dialog"
       onClick={(event) => onSelect(p, event.currentTarget)}
@@ -180,7 +186,7 @@ const MobileHoldingCard = memo(function MobileHoldingCard({
           ticker={p.ticker ?? "—"}
           name={p.name}
         />
-        <span className="mx-row-value">
+        <span className={holdingRowValueClass}>
           {currency(p.valueGbp)}
           <small>{percent(p.allocationPct)}</small>
         </span>
@@ -270,9 +276,9 @@ const CompanyRowGroup = memo(function CompanyRowGroup({ rows, count, phone, trai
   const visible = count === rows.length ? rows : rows.slice(0, count);
   const content = <CompanyLogos.Provider value={!trailing || logosLoaded}>{visible}</CompanyLogos.Provider>;
   return phone
-    ? <div ref={element as React.Ref<HTMLDivElement>} data-company-group={index}
+    ? <div ref={element as React.Ref<HTMLDivElement>} className={companyContainmentClass} data-company-group={index}
       data-company-containment={trailing || undefined}>{content}</div>
-    : <TableBody ref={element as React.Ref<HTMLTableSectionElement>} role="rowgroup" data-company-group={index}
+    : <TableBody ref={element as React.Ref<HTMLTableSectionElement>} role="rowgroup" className={companyContainmentClass} data-company-group={index}
       data-company-containment={trailing || undefined}>{content}</TableBody>;
 });
 
@@ -326,7 +332,9 @@ const CompanyResultView = memo(function CompanyResultView({ result, retired, nex
   }, [nextToRemove]);
 
   // The retired table keeps its last render through the result swap.
+  // Keep inactive results mounted until their groups are removed, outside layout and focus.
   return <div ref={container} hidden={retired} aria-hidden={retired || undefined}
+    className="data-[company-inactive]:hidden! supports-[content-visibility:hidden]:data-[company-inactive]:block! supports-[content-visibility:hidden]:data-[company-inactive]:[content-visibility:hidden]"
     data-company-result="" data-company-inactive={retired || undefined} data-company-retired={retired || undefined}>
     <CompanyPeekContainer.Provider value={container}>
       <CompanyRecords {...result.input} id={result.id} retired={cleanUp} release={release} />
@@ -471,14 +479,21 @@ const CompanyRecords = memo(function CompanyRecords({
     return <KeepCompanyFocus records={records}>
       <div ref={records as React.Ref<HTMLDivElement>}
         data-company-records={count} data-company-expanded={grouped || undefined} data-company-batches={pending ? "pending" : undefined}
-        className="mx-mobile-holdings mx-holdings-active">{visibleRows}</div>
+        className="mx-mobile-holdings mx-holdings-active flex print:flex-col">{visibleRows}</div>
     </KeepCompanyFocus>;
   }
   return (
     <KeepCompanyFocus records={records}>
-    <Table containerProps={{ className: "mx-table-wrap mx-desktop-holdings mx-holdings-active" +
-      (grouped ? " mx-company-table-expanded" : ""), ref: tableContainer }}
-      label={t("底层持仓", "Underlying holdings")} className="mx-table" pinFirst={!grouped}
+    <Table containerProps={{ className: "mx-table-wrap mx-desktop-holdings mx-holdings-active print:block" +
+      (grouped ? " mx-company-table-expanded [@media_screen]:[container-type:normal]" : ""), ref: tableContainer }}
+      label={t("底层持仓", "Underlying holdings")}
+      className={[
+        "mx-table [@media_screen]:data-[company-expanded]:block",
+        "[@media_screen]:data-[company-expanded]:[&_:is(thead,tbody)]:block",
+        "[@media_screen]:data-[company-expanded]:[&_tr]:grid [@media_screen]:data-[company-expanded]:[&_tr]:grid-cols-(--company-columns) [@media_screen]:data-[company-expanded]:[&_tr]:items-stretch",
+        "[@media_screen]:data-[company-expanded]:[&_:is(td,th)]:grid [@media_screen]:data-[company-expanded]:[&_:is(td,th)]:content-center [@media_screen]:data-[company-expanded]:[&_:is(td,th)]:whitespace-normal [@media_screen]:data-[company-expanded]:[&_:is(td,th)]:wrap-anywhere",
+      ].join(" ")}
+      pinFirst={!grouped}
       deferInitialOverflow={id > 0}
       data-company-records={count} data-company-batches={pending ? "pending" : undefined}
       data-company-expanded={grouped || undefined} role="table"
@@ -552,7 +567,7 @@ function CompanyToolbar({
   if (!phone)
     return (
       <div className="mx-toolbar" style={{ margin: "20px 0" }}>
-        <div className="mx-exposure-filters flex flex-wrap items-center gap-mx-sm">
+        <div className="mx-exposure-filters flex flex-wrap items-center gap-mx-sm [&_.tm-picker]:w-[160px]">
           {search}
           {filters}
           {sort}
@@ -570,13 +585,13 @@ function CompanyToolbar({
       </div>
     );
   return (
-    <div className="mx-exposure-toolbar" data-filtered={filtered || undefined}>
-      <div className="mx-exposure-row">
+    <div className="mx-exposure-toolbar mt-5 mb-mx-md data-[filtered]:mb-1 [&>*+*]:mt-mx-sm" data-filtered={filtered || undefined}>
+      <div className={exposureRowClass}>
         {search}
         <Button
           ref={toggle}
           variant="outline"
-          className="mx-exposure-filter-toggle self-stretch h-auto aria-expanded:bg-muted aria-expanded:text-link"
+          className="mx-exposure-filter-toggle group/filter self-stretch h-auto aria-expanded:bg-muted aria-expanded:text-link"
           aria-expanded={open}
           aria-controls={panel}
           onClick={() => setOpen(!open)}
@@ -585,25 +600,26 @@ function CompanyToolbar({
           {t("筛选", "Filters")}
           {active > 0 && (
             <>
-              <Badge className="mx-exposure-filter-count" aria-hidden="true">{active}</Badge>
+              <Badge className="mx-exposure-filter-count ms-1.5 inline-grid h-[18px] min-w-[18px] place-items-center rounded-[9px] bg-selection px-[5px] py-0 text-[0.75rem] text-link tabular-nums group-aria-expanded/filter:bg-card phone-viewport:text-(length:--mx-text-label)" aria-hidden="true">{active}</Badge>
               <span className="sr-only">{locale === "zh" ? `（已选 ${active} 项）` : `(${active} active)`}</span>
             </>
           )}
         </Button>
       </div>
-      <div id={panel} className="mx-exposure-filter-panel" hidden={!open}>
+      <div id={panel} className="mx-exposure-filter-panel grid grid-cols-[repeat(auto-fit,minmax(min(100%,140px),1fr))] gap-2 [&[hidden]]:hidden" hidden={!open}>
         {filters}
       </div>
-      <div className="mx-exposure-row">
+      <div className={exposureRowClass}>
         {sort}
         {view}
       </div>
       {/* Mounted while empty, so the first count after a change is announced as well. */}
-      <div className="mx-exposure-result" data-filtered={filtered || undefined}>
+      <div className="mx-exposure-result data-[filtered]:flex data-[filtered]:items-center data-[filtered]:justify-between data-[filtered]:gap-3 data-[filtered]:text-[12px] data-[filtered]:text-muted-foreground data-[filtered]:tabular-nums [&:not([data-filtered])]:mt-0" data-filtered={filtered || undefined}>
         <StatusMessage message={filtered ? count : undefined} className={filtered ? "" : "sr-only"} />
         {filtered && (
           <Button
             variant="ghost"
+            className="-me-mx-md pointer-coarse:-my-0.5 pointer-coarse:min-h-[44px]"
             onClick={(event) => {
               // The button leaves with the filters; keyboard focus returns to 筛选 rather than the page.
               const focused = event.currentTarget === document.activeElement;
@@ -935,7 +951,11 @@ function Exposure({
   const gicsCoverageLabel = t("GICS 适用资产分类覆盖", "GICS eligible asset coverage");
   return (
     <>
-      <div className="mx-exposure-basis">
+      <div className={[
+        "mx-exposure-basis mt-1 mb-mx-md flex flex-wrap items-center gap-x-3 gap-y-2 text-[12px] text-muted-foreground",
+        "[&_strong]:text-foreground [&_strong]:tabular-nums [&_.tm-reading-trigger]:inline [&_.mx-freshness]:ms-auto",
+        "[.mx-page_&]:phone-viewport:my-[calc(-1*var(--mx-space-tight))] [.mx-page_&]:phone-viewport:gap-x-[9px] [.mx-page_&]:phone-viewport:gap-y-[3px]",
+      ].join(" ")}>
         <span>{t("前三大公司", "Top three companies")}{" "}
           {top.length ? <Help label={t("前三大公司", "Top three companies")}
             triggerContent={<strong>{percent(concentration)}</strong>}
@@ -954,8 +974,8 @@ function Exposure({
         <Freshness date={data.brokerAsOf || data.generatedAt} />
         {failure && <UpdateFailure {...failure} />}
       </div>
-      <Panel className="tm-table-variants">
-        <span className="tm-table-mode-probe" ref={setRecordProbe} aria-hidden="true" />
+      <Panel className={tableVariantsClass}>
+        <span className={tableModeProbeClass} ref={setRecordProbe} aria-hidden="true" />
         <TabsScope value={view} onChange={(value) => {setChoice(null); setView(value);}}>
         <Tabs activation="automatic"
           label={t("穿透维度", "Exposure dimension")}
@@ -1066,7 +1086,7 @@ function Exposure({
             </section>}
             <StatusMessage message={pageAnnounced && pages > 1 ? pageStatus : undefined} />
             {compactRecords && pages > 1 && (
-              <div className="mx-exposure-paging mx-exposure-paging-top" ref={listTop} tabIndex={-1}
+              <div className={exposurePagingClass + " mx-exposure-paging-top " + holdingFocusClass} ref={listTop} tabIndex={-1}
                 role="group" aria-label={t("底层持仓分页", "Underlying holding pages")}>
                 <ExposurePager
                   label={t("底层持仓分页（列表上方）", "Underlying holding pages, above the list")}
@@ -1087,7 +1107,7 @@ function Exposure({
               onSelect={selectPosition}
             />
             {(pages > 1 || showAll) && (
-              <div className="mx-exposure-paging">
+              <div className={exposurePagingClass + " mt-mx-md"}>
                 {pages > 1 && (
                   <ExposurePager
                     label={
@@ -1266,7 +1286,7 @@ function Exposure({
         }}
       >
         {selection && selected && (
-          <div className="mx-cited-holding-details mx-exposure-detail flex flex-col gap-mx-lg">
+          <div className={"mx-cited-holding-details mx-exposure-detail flex flex-col gap-mx-lg " + holdingDetailNameClass}>
             <Instrument ticker={selected.ticker ?? "—"} name={selected.name} />
             <Metric
               large

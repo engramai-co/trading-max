@@ -95,8 +95,8 @@ export function indexLogDomain(series: (number | null)[][]) {
 
 export const riskSeriesLayout = [
   "mt-2.5 grid grid-cols-2 gap-x-[18px] border-t border-border",
-  "[@media(max-width:48em)]:grid-cols-1 [@media(max-width:48em)]:[&>section+section]:border-t",
-  "[@media(max-width:48em)]:[&>section+section]:border-border",
+  "research-index-phone:grid-cols-1 research-index-phone:[&>section+section]:border-t",
+  "research-index-phone:[&>section+section]:border-border",
 ].join(" ");
 
 export function ResearchIndexChart({ index, catalogue, snapshotId, preview = false, demonstration = false }: {
@@ -207,13 +207,13 @@ export function ResearchIndexChart({ index, catalogue, snapshotId, preview = fal
       {preview && security && <PositionReading security={security} name={labels[0]} snapshotId={snapshotId} />}
       {tools && <div className={[
         "mb-3.5 flex flex-wrap items-start justify-between gap-x-[22px] gap-y-2.5",
-        "[&_.tm-picker]:min-w-[164px] [&_.tm-picker]:max-w-[380px] [@media(max-width:48em)]:[&_.tm-picker]:max-w-[min(310px,100%)]",
+        "[&_.tm-picker]:min-w-[164px] [&_.tm-picker]:max-w-[380px] research-index-phone:[&_.tm-picker]:max-w-[min(310px,100%)]",
         // Nine ranges keep two balanced rows on touch phones, in their existing order.
         index.ranges.length === 9 ? [
-          "[@media(pointer:coarse)_and_(max-width:767px)]:[&>.mx-segments]:grid",
-          "[@media(pointer:coarse)_and_(max-width:767px)]:[&>.mx-segments]:w-full",
-          "[@media(pointer:coarse)_and_(max-width:767px)]:[&>.mx-segments]:grid-cols-[repeat(5,minmax(44px,1fr))]",
-          "[@media(pointer:coarse)_and_(max-width:767px)]:[&>.mx-segments>button]:min-w-0",
+          "phone-viewport:pointer-coarse:[&>.mx-segments]:grid",
+          "phone-viewport:pointer-coarse:[&>.mx-segments]:w-full",
+          "phone-viewport:pointer-coarse:[&>.mx-segments]:grid-cols-[repeat(5,minmax(44px,1fr))]",
+          "phone-viewport:pointer-coarse:[&>.mx-segments>button]:min-w-0",
         ].join(" ") : "",
       ].join(" ")}>
         <Segments label={t("时间范围", "Range")} value={period}

@@ -17,7 +17,7 @@ export function HoldingsPicker({disabled, onSelect}: {disabled: boolean; onSelec
     <PopoverTrigger render={<Button variant="ghost" size="table" tabIndex={0} className="mx-assistant-holdings" disabled={disabled} />}>
       <AtSign size={16} aria-hidden="true" />{t("持仓", "Holdings")}
     </PopoverTrigger>
-    <PopoverContent side="top" align="start" className="mx-assistant-holdings-popover" finalFocus={false}>
+    <PopoverContent side="top" align="start" className="mx-assistant-holdings-popover w-[min(310px,calc(100vw-32px))] max-h-[min(380px,55dvh)] overflow-auto [&_button]:w-full [&_button]:text-start [&_button]:wrap-anywhere" finalFocus={false}>
       <PopoverTitle className="sr-only">{t("持仓", "Holdings")}</PopoverTitle>
       {holdings.isPending ? <p role="status">{t("正在加载持仓…", "Loading holdings…")}</p> :
         holdings.isError ? <Button variant="secondary" onClick={() => void holdings.refetch()}>{t("重试加载持仓", "Retry loading holdings")}</Button> :

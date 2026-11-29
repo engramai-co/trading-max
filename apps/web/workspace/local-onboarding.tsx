@@ -145,7 +145,7 @@ export function LocalOnboarding({ showAccountLink = false, pending = <Pending />
         </p>
         {total > 0
           ? <Progress value={completed} max={total} aria-label={progressLabel} />
-          : <progress className="tm-sync-progress" aria-label={progressLabel} />}
+          : <progress className="tm-sync-progress appearance-none @container block overflow-hidden w-full h-[8px] border-0 rounded-(--radius-control) bg-muted forced-colors:[border:1px_solid_CanvasText]" aria-label={progressLabel} />}
         {active && <p className="mt-mx-sm text-xs leading-[1.4] text-muted-foreground">{t("可离开此页面；请保持 App 打开和网络连接。", "You can leave this page; keep the App open and connected.")}</p>}
       </div>}
       {hasSyncAlert && <div id={syncStatusId} className="flex flex-col gap-mx-md">

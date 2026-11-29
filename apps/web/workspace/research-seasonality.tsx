@@ -7,7 +7,7 @@ import { useState, type KeyboardEvent } from "react";
 import { useLocale } from "@/components/locale-provider";
 import { useChartColours, type ChartColours } from "@/ui/charts/palette";
 import { formatCalendarDate, formatDate } from "@/ui/formatters";
-import { Plot } from "./charts";
+import { DeferredPlot } from "./research-reading";
 import { ChartRecords, ChartRecordsPanel, ChartRecordsTrigger } from "./chart-records";
 import { EvidenceTable } from "./evidence-table";
 import { Button } from "@/components/ui/button";
@@ -18,7 +18,7 @@ import { LINE_DASH_PATTERNS, type ChartReadout, type LineDash, type ReadingKey }
 import { Facts, Panel, Segments, useCopy } from "./foundation";
 import { minus } from "./reading-figures";
 import { readingTone, signedPercent } from "./reading-format";
-import { researchPriceQuery } from "./research-queries";
+import { seasonalityBenchmarkQuery } from "./research-queries";
 import { useRouteState } from "./route-state";
 import { MultiPicker, SelectPicker } from "./picker";
 
@@ -63,7 +63,9 @@ export function changeOnDay(points: Array<[number, number | null]>, day: number)
   return found;
 }
 
-export function Seasonality({ data, revision }: { data: ResearchLensSnapshot; revision?: string | null }) {
+export function Seasonality({ data, revision, printing }: {
+  data: ResearchLensSnapshot; revision?: string | null; printing: boolean;
+}) {
   const t = useCopy();
   const { locale } = useLocale();
   const colours = useChartColours();
@@ -73,9 +75,8 @@ export function Seasonality({ data, revision }: { data: ResearchLensSnapshot; re
   const [chosen, setChosen] = useState<string[] | null>(null);
   const benchmarkSymbol = params.get("seasonBenchmark") ?? "none";
   const benchmark = useQuery({
-    ...researchPriceQuery(benchmarkSymbol, revision ?? data.runId),
+    ...seasonalityBenchmarkQuery(benchmarkSymbol, revision ?? data.runId),
     enabled: benchmarkSymbol !== "none",
-    retry: false,
   });
   const source = object(data.fundamentals ?? data.technical),
     coverage = object(source.seasonalityCoverage);
@@ -312,7 +313,7 @@ export function Seasonality({ data, revision }: { data: ResearchLensSnapshot; re
             );
           })}
         </div>
-        <div className="mx-season-detail" aria-live="polite">
+        <div className="mx-season-detail pt-[22px] [&_h3]:mb-[9px] [&_h3]:text-[13px] [&_h3]:font-semibold [&_.mx-facts]:grid [&_.mx-facts]:grid-cols-6 [&_.mx-facts]:gap-4 [@media(max-width:1100px)]:[&_.mx-facts]:grid-cols-3 [@media(max-width:1100px)]:[&_.mx-facts]:gap-[18px] [&_.mx-facts>div]:block [&_.mx-facts>div]:border-0 [&_.mx-facts>div]:p-0 [&_dt]:mb-1.5 [&_dt]:text-[12px] phone-viewport:[&_dt]:text-(length:--mx-text-label) [&_dd]:text-left [&_dd]:text-[15px] phone-viewport:[&_dd]:text-[length:var(--mx-text-body)]" aria-live="polite">
           <h3>{months[Number(selected.month) - 1]}</h3>
           <Facts
             rows={[
@@ -378,7 +379,10 @@ export function Seasonality({ data, revision }: { data: ResearchLensSnapshot; re
                 )}
               </p>
             )}
-          <Plot
+          <DeferredPlot
+            initiallyEager
+            includeInPrint
+            printing={printing}
             label={t(
               "不同年份的真实价格路径",
               "Observed price paths across years",
@@ -386,6 +390,7 @@ export function Seasonality({ data, revision }: { data: ResearchLensSnapshot; re
             height={320}
             readout={seasonReadout}
             option={(c) => ({
+              ...(printing && { animation: false }),
               grid: { left: 64, right: 20, top: 20, bottom: 55 },
               legend: {
                 bottom: 0,
@@ -506,7 +511,7 @@ function SeasonalityMatrix({ years, months, cells, onMonth }: {
                   <Button
                     variant="ghost"
                     size="table"
-                    className="w-full rounded-[var(--radius-heat-tile)] border-0 px-2 py-3 text-inherit text-[length:inherit] font-[weight:inherit] leading-[inherit] tabular-nums focus-visible:-outline-offset-2"
+                    className="w-full rounded-[var(--radius-heat-tile)] border-0 px-2 py-3 after:content-none text-inherit text-[length:inherit] font-[weight:inherit] leading-[inherit] tabular-nums focus-visible:-outline-offset-2"
                     aria-label={`${year} ${months[i]} ${shown}`}
                     data-month-cell={`${year}-${i}`}
                     tabIndex={year === focusedYear && i === matrixFocus.month ? 0 : -1}
