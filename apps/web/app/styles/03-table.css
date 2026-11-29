@@ -1,27 +1,14 @@
 .tm-table-scrollport {
-  position: relative;
-  isolation: isolate;
-  min-inline-size: 0;
-  max-inline-size: 100%;
-  overflow: auto;
-  scroll-padding-inline-end: 8px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
 
-.tm-table-scrollport:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
 :where([data-slot="table"]) {
-  --tm-table-cell-inline: 12px;
-  inline-size: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  caption-side: top;
+  --tm-table-cell-inline: 12px;
+  inline-size: 100%;
   font-size: var(--mx-text-body, 0.875rem);
-  font-variant-numeric: tabular-nums;
 }
 
 :where([data-slot="table"] :is(th, td)) {
@@ -94,29 +81,12 @@
 }
 
 /* Overlay the native scrollport edges without participating in table sizing. */
-.tm-table-scrollport > table,
 .tm-table-scrollport::before,
 .tm-table-scrollport::after {
-  grid-area: 1 / 1;
-}
-.tm-table-scrollport::before,
-.tm-table-scrollport::after {
-  content: "";
-  position: sticky;
-  inline-size: 6px;
-  pointer-events: none;
-  z-index: calc(var(--z-sticky) + 1);
   opacity: 0;
-}
-.tm-table-scrollport::before {
-  inset-inline-start: 0;
-  justify-self: start;
-  background: linear-gradient(to right, var(--border-strong), transparent);
 }
 .tm-table-scrollport::after {
   inset-inline-start: calc(100% - 6px);
-  justify-self: end;
-  background: linear-gradient(to left, var(--border-strong), transparent);
 }
 .tm-table-scrollport[data-more-start]::before,
 .tm-table-scrollport[data-more-end]::after {
@@ -143,7 +113,6 @@
 @media print {
   .tm-table-scrollport {
     display: block;
-    overflow: visible;
     container-type: normal;
   }
   .tm-table-scrollport :is(thead, th) {
@@ -155,47 +124,11 @@
     content: none;
   }
 }
-
-.tm-table-variants {
-  container: record-table / inline-size;
-  min-inline-size: 0;
-  position: relative;
-}
-.tm-table-compact,
-.tm-table-mode-probe {
-  display: none;
-}
-.tm-table-mode-probe {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  visibility: hidden;
-}
 .mx-mobile-holdings {
   --tm-compact-layout: flex;
   flex-direction: column;
 }
-@media (max-width: 767px) {
-  .tm-table-wide {
-    display: none;
-  }
-  .tm-table-mode-probe {
-    display: block;
-  }
-  .tm-table-compact {
-    display: var(--tm-compact-layout, block);
-  }
-}
 @container record-table (max-width: 32rem) {
-  .tm-table-wide {
-    display: none;
-  }
-  .tm-table-mode-probe {
-    display: block;
-  }
-  .tm-table-compact {
-    display: var(--tm-compact-layout, block);
-  }
   .tm-table-variants .mx-holdings-sort {
     display: block;
   }
@@ -231,10 +164,5 @@
 @media (max-width: 767px) {
   :where(.tm-allocation-table) :is(th, td) {
     --tm-table-cell-inline: 8px;
-  }
-}
-@media (forced-colors: active) {
-  .tm-table-scrollport:focus-visible {
-    outline-color: Highlight;
   }
 }

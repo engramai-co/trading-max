@@ -57,25 +57,18 @@ describe("breakpoints single source of truth", () => {
     expect(MEDIA_QUERIES.wide).toBe("(min-width: 1280px)");
   });
 
-  it("stays aligned with the matching shell, assistant, global-markets, and research-index CSS media queries", () => {
-    const shellCss = readFileSync(resolve(__dirname, "../app/styles/23-workspace-shell.css"), "utf8");
+  it("stays aligned with the matching assistant, global-markets, and research-index CSS media queries", () => {
     const assistantCss = readFileSync(resolve(__dirname, "../app/styles/19-assistant.css"), "utf8");
     const globalMarkets = readFileSync(resolve(__dirname, "../workspace/global-markets.tsx"), "utf8");
     const researchIndex = readFileSync(resolve(__dirname, "../workspace/research-index.tsx"), "utf8");
     const researchIndexChartTsx = readFileSync(resolve(__dirname, "../workspace/research-index-chart.tsx"), "utf8");
 
-    expect(shellCss).toContain(`@media ${MEDIA_QUERIES.phoneDock}`);
-    expect(shellCss).toContain(`@media ${MEDIA_QUERIES.shortLandscapeDock}`);
-    expect(shellCss).toContain(`@media ${MEDIA_QUERIES.compactDesktop}`);
-    expect(shellCss).toContain(`@media ${MEDIA_QUERIES.phone}`);
-    expect(assistantCss).toContain(`@media ${MEDIA_QUERIES.phoneDock}`);
-    expect(assistantCss).toContain(`@media ${MEDIA_QUERIES.compactDesktop}`);
+    expect(assistantCss).toContain("@variant dock-viewport {");
     expect(globalMarkets).toContain("phone-viewport:");
     expect(globalMarkets).toContain("phone-viewport:pointer-coarse:");
     expect(globalMarkets).toContain("@min-[1052px]/world-markets:");
-    const indexMediaVariant = `[@media(max-width:${BREAKPOINTS.researchIndexMaxEm}em)]`;
-    expect(researchIndex).toContain(indexMediaVariant);
-    expect(researchIndexChartTsx).toContain(indexMediaVariant);
+    expect(researchIndex).toContain("research-index-phone:");
+    expect(researchIndexChartTsx).toContain("research-index-phone:");
     expect(researchIndexChartTsx).toContain('useBreakpoint("researchIndexPhone")');
   });
 

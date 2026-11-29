@@ -18,6 +18,7 @@ import { number, object, objects, percent, str, tone } from "@/workspace/data";
 import { inRange } from "@/lib/portfolio/nav";
 import { numeric } from "@/lib/numeric";
 import { Help, Panel, Tag, useCopy } from "./foundation";
+import { panelTitleClass } from "./foundation";
 import { quoteAmount, quoteUnit, quoteValue } from "./financial-values";
 import { basisPrice, lensFallback, sessionsMissed, type ResearchPrice } from "./research-price-basis";
 
@@ -224,7 +225,7 @@ export function AnalystExpectations({
           aria-label={t("分析师共识", "Analyst consensus")}
         >
           <div className="mx-expectations-heading">
-            <div className="mx-panel-title">
+            <div className={panelTitleClass}>
               <h2>{t("分析师共识", "Analyst consensus")}</h2>
               <Help label={t("分析师共识", "Analyst consensus")}>
                 {t(
@@ -279,7 +280,7 @@ export function AnalystExpectations({
           aria-label={t("价格与市场预期", "Price and market expectations")}
         >
           <div className="mx-expectations-heading">
-            <div className="mx-panel-title">
+            <div className={panelTitleClass}>
               <h2>{t("目标价中位数", "Median price target")}</h2>
               <Help label={t("价格与市场预期", "Price & expectations")}>
                 <p>

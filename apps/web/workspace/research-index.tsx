@@ -28,6 +28,7 @@ import { ResearchIndexChart } from "./research-index-chart";
 import { SecurityFinder, useSearchHandover } from "./research-finder";
 import { SecuritySwitcher } from "./research-header";
 import { TechnicalScoreCard } from "./research-technical";
+import { researchActionsClass, researchPageClass, securityAmountClass } from "./research-styles";
 import { UniverseHeading, UniverseList, useResearchUniverse } from "./research-universe";
 import { useRouteState } from "./route-state";
 import { heatMix, neighbour, type Direction, type Tile } from "./sectors-data";
@@ -133,7 +134,7 @@ export function IndexResearchWorkspace() {
       }} />
   );
   return (
-    <Page title={t("研究", "Research")} titleHidden className="mx-research-page mx-index-research tabular-nums" actions={
+    <Page title={t("研究", "Research")} titleHidden className={cn(researchPageClass, "mx-index-research tabular-nums")} actions={
       index && <IndexListActions id={index.id} />
     }>
       <QueryReadStatus key={id} label={t("指数清单", "Index catalog")} failed={catalog.isError} ready={!!index && !catalog.isError} error={catalog.error} />
@@ -151,8 +152,8 @@ export function IndexResearchWorkspace() {
               <ChevronDown size={16} aria-hidden="true" />
             </Button>}
           /></Panel> : <>
-            <Panel className="mx-index-research-hero mb-[18px] flex items-center justify-between gap-x-7 gap-y-4 [@media(max-width:48em)]:flex-col [@media(max-width:48em)]:items-start [@media(max-width:48em)]:gap-2">
-              <div>
+            <Panel className="mx-index-research-hero mb-[18px] flex items-center justify-between gap-x-7 gap-y-4 research-index-phone:flex-col research-index-phone:items-start research-index-phone:gap-2">
+              <div className="min-w-0">
                 <h2 ref={indexHeading} className="m-0 text-[clamp(22px,2.4vw,32px)] leading-[1.24] tracking-[-.025em]">
                   <SecuritySwitcher name={name} open={listOpen} onClick={openList} />
                 </h2>
@@ -160,12 +161,12 @@ export function IndexResearchWorkspace() {
                   <span>{[index.compiler, variantLabel(index, t), index.kind === "etf-price" ? quoteUnit(index.currency).currency : index.currency].filter(Boolean).join(" · ")}</span>
                 </div>
               </div>
-              {quote?.level != null ? <div className="mx-index-research-level flex max-w-full flex-wrap items-baseline justify-end gap-x-2.5 gap-y-0.5 text-right [@media(max-width:48em)]:justify-start [@media(max-width:48em)]:text-left">
-                <strong className="text-[clamp(25px,3vw,37px)] font-semibold tracking-[-.025em]"><span className="mx-security-amount">{index.kind === "etf-price" ? quoteValue(quote.level, index.currency, { style: "number" }) : formatNumber(quote.level, locale, { maximumFractionDigits: 2 })}</span></strong>
+              {quote?.level != null ? <div className="mx-index-research-level flex min-w-0 max-w-full flex-wrap items-baseline justify-end gap-x-2.5 gap-y-0.5 text-right research-index-phone:justify-start research-index-phone:text-left">
+                <strong className="min-w-0 max-w-full text-[clamp(25px,3vw,37px)] font-semibold tracking-[-.025em]"><span className={securityAmountClass}>{index.kind === "etf-price" ? quoteValue(quote.level, index.currency, { style: "number" }) : formatNumber(quote.level, locale, { maximumFractionDigits: 2 })}</span></strong>
                 {quote.change != null && <span className={quote.change > 0 ? "mx-up" : quote.change < 0 ? "mx-down" : ""}>
                   {index.kind === "volatility" ? formatNumber(quote.change, locale, { signDisplay: "exceptZero", maximumFractionDigits: 2 }) : formatDeltaPercent(quote.change, locale, 2)}
                 </span>}
-                {quote.asOf && <small className={cn("basis-full text-xs [@media(max-width:48em)]:basis-auto", quote.state === "stale" ? "text-warning" : "text-muted-foreground")}>
+                {quote.asOf && <small className={cn("basis-full text-xs research-index-phone:basis-auto", quote.state === "stale" ? "text-warning" : "text-muted-foreground")}>
                   {quote.state === "stale" ? t("未更新", "Stale") + " · " : ""}
                   {quote.state === "observed" && quote.sessionDate
                     ? formatCalendarDate(quote.sessionDate, locale)
@@ -203,6 +204,7 @@ export function IndexResearchWorkspace() {
         onClose={() => setListOpen(false)}
         title={t("研究清单", "Research list")}
         closeLabel={t("关闭研究清单", "Close research list")}
+        headerClassName="[&>.tm-overlay-title]:me-auto"
         headerActions={<UniverseHeading hideTitle wide={false} pinned={false} onPin={() => undefined}
           onSearch={() => { setFinderQuery(""); setFinder(true); }} />}
         width={360}
@@ -231,7 +233,7 @@ function IndexListActions({ id }: { id: string }) {
   const t = useCopy();
   const listed = useListedIndices();
   return (
-    <div className="mx-research-actions">
+    <div className={researchActionsClass}>
       {listed.has(id) ? <DropdownMenu modal={false}>
         <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={t("更多操作", "More actions")}>
             <Ellipsis size={20} aria-hidden="true" />
@@ -495,7 +497,7 @@ function Heatmap({ rows }: { rows: IndexConstituent[] }) {
               key={key}
               describes={false}
               label={
-                <span className="mx-tooltip-stack">
+                <span className="mx-tooltip-stack grid gap-px [&>span:first-child]:font-semibold">
                   <span>{row.ticker}{row.name && row.name !== row.ticker ? " · " + row.name : ""}</span>
                   <span>{weightText} · {moveFull}</span>
                 </span>

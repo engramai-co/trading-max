@@ -1,5 +1,6 @@
 "use client";
 
+import { compactTableClass, tableVariantsClass, wideTableClass } from "@/components/ui/table-styles";
 import { Pagination } from "@/components/ui/pagination";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
@@ -108,7 +109,7 @@ export function EvidenceTable<T>({
         ))}
       </TableBody>
     </Table>
-    {hasCompactRecords && <div className="mx-compact-records tm-table-compact" aria-label={label} role="region">
+    {hasCompactRecords && <div className={"mx-compact-records " + compactTableClass} aria-label={label} role="region">
       {compactDetailsLabel && pagination("mb-3")}
       {pageRows.map((row, index) => {
         const key = rowId(row, index);
@@ -125,11 +126,11 @@ export function EvidenceTable<T>({
         </section>;
       })}
     </div>}
-    {compactDetailsLabel && pages > 1 && <div className="tm-table-wide">{pagination("mt-4")}</div>}
+    {compactDetailsLabel && pages > 1 && <div className={wideTableClass}>{pagination("mt-4")}</div>}
   </>;
   return (
     <>
-      {hasCompactRecords ? <div className="tm-table-variants">{table}</div> : table}
+      {hasCompactRecords ? <div className={tableVariantsClass}>{table}</div> : table}
       {!compactDetailsLabel && pages > 1 && (
         chart ? <nav aria-label={t("记录分页", "Record pages")}>
           <div className="mt-4 flex flex-wrap items-center gap-1">

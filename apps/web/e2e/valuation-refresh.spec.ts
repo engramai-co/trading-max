@@ -911,6 +911,19 @@ test.describe("valuation refresh", () => {
     await expect(page.locator("#research-history")).toContainText("P/S at disclosure");
   });
 
+  test("the sensitivity scroll cue only renders on screen", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+    await synthetic(page, false);
+    await page.goto("/research?ticker=SYNT&view=valuation");
+
+    const matrix = page.getByRole("region", { name: "Two-dimensional sensitivity matrix" });
+    const cueContent = () => matrix.evaluate(node => getComputedStyle(node, "::after").content);
+    expect(await cueContent()).toBe('""');
+
+    await page.emulateMedia({ media: "print" });
+    expect(await cueContent()).toBe("none");
+  });
+
   test("a short NTM archive shows the latest multiple without a percentile", async ({ page, isMobile }, testInfo) => {
     if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });

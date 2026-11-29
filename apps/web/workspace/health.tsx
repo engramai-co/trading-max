@@ -55,6 +55,13 @@ const activeCheckInterval = 5_000;
 const idleCheckInterval = 30_000;
 const outcomeCheckInterval = 60_000;
 
+const statusCardClass = "rounded-[var(--radius-panel)] border border-panel-edge bg-card [box-shadow:var(--shadow-panel)]";
+const statusDisclosureClass =
+  "mx-health-disclosure mt-[18px] border-t border-t-border pt-3";
+const diagnosticCodeClass = "mx-diagnostic-code block whitespace-pre-wrap wrap-anywhere text-[0.75rem] [max-inline-size:100%] leading-[1.6] text-foreground";
+const statusAlertClass = "[&_[data-slot=alert]>div]:[min-inline-size:0] [&_[data-slot=alert]>div]:wrap-anywhere";
+const statusMotionClass = "motion-reduce:[&_details[open]>:not(summary)]:animate-none";
+
 function activeTask(job: RefreshJob | null | undefined) {
   return job?.status === "queued" || job?.status === "running";
 }
@@ -115,7 +122,11 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
   });
   const Controls = desktop ? "details" : Fragment;
   const Actions = desktop ? "div" : Fragment;
-  const controlsProps = desktop ? { className: "mx-activity-controls", open: controlsOpen, onToggle: (event: React.SyntheticEvent<HTMLDetailsElement>) => setControlsOpen(event.currentTarget.open) } : {};
+  const controlsProps = desktop ? {
+    className: "mx-activity-controls [&>.mx-panel]:mx-5 [&>.mx-panel]:mb-5 " + statusCardClass,
+    open: controlsOpen,
+    onToggle: (event: React.SyntheticEvent<HTMLDetailsElement>) => setControlsOpen(event.currentTarget.open),
+  } : {};
   const [manualChecking, setManualChecking] = useState(false);
   const manualCheckingRef = useRef(false);
   const [announcement, setAnnouncement] = useState("");
@@ -247,7 +258,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
         />
       )}
       {Boolean(data.health?.eventRefreshes?.length) && (
-        <details className="mx-health-disclosure" open={statusView.eventFailures.length > 0}>
+        <details className={statusDisclosureClass} open={statusView.eventFailures.length > 0}>
           <HealthSummary>{t("新闻与日历数据时间", "News and calendar freshness")}</HealthSummary>
           <Facts rows={(data.health?.eventRefreshes ?? []).map((source) => [
             eventSourceLabel(source.kind, t),
@@ -264,7 +275,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
           )))}
         </details>
       )}
-      <details className="mx-health-disclosure">
+      <details className={statusDisclosureClass}>
         <HealthSummary>{t("更新范围说明", "What each schedule updates")}</HealthSummary>
         <ul className="mx-review-prerequisites">
           <li>{t("账户状态与日内采样：在活动时段刷新余额、持仓并保存日内观测点。", "Account state and intraday sampling: refresh balances and positions and record intraday readings during the active window.")}</li>
@@ -272,7 +283,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
           <li>{t("研究、板块与每日对账：更新研究资料，在交易时段采集板块行情，并每日核对账户流水。", "Research, sectors and daily reconciliation: update research, collect sector quotes during market hours and reconcile account transactions daily.")}</li>
         </ul>
       </details>
-      <details className="mx-health-disclosure">
+      <details className={statusDisclosureClass}>
         <HealthSummary>{t("运行诊断详情", "Runtime diagnostics")}</HealthSummary>
         <Facts
           rows={[
@@ -308,7 +319,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
             ],
             ...(data.errors ?? []).map((error): [string, React.ReactNode] => [
               [error.scope, error.status].filter((value) => value != null).join(" · "),
-              <code key={error.scope} className="mx-diagnostic-code">{error.detail}</code>,
+              <code key={error.scope} className={diagnosticCodeClass}>{error.detail}</code>,
             ]),
           ]}
         />
@@ -325,7 +336,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
     <Page
       title={t("数据状态", "Data status")}
       description={readOnly ? t("这是只读演示，展示示例资料，不会执行账户更新。", "This read-only demo displays synthetic records and does not run account updates.") : undefined}
-      className={desktop ? "mx-health-page mx-activity-page" : "mx-health-page"}
+      className={["mx-health-page", statusAlertClass, statusMotionClass, desktop ? "mx-activity-page" : ""].join(" ")}
       actions={
         <Actions {...(desktop ? { className: "flex flex-wrap items-center gap-mx-sm" } : {})}>{desktop && <Button variant="outline" onClick={() => setControlsOpen((open) => !open)}>{readOnly ? t("查看服务详情", "Service details") : t("更新数据", "Update data")}</Button>}<Button
           ref={checkTrigger}
@@ -356,8 +367,19 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
               <Freshness date={data.checkedAt} label={t("最近成功检查", "Last successful check")} />
             </div>
           </Notice>}
-          <Card as="section" appearance="plain" className="mx-health-hero" data-ready={tone === "ready" && !stale ? "" : undefined}>
-            <div className="mx-health-symbol">
+          <Card as="section" appearance="plain" className={[
+            "mx-health-hero group/status flex items-center [min-inline-size:0]",
+            statusCardClass,
+            desktop ? "gap-mx-md px-[22px] py-5" : "gap-[22px] p-7",
+            "phone-viewport:grid phone-viewport:grid-cols-[32px_minmax(0,1fr)] phone-viewport:[align-items:start] phone-viewport:gap-(--mx-space-items) phone-viewport:p-(--mx-space-panel)",
+            "[&>[data-slot=badge]]:ms-auto [&>[data-slot=badge]]:flex-none phone-viewport:[&>[data-slot=badge]]:hidden",
+            desktop ? "[&_h2]:text-[1.1875rem] [&_p]:mb-1.5" : "[&_h2]:text-[1.4375rem] [&_p]:mb-3",
+            "[&_h2]:font-[550] [&_h2]:tracking-[-0.022em]",
+            "phone-viewport:[&_h2]:text-(length:--mx-text-page) phone-viewport:[&_h2]:leading-[1.25] phone-viewport:[&_h2]:font-semibold phone-viewport:[&_h2]:tracking-[-0.025em]",
+            "[&_p]:mt-2 [&_p]:text-[0.75rem] [&_p]:leading-[1.8] [&_p]:text-muted-foreground",
+            "phone-viewport:[&_p]:text-(length:--mx-text-body) phone-viewport:[&_p]:leading-[1.5] phone-viewport:[&_p]:font-normal",
+          ].join(" ")} data-ready={tone === "ready" && !stale ? "" : undefined}>
+            <div className={"mx-health-symbol grid flex-none place-items-center rounded-[var(--radius-control)] bg-muted text-warning phone-viewport:size-[32px] group-data-[ready]/status:text-foreground " + (desktop ? "size-[40px]" : "size-[70px]")}>
               {tone === "running" ? (
                 <Activity aria-hidden="true" size={20} />
               ) : showStaleHeadline ? (
@@ -370,7 +392,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
                 <CircleAlert aria-hidden="true" size={20} />
               )}
             </div>
-            <div>
+            <div className="[min-inline-size:0] [overflow-wrap:break-word]">
               <h2>{title}</h2>
               {subtitle && <p>{subtitle}</p>}
               {readOnly && tone === "ready" ? (
@@ -423,7 +445,10 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
           </Notice>}
           <Controls {...controlsProps}>
           {desktop && <HealthSummary>{t("更新范围、服务与计划", "Update scope, service & schedule")}</HealthSummary>}
-          <div className="mx-health-grid">
+          <div className={[
+            "mx-health-grid grid-cols-2 gap-[22px] tablet-viewport:grid-cols-[minmax(0,1fr)] phone-viewport:gap-(--mx-space-section)",
+            desktop ? "mx-5 mb-5 flex flex-col" : "grid",
+          ].join(" ")}>
             <Panel
               title={t("更新数据", "Update data")}
             >
@@ -510,7 +535,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
                   ]}
                 />
                 {bootstrapIssue && (
-                  <Notice tone="bad"><code className="mx-diagnostic-code">{bootstrapIssue}</code></Notice>
+                  <Notice tone="bad"><code className={diagnosticCodeClass}>{bootstrapIssue}</code></Notice>
                 )}
                 {serviceErrors.length > 0 && <Notice tone="warn">
                   {t("暂时无法读取服务状态。", "Service status is temporarily unavailable.")}
@@ -648,7 +673,15 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
           return trigger?.isConnected && !trigger.matches(":disabled, [aria-disabled=true]") ? trigger : checkTrigger.current;
         }}
         width={520}
-        className="mx-health-drawer"
+        className={[
+          "mx-health-drawer",
+          statusAlertClass,
+          statusMotionClass,
+          "[&_.tm-overlay-title]:[min-inline-size:0] [&_.tm-overlay-title]:wrap-anywhere",
+          "[&_[data-slot=badge]]:[max-inline-size:100%] [&_[data-slot=badge]]:whitespace-normal",
+          "[&_.mx-facts>div]:flex-wrap [&_.mx-facts>div]:gap-x-mx-md [&_.mx-facts>div]:gap-y-mx-xs",
+          "[&_.mx-facts_:is(dt,dd)]:[min-inline-size:0] [&_.mx-facts_:is(dt,dd)]:wrap-anywhere",
+        ].join(" ")}
       >
         <StatusMessage message={drawerStatus ?? undefined} />
         {query.isError && <Notice tone="warn">{liveMessage}</Notice>}
@@ -660,7 +693,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
         {job && (
           <div className="mx-health-drawer-body flex flex-col gap-mx-lg">
             <div className="flex flex-wrap items-center justify-between gap-mx-md">
-              <h3>{scopeLabel(job.scope)}</h3>
+              <h3 className="wrap-anywhere [min-inline-size:0]">{scopeLabel(job.scope)}</h3>
               <Tag tone={statusTone(job.status)}>
                 {statusText(job.status, t)}
               </Tag>
@@ -767,9 +800,15 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
 }
 
 function HealthSummary({ children }: { children: React.ReactNode }) {
-  return <summary className="mx-health-summary">
-    <ChevronRight size={14} aria-hidden="true" />
-    <span>{children}</span>
+  return <summary className={[
+    "mx-health-summary flex min-h-[40px] w-fit max-w-full cursor-pointer items-center gap-1 rounded-[var(--radius-control)] text-[0.75rem] text-foreground",
+    "before:content-none hover:text-link pointer-coarse:min-h-[44px]",
+    "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
+    "[.mx-activity-controls>&]:px-[22px] [.mx-activity-controls>&]:py-mx-md [.mx-activity-controls>&]:text-[0.8125rem] [.mx-activity-controls>&]:text-muted-foreground",
+    "[.mx-activity-controls[open]>&]:mb-5 [.mx-activity-controls[open]>&]:border-b [.mx-activity-controls[open]>&]:border-b-border",
+  ].join(" ")}>
+    <ChevronRight size={14} aria-hidden="true" className="flex-none text-muted-foreground [details[open]>summary>&]:[transform:rotate(90deg)]" />
+    <span className="min-w-0 [overflow-wrap:break-word]">{children}</span>
   </summary>;
 }
 
@@ -779,7 +818,7 @@ function TaskDiagnostic({ detail, children }: { detail: string; children: React.
     {children}
     <details>
       <HealthSummary>{t("技术详情", "Technical details")}</HealthSummary>
-      <code className="mx-diagnostic-code">{detail}</code>
+      <code className={diagnosticCodeClass}>{detail}</code>
     </details>
   </Notice>;
 }

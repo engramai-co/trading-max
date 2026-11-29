@@ -11,11 +11,17 @@ import {
 } from "@/components/ui/combobox";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { FieldLabel } from "@/components/ui/field";
+import { fieldControlVariants } from "@/components/ui/field-control-styles";
+import { pickerActionClass, pickerChipClass, pickerChipLabelClass, pickerRemoveClass } from "@/components/ui/picker-styles";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useCopy } from "./foundation";
 import { OverlayPopupContainer } from "./overlay";
 import { isImeComposing } from "./shortcut-platform";
+
+const pickerFieldClass = "flex min-w-0 items-center gap-1";
+const pickerChipsClass = "tm-picker-chips relative flex items-center gap-1 py-1 ps-2 pe-1.5";
+const pickerChipAreaClass = "tm-picker-chip-area flex min-w-0 flex-1 flex-wrap items-center gap-1";
 
 type Option = { value: string; label: string; disabled?: boolean };
 type OptionGroup = { group?: string; items: Option[] };
@@ -85,7 +91,7 @@ function PickerField({ id, label, className, style, children, intrinsic }: {
   intrinsic?: boolean;
 }) {
   return (
-    <div data-slot="picker" data-intrinsic={intrinsic || undefined} className={cn("tm-picker", className)} style={style}>
+    <div data-slot="picker" data-intrinsic={intrinsic || undefined} className={cn("tm-picker min-w-0 max-w-full data-intrinsic:[inline-size:max-content]", className)} style={style}>
       {label && <div className="leading-[1.55]">
         <FieldLabel htmlFor={id} className="mb-1.5 inline-block max-w-full wrap-anywhere text-xs leading-[1.55] font-[550] max-[767px]:font-medium">
           {label}
@@ -151,16 +157,20 @@ export function SelectPicker({
             onChange?.(next);
           }
         }}>
-        <div className="tm-select-control" data-clearable={canClear || undefined}>
-          {intrinsic && <span className="tm-select-width" aria-hidden="true">
+        <div className={cn("tm-select-control relative min-w-0",
+          intrinsic && "grid grid-cols-[minmax(0,1fr)] [&>*]:[grid-area:1/1]",
+          "pointer-coarse:data-clearable:grid pointer-coarse:data-clearable:grid-cols-[minmax(0,1fr)_auto]")} data-clearable={canClear || undefined}>
+          {intrinsic && <span className="tm-select-width invisible grid min-w-0 overflow-clip whitespace-nowrap ps-[15px] pe-[39px] text-sm/[inherit] [&>span]:[grid-area:1/1]" aria-hidden="true">
             {items.map((item) => <span key={item.value}>{widthLabels?.[item.value] ?? item.label}</span>)}
           </span>}
           <SelectTrigger id={id} aria-label={ariaLabel} data-autofocus={autoFocus || undefined} ref={setTrigger}>
-            <SelectValue className="tm-select-value" data-empty={!selected || undefined}>
+            <SelectValue className="tm-select-value min-w-0 truncate data-empty:text-placeholder data-empty:opacity-100" data-empty={!selected || undefined}>
               {() => selected?.label ?? placeholder}
             </SelectValue>
           </SelectTrigger>
-          {canClear && <button type="button" tabIndex={-1} className="tm-picker-action tm-select-clear"
+          {canClear && <button type="button" tabIndex={-1} className={cn("tm-picker-action tm-select-clear", pickerActionClass,
+            "absolute end-[8px] [inset-block-start:50%] [translate:0_-50%] disabled:cursor-default",
+            "pointer-coarse:static pointer-coarse:[translate:none] pointer-coarse:[inline-size:44px] pointer-coarse:[min-block-size:44px]")}
             aria-label={clearLabel ?? t("清除", "Clear")} onClick={() => {
               trigger.current?.focus({ preventScroll: true });
               onChange?.(null);
@@ -266,7 +276,9 @@ export function SearchPicker({
             onChange?.(next?.value ?? null);
           }
         }}>
-        <ComboboxInputGroup ref={anchor} className="tm-field-control tm-combobox-field">
+        <ComboboxInputGroup ref={anchor} className={cn(fieldControlVariants(), "tm-combobox-field", pickerFieldClass, "ps-3.5 pe-1.5",
+          "has-[.tm-combobox-input:focus-visible]:[outline:2px_solid_var(--ring)] has-[.tm-combobox-input:focus-visible]:outline-offset-2",
+          "forced-colors:has-[.tm-combobox-input:focus-visible]:outline-[Highlight]")}>
           <ComboboxInput ref={setInput} id={id} aria-label={ariaLabel} placeholder={placeholder} onFocus={() => {
             if (!readOnly && !disabled && !replayingOtherField.current) setOpen(true);
           }} />
@@ -287,7 +299,7 @@ function SearchChip({ label, removeLabel, revealLabel }: {
 }) {
   const text = useRef<HTMLSpanElement>(null);
   const chip = <ComboboxChip removeLabel={removeLabel}>
-    <span ref={text} data-slot="picker-chip-label">{label}</span>
+    <span ref={text} data-slot="picker-chip-label" className={pickerChipLabelClass}>{label}</span>
   </ComboboxChip>;
   if (!revealLabel) return chip;
 
@@ -339,9 +351,12 @@ export function SearchMultiPicker({
           }
           onChange(next.map((item) => item.value));
         }}>
-        <ComboboxChips ref={anchor} className="tm-field-control tm-combobox-field tm-picker-chips"
+        <ComboboxChips ref={anchor} className={cn(fieldControlVariants(), "tm-combobox-field", pickerFieldClass, pickerChipsClass,
+          "has-[.tm-combobox-input:focus-visible]:[outline:2px_solid_var(--ring)] has-[.tm-combobox-input:focus-visible]:outline-offset-2",
+          "forced-colors:has-[.tm-combobox-input:focus-visible]:outline-[Highlight]")}
           data-disabled={disabled || undefined} data-reveal-labels={revealLabels || undefined}>
-          <div className="tm-picker-chip-area">
+          <div className={cn(pickerChipAreaClass,
+            "[&>.tm-combobox-input]:basis-[3ch] [&>.tm-combobox-input]:min-w-[3ch] [&>.tm-combobox-input:placeholder-shown]:basis-[8ch]")}>
             {selected.map((option) => (
               <SearchChip key={option.value} label={option.label} revealLabel={revealLabels}
                 removeLabel={canRemove?.(option) === false ? undefined : removeLabel?.(option) ?? t("移除 ", "Remove ") + option.label} />
@@ -384,18 +399,23 @@ export function MultiPicker({
           if (next.length > maxValues) details.cancel();
           else onChange(next);
         }}>
-        <div ref={anchor} className="tm-field-control tm-picker-chips tm-multi-select" data-disabled={disabled || undefined}>
-          <div className="tm-picker-chip-area">
+        <div ref={anchor} className={cn(fieldControlVariants(), pickerChipsClass, "tm-multi-select pe-[38px]",
+          "has-[>.tm-select-trigger:focus-visible]:[outline:2px_solid_var(--ring)] has-[>.tm-select-trigger:focus-visible]:outline-offset-2",
+          "forced-colors:has-[>.tm-select-trigger:focus-visible]:outline-[Highlight]")} data-disabled={disabled || undefined}>
+          <div className={pickerChipAreaClass}>
             {selected.map((option) => (
-              <div key={option.value} data-slot="picker-chip" className="tm-picker-chip">
-                <span data-slot="picker-chip-label">{option.label}</span>
-                {!readOnly && <button type="button" tabIndex={-1} className="tm-picker-remove" disabled={disabled}
+              <div key={option.value} data-slot="picker-chip" className={cn(pickerChipClass, "pointer-events-none")}>
+                <span data-slot="picker-chip-label" className={pickerChipLabelClass}>{option.label}</span>
+                {!readOnly && <button type="button" tabIndex={-1} className={cn(pickerActionClass, pickerRemoveClass, "z-1 pointer-events-auto")} disabled={disabled}
                   aria-label={removeLabel?.(option) ?? t("移除 ", "Remove ") + option.label}
                   onClick={() => remove(option.value)}><X size={16} aria-hidden="true" /></button>}
               </div>
             ))}
           </div>
-          <SelectTrigger ref={trigger} id={id} aria-label={ariaLabel} data-placeholder={!selected.length || undefined}
+          <SelectTrigger ref={trigger} id={id} className={cn(
+            "absolute -inset-px [inline-size:auto] border-0 px-3 bg-transparent focus-visible:outline-none",
+            "[transition:none] [&:hover:not(:disabled,[data-disabled],[aria-invalid=true])]:hover:border-transparent",
+          )} aria-label={ariaLabel} data-placeholder={!selected.length || undefined}
             onKeyDown={(event) => {
               if (!readOnly && event.key === "Backspace" && selected.length) {
                 event.preventDefault();

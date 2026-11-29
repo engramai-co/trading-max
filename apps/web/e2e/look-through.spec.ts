@@ -128,6 +128,23 @@ test.describe("look-through companies", () => {
     await expect(page).toHaveURL(/holdings\?view=lookthrough$/);
   });
 
+  test("the phone filter count keeps its label size across root font sizes", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "The phone filter control");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page);
+    const filters = page.getByRole("button", { name: /^Filters/ });
+    await filters.click();
+    await page.getByRole("combobox", { name: "Filter country", exact: true }).click();
+    await page.getByRole("option", { name: "United States", exact: true }).click();
+    const count = filters.locator(".mx-exposure-filter-count");
+    await expect(count).toHaveText("1");
+    for (const size of [12, 20]) {
+      await page.evaluate(size => { document.documentElement.style.fontSize = size + "px"; }, size);
+      await expect(count).toHaveCSS("font-size", "12px");
+      await expect(count).toHaveCSS("line-height", "18px");
+    }
+  });
+
   test("wider screens keep every filter inline", async ({ page, isMobile }) => {
     test.skip(isMobile, "The desktop layout");
     await open(page);

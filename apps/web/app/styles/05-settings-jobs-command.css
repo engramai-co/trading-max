@@ -3,40 +3,6 @@
   color: var(--mx-muted);
   line-height: 1.9;
 }
-.mx-job-row {
-  border-bottom: 1px solid var(--mx-border);
-}
-.mx-job-row:last-child {
-  border: 0;
-}
-.mx-job-row summary {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  align-items: center;
-  padding: 18px 0;
-  list-style: none;
-  font-size: 12px;
-}
-.mx-job-row summary::-webkit-details-marker {
-  display: none;
-}
-.mx-job-row summary small {
-  color: var(--mx-muted);
-  display: block;
-  font-size: 12px;
-  margin-top: 5px;
-}
-.mx-job-stages {
-  margin: 0 0 18px 18px;
-  border-left: 1px solid var(--mx-border);
-  padding-left: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  font-size: 12px;
-  color: var(--mx-muted);
-}
 .mx-disclosure {
   border: 1px solid var(--mx-border);
   border-radius: 7px;

@@ -1324,6 +1324,37 @@ test.describe("market index layer", () => {
     await expect(page.getByRole("heading", { name: /标普 500|S&P 500/ })).toBeVisible();
   });
 
+  test("open market status dots keep their geometry in each market switch", async ({ page, isMobile }) => {
+    await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+    const now = Date.parse("2026-11-13T17:45:00Z");
+    await page.clock.setFixedTime(now);
+    await mockIndices(page, { now });
+    const board = fixture("us", now);
+    const sessions = board.markets.find((market) => market.market === "us")!.sessions;
+    await page.route("**/api/backend/sectors?market=us", (route) => route.fulfill({ json: {
+      ...board, markets: board.markets.map((market) => market.market === "ca" ? { ...market, sessions } : market),
+    } }));
+    await page.goto("/sectors?market=us");
+    const optionDots = async (container: Locator) => {
+      const dot = container.locator(".mx-segment-marker");
+      await expect(dot).toHaveCount(1);
+      expect(await dot.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { width: style.width, height: style.height, filled: style.backgroundColor === style.color };
+      })).toEqual({ width: "6px", height: "6px", filled: true });
+    };
+    if (isMobile) {
+      await page.getByRole("combobox", { name: "Market", exact: true }).click();
+      const option = page.getByRole("option", { name: /Canada/ });
+      await optionDots(option);
+      await expect(option.locator(".mx-segment-label")).toHaveCSS("display", "inline-block");
+    } else {
+      await optionDots(page.getByRole("group", { name: "Market", exact: true }).getByRole("button", { name: /US/ }));
+      await page.getByRole("button", { name: /More markets/ }).click();
+      await optionDots(page.getByRole("menuitem", { name: /Canada/ }));
+    }
+  });
+
   for (const market of NEW_MARKETS) {
     test(`${market.code} opens its index cards and sector board`, async ({ page }, testInfo) => {
       const mobile = testInfo.project.name === "mobile";

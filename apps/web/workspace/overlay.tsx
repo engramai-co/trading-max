@@ -64,10 +64,11 @@ export function WorkspaceDrawer(props: OverlayProps) {
 
 /** Keep one sheet subtree while its role changes between a dock and a modal. */
 export function WorkspacePersistentSheet({
-  open, modal, onClose, label, children, finalFocus, initialFocus,
+  open, modal, onClose, label, children, finalFocus, initialFocus, className, backdropClassName,
 }: {
   open: boolean; modal: boolean; onClose: () => void; label: string;
   children: ReactNode; finalFocus: PopupProps["finalFocus"]; initialFocus: PopupProps["initialFocus"];
+  className?: string; backdropClassName?: string;
 }) {
   const popup = useRef<HTMLDivElement>(null);
   const keyboardFill = useRef<HTMLDivElement>(null);
@@ -127,8 +128,8 @@ export function WorkspacePersistentSheet({
     onClose();
   }}>
     <SheetPortal keepMounted>
-      {modal && <SheetOverlay className="mx-assistant-backdrop" />}
-      <SheetSurface ref={surfaceRef} id="mx-assistant-panel" className="mx-assistant-panel"
+      {modal && <SheetOverlay className={cn("mx-assistant-backdrop", backdropClassName)} />}
+      <SheetSurface ref={surfaceRef} id="mx-assistant-panel" className={cn("mx-assistant-panel", className)}
         role={modal ? "dialog" : "complementary"} aria-modal={modal || undefined} aria-label={label}
         initialFocus={initialFocus} finalFocus={finalFocus}>
         <OverlayPopupContainer.Provider value={popup}>{children}</OverlayPopupContainer.Provider>
@@ -170,16 +171,17 @@ function Overlay({
   const Title = { dialog: DialogTitle, alert: AlertDialogTitle, sheet: SheetTitle, drawer: DrawerTitle }[kind];
   const Close = { dialog: DialogClose, alert: AlertDialogClose, sheet: SheetClose, drawer: DrawerClose }[kind];
   const heading = <>
-    <div data-slot="dialog-header" className={cn("tm-overlay-header", headerClassName)}>
-      <Title className="tm-overlay-title">{title}</Title>
+    <div data-slot="dialog-header" className={cn("tm-overlay-header flex flex-none items-center justify-between min-w-0 gap-2",
+      headerClassName)}>
+      <Title className="tm-overlay-title min-w-0 wrap-anywhere">{title}</Title>
       {headerActions}
       {!hideClose && <Close
         disabled={preventDismiss}
         ref={closeRef}
-        render={<CloseButton data-overlay-close="" className={closeClassName} aria-label={closeLabel ?? (locale === "zh" ? "关闭" : "Close")} />}
+        render={<CloseButton data-overlay-close="" className={cn("ms-auto", closeClassName)} aria-label={closeLabel ?? (locale === "zh" ? "关闭" : "Close")} />}
       />}
     </div>
-    <div className={cn("tm-overlay-body", bodyClassName)}>
+    <div className={cn("tm-overlay-body min-h-0 overscroll-contain", bodyClassName)}>
       <OverlayPopupContainer.Provider value={popup}>{children}</OverlayPopupContainer.Provider>
     </div>
   </>;

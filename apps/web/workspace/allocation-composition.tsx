@@ -123,11 +123,11 @@ export function AllocationComposition({ rows, companies = false, remainder, init
     return <Empty title={t("暂无配置数据", "No allocation data")} />;
 
   return (
-    <div className="mx-allocation-composition">
-      <div className="mx-allocation-visual">
+    <div className="mx-allocation-composition mt-6 mb-8 grid grid-cols-[minmax(260px,.9fr)_minmax(280px,1.1fr)] items-start gap-8 [@media(max-width:1050px)]:grid-cols-1 [@media(max-width:1050px)]:gap-4">
+      <div className="mx-allocation-visual relative min-w-0">
         <div
           ref={canvas}
-          className="mx-allocation-canvas"
+          className="mx-allocation-canvas h-[320px] w-full"
           role="group"
           aria-label={t("配置组成", "Allocation composition")}
           aria-roledescription={t("交互环形图", "Interactive doughnut chart")}
@@ -142,22 +142,22 @@ export function AllocationComposition({ rows, companies = false, remainder, init
               : (activeIndex + (event.key === "ArrowRight" ? 1 : -1) + slices.length) % slices.length);
           }}
         />
-        <div className="mx-allocation-center" aria-hidden="true">
-          <span>{shown.name}</span>
-          <strong>{percent(shown.weight)}</strong>
-          <small>{currency(shown.value, "GBP", 0)}</small>
+        <div className="mx-allocation-center pointer-events-none absolute top-[160px] left-1/2 grid w-[145px] gap-1.5 text-center [transform:translate(-50%,-50%)]" aria-hidden="true">
+          <span className="truncate text-[13px]">{shown.name}</span>
+          <strong className="text-[30px] leading-[1.2] tabular-nums">{percent(shown.weight)}</strong>
+          <small className="text-muted-foreground">{currency(shown.value, "GBP", 0)}</small>
         </div>
         {companies ? <span id={description} className="sr-only">
           {t("点击扇区或公司查看详情，也可用左右方向键切换。", "Select a slice or company for details. Arrow keys also switch companies.")}
-        </span> : <p id={description} className="mx-form-help">
+        </span> : <p id={description} className="mx-form-help mx-3 my-0 text-center leading-[1.7] phone-viewport:leading-[1.5]">
           <CenteredCopy>{t("点击扇区或分类查看详情，也可用左右方向键切换。", "Select a slice or category for details. Arrow keys also switch categories.")}</CenteredCopy>
         </p>}
       </div>
-      <div className="mx-allocation-details">
+      <div className="mx-allocation-details min-w-0 pt-4 [@media(max-width:1050px)]:pt-0">
         <section id={detailId} aria-label={t("所选分类详情", "Selected category details")} aria-live="polite" aria-atomic="true">
           <p className="mx-form-help">{t("所选分类", "Selected category")}</p>
           <h3>{active.fullName || active.name}</h3>
-          <dl className="mx-allocation-facts">
+          <dl className="mx-allocation-facts mx-0 mt-0 mb-6 flex flex-wrap gap-x-9 gap-y-[18px] [&_dt]:mb-2 [&_dt]:text-[12px] [&_dt]:text-muted-foreground [&_dd]:m-0 [&_dd]:text-[24px] [&_dd]:leading-[1.3] [&_dd]:font-semibold [&_dd]:tabular-nums">
             <div><dt>{t("金额 · GBP", "Value · GBP")}</dt><dd>{currency(active.value, "GBP", 2)}</dd></div>
             <div><dt>{t("配置占比", "Allocation weight")}</dt><dd>{percent(active.weight)}</dd></div>
             {companies && active.directValue !== undefined && <div><dt>{t("直接持有", "Direct")}</dt><dd>{currency(active.directValue, "GBP", 2)}</dd></div>}
@@ -166,7 +166,7 @@ export function AllocationComposition({ rows, companies = false, remainder, init
           {!companies && activeIndex === 12 && rows.length > 12 && (
             <details key={activeIndex} open>
               <summary>{t("包含分类", "Included categories")} · {rows.length - 12}</summary>
-              <ul className="mx-allocation-other">
+              <ul className="mx-allocation-other mx-0 mt-3 mb-5 max-h-[180px] list-none overflow-auto p-0 [&_li]:flex [&_li]:justify-between [&_li]:gap-3 [&_li]:border-b [&_li]:border-border [&_li]:py-2 [&_li]:text-[12px] [&_li_span:first-child]:wrap-anywhere [&_li_span:last-child]:shrink-0 [@media(max-width:420px)]:[&_li]:flex-wrap [@media(max-width:420px)]:[&_li]:gap-1">
                 {rows.slice(12).map((row, index) => (
                   <li key={index}><span>{row.name}</span><span>{currency(row.value, "GBP", 2)} · {percent(row.weight)}</span></li>
                 ))}
@@ -175,14 +175,14 @@ export function AllocationComposition({ rows, companies = false, remainder, init
           )}
         </section>
         {reading}
-        <div role="group" aria-label={t("选择配置分类", "Choose allocation category")} className="mx-allocation-choices">
+        <div role="group" aria-label={t("选择配置分类", "Choose allocation category")} className="mx-allocation-choices grid grid-cols-2 gap-1.5 [@media(max-width:420px)]:grid-cols-1">
           {slices.map((row, index) => (
-            <button key={index} type="button" aria-pressed={index === activeIndex}
+            <button className="flex min-h-[44px] w-full cursor-pointer items-center gap-2 rounded-[7px] border border-transparent bg-transparent p-2.5 text-left text-foreground [&[aria-pressed=false]:hover]:bg-muted aria-pressed:border-link aria-pressed:bg-selection" key={index} type="button" aria-pressed={index === activeIndex}
               aria-controls={detailId} onClick={() => select(index)}
               onPointerEnter={() => highlight(index)} onPointerLeave={() => highlight(null)}
               onFocus={() => highlight(index)} onBlur={() => highlight(null)}>
-              <i aria-hidden="true" style={{ backgroundColor: colour(index) }} />
-              <span>{row.name}</span><strong>{percent(row.weight)}</strong>
+              <i className="size-[9px] shrink-0 rounded-[50%]" aria-hidden="true" style={{ backgroundColor: colour(index) }} />
+              <span className="min-w-0 text-[12px] wrap-anywhere">{row.name}</span><strong className="ml-auto text-[12px] font-[550] whitespace-nowrap tabular-nums phone-viewport:font-semibold">{percent(row.weight)}</strong>
             </button>
           ))}
         </div>

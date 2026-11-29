@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
+import { floatingPositionClass, floatingSurfaceClass } from "./overlay-styles";
 import { cn } from "@/lib/utils"
 import { ChevronRightIcon, CheckIcon } from "lucide-react"
 
@@ -34,7 +35,7 @@ function DropdownMenuContent({
   return (
     <MenuPrimitive.Portal container={portalContainer}>
       <MenuPrimitive.Positioner
-        className="tm-floating-position outline-none"
+        className={cn(floatingPositionClass, "outline-none")}
         align={align}
         alignOffset={alignOffset}
         side={side}
@@ -42,7 +43,11 @@ function DropdownMenuContent({
       >
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
-          className={cn("tm-floating-surface tm-dropdown-menu", className )}
+          className={cn(floatingSurfaceClass, "tm-dropdown-menu min-w-32 p-mx-xs rounded-(--radius-menu)",
+            "[&_[data-slot=dropdown-menu-item]]:min-h-[36px] [&_[data-slot=dropdown-menu-item]]:wrap-anywhere",
+            "pointer-coarse:[&_[data-slot=dropdown-menu-item]]:min-h-[44px]",
+            className,
+          )}
           {...props}
         />
       </MenuPrimitive.Positioner>

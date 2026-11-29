@@ -555,7 +555,7 @@ export function Phases({ data, focusPhase }: { data: Json; focusPhase?: string }
   return (
     <Panel title={t("投资阶段", "Investment phases")}>
       {rows.length ? (
-        <div className="mx-timeline">
+        <div className="mx-timeline flex flex-col gap-0">
           <StatusMessage message={loaded} />
           {screenStart > 0 && (
             <Button ref={earlierButton} variant="secondary" className={printing ? "mb-4 print:hidden" : "mb-4"} onClick={(event) => reveal("before", event.detail === 0)}>
@@ -572,7 +572,13 @@ export function Phases({ data, focusPhase }: { data: Json; focusPhase?: string }
               key={str(row.phaseId) || start + index}
               id={`review-phase-${str(row.phaseId)}`}
               tabIndex={-1}
-              className="mx-timeline-entry scroll-mt-[var(--shell-anchor-gap)]"
+              className={[
+                "mx-timeline-entry relative [border-left:1px_solid_var(--mx-border)] ml-[5px] pl-6 pb-[27px] last:pb-0 scroll-mt-[var(--shell-anchor-gap)]",
+                "before:absolute before:top-[4px] before:-left-[4px] before:size-[7px] before:rounded-[50%] before:bg-(--mx-brand)",
+                // Phase headings, including empty-state titles inside a phase, keep the timeline's type.
+                "[&.mx-timeline-entry_h3]:text-[13px] [&.mx-timeline-entry_h3]:leading-[1.7] [&.mx-timeline-entry_h3]:font-[550]",
+                "phone-viewport:[&.mx-timeline-entry_h3]:font-semibold",
+              ].join(" ")}
             >
               <time>
                 {formatDateSpan(str(row.startDate), str(row.endDate), locale)}

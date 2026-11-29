@@ -3,6 +3,7 @@
 import * as React from "react"
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog"
 import { cn } from "@/lib/utils"
+import { backdropClass, modalLayerClass, modalSurfaceClass, dialogSurfaceClass } from "./overlay-styles"
 
 import { Button } from "@/components/ui/button"
 
@@ -22,7 +23,7 @@ function AlertDialogClose(props: AlertDialogPrimitive.Close.Props) {
 
 function AlertDialogPortal({ ...props }: AlertDialogPrimitive.Portal.Props) {
   return (
-    <AlertDialogPrimitive.Portal className="tm-modal-layer" data-slot="alert-dialog-portal" {...props} />
+    <AlertDialogPrimitive.Portal className={modalLayerClass} data-slot="alert-dialog-portal" {...props} />
   )
 }
 
@@ -34,7 +35,7 @@ function AlertDialogOverlay({
     <AlertDialogPrimitive.Backdrop
       data-slot="alert-dialog-overlay"
       className={cn(
-        "tm-overlay-backdrop",
+        backdropClass,
         className
       )}
       {...props}
@@ -56,7 +57,7 @@ function AlertDialogContent({
         data-slot="alert-dialog-content"
         data-size={size}
         className={cn(
-          "group/alert-dialog-content tm-overlay-surface tm-overlay-dialog",
+          "group/alert-dialog-content", modalSurfaceClass, dialogSurfaceClass,
           size === "sm" && "max-w-xs",
           className
         )}

@@ -3,6 +3,7 @@
 import type * as React from "react"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { cn } from "@/lib/utils"
+import { backdropClass, modalLayerClass, modalSurfaceClass, dialogSurfaceClass } from "./overlay-styles"
 
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
@@ -16,7 +17,7 @@ function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
 }
 
 function DialogPortal({ ...props }: DialogPrimitive.Portal.Props) {
-  return <DialogPrimitive.Portal className="tm-modal-layer" data-slot="dialog-portal" {...props} />
+  return <DialogPrimitive.Portal className={modalLayerClass} data-slot="dialog-portal" {...props} />
 }
 
 function DialogClose({ ...props }: DialogPrimitive.Close.Props) {
@@ -31,7 +32,7 @@ function DialogOverlay({
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
       className={cn(
-        "tm-overlay-backdrop",
+        backdropClass,
         className
       )}
       {...props}
@@ -57,7 +58,7 @@ function DialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "tm-overlay-surface tm-overlay-dialog",
+          modalSurfaceClass, dialogSurfaceClass,
           className
         )}
         {...props}

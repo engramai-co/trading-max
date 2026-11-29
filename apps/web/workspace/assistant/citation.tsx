@@ -16,6 +16,19 @@ import { citationPreview, sourceLabel, type Evidence } from "./evidence";
 import { CitationReturnFocus, focusAssistantControl } from "./focus";
 import { useAssistant } from "./context";
 import { beginCitationNavigation } from "./highlight";
+import { readingSourceClass } from "./reading-classes";
+
+const citationActionClass = [
+  "mx-citation-open -mb-[8px] inline-flex min-h-[40px] items-center gap-1 font-medium text-link underline-offset-[0.2em]",
+  "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-[44px]",
+].join(" ");
+const citationContextClass = "mx-citation-context text-muted-foreground";
+const citationTriggerClass = [
+  readingSourceClass,
+  "-my-[10px] min-h-[40px] cursor-pointer appearance-none border-0 bg-transparent px-0.5 py-0 underline underline-offset-[0.2em]",
+  "[&:is(:hover,[aria-expanded=true])]:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
+  "pointer-coarse:-my-[12px] pointer-coarse:min-h-[44px]",
+].join(" ");
 
 type Navigate = NonNullable<ComponentProps<typeof Link>["onNavigate"]>;
 
@@ -55,7 +68,7 @@ export function Citation({ evidence, observation, onNavigate, container, onOpenL
   const restoring = useRef(false);
   const restoreAfterDismiss = useRef<"keyboard" | "touch" | null>(null);
   const touchTrigger = useRef(false);
-  if (!preview) return <span className="mx-reading-source">{word}</span>;
+  if (!preview) return <span className={readingSourceClass}>{word}</span>;
 
   const href = preview.href && phone && !preview.external ? phoneRecordHref(preview.href) : preview.href;
   const route = href ? presentationLink(pathname, href) : null;
@@ -93,7 +106,7 @@ export function Citation({ evidence, observation, onNavigate, container, onOpenL
     restoreAfterDismiss.current = null;
     dismiss(restore);
   }}>
-    <PopoverTrigger ref={trigger} id={id} type="button" className="mx-reading-source"
+    <PopoverTrigger ref={trigger} id={id} type="button" className={citationTriggerClass}
       aria-labelledby={id + "-word " + id + "-context"} openOnHover={fine} delay={overlayHoverDelay} closeDelay={overlayCloseDelay}
       onPointerDown={event => { touchTrigger.current = event.pointerType === "touch"; }}
       onFocus={event => {
@@ -113,25 +126,25 @@ export function Citation({ evidence, observation, onNavigate, container, onOpenL
       }}>
       <span id={id + "-word"}>{word}</span><span hidden id={id + "-context"}>{preview.context + tabHint}</span>
     </PopoverTrigger>
-    <PopoverContent container={container ?? popupContainer} className="mx-citation-preview" align="start" sideOffset={4}
+    <PopoverContent container={container ?? popupContainer} className="mx-citation-preview box-border w-max max-w-[min(20rem,var(--available-width))] p-4 text-sm/[1.57] wrap-anywhere tabular-nums" align="start" sideOffset={4}
       collisionAvoidance={{align:"shift"}}
       aria-label={preview.title} initialFocus={false} finalFocus={false}>
-      <PopoverTitle className="mx-citation-title">{preview.title}{preview.date && " · " + preview.date}</PopoverTitle>
-      {preview.scope && <p className="mx-citation-context">{preview.scope}</p>}
+      <PopoverTitle className="mx-citation-title m-0">{preview.title}{preview.date && " · " + preview.date}</PopoverTitle>
+      {preview.scope && <p className={citationContextClass}>{preview.scope}</p>}
       {preview.fact && <p className="mx-citation-fact">{preview.fact}</p>}
-      {preview.credit && <p className="mx-citation-context">{preview.credit}</p>}
+      {preview.credit && <p className={citationContextClass}>{preview.credit}</p>}
       {!href || !route ? <>
-        <button type="button" ref={node => { record.current = node; }} className="mx-citation-open"
+        <button type="button" ref={node => { record.current = node; }} className={citationActionClass + " phone-viewport:[.mx-reading-sheet_&]:min-h-[44px]"}
           aria-labelledby={actionName} onClick={() => {
             if (onOpenLocalRecord?.()) dismiss();
             else setUnavailable(true);
           }}>{openRecord}</button>
-        <p role="status" className={unavailable ? "mx-citation-context" : "sr-only"}>
+        <p role="status" className={unavailable ? citationContextClass : "sr-only"}>
           {unavailable ? t("引用的记录暂不可用", "Cited record unavailable") : ""}
         </p>
-      </> : newTab ? <a ref={node => { record.current = node; }} className="mx-citation-open" aria-labelledby={actionName} href={route.href}
+      </> : newTab ? <a ref={node => { record.current = node; }} className={citationActionClass} aria-labelledby={actionName} href={route.href}
         target="_blank" rel="noreferrer" onClick={event => dismiss(event.detail === 0 ? "keyboard" : touchTrigger.current ? "touch" : undefined)}>{openRecord}</a>
-        : <Link ref={node => { record.current = node; }} className="mx-citation-open" aria-labelledby={actionName} href={href} prefetch={false}
+        : <Link ref={node => { record.current = node; }} className={citationActionClass} aria-labelledby={actionName} href={href} prefetch={false}
           onNavigate={event => {
             dismiss();
             onNavigate?.(event, route.href);

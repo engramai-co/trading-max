@@ -17,6 +17,7 @@ import { DigestRow, EvidenceLink, FollowUps, InlineReading, ReadingLines } from 
 import { type RoleCard, usePageRole } from "./context";
 import { readerText, type Reading } from "./evidence";
 import { fetchReading, useRoleReading, type ReadingRequest } from "./reading";
+import { briefEmptyClass, readingLineClass } from "./reading-classes";
 
 type Common = { scope: Exclude<ReviewScope, "C">; snapshot: string; horizon: Horizon; habit: Habit | null };
 
@@ -102,7 +103,7 @@ function ReadingStatus({
             ? t("尚无已写好的习惯。", "No habits brief has been written yet.")
             : t("正在读取复盘…", "Loading review…");
   return (
-    <div className="mx-brief-empty">
+    <div className={briefEmptyClass}>
       <p role="status">{text}</p>
       <Button variant="secondary" onClick={busy ? run.stop : run.start}>
         {busy
@@ -230,7 +231,7 @@ export function ReviewHabits({
           <span aria-hidden="true">✦</span>
           <span className="mx-phone-habits-label grid min-w-0">
             <span><strong>{card.title}</strong> · {card.object}</span>
-            <span className="mx-digest-summary min-h-[1lh]">{reading?.lines[0] && readerText(reading.lines[0], locale, timeZone)}</span>
+            <span className="mx-digest-summary min-h-[1lh] truncate font-normal">{reading?.lines[0] && readerText(reading.lines[0], locale, timeZone)}</span>
           </span>
           <ChevronRight aria-hidden="true" size={16} className="ms-auto" />
         </Button>
@@ -311,7 +312,7 @@ export function DecisionReading({
       ) : (
         <>
           {run.lines.map((line) => (
-            <p key={line.section} className="mx-reading-line">
+            <p key={line.section} className={readingLineClass}>
               {readerText(line, locale, timeZone)} <EvidenceLink evidence={line.evidence} observation={readerText(line, locale, timeZone)} />
             </p>
           ))}

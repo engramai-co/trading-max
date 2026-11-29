@@ -385,7 +385,7 @@ export function CfdImports({
                   </Notice>
                 )}
                 {desktop && (
-                  <ol className="mx-import-steps" aria-label={t("导入步骤", "Import steps")}>
+                  <ol className="mx-import-steps m-0 flex list-none gap-[18px] border-b border-b-border p-0 pb-[18px] text-[12px] text-muted-foreground [&>[data-current=true]]:font-semibold [&>[data-current=true]]:text-link" aria-label={t("导入步骤", "Import steps")}>
                     <li data-current={!file && !imported}>{t("1 · 选择 CSV", "1 · Choose CSV")}</li>
                     <li data-current={Boolean(file)}>{t("2 · 确认导入", "2 · Import")}</li>
                     <li data-current={Boolean(imported)}>{t("3 · 更新复盘", "3 · Update review")}</li>

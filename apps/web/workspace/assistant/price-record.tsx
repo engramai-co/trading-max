@@ -32,10 +32,10 @@ export function PriceRecord({evidence, text}: {evidence: Evidence; text: string}
   const total = prior.length === 20 && prior.every(value => value != null && Number.isFinite(value))
     ? prior.reduce<number>((sum, value) => sum + (value ?? 0), 0) : 0;
   const ratio = row?.volume != null && total > 0 ? row.volume / (total / 20) : null;
-  return <aside className="mx-assistant-record">
+  return <aside className="mx-assistant-record -mt-mx-xs mb-[18px] grid w-fit min-w-[min(320px,100%)] max-w-full items-start gap-1 rounded-(--radius-menu-item) border border-solid border-border-strong bg-popover px-4 py-3 leading-[22px] [&_p:not(.mx-assistant-ohlc)]:text-muted-foreground [&_a]:inline-flex [&_a]:w-fit [&_a]:items-center [&_a]:gap-1">
     <strong>{args.ticker} · {t("日线", "Daily price")} · {formatCalendarDate(args.date, locale)}</strong>
     {row ? <>
-      <p className="mx-assistant-ohlc">{([[t("开", "Open"), row.open], [t("高", "High"), row.high],
+      <p className="mx-assistant-ohlc flex flex-wrap gap-x-2 gap-y-1 text-foreground [&_span]:whitespace-nowrap">{([[t("开", "Open"), row.open], [t("高", "High"), row.high],
         [t("低", "Low"), row.low], [t("收", "Close"), row.close]] as const)
         .filter((entry): entry is readonly [string, number] => typeof entry[1] === "number")
         .map(([label, value]) => <span key={label}>{label} {price.format(value)}</span>)}</p>

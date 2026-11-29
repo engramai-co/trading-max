@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { cn } from "@/lib/utils"
+import { wideTableClass } from "./table-styles"
 
 function Table({
   className,
@@ -166,11 +167,20 @@ function Table({
       aria-label={label}
       {...region}
       ref={setScrollRef}
-      className={cn("tm-table-scrollport", region.className)}
+      className={cn(
+        "tm-table-scrollport relative isolate min-w-0 max-w-full overflow-auto print:overflow-visible [scroll-padding-inline-end:8px]",
+        "focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[Highlight]",
+        "before:[grid-area:1/1] after:[grid-area:1/1] before:sticky after:sticky before:w-mx-xs after:w-mx-xs",
+        "before:pointer-events-none after:pointer-events-none before:z-[calc(var(--z-sticky)+1)] after:z-[calc(var(--z-sticky)+1)]",
+        "before:start-0 before:justify-self-start after:justify-self-end",
+        "before:bg-[linear-gradient(to_right,var(--border-strong),transparent)] after:bg-[linear-gradient(to_left,var(--border-strong),transparent)]",
+        "print:before:content-none print:after:content-none",
+        region.className?.split(/\s+/).map(name => name === "tm-table-wide" ? wideTableClass : name).join(" "),
+      )}
     >
       <table
         data-slot="table"
-        className={className}
+        className={cn("caption-top tabular-nums [grid-area:1/1]", className)}
         ref={tableRef}
         {...props}
       >

@@ -1,5 +1,7 @@
 "use client";
 
+import { cn } from "@/lib/utils";
+
 import { WorkspaceDialog } from "./overlay";
 import { useResearchChartWindow } from "./assistant/context";
 import { useBreakpoint, useMediaQuery } from "@/lib/hooks";
@@ -347,7 +349,11 @@ export function PriceHistory({
   };
   const compactActions = compactChart && shortPhone && !full;
   const commonTools = (
-    <div className={`mx-price-common flex min-w-0 flex-wrap items-center ${compactActions ? "gap-0.5" : "gap-mx-xs"}`}>
+    <div className={cn(
+      "mx-price-common flex min-w-0 flex-wrap items-center",
+      compactActions ? "gap-0.5" : "gap-mx-xs",
+      compactChart && shortPhone && !full && "[&_.mx-segments>button]:min-w-[44px] [&_.mx-segments>button]:flex-none [&_.mx-segments>button]:px-[8px]",
+    )}>
       <Segments label={t("价格样式", "Price style")} value={style} onChange={(v) => update({ priceStyle: v })}
         options={[{ value: "candles", label: t("K 线", "Candles") }, { value: "line", label: t("线", "Line") }]} />
       <Checkbox label="SMA" checked={averages}
@@ -357,7 +363,7 @@ export function PriceHistory({
     </div>
   );
   const tools = (
-    <div className="mx-price-tools">
+    <div className="mx-price-tools [container:mx-price-tools/inline-size] mb-[18px] flex scroll-mt-[100px] flex-wrap items-center justify-between gap-3.5 phone-viewport:[&>.mx-segments]:max-w-full phone-viewport:[&>.mx-segments]:overflow-x-auto">
       {compactActions
         ? <CompactRangeControl {...rangeProps} compact />
         : <Segments {...rangeProps} />}
@@ -480,7 +486,7 @@ export function PriceHistory({
                   )}
             </p>
           )}
-          {style === "candles" && !candle && !normalized && <p className="mx-price-caveat" role="status">
+          {style === "candles" && !candle && !normalized && <p className="mx-price-caveat text-[12px] text-warning" role="status">
             {t("暂无 OHLC，仅显示收盘价", "OHLC unavailable; closing prices shown")}
           </p>}
           <Plot
@@ -784,7 +790,7 @@ export function PriceHistory({
             />
           )}
           {gapSeries.length > 0 && <Legend items={[{ label: t("缺失行情", "Missing price bars"), colour: colours.axis, dotted: true }]} />}
-          <div className="mx-chart-footer mx-price-footer">
+          <div className="mx-chart-footer mx-price-footer flex-wrap items-center gap-2">
             {full ? <ChartToolbar className="flex flex-wrap items-center gap-1" aria-label={t("图表缩放", "Chart zoom")}>
               {zoomControls.map((button) => <Toolbar.Button key={button.key} render={button} />)}
             </ChartToolbar> : <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t("图表缩放", "Chart zoom")}>
@@ -851,7 +857,13 @@ export function PriceHistory({
     <>
       <Panel
         bare={compactChart}
-        className={compactChart ? `mx-tech-chart${shortPhone ? " mx-tech-chart-short" : ""}` : undefined}
+        className={compactChart ? cn(
+          "mx-tech-chart px-[20px] py-mx-md [&_.mx-panel-heading]:mb-2 [&_.mx-panel-heading]:items-center [&_.mx-panel-heading]:gap-3",
+          "[&_.mx-price-tools]:mb-0 [&_.mx-price-tools]:gap-3 [&_.mx-chart-legend]:p-0 [&_.mx-chart-footer]:mt-0 [&_.mx-chart-footer]:pt-1 [&_.mx-chart-data]:mt-1 [&_.mx-chart-data]:pt-0.5",
+          "phone-viewport:[&_.mx-panel-heading]:mb-[var(--mx-space-heading)] phone-viewport:[&_.mx-panel-heading]:gap-[var(--mx-space-group)]",
+          "phone-viewport:pointer-coarse:[&_.mx-panel-heading]:gap-y-[var(--mx-space-heading)]",
+          shortPhone && "mx-tech-chart-short pt-mx-xs [&_.mx-dashboard-ranges]:w-full [&>.mx-panel-heading]:mb-[2px] [&>.mx-panel-heading]:flex-row phone-viewport:[&>.mx-panel-heading]:mb-[2px]",
+        ) : undefined}
         title={[t("价格走势", "Price history"), quoteUnit(unit).currency].filter(Boolean).join(" · ")}
         action={<Button ref={fullButton} className="max-w-full whitespace-normal" variant="secondary" onClick={() => toggleFull(true)}>{t("完整图表", "Full chart")}</Button>}
         help={<>
@@ -881,7 +893,7 @@ export function PriceHistory({
         className="mx-full-chart-dialog"
         title={ticker + " · " + t("完整图表", "Full chart")}
       >
-        <div className="mx-full-chart">{full && content}</div>
+        <div className="mx-full-chart p-mx-md phone-viewport:p-0">{full && content}</div>
       </WorkspaceDialog>
     </>
   );

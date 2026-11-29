@@ -17,6 +17,7 @@ import { researchLensQuery } from "./research-queries";
 import { EvidenceReading, useEvidenceTime } from "./etf-reading";
 import { holdingQuantityUnit, holdingQuote, holdingWeightBasis } from "./holding-detail-data";
 import Link from "./link";
+import { holdingDetailNameClass } from "./holdings-styles";
 
 function PositionMove({ label, amount, ratio, closed }: {
   label: string;
@@ -43,7 +44,7 @@ function PositionMove({ label, amount, ratio, closed }: {
 
 function PositionDisclosure({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <Collapsible className="mx-position-calculation">
+    <Collapsible className="mx-position-calculation border-y border-y-border">
       <CollapsibleTrigger render={<Button variant="ghost" fullWidth
         className="group/disclosure justify-start gap-1 px-0 text-xs whitespace-normal text-start hover:text-link" />}>
         <ChevronRight size={12} aria-hidden="true" className="group-data-[panel-open]/disclosure:rotate-90" />
@@ -96,15 +97,15 @@ export function HoldingDetail({ holding, account, positionAsOf, runId, today, no
   const weightLabel = t("组合占比", "Portfolio weight");
   const dilutedCostLabel = holding.isFund ? t("摊薄成本 / 份", "Diluted cost / unit") : t("摊薄成本 / 股", "Diluted cost / share");
   return (
-    <div className="mx-position-detail">
+    <div className={"mx-position-detail grid gap-mx-lg tabular-nums [&_.mx-instrument_strong]:text-[15px] [&_.mx-instrument-listing]:text-[0.75rem] [&_.mx-instrument-listing]:font-medium [&_.mx-instrument-listing]:text-muted-foreground phone-viewport:[&_.mx-facts>div]:py-3 " + holdingDetailNameClass}>
       <Instrument
         ticker={holding.ticker}
         name={holding.name}
         isin={holding.fundIsin}
         listing={listing}
-        detail={<span className="mx-position-account">{account}</span>}
+        detail={<span className="mx-position-account mt-1 block text-[0.75rem] font-medium text-muted-foreground">{account}</span>}
       />
-      <div className="mx-position-summary">
+      <div className="mx-position-summary grid grid-cols-[repeat(auto-fit,minmax(min(100%,145px),1fr))] gap-x-5 gap-y-3 tabular-nums [&_.mx-number]:wrap-anywhere">
         <Metric label={t("券商快照报价", "Broker snapshot price")} value={quote.price}
           note={positionAsOf ? <time dateTime={positionAsOf}>{formatDateTime(positionAsOf, locale, timeZone, now)}</time> : t("时间未提供", "Time unavailable")} />
         <Metric label={t("买入总成本", "Total purchase cost")} value={currency(holding.costGbp, "GBP", 2)} />
@@ -112,9 +113,15 @@ export function HoldingDetail({ holding, account, positionAsOf, runId, today, no
           <p>{holdingWeightBasis(locale)}</p>
         </Help>} value={weight} />
       </div>
-      <div className="mx-position-impact">
+      <div className="mx-position-impact grid gap-mx-md border-b border-b-border pb-mx-md phone-viewport:gap-3">
         <Metric label={t("当前市值", "Current market value")} value={currency(holding.currentValueGbp, "GBP", 2)} />
-        <dl className="mx-position-moves">
+        <dl className={[
+          "mx-position-moves m-0 grid gap-1",
+          "[&>div]:flex [&>div]:items-baseline [&>div]:justify-between [&>div]:gap-2",
+          "[&_dt]:text-[12px] [&_dt]:text-muted-foreground [&_dd]:m-0 [&_dd]:wrap-anywhere [&_dd]:text-right",
+          "[&_strong]:text-[24px] [&_strong]:leading-[1.4] [&_strong]:font-[550] [&_small]:text-[12px]",
+          "phone-viewport:[&_strong]:text-[20px] phone-viewport:[&_strong]:leading-[1.25] phone-viewport:[&_strong]:font-semibold",
+        ].join(" ")}>
           <PositionMove label={dayLabel} amount={holding.dayChangeGbp} ratio={holding.dayChangePct} closed={Boolean(holding.dayChangeClosedOn)} />
           <PositionMove label={t("浮动盈亏", "Unrealised P&L")} amount={holding.pnlGbp} ratio={holding.pnlPct} />
         </dl>
@@ -122,7 +129,7 @@ export function HoldingDetail({ holding, account, positionAsOf, runId, today, no
       <Facts rows={[
         [t("持有数量", "Quantity"), quantity === "—" ? quantity : `${quantity} ${unit}`],
         ...(quote.dilutedCost === "—" ? [] : [[
-          <span key="diluted-cost" className="mx-position-cost-label">
+          <span key="diluted-cost" className="mx-position-cost-label inline-flex items-center gap-[5px]">
             {dilutedCostLabel}
             <Help label={t("摊薄成本", "Diluted cost")}>
               {t("计入已实现交易与回收资金，可能不同于券商买入均价。", "Includes realised trades and recovered capital; it may differ from broker purchase cost.")}
@@ -136,7 +143,7 @@ export function HoldingDetail({ holding, account, positionAsOf, runId, today, no
       <PositionDisclosure label={t("报价与计算", "Quote and calculation")}>
         <Facts rows={calculation} />
       </PositionDisclosure>
-      <div className="mx-position-actions">
+      <div className="mx-position-actions flex flex-wrap gap-mx-sm [&>a]:grow phone-viewport:[&>a]:h-[44px]">
         <Link href={researchHref} data-slot="button" className={buttonVariants()}>
           {t("查看研究", "View research")}
           <ArrowRight size={16} aria-hidden="true" />

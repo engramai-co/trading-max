@@ -5,7 +5,7 @@ function Skeleton({ as: Element = "div", className, ...props }: React.ComponentP
     <Element
       data-slot="skeleton"
       aria-hidden="true"
-      className={cn(className)}
+      className={cn("invisible animate-[tm-reveal-read-placeholder_0s_150ms_forwards]", className)}
       {...props}
     />
   )

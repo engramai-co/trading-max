@@ -1,6 +1,7 @@
 "use client"
 
 import { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card"
+import { floatingPositionClass, floatingSurfaceClass } from "./overlay-styles";
 import { cn } from "@/lib/utils"
 
 function HoverCard({ ...props }: PreviewCardPrimitive.Root.Props) {
@@ -35,12 +36,12 @@ function HoverCardContent({
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
-        className="tm-floating-position"
+        className={floatingPositionClass}
       >
         <PreviewCardPrimitive.Popup
           data-slot="hover-card-content"
           className={cn(
-            "tm-floating-surface tm-hover-card",
+            floatingSurfaceClass, "tm-hover-card",
             className
           )}
           {...props}

@@ -29,7 +29,7 @@ export function CenteredCopy({ children }: { children: ReactNode }) {
   return (
     <>
       {beforeMark.slice(0, tail.index)}
-      <span className="mx-centered-copy-tail">
+      <span className="mx-centered-copy-tail whitespace-nowrap">
         {tail[0]}
         <span style={{ marginInlineEnd: `${margin}em` }}>{mark}</span>
       </span>

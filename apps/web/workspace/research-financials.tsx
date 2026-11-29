@@ -1,5 +1,7 @@
 "use client";
 
+import { financialReadingClass } from "./research-styles";
+
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceSheet } from "./overlay";
 import { useLocale } from "@/components/locale-provider";
@@ -243,7 +245,7 @@ export function FinancialWorkbench({
         before={
           <>
           {earningsBrief}
-          <div className="mx-research-context-toolbar">
+          <div className="mx-research-context-toolbar flex flex-wrap items-center justify-between gap-3.5 [&>.mx-segments]:overflow-x-auto phone-viewport:[&>*]:max-w-full">
           <div className="flex flex-wrap items-center gap-mx-xs">
             <Segments
               label={t("报告频率", "Reporting frequency")}
@@ -289,7 +291,7 @@ export function FinancialWorkbench({
           <section id="research-performance">
             <h2>{t("经营分析", "Operating analysis")}</h2>
             <Panel
-              className="mx-period-summary"
+              className="mx-period-summary [&>.mx-panel-heading]:mb-2 [&>.mx-panel-heading]:flex-row [&>.mx-panel-heading]:justify-end phone-viewport:[&>.mx-panel-heading]:mb-[var(--mx-space-heading)]"
               // The period picker above already shows the period; the heading keeps it for assistive technology.
               title={<span className="sr-only">{period.label}</span>}
               action={
@@ -482,7 +484,7 @@ export function FinancialWorkbench({
                         data-active={p.id === period.id || undefined}
                       >
                         <TableHead scope="row">
-                          <Button variant="ghost" size="table" className="mx-financial-reading"
+                          <Button variant="ghost" size="table" className={financialReadingClass}
                             onClick={() => update({ period: p.id })}>
                             {p.label}
                           </Button>
@@ -492,7 +494,7 @@ export function FinancialWorkbench({
                             <Button
                               variant="ghost"
                               size="table"
-                              className="mx-financial-reading"
+                              className={financialReadingClass}
                               aria-label={`${label(key)} · ${p.label} · ${format(get(p.id, key))}`}
                               onClick={(event) => openDetail(get(p.id, key), event.currentTarget)}
                             >
@@ -651,7 +653,7 @@ export function FinancialWorkbench({
                             <Button
                               variant="ghost"
                               size="table"
-                              className="mx-financial-reading"
+                              className={financialReadingClass}
                               aria-label={`${label(key)} · ${p.label} · ${format(get(p.id, key))}`}
                               onClick={(event) => openDetail(get(p.id, key), event.currentTarget)}
                             >
@@ -688,7 +690,7 @@ export function FinancialWorkbench({
       >
         {activeDetail && (
           <div className="mx-stack">
-            <div className="mx-detail-value">
+            <div className="mx-detail-value overflow-x-auto text-[32px] font-[650] whitespace-nowrap tabular-nums phone-viewport:text-[length:var(--mx-text-page)] phone-viewport:leading-[1.25] phone-viewport:font-semibold phone-viewport:tracking-[-.025em] [&_small]:text-[14px] [&_small]:font-normal">
               {activeDetail.unit === "ratio"
                 ? percent(activeDetail.value, false, 2)
                 : number(

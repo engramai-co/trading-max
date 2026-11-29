@@ -91,7 +91,7 @@ export function CredentialField({
         <InputGroupInput {...identifierHints} {...props} {...attributes} ref={input} required
           type={visible ? "text" : "password"} autoComplete={autoComplete} />
         <InputGroupAddon align="inline-end">
-          <Button type="button" variant="ghost" size="icon" className="tm-field-reveal" disabled={props.disabled}
+          <Button type="button" variant="ghost" size="icon" className="tm-field-reveal -my-px" disabled={props.disabled}
             aria-label={revealLabel} aria-pressed={visible}
             onMouseDown={event => { if (document.activeElement === input.current) event.preventDefault(); }}
             onClick={() => {

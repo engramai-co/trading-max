@@ -49,7 +49,7 @@ export function PricePreview({ ticker, query, summary, pending = false }: {
         </Link>
       </>}
     >
-      <div className="mx-tech-preview-grid">
+      <div className="mx-tech-preview-grid grid grid-cols-[minmax(0,1fr)_260px] items-center gap-7 [&>div]:min-w-0 [@media(max-width:700px)]:grid-cols-1 [@media(max-width:700px)]:gap-5 [@media(max-width:700px)]:[&_.mx-tech-number_strong]:text-[48px]">
         <div>
           <QueryReadStatus failed={query.isError && !query.data} ready={!!latest} error={query.error} />
       {query.isPending ? (
@@ -60,7 +60,7 @@ export function PricePreview({ ticker, query, summary, pending = false }: {
             <Empty title={t("暂无价格数据", "Price history unavailable")} />
           ) : (
             <>
-              {!candles && <p className="mx-price-caveat" role="status">{t("暂无 OHLC，仅显示收盘价", "OHLC unavailable; closing prices shown")}</p>}
+              {!candles && <p className="mx-price-caveat text-[12px] text-warning" role="status">{t("暂无 OHLC，仅显示收盘价", "OHLC unavailable; closing prices shown")}</p>}
               <Plot
                 research
                 height={height}

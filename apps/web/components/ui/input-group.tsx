@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils"
 
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
+import { fieldControlVariants } from "./field-control-styles"
 
 function InputGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
@@ -13,7 +14,11 @@ function InputGroup({ className, ...props }: React.ComponentProps<"div">) {
       data-slot="input-group"
       role="group"
       className={cn(
-        "tm-field-control relative flex min-w-0 items-center",
+        fieldControlVariants(),
+        "relative flex w-full min-w-0 items-center px-0",
+        "has-[>[data-slot=input-group-control]:focus-visible]:[outline:2px_solid_var(--ring)] has-[>[data-slot=input-group-control]:focus-visible]:outline-offset-2",
+        "forced-colors:has-[>[data-slot=input-group-control]:focus-visible]:outline-[Highlight]",
+        "has-[>[data-align=inline-start]]:[&>[data-slot=input-group-control]]:ps-2",
         className
       )}
       {...props}
@@ -66,7 +71,7 @@ function InputGroupInput({
     <Input
       data-slot="input-group-control"
       className={cn(
-        "flex-1",
+        "flex-1 -my-px border-0 bg-transparent disabled:opacity-100 data-disabled:opacity-100 focus-visible:outline-none",
         className
       )}
       {...props}
@@ -82,7 +87,7 @@ function InputGroupTextarea({
     <Textarea
       data-slot="input-group-control"
       className={cn(
-        "flex-1 resize-none",
+        "flex-1 resize-none [min-block-size:calc(2.5rem-2px)] pointer-coarse:[min-block-size:calc(2.5rem-2px)] border-0 bg-transparent disabled:opacity-100 data-disabled:opacity-100 focus-visible:outline-none",
         className
       )}
       {...props}

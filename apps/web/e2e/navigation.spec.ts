@@ -11,6 +11,47 @@ async function openSearch(page: Page) {
   return input;
 }
 
+test.describe("workspace shell styling", () => {
+  test.skip(!process.env.PLAYWRIGHT_BASE_URL?.startsWith("http://127.0.0.1:"), "Use an isolated synthetic local service.");
+
+  test.describe("before navigation hydrates", () => {
+    test.use({ javaScriptEnabled: false });
+
+    test("the current destination paints beneath its border", async ({ page, isMobile }) => {
+      await page.goto("/holdings");
+      const nav = isMobile ? ".mx-mobile-dock" : ".mx-sidebar";
+      const current = page.locator(`${nav} a[aria-current="page"]`);
+      await expect(current).toBeVisible();
+      await expect(page.locator(`${nav} [data-indicator]`)).toHaveCount(0);
+      await expect(current).toHaveCSS("border-top-width", "1px");
+      await expect(current).toHaveCSS("background-clip", "border-box", { timeout: 1500 });
+    });
+  });
+
+  test("phone Research tools align to the start of the heading", async ({ page, isMobile }) => {
+    test.skip(!isMobile);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/research?ticker=NVDA&view=overview");
+    await expect(page.locator(".mx-research-page > .mx-page-tools")).toHaveCSS(
+      "align-items", /^(flex|flow)-start$/, { timeout: 1500 },
+    );
+  });
+
+  test("phone status headings keep their surface's flex direction", async ({ page, isMobile }) => {
+    test.skip(!isMobile);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/health");
+    const heading = page.locator(".mx-health-page > .mx-page-heading");
+    await expect(heading).toHaveCSS("flex-direction", "row");
+    await page.goto("/desktop/activity");
+    await expect(heading).toHaveCSS("flex-direction", "column");
+    // The heading can use the surface's direction without an ineffective row override.
+    expect(await heading.evaluate((element) =>
+      [...element.classList].some((className) => className.endsWith(":flex-row")),
+    )).toBe(false);
+  });
+});
+
 test.describe("workspace navigation refinements", () => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL?.startsWith("http://127.0.0.1:"), "Use an isolated synthetic local service.");
 
@@ -736,6 +777,30 @@ test.describe("workspace navigation refinements", () => {
       await expect(page.getByRole("dialog")).toHaveCount(0);
     });
   }
+
+  test("short shell menus keep their viewport height limit", async ({ page, isMobile }) => {
+    await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+    await page.setViewportSize({ width: isMobile ? 390 : 1440, height: 420 });
+    await page.goto("/");
+    await page.getByRole("button", { name: isMobile ? "More" : "Choose appearance", exact: true }).press("ArrowDown");
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    await expect(menu).toHaveCSS("max-block-size", isMobile ? "280px" : "356px");
+  });
+
+  test("long Returns tooltips stay within their 280px width cap", async ({ page, isMobile }) => {
+    test.skip(isMobile, "The Returns tooltip opens on desktop hover.");
+    await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/analytics?view=returns");
+    await page.getByRole("button", { name: "Periodic returns (TWR)" }).click();
+    await page.locator(".mx-heat-pill").first().hover();
+    const tooltip = page.locator(".tm-tooltip:visible");
+    await expect(tooltip).toContainText(/\d{4}-\d{2}/);
+    await expect(tooltip).toHaveCSS("max-inline-size", "280px");
+    expect((await tooltip.boundingBox())!.width).toBeLessThanOrEqual(280);
+  });
 
   test("appearance commands expose their selected value and return keyboard focus", async ({ page, isMobile }) => {
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));

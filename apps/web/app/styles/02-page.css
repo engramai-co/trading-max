@@ -158,14 +158,7 @@
     transform: translateY(0.22em);
   }
 }
-.mx-number-value[data-changed] {
-  display: inline-block;
-  animation: mx-number-in 180ms var(--mx-ease);
-}
 .mx-tab-scope:not(.mx-settings-page > *) > .mx-tabs ~ .mx-tab-content > *,
 .mx-tab-scope > .mx-toolbar:has(> .mx-tabs) ~ .mx-tab-content > * {
   animation: mx-fade 120ms ease-out;
-}
-.mx-centered-copy-tail {
-  white-space: nowrap;
 }

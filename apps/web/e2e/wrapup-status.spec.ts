@@ -43,6 +43,20 @@ test.describe("data status and scheduled updates", () => {
     await expect(page.getByRole("heading", { name: "SYNTH", exact: true })).toBeVisible();
   });
 
+  test("the App activity hero retains its subtitle spacing", async ({ page, isMobile }) => {
+    if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
+    await mockHealth(page, () => {
+      const payload = healthFixture({ jobs: [failedJob] });
+      return { ...payload, health: { ...payload.health, artifactAgeSeconds: 432_000 } };
+    });
+    await page.goto("/desktop/activity");
+    const subtitle = page.locator(".mx-health-hero p");
+    await expect(subtitle).toHaveText("The last published snapshot is 5d old.");
+    await expect(subtitle).toHaveCSS("margin-top", "8px");
+    await expect(subtitle).toHaveCSS("margin-bottom", "6px");
+    await expect(subtitle).toHaveCSS("font-size", isMobile ? "13px" : "12px");
+  });
+
   test("the first Data Status failure is announced without moving focus", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     const { promise: gate, resolve: release } = Promise.withResolvers<void>();

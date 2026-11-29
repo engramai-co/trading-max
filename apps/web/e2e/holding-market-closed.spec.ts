@@ -454,6 +454,25 @@ test("holdings keep their sort direction accessible on desktop and phone", async
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(isMobile ? 391 : 769);
 });
 
+test("Direct holdings print beyond the mounted representation's screen breakpoint", async ({ page, isMobile }) => {
+  test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local fixture.");
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  await syntheticHoldings(page);
+  await page.setViewportSize({ width: isMobile ? 390 : 1440, height: 900 });
+  await page.goto("/holdings");
+  const mounted = page.locator(isMobile ? ".mx-mobile-holdings.mx-holdings-active" : ".mx-desktop-holdings.mx-holdings-active");
+  await expect(mounted).toContainText("SYNUK");
+  // Printing changes the CSS viewport while the screen's mounted representation stays the same.
+  await mounted.evaluate((element) => {
+    const copy = element.cloneNode(true) as HTMLElement;
+    copy.dataset.printProbe = "";
+    document.body.append(copy);
+  });
+  await page.setViewportSize({ width: isMobile ? 1050 : 550, height: 850 });
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator("[data-print-probe]")).toHaveCSS("display", isMobile ? "flex" : "block");
+});
+
 test("WebKit landscape confines direct holdings to their own scroll region", async ({ page, isMobile }) => {
   test.skip(!isMobile || !process.env.PLAYWRIGHT_BASE_URL, "Requires a touch fixture.");
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
@@ -494,6 +513,16 @@ test("direct filters announce results and restore the search focus when cleared"
 
   await search.fill("SYNUK");
   await expect(page.getByRole("status").filter({ hasText: "1 / 2 holdings" })).toHaveCount(1);
+  const count = page.locator(".mx-holdings-list .mx-metric-note");
+  await expect(count).toHaveText("1 / 2");
+  expect(await count.evaluate((element) => {
+    const sample = document.createElement("span");
+    sample.style.color = "var(--mx-muted)";
+    element.append(sample);
+    const matches = getComputedStyle(element).color === getComputedStyle(sample).color;
+    sample.remove();
+    return matches;
+  })).toBe(true);
   await page.getByRole("button", { name: "Clear search" }).press("Enter");
   await expect(search).toBeFocused();
   await expect(search).toHaveValue("");

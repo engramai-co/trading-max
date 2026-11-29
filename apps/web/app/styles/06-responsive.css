@@ -16,9 +16,6 @@
   .mx-panel {
     padding: 28px;
   }
-  .mx-page {
-    gap: 26px;
-  }
 }
 @media (max-width: 1199px) {
   .mx-panel {
@@ -31,12 +28,6 @@
 @media (max-width: 959px) {
   .mx-grid-three {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .mx-page-heading {
-    align-items: flex-start;
-  }
-  .mx-page-actions {
-    justify-content: flex-start;
   }
   .mx-metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -54,20 +45,11 @@
   }
 }
 @media (max-width: 767px) {
-  /* Spacing and type on phones are settled in 12-phone-rhythm.css, which loads last. */
-  .mx-page-heading {
-    flex-direction: column;
-    gap: 15px;
-  }
   .mx-page-heading h1 {
     font-size: 29px;
   }
   .mx-page-heading p {
     margin-top: 8px;
-  }
-  .mx-eyebrow {
-    font-size: 12px;
-    margin-bottom: 7px;
   }
   .mx-panel {
     padding: 18px;
@@ -87,10 +69,6 @@
   }
   .mx-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .mx-overview-page > .mx-page-heading {
-    flex-direction: row;
-    gap: 12px;
   }
   .mx-overview-page > .mx-page-heading h1 {
     font-size: 26px;
@@ -119,29 +97,6 @@
   }
   .mx-metric-grid {
     gap: 18px;
-  }
-  /* Narrow pointer windows wrap long segment rows; touch layouts tile them (11-touch-bento.css). */
-  .mx-segments {
-    flex-wrap: wrap;
-  }
-  .mx-tabs {
-    gap: 12px;
-    padding-inline: 2px;
-  }
-  .mx-tabs > button {
-    padding-inline: 4px;
-  }
-  .mx-tabs .mx-tab-long {
-    display: none;
-  }
-  .mx-tabs .mx-tab-short {
-    display: inline;
-  }
-  .mx-segments .mx-segment-long {
-    display: none;
-  }
-  .mx-segments .mx-segment-short {
-    display: inline;
   }
   .mx-holdings-sort {
     display: block;

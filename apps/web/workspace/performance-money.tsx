@@ -63,7 +63,7 @@ export function MoneySummary({ money, points }: { money: Money; points: NavPoint
   // With estimates, the amber tag is the figure's one help trigger; otherwise the figure keeps its own.
   const estimated = estimateCoverage(points).estimated > 0;
   return (
-    <div className="mx-money-summary" data-period-net-pnl="">
+    <div className="mx-money-summary grid gap-2 mb-[27px] phone-viewport:gap-(--mx-space-group) phone-viewport:mb-(--mx-space-heading)" data-period-net-pnl="">
       <Metric
         large
         label={estimated ? <>{label}<EstimateTag points={points}>{help}</EstimateTag></> : label}
@@ -95,7 +95,7 @@ export function MoneyDrawdown({ money }: { money: Money }) {
   const recoveryDay = episode?.recovery ? day(episode.recovery.date) : "";
   const clock = peakDay === troughDay || (recoveryDay !== "" && recoveryDay === troughDay);
   const renderDate = (point: NonNullable<Money["drawdownEpisode"]>["peak"]) => (
-    <span className="mx-money-event">
+    <span className="mx-money-event flex items-baseline gap-1 whitespace-nowrap">
       <time dateTime={point.date}>
         {formatDate(point.date, locale, {
           year: "numeric", month: "short", day: "numeric", timeZone: zone(point.date),
@@ -106,17 +106,17 @@ export function MoneyDrawdown({ money }: { money: Money }) {
     </span>
   );
   return (
-    <div className="mx-money-drawdown">
+    <div className="mx-money-drawdown flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[13px] phone-viewport:justify-between [&_h2]:m-0 [&_h2]:text-[length:inherit] [&_h2]:font-semibold">
       <h2>{t("最大盈亏回撤", "Max P&L drawdown")}</h2>
       <strong className={tone ? "mx-" + tone : undefined}>{amount}</strong>
       {episode && (
-        <div className="mx-money-drawdown-dates">
+        <div className="mx-money-drawdown-dates flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[var(--mx-muted)] text-[12px] ms-auto phone-viewport:basis-full">
           <span className="sr-only">{t("从高点到低点", "Peak to trough")}</span>
           {renderDate(episode.peak)}
           <span aria-hidden="true">→</span>
           {renderDate(episode.trough)}
           {episode.recovery
-            ? <span className="mx-money-event">{t("已修复", "Recovered")} {renderDate(episode.recovery)}</span>
+            ? <span className="mx-money-event flex items-baseline gap-1 whitespace-nowrap">{t("已修复", "Recovered")} {renderDate(episode.recovery)}</span>
             : <span>{t("未修复", "Not recovered")}</span>}
         </div>
       )}

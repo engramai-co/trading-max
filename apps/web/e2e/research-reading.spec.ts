@@ -64,6 +64,90 @@ test.describe("research section navigation", () => {
     await analystFixture(page);
   });
 
+  test("a narrow section rail fits the sticky statement header offset at 125% text", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/research?ticker=AAPL&view=fundamentals");
+    await page.addStyleTag({ content: "html { font-size: 125% !important; }" });
+    const rail = page.locator(".mx-section-rail");
+    const table = page.locator("#research-income [data-sticky-header]");
+    await expect(table).toBeVisible();
+    await expect(rail).toBeVisible();
+    await expect.poll(() => rail.evaluate((node) => {
+      const scrollport = node.closest(".mx-reading-layout")!.querySelector("#research-income [data-sticky-header]")!;
+      return {
+        railHeight: Math.round(node.getBoundingClientRect().height),
+        headerOffset: Number.parseFloat(getComputedStyle(scrollport).getPropertyValue("--tm-table-rail-height")),
+      };
+    })).toEqual({ railHeight: 45, headerOffset: 45 });
+    await expect(rail.getByRole("link").first()).toHaveCSS("padding", "12px 4px");
+    await expect(page.locator(".mx-reading-sections")).toHaveCSS("row-gap", "20px");
+  });
+
+  test("a single-period statement fits a 310px phone scrollport", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route(/\/api\/backend\/research\/AAPL\/lens\/fundamentals\?.*detail=full/, async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      await route.fulfill({ response, json: {
+        ...data,
+        financials: {
+          ...data.financials,
+          incomeStatement: [{ index: "Total Revenue", "2025-09-27": 3_000_000 }],
+        },
+      } });
+    });
+    await page.goto("/research?ticker=AAPL&view=fundamentals&financialMode=full&frequency=annual");
+    const statement = page.locator("#research-full .mx-statements");
+    const scrollport = page.locator("#research-full .mx-table-wrap").filter({ has: page.locator(".mx-statements") });
+    await expect(statement.getByRole("columnheader")).toHaveCount(3);
+    await scrollport.evaluate((node) => { node.style.width = "310px"; });
+    await expect.poll(() => scrollport.evaluate((node) => ({
+      viewport: node.clientWidth,
+      content: node.scrollWidth,
+      table: node.querySelector("table")!.offsetWidth,
+    }))).toEqual({ viewport: 310, content: 310, table: 310 });
+  });
+
+  test("a compact forecast keeps its unavailable currency inline", async ({ page, isMobile }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route("**/api/backend/research/AAPL/lens/analyst?**", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: {
+        ...await response.json(),
+        analyst: {
+          ...lens.analyst,
+          earningsEstimate: lens.analyst.earningsEstimate.map((row) => ({ ...row, currency: null })),
+        },
+      } });
+    });
+    await page.goto("/research?ticker=AAPL&view=analyst&analystView=forecast");
+    await page.addStyleTag({ content: "html { font-size: 125% !important; }" });
+    await expect(page.locator(".mx-security-meta")).toHaveCSS("font-size", "12px");
+    const forecasts = page.locator("#research-forecast");
+    const empty = forecasts.getByRole("heading", { name: "No estimates for this period" });
+    await expect(empty).toHaveCSS("font-size", "14px");
+    await expect(empty).toHaveCSS("margin-bottom", "14px");
+    const currency = forecasts.locator(".mx-compact-records h4 small").filter({ hasText: "Currency unavailable" });
+    await expect(currency).toBeVisible();
+    expect.soft(await currency.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return { display: style.display, weight: style.fontWeight };
+    })).toEqual({ display: "inline", weight: "600" });
+    const forecastCell = forecasts.locator(".mx-forecast-table td").first();
+    await expect(forecastCell).toHaveCSS("padding", "12px 5px");
+
+    if (!isMobile) {
+      await page.setViewportSize({ width: 1800, height: 900 });
+      const wideCurrency = forecasts.locator(".mx-forecast-table thead small").filter({ hasText: "Currency unavailable" });
+      await expect(wideCurrency).toBeVisible();
+      await expect(wideCurrency).toHaveCSS("display", "block");
+      await expect(wideCurrency).toHaveCSS("font-weight", "400");
+      await expect(wideCurrency).toHaveCSS("margin-top", "2px");
+      await expect(wideCurrency.locator("..")).toHaveCSS("padding", "12px 8px");
+      await expect(forecastCell).toHaveCSS("padding", "12px 8px");
+    }
+  });
+
   test("the research avatar contains a rectangular company logo", async ({ page }) => {
     await page.route("**/api/logos/**", (route) => route.fulfill({
       contentType: "image/svg+xml",
@@ -579,6 +663,12 @@ test.describe("research section navigation", () => {
     const panel = page.locator("#research-events");
     const pager = panel.getByRole("navigation", { name: "Earnings calendar · Record pages" });
     await expect(pager).toBeVisible();
+
+    if (!isMobile) {
+      const wrapper = pager.locator("..");
+      await expect(wrapper).toHaveCSS("display", "block");
+      await expect(wrapper).toHaveClass(/\btm-table-wide\b/);
+    }
 
     if (isMobile) {
       await page.setViewportSize({ width: 390, height: 844 });

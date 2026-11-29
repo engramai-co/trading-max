@@ -12,8 +12,23 @@ import { errorLabel } from "./status-label";
 import { ASSISTANT_NAME } from "../assistant-settings";
 import { useAssistant } from "./context";
 import { canFocusAssistantControl, CitationReturnFocus, focusAssistantControl } from "./focus";
+import { assistantHeadingClass, assistantSparkClass, assistantThreadClass } from "./sidebar-classes";
 
 const Sidebar = dynamic(() => import("./sidebar"), { ssr: false });
+
+const panelClass = [
+  "fixed z-(--z-sidebar) flex w-(--mx-assistant-dock-width) flex-col overflow-hidden bg-card text-[14px]/[inherit] text-foreground tabular-nums [&[hidden]]:hidden",
+  "[border-inline-start:1px_solid_var(--panel-edge)] [--assistant-inline:22px]",
+  "compact-viewport:z-(--z-dialog) compact-viewport:w-[min(100%,var(--mx-assistant-dock-width))]",
+  "compact-viewport:[padding:env(safe-area-inset-top)_env(safe-area-inset-right)_env(safe-area-inset-bottom)_env(safe-area-inset-left)]",
+  "dock-viewport:w-full dock-viewport:rounded-t-(--radius-panel) dock-viewport:[border:0]",
+  "dock-viewport:data-keyboard:[padding-block-end:0] dock-viewport:[--assistant-slide:translateY(100%)]",
+  "[transition:transform_var(--motion-slow),opacity_var(--motion-slow)]",
+  "[&:is([data-starting-style],[data-ending-style])]:opacity-0",
+  "motion-safe:[&:is([data-starting-style],[data-ending-style])]:[transform:var(--assistant-slide,translateX(100%))]",
+  "data-ending-style:pointer-events-none data-ending-style:[transition:transform_var(--motion-exit),opacity_var(--motion-exit)]",
+  "motion-reduce:[transition:opacity_var(--motion-fast)] motion-reduce:data-ending-style:[transition:opacity_var(--motion-fast)]",
+].join(" ");
 
 const subscribePlatform = () => () => {};
 const isApplePlatform = () => /Macintosh|MacIntel|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -140,6 +155,7 @@ export function AssistantPanel({ page, scopeLabel, searchOpen, overlay }: { over
   const settingsIssue = code === "assistant_disabled" || code === "assistant_consent_required" ||
     code === "provider_auth_failed" || code === "provider_not_configured";
   return <WorkspacePersistentSheet open={open} modal={overlay} onClose={() => { if (!searchOpen) close(); }}
+    className={panelClass} backdropClassName="[-webkit-backdrop-filter:none] [backdrop-filter:none]"
     label={ASSISTANT_NAME} initialFocus={false} finalFocus={() => {
       if (consumeCitationDismissal()) return false;
       const active = document.activeElement;
@@ -150,8 +166,8 @@ export function AssistantPanel({ page, scopeLabel, searchOpen, overlay }: { over
     <CitationReturnFocus.Provider value={(source, touch) => touch && overlay
       ? panel.current?.querySelector<HTMLElement>("[data-assistant-dismiss]") ?? source
       : source}>
-    <div className="mx-assistant-thread" ref={panel}>
-      {(ready || pending || suspended) && thread !== "unvisited" && <div className="mx-assistant-thread" hidden={!showThread}
+    <div className={assistantThreadClass} ref={panel}>
+      {(ready || pending || suspended) && thread !== "unvisited" && <div className={assistantThreadClass} hidden={!showThread}
         onFocusCapture={event => {
         if (event.target instanceof HTMLElement) {
           lastControl.current = event.target;
@@ -159,9 +175,9 @@ export function AssistantPanel({ page, scopeLabel, searchOpen, overlay }: { over
         }
       }}><Sidebar {...{ page, scopeLabel }} checking={showThread && pending} composerRef={setComposer} /></div>}
       {!showThread && <>
-        <div className="mx-assistant-heading"><strong><span className="mx-assistant-spark" aria-hidden="true">✦</span>{ASSISTANT_NAME}</strong>
+        <div className={assistantHeadingClass}><strong><span className={assistantSparkClass} aria-hidden="true">✦</span>{ASSISTANT_NAME}</strong>
           <Button variant="ghost" size="icon" tabIndex={0} data-assistant-dismiss onClick={close} aria-label={t("关闭侧栏","Close sidebar")}><X size={20} aria-hidden="true" /></Button></div>
-        <div className="mx-assistant-opening">
+        <div className="mx-assistant-opening px-(--assistant-inline) py-4 leading-[1.57]">
           <p><StatusMessage className="" message={pending ? t("正在检查连接…","Checking connection…") : settingsIssue
             ? errorLabel(code ?? "assistant_unavailable", t) : t("暂时无法检查连接。", "Could not check the connection.")} /></p>
           {!pending && (settingsIssue

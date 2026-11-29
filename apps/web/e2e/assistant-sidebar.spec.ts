@@ -967,6 +967,135 @@ test("the phone sheet stays within the visible area above the on-screen keyboard
   if (process.env.ASSISTANT_SCREENSHOTS) await page.screenshot({path:join(process.env.ASSISTANT_SCREENSHOTS, info.project.name + "-keyboard.png")});
 });
 
+test("phone readings preserve their type sizes at a 125% root font", async ({page}, info) => {
+  test.skip(info.project.name !== "mobile", "This checks the phone typography at 390px.");
+  await page.setViewportSize({width:390,height:844});
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  await fixtures(page);
+  await page.goto("/");
+  const root = page.locator("html");
+  await root.evaluate(node => { node.style.fontSize = "125%"; });
+  await expect(root).toHaveCSS("font-size", "20px");
+
+  const digest = page.locator(".mx-digest");
+  await digest.locator(".mx-digest-toggle").click();
+  await expect(digest.locator(".mx-digest-head")).toHaveCSS("font-size", "15px");
+  await expect(digest.locator(".mx-reading-line").first()).toHaveCSS("font-size", "14px");
+  const citation = digest.locator("button.mx-reading-source").first();
+  await expect(citation).toHaveCSS("font-size", "15px");
+  await expect(citation).toHaveCSS("min-height", "44px");
+
+  await page.locator("[data-assistant-trigger]").click();
+  const panel = page.locator("#mx-assistant-panel");
+  await expect(panel).toHaveCSS("font-size", "14px");
+  await expect(panel.locator(".mx-assistant-heading strong")).toHaveCSS("font-size", "16px");
+  await expect(panel.locator(".mx-assistant-opening .mx-reading-line").first()).toHaveCSS("margin-block-end", "0px");
+  await expect(panel.locator(".mx-assistant-questions button").first()).toHaveCSS("min-height", "44px");
+  const message = panel.getByRole("textbox", {name:"Message"});
+  await expect(message).toHaveCSS("font-size", "16px");
+  await message.fill("Read the latest P&L");
+  await message.press("Enter");
+  const answer = panel.locator(".mx-turn-assistant .mx-reading-line").first();
+  await expect(answer).toHaveCSS("font-size", "14px");
+  await expect(answer.locator("button.mx-reading-source").first()).toHaveCSS("font-size", "13px");
+});
+
+test("assistant composer gives the draft and sizing mirror a 22px line height", async ({page}, info) => {
+  test.skip(info.project.name !== "mobile", "Check four lines in phone WebKit.");
+  await fixtures(page);
+  await page.goto("/");
+  await page.locator("[data-assistant-trigger]").click();
+  const input = page.locator(".mx-assistant-input");
+  const draft = input.locator("textarea");
+  await draft.fill("First\nSecond\nThird\nFourth");
+
+  await expect.poll(() => input.evaluate(node => ({
+    draft: getComputedStyle(node.querySelector("textarea")!).lineHeight,
+    mirror: getComputedStyle(node, "::after").lineHeight,
+    height: node.getBoundingClientRect().height,
+  }))).toEqual({draft:"22px", mirror:"22px", height:96});
+});
+
+test("assistant composer keeps a 4px input radius at a 125% root font", async ({page}) => {
+  await fixtures(page);
+  await page.goto("/");
+  await page.locator("html").evaluate(node => { node.style.fontSize = "125%"; });
+  await page.locator("[data-assistant-trigger]").click();
+  await expect(page.locator(".mx-assistant-input textarea")).toHaveCSS("border-radius", "4px");
+});
+
+test("citation hit-area margins compensate for the fixed target at a 12px root", async ({page}, info) => {
+  await fixtures(page);
+  await page.goto("/");
+  await page.locator("html").evaluate(node => { node.style.fontSize = "75%"; });
+  const digest = page.locator(".mx-digest");
+  await digest.locator(".mx-digest-toggle").click();
+  const citation = digest.locator("button.mx-reading-source").first();
+  const coarse = info.project.name === "mobile";
+  await expect(citation).toHaveCSS("min-height", coarse ? "44px" : "40px");
+  await expect.soft.poll(() => citation.evaluate(node => {
+    const style = getComputedStyle(node);
+    return [style.marginTop, style.marginBottom];
+  })).toEqual(coarse ? ["-12px", "-12px"] : ["-10px", "-10px"]);
+  const action = await previewCitation(page, citation);
+  await expect(action).toHaveCSS("min-height", coarse ? "44px" : "40px");
+  await expect(action).toHaveCSS("margin-bottom", "-8px");
+});
+
+test("assistant reply controls keep their offsets at a 125% root font", async ({page}, info) => {
+  await fixtures(page);
+  await page.goto("/");
+  await page.locator("html").evaluate(node => { node.style.fontSize = "125%"; });
+  await page.locator("[data-assistant-trigger]").click();
+  const panel = page.locator("#mx-assistant-panel");
+  const draft = panel.locator("textarea");
+  await draft.fill("What was net P&L?");
+  await draft.press("Enter");
+  const reply = panel.locator('[data-turn-status="completed"]');
+  const summary = reply.locator(".mx-assistant-steps summary");
+  const coarse = info.project.name === "mobile";
+  await expect(summary).toHaveCSS("min-height", coarse ? "44px" : "40px");
+  await expect.soft(summary).toHaveCSS("margin-top", coarse ? "0px" : "-8px");
+  await expect.soft(summary).toHaveCSS("margin-bottom", coarse ? "0px" : "-8px");
+  await expect.poll(() => reply.locator(".mx-assistant-turn-actions").evaluate(node => {
+    const style = getComputedStyle(node);
+    return [style.marginTop, style.marginLeft, style.marginRight];
+  })).toEqual(["-6px", "-8px", "-8px"]);
+});
+
+test("an older prompt keeps its disabled edit action dim during a reply", async ({page}, info) => {
+  const fine = info.project.name === "desktop";
+  await fixtures(page);
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  await page.goto("/");
+  await page.locator("[data-assistant-trigger]").click();
+  const panel = page.locator("#mx-assistant-panel");
+  const draft = panel.getByRole("textbox", {name:"Message"});
+  await draft.fill("What was net P&L?");
+  await draft.press("Enter");
+  const prompt = panel.locator(".mx-turn-user").filter({hasText:"What was net P&L?"});
+  const edit = prompt.getByRole("button", {name:"Edit prompt"});
+  await expect(edit).toBeEnabled();
+  if (fine) await prompt.hover();
+  await expect(edit).toHaveCSS("opacity", "1");
+
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  await page.route("**/api/backend/assistant/chat*", async route => {
+    await held;
+    await route.abort().catch(() => {});
+  });
+  try {
+    await draft.fill("Tell me more");
+    await draft.press("Enter");
+    await expect(panel.locator('[data-turn-status="streaming"]')).toBeVisible();
+    await expect(edit).toBeDisabled();
+    if (fine) await prompt.hover();
+    await expect(edit).toHaveCSS("opacity", "0.5");
+  } finally {
+    release();
+  }
+});
+
 test("a passive readiness response preserves every keystroke during typing", async ({page}, info) => {
   await fixtures(page);
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));

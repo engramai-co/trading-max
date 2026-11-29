@@ -1,3 +1,4 @@
+/* Shared reading layout, records and print compatibility. */
 .mx-reading-sections > [id] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -15,86 +16,19 @@
 .mx-reading-sections :is(.mx-panel, details, .mx-model-output, .mx-plot, .mx-table-wrap) {
   min-width: 0;
 }
-.mx-reading-sections .mx-model-inputs {
-  scroll-margin-top: 60px;
-  position: static;
-}
 .mx-reading-sections .mx-forecast-table th:first-child {
   white-space: nowrap;
 }
-.mx-valuation-readout {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(min-content, 1fr);
-}
-.mx-valuation-readout > .mx-metric {
-  min-width: 0;
-  padding-inline: 18px;
-  border-inline-start: 1px solid var(--mx-border);
-}
-.mx-valuation-readout > .mx-metric:first-child {
-  border: 0;
-  padding-inline-start: 0;
-}
-.mx-valuation-readout > .mx-metric:last-child {
-  padding-inline-end: 0;
-}
-.mx-valuation-readout > .mx-metric:nth-child(2) .mx-metric-label {
-  flex-wrap: nowrap;
-}
-.mx-valuation-readout .mx-number {
-  font-size: 1.125rem;
-}
-@supports (font-size: 1cqi) {
-  @container research-reading (min-width: 39rem) {
-    .mx-valuation-readout .mx-number {
-      font-size: clamp(1.125rem, calc(0.625rem + 1.3cqi), 1.75rem);
-    }
+/* The reading strip clears anchored content and sticky headers in the shared lenses. */
+@container research-reading (max-width: 920px) {
+  .mx-reading-sections [data-sticky-header] {
+    --tm-table-rail-height: 45px;
+  }
+  .mx-reading-sections > [id], .mx-reading-sections .mx-tech-workspace > [id] {
+    scroll-margin-top: 56px;
   }
 }
-.mx-valuation-readout .mx-metric-note {
-  min-height: 1lh;
-}
-/* Keep the source line while the preview is pending. The disclosure wraps in its own column. */
-.mx-valuation-source {
-  display: block;
-  min-height: 1lh;
-}
-/* A compact readout can lend width to the translated note before it needs another line. */
-.mx-valuation-readout .mx-valuation-floor {
-  inline-size: max-content;
-  max-inline-size: 40cqi;
-}
-.mx-valuation-floor[data-label]::before {
-  visibility: hidden;
-  content: attr(data-label);
-}
-.mx-valuation-floor[data-label]:not([data-pending]) {
-  block-size: 0;
-  overflow: hidden;
-}
-.mx-valuation-readout > .mx-metric:last-child .mx-metric-note {
-  min-height: 2lh;
-}
-.mx-reverse-feedback {
-  display: grid;
-}
-.mx-reverse-feedback > span {
-  grid-area: 1 / 1;
-}
-/* Keep the retry footprint and let the reading take focus before hiding the button. */
-.mx-reverse-status[data-settled]:not(:focus-within) {
-  visibility: hidden;
-}
-.mx-reverse-status,
-.mx-valuation-floor {
-  display: block;
-}
-.mx-financial-table .mx-valuation-floor {
-  white-space: normal;
-}
-.mx-valuation-readout .mx-metric-change {
-  white-space: nowrap;
-}
+/* Legend marker in the analyst targets chart. */
 .mx-target-key {
   margin-inline-start: 8px;
   font-size: inherit;
@@ -111,80 +45,6 @@
 }
 .mx-reading-detail {
   margin: 0;
-}
-.mx-reading-sections > .mx-model-workbench {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-}
-.mx-model-fields {
-  display: contents;
-}
-.mx-model-workbench[data-switching] :is(
-  .mx-model-output, .mx-model-reference-grid, .mx-model-fields > *,
-  .mx-model-inputs .mx-info, .mx-model-inputs .mx-model-jump
-) {
-  visibility: hidden;
-}
-.mx-reading-sections .mx-model-output {
-  grid-column: 1 / -1;
-}
-.mx-reading-sections .mx-model-reference-grid {
-  grid-template-columns: minmax(0, 1fr);
-}
-.mx-valuation-draft-reservation {
-  display: none;
-  visibility: hidden;
-}
-@container research-reading (min-width: 921px) {
-  .mx-reading-sections > .mx-model-workbench[data-draft-enabled] {
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-    align-items: start;
-  }
-  .mx-model-workbench[data-draft-enabled] .mx-model-inputs > .mx-panel-heading {
-    column-gap: 4px;
-  }
-  /* Reserve both translated draft captions in the narrow column. */
-  .mx-valuation-draft-action {
-    display: inline-grid;
-    justify-items: end;
-  }
-  .mx-valuation-draft-reservation {
-    display: grid;
-  }
-  :is(.mx-valuation-draft-action, .mx-valuation-draft-reservation) > * {
-    grid-area: 1 / 1;
-  }
-  .mx-model-workbench[data-draft-enabled] .mx-model-output {
-    grid-column: 1;
-  }
-  .mx-model-workbench[data-draft-enabled] .mx-model-reference-grid {
-    grid-column: 1 / -1;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-.mx-assumption-picker[data-reviewing] {
-  block-size: 26rem;
-  overflow-y: auto;
-  align-content: start;
-  scrollbar-gutter: stable;
-}
-.mx-model-workbench:has(.mx-assumption-picker[data-reviewing]) .mx-scenario-cards button {
-  grid-template-rows: auto auto auto 3lh;
-  align-content: start;
-}
-.mx-draft-status:empty {
-  margin: 0;
-}
-@container research-reading (max-width: 920px) {
-  .mx-reading-sections [data-sticky-header] {
-    --tm-table-rail-height: 45px;
-  }
-  .mx-reading-sections > [id], .mx-reading-sections #valuation-results,
-  .mx-reading-sections .mx-tech-workspace > [id] {
-    scroll-margin-top: 56px;
-  }
-  .mx-reading-sections .mx-model-workbench, .mx-reading-sections .mx-model-reference-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 .mx-compact-records :is(dl, dd) {
   margin: 0;
@@ -221,48 +81,6 @@
   text-decoration: none;
 }
 
-/* A side panel can leave the readout as little room as a phone viewport. */
-@container research-reading (max-width: 39rem) {
-  .mx-valuation-readout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .mx-valuation-readout .mx-valuation-floor {
-    inline-size: auto;
-    max-inline-size: none;
-  }
-  .mx-valuation-readout > .mx-metric {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) fit-content(70%);
-    align-items: baseline;
-    gap: 0 6px;
-    padding: 8px 0;
-    border: 0;
-    border-block-start: 1px solid var(--mx-border);
-  }
-  /* A wrapped label must not enlarge its row to match the number's baseline. */
-  .mx-valuation-readout > .mx-metric:nth-child(2) {
-    align-items: center;
-  }
-  /* Reserve the wrapped reverse label and its help control before the model arrives. */
-  .mx-valuation-readout > .mx-metric:nth-child(2) .mx-metric-label {
-    min-height: 2lh;
-  }
-  .mx-valuation-readout > .mx-metric:nth-child(2) .mx-metric-note {
-    min-height: 2lh;
-  }
-  .mx-valuation-readout .mx-metric-note {
-    grid-column: 1 / -1;
-    text-align: end;
-    margin-top: 0;
-  }
-  .mx-page .mx-valuation-readout .mx-number {
-    min-width: 0;
-    text-align: end;
-    overflow-wrap: anywhere;
-    margin: 0;
-    font-size: 1.125rem;
-  }
-}
 @media screen and (max-width: 767px) {
   .mx-reading-sections .mx-table {
     width: max-content;
@@ -273,10 +91,7 @@
     overflow-x: auto;
   }
 }
-/* Leave room for portrait paper margins and panel padding when sizing the canvas before print layout. */
-[data-print-chart][data-print-sizing] {
-  max-inline-size: 160mm;
-}
+
 @media print {
   [data-print-chart] .mx-plot {
     break-inside: avoid;

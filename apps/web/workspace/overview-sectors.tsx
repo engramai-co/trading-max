@@ -19,7 +19,7 @@ import { api, percent, tone } from "@/workspace/data";
 import { Empty, Panel, Pending, ReadStatus, Tag, Tip, UpdateFailure, useCopy } from "./foundation";
 import { globalMarketContributionKey, globalMarketReading, useGlobalContribution, type GlobalMarketContribution } from "./global-markets-data";
 import Link from "./link";
-import { InlineRetry } from "./dashboard-controls";
+import { InlineRetry, waitingAsOfClass } from "./dashboard-controls";
 import { SectorSources, SessionClock, useMinute, usePhaseNames } from "./sectors-clock";
 import { SECTOR_MARKETS, heatMix, marketPhase, sectorMarket, squarify, type Tile } from "./sectors-data";
 import { changeTone, groupName } from "./sectors-map";
@@ -188,7 +188,7 @@ export function OverviewSectors({ online, sharedRecovery = false }: { online: bo
     </DropdownMenu>
   );
   if (market === null) return (
-    <Panel className="mx-overview-sectors mx-overview-sectors-pending" title={picker}>
+    <Panel className={cn(sectorPanel, pendingSectorPanel)} title={picker}>
       <Pending shape="sectors" quiet />
     </Panel>
   );
@@ -196,6 +196,20 @@ export function OverviewSectors({ online, sharedRecovery = false }: { online: bo
     ? <GlobalPanel title={title} picker={picker} online={online} sharedRecovery={sharedRecovery} />
     : <SectorPanel market={market} title={title} picker={picker} online={online} sharedRecovery={sharedRecovery} />;
 }
+
+const sectorPanel = cn(
+  "mx-overview-sectors flex flex-col",
+  "[&>.mx-panel-heading]:flex-row [&>.mx-panel-heading]:flex-wrap [&>.mx-panel-heading]:items-center phone:[&>.mx-panel-heading]:mb-[20px] phone:[&>.mx-panel-heading]:gap-[12px]",
+);
+
+// In the shared row, the loading panel can stretch to a taller history reservation.
+const pendingSectorPanel = cn(
+  "mx-overview-sectors-pending [block-size:var(--mx-overview-sectors-size,auto)] tablet:[block-size:auto] tablet:[min-block-size:var(--mx-overview-sectors-size,0px)]",
+  "[&>.mx-loading]:flex-auto",
+);
+
+const unavailableSectorPanel = "mx-overview-unavailable grid min-h-[244px] place-items-center phone-viewport:min-h-[327px]";
+const sectorMap = "mx-overview-sector-map relative min-h-[248px] flex-auto overflow-clip rounded-(--radius-heat-tile) tablet-viewport:h-[280px] tablet-viewport:flex-none phone-viewport:hidden [@media(hover:none),(pointer:coarse)]:hidden";
 
 function SectorPanel({ market, title, picker, online, sharedRecovery }: {
   market: SectorMarketCode; title: string; picker: ReactNode; online: boolean; sharedRecovery: boolean;
@@ -220,7 +234,7 @@ function SectorPanel({ market, title, picker, online, sharedRecovery }: {
   );
   return (
     <Panel
-      className={"mx-overview-sectors" + (query.isPending && !offline ? " mx-overview-sectors-pending" : "")}
+      className={cn(sectorPanel, query.isPending && !offline && pendingSectorPanel)}
       title={picker}
       helpLabel={title}
       help={board ? <SectorSources source={board.source} /> : undefined}
@@ -228,16 +242,16 @@ function SectorPanel({ market, title, picker, online, sharedRecovery }: {
     >
       <ReadStatus failure={query.isError && !offline ? unavailable : undefined} ready={query.isSuccess && !offline}
         recovered={t("板块行情已恢复。", "Sector quotes are available again.")} />
-      {offline && <p className="mx-waiting-as-of">{offlineLabel}</p>}
+      {offline && <p className={waitingAsOfClass}>{offlineLabel}</p>}
       {query.isPending ? (
         <Pending shape="sectors" quiet={offline} label={t("正在读取", "Loading ") + title + t("…", "…")} />
       ) : !board && query.isError ? (
-        !offline && <div className="mx-overview-unavailable"><InlineRetry label={unavailable} retry={retry} /></div>
+        !offline && <div className={unavailableSectorPanel}><InlineRetry label={unavailable} retry={retry} /></div>
       ) : !board || !groups.length ? (
         <Empty
           title={t("还没有板块数据", "No sector data yet")}
           description={data?.monitor?.enabled === false
-            ? <span className="mx-sector-empty-copy">
+            ? <span className="mx-sector-empty-copy [&:lang(zh)]:break-keep [&:lang(zh)]:wrap-break-word">
                 <CenteredCopy>{t("开启「研究与每日对账」", "Enable Research & daily reconciliation")}</CenteredCopy>
                 <wbr />
                 <CenteredCopy>{t("即可在交易时段刷新板块。", " to refresh sectors during market hours.")}</CenteredCopy>
@@ -298,7 +312,7 @@ function GlobalPanel({ title, picker, online, sharedRecovery }: {
   const mapped = Boolean(fine && !phone && weighted);
   return (
     <Panel
-      className={"mx-overview-sectors" + (query.isPending && !offline ? " mx-overview-sectors-pending" : "")}
+      className={cn(sectorPanel, query.isPending && !offline && pendingSectorPanel)}
       title={picker}
       helpLabel={title}
       help={<p>{weighted ? t(
@@ -319,11 +333,11 @@ function GlobalPanel({ title, picker, online, sharedRecovery }: {
     >
       <ReadStatus failure={query.isError && !offline ? unavailable : undefined} ready={query.isSuccess && !offline}
         recovered={t("全球行情已恢复。", "Global quotes are available again.")} />
-      {offline && <p className="mx-waiting-as-of">{offlineLabel}</p>}
+      {offline && <p className={waitingAsOfClass}>{offlineLabel}</p>}
       {query.isPending ? (
         <Pending shape="sectors" quiet={offline} label={t("正在读取全球市场…", "Loading global markets…")} />
       ) : !answer && query.isError ? (
-        !offline && <div className="mx-overview-unavailable"><InlineRetry label={unavailable} retry={retry} /></div>
+        !offline && <div className={unavailableSectorPanel}><InlineRetry label={unavailable} retry={retry} /></div>
       ) : !answer || !markets.length ? (
         <Empty title={t("还没有全球行情", "No global quotes yet")} />
       ) : (
@@ -418,8 +432,8 @@ function WorldBlocks({ markets, acwiMove, label, weighted }: {
             {/* A narrow card rounds to one decimal; the accessible name keeps both. */}
             <span className={cn("mx-overview-sector-change truncate tabular-nums", idle ? "text-xs font-medium leading-[18px] text-muted-foreground" : "text-[13px] font-semibold leading-[18px]")}>
               {idle ? change : <>
-                <span className="mx-overview-world-full">{change}</span>
-                <span className="mx-overview-world-short">{formatDeltaPercent(move, locale, 1)}</span>
+                <span className="mx-overview-world-full phone:[@container(max-width:430px)]:hidden">{change}</span>
+                <span className="mx-overview-world-short hidden phone:[@container(max-width:430px)]:inline">{formatDeltaPercent(move, locale, 1)}</span>
               </>}
             </span>
           </Link>
@@ -489,7 +503,7 @@ function WorldMap({ markets, other, label }: { markets: WorldMove[]; other: numb
   }, [weights, size, measure, budgets, names]);
   const byMarket = new Map(markets.map((item) => [item.market as WorldKey, item]));
   return (
-    <div ref={map} className="mx-overview-sector-map mx-overview-world-map" role="group" aria-label={label}>
+    <div ref={map} className={cn(sectorMap, "mx-overview-world-map")} role="group" aria-label={label}>
       {tiles.map(({ key, x: left, y: top, w: width, h: height }) => {
         const item = byMarket.get(key);
         const share = key === "other" ? other : item?.weight ?? 0;
@@ -545,7 +559,7 @@ function WorldMap({ markets, other, label }: { markets: WorldMove[]; other: numb
 
 /** A two-line tooltip: the full name, then the move and weight. */
 function TipLines({ name, figures }: { name: string; figures: Array<string | null | undefined> }) {
-  return <span className="mx-tooltip-stack"><span>{name}</span><span>{figures.filter(Boolean).join(" · ")}</span></span>;
+  return <span className="mx-tooltip-stack grid gap-px [&>span:first-child]:font-semibold"><span>{name}</span><span>{figures.filter(Boolean).join(" · ")}</span></span>;
 }
 
 /**
@@ -616,7 +630,7 @@ function SectorMap({ groups, market, label }: { groups: SectorGroup[]; market: S
   }, [weights, size, measure, budgets, names]);
   const byKey = new Map(groups.map((group) => [group.key, group]));
   return (
-    <div ref={map} className="mx-overview-sector-map" role="group" aria-label={label}>
+    <div ref={map} className={sectorMap} role="group" aria-label={label}>
       {tiles.map(({ key, x: left, y: top, w: width, h: height }) => {
         const group = byKey.get(key);
         if (!group) return null;
@@ -715,14 +729,14 @@ function SectorGrid({ groups, market, label }: { groups: SectorGroup[]; market: 
   }, []);
   const ordered = useMemo(() => groups.toSorted((a, b) => b.weight - a.weight || a.key.localeCompare(b.key)), [groups]);
   return (
-    <div ref={grid} className="mx-overview-sector-grid" role="group" aria-label={label}>
+    <div ref={grid} className="mx-overview-sector-grid hidden flex-auto auto-rows-[minmax(52px,1fr)] grid-cols-2 gap-[3px] overflow-clip rounded-(--radius-heat-tile) phone-viewport:grid [@media(hover:none),(pointer:coarse)]:grid phone:tablet-viewport:grid-cols-4" role="group" aria-label={label}>
       {ordered.map((group, index) => {
         const full = groupName(group, "gics", locale);
         const short = SHORT[group.key]?.[locale === "zh" ? 0 : 1] ?? full;
         const fits = !room || measureTileText(full, room.fontSize, room.family) <= (index === 0 ? room.first : room.other);
         return (
           <Link key={group.key} href={"/sectors?market=" + market + "&sector=" + encodeURIComponent(group.key)}
-            className="mx-overview-sector tm-heat-surface tm-tile-interactive relative flex flex-col justify-center gap-[1px] overflow-clip rounded-[var(--radius-heat-tile)] px-2.5 py-2 text-foreground no-underline"
+            className="mx-overview-sector tm-heat-surface tm-tile-interactive relative flex flex-col justify-center gap-[1px] overflow-clip rounded-[var(--radius-heat-tile)] px-2.5 py-2 text-foreground no-underline [&:first-child:nth-last-child(odd)]:col-[span_2]"
             data-tone={changeTone(group.change)} aria-label={spoken(group)}
             style={{ "--mx-heat-mix": heatMix(group.change, scheme) } as CSSProperties}>
             <span className="mx-overview-sector-name truncate text-[13px] font-semibold leading-[18px]">{fits ? full : short}</span>

@@ -375,7 +375,7 @@ function FundHoldings({ fund, onExplore }: { fund: Fund; onExplore: (ticker: str
 function USFundPeers({ peers }: { peers: USFundPeer[] }) {
   const t = useCopy();
   const { locale } = useLocale();
-  return <Panel className="mx-us-fund-peers" title={t("美国同类", "US peers")}>
+  return <Panel className="mx-us-fund-peers [&_.mx-table_:is(th,td)]:whitespace-normal [&_.mx-table_td:nth-child(2)_.mx-text-link]:wrap-anywhere [&_.mx-table_td:nth-child(2)_.mx-text-link]:whitespace-normal [&_.mx-table_td:last-child>.mx-etf-evidence]:flex-nowrap [&_.mx-table_td:last-child>.mx-etf-evidence]:whitespace-nowrap" title={t("美国同类", "US peers")}>
     <EvidenceTable label={t("美国同类 ETF", "US peer ETFs")} rows={peers} columns={[
       { label: "ETF", value: (row) => <Link
         className="mx-text-link"

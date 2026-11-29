@@ -72,6 +72,20 @@ test.describe("research shell", () => {
     await expect(page).toHaveURL(/ticker=NVDA/);
   });
 
+  test("the pinned research list keeps fixed sticky spacing at 125% text", async ({ page, isMobile }) => {
+    test.skip(isMobile, "Pinning is a wide-layout action.");
+    await page.addInitScript(() => localStorage.setItem("mx-research-list-pinned", "true"));
+    await page.goto("/research?ticker=NVDA&view=technical");
+    await page.addStyleTag({ content: "html { font-size: 125% !important; }" });
+    const pinned = page.getByRole("complementary", { name: "Research list" });
+    await expect(pinned).toBeVisible();
+    await expect.poll(() => pinned.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return { position: style.position, top: style.top, padding: style.padding };
+    })).toEqual({ position: "sticky", top: "20px", padding: "16px" });
+    await expect(pinned.locator(".mx-watchlist")).toHaveCSS("scroll-padding-top", "4px");
+  });
+
   test("a pinned list keeps its width and filters while switching the selected research", async ({ page, isMobile }) => {
     test.skip(isMobile, "Pinning is a wide-layout action.");
     await page.goto("/research?ticker=NVDA&view=technical");

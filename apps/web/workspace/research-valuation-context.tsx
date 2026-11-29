@@ -1,4 +1,5 @@
 "use client";
+import { cn } from "@/lib/utils";
 import { useLocale } from "@/components/locale-provider";
 import { formatCalendarDate, formatDate, formatDateSpan } from "@/ui/formatters";
 import { useChartColours } from "@/ui/charts/palette";
@@ -15,6 +16,7 @@ import { minus } from "./reading-figures";
 import { factIndex } from "./research-facts";
 import { quoteValue } from "./financial-values";
 import type { ResearchPrice } from "./research-price-basis";
+import { contextFactsClass } from "./valuation-styles";
 
 export function ModelAlternatives({
   data,
@@ -209,7 +211,7 @@ export function FilingMultiples({
     >
       {!samples.length ? (
         // One line in place of empty axes and a range of dashes.
-        <p className="mx-multiple-empty">
+        <p className="mx-multiple-empty mx-0 mt-[4px] mb-0 text-[13px] leading-[1.6] text-muted-foreground">
           {!rows.length
             ? t("暂无可核对的历史估值记录", "No verifiable historical multiples")
             : mode === "pe" && rows.every((r) => r.state === "notMeaningful")
@@ -219,6 +221,7 @@ export function FilingMultiples({
       ) : (
         <>
           <Facts
+            className={cn(contextFactsClass, "mb-mx-lg grid-cols-3 phone-viewport:grid-cols-2 phone-viewport:[&>div:first-child]:col-span-full")}
             rows={[
               [
                 t("样本窗口", "Sample window"),

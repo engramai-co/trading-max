@@ -57,6 +57,38 @@ import { extractWorkSteps, stepStatusLabel, type WorkStep } from "./work-steps";
 import { ChatWorkSteps, workToolkit } from "./tool-ui";
 import { HoldingsPicker } from "./holdings-picker";
 import { PriceRecord } from "./price-record";
+import { readingSourceClass } from "./reading-classes";
+import {
+  assistantHeadingClass, assistantSparkClass, assistantStepListClass, assistantStepStatusClass, assistantThreadClass, assistantTranscriptClass,
+} from "./sidebar-classes";
+
+const questionClass = [
+  "min-h-[40px] appearance-none rounded-(--radius-control) border border-solid border-border bg-muted px-3.5 py-2 text-start text-[13px]/[1.4] text-foreground",
+  "pointer-coarse:min-h-[44px] enabled:hover:bg-(--ghost-hover)",
+].join(" ");
+const questionButtonClass = questionClass + " disabled:opacity-50";
+const composerInputClass = [
+  "mx-assistant-input min-w-0 not-supports-[field-sizing:content]:grid",
+  "not-supports-[field-sizing:content]:[&>textarea,&::after]:[grid-area:1/1]",
+  'not-supports-[field-sizing:content]:after:content-[attr(data-value)_"_"]',
+  "not-supports-[field-sizing:content]:after:invisible not-supports-[field-sizing:content]:after:pointer-events-none not-supports-[field-sizing:content]:after:overflow-hidden",
+  "[&>textarea,&::after]:box-border [&>textarea,&::after]:block [&>textarea,&::after]:min-h-[36px]",
+  "[&>textarea,&::after]:max-h-[min(132px,28dvh)] [&>textarea,&::after]:w-full [&>textarea,&::after]:border-0",
+  "[&>textarea,&::after]:px-0.5 [&>textarea,&::after]:py-1 [&>textarea,&::after]:whitespace-pre-wrap [&>textarea,&::after]:wrap-anywhere",
+  "[&>textarea,&::after]:[line-height:22px] pointer-coarse:[&>textarea,&::after]:[font-size:16px]",
+].join(" ");
+const questionsClass = "mx-assistant-questions mt-[18px] grid justify-items-start gap-2";
+const turnActionsClass = "mx-assistant-turn-actions -mx-[8px] -mt-[6px] flex flex-wrap items-center gap-1 text-muted-foreground";
+const editActionClass = [
+  "mx-assistant-edit absolute! [inset-block-start:0] end-[calc(100%+3px)] opacity-0",
+  "enabled:focus-visible:opacity-100 pointer-coarse:enabled:opacity-100 [.mx-turn-user:hover_&:enabled]:opacity-100",
+].join(" ");
+const retryActionClass = "appearance-none rounded-(--radius-control) border border-solid border-border bg-muted px-3 py-[7px]";
+const assistantTurnClass = [
+  "mx-assistant-turn mx-turn-assistant mt-[5px] [&_.mx-reading-source]:[font-size:13px]",
+  "[&_.mx-reading-line]:mb-4 [&_.mx-reading-line]:p-0 [&_.mx-reading-line]:text-[14px]/[22px] [&_.mx-reading-line]:text-foreground",
+].join(" ");
+const noteClass = "mx-assistant-note text-[13px]/[inherit] text-muted-foreground";
 
 // getRandomValues is available on loopback and existing HTTP workspaces.
 function makeConversationId() {
@@ -186,7 +218,7 @@ function unverifiedNotice(t: ReturnType<typeof useCopy>) {
 function AnswerText({text, move}: {text: string; move?: ReturnType<typeof verifiedLines>[number]["move"]}) {
   const index = move ? text.indexOf(move.text) : -1;
   if (!move || index < 0) return text;
-  return <>{text.slice(0, index)}<strong className="mx-assistant-answer-move" data-tone={move.tone}>{move.text}</strong>{
+  return <>{text.slice(0, index)}<strong className="mx-assistant-answer-move whitespace-nowrap font-semibold data-[tone=gain]:text-gain data-[tone=loss]:text-loss" data-tone={move.tone}>{move.text}</strong>{
     text.slice(index + move.text.length)
   }</>;
 }
@@ -196,7 +228,7 @@ const VerifiedLines = memo(function VerifiedLines({ lines, showRecord = false }:
   const { locale, timeZone } = useLocale();
   return lines.map((line, i) => {
     const text = readableDates(line.text, locale, timeZone);
-    const source = line.evidence ? <EvidenceLink evidence={line.evidence} observation={line.text} /> : <span className="mx-reading-source">{sourceLabel(null, t)}</span>;
+    const source = line.evidence ? <EvidenceLink evidence={line.evidence} observation={line.text} /> : <span className={readingSourceClass}>{sourceLabel(null, t)}</span>;
     // Keep a short phrase beside the source, even where WebKit can wrap between Han characters.
     const tail = text.match(locale === "zh" ? /[^\s。，、；！？：]{1,6}[。，、；！？：.!?]*$/u : /\S{1,24}$/u)?.[0] ?? "";
     const moveIndex = line.move ? text.indexOf(line.move.text) : -1;
@@ -205,7 +237,7 @@ const VerifiedLines = memo(function VerifiedLines({ lines, showRecord = false }:
     return <Fragment key={i}>
       <p className="mx-reading-line">
         <AnswerText text={text.slice(0, joinedAt)} move={line.move} />
-        <span className="mx-assistant-source-tail"><AnswerText text={text.slice(joinedAt)} move={line.move} />{"\u00a0"}{source}</span>
+        <span className="mx-assistant-source-tail whitespace-nowrap"><AnswerText text={text.slice(joinedAt)} move={line.move} />{"\u00a0"}{source}</span>
       </p>
       {showRecord && i === 0 && line.evidence?.source === "market" &&
         <PriceRecord evidence={line.evidence} text={text} />}
@@ -232,12 +264,12 @@ function WorkStepItems({ steps, durations }: { steps: WorkStep[]; durations?: Re
   const { locale } = useLocale();
   const t = useCopy();
   return (
-    <ol className="mx-assistant-step-list" role="list">
+    <ol className={assistantStepListClass} role="list">
       {steps.map(step => {
         const duration = durations?.get(step.id);
         return <li key={step.id} data-step-status={step.status}>
           <span>{step.label}{step.detail && <small>{step.detail}</small>}</span>
-          <span className="mx-assistant-step-status">{stepStatusLabel(step.status, locale)}
+          <span className={assistantStepStatusClass}>{stepStatusLabel(step.status, locale)}
             {duration !== undefined && " · " + number(duration / 1000, 1) + t(" 秒", " s")}</span>
         </li>;
       })}
@@ -252,8 +284,8 @@ function WorkStepsDisclosure({ steps, seconds, durations, children }: {
   if (!steps.length) return null;
   const sources = [...new Set(steps.map(step => step.source).filter(Boolean))];
   return (
-    <details className="mx-assistant-steps">
-      <summary tabIndex={0}><ChevronRight size={16} aria-hidden="true" />{
+    <details className="mx-assistant-steps mb-[9px] text-[13px]/[inherit] text-muted-foreground [&[open]_summary_svg]:[transform:rotate(90deg)]">
+      <summary className="relative -my-[8px] flex min-h-[40px] w-fit list-none items-center gap-1 font-normal text-muted-foreground before:content-none hover:text-link pointer-coarse:my-0 pointer-coarse:min-h-[44px]" tabIndex={0}><ChevronRight size={16} aria-hidden="true" />{
         [t("工作过程", "Work steps"), sources.join(t("、", ", ")), seconds === undefined ? "" : seconds + t(" 秒", " s")].filter(Boolean).join(" · ")
       }</summary>
       {children ?? <WorkStepItems steps={steps} durations={durations} />}
@@ -633,22 +665,22 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
 
   const exchanges = useMemo(() => pairConversationTurns(messages), [messages]);
   return <AssistantRuntimeProvider runtime={runtime} config={AuiConfig({tools: Tools({toolkit: workToolkit})})}>
-    <ThreadPrimitive.Root className="mx-assistant-thread">
-    <div className="mx-assistant-heading">
-      <strong><span className="mx-assistant-spark" aria-hidden="true">✦</span>{ASSISTANT_NAME}</strong>
-      <div className="mx-assistant-header-actions">
+    <ThreadPrimitive.Root className={assistantThreadClass}>
+    <div className={assistantHeadingClass}>
+      <strong><span className={assistantSparkClass} aria-hidden="true">✦</span>{ASSISTANT_NAME}</strong>
+      <div className="mx-assistant-header-actions flex items-center gap-1">
         <Button variant="ghost" size="icon" tabIndex={0} disabled={busy} onClick={() => onNew(retainThread())} aria-label={t("新对话", "New conversation")}><SquarePen size={16} aria-hidden="true" /></Button>
         <Button variant="ghost" size="icon" tabIndex={0} ref={historyButton} disabled={busy} onClick={() => onHistory(retainThread())} aria-label={t("历史对话", "Conversation history")}><HistoryIcon size={16} aria-hidden="true" /></Button>
-        <Button variant="ghost" size="icon" tabIndex={0} data-assistant-dismiss onClick={close} aria-label={t("关闭侧栏", "Close sidebar")}><PanelRightClose className="mx-assistant-collapse" size={16} aria-hidden="true" /><X className="mx-assistant-sheet-close" size={20} aria-hidden="true" /></Button>
+        <Button variant="ghost" size="icon" tabIndex={0} data-assistant-dismiss onClick={close} aria-label={t("关闭侧栏", "Close sidebar")}><PanelRightClose className="mx-assistant-collapse dock-viewport:hidden" size={16} aria-hidden="true" /><X className="mx-assistant-sheet-close hidden dock-viewport:block" size={20} aria-hidden="true" /></Button>
       </div>
     </div>
     <ThreadPrimitive.ViewportProvider>
-    <ThreadPrimitive.Viewport className="mx-assistant-transcript" ref={scroller} role="region" tabIndex={0}
+    <ThreadPrimitive.Viewport className={assistantTranscriptClass} ref={scroller} role="region" tabIndex={0}
       scrollToBottomOnRunStart={false} aria-label={t("对话", "Conversation")}>
-      {!messages.length && <div className="mx-assistant-opening"><CardTitle card={card} />{card.status && <p role="status" className="mx-assistant-note">{card.status}</p>}<ReadingLines card={card} />
-        <div className="mx-assistant-questions">{card.questions.map(q => <button tabIndex={0} key={q} disabled={sendingBlocked || readingPending} onClick={() => send(q, openingTarget)}>{q}</button>)}</div>
+      {!messages.length && <div className="mx-assistant-opening px-0 py-1 leading-[1.57]"><CardTitle card={card} />{card.status && <p role="status" className={noteClass}>{card.status}</p>}<ReadingLines card={card} />
+        <div className={questionsClass}>{card.questions.map(q => <button className={questionButtonClass} tabIndex={0} key={q} disabled={sendingBlocked || readingPending} onClick={() => send(q, openingTarget)}>{q}</button>)}</div>
       </div>}
-      {exchanges.length > 0 && <ol className="mx-assistant-messages" role="list">
+      {exchanges.length > 0 && <ol className="mx-assistant-messages m-0 list-none p-0 [&>li+li]:[margin-block-start:24px]" role="list">
       {exchanges.map(exchange => {
         const retainedRecord = exchange.user ? turnStore.turns[exchange.user.id] : undefined;
         const storedContext = exchange.user ? extractTurnContext(exchange.user) : null;
@@ -682,32 +714,32 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
           : (record?.card ?? card).questions.slice(0, 3);
 
         const branchPicker = branches && branches.userId === exchange.user?.id &&
-          <div className="mx-assistant-branches" aria-label={t("回复分支", "Reply branches")} role="group">
+          <div className="mx-assistant-branches flex items-center gap-1 text-[13px]/[inherit]" aria-label={t("回复分支", "Reply branches")} role="group">
             <Button size="icon" variant="ghost" tabIndex={0} disabled={busy || branches.selected === 0} onClick={() => chooseBranch(branches.selected - 1)} aria-label={t("上一分支", "Previous branch")}><ChevronLeft size={16} aria-hidden="true" /></Button>
             <span>{branches.selected + 1}/{branches.versions.length + 1}</span>
             <Button size="icon" variant="ghost" tabIndex={0} disabled={busy || !browsingBranch} onClick={() => chooseBranch(branches.selected + 1)} aria-label={t("下一分支", "Next branch")}><ChevronRight size={16} aria-hidden="true" /></Button>
           </div>;
         return <li key={exchange.id}>
           {exchange.user && (
-            <article className="mx-assistant-turn mx-turn-user" aria-label={t("你的消息", "Your message")}>
-              <div className="mx-assistant-user-bubble">{exchange.user.parts.map((p, i) => p.type === "text" ? <p key={i}>{p.text}</p> : null)}</div>
-              {userContextLabel && <span className="mx-assistant-turn-context">{userContextLabel}</span>}
-              {record && !browsingBranch && !interrupted && !streamingTurn && <Button variant="ghost" size="icon" tabIndex={0} className="mx-assistant-edit" disabled={busy} onClick={() => editTurnPrompt(record)} aria-label={t("编辑问题", "Edit prompt")}><Pencil size={16} aria-hidden="true" /></Button>}
+            <article className="mx-assistant-turn mx-turn-user relative ms-auto flex w-fit max-w-[92%] flex-col items-end gap-[3px]" aria-label={t("你的消息", "Your message")}>
+              <div className="mx-assistant-user-bubble max-w-full whitespace-pre-wrap rounded-[20px] border border-solid border-border bg-secondary px-3.5 py-mx-sm leading-[22px]">{exchange.user.parts.map((p, i) => p.type === "text" ? <p key={i}>{p.text}</p> : null)}</div>
+              {userContextLabel && <span className="mx-assistant-turn-context text-[12px]/[14px] text-muted-foreground">{userContextLabel}</span>}
+              {record && !browsingBranch && !interrupted && !streamingTurn && <Button variant="ghost" size="icon" tabIndex={0} className={editActionClass} disabled={busy} onClick={() => editTurnPrompt(record)} aria-label={t("编辑问题", "Edit prompt")}><Pencil size={16} aria-hidden="true" /></Button>}
             </article>
           )}
           {showAssistantTurn && (
             <article aria-label={ASSISTANT_NAME}
-              className="mx-assistant-turn mx-turn-assistant"
+              className={assistantTurnClass}
               data-turn-status={record?.status}
             >
               {streamingTurn ? (
                 <>
                   {effectiveAssistant && steps.length > 0 ? (
-                    <div className="mx-assistant-work">
+                    <div className="mx-assistant-work text-[13px]/[inherit] text-muted-foreground">
                       <ChatWorkSteps messageId={effectiveAssistant.id} durations={durations} />
                     </div>
                   ) : (
-                    <p className="mx-assistant-note">
+                    <p className={noteClass}>
                       {t("正在读取", "Reading ")}{userContextLabel || scopeLabel}…
                     </p>
                   )}
@@ -715,23 +747,23 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
                 </>
               ) : interrupted && record ? (
                 <>
-                  <p className="mx-assistant-turn-status">
+                  <p className="mx-assistant-turn-status text-[13px]/[inherit] text-muted-foreground">
                     {turnStatusText(interrupted, record.errorCode, verified.length > 0, t)}
                   </p>
                   <WorkStepsDisclosure steps={steps} durations={durations} seconds={record ? elapsed[record.userMessageId] : undefined} />
                   {verified.length > 0 && <VerifiedLines lines={verified} />}
-                  <div className="mx-assistant-turn-actions">
+                  <div className={turnActionsClass}>
                     {["assistant_snapshot_missing", "assistant_approval_expired"].includes(record.errorCode ?? "") ? (
-                      <button type="button" tabIndex={0} disabled={busy || !ready || pending}
+                      <button className={retryActionClass} type="button" tabIndex={0} disabled={busy || !ready || pending}
                         onClick={() => retryTurn(record, true, expiredApproval && !storedContext ? resolved : record)}>
                         {t("按当前数据重试", "Retry with current data")}
                       </button>
                     ) : (
                       <>
-                        <button type="button" tabIndex={0} disabled={busy || !ready || pending} onClick={() => retryTurn(record)}>
+                        <button className={retryActionClass} type="button" tabIndex={0} disabled={busy || !ready || pending} onClick={() => retryTurn(record)}>
                           {t("重试", "Retry")}
                         </button>
-                        <button type="button" tabIndex={0} disabled={busy} onClick={() => editTurnPrompt(record)}>
+                        <button className={retryActionClass} type="button" tabIndex={0} disabled={busy} onClick={() => editTurnPrompt(record)}>
                           {t("编辑问题", "Edit prompt")}
                         </button>
                       </>
@@ -741,12 +773,12 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
                 </>
               ) : (
                 <>
-                  {expiredApproval && <p className="mx-assistant-note">{turnStatusText("failed", "assistant_approval_expired", false, t)}</p>}
+                  {expiredApproval && <p className={noteClass}>{turnStatusText("failed", "assistant_approval_expired", false, t)}</p>}
                   <WorkStepsDisclosure steps={steps} durations={durations} seconds={record ? elapsed[record.userMessageId] : undefined}>
                     {retainedRecord && effectiveAssistant ? <ChatWorkSteps messageId={effectiveAssistant.id} durations={durations} /> : undefined}
                   </WorkStepsDisclosure>
-                  {verified.length > 0 ? <VerifiedLines lines={verified} showRecord /> : <p className="mx-assistant-note">{unverifiedNotice(t)}</p>}
-                  <div className="mx-assistant-turn-actions">
+                  {verified.length > 0 ? <VerifiedLines lines={verified} showRecord /> : <p className={noteClass}>{unverifiedNotice(t)}</p>}
+                  <div className={turnActionsClass}>
                     {verified.length > 0 && <CopyButton variant="ghost" size="icon" tabIndex={0} iconOnly
                       label={t("复制回复", "Copy reply")} copiedLabel={t("已复制", "Copied")} failedLabel={t("无法复制回复", "Could not copy reply")}
                       value={verified.map(line => replyText(line, locale, timeZone, t)).join("\n")} />}
@@ -756,12 +788,12 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
                       const href = citationPreview(verified[0].evidence, locale, timeZone)?.href;
                       if (!href?.startsWith("/")) return null;
                       const target = phone ? phoneRecordHref(href) : href;
-                      return <Link className="mx-assistant-show-on-page" href={target}
+                      return <Link className="mx-assistant-show-on-page ms-auto inline-flex min-h-[40px] items-center px-2 py-0 text-[13px]/[inherit] text-muted-foreground hover:text-foreground hover:underline hover:underline-offset-[0.18em] pointer-coarse:min-h-[44px]" href={target}
                         onNavigate={() => openRecord(target)}>{t("在页面上显示", "Show on page")}</Link>;
                     })()}
                   </div>
-                  {verified.length > 0 && exchange === exchanges.at(-1) && <div className="mx-assistant-questions">
-                    {followUps.map(question => <button type="button" tabIndex={0} key={question} disabled={busy || sendingBlocked || browsingBranch} onClick={() => send(question, record ?? resolved)}>{question}</button>)}
+                  {verified.length > 0 && exchange === exchanges.at(-1) && <div className={questionsClass}>
+                    {followUps.map(question => <button className={questionButtonClass} type="button" tabIndex={0} key={question} disabled={busy || sendingBlocked || browsingBranch} onClick={() => send(question, record ?? resolved)}>{question}</button>)}
                   </div>}
                 </>
               )}
@@ -770,21 +802,21 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         </li>;
       })}</ol>}
     </ThreadPrimitive.Viewport>
-    <ThreadPrimitive.ScrollToBottom className="mx-assistant-jump" onClick={() => focusAssistantControl(scroller.current)}>
+    <ThreadPrimitive.ScrollToBottom className={`mx-assistant-jump relative [margin-block-end:5px] [margin-block-start:-43px] inline-flex items-center gap-mx-xs self-center [&:disabled:not(:focus-visible)]:invisible ${questionClass}`} onClick={() => focusAssistantControl(scroller.current)}>
       <ArrowDown size={16} aria-hidden="true" />{t("跳到最新消息", "Jump to latest")}
     </ThreadPrimitive.ScrollToBottom>
     </ThreadPrimitive.ViewportProvider>
     <span data-assistant-announcement><StatusMessage message={announcement} /></span>
-    <form className="mx-assistant-composer" onSubmit={event => {
+    <form className="mx-assistant-composer relative mx-[17px] mb-[18px] mt-0 grid flex-none gap-1 rounded-(--radius-popover) border border-solid border-border-strong bg-card px-mx-sm py-2 dock-viewport:mx-mx-sm dock-viewport:mb-mx-sm" onSubmit={event => {
       event.preventDefault();
       if ((event.nativeEvent as SubmitEvent).submitter?.hasAttribute("data-assistant-stop")) return;
       send(draft);
     }}>
-      <span className="mx-assistant-scope"><ChartNoAxesCombined size={12} aria-hidden="true" />{
+      <span className="mx-assistant-scope inline-flex max-w-full items-center gap-mx-xs justify-self-start rounded-(--radius-control) bg-secondary px-3 py-[5px] text-[12px]/[18px] wrap-anywhere"><ChartNoAxesCombined className="flex-none" size={12} aria-hidden="true" />{
         checking ? t("正在检查连接…", "Checking connection…") : composerContextLabel
       }</span>
       <label htmlFor={inputId} className="sr-only">{t("消息", "Message")}</label>
-      {parkedDraft && <Button variant="ghost" size="table" className="mx-assistant-restore-draft" onClick={() => {
+      {parkedDraft && <Button variant="ghost" size="table" className="mx-assistant-restore-draft justify-self-start" onClick={() => {
         setParkedDraft(draft.trim() ? {text: draft, card: handoffBinding, origin: editedOrigin} : undefined);
         setDraft(parkedDraft.text);
         setHandoffBinding(parkedDraft.card);
@@ -792,12 +824,12 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         setEditing(undefined);
         focusAssistantControl(textareaElement.current);
       }}>{t("恢复上一份草稿", "Restore previous draft")}</Button>}
-      {editing && <div className="mx-assistant-edit-state">
+      {editing && <div className="mx-assistant-edit-state flex items-center justify-between gap-1 text-[12px]/[inherit] text-muted-foreground">
         {t("编辑问题", "Editing message")}
         <Button variant="ghost" size="table" onClick={() => { setEditing(undefined); setEditedOrigin(null); }}>{t("取消编辑", "Cancel edit")}</Button>
       </div>}
-      <div className="mx-assistant-input" data-value={draft}>
-        <textarea id={inputId} ref={history ? null : setComposerNode} rows={1} name="message" value={draft}
+      <div className={composerInputClass} data-value={draft}>
+        <textarea className="field-sizing-content resize-none rounded-[4px] bg-transparent text-inherit caret-link placeholder:text-placeholder" id={inputId} ref={history ? null : setComposerNode} rows={1} name="message" value={draft}
           onChange={e => {
             draftRevision.current++;
             restoredFromStopRef.current = null;
@@ -810,7 +842,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
             if (!busy && !browsingBranch && !sendingBlocked && draft.trim()) e.currentTarget.form?.requestSubmit();
           }} />
       </div>
-      <div className="mx-assistant-composer-tools">
+      <div className="mx-assistant-composer-tools flex items-center gap-1">
         <HoldingsPicker disabled={sendingBlocked || !open || history} onSelect={ticker => {
           draftRevision.current++;
           restoredFromStopRef.current = null;
@@ -822,8 +854,8 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
           focusAssistantControl(field);
           requestAnimationFrame(() => field?.setSelectionRange(start + insert.length, start + insert.length));
         }} />
-        <span className="mx-assistant-current-model" title={model ?? undefined}>{model ?? t("模型未报告", "Model unavailable")} {model && <ChevronDown size={16} aria-hidden="true" />}</span>
-        <Button className="mx-assistant-send" type={busy ? "button" : "submit"} size="icon" tabIndex={0}
+        <span className="mx-assistant-current-model ms-auto flex min-w-0 items-center justify-end gap-1 text-[12px]/[inherit] wrap-anywhere text-muted-foreground" title={model ?? undefined}>{model ?? t("模型未报告", "Model unavailable")} {model && <ChevronDown className="shrink-0" size={16} aria-hidden="true" />}</span>
+        <Button className="mx-assistant-send ms-1" type={busy ? "button" : "submit"} size="icon" tabIndex={0}
           disabled={!busy && (sendingBlocked || browsingBranch || !draft.trim())}
           data-assistant-stop={busy ? "" : undefined}
           onClick={event => {
@@ -903,13 +935,13 @@ function History({ select, back, removed, local }: {
     return {id: row.id, title: (row.draft.trim() || row.parkedDraft?.text || firstPrompt || "").slice(0, 100), updatedAt: ""};
   });
   return <>
-    <div className="mx-assistant-heading">
+    <div className={assistantHeadingClass}>
       <strong>{t("历史对话", "Conversation history")}</strong>
       <Button size="icon" variant="ghost" tabIndex={0} data-assistant-dismiss ref={backButton} onClick={back} aria-label={t("返回对话", "Back to conversation")}><X size={18} aria-hidden="true" /></Button>
     </div>
-    <div className="mx-assistant-transcript" role="region" tabIndex={0} aria-label={t("历史对话", "Conversation history")}>
+    <div className={assistantTranscriptClass} role="region" tabIndex={0} aria-label={t("历史对话", "Conversation history")}>
       {conversations.isPending && <p role="status">{t("正在加载对话…", "Loading conversations…")}</p>}
-      {conversations.isError && <div className="mx-assistant-history-error">
+      {conversations.isError && <div className="mx-assistant-history-error grid justify-items-start gap-3">
         <p role="alert">{t("无法读取历史对话。", "Could not load conversations.")}</p>
         <Button variant="secondary" onClick={() => void conversations.refetch()}>{t("重试", "Retry")}</Button>
       </div>}
@@ -919,8 +951,8 @@ function History({ select, back, removed, local }: {
         const title = row.title || t("对话", "Conversation");
         const activity = row.updatedAt && formatDateTime(row.updatedAt, locale, timeZone);
         const target = !row.title && activity ? title + " · " + activity : title;
-        return <div className="mx-assistant-history" key={row.id}>
-          <Button variant="ghost" tabIndex={0} disabled={busy} onClick={() => void act(row.id, false)}>
+        return <div className="mx-assistant-history flex items-center justify-between [border-bottom:1px_solid_var(--border)] [&_time]:block [&_time]:text-[12px]/[inherit] [&_time]:text-muted-foreground" key={row.id}>
+          <Button className="min-w-0 grow basis-[0%] flex-col text-start wrap-anywhere" variant="ghost" tabIndex={0} disabled={busy} onClick={() => void act(row.id, false)}>
             <span>{title}</span>
             {row.updatedAt && <time dateTime={row.updatedAt}>{activity}</time>}
           </Button>
@@ -933,7 +965,7 @@ function History({ select, back, removed, local }: {
       initialFocus={() => document.querySelector<HTMLElement>("[data-assistant-cancel-delete]")} preventDismiss={busy}>
       <AlertDialogDescription>{confirm.title}</AlertDialogDescription>
       {error === "delete" && <p role="alert">{t("无法删除这段对话。", "Could not delete this conversation.")}</p>}
-      <div className="mx-assistant-delete-actions">
+      <div className="mx-assistant-delete-actions mt-4 flex items-center justify-end gap-2">
         <Button variant="secondary" data-assistant-cancel-delete disabled={busy} onClick={() => setConfirm(null)}>{t("取消", "Cancel")}</Button>
         <Button variant="destructive" loading={busy} onClick={() => void act(confirm.id, true)}>{t("删除", "Delete")}</Button>
       </div>
@@ -967,7 +999,7 @@ export default function AssistantSidebar(props: SidebarProps) {
     return () => window.removeEventListener(conversationsErasedEvent, erased);
   }, [sequence]);
   return <>
-    <div className="mx-assistant-thread" hidden={history}><Thread key={initial.id} {...props} initial={initial} history={history}
+    <div className={assistantThreadClass} hidden={history}><Thread key={initial.id} {...props} initial={initial} history={history}
       onNew={thread => { remember(thread); fresh(); }}
       onHistory={thread => { remember(thread); setHistoryAt(sequence); }} /></div>
     {history && <History back={() => setHistoryAt(null)} local={retained} select={(id, messages) => {

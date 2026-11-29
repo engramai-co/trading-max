@@ -50,7 +50,7 @@ export function ReturnGrid({ scope, onSelect, selected, runId }: {
     : kind === "quarter" ? Array.from({ length: 4 }, (_, i) => `${target}-Q${i + 1}`) : [target];
   const render = (key: string) => {
     const period = cards.find((entry) => entry.key === key);
-    if (!period || period.value == null) return <span className="mx-heat-empty max-phone:grid max-phone:min-h-11 max-phone:w-full max-phone:place-items-center">{showCellLabel && <small>{label(key)}</small>}—</span>;
+    if (!period || period.value == null) return <span className="mx-heat-empty text-muted-foreground max-phone:grid max-phone:min-h-11 max-phone:w-full max-phone:place-items-center">{showCellLabel && <small>{label(key)}</small>}—</span>;
     const active = selected?.start === period.start && selected.end === period.end;
     const partial = period.partial ? t("部分覆盖", "Partial coverage") : "";
     const value = percent(period.value, true, 2);

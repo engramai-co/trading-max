@@ -82,14 +82,15 @@ export function PriceEventTrack({ days, openEarnings, moments, technical = false
   const dates = [...new Set([...days.map(d => d.date), ...(moments?.items.map(m => m.date) ?? [])])].sort();
   const byDay = new Map(days.map(d => [d.date, d]));
   const MarkerButton = technical ? Button : "button";
+  const markerClass = "grid min-w-[72px] gap-1.5 rounded-[6px] border border-border bg-card p-2 text-center text-foreground aria-expanded:border-link";
   const markerStyle = technical ? {
     variant: "outline" as const,
-    className: "grid min-w-[72px] gap-1.5 px-2 py-2 font-normal leading-[inherit]",
-  } : {};
+    className: "grid min-w-[72px] gap-1.5 p-2 text-center font-normal leading-[inherit]",
+  } : { className: markerClass };
   if (!dates.length) return null;
   return (
     <section className="mx-price-events" aria-label={t("事件时间轴", "Event timeline")}>
-      <div className="mx-event-track">
+      <div className="mx-event-track flex gap-2 overflow-auto border-t border-border py-4 [&_time]:text-[12px]">
         {dates.map(stamp => {
           const entry = byDay.get(stamp);
           const moment = moments?.items.find(m => m.date === stamp);
@@ -108,7 +109,7 @@ export function PriceEventTrack({ days, openEarnings, moments, technical = false
         })}
       </div>
       <div id={id} hidden={!day}>
-        {day && <ul className="mx-price-event-records">
+        {day && <ul className="mx-price-event-records mx-0 mt-0 mb-2 list-none p-0 text-[13px] tabular-nums [&_li]:flex [&_li]:flex-wrap [&_li]:gap-x-3 [&_li]:gap-y-1 [&_li]:border-b [&_li]:border-border [&_li]:py-2">
           {day.marker?.fills?.map((fill, i) => (
             <li key={i}>
               <span>{fill.side === "buy" ? t("买入", "Buy") : t("卖出", "Sell")} · {fill.account.toUpperCase()}</span>

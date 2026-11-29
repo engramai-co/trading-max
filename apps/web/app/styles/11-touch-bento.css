@@ -3,19 +3,6 @@
   .mx-text-link {
     min-height: 44px;
   }
-  .mx-info {
-    width: 44px;
-    height: 44px;
-    margin: -11px -4px;
-  }
-  .mx-tag-help {
-    position: relative;
-  }
-  .mx-tag-help::after {
-    content: "";
-    position: absolute;
-    inset: -6px;
-  }
   details:not(.mx-job-row) > summary {
     min-height: 44px;
     padding-block: 11px;
@@ -25,13 +12,10 @@
     padding-block: 10px;
   }
 }
-/* Touch: tabs and segments tile their row in cells of at least 44 × 44px, so no tap lands in a gap. */
+/* Segment geometry shares the cascade with the chart, review and market layouts. */
 @media (pointer: coarse) {
-  .mx-tabs {
-    gap: 0;
-  }
   .mx-segments {
-    /* Equal cells as wide as the longest label (measured by Segments); a full row wraps and each row fills. */
+    /* Equal cells as wide as the longest label (measured by Segments). */
     --mx-segment-cell: max(44px, calc(var(--mx-segment-label, 24px) + 20px));
     flex-wrap: wrap;
     gap: 0;
@@ -48,16 +32,6 @@
   }
 }
 @media (pointer: coarse) and (max-width: 767px) {
-  /* Keep the labels readable in a single horizontally scrollable row. */
-  .mx-tabs {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(max-content, 1fr);
-    padding-inline: 0;
-  }
-  .mx-tabs button {
-    padding-inline: 6px;
-  }
   .mx-period-control {
     width: 100%;
   }
@@ -78,19 +52,6 @@
   .mx-price-tools > .mx-segments:has(> button:nth-of-type(7)):not(:has(> button:nth-of-type(8))) > button {
     flex: 1 0 25%;
   }
-}
-/* Layout names the page: tools take the heading row; the security leads with its price. */
-.mx-page-tools {
-  justify-content: flex-start;
-  align-items: center;
-  padding-bottom: 0;
-}
-.mx-page-tools > div:first-child {
-  display: contents;
-}
-.mx-page-tools .mx-page-actions {
-  justify-content: flex-start;
-  gap: 8px;
 }
 .mx-security-panel .mx-security-price strong {
   display: inline;
@@ -226,31 +187,6 @@
 @media (min-width: 960px) {
   .mx-reconcile > .mx-facts > div:last-child {
     border: 0;
-  }
-}
-/* Bento: one surface, sections divided by hairlines. */
-.mx-bento {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
-  padding: 0;
-  overflow: hidden;
-  background: var(--mx-border);
-}
-.mx-bento > .mx-bento-cell {
-  min-width: 0;
-  padding: 23px;
-  background: var(--mx-surface);
-}
-.mx-bento > .mx-bento-wide {
-  grid-column: 1 / -1;
-}
-@media (max-width: 959px) {
-  .mx-bento {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .mx-bento > .mx-bento-cell {
-    padding: 18px;
   }
 }
 /* Inline trends and the pointer-only security preview. */

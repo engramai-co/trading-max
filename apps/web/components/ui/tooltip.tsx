@@ -1,6 +1,7 @@
 "use client"
 
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
+import { floatingPositionClass, floatingSurfaceClass } from "./overlay-styles";
 import { cn } from "@/lib/utils"
 
 export const overlayHoverDelay = 250
@@ -47,13 +48,18 @@ function TooltipContent({
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
-        className="tm-floating-position"
+        className={floatingPositionClass}
       >
         <TooltipPrimitive.Popup
           role="tooltip"
           data-slot="tooltip-content"
           className={cn(
-            "tm-floating-surface tm-tooltip",
+            floatingSurfaceClass,
+            "tm-tooltip w-max [max-inline-size:min(280px,var(--available-width,280px))] px-mx-sm py-mx-xs rounded-(--radius-tooltip)",
+            "text-xs/[1.45] font-medium tabular-nums wrap-anywhere",
+            "[&_kbd]:inline-flex [&_kbd]:items-center [&_kbd]:justify-center [&_kbd]:min-w-[18px] [&_kbd]:ms-2",
+            "[&_kbd]:px-1 [&_kbd]:py-0 [&_kbd]:border [&_kbd]:border-border [&_kbd]:rounded-[4px] [&_kbd]:text-muted-foreground",
+            "[&_kbd]:[font-family:inherit] [&_kbd]:text-xs/[16px]",
             className
           )}
           {...props}

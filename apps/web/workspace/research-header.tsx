@@ -15,6 +15,7 @@ import { quoteValue } from "./financial-values";
 import { companyLogoSrc, Panel, Tag, UpdateFailure, useCopy } from "./foundation";
 import { DemoAsOf, useDemonstration } from "./demonstration";
 import Link from "./link";
+import { researchActionsClass, securityAmountClass } from "./research-styles";
 import { lensFallback, priceBasis, type PriceTime } from "./research-price-basis";
 
 type ResearchInstrument = ResearchShell["instruments"][number];
@@ -65,7 +66,7 @@ export function SecuritySwitcher({ name, open, onClick }: {
     <Button
       type="button"
       variant="ghost"
-      className="mx-security-switcher -mx-2 max-w-[calc(100%+1rem)] gap-1.5 px-[7px] py-[3px] text-left text-[length:inherit] leading-[inherit] font-[weight:inherit] tracking-[inherit] whitespace-normal pointer-coarse:min-w-11"
+      className="mx-security-switcher -my-[4px] -mx-2 pointer-coarse:-my-[8px] max-w-[calc(100%+1rem)] gap-1.5 px-[7px] py-[3px] text-left text-[length:inherit] leading-[inherit] font-[weight:inherit] tracking-[inherit] whitespace-normal pointer-coarse:min-w-11"
       aria-label={name + t("，打开研究清单", ", open research list")}
       aria-expanded={open}
       onClick={onClick}
@@ -159,9 +160,9 @@ export function SecurityHeader({
   const name = selected.name || ticker;
   const usPeer = selected.usFundPeers?.[0];
   return (
-    <Panel className="mx-security-panel">
-      <div className="mx-security-header">
-        <div className="mx-security-name">
+    <Panel className="mx-security-panel py-[18px] phone-viewport:py-[var(--mx-space-panel)]">
+      <div className="mx-security-header flex flex-wrap items-start justify-between gap-6 tablet-viewport:gap-5 phone-viewport:block phone-viewport:gap-[var(--mx-space-items)] [&_:is(.mx-security-amount,.mx-security-change,.mx-tag)[tabindex='0']:focus-visible]:outline-offset-2">
+        <div className="mx-security-name flex min-w-0 items-center gap-4 tablet-viewport:gap-3">
           <Avatar
             key={ticker + (selected.fundIsin ?? "")}
             aria-hidden="true"
@@ -171,10 +172,10 @@ export function SecurityHeader({
             <AvatarFallback className="rounded-[inherit] font-semibold">{ticker.slice(0, 2)}</AvatarFallback>
           </Avatar>
           <div className="min-w-0">
-            <h2>
+            <h2 className="text-[24px] leading-[1.35] font-semibold tracking-[-.65px] phone-viewport:text-[length:var(--mx-text-figure)] phone-viewport:leading-[1.25]">
               <SecuritySwitcher name={name} open={listOpen} onClick={onSwitch} />
             </h2>
-            <div className="mx-security-meta">
+            <div className="mx-security-meta mt-2 flex flex-wrap items-center gap-[7px] text-[12px] text-muted-foreground phone-viewport:text-(length:--mx-text-label) phone-viewport:mt-[var(--mx-space-tight)] phone-viewport:gap-x-[var(--mx-space-group)] phone-viewport:gap-y-[var(--mx-space-tight)] [&>[data-slot=badge]]:max-w-full [&>[data-slot=badge]]:overflow-x-auto [&>span:not([data-slot=badge])]:wrap-anywhere">
               {selected.name && <strong>{ticker}</strong>}
               <span>
                 {quote?.context?.quote.exchange ||
@@ -198,18 +199,18 @@ export function SecurityHeader({
             </div>
           </div>
         </div>
-        <div className="mx-security-price">
+        <div className="mx-security-price min-w-[12ch] max-w-full text-right phone:min-w-[220px] tablet-viewport:text-left phone-viewport:mt-[var(--mx-space-group)] phone-viewport:flex phone-viewport:flex-wrap phone-viewport:items-baseline phone-viewport:gap-x-[var(--mx-space-group)] phone-viewport:gap-y-0.5 [&_small]:mt-1.5 [&_small:not(.mx-security-change)]:block [&_small:not(.mx-security-change)]:text-[12px] phone-viewport:[&_small:not(.mx-security-change)]:text-(length:--mx-text-label) phone-viewport:[&_small]:mt-0 phone-viewport:[&_small:last-child]:basis-full">
           {basis.price == null && quotePending ? (
-            <Skeleton as="span" className="mx-quote-reserved" />
+            <Skeleton as="span" className="mx-quote-reserved block w-[9ch] h-[26px] mt-1 mb-mx-xs ml-auto rounded-(--radius-tooltip) bg-(--mx-placeholder)" />
           ) : basis.price == null ? (
             <small>{t("暂无价格", "Price unavailable")}</small>
-          ) : <strong>
-            <span className="mx-security-amount" {...amountScroll}>{amount}</span>
+          ) : <strong className="inline min-w-0 max-w-full text-[28px] leading-[1.3] font-[550] tracking-[-1.2px] tabular-nums phone-viewport:text-[length:var(--mx-text-page)] phone-viewport:leading-[1.25] phone-viewport:font-semibold phone-viewport:tracking-[-.025em]">
+            <span className={securityAmountClass} {...amountScroll}>{amount}</span>
           </strong>}
           {change !== undefined && (
-            <small className={"mx-security-change mx-" + tone(basis.changePct)} {...changeScroll}>{change}</small>
+            <small className={"mx-security-change phone-viewport:min-w-0 phone-viewport:max-w-[calc(100%-10px)] phone-viewport:overflow-x-auto phone-viewport:whitespace-nowrap mx-" + tone(basis.changePct)} {...changeScroll}>{change}</small>
           )}
-          <div className="mx-quote-as-of">
+          <div className="mx-quote-as-of min-h-[18px]">
             {basis.time && <PriceTimeLabel time={basis.time} />}
             {failure && <UpdateFailure {...failure} />}
           </div>
@@ -245,18 +246,18 @@ export function SecurityActions({
 }) {
   const t = useCopy();
   return (
-    <div className="mx-research-actions">
+    <div className={researchActionsClass}>
       {/* Phones show the icon alone; the name stays 更新研究 in every state. */}
       {onAdd ? <Button loading={busy} loadingLabel={t("加入中…", "Adding…")} disabled={addDisabled} onClick={onAdd}>{t("加入研究清单", "Add to research list")}</Button> : <Button
-        className="mx-research-refresh [@media(max-width:767px)]:w-[var(--mx-action-size)] [@media(max-width:767px)]:min-w-[var(--mx-action-size)] [@media(max-width:767px)]:px-0"
+        className="mx-research-refresh phone-viewport:w-[var(--mx-action-size)] phone-viewport:min-w-[var(--mx-action-size)] phone-viewport:px-0"
         aria-label={t("更新研究", "Update research")}
         variant="secondary"
         loading={busy}
-        loadingLabel={<span className="mx-research-refresh-label">{t("更新中…", "Updating…")}</span>}
+        loadingLabel={<span className="mx-research-refresh-label phone-viewport:hidden">{t("更新中…", "Updating…")}</span>}
         onClick={() => onRefresh()}
       >
         <RotateCw size={16} aria-hidden="true" />
-        <span className="mx-research-refresh-label">{t("更新研究", "Update research")}</span>
+        <span className="mx-research-refresh-label phone-viewport:hidden">{t("更新研究", "Update research")}</span>
       </Button>}
       {watchlisted && <DropdownMenu modal={false}>
         <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={t("更多操作", "More actions")}>
@@ -275,7 +276,7 @@ export function SecurityActions({
           >
             <Trash size={16} aria-hidden="true" />
             {t("从研究清单移除", "Remove from research list")}
-            {held && <span className="mx-menu-note ml-auto">{t("持仓中", "Held")}</span>}
+            {held && <span className="mx-menu-note ml-auto text-[12px] text-muted-foreground">{t("持仓中", "Held")}</span>}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>}

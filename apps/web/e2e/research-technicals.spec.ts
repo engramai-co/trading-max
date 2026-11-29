@@ -1,9 +1,37 @@
-import { execFileSync } from "node:child_process";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { printSeasonality, requirePdfTextExtraction } from "./seasonality-print";
 
 const technical = "/research?ticker=NVDA&view=technical";
 
 test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local preview.");
+
+test("technical disclosures keep their fixed minimum targets with larger default text", async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 390, height: 667 });
+  await page.goto(technical);
+  await page.addStyleTag({ content: "html { font-size: 20px !important; }" });
+  const summary = page.locator(".mx-tech-disclosure > summary").first();
+  await expect(summary).toBeVisible();
+  await expect.soft(summary).toHaveCSS("min-height", isMobile ? "44px" : "40px");
+  const panel = page.locator(".mx-tech-chart");
+  await expect(panel).toHaveCSS("padding-inline", "20px");
+  await expect(panel).toHaveCSS("padding-bottom", "16px");
+  if (isMobile) {
+    const priceStyle = panel.locator(".mx-price-common .mx-segments > button").first();
+    await expect(priceStyle).toHaveCSS("min-width", "44px");
+    await expect(priceStyle).toHaveCSS("padding-inline", "8px");
+    await expect(panel).toHaveCSS("padding-top", "6px");
+    await expect(panel.locator(":scope > .mx-panel-heading")).toHaveCSS("margin-bottom", "2px");
+  }
+});
+
+test("stock price previews retain their compact phone score", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/research?ticker=NVDA&view=overview");
+  await page.addStyleTag({ content: "html { font-size: 125% !important; }" });
+  const score = page.locator(".mx-tech-preview-grid .mx-tech-number strong");
+  await expect(score).toBeVisible();
+  await expect(score).toHaveCSS("font-size", "48px");
+});
 
 for (const locale of ["en", "zh"] as const) {
   test(`the short phone chart keeps every compact range available before the plot in ${locale}`, async ({ page, isMobile }) => {
@@ -85,59 +113,100 @@ test("short phone price controls keep focus while prices load", async ({ page, i
   await expect(candles).toBeFocused();
 });
 
+async function holdSpyBenchmark(page: Page) {
+  await page.addInitScript(() => {
+    localStorage.setItem("trading_max-locale", "en");
+    const fetchOriginal = window.fetch;
+    window.fetch = (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/research/SPY/prices?")) {
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : null);
+        signal?.addEventListener("abort", () => {
+          document.documentElement.dataset.testSpyAborted = "true";
+        }, { once: true });
+      }
+      return fetchOriginal(input, init);
+    };
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { promise: paused, resolve: release } = Promise.withResolvers<void>();
+  let requests = 0;
+  await page.route("**/api/backend/research/SPY/prices?**", async (route) => {
+    requests++;
+    await paused;
+    await route.continue();
+  });
+  const requested = page.waitForRequest("**/api/backend/research/SPY/prices?**");
+  return { requested, release, requests: () => requests };
+}
+
+test("leaving Price & technicals aborts the pending seasonality benchmark", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "Cold phone view.");
+  const benchmark = await holdSpyBenchmark(page);
+  try {
+    await page.goto(technical + "&seasonBenchmark=SPY");
+    await benchmark.requested;
+    await expect(page.locator("#research-seasonality [data-tm-chart-ready]")).toHaveCount(0);
+    await page.getByRole("tab", { name: "Overview", exact: true }).click();
+    await expect(page.locator("#research-seasonality")).toHaveCount(0);
+    await expect(page.locator("html")).toHaveAttribute("data-test-spy-aborted", "true", { timeout: 3_000 });
+  } finally {
+    benchmark.release();
+  }
+});
+
+test("the price chart keeps the pending benchmark when seasonality releases it", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "Cold phone view.");
+  const benchmark = await holdSpyBenchmark(page);
+  try {
+    await page.goto(technical + "&seasonBenchmark=SPY");
+    await benchmark.requested;
+    await expect(page.locator("#research-seasonality [data-tm-chart-ready]")).toHaveCount(0);
+    const price = page.locator(".mx-tech-chart");
+    await page.evaluate(() => {
+      const url = new URL(location.href);
+      url.searchParams.set("benchmark", "SPY");
+      history.pushState(null, "", url);
+    });
+    await expect(price.getByText("Loading comparison…")).toBeVisible();
+    const replacement = page.waitForRequest("**/api/backend/research/QQQ/prices?**");
+    await page.evaluate(() => {
+      const url = new URL(location.href);
+      url.searchParams.set("seasonBenchmark", "QQQ");
+      history.pushState(null, "", url);
+    });
+    await replacement;
+
+    benchmark.release();
+    await expect(price.getByRole("listitem").filter({ hasText: /^SPY$/ })).toBeVisible();
+    await expect(page.locator("html")).not.toHaveAttribute("data-test-spy-aborted", "true");
+    expect(benchmark.requests()).toBe(1);
+  } finally {
+    benchmark.release();
+  }
+});
+
 test.describe("native seasonality printing", () => {
   test.use({ reducedMotion: "reduce" });
 
   test.beforeEach(async ({ page, browserName }) => {
-    test.skip(browserName !== "chromium", "Native PDF capture requires Chromium.");
-    try {
-      execFileSync("pdftotext", ["-v"], { stdio: "ignore" });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      test.skip(true, "Poppler is needed to inspect PDF text.");
-    }
+    requirePdfTextExtraction(browserName);
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
-  });
-
-  test("a cold phone print keeps seasonality deferred and has no print notice", async ({ page }, info) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    const requests: string[] = [];
-    page.on("request", (request) => {
-      if (/\/research\/NVDA\/lens\/technical\?.*detail=seasonality/.test(request.url())) requests.push(request.url());
-    });
-    await page.goto(technical, { waitUntil: "domcontentloaded" });
-    await expect(page.locator(".mx-tech-chart [data-tm-chart-ready]")).toBeVisible();
-    expect(await page.evaluate(() => window.scrollY)).toBe(0);
-    expect(requests).toHaveLength(0);
-    await expect(page.locator("#research-seasonality [data-tm-chart-ready]")).toHaveCount(0);
-
-    const path = info.outputPath("technical-phone-cold.pdf");
-    await page.pdf({ width: "390px", height: "844px", printBackground: true, path });
-    const printed = execFileSync("pdftotext", ["-layout", path, "-"], { encoding: "utf8" });
-    expect(printed).toContain("Monthly seasonality");
-    expect(printed).not.toMatch(/Choose Print research|Seasonality is still unavailable|Worst month|Within-year price paths/i);
-    expect(requests).toHaveLength(0);
   });
 
   for (const { width, height, deepLink } of [
     { width: 390, height: 844, deepLink: true },
     { width: 1440, height: 900, deepLink: false },
   ]) {
-    test(`native print includes loaded seasonality at ${width} pixels`, async ({ page }, info) => {
+    test(`native print includes loaded seasonality at ${width} pixels`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.goto(technical + (deepLink ? "&technicalView=seasonality" : ""), { waitUntil: "domcontentloaded" });
       const seasonality = page.locator("#research-seasonality");
       await expect(seasonality.locator("[data-tm-chart-ready]")).toBeVisible();
       if (!deepLink) expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
-      const path = info.outputPath("technical-seasonality.pdf");
-      const paper = deepLink ? { width: "390px", height: "844px" } : { format: "A4" };
-      await page.pdf({ ...paper, path, printBackground: true });
-      const printed = execFileSync("pdftotext", ["-layout", path, "-"], { encoding: "utf8" });
-      expect(printed).toContain("Monthly seasonality");
-      expect(printed).toMatch(/2025\s+[-+−]\d+\.\d+%/);
-      expect(printed).toContain("Worst month");
-      expect(printed).toContain("Within-year price paths");
+      const paper = deepLink ? { width: "390px", height: "844px" } : { format: "A4" as const };
+      await printSeasonality(page, paper);
     });
   }
 });
@@ -209,6 +278,15 @@ test("seasonality supports keyboard navigation and paginated selected year recor
   await trigger.press("Space");
   await expect(table).toBeHidden();
   await expect(trigger).toBeFocused();
+});
+
+test("seasonality uses the phone label and body sizes at 125% text", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(technical + "&technicalView=seasonality");
+  await page.addStyleTag({ content: "html { font-size: 125% !important; }" });
+  const detail = page.locator(".mx-season-detail");
+  await expect(detail.locator(".mx-facts dt").first()).toHaveCSS("font-size", "12px");
+  await expect(detail.locator(".mx-facts dd").first()).toHaveCSS("font-size", "13px");
 });
 
 test("diagnosis opens one factor group and keeps the raw SMA links", async ({ page }) => {

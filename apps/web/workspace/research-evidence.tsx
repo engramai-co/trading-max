@@ -1,5 +1,7 @@
 "use client";
 
+import { documentFeedClass, financialReadingClass } from "./research-styles";
+
 import { Button } from "@/components/ui/button";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { SearchInput } from "@/components/ui/search-input";
@@ -324,7 +326,7 @@ export function BusinessSegments({ data }: { data: ResearchLensSnapshot }) {
                   <Button
                     variant="ghost"
                     size="table"
-                    className="mx-financial-reading mx-segment-reading text-inherit aria-pressed:bg-accent aria-pressed:underline underline-offset-4"
+                    className={financialReadingClass + " mx-segment-reading [--mx-reading-row:max(32px,1lh+6px)] text-inherit underline-offset-4 aria-pressed:bg-accent aria-pressed:underline"}
                     aria-pressed={selectedMembers.includes(str(s.member))}
                     onClick={() =>
                       update({
@@ -401,7 +403,7 @@ export function BusinessSegments({ data }: { data: ResearchLensSnapshot }) {
       </details>
       {Boolean(safeUrl(str(selected[0]?.url))) && (
         <a
-          className="mx-source-link"
+          className="mx-source-link mt-4 inline-block text-[12px]"
           href={safeUrl(str(selected[0].url))}
           target="_blank"
           rel="noreferrer"
@@ -518,7 +520,7 @@ export function DividendHistory({ data, eager }: { data: ResearchLensSnapshot; e
         "Provider-adjusted dividends per share, summed by ex-date without applying split factors twice.",
       )}
     >
-      <div className="mx-dividend-summary mx-metric-grid">
+      <div className="mx-dividend-summary mx-metric-grid mb-[22px] [&_.mx-number]:text-[24px] phone-viewport:[&_.mx-number]:text-[length:var(--mx-text-metric)]">
         <Metric label={`${summary.year} YTD`} value={number(summary.ytd, 2)} />
         <Metric
           label={t("去年同期", "Prior-year YTD")}
@@ -715,7 +717,7 @@ export function ResearchDocuments({
       {!rows.length ? (
         <Empty title={t("没有符合条件的记录", "No matching records")} />
       ) : (
-        <div className="mx-document-feed">
+        <div className={documentFeedClass}>
           {rows.slice(0, limit).map((row, i) => (
             <article key={str(row.id) || i}>
               <time>{formatCalendarDate(str(row.publishedAt ?? row.date), locale)}</time>
@@ -744,7 +746,7 @@ export function ResearchDocuments({
                     {Boolean(row.accession) && (
                       <small>{str(row.accession)}</small>
                     )}
-                    <div className="mx-document-links">
+                    <div className="mx-document-links mt-2 flex flex-wrap gap-3.5 text-[12px]">
                       {safeUrl(str(row.amendsUrl)) && (
                         <a
                           href={safeUrl(str(row.amendsUrl))}

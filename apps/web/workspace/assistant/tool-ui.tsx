@@ -10,6 +10,7 @@ import { useLocale } from "@/components/locale-provider";
 import { number, object, str } from "../data";
 import { useCopy } from "../foundation";
 import { useAssistant } from "./context";
+import { assistantStepListClass, assistantStepStatusClass } from "./sidebar-classes";
 import { stepStatusLabel, toolStepDetail, toolStepLabel, WORK_TOOL_NAMES, type WorkStepStatus } from "./work-steps";
 
 export const workToolkit = defineToolkit(Object.fromEntries(WORK_TOOL_NAMES.map(name => [
@@ -22,7 +23,7 @@ const ObservedToolTimes = createContext<ReadonlyMap<string, number> | undefined>
 export function ChatWorkSteps({messageId, durations}: {messageId: string; durations?: ReadonlyMap<string, number>}) {
   const index = useAuiState(state => state.thread.messages.findIndex(message => message.id === messageId));
   if (index < 0) return null;
-  return <ol className="mx-assistant-step-list" role="list">
+  return <ol className={assistantStepListClass} role="list">
     <ObservedToolTimes.Provider value={durations}>
       <ThreadPrimitive.MessageByIndex index={index} components={workMessageComponents} />
     </ObservedToolTimes.Provider>
@@ -56,7 +57,7 @@ function ToolStep({toolCallId, toolName, args, result, status, isError, timing, 
     <span>{toolStepLabel(toolName, locale)}{detail && <small>{detail}</small>}</span>
     {awaitingApproval && approval
       ? <ToolConfirmation title={approval.prompt || t("确认运行工具", "Confirm tool run")} respond={respondToApproval} />
-      : <span className="mx-assistant-step-status">{stepStatusLabel(state, locale)}
+      : <span className={assistantStepStatusClass}>{stepStatusLabel(state, locale)}
           {duration !== undefined && " · " + number(duration / 1000, 1) + t(" 秒", " s")}</span>}
   </li>;
 }
@@ -73,7 +74,7 @@ function ToolConfirmation({title, respond}: {title: string; respond: ToolCallMes
     catch { setFailed(true); }
     finally { setPending(false); }
   }
-  return <div className="mx-assistant-tool-confirm">
+  return <div className="mx-assistant-tool-confirm min-w-0 [&_button]:mr-1 [&_button]:mt-1">
     <p>{title}</p>
     <Button variant="secondary" disabled={pending || checking || !ready} onClick={() => void answer(false)}>{t("拒绝", "Decline")}</Button>
     <Button disabled={pending || checking || !ready} onClick={() => void answer(true)}>{t("确认", "Confirm")}</Button>

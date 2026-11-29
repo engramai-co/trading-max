@@ -2,19 +2,10 @@
    phone values over the surface files; 768px and wider keep their own. Tokens live in 01-foundation.css. */
 @media (max-width: 767px) {
   /* Sections sit 24px apart; a page heading sits 12px above its content. */
-  .mx-page,
   .mx-grid,
   .mx-grid-two,
   .mx-settings-content {
     gap: var(--mx-space-section);
-  }
-  .mx-page > .mx-page-heading {
-    gap: var(--mx-space-heading);
-    padding-bottom: 0;
-    margin-bottom: calc(var(--mx-space-heading) - var(--mx-space-section));
-  }
-  .mx-page > .mx-page-heading:not(.mx-page-tools) > div:first-child {
-    min-width: 0;
   }
   .mx-page .mx-page-heading h1:not(.sr-only) {
     font-size: var(--mx-text-page);
@@ -24,12 +15,8 @@
   .mx-page .mx-page-heading p {
     margin-top: var(--mx-space-tight);
   }
-  .mx-page .mx-page-actions {
-    gap: var(--mx-space-group);
-  }
   /* Panels: 16px inside and flat; a panel heading sits 12px above its content. */
-  .mx-page .mx-panel:not(.mx-bento, .mx-overview-portfolio),
-  .mx-bento > .mx-bento-cell {
+  .mx-page .mx-panel:not(.mx-bento, .mx-overview-portfolio) {
     padding: var(--mx-space-panel);
   }
   .mx-page .mx-panel,
@@ -73,7 +60,6 @@
     font-weight: 600;
     line-height: 1.45;
   }
-  .mx-content main,
   .mx-page :is(.mx-prose, .mx-help-body, .mx-form-help, .mx-body-copy, .mx-page-heading p, .mx-panel-heading p,
     .mx-company-description, .mx-business-description, .mx-business-excerpt, .mx-connection-card > p, .mx-health-hero p,
     .mx-setting-row p, .mx-danger-zone p, .mx-import-drop p, .mx-health-row p, .mx-details, .mx-job-list, .mx-job-outcomes,
@@ -89,7 +75,7 @@
     font-weight: 500;
     line-height: 1.5;
   }
-  .mx-page :is(strong, b, .mx-attention strong, .mx-option-chain .mx-strike, .mx-decision-watching,
+  .mx-page :is(strong, b, .mx-attention strong, .mx-option-chain .mx-strike,
     .mx-document-feed a, .mx-job-name > strong, .mx-inline-control[aria-pressed="true"],
     .mx-highlight-subject, .mx-rating-distribution strong, .mx-target-summary b, .mx-target-values .mx-target-primary,
     .mx-disclosure > summary, .mx-detail-value, .mx-price-levels strong) {
@@ -387,21 +373,13 @@
   .mx-page .mx-decision-review > .mx-metric-grid > .mx-metric {
     min-width: 0;
   }
-  /* The data status heading keeps its control beside the title. */
-  .mx-health-page > .mx-page-heading {
-    flex-direction: row;
-    align-items: center;
-    flex-wrap: wrap;
-  }
   .mx-page .mx-connection-card + .mx-connection-card {
     border-top: 1px solid var(--mx-border);
   }
   /* Phones use three weights: 400 text, 500 labels, 600 titles and figures. The role rules above set the rest. */
-  .mx-eyebrow,
   .mx-number,
   .mx-monogram,
   .mx-instrument strong,
-  .mx-timeline-entry h3,
   .mx-security-price strong {
     font-weight: 600;
   }
@@ -441,10 +419,6 @@
   }
   .mx-page .mx-attention {
     margin-top: 12px;
-  }
-  /* Tags, like info buttons, reach the 44px minimum and no further. */
-  .mx-page .mx-tag-help::after {
-    inset: min(0px, calc(50% - 22px));
   }
   /* A heading's info button reaches 11px below its title; the controls that wrap under the title sit 12px away. */
   .mx-page .mx-panel-heading {

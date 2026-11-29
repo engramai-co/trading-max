@@ -1,5 +1,6 @@
 "use client";
 import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { ResearchLensSnapshot, ResearchShell } from "@/lib/types";
@@ -15,6 +16,7 @@ import { industryName } from "./exposure-names";
 import { Bento, Facts, Metric, Panel, useCopy } from "./foundation";
 import Link from "./link";
 import { factIndex, metricNames } from "./research-facts";
+import { documentFeedClass, rankingLinkClass } from "./research-styles";
 import { filingTitle } from "./research-filings";
 import { useRouteState } from "./route-state";
 
@@ -32,7 +34,7 @@ export function businessExcerpt(summary: string): string {
 function LensTitle({ label, onOpen }: { label: string; onOpen: () => void }) {
   return (
     <Button variant="ghost"
-      className="mx-overview-title-action justify-start gap-1 border-0 px-3 text-start text-[length:inherit] font-[number:inherit] leading-[inherit] whitespace-normal"
+      className="mx-overview-title-action mx-[-12px] my-[min(0px,calc((1lh-var(--mx-action-size))/2))] justify-start text-balance gap-1 border-0 px-3 text-start text-[length:inherit] font-[number:inherit] leading-[inherit] whitespace-normal"
       onClick={onOpen}>
       {label}
       <ArrowRight size={16} aria-hidden="true" />
@@ -107,14 +109,14 @@ export function CompanyOverview({
         )}
       >
         {period && (
-          <div className="mx-metric-grid mx-overview-facts">
+          <div className="mx-metric-grid mx-overview-facts grid-cols-4 gap-y-7 phone-viewport:grid-cols-2 phone-viewport:gap-y-[var(--mx-space-items)]">
             {keys.flatMap((key) => {
               const value = get(period.id, key);
               if (value?.value == null) return [];
               return (
                 <Button
                   variant="ghost"
-                  className="mx-fact-button block min-w-0 border-0 p-0 text-start font-normal leading-[inherit] whitespace-normal"
+                  className="mx-fact-button [&_.mx-number]:overflow-x-auto [&_.mx-number]:whitespace-nowrap block min-w-0 border-0 p-0 text-start font-normal leading-[inherit] whitespace-normal"
                   key={key}
                   onClick={() => update({
                     view: "fundamentals",
@@ -160,20 +162,20 @@ export function CompanyOverview({
           ) : undefined
         }
       >
-        <p className="mx-company-sector">
+        <p className="mx-company-sector mb-3 text-[14px] leading-[1.7] font-medium">
           {classification.join(" / ")}
         </p>
         {summary && (
           <p
             id={descriptionId}
-            className={expandable && !expanded ? "mx-business-excerpt" : "mx-business-description"}
+            className={cn("my-3.5 leading-[1.7] wrap-anywhere phone-viewport:leading-[1.5]", expandable && !expanded ? "mx-business-excerpt line-clamp-4" : "mx-business-description text-pretty")}
             lang="en"
           >
             {expandable && !expanded ? excerpt + " …" : summary}
           </p>
         )}
         {(expandable || offerSummary) && (
-          <div className="mx-company-description-actions">
+          <div className="mx-company-description-actions -ms-mx-md flex flex-wrap items-center">
             {expandable && (
               <Button variant="ghost" className="h-auto whitespace-normal"
                 aria-expanded={expanded} aria-controls={descriptionId}
@@ -222,7 +224,7 @@ export function CompanyOverview({
             </strong>
           </Button>
         )}
-        <div className="mx-document-feed">
+        <div className={documentFeedClass}>
           {filings.map((f, i) => {
             const date = str(f.date).slice(0, 10);
             const displayDate = formatCalendarDate(date, locale);
@@ -244,7 +246,7 @@ export function CompanyOverview({
           bare
           className="mx-bento-wide"
           title={
-            <Link className="mx-ranking-link" href={`/holdings?q=${encodeURIComponent(data.ticker)}`}>
+            <Link className={rankingLinkClass} href={`/holdings?q=${encodeURIComponent(data.ticker)}`}>
               {t("我的敞口", "My exposure")}
               <ArrowRight size={16} aria-hidden="true" />
             </Link>

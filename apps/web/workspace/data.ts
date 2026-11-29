@@ -143,8 +143,8 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json();
 }
 /** Bound slow research reads without turning navigation cancellation into a timeout. */
-export function readApi<T>(path: string, signal: AbortSignal) {
-  return withTimeoutSignal(signal, 20_000, (combined) => api<T>(path, { signal: combined }));
+export function readApi<T>(path: string, signal: AbortSignal, priority?: RequestInit["priority"]) {
+  return withTimeoutSignal(signal, 20_000, (combined) => api<T>(path, { signal: combined, priority }));
 }
 export const jsonRequest = (method: string, body: unknown): RequestInit => ({
   method,
