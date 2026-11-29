@@ -335,7 +335,7 @@ def test_codex_resolver_returns_native_credential_source(
         assert resolved.to_model_connection().codex_credentials is source
         assert repr(source) not in repr(resolved)
 
-        def reject(self):
+        def reject(self, reference):
             raise ValueError("synthetic-private-error")
 
         monkeypatch.setattr(OAuthCredentialVault, "credential_source", reject)
@@ -541,7 +541,7 @@ def test_assistant_connection_can_test_a_stored_chatgpt_account(
 ) -> None:
     client, attempts, credentials = assistant_client
     source = object()
-    monkeypatch.setattr(OAuthCredentialVault, "credential_source", lambda self: source)
+    monkeypatch.setattr(OAuthCredentialVault, "credential_source", lambda self, reference: source)
     credentials.put("openai-codex:default", "synthetic-oauth")
     probe = f"{_provider_path('openai-codex')}/test"
     model = "gpt-5.6-luna"

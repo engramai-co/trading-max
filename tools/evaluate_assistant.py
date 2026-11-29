@@ -8,8 +8,10 @@ import argparse
 import asyncio
 import json
 import logging
+import sqlite3
 import sys
 from collections.abc import Callable, Sequence
+from contextlib import closing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory, gettempdir
@@ -71,6 +73,7 @@ from services.api.trading_max_api.llm_routing import (
 from services.api.trading_max_api.models import AssistantReasoning
 from services.api.trading_max_api.oauth import OAuthCredentialVault
 from services.api.trading_max_api.research import ResearchLedger
+from services.api.trading_max_api.settings import read_credential_reference
 from services.api.trading_max_api.watchlist import WatchlistStore
 from tools.assistant_eval_cases import SCENARIOS, Scenario, Tool, fixture_store
 from tools.assistant_eval_checks import (
@@ -228,9 +231,7 @@ def _connection(
     spec = provider_spec(provider)
     model = validate_model(spec, model)
     url = provider_base_url(spec, base_url)
-    key = credentials.get(spec.credential_ref)
-    if not (key and key.strip()) and spec.auth_method != "optional_api_key":
-        raise EvalConfigurationError("configure the selected provider in Settings first")
+    vault = None
     if spec.auth_method == "oauth":
         data_root = default_data_root()
         if data_root.is_relative_to(ROOT):
@@ -238,11 +239,29 @@ def _connection(
                 "set TRADING_MAX_DATA_ROOT to the configured workspace outside the repository "
                 "so OAuth refresh uses the same lock as the app"
             )
+        database_path = data_root / "trading_max.db"
+
+        def read_oauth_reference():
+            if not database_path.is_file():
+                return spec.credential_ref
+            with closing(sqlite3.connect(database_path.as_uri() + "?mode=ro", uri=True)) as db:
+                return read_credential_reference(db, spec.provider)
+
+        vault = OAuthCredentialVault(data_root, credentials)
+        try:
+            key = vault.read_selected(read_oauth_reference)
+        except sqlite3.Error:
+            raise EvalConfigurationError("could not read the configured OAuth reference") from None
+    else:
+        key = credentials.get(spec.credential_ref)
+    if not (key and key.strip()) and spec.auth_method != "optional_api_key":
+        raise EvalConfigurationError("configure the selected provider in Settings first")
+    if vault is not None:
         return ModelConnection(
             spec.provider,
             model,
             url,
-            codex_credentials=OAuthCredentialVault(data_root, credentials).credential_source(),
+            codex_credentials=vault.credential_source(read_oauth_reference),
         )
     return ModelConnection(spec.provider, model, url, api_key=key)
 

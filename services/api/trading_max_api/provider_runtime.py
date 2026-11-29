@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 from pydantic_ai import CancellationToken
@@ -74,10 +76,22 @@ def assistant_provider_credentials(
     spec: ProviderSpec,
     credentials: CredentialStore,
     fingerprint: str | None,
+    *,
+    select_oauth_reference: Callable[[], str | None] | None = None,
+    stop: threading.Event | None = None,
 ) -> tuple[str | None, OpenAICodexCredentialSource | None]:
     """Read an API key or obtain the credential source for a stored OAuth connection."""
+    vault = (
+        OAuthCredentialVault(settings.data_root, credentials)
+        if spec.auth_method == "oauth"
+        else None
+    )
     try:
-        key = credentials.get(spec.credential_ref)
+        key = (
+            vault.read_selected(select_oauth_reference, stop=stop)
+            if vault is not None
+            else credentials.get(spec.credential_ref)
+        )
     except CredentialStoreError:
         raise ProviderRuntimeError(
             "credential_store_unavailable",
@@ -88,7 +102,7 @@ def assistant_provider_credentials(
             "provider_not_configured",
             "configure the assistant provider in Settings",
         )
-    if spec.auth_method != "oauth":
+    if vault is None:
         if secret_fingerprint(key) != fingerprint:
             raise ProviderRuntimeError(
                 "assistant_settings_changed", "the saved key does not match the selected connection"
@@ -96,7 +110,7 @@ def assistant_provider_credentials(
         return key, None
     # OAuth grants rotate independently of integration metadata at the provider's pinned origin.
     try:
-        return None, OAuthCredentialVault(settings.data_root, credentials).credential_source()
+        return None, vault.credential_source(select_oauth_reference)
     except CredentialStoreError:
         raise ProviderRuntimeError(
             "credential_store_unavailable",
@@ -139,6 +153,7 @@ def resolve_assistant_connection(
     *,
     requested_route: str | None = None,
     background: bool = False,
+    stop: threading.Event | None = None,
 ) -> AssistantConnection:
     """Resolve the selected, consented assistant route using OS credentials.
 
@@ -176,7 +191,16 @@ def resolve_assistant_connection(
         (None, None)
         if spec.auth_method == "optional_api_key" and not integration.credential_fingerprint
         else assistant_provider_credentials(
-            settings, spec, credentials, integration.credential_fingerprint
+            settings,
+            spec,
+            credentials,
+            integration.credential_fingerprint,
+            select_oauth_reference=partial(
+                preferences.selected_credential_reference, route.provider
+            )
+            if spec.auth_method == "oauth"
+            else None,
+            stop=stop,
         )
     )
     before_request()
@@ -218,6 +242,8 @@ def make_provider_factory(
     settings: Settings,
     preferences: SettingsRepository,
     credentials: CredentialStore,
+    *,
+    stop: threading.Event | None = None,
 ) -> Callable[[str | None], Any]:
     """Return a provider factory shared by API and dedicated worker processes.
 
@@ -227,13 +253,15 @@ def make_provider_factory(
     loudly instead of silently spending a fake result in production.
     """
 
-    def credential_for(route: LLMRoute) -> tuple[str | None, CredentialStoreError | None]:
-        spec = PROVIDER_REGISTRY[route.provider]
-        integration = preferences.get_integration(route.provider)
+    def credential_for(
+        route: LLMRoute,
+        integration: IntegrationSummary | None,
+        read_credential: Callable[[], str | None],
+    ) -> tuple[str | None, CredentialStoreError | None]:
         if integration is not None and not integration.enabled:
             return None, None
         try:
-            secret = credentials.get(spec.credential_ref)
+            secret = read_credential()
         except CredentialStoreError as exc:
             secret = None
             credential_error: CredentialStoreError | None = exc
@@ -258,9 +286,23 @@ def make_provider_factory(
                     f"configured LLM route is invalid for {workload}: {exc}",
                 ) from exc
             route = parse_route(DEFAULT_ROUTE)
-        secret, credential_store_error = credential_for(route)
         spec = PROVIDER_REGISTRY[route.provider]
         integration = preferences.get_integration(route.provider)
+        vault = None
+        select_reference = None
+        if spec.auth_method == "oauth":
+            vault = OAuthCredentialVault(settings.data_root, credentials)
+            select_reference = partial(preferences.selected_credential_reference, route.provider)
+            # Startup can construct the manager before its lifespan is active.
+            # Defer a contended credential to a strict lookup in the worker.
+            read_credential = partial(vault.read_selected, select_reference, stop=stop, wait=strict)
+        else:
+            read_credential = partial(credentials.get, spec.credential_ref)
+        secret, credential_store_error = credential_for(route, integration, read_credential)
+        if strict and stop is not None and stop.is_set():
+            raise ProviderRuntimeError(
+                "credential_store_unavailable", "the service is shutting down"
+            )
         if not secret:
             if settings.llm_provider == "fake":
                 return _annotate_provider(
@@ -290,8 +332,8 @@ def make_provider_factory(
                 effective_route="fake/trading-max-fake-v1",
             )
 
-        if route.provider == "openai-codex":
-            provider = OAuthCredentialVault(settings.data_root, credentials).provider(route.model)
+        if vault is not None:
+            provider = vault.provider(route.model, select_reference=select_reference)
         else:
             provider = create_provider(
                 provider=route.provider,

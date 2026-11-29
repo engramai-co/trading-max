@@ -130,6 +130,7 @@ def create_app(
         research_enabled=settings.research_enabled,
     )
     credentials = credential_store or default_credential_store()
+    shutdown_event = threading.Event()
     oauth_login = OAuthLoginManager(
         OAuthCredentialVault(settings.data_root, credentials), preferences
     )
@@ -143,6 +144,7 @@ def create_app(
         settings,
         preferences,
         credentials,
+        stop=shutdown_event,
     )
 
     async def bind_assistant_model(*, background: bool = False) -> BoundModel:
@@ -153,6 +155,7 @@ def create_app(
                 preferences,
                 credentials,
                 background=background,
+                stop=shutdown_event,
             )
             model = build_model(connection.to_model_connection())
         except ProviderRuntimeError as exc:
@@ -165,7 +168,11 @@ def create_app(
     async def assistant_ready() -> dict[str, object]:
         try:
             connection = await asyncio.to_thread(
-                resolve_assistant_connection, settings, preferences, credentials
+                resolve_assistant_connection,
+                settings,
+                preferences,
+                credentials,
+                stop=shutdown_event,
             )
         except ProviderRuntimeError as exc:
             return {"ready": False, "code": exc.code, "provider": None, "model": None}
@@ -498,25 +505,40 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(lifespan_app: FastAPI) -> AsyncIterator[None]:
+        def report_bootstrap_error(exc: Exception) -> None:
+            bootstrap_error = f"{type(exc).__name__}: {exc}"
+            lifespan_app.state.bootstrap_error = bootstrap_error
+            logger.error("bootstrap failed", extra={"error": bootstrap_error}, exc_info=exc)
+
+        def submit_initial_analysis(run_id: str) -> None:
+            try:
+                try:
+                    analysis.latest(lens="daily_cio_brief", snapshot_run_id=run_id)
+                except FileNotFoundError:
+                    if not shutdown_event.is_set():
+                        analysis.submit(snapshot_run_id=run_id, trigger="snapshot")
+            except ProviderRuntimeError as exc:
+                if not shutdown_event.is_set():
+                    logger.warning(
+                        "initial analysis deferred until a provider is configured",
+                        extra={"provider_error_code": exc.code},
+                    )
+            except Exception as exc:
+                if not shutdown_event.is_set():
+                    report_bootstrap_error(exc)
+
+        bootstrap_worker = None
         try:
             manifest = store.ensure_bootstrap()
             if analysis.enabled:
-                try:
-                    analysis.latest(
-                        lens="daily_cio_brief",
-                        snapshot_run_id=manifest.run_id,
-                    )
-                except FileNotFoundError:
-                    try:
-                        analysis.submit(
-                            snapshot_run_id=manifest.run_id,
-                            trigger="snapshot",
-                        )
-                    except ProviderRuntimeError as exc:
-                        logger.warning(
-                            "initial analysis deferred until a provider is configured",
-                            extra={"provider_error_code": exc.code},
-                        )
+                worker = threading.Thread(
+                    target=submit_initial_analysis,
+                    args=(manifest.run_id,),
+                    name="trading-max-analysis-bootstrap",
+                    daemon=True,
+                )
+                worker.start()
+                bootstrap_worker = worker
             threading.Thread(
                 target=prewarm_research,
                 name="trading-max-research-prewarm",
@@ -539,12 +561,7 @@ def create_app(
                 },
             )
         except Exception as exc:
-            bootstrap_error = f"{type(exc).__name__}: {exc}"
-            lifespan_app.state.bootstrap_error = bootstrap_error
-            logger.exception(
-                "bootstrap failed",
-                extra={"error": bootstrap_error},
-            )
+            report_bootstrap_error(exc)
         # Fresh installations can start before the worker publishes a snapshot.
         # Keep the scheduling services alive so Settings can enable them later
         # without requiring an API restart. Disabled schedules do no work.
@@ -553,6 +570,7 @@ def create_app(
         performance_scheduler.start()
         alert_monitor.start()
         sector_monitor.start()
+        oauth_login.start_cleanup()
 
         def background_permitted() -> bool:
             current = preferences.get_assistant_preferences()
@@ -571,30 +589,41 @@ def create_app(
         try:
             yield
         finally:
+            shutdown_event.set()
+            logger.info("service stopping")
+            dashboard_prewarm_stop.set()
+            worker_deadline = jobs.request_stop()
+            oauth_login.request_stop(deadline=worker_deadline)
             brief_task.cancel()
             with suppress(asyncio.CancelledError):
                 await brief_task
-        logger.info("service stopping")
-        dashboard_prewarm_stop.set()
-        worker_deadline = jobs.request_stop()
-        for service in (
-            scheduler,
-            intraday_scheduler,
-            performance_scheduler,
-            alert_monitor,
-            sector_monitor,
-        ):
-            if settings.embedded_worker:
-                service.close(timeout=max(0.0, worker_deadline - time.monotonic()))
-            else:
-                service.close()
-        workers_stopped = jobs.close(deadline=worker_deadline)
-        if workers_stopped:
-            analysis.close()
-        oauth_login.close()
-        assistant_database.close()
-        if workers_stopped:
-            preferences.close()
+            for service in (
+                scheduler,
+                intraday_scheduler,
+                performance_scheduler,
+                alert_monitor,
+                sector_monitor,
+            ):
+                if settings.embedded_worker:
+                    service.close(timeout=max(0.0, worker_deadline - time.monotonic()))
+                else:
+                    service.close()
+            workers_stopped = jobs.close(deadline=worker_deadline)
+            if bootstrap_worker is not None:
+                bootstrap_worker.join(timeout=max(0.0, worker_deadline - time.monotonic()))
+                if bootstrap_worker.is_alive():
+                    logger.warning("initial analysis is still finishing")
+                    workers_stopped = False
+            if workers_stopped:
+                analysis.close()
+            oauth_stopped = oauth_login.close(deadline=worker_deadline)
+            assistant_database.close()
+            if (
+                workers_stopped
+                and oauth_stopped
+                and not preferences.close(deadline=worker_deadline)
+            ):
+                logger.warning("Settings database cleanup exceeded the shutdown deadline")
 
     app = FastAPI(
         title="Trading Max Portfolio API",
@@ -628,6 +657,7 @@ def create_app(
     app.state.retained_history_reader = HistoryReader(store, retained=True)
     app.state.settings_repository = preferences
     app.state.credential_store = credentials
+    app.state.shutdown_event = shutdown_event
     app.state.oauth_login = oauth_login
     app.state.jobs = jobs
     app.state.watchlist = watchlist

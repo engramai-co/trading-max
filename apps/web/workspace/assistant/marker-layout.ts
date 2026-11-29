@@ -5,7 +5,7 @@ export const markerHeadroom = 80;
 
 export function placeMarkers(points: Anchor[], height: number) {
   const placed: (Anchor & {y: number})[] = [];
-  for (const point of [...points].sort((a,b) => a.high-b.high)) {
+  for (const point of points.toSorted((a, b) => a.high - b.high)) {
     const initial = Math.max(10, Math.min(height - 10, point.high - 13));
     const nearby = placed.filter(other => Math.abs(other.x - point.x) < 28);
     const candidates = [initial, ...nearby.flatMap(other => [other.y - 28, other.y + 28])];

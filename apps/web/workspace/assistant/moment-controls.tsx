@@ -34,7 +34,7 @@ export function useKeyMoments(security: PriceObject | null, start: string, end: 
   const button = useRef<HTMLButtonElement | null>(null);
   const data = enabled ? result.data?.data : null;
   const items = data && data.published_series_id === security?.published_series_id && data.start === start && data.end === end
-    ? [...data.items].sort((a, b) => a.date.localeCompare(b.date)).slice(0, 3).map(({ date }, i) => ({ date, number: i + 1 })) : [];
+    ? data.items.toSorted((a, b) => a.date.localeCompare(b.date)).slice(0, 3).map(({ date }, i) => ({ date, number: i + 1 })) : [];
   const current = selected?.key === key ? items.find(m => m.date === selected.date) : undefined;
   function open(date: string, trigger: HTMLButtonElement) {
     button.current = trigger;
