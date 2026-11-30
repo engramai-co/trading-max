@@ -64,7 +64,7 @@ test.describe("research section navigation", () => {
     await analystFixture(page);
   });
 
-  test("a narrow section rail fits the sticky statement header offset at 125% text", async ({ page }) => {
+  test("a narrow section rail fits the sticky statement header offset at 125% text", async ({ page, browserName }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/research?ticker=AAPL&view=fundamentals");
     await page.addStyleTag({ content: "html { font-size: 125% !important; }" });
@@ -81,6 +81,16 @@ test.describe("research section navigation", () => {
     })).toEqual({ railHeight: 45, headerOffset: 45 });
     await expect(rail.getByRole("link").first()).toHaveCSS("padding", "12px 4px");
     await expect(page.locator(".mx-reading-sections")).toHaveCSS("row-gap", "20px");
+
+    const header = table.locator("thead");
+    const pinnedCell = header.locator("th").first();
+    // WebKit computes table sections as static even when they are positioned.
+    await expect(header).toHaveCSS("position", browserName === "webkit" ? "static" : "relative");
+    await expect(pinnedCell).toHaveCSS("position", "sticky");
+    await page.emulateMedia({ media: "print" });
+    await expect(header).toHaveCSS("position", "static");
+    await expect(header).toHaveCSS("translate", "none");
+    await expect(pinnedCell).toHaveCSS("position", "static");
   });
 
   test("a single-period statement fits a 310px phone scrollport", async ({ page }) => {
@@ -506,7 +516,9 @@ test.describe("research section navigation", () => {
       } else {
         await expect(summary).toContainText("£9.00");
         await expect(summary).not.toContainText("%");
-        await expect(summary.getByText("Price comparison unavailable")).toHaveAttribute("data-slot", "badge");
+        const badge = summary.getByText("Price comparison unavailable");
+        await expect(badge).toHaveAttribute("data-slot", "badge");
+        await expect(badge).toHaveCSS("max-inline-size", "100%");
         // The target aligns with the last verified close, even though the later spot comparison is unavailable.
         await expect(page.getByText("Forward target snapshot")).toBeVisible();
         await expect(page.locator(".mx-target-chart-heading time")).toHaveAttribute("datetime", days[0]);
@@ -514,7 +526,10 @@ test.describe("research section navigation", () => {
       }
       const details = page.getByRole("button", { name: "Price target details" });
       await details.press("Enter");
-      await expect(page.getByRole("table", { name: "Price target details" })).toBeVisible();
+      const table = page.getByRole("table", { name: "Price target details" });
+      await expect(table).toBeVisible();
+      await expect(table).toHaveCSS("border-collapse", "collapse");
+      await expect(table).toHaveCSS("font-size", "12px");
       await details.press("Space");
       await expect(details).toBeFocused();
       await expect(details).toHaveAttribute("aria-expanded", "false");
@@ -1015,6 +1030,16 @@ test.describe("research section navigation", () => {
     const chart = page.getByRole("group", { name: "Complete-year dividends per share" });
     const records = page.getByText("Ex-dividend records", { exact: true }).first();
     await expect(records).toBeAttached();
+    const highlight = await records.evaluate(node => {
+      const property = "-webkit-tap-highlight-color";
+      return {
+        disclosure: getComputedStyle(node.closest("summary")!).getPropertyValue(property),
+        native: getComputedStyle(document.documentElement).getPropertyValue(property),
+        button: getComputedStyle(document.querySelector("button")!).getPropertyValue(property),
+      };
+    });
+    expect(highlight.disclosure).toBe(highlight.native);
+    expect(highlight.disclosure).not.toBe(highlight.button);
     await expect(chart).toHaveCount(0);
     await records.scrollIntoViewIfNeeded();
     await expect(chart).toHaveAttribute("data-tm-chart-ready", "true");
@@ -1077,6 +1102,7 @@ test.describe("research section navigation", () => {
       await records.press("Enter");
     }
     await index.getByRole("link", { name: "Segments" }).click();
+    await expect(page.locator("#research-business h2").first()).toBeFocused();
     const segment = page.getByRole("region", { name: "Segment revenue details" }).getByRole("button").first();
     await segment.press("Enter");
     await expect(segment).toHaveAttribute("aria-pressed", "true");

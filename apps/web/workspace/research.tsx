@@ -575,7 +575,7 @@ function SecurityResearchWorkspace() {
         </>
       ) : (
         <div
-          className="mx-research-layout min-w-0 data-[pinned]:grid data-[pinned]:grid-cols-[228px_minmax(0,1fr)] data-[pinned]:[align-items:start] data-[pinned]:gap-[22px]"
+          className="min-w-0 compact-viewport:grid-cols-1 data-[pinned]:grid data-[pinned]:grid-cols-[228px_minmax(0,1fr)] data-[pinned]:[align-items:start] data-[pinned]:gap-[22px]"
           data-pinned={(pinned && wide) || undefined}
         >
           {pinned && wide && (
@@ -587,7 +587,7 @@ function SecurityResearchWorkspace() {
               {universe}
             </aside>
           )}
-          <div className="mx-research-content flex min-w-0 flex-col gap-5 phone-viewport:gap-[var(--mx-space-section)] [&>.mx-grid]:items-stretch [&>.mx-overview-context]:items-start">
+          <div className="mx-research-content flex min-w-0 flex-col gap-5 phone-viewport:gap-[var(--mx-space-section)] phone-viewport:[&>.mx-security-panel]:mb-[calc(var(--mx-space-heading)-var(--mx-space-section))] phone-viewport:[&>.mx-tab-scope>.mx-tabs]:mb-[calc(var(--mx-space-heading)-var(--mx-space-section))] [&>.mx-grid]:items-stretch [&>.mx-overview-context]:items-start">
             {candidates.length ? (
               <Panel title={t("选择上市地", "Choose a listing")}>
                 <div className="flex flex-col gap-mx-md">

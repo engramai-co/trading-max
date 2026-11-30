@@ -70,14 +70,13 @@ export function SectorMarketSwitch<T extends string>({ value, onChange, options,
     />
   );
   return (
-    <div className="mx-sector-market-overflow flex items-center gap-2">
+    <div className="flex items-center gap-2">
       <Segments label={label} value={value} onChange={onChange} options={fixed} shortcuts />
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger render={
           <Button
             variant="outline"
             aria-label={t("更多市场", "More markets") + (selected ? `: ${selected.label}` : "")}
-            data-selected-market={selected ? "" : undefined}
           >
             {selected?.label ?? t("更多", "More")}
             <ChevronDown size={16} aria-hidden="true" />

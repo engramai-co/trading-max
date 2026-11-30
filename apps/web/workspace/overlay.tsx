@@ -134,7 +134,13 @@ export function WorkspacePersistentSheet({
         initialFocus={initialFocus} finalFocus={finalFocus}>
         <OverlayPopupContainer.Provider value={popup}>{children}</OverlayPopupContainer.Provider>
       </SheetSurface>
-      <div ref={keyboardFill} className="mx-assistant-keyboard-fill" aria-hidden="true" />
+      <div ref={keyboardFill} className={[
+        "mx-assistant-keyboard-fill hidden",
+        "dock-viewport:data-keyboard:fixed dock-viewport:data-keyboard:[inset-inline:0] dock-viewport:data-keyboard:block",
+        "dock-viewport:data-keyboard:[inset-block-start:calc(var(--assistant-viewport-top)+var(--assistant-viewport-height))]",
+        "dock-viewport:data-keyboard:[block-size:var(--assistant-keyboard-cover)] dock-viewport:data-keyboard:z-(--z-dialog)",
+        "dock-viewport:data-keyboard:pointer-events-none dock-viewport:data-keyboard:bg-card",
+      ].join(" ")} aria-hidden="true" />
     </SheetPortal>
   </Sheet>;
 }
@@ -171,9 +177,12 @@ function Overlay({
   const Title = { dialog: DialogTitle, alert: AlertDialogTitle, sheet: SheetTitle, drawer: DrawerTitle }[kind];
   const Close = { dialog: DialogClose, alert: AlertDialogClose, sheet: SheetClose, drawer: DrawerClose }[kind];
   const heading = <>
-    <div data-slot="dialog-header" className={cn("tm-overlay-header flex flex-none items-center justify-between min-w-0 gap-2",
-      headerClassName)}>
-      <Title className="tm-overlay-title min-w-0 wrap-anywhere">{title}</Title>
+    <div data-slot="dialog-header" className={cn(
+      "tm-overlay-header flex flex-none items-center justify-between min-w-0 gap-2",
+      "p-[var(--tm-overlay-padding,16px)] pe-[calc(var(--tm-overlay-padding,16px)-5px)] [&.sr-only]:p-0",
+      headerClassName,
+    )}>
+      <Title className="tm-overlay-title m-0 min-w-0 wrap-anywhere">{title}</Title>
       {headerActions}
       {!hideClose && <Close
         disabled={preventDismiss}
@@ -181,7 +190,7 @@ function Overlay({
         render={<CloseButton data-overlay-close="" className={cn("ms-auto", closeClassName)} aria-label={closeLabel ?? (locale === "zh" ? "关闭" : "Close")} />}
       />}
     </div>
-    <div className={cn("tm-overlay-body min-h-0 overscroll-contain", bodyClassName)}>
+    <div className={cn("tm-overlay-body min-h-0 overflow-auto overscroll-contain px-[var(--tm-overlay-padding,16px)] pb-[var(--tm-overlay-padding,16px)]", bodyClassName)}>
       <OverlayPopupContainer.Provider value={popup}>{children}</OverlayPopupContainer.Provider>
     </div>
   </>;

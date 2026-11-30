@@ -1132,6 +1132,25 @@ test.describe("expectations timing", () => {
   }
 });
 
+test("selected valuation scenarios show an outline on keyboard focus in forced colors", async ({ page, browserName }) => {
+  test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local preview.");
+  test.skip(browserName !== "chromium", "Uses Chromium's forced-color emulation.");
+  await page.emulateMedia({ forcedColors: "active" });
+  await synthetic(page, false);
+  await page.goto("/research?ticker=SYNT&view=valuation");
+  const selected = page.locator('.mx-scenario-cards button[aria-pressed="true"]');
+  await expect(selected).toBeVisible();
+  await expect(selected).not.toBeFocused();
+  await expect(selected).toHaveCSS("outline-style", "none");
+  await expect(selected).toHaveCSS("outline-offset", "-2px");
+
+  await page.keyboard.press("Tab");
+  await selected.focus();
+  await expect(selected).toHaveCSS("outline-style", "solid");
+  await expect(selected).toHaveCSS("outline-width", "2px");
+  await expect(selected).toHaveCSS("outline-offset", "2px");
+});
+
 for (const locale of ["en", "zh"] as const) {
   test(`disclose a floored valuation and distinguish an unverified share unit · ${locale}`, async ({ page, isMobile }) => {
     test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local preview.");
@@ -2508,13 +2527,15 @@ test.describe("research notes", () => {
 
     const note = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "New thesis" }) });
     await note.getByRole("button", { name: "Edit" }).click();
-    await thesis.fill("Second save");
+    const revisedThesis = "Second\tsave";
+    await thesis.fill(revisedThesis);
     const updated = page.waitForRequest((request) => request.method() === "PUT" && request.url().endsWith("/journal/note-2"));
     await save.click();
     expect((await updated).postDataJSON()).toMatchObject({ expectedRevision: 1 });
     await expect(dialog).toHaveCount(0);
     expect(journal.notes).toHaveLength(2);
-    expect(journal.notes[1].revisions.at(-1)).toMatchObject({ revision: 2, content: { thesis: "Second save" } });
+    expect(journal.notes[1].revisions.at(-1)).toMatchObject({ revision: 2, content: { thesis: revisedThesis } });
+    await expect(note.locator(".mx-preserve-lines")).toHaveCSS("tab-size", "8");
   });
 
   test("a committed new note cannot be restored as a draft on reload during journal refetch", async ({ page }) => {

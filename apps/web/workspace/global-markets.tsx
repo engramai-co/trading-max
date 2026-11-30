@@ -263,7 +263,6 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
       const mapHeight = touchMap && svg
         ? svg.bottom - bounds.top + parseFloat(getComputedStyle(host).paddingBottom)
         : bounds.height;
-      card.style.setProperty("--market-inspection-height", `${Math.max(0, mapHeight - 16)}px`);
       const height = touchMap ? Math.max(card.offsetHeight, card.scrollHeight + 2) : card.offsetHeight;
       const next = placeInspection(anchor, { width: card.offsetWidth, height },
         { width: bounds.width, height: mapHeight }, labels, touchMap);
@@ -449,8 +448,11 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
         </svg>
         {inspection && <div
           ref={popover} id="mx-global-inspection" className={cn(
-            "mx-global-inspection tm-floating-surface absolute z-(--z-popover) box-border grid w-max gap-[4px] p-mx-md",
-            "min-w-[min(168px,calc(100%-16px))] wrap-anywhere text-[12px] leading-[1.4] tabular-nums",
+            "mx-global-inspection absolute z-(--z-popover) box-border grid w-max gap-[4px] p-mx-md",
+            "min-w-[min(168px,calc(100%-16px))] [max-inline-size:var(--available-width,calc(100vw-24px))] [max-block-size:var(--available-height,100dvh)]",
+            "overflow-auto overscroll-contain rounded-(--radius-popover) [border:var(--mx-overlay-edge)] bg-popover text-popover-foreground shadow-(--shadow-popover)",
+            "[transform-origin:var(--transform-origin)] motion-safe:[transition:opacity_var(--motion-base),transform_var(--motion-base)] motion-reduce:[transition:opacity_var(--motion-base)]",
+            "wrap-anywhere text-[12px] leading-[1.4] tabular-nums",
             // A tapped card scrolls clear of the phone dock when the map runs under it.
             "[scroll-margin:12px_12px_calc(var(--mx-mobile-dock-height,0px)+env(safe-area-inset-bottom)+12px)]",
             "data-[below-map]:static data-[below-map]:mt-[8px] data-[below-map]:max-h-[60dvh] data-[below-map]:[justify-self:end]",

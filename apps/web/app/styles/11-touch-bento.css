@@ -12,55 +12,10 @@
     padding-block: 10px;
   }
 }
-/* Segment geometry shares the cascade with the chart, review and market layouts. */
-@media (pointer: coarse) {
-  .mx-segments {
-    /* Equal cells as wide as the longest label (measured by Segments). */
-    --mx-segment-cell: max(44px, calc(var(--mx-segment-label, 24px) + 20px));
-    flex-wrap: wrap;
-    gap: 0;
-    padding: 0;
-  }
-  .mx-segments button {
-    flex: 1 0 0;
-    min-width: var(--mx-segment-cell);
-    min-height: 44px;
-    padding: 7px 10px;
-  }
-  .mx-segments[data-overlong-label] > button {
-    min-width: min(100%, var(--mx-segment-cell));
-  }
-}
 @media (pointer: coarse) and (max-width: 767px) {
   .mx-period-control {
     width: 100%;
   }
-}
-/* The compact chart's seven price ranges follow the same rule: one row while seven 44px cells fit, else four and three. */
-@media (pointer: coarse) and (max-width: 767px) {
-  /* Full width first: a content-sized row would measure as empty once it becomes the container. */
-  .mx-price-tools {
-    width: 100%;
-    container: mx-price-tools / inline-size;
-  }
-}
-/* Seven 44px cells and the control's 1px border on each side. */
-@container mx-price-tools (width < 310px) {
-  .mx-price-tools > .mx-segments:has(> button:nth-of-type(7)):not(:has(> button:nth-of-type(8))) {
-    width: 100%;
-  }
-  .mx-price-tools > .mx-segments:has(> button:nth-of-type(7)):not(:has(> button:nth-of-type(8))) > button {
-    flex: 1 0 25%;
-  }
-}
-.mx-security-panel .mx-security-price strong {
-  display: inline;
-}
-.mx-security-panel .mx-security-change {
-  display: inline;
-  margin-left: 10px;
-  font-size: 14px;
-  font-weight: 600;
 }
 .mx-period-control {
   display: flex;
@@ -75,61 +30,6 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.mx-period-figure {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  margin: -6px 0 14px;
-}
-.mx-period-figure strong {
-  font-size: 24px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.mx-period-figure > span {
-  color: var(--mx-muted);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-.mx-period-figure .mx-text-link {
-  margin-left: auto;
-}
-.mx-ranking-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-.mx-ranking-link:hover {
-  color: var(--mx-brand);
-}
-.mx-ranking-link:focus-visible {
-  outline: 2px solid var(--mx-brand);
-  outline-offset: 2px;
-  border-radius: 3px;
-}
-.mx-weight {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--mx-ink);
-  font-variant-numeric: tabular-nums;
-}
-.mx-weight .mx-mini-bar {
-  width: 48px;
-}
-.mx-return-table {
-  margin-top: 16px;
-}
-.mx-return-table tbody th {
-  color: var(--mx-ink);
-  font-weight: 550;
-  background: transparent;
-}
 .mx-table th small {
   display: block;
   margin-top: 2px;
@@ -137,9 +37,6 @@
   font-weight: 400;
   letter-spacing: 0;
   color: var(--mx-muted);
-}
-.mx-warning-text {
-  color: var(--mx-warning);
 }
 .mx-account-card .mx-form-help {
   margin: 6px 0 0;
@@ -168,94 +65,5 @@
 @media (max-width: 700px) {
   .mx-period-control {
     justify-content: flex-start;
-  }
-  .mx-period-figure .mx-text-link {
-    margin-left: 0;
-  }
-}
-.mx-reconcile {
-  gap: 0 48px;
-}
-.mx-reconcile > .mx-facts > div:last-child {
-  border-bottom: 1px solid var(--mx-border);
-}
-@media (max-width: 959px) {
-  .mx-reconcile > .mx-facts:last-child > div:last-child {
-    border: 0;
-  }
-}
-@media (min-width: 960px) {
-  .mx-reconcile > .mx-facts > div:last-child {
-    border: 0;
-  }
-}
-/* Inline trends and the pointer-only security preview. */
-.mx-financial-table .mx-spark-cell,
-.mx-statements .mx-spark-cell {
-  width: 1%;
-  padding-inline: 16px 20px;
-}
-.mx-peek-target {
-  min-width: 0;
-}
-.mx-peek {
-  width: 240px;
-  padding: 10px 12px 4px;
-  border: var(--mx-overlay-edge);
-  border-radius: var(--mx-overlay-radius);
-  background: var(--mx-overlay-bg);
-  box-shadow: var(--mx-overlay-elevation);
-  color: var(--mx-ink);
-}
-.mx-peek-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-  font-size: 12px;
-  color: var(--mx-muted);
-}
-.mx-peek-head strong {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--mx-ink);
-  font-size: 16px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-/* The price's source or time differs from the row's; the price's accessible name says how. */
-.mx-peek-flag {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--mx-warning);
-}
-.mx-peek .mx-sparkline,
-.mx-peek-skeleton {
-  margin: 8px 0 2px;
-}
-.mx-peek-skeleton {
-  height: 44px;
-  border-radius: 6px;
-  background: var(--mx-soft);
-}
-.mx-peek .mx-facts > div {
-  padding: 6px 0;
-}
-/* Look-through pages: the pager takes the row's free width, so narrow rows switch to « ‹ 2 / 44 › ». */
-.mx-exposure-paging > nav {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.mx-exposure-paging-top {
-  margin: 0 0 4px;
-  scroll-margin-block-start: 24px;
-}
-@media (max-width: 767px) {
-  /* Phones: the pager takes its own row and 显示全部 sits below it. */
-  .mx-exposure-paging > nav {
-    flex-basis: 100%;
   }
 }

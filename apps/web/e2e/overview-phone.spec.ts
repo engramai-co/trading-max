@@ -432,6 +432,22 @@ test.describe("overview on phones", () => {
     expect(bounds).toMatchObject({ lines: 1, amountInside: true, percentBelow: true, pageOverflow: 0 });
   });
 
+  test("estimate tags preserve their minimum block sizes on narrow fine and coarse pointer layouts", async ({ page, isMobile }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await prepare(page, "en", { estimated: true });
+    await page.goto("/?scope=invest&range=1D");
+
+    const pointer = isMobile ? "coarse" : "fine";
+    expect(await page.evaluate(value => matchMedia(`(pointer: ${value})`).matches, pointer)).toBe(true);
+    const lead = page.locator(".mx-overview-lead-figure > .mx-tag-help");
+    const history = page.locator(".mx-overview-history .mx-period-figure > .mx-tag-help");
+    await expect(lead).toBeVisible();
+    await expect(history).toBeAttached();
+    await expect(history).toBeHidden();
+    await expect.soft(lead).toHaveCSS("min-block-size", isMobile ? "44px" : "40px");
+    await expect(history).toHaveCSS("min-block-size", "44px");
+  });
+
   test("the visible P&L figure and chart identify reconstructed observations", async ({ page, isMobile }) => {
     await prepare(page, "en", { estimated: true });
     await page.goto("/?scope=invest&range=1D");

@@ -1,5 +1,6 @@
 "use client";
 
+import { financialTableClass, researchUnitClass } from "./research-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import type { ResearchLensSnapshot } from "@/lib/types";
 import { useQuery } from "@tanstack/react-query";
@@ -259,7 +260,7 @@ export function Seasonality({ data, revision, printing }: {
           </div>
         )}
         <div className="mx-toolbar">
-          <span className="mx-unit">
+          <span className={researchUnitClass}>
             {matrix.length
               ? sampleMonths.length
                 ? `${sampleMonths[0]} — ${sampleMonths.at(-1)}`
@@ -290,6 +291,9 @@ export function Seasonality({ data, revision, printing }: {
                 variant="ghost"
                 className={cn(
                   "mx-month-cell block min-w-0 rounded-[var(--radius-heat-tile)] bg-[var(--mx-month-fill)] leading-[inherit] px-[3px] py-3.5 font-normal max-phone:py-3",
+                  "[--mx-month-fill:var(--muted)] data-[tone=up]:[--mx-month-fill:var(--heat-gain-subtle)] data-[tone=down]:[--mx-month-fill:var(--heat-loss-subtle)]",
+                  "supports-[background:color-mix(in_oklab,red,blue)]:data-[tone=up]:[--mx-month-fill:color-mix(in_oklab,var(--gain)_9%,var(--card))]",
+                  "supports-[background:color-mix(in_oklab,red,blue)]:data-[tone=down]:[--mx-month-fill:color-mix(in_oklab,var(--loss)_9%,var(--card))]",
                   "[&:not(:disabled):not([aria-disabled='true'])]:hover:bg-[var(--mx-month-fill)] hover:enabled:outline hover:enabled:outline-1 hover:enabled:outline-offset-2 hover:enabled:outline-border",
                   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                   "aria-pressed:border-link disabled:cursor-default disabled:opacity-55",
@@ -476,7 +480,7 @@ function SeasonalityMatrix({ years, months, cells, onMonth }: {
       ?.querySelector<HTMLButtonElement>(`[data-month-cell="${targetYear}-${targetMonth}"]`)?.focus();
   };
   return (
-    <Table containerProps={{ className: "mx-table-scroll", tabIndex: -1 }} label={t("年份与月份收益矩阵", "Year-by-month return matrix")} className="mx-financial-table mx-season-table">
+    <Table containerProps={{ className: "mx-table-scroll", tabIndex: -1 }} label={t("年份与月份收益矩阵", "Year-by-month return matrix")} className={financialTableClass + " mx-season-table"}>
       <TableHeader>
         <TableRow>
           <TableHead scope="col">{t("年份", "Year")}</TableHead>

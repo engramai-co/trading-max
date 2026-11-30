@@ -16,9 +16,28 @@ export type CommandResult = Omit<SearchResult, "group"> & {
   replace?: boolean;
 };
 
+const dialogClass = [
+  "tm-command-dialog [--command-size:2.5rem] pointer-coarse:[--command-size:2.75rem]",
+  "[--command-top:var(--tm-overlay-padding)] [--command-bottom:var(--tm-overlay-padding)] [--command-left:var(--tm-overlay-padding)] [--command-right:var(--tm-overlay-padding)]",
+  "dock-viewport:[--command-top:max(var(--tm-overlay-padding),var(--shell-safe-top))] dock-viewport:[--command-bottom:max(var(--tm-overlay-padding),var(--shell-safe-bottom))]",
+  "dock-viewport:[--command-left:max(var(--tm-overlay-padding),var(--shell-safe-left))] dock-viewport:[--command-right:max(var(--tm-overlay-padding),var(--shell-safe-right))]",
+  "dock-viewport:[inset:var(--command-viewport-top,0px)_0_auto] dock-viewport:w-full dock-viewport:max-h-none",
+  "dock-viewport:[border:0] dock-viewport:rounded-none dock-viewport:[--tm-dialog-transform:none]",
+  "dock-viewport:h-screen dock-viewport:supports-[height:100dvh]:h-[min(100dvh,var(--command-viewport-height,100dvh))]",
+].join(" ");
+
+const resultClass = [
+  "flex cursor-pointer items-center gap-[12px] [min-block-size:var(--command-size)] px-[12px] py-[10px] has-[small]:py-[12px] rounded-(--radius-menu-item) text-foreground",
+  "[&>svg]:flex-none hover:bg-accent data-[selected=true]:bg-selection",
+  "data-[selected=true]:[outline:2px_solid_var(--ring)] data-[selected=true]:outline-offset-[-2px] forced-colors:data-[selected=true]:outline-[Highlight]",
+].join(" ");
+
+const statusLineClass = "flex flex-none gap-[8px] text-muted-foreground text-[0.75rem]";
+const statusClass = `${statusLineClass} items-center flex-wrap [margin-block:12px] wrap-anywhere`;
+
 function SearchHighlight({ text, query }: { text: string; query: string }) {
   return highlightParts(text, query).map((part, index) => part.match
-    ? <mark key={index}>{part.text}</mark>
+    ? <mark key={index} className="bg-transparent text-link font-bold">{part.text}</mark>
     : <Fragment key={index}>{part.text}</Fragment>);
 }
 
@@ -114,15 +133,15 @@ export function CommandPalette({
       }}
       title={searchLabel}
       hideClose
-      className="tm-command-dialog"
+      className={dialogClass}
       headerClassName="sr-only"
-      bodyClassName="tm-command-body"
+      bodyClassName="relative flex flex-auto flex-col [padding:var(--command-top)_var(--command-right)_var(--command-bottom)_var(--command-left)]"
       width={600}
     >
       <StatusMessage message={announcement} />
       <Command
         ref={fitMobileViewport}
-        className="tm-command"
+        className="flex flex-col [min-block-size:calc(var(--command-size)+5rem)] [min-inline-size:0]"
         label={searchLabel}
         shouldFilter={false}
         value={selected}
@@ -130,7 +149,7 @@ export function CommandPalette({
         disablePointerSelection
         vimBindings={false}
       >
-        <div className="tm-command-search" role="search" aria-label={searchLabel}>
+        <div data-slot="command-search" className="flex-none [margin-inline-end:calc(var(--command-size)+8px)]" role="search" aria-label={searchLabel}>
           <CommandInput
             {...searchInputHints}
             ref={input}
@@ -163,9 +182,15 @@ export function CommandPalette({
             }}
           />
         </div>
-        <CommandList className="tm-command-list" label={t("搜索结果", "Search results")}>
+        <CommandList
+          className="my-[16px] mx-[-5px] [max-block-size:370px] overflow-auto overscroll-contain dock-viewport:flex-auto dock-viewport:[max-block-size:none] [&_[cmdk-list-sizer]]:grid [&_[cmdk-list-sizer]]:gap-[3px]"
+          label={t("搜索结果", "Search results")}
+        >
           {Array.from(grouped, ([group, items]) => (
-            <CommandGroup key={group} heading={groups[group]}>
+            <CommandGroup
+              key={group} heading={groups[group]}
+              className="[&_[cmdk-group-heading]]:[padding:12px_12px_8px] [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:text-[0.75rem] [&_[cmdk-group-heading]]:font-[550] [&:first-child_[cmdk-group-heading]]:pt-0 [&_[cmdk-group-items]]:grid [&_[cmdk-group-items]]:gap-[3px]"
+            >
               {items.map((item) => (
                 <CommandItem
                   key={item.href}
@@ -173,11 +198,11 @@ export function CommandPalette({
                   asChild
                   onSelect={() => onSelect(item, keyboard.current)}
                 >
-                  <div id={id + encodeURIComponent(item.href)} onMouseDown={(event) => event.preventDefault()}>
+                  <div className={resultClass} id={id + encodeURIComponent(item.href)} onMouseDown={(event) => event.preventDefault()}>
                     <item.Icon size={20} aria-hidden="true" />
-                    <span>
-                      <strong><SearchHighlight text={item.label} query={query} /></strong>
-                      {item.detail && <small><SearchHighlight text={item.detail} query={query} /></small>}
+                    <span className="flex-1 [min-inline-size:0] wrap-anywhere">
+                      <strong className="block text-[0.875rem] font-semibold"><SearchHighlight text={item.label} query={query} /></strong>
+                      {item.detail && <small className="block [margin-block-start:4px] text-muted-foreground text-[0.75rem]"><SearchHighlight text={item.detail} query={query} /></small>}
                     </span>
                     <ArrowRight size={16} aria-hidden="true" />
                   </div>
@@ -187,10 +212,10 @@ export function CommandPalette({
           ))}
         </CommandList>
       </Command>
-      <CloseButton className="absolute tm-command-close" iconSize={18} aria-label={t("关闭", "Close")} onClick={onClose} />
-      {reading && (searchHint || noResults) && <p className="tm-command-status" aria-hidden="true">{reading}</p>}
+      <CloseButton className="absolute [inset-block-start:var(--command-top)] [inset-inline-end:var(--command-right)]" iconSize={18} aria-label={t("关闭", "Close")} onClick={onClose} />
+      {reading && (searchHint || noResults) && <p className={statusClass} aria-hidden="true">{reading}</p>}
       {providerNotice && (
-        <div className="tm-command-status">
+        <div className={statusClass}>
           <span aria-hidden="true">{providerNotice}</span>
           {onRetry && <Button variant="ghost" onClick={() => {
             input.current?.focus({ preventScroll: true });
@@ -198,13 +223,13 @@ export function CommandPalette({
           }}>{t("重试", "Retry")}</Button>}
         </div>
       )}
-      {onClearRecent && <div className="tm-command-recent">
+      {onClearRecent && <div className={`${statusLineClass} justify-end [margin-block-end:12px]`}>
         <Button variant="link" className="text-xs" onClick={() => {
           input.current?.focus({ preventScroll: true });
           onClearRecent();
         }}>{t("清除最近访问", "Clear recent")}</Button>
       </div>}
-      <div className="tm-command-footer">
+      <div className={`${statusLineClass} justify-between [padding-block-start:12px] [border-block-start:1px_solid_var(--border)] dock-viewport:hidden`}>
         <span>{t("↑ ↓ 选择 · Enter 打开", "↑ ↓ navigate · Enter open")}</span>
         <span>Esc {t("关闭", "close")}</span>
       </div>

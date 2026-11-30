@@ -96,18 +96,41 @@ const layoutBootstrap = cn(
 );
 
 const summaryPanel = cn(
-  "mx-summary [@media(max-width:420px)]:[.mx-overview-portfolio:has(.mx-overview-lead-figure>[data-wide-amount])>&]:px-[calc(var(--mx-space-panel)+var(--mx-overview-extra-gutter))]",
+  "mx-summary [padding:28px] phone-viewport:[padding:var(--mx-space-panel)] [@media(max-width:420px)]:[.mx-overview-portfolio:has(.mx-overview-lead-figure>[data-wide-amount])>&]:px-[calc(var(--mx-space-panel)+var(--mx-overview-extra-gutter))]",
   "phone-viewport:[:is([data-summary-reserved],html[data-mx-boot-history]_[data-layout-bootstrap])_.mx-overview-portfolio[data-waiting]_&]:flex",
   "phone-viewport:[:is([data-summary-reserved],html[data-mx-boot-history]_[data-layout-bootstrap])_.mx-overview-portfolio[data-waiting]_&]:flex-col",
   "phone-viewport:[:is([data-summary-reserved],html[data-mx-boot-history]_[data-layout-bootstrap])_.mx-overview-portfolio[data-waiting]_&]:[block-size:100%]",
 );
+
+const summaryReservation = [
+  "phone-viewport:[:is([data-summary-reserved],html[data-mx-boot-history]_[data-layout-bootstrap])_.mx-overview-portfolio[data-waiting]_&]:flex-auto",
+  "phone-viewport:[:is([data-summary-reserved],html[data-mx-boot-history]_[data-layout-bootstrap])_.mx-overview-portfolio[data-waiting]_&]:[min-block-size:0]",
+  "phone-viewport:[:is([data-summary-reserved],html[data-mx-boot-history]_[data-layout-bootstrap])_.mx-overview-portfolio[data-waiting]_&]:overflow-clip",
+].join(" ");
+
+const summaryPending = cn(
+  summaryReservation,
+  "min-h-[84px] phone-viewport:min-h-[72px] phone:[.mx-overview-read[data-short-range]_&]:[min-block-size:90px]",
+  "[&>.mx-loading-shape]:[background:linear-gradient(var(--mx-placeholder)_0_0)_0_28px/min(23%,230px)_44px_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_100%_12px/13%_18px_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_100%_43px/13%_18px_no-repeat]",
+  "phone-viewport:[&>.mx-loading-shape]:[background:linear-gradient(var(--mx-placeholder)_0_0)_0_2px/46%_20px_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_0_34px/58%_13px_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_0_56px/43%_13px_no-repeat]",
+);
+
+const periodFigure = [
+  "mx-period-figure -mt-[6px] mb-[14px] flex flex-wrap items-baseline gap-x-[14px] gap-y-[6px]",
+  "phone-viewport:mt-0 phone-viewport:mb-(--mx-space-group) phone-viewport:gap-x-[6px] phone-viewport:gap-y-(--mx-space-tight)",
+  "phone-viewport:pointer-coarse:has-[.mx-tag-help]:gap-y-(--mx-space-heading) phone-viewport:pointer-coarse:[&>.mx-tag-help]:self-center",
+  "[&>span]:text-[13px] [&>span]:text-(--mx-muted) [&>span]:tabular-nums",
+].join(" ");
+
+const estimateTagPlacement =
+  "[&>.mx-tag-help]:[min-block-size:var(--mx-action-size)] [&>.mx-tag-help]:items-center";
 
 export function OverviewWorkspace({ localWorkspace = false }: { localWorkspace?: boolean }) {
   const t = useCopy();
   const { params } = useRouteState();
   const snapshotId = params.get("snapshotId");
   return (
-    <Page className="mx-overview-page [&>.mx-page-tools]:contents" title={t("组合总览", "Portfolio overview")} titleHidden>
+    <Page className="mx-overview-page [&>.mx-page-tools]:contents [&>.mx-page-heading]:items-center phone-viewport:[&>.mx-page-heading_h1]:text-[26px]" title={t("组合总览", "Portfolio overview")} titleHidden>
       {params.get("evidence") === "portfolio_overview" ? (
         <CitedAccountBalances snapshotId={snapshotId} scope={params.get("scope") ?? "broker_total"} />
       ) : <OverviewContent localWorkspace={localWorkspace} />}
@@ -290,15 +313,16 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
       data-sectors-reserved={sectorsHeight !== undefined || undefined}
       data-layout-bootstrap={booting && initialWaiting || undefined}>
       <StatusMessage message={offline ? offlineLabel : undefined} />
-      <Card as="div" className="mx-overview-portfolio data-waiting:[block-size:var(--mx-overview-summary-size,auto)] [@media(max-width:420px)]:has-[.mx-overview-lead-figure>[data-wide-amount]]:[--mx-overview-extra-gutter:6px] [@media(max-width:420px)]:has-[.mx-overview-lead-figure>[data-wide-amount]]:mx-[calc(-1*var(--mx-overview-extra-gutter))]" data-waiting={initialWaiting || undefined}>
+      <Card as="div" className="mx-overview-portfolio p-0 data-waiting:[block-size:var(--mx-overview-summary-size,auto)] [@media(max-width:420px)]:has-[.mx-overview-lead-figure>[data-wide-amount]]:[--mx-overview-extra-gutter:6px] [@media(max-width:420px)]:has-[.mx-overview-lead-figure>[data-wide-amount]]:mx-[calc(-1*var(--mx-overview-extra-gutter))]" data-waiting={initialWaiting || undefined}>
         <ReadStatus failure={accountReadFailure} ready={!initialWaiting && query.isSuccess && !!data}
           recovered={t("账户价值已恢复。", "Account value is available again.")} />
         <section
           className={summaryPanel}
           aria-label={t("账户价值", "Account value")}
         >
-          <div className="mx-summary-top @container grid grid-cols-[minmax(0,1fr)_auto] [@media(max-width:400px)]:[&:lang(en)]:grid-cols-1">
+          <div className="mx-summary-top @container mb-[24px] grid grid-cols-[minmax(0,1fr)_auto] flex-wrap items-center justify-between gap-[14px] phone-viewport:mb-(--mx-space-heading) phone-viewport:gap-(--mx-space-group) [@media(max-width:400px)]:[&:lang(en)]:grid-cols-1">
             <SelectPicker
+              className="[&_.tm-select-trigger]:[contain:inline-size]"
               aria-label={t("组合账户", "Portfolio account")}
               intrinsic
               widthLabels={accountWidthLabels}
@@ -362,13 +386,13 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
                 value={currency(cash, "GBP", 2)}
               />
             </div>
-          </div> : <Pending shape="summary" quiet />}
+          </div> : <Pending shape="summary" className={summaryPending} quiet />}
           <Attention items={attention} />
           {!attention.length && initialWaiting && !reservedLayout && <div className="mx-overview-attention-placeholder [min-block-size:calc(var(--mx-action-size)+24px)] phone-viewport:[min-block-size:82px] [html[data-mx-boot-history]_[data-layout-bootstrap]_&]:hidden" aria-hidden="true" />}
           </>}
         </section>
         {!initialWaiting && data && scope !== "total" && !selected && (
-          <div className="mx-overview-notice">
+          <div className="px-[28px] pb-[24px] phone-viewport:px-[18px] phone-viewport:pb-[20px]">
             <Notice>
               {t(
                 "这份快照还没有该账户的数据。请检查账户连接并完成更新。",
@@ -378,7 +402,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
           </div>
         )}
       </Card>
-      <div className="mx-overview-row grid grid-cols-[minmax(0,1.6fr)_minmax(320px,1fr)] items-stretch gap-[22px] tablet-viewport:grid-cols-1 phone-viewport:gap-(--mx-space-section)">
+      <div className="grid grid-cols-[minmax(0,1.6fr)_minmax(320px,1fr)] items-stretch gap-[22px] tablet-viewport:grid-cols-1 phone-viewport:gap-(--mx-space-section)">
         <OverviewHistory
           range={range}
           selection={displayed?.selection ?? selection}
@@ -421,6 +445,8 @@ const overviewTotals = cn(
   "mx-overview-totals grid min-h-[84px] grid-cols-[minmax(13rem,1fr)_minmax(0,max-content)] [align-items:start] gap-[28px]",
   "phone-viewport:min-h-0 phone-viewport:grid-cols-1 phone-viewport:gap-(--mx-space-tight)",
   "phone-viewport:[&>.mx-metric-large]:flex phone-viewport:[&>.mx-metric-large]:flex-wrap phone-viewport:[&>.mx-metric-large]:items-baseline phone-viewport:[&>.mx-metric-large]:gap-x-(--mx-space-group) phone-viewport:[&>.mx-metric-large]:gap-y-0",
+  "[&>.mx-metric_.mx-number]:text-[length:clamp(40px,4vw,54px)] [&>.mx-metric_.mx-number]:tracking-[-1.8px]",
+  "phone-viewport:[&>.mx-metric-large_.mx-number]:leading-[1.12] phone-viewport:[&>.mx-metric-large_.mx-number]:font-semibold",
   "phone-viewport:[&>.mx-metric-large_.mx-number]:mt-0 phone-viewport:[&>.mx-metric-large_.mx-number]:text-[length:var(--mx-text-metric)] phone-viewport:[&>.mx-metric-large_.mx-number]:tracking-[-0.02em]",
 );
 
@@ -477,6 +503,7 @@ function PeriodAmount({ value, lead = false }: { value: number | null; lead?: bo
   return <strong className={cn(
     "[inline-size:max-content] [max-inline-size:100%]",
     value != null && "mx-" + tone(value),
+    !lead && "text-[24px] font-semibold tabular-nums phone-viewport:text-(length:--mx-text-figure) phone-viewport:leading-[1.25] phone-viewport:tracking-[-0.025em]",
     lead && "phone-viewport:flex-none phone-viewport:text-[length:var(--mx-overview-lead-font)] phone-viewport:leading-[1.12] phone-viewport:font-semibold phone-viewport:tracking-[-0.035em]",
     lead && "[@media(max-width:420px)]:data-wide-amount:[--mx-overview-amount-gutter:calc(var(--mx-space-panel)+var(--mx-overview-extra-gutter)-4px)] [@media(max-width:420px)]:data-wide-amount:ms-[calc(-1*var(--mx-overview-amount-gutter))] [@media(max-width:420px)]:data-wide-amount:[inline-size:calc(100%+2*var(--mx-overview-amount-gutter))] [@media(max-width:420px)]:data-wide-amount:[max-inline-size:none]",
   )} data-wide-amount={amount.length >= 13 || undefined}>
@@ -524,8 +551,11 @@ function OverviewLead({ selection, data, failed, retained, dayAttribution, windo
   const { range, scope } = selection;
   if (!data) {
     return failed ? null : (
-      <div className={cn(overviewLead, "mx-overview-lead-pending phone-viewport:block")} aria-hidden="true">
-        <Skeleton className="mx-loading-shape rounded-(--radius-tooltip) phone-viewport:[min-block-size:calc(var(--mx-action-size)+1.12*var(--mx-overview-lead-font)+var(--mx-space-tight))]" />
+      <div className={cn(overviewLead, summaryReservation, "mx-overview-lead-pending phone-viewport:block")} aria-hidden="true">
+        <Skeleton className={cn(
+          "mx-loading-shape rounded-(--radius-tooltip) phone-viewport:[min-block-size:calc(var(--mx-action-size)+1.12*var(--mx-overview-lead-font)+var(--mx-space-tight))]",
+          "phone-viewport:[background:linear-gradient(var(--mx-placeholder)_0_0)_0_2px/14%_12px_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_0_24px/52%_38px_no-repeat]",
+        )} />
         <Skeleton className={estimatePlaceholder} />
         <Skeleton className={attributionPlaceholder} />
       </div>
@@ -559,7 +589,7 @@ function OverviewLead({ selection, data, failed, retained, dayAttribution, windo
           {t("收益分析", "View performance")}
         </TextLink>
       </div>
-      <div className="mx-overview-lead-figure phone-viewport:flex phone-viewport:min-w-0 phone-viewport:flex-wrap phone-viewport:items-baseline phone-viewport:gap-x-(--mx-space-group) phone-viewport:gap-y-0 phone-viewport:tabular-nums [@media(max-width:420px)]:has-[>[data-wide-amount]]:grid [@media(max-width:420px)]:has-[>[data-wide-amount]]:grid-cols-1 [@media(max-width:420px)]:has-[>[data-wide-amount]]:justify-items-start">
+      <div className={cn(estimateTagPlacement, "mx-overview-lead-figure phone-viewport:flex phone-viewport:min-w-0 phone-viewport:flex-wrap phone-viewport:items-baseline phone-viewport:gap-x-(--mx-space-group) phone-viewport:gap-y-0 phone-viewport:tabular-nums [@media(max-width:420px)]:has-[>[data-wide-amount]]:grid [@media(max-width:420px)]:has-[>[data-wide-amount]]:grid-cols-1 [@media(max-width:420px)]:has-[>[data-wide-amount]]:justify-items-start")}>
         <PeriodAmount value={money.pnl} lead />
         {money.pnl != null && (
           <span
@@ -636,15 +666,19 @@ function OverviewHistory({
     <Panel
       className={cn(
         "mx-overview-history flex flex-col phone-viewport:[&_.mx-dashboard-ranges]:col-span-full",
+        "phone-viewport:[&>.mx-panel-heading]:grid phone-viewport:[&>.mx-panel-heading]:grid-cols-[minmax(0,1fr)_auto]",
+        "phone-viewport:[&>.mx-panel-heading]:items-center phone-viewport:[&>.mx-panel-heading]:gap-x-(--mx-space-group) phone-viewport:[&>.mx-panel-heading]:gap-y-(--mx-space-heading)",
+        "phone-viewport:[&>.mx-panel-heading]:[container:mx-period/inline-size]",
+        "phone-viewport:[&_.mx-panel-title>.mx-info]:[min-inline-size:44px] phone-viewport:[&_.mx-panel-title>.mx-info]:[min-block-size:44px]",
         "phone:[&>.mx-panel-heading]:mb-[20px] phone:[&>.mx-panel-heading]:flex-row phone:[&>.mx-panel-heading]:flex-wrap phone:[&>.mx-panel-heading]:items-start phone:[&>.mx-panel-heading]:gap-[12px]",
         "[html[data-mx-boot-history]_[data-layout-bootstrap]_&]:relative [html[data-mx-boot-history]_[data-layout-bootstrap]_&]:[min-block-size:var(--mx-overview-history-size)]",
-        reservation && "mx-overview-history-reserved relative [min-block-size:var(--mx-overview-history-size)]",
+        reservation && "relative [min-block-size:var(--mx-overview-history-size)]",
       )}
       title={t("区间净盈亏", "Period net P&L")}
       help={<HistoryHelp />}
       helpAnchor={figureAnchor}
       action={
-        <div className="mx-period-control">
+        <div className="mx-period-control phone-viewport:contents phone-viewport:[container:none] phone-viewport:[&>.mx-period-span]:col-start-2">
           <PeriodSpan points={initialWaiting ? [] : points} reserve />
           {failure && <UpdateFailure {...failure} showRetry />}
           <DashboardRanges label={t("图表区间", "Chart range")} value={requestedRange} onChange={onRange} />
@@ -657,13 +691,17 @@ function OverviewHistory({
       {initialWaiting || !data && !failed ? (
         <div className="mx-overview-history-pending flex flex-col">
           <div className={historyDetails} aria-hidden="true">
-            <div className="mx-period-figure">
+            <div className={periodFigure}>
               <Skeleton as="span" className="mx-period-figure-placeholder w-[155px] [block-size:var(--mx-action-size)] rounded-(--radius-tooltip) bg-(--mx-placeholder)" />
               <Skeleton as="span" className={estimatePlaceholder} />
             </div>
             <Skeleton className={attributionPlaceholder} />
           </div>
-          {reservation !== "empty" && <Pending shape="chart" height={pendingPlotHeight} quiet={initialWaiting || offline} label={t("正在读取 ", "Loading ") +
+          {reservation !== "empty" && <Pending shape="chart" height={pendingPlotHeight} className={cn(
+            "[html[data-mx-boot-history=plot]_[data-layout-bootstrap]_&]:absolute [html[data-mx-boot-history=plot]_[data-layout-bootstrap]_&]:[inset-block-start:var(--mx-overview-plot-top)] [html[data-mx-boot-history=plot]_[data-layout-bootstrap]_&]:[inset-inline:var(--mx-space-panel,23px)]",
+            "[html[data-mx-boot-history=empty]_[data-layout-bootstrap]_&]:hidden",
+            reservation && "absolute [inset-block-start:var(--mx-overview-plot-top)] [inset-inline:var(--mx-space-panel,23px)]",
+          )} quiet={initialWaiting || offline} label={t("正在读取 ", "Loading ") +
             rangeName(requestedRange, t("全部", "all")) + t(" 盈亏记录…", " P&L history…")} />}
         </div>
       ) : runtime.status === "failed" ? (
@@ -678,7 +716,7 @@ function OverviewHistory({
             {t("当前显示 ", "Showing ")}{rangeName(range, t("全部", "all"))}
           </p>}
           <div className={historyDetails}>
-            <div className="mx-period-figure" ref={setFigureAnchor}>
+            <div className={cn(periodFigure, estimateTagPlacement, "phone-viewport:[&>.mx-tag-help]:[min-block-size:44px]")} ref={setFigureAnchor}>
               <PeriodAmount value={money.pnl} />
               {money.pnl != null && (
                 <span>
@@ -686,7 +724,7 @@ function OverviewHistory({
                 </span>
               )}
               {money.pnl != null && <EstimateTag points={points} />}
-              <TextLink href={portfolioPerformanceHref(scope, range)}>
+              <TextLink href={portfolioPerformanceHref(scope, range)} className="ml-auto desktop-aux-compact:ml-0 phone-viewport:px-0">
                 <ChartLine aria-hidden="true" size={16} />
                 {t("收益分析", "View performance")}
               </TextLink>

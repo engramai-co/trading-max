@@ -42,14 +42,23 @@ details:not(.mx-job-row) > summary::before {
   border-right: 1.5px solid var(--mx-muted);
   border-bottom: 1.5px solid var(--mx-muted);
   transform: rotate(-45deg);
-  transition: transform 180ms var(--mx-ease);
 }
 details[open]:not(.mx-job-row) > summary::before {
   transform: rotate(45deg);
   margin-bottom: 4px;
 }
-details[open]:not(.mx-job-row) > :not(summary) {
-  animation: mx-reveal 200ms var(--mx-ease) both;
+@media (prefers-reduced-motion: no-preference) {
+  details:not(.mx-job-row) > summary::before {
+    transition: transform 180ms var(--mx-ease);
+  }
+  details[open]:not(.mx-job-row) > :not(summary) {
+    animation: mx-reveal 200ms var(--mx-ease) both;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  details[open]:not(.mx-job-row) > :not(summary) {
+    animation: mx-reveal 0.01ms var(--mx-ease) both;
+  }
 }
 @keyframes mx-reveal {
   from {

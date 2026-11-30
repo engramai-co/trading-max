@@ -58,12 +58,15 @@ describe("breakpoints single source of truth", () => {
   });
 
   it("stays aligned with the matching assistant, global-markets, and research-index CSS media queries", () => {
-    const assistantCss = readFileSync(resolve(__dirname, "../app/styles/19-assistant.css"), "utf8");
+    const assistantShell = readFileSync(resolve(__dirname, "../workspace/assistant/shell.tsx"), "utf8");
+    const workspaceOverlay = readFileSync(resolve(__dirname, "../workspace/overlay.tsx"), "utf8");
     const globalMarkets = readFileSync(resolve(__dirname, "../workspace/global-markets.tsx"), "utf8");
     const researchIndex = readFileSync(resolve(__dirname, "../workspace/research-index.tsx"), "utf8");
     const researchIndexChartTsx = readFileSync(resolve(__dirname, "../workspace/research-index-chart.tsx"), "utf8");
 
-    expect(assistantCss).toContain("@variant dock-viewport {");
+    expect(assistantShell).toContain("dock-viewport:[inset-block:");
+    expect(assistantShell).toContain("dock-viewport:[block-size:");
+    expect(workspaceOverlay).toContain("dock-viewport:data-keyboard:block");
     expect(globalMarkets).toContain("phone-viewport:");
     expect(globalMarkets).toContain("phone-viewport:pointer-coarse:");
     expect(globalMarkets).toContain("@min-[1052px]/world-markets:");

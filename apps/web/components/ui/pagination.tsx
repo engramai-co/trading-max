@@ -43,11 +43,15 @@ export function Pagination({
     </li>;
   }
   if (total <= 0) return null;
-  return <nav aria-label={label} data-slot="pagination" data-responsive={responsive || undefined} className={cn("tm-pagination", className)}>
-    <ul role="list" data-slot="pagination-content">
+  return <nav aria-label={label} data-slot="pagination" data-responsive={responsive || undefined} className={cn(responsive && "@container", className)}>
+    <ul role="list" data-slot="pagination-content" className={cn(
+      "m-0 flex list-none flex-wrap items-center gap-[8px] p-0",
+      responsive && "[@container_(max-width:400px)]:gap-[4px]",
+    )}>
       {controls.slice(0, 2).map(edge)}
       {pageItems(value, total).map((page) => (
-        <li key={page} data-pagination-number aria-hidden={typeof page === "string" ? true : undefined}>
+        <li key={page} className={responsive ? "[@container_(max-width:400px)]:hidden" : undefined}
+          data-pagination-number aria-hidden={typeof page === "string" ? true : undefined}>
           {typeof page === "number" ? <Button
             type="button"
             variant={page === value ? "default" : "outline"}
@@ -55,10 +59,10 @@ export function Pagination({
             className="h-auto w-auto px-2 tabular-nums pointer-coarse:h-auto pointer-coarse:w-auto"
             aria-current={page === value ? "page" : undefined}
             onClick={() => onChange(page)}
-          >{page}</Button> : <span data-slot="pagination-ellipsis"><Ellipsis size={16} /></span>}
+          >{page}</Button> : <span data-slot="pagination-ellipsis" className="grid w-[40px] place-items-center text-muted-foreground pointer-coarse:w-[44px]"><Ellipsis size={16} /></span>}
         </li>
       ))}
-      {responsive && <li className="tm-pagination-position" aria-current="page">{value} / {total}</li>}
+      {responsive && <li className="hidden whitespace-nowrap text-[0.875rem] tabular-nums [@container_(max-width:400px)]:block" aria-current="page">{value} / {total}</li>}
       {controls.slice(2).map(edge)}
     </ul>
   </nav>;

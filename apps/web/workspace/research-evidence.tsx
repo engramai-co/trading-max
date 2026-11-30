@@ -1,6 +1,6 @@
 "use client";
 
-import { documentFeedClass, financialReadingClass } from "./research-styles";
+import { documentFeedClass, financialReadingClass, financialTableClass, researchUnitClass } from "./research-styles";
 
 import { Button } from "@/components/ui/button";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -304,7 +304,7 @@ export function BusinessSegments({ data }: { data: ResearchLensSnapshot }) {
           )}
         </p>
       )}
-      <Table containerProps={{ className: "mx-table-scroll" }} label={t("分部收入明细", "Segment revenue details")} className="mx-financial-table">
+      <Table containerProps={{ className: "mx-table-scroll" }} label={t("分部收入明细", "Segment revenue details")} className={financialTableClass}>
         <TableHeader>
           <TableRow>
             <TableHead scope="col">{t("分部", "Segment")}</TableHead>
@@ -448,7 +448,7 @@ export function CompanyOwnership({ data }: { data: ResearchLensSnapshot }) {
         )}
         action={
           numeric(info.dateShortInterest) != null ? (
-            <time className="mx-unit">
+            <time className={researchUnitClass}>
               {formatCalendarDate(new Date(Number(info.dateShortInterest) * 1000).toISOString(), locale)}
             </time>
           ) : undefined
@@ -507,7 +507,7 @@ export function DividendHistory({ data, eager }: { data: ResearchLensSnapshot; e
     <Panel
       title={t("每股分红", "Dividends per share")}
       action={
-        <span className="mx-unit">
+        <span className={researchUnitClass}>
           {code} · {formatCalendarDate(summary.asOf, locale)}
         </span>
       }
@@ -590,7 +590,7 @@ export function DividendHistory({ data, eager }: { data: ResearchLensSnapshot; e
           {t("除息记录", "Ex-dividend records")}
         </summary>
         {all && (
-          <Table containerProps={{ className: "mx-table-scroll" }} label={t("除息记录", "Ex-dividend records")} className="mx-financial-table">
+          <Table containerProps={{ className: "mx-table-scroll" }} label={t("除息记录", "Ex-dividend records")} className={financialTableClass}>
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">{t("除息日", "Ex-dividend date")}</TableHead>

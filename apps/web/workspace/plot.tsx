@@ -539,7 +539,7 @@ export function Plot({
       <div aria-hidden="true"><ReadingCard reading={stripReading} variant="strip" /></div>
       <CloseButton iconSize={18} className="absolute top-1/2 right-1 size-11 -translate-y-1/2" aria-label={t("关闭读数", "Close reading")} onClick={pin ? pin.onClose : dismiss} />
     </div>}
-    <div className="mx-plot relative w-full min-w-0" style={{ height: expanded ? `max(${height}px, calc(100dvh - 180px))` : height }}>
+    <div className="mx-plot relative w-full min-w-0 overflow-hidden has-[.mx-key-anchor]:overflow-visible" style={{ height: expanded ? `max(${height}px, calc(100dvh - 180px))` : height }}>
       {overlay}
       <div
         role="group"

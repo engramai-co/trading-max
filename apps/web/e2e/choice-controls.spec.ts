@@ -31,12 +31,23 @@ test("keyboard explores Returns before activating a named panel", async ({ page,
   await expect(page).toHaveURL(/view=returns/);
   await expect(panel).toBeVisible();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("tabpanel", { name: "Risk profile" })).toBeVisible();
+  const riskPanel = page.getByRole("tabpanel", { name: "Risk profile" });
+  await expect(riskPanel).toBeVisible();
+  const riskBody = riskPanel.locator(":scope > .mx-data-body");
+  await expect(riskBody).toHaveCSS("animation-name", "mx-fade");
+  await expect(riskBody).toHaveCSS("animation-duration", "0.16s");
+  await expect(riskBody).toHaveCSS("animation-timing-function", "ease");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(riskBody).toHaveCSS("animation-name", "none");
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(risk).toHaveAttribute("aria-selected", "true");
   await expect(page).toHaveURL(/view=risk/);
   expect(await page.evaluate(() => history.length)).toBe(historyLength);
   await tabs.getByRole("tab", { name: "Return comparison" }).click();
   await expect(selected).toBeVisible();
+  const returnedChart = panel.locator(".mx-performance-chart");
+  await expect(returnedChart).toHaveCSS("animation-name", "mx-fade");
+  await expect(returnedChart).toHaveCSS("animation-duration", "0.16s");
 });
 
 test("shortcut keycaps retain a four-pixel radius with large text", async ({ page, isMobile }) => {

@@ -125,7 +125,7 @@ export function AnalystEstimates({ data }: { data: ResearchLensSnapshot }) {
             <section key={measure.title}>
               <h3>{measure.title}</h3>
               {rows.length ? <div className={tableVariantsClass}>
-                <Table containerProps={{ className: "mx-table-wrap tm-table-wide" }} label={measure.title + t("预期", " estimates")} className="mx-table mx-forecast-table [&_:is(th,td)]:px-[8px] [&_:is(th,td)]:py-[12px] [&_td]:text-right [&_thead_th:not(:first-child)]:text-right phone-viewport:[&_:is(th,td)]:px-[5px]">
+                <Table containerProps={{ className: "mx-table-wrap tm-table-wide" }} label={measure.title + t("预期", " estimates")} className="mx-table mx-forecast-table [&_th:first-child]:whitespace-nowrap [&_:is(th,td)]:px-[8px] [&_:is(th,td)]:py-[12px] [&_td]:text-right [&_thead_th:not(:first-child)]:text-right phone-viewport:[&_:is(th,td)]:px-[5px]">
                   <TableHeader><TableRow><TableHead scope="col">{t("报告期", "Period")}</TableHead>
                     {rows.map((row, i) => <TableHead scope="col" key={i}>{label(row.period ?? row.index)}{unit(row)}</TableHead>)}
                   </TableRow></TableHeader>
@@ -139,10 +139,10 @@ export function AnalystEstimates({ data }: { data: ResearchLensSnapshot }) {
                     const fullLabel = label(period);
                     const shortLabel = shortForecastPeriod(analyst, period) ?? fullLabel;
                     return <section key={i}>
-                      <h4>
+                      <h4 className="m-0 mb-mx-xs">
                         {shortLabel !== fullLabel ? <>
                           <Tip label={fullLabel}>
-                            <abbr tabIndex={0} className="cursor-help rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring forced-colors:focus-visible:outline-[Highlight] pointer-coarse:hidden">
+                            <abbr tabIndex={0} className="cursor-help rounded-sm [text-decoration:none] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring forced-colors:focus-visible:outline-[Highlight] pointer-coarse:hidden">
                               {shortLabel}
                             </abbr>
                           </Tip>

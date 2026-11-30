@@ -487,6 +487,7 @@ test("WebKit landscape confines direct holdings to their own scroll region", asy
 
 test("direct filters announce results and restore the search focus when cleared", async ({ page, isMobile }) => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local fixture.");
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   await syntheticHoldings(page);
   await page.goto("/holdings");
@@ -515,6 +516,9 @@ test("direct filters announce results and restore the search focus when cleared"
   await expect(page.getByRole("status").filter({ hasText: "1 / 2 holdings" })).toHaveCount(1);
   const count = page.locator(".mx-holdings-list .mx-metric-note");
   await expect(count).toHaveText("1 / 2");
+  await expect(count).toHaveCSS("font-size", "12px");
+  await expect(count).toHaveCSS("margin-top", isMobile ? "4px" : "6px");
+  await expect(count).toHaveCSS("font-weight", isMobile ? "500" : "400");
   expect(await count.evaluate((element) => {
     const sample = document.createElement("span");
     sample.style.color = "var(--mx-muted)";
@@ -533,6 +537,14 @@ test("direct filters announce results and restore the search focus when cleared"
   await page.getByRole("button", { name: "Clear filters" }).press("Space");
   await expect(search).toBeFocused();
   await expect(search).toHaveValue("");
+
+  const invested = page.locator(".mx-holdings-summary .mx-metric").filter({ hasText: "Invested value" }).locator(".mx-number-value");
+  await expect(invested).toHaveText("£80.00");
+  await page.getByRole("combobox", { name: "Choose account" }).click();
+  await page.getByRole("option", { name: "Stocks ISA" }).click();
+  await expect(invested).toHaveText("£0.00");
+  await expect(invested).toHaveCSS("animation-name", "mx-fade");
+  await expect(invested).toHaveCSS("animation-duration", "0.16s");
 });
 
 test("the earnings date exposes its research snapshot from a holding detail", async ({ page }) => {

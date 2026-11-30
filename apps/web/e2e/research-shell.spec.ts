@@ -50,6 +50,48 @@ test.describe("research shell", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
   });
 
+  test("the ticker keeps its heading style through loading, error and retry", async ({ page, isMobile }) => {
+    const initial = Promise.withResolvers<void>();
+    let recover = false;
+    await page.route("**/api/backend/research/shell*", async (route) => {
+      await initial.promise;
+      return recover ? route.fulfill({ json: {
+        status: { runId: "synthetic", overall: "fresh", artifacts: [] },
+        instruments: [], watchlistCategories: [],
+      } }) : route.fulfill({ status: 503 });
+    });
+    await page.route("**/api/backend/securities/search?**", (route) => route.fulfill({
+      json: { query: fundTicker, results: [] },
+    }));
+
+    const ticker = page.getByRole("heading", { name: fundTicker, level: 2, exact: true });
+    const expectTickerStyle = async () => {
+      await expect(ticker).toBeVisible();
+      const style = await ticker.evaluate((node) => {
+        const heading = getComputedStyle(node);
+        return {
+          scale: parseFloat(heading.fontSize) / parseFloat(getComputedStyle(node.parentElement!).fontSize),
+          weight: heading.fontWeight, margin: heading.margin,
+        };
+      });
+      expect(style).toEqual({ scale: 1.5, weight: isMobile ? "600" : "700", margin: "0px" });
+    };
+    try {
+      await page.goto(`/research?ticker=${fundTicker}`, { waitUntil: "domcontentloaded" });
+      await expect(page.locator(".mx-loading-research")).toBeVisible();
+      await expectTickerStyle();
+    } finally {
+      initial.resolve();
+    }
+    const retry = page.getByRole("button", { name: "Try again" });
+    await expect(retry).toBeVisible();
+    await expectTickerStyle();
+    recover = true;
+    await retry.click();
+    await expect(page.getByText(`No results for “${fundTicker}”`, { exact: true })).toBeVisible();
+    await expect(ticker).toHaveCount(0);
+  });
+
   test("the current list destination is marked and stepping is scoped to its buttons", async ({ page }) => {
     await page.goto("/research?ticker=NVDA");
     const tab = page.getByRole("tab", { name: "Overview" });

@@ -160,9 +160,9 @@ export function SecurityHeader({
   const name = selected.name || ticker;
   const usPeer = selected.usFundPeers?.[0];
   return (
-    <Panel className="mx-security-panel py-[18px] phone-viewport:py-[var(--mx-space-panel)]">
+    <Panel className="mx-security-panel py-[18px] phone-viewport:border-transparent phone-viewport:bg-transparent phone-viewport:py-[var(--mx-space-panel)]">
       <div className="mx-security-header flex flex-wrap items-start justify-between gap-6 tablet-viewport:gap-5 phone-viewport:block phone-viewport:gap-[var(--mx-space-items)] [&_:is(.mx-security-amount,.mx-security-change,.mx-tag)[tabindex='0']:focus-visible]:outline-offset-2">
-        <div className="mx-security-name flex min-w-0 items-center gap-4 tablet-viewport:gap-3">
+        <div className="flex min-w-0 items-center gap-4 tablet-viewport:gap-3">
           <Avatar
             key={ticker + (selected.fundIsin ?? "")}
             aria-hidden="true"
@@ -175,7 +175,7 @@ export function SecurityHeader({
             <h2 className="text-[24px] leading-[1.35] font-semibold tracking-[-.65px] phone-viewport:text-[length:var(--mx-text-figure)] phone-viewport:leading-[1.25]">
               <SecuritySwitcher name={name} open={listOpen} onClick={onSwitch} />
             </h2>
-            <div className="mx-security-meta mt-2 flex flex-wrap items-center gap-[7px] text-[12px] text-muted-foreground phone-viewport:text-(length:--mx-text-label) phone-viewport:mt-[var(--mx-space-tight)] phone-viewport:gap-x-[var(--mx-space-group)] phone-viewport:gap-y-[var(--mx-space-tight)] [&>[data-slot=badge]]:max-w-full [&>[data-slot=badge]]:overflow-x-auto [&>span:not([data-slot=badge])]:wrap-anywhere">
+            <div className="mx-security-meta mt-2 flex flex-wrap items-center gap-[7px] text-[12px] text-muted-foreground phone-viewport:text-(length:--mx-text-label) phone-viewport:font-medium phone-viewport:leading-[1.5] phone-viewport:mt-[var(--mx-space-tight)] phone-viewport:gap-x-[var(--mx-space-group)] phone-viewport:gap-y-[var(--mx-space-tight)] [&>[data-slot=badge]]:max-w-full [&>[data-slot=badge]]:overflow-x-auto [&>span:not([data-slot=badge])]:wrap-anywhere">
               {selected.name && <strong>{ticker}</strong>}
               <span>
                 {quote?.context?.quote.exchange ||
@@ -199,7 +199,7 @@ export function SecurityHeader({
             </div>
           </div>
         </div>
-        <div className="mx-security-price min-w-[12ch] max-w-full text-right phone:min-w-[220px] tablet-viewport:text-left phone-viewport:mt-[var(--mx-space-group)] phone-viewport:flex phone-viewport:flex-wrap phone-viewport:items-baseline phone-viewport:gap-x-[var(--mx-space-group)] phone-viewport:gap-y-0.5 [&_small]:mt-1.5 [&_small:not(.mx-security-change)]:block [&_small:not(.mx-security-change)]:text-[12px] phone-viewport:[&_small:not(.mx-security-change)]:text-(length:--mx-text-label) phone-viewport:[&_small]:mt-0 phone-viewport:[&_small:last-child]:basis-full">
+        <div className="mx-security-price min-w-[12ch] max-w-full text-right phone:min-w-[220px] tablet-viewport:text-left phone-viewport:mt-[var(--mx-space-group)] phone-viewport:flex phone-viewport:flex-wrap phone-viewport:items-baseline phone-viewport:gap-x-[var(--mx-space-group)] phone-viewport:gap-y-0.5 [&_small]:mt-1.5 [&_small:not(.mx-security-change)]:block [&_small:not(.mx-security-change)]:text-[12px] phone-viewport:[&_small:not(.mx-security-change)]:text-(length:--mx-text-label) phone-viewport:[&_small]:mt-0 phone-viewport:[&_small]:font-medium phone-viewport:[&_small]:leading-[1.5] phone-viewport:[&_small:last-child]:basis-full">
           {basis.price == null && quotePending ? (
             <Skeleton as="span" className="mx-quote-reserved block w-[9ch] h-[26px] mt-1 mb-mx-xs ml-auto rounded-(--radius-tooltip) bg-(--mx-placeholder)" />
           ) : basis.price == null ? (
@@ -208,7 +208,7 @@ export function SecurityHeader({
             <span className={securityAmountClass} {...amountScroll}>{amount}</span>
           </strong>}
           {change !== undefined && (
-            <small className={"mx-security-change phone-viewport:min-w-0 phone-viewport:max-w-[calc(100%-10px)] phone-viewport:overflow-x-auto phone-viewport:whitespace-nowrap mx-" + tone(basis.changePct)} {...changeScroll}>{change}</small>
+            <small className={"mx-security-change ml-mx-sm inline text-[14px] font-semibold phone-viewport:text-(length:--mx-text-label) phone-viewport:font-medium phone-viewport:min-w-0 phone-viewport:max-w-[calc(100%-10px)] phone-viewport:overflow-x-auto phone-viewport:whitespace-nowrap mx-" + tone(basis.changePct)} {...changeScroll}>{change}</small>
           )}
           <div className="mx-quote-as-of min-h-[18px]">
             {basis.time && <PriceTimeLabel time={basis.time} />}

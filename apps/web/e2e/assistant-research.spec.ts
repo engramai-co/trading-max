@@ -164,7 +164,7 @@ test("Research Overview keeps the displayed chart publication during refresh", a
   }
 });
 
-test("a month-only cited event keeps its display and uses Research page context for send and Retry", async ({page}) => {
+test("a month-only cited event keeps its display and uses Research page context for send and Retry", async ({page, isMobile}) => {
   await fixtures(page);
   await page.route("**/api/backend/publications/saved/events/upcoming?*", route => route.fulfill({json:{
     kind:"macro", evidence_id:"ev_delayed", ticker:null, date:"2026-12", local_date:"2026-12",
@@ -174,6 +174,12 @@ test("a month-only cited event keeps its display and uses Research page context 
     route.fulfill({status:429, json:{detail:{code:"provider_rate_limited"}}}));
   await page.goto("/research?ticker=MARKET&event=macro&eventId=ev_delayed&evidence=upcoming_events&snapshotId=saved");
   await expect(page.locator("[data-reading-event]")).toContainText("2026-12");
+  const event = page.getByRole("heading", {name:"延期的官方发布", level:3});
+  await expect(event).toHaveCSS("font-weight", isMobile ? "600" : "700");
+  await expect(event).toHaveCSS("margin", "0px");
+  expect(await event.evaluate(node =>
+    parseFloat(getComputedStyle(node).fontSize) / parseFloat(getComputedStyle(node.parentElement!).fontSize)
+  )).toBeCloseTo(1.17, 2);
   await page.locator("[data-assistant-trigger]").click();
   await expect(page.locator(".mx-assistant-scope")).toHaveText("研究");
   const composer = page.getByRole("textbox", {name:"消息"});
@@ -331,14 +337,18 @@ for (const language of ["zh","en"]) for (const theme of ["light","dark"] as cons
     await expect(track.locator(".mx-moment-number")).toHaveText("1");
     expect(reads).not.toContain("key-moment");
     const marker = page.locator(".mx-key-marker");
+    const plot = page.locator(".mx-plot").filter({ has: marker });
+    await expect(plot).toHaveCSS("overflow-y", "hidden");
     if (isMobile) { await expect(marker).toBeHidden(); await track.click(); }
     else { await expect(marker).toHaveText("1"); await expect(marker).toHaveCSS("width","18px"); await marker.focus(); await marker.press("Enter"); }
     const card = page.locator(isMobile ? ".mx-reading-sheet" : ".mx-anchored-reading");
     await expect(card.locator(".mx-reading-line button.mx-reading-source")).toHaveCount(2);
+    await expect(plot).toHaveCSS("overflow-y", "visible");
     expect((await new AxeBuilder({page}).include(isMobile ? ".mx-reading-sheet" : ".mx-anchored-reading").analyze()).violations).toEqual([]);
     await shot("moment");
     await card.getByRole("button").first().click();
     await expect(card).toHaveCount(0);
+    await expect(plot).toHaveCSS("overflow-y", "hidden");
     await expect(page.locator(".mx-event-track button").filter({hasText:"B"})).not.toHaveClass(/mx-track-moment/);
     await track.click(); await expect(card.locator(".mx-reading-line")).toHaveCount(2);
     // Reopening rechecks the saved reading against its retained publication.

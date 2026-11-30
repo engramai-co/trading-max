@@ -10,6 +10,18 @@ import { DataBasis } from "./reading-card";
 import type { MarketPhase } from "./sectors-data";
 import { DemoAsOf, useDemonstration } from "./demonstration";
 
+export const sectorClockClass = [
+  "mx-sectors-clock m-0 flex flex-wrap items-center gap-x-[8px] gap-y-[4px] text-[0.8125rem] text-muted-foreground",
+  "phone-viewport:flex-[1_1_100%] phone-viewport:text-(length:--mx-text-label)",
+  "[&>span:not(.mx-tag)+span:not(.mx-tag)]:before:me-[8px]",
+  "[&>span:not(.mx-tag)+span:not(.mx-tag)]:before:inline-block",
+  "[&>span:not(.mx-tag)+span:not(.mx-tag)]:before:size-[2px]",
+  "[&>span:not(.mx-tag)+span:not(.mx-tag)]:before:rounded-full",
+  "[&>span:not(.mx-tag)+span:not(.mx-tag)]:before:bg-current",
+  "[&>span:not(.mx-tag)+span:not(.mx-tag)]:before:align-middle",
+  "[&>span:not(.mx-tag)+span:not(.mx-tag)]:before:content-['']",
+].join(" ");
+
 /** Re-reads the clock each minute so session states turn without a refetch. */
 export function useMinute() {
   const [now, setNow] = useState(() => new Date());
@@ -110,12 +122,12 @@ export function SessionClock({ status, board, phase, phaseName, monitorOn, refre
       : t("板块报价已恢复更新", "Sector quotes are updating again"));
   }, [stale, t]);
 
-  if (demonstration) return board ? <div className="mx-sectors-clock">
+  if (demonstration) return board ? <div className={sectorClockClass}>
     <DemoAsOf date={board.asOf} />
     {sources && <Help label={t("板块数据来源", "Sector data sources")}><SectorSources source={board.source} /></Help>}
   </div> : null;
   return (
-    <div className="mx-sectors-clock">
+    <div className={sectorClockClass}>
       <div role="status" className="sr-only">{announcement}</div>
       {status.calendarKnown === false ? <Tag tone="warn">{t("日历未知", "Calendar unknown")}</Tag>
         : phaseName[phase] && <span>{phaseName[phase]}</span>}

@@ -30,6 +30,7 @@ import {
   Help,
   Instrument,
   Metric,
+  metricNoteClass,
   Page,
   Panel,
   Pending,
@@ -149,7 +150,7 @@ function Positions() {
   const snapshotBasis = (holding: Holding) => {
     const at = positionStamp(holding);
     const className = "mx-holding-quote-basis block text-muted-foreground tabular-nums" +
-      (compactRecords ? " [font-size:inherit]" : "");
+      (compactRecords ? " [font-size:inherit]" : " whitespace-normal");
     return <small className={className}>{t("券商快照", "Broker snapshot")} · {at
       ? <time dateTime={at}>{formatDateTime(at, locale, timeZone, now)}</time>
       : t("时间未提供", "Time unavailable")}</small>;
@@ -205,13 +206,13 @@ function Positions() {
   }
 
   function sortHeading(key: HoldingSort, numeric = false) {
-    const control = <Button type="button" className={`tm-table-sort w-full px-2 text-muted-foreground ${numeric ? "justify-end" : "justify-start"}`} variant="ghost" size="table"
+    const control = <Button type="button" className={`w-full px-2 text-muted-foreground ${numeric ? "justify-end" : "justify-start"}`} variant="ghost" size="table"
         aria-describedby={key === "allocation" ? weightBasisId : undefined}
         onClick={() => changeSort(key, sort === key ? (ascending ? "desc" : "asc") : holdingSortDirection(key, null))}>
         {sortLabels[key]}
-        {sort === key && <ArrowDown aria-hidden="true" size={16} className="-mx-[2px] shrink-0" />}
+        {sort === key && <ArrowDown aria-hidden="true" size={16} className={"-mx-[2px] shrink-0" + (ascending ? " rotate-180" : "")} />}
       </Button>;
-    return <TableHead scope="col" className={numeric ? "mx-align-right" : undefined}
+    return <TableHead scope="col" className={"p-[4px]" + (numeric ? " mx-align-right" : "")}
       aria-sort={sort === key ? (ascending ? "ascending" : "descending") : undefined}>
       {key === "allocation"
         ? <Tip label={weightBasis} describes={false} decorative>{control}</Tip>
@@ -221,8 +222,8 @@ function Positions() {
   if (cited && query.isError) return <Empty title={t("引用的数据版本暂不可用","Cited publication unavailable")} />;
   return (
     <>
-          <Card as="div" className="mx-holdings-summary">
-            <div className="mx-toolbar">
+          <Card as="div" className="mx-holdings-summary phone-viewport:border-transparent phone-viewport:bg-transparent">
+            <div className="mx-toolbar mb-[24px] phone-viewport:mb-(--mx-space-heading) phone-viewport:items-center phone-viewport:gap-(--mx-space-group)">
               <SelectPicker
                 aria-label={t("选择账户", "Choose account")}
                 intrinsic
@@ -246,7 +247,12 @@ function Positions() {
               </span>
             </div>
             {!query.data ? <Pending shape="summary" height={68} quiet />
-              : <div className="mx-metric-grid mx-metric-lead">
+              : <div className={[
+                "mx-metric-grid mx-metric-lead phone-viewport:flex phone-viewport:flex-wrap phone-viewport:gap-(--mx-space-group)",
+                "phone-viewport:[&>.mx-metric]:flex-[1_1_0] phone-viewport:[&>.mx-metric]:[max-inline-size:100%]",
+                "phone-viewport:[&>.mx-metric:first-child]:grow-[1.3] phone-viewport:[&>.mx-metric:first-child_.mx-number]:text-(length:--mx-text-figure)",
+                "phone-viewport:[&_.mx-number-value]:inline-block phone-viewport:[&_.mx-number-value]:[inline-size:max-content] phone-viewport:[&_.mx-number-value]:[max-inline-size:100%] phone-viewport:[&_.mx-number-value]:break-all",
+              ].join(" ")}>
               <Metric
                 label={t("已投资市值", "Invested value")}
                 value={currency(invested, "GBP", 2)}
@@ -265,9 +271,9 @@ function Positions() {
           <Panel className={"mx-holdings-list " + tableVariantsClass}>
             <span className={tableModeProbeClass} ref={setRecordProbe} aria-hidden="true" />
             <span className="sr-only" id={weightBasisId}>{weightBasis}</span>
-            <div className="mx-toolbar">
+            <div className="mx-toolbar mb-[22px] phone-viewport:mb-(--mx-space-heading)">
               <SearchInput
-                className="mx-search-input"
+                className="mx-search-input w-[260px] max-w-full phone-viewport:w-full"
                 ref={searchInput}
                 aria-label={t("筛选持仓", "Filter holdings")}
                 placeholder={t("筛选持仓…", "Filter holdings…")}
@@ -294,13 +300,13 @@ function Positions() {
                   onCheckedChange={(checked) => setDetailed(checked)}
                 />
                 {search && (
-                  <span className="mx-metric-note text-[var(--mx-muted)]">
+                  <span className={metricNoteClass}>
                     {rows.length} / {scoped.length}
                   </span>
                 )}
                 {/* Phones sort here; the desktop table sorts from its headers. */}
                 <SelectPicker
-                  className="mx-holdings-sort"
+                  className="hidden phone-viewport:block [@container_record-table_(max-width:32rem)]:block"
                   aria-label={t("持仓排序", "Sort holdings")}
                   style={{ width: 155 }}
                   options={phoneSortChoices}
@@ -425,7 +431,7 @@ function Positions() {
                                   {signedPounds(h.dayChangeGbp)}
                                 </strong>
                                 {(h.dayChangePct != null || otherDay(h)) && (
-                                  <small className="tm-holding-day-detail">
+                                  <small className="whitespace-normal [&>span]:whitespace-nowrap">
                                     {h.dayChangePct != null && (
                                       <span className={"mx-" + tone(h.dayChangePct)}>
                                         {percent(h.dayChangePct, true, 2)}
@@ -504,7 +510,7 @@ function Positions() {
                           {accountName(profile, h.account)} ·{" "}
                           {quantityLabel(h)}
                         </span>
-                        <span className="mx-weight">
+                        <span className="inline-flex items-center gap-[8px] tabular-nums text-(--mx-ink)">
                           <span className="mx-mini-bar h-[4px] w-[48px] rounded-[3px] bg-muted overflow-clip [&>i]:block [&>i]:h-full [&>i]:rounded-[inherit]" aria-hidden="true">
                             <i style={{ width: `${largestAllocation > 0 ? (h.allocationPct / largestAllocation) * 100 : 0}%`, backgroundColor: barColour }} />
                           </span>

@@ -1,22 +1,3 @@
-/* Keep field inheritance at the same precedence as route-specific type styles. */
-.tm-field-control {
-  font: inherit;
-  border-color: var(--input);
-}
-
-/* Validation takes precedence over hover for a field or its visible group. */
-@media (hover: hover) {
-  .tm-field-control:hover:not(:disabled, [data-disabled], [aria-invalid="true"]) {
-    border-color: var(--input-hover);
-  }
-}
-.tm-field-control[aria-invalid="true"],
-.tm-field-control[aria-invalid="true"]:hover,
-.tm-field-control[data-slot="input-group"]:has(> [aria-invalid="true"]),
-.tm-field-control[data-slot="input-group"]:has(> [aria-invalid="true"]):hover {
-  border-color: var(--destructive);
-}
-
 /* Keep the existing explicit clear controls and combobox Escape behaviour. */
 .tm-field-control::-webkit-search-cancel-button {
   display: none;

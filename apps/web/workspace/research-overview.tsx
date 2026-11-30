@@ -168,7 +168,7 @@ export function CompanyOverview({
         {summary && (
           <p
             id={descriptionId}
-            className={cn("my-3.5 leading-[1.7] wrap-anywhere phone-viewport:leading-[1.5]", expandable && !expanded ? "mx-business-excerpt line-clamp-4" : "mx-business-description text-pretty")}
+            className={cn("my-3.5 leading-[1.7] wrap-anywhere phone-viewport:text-(length:--mx-text-body) phone-viewport:font-normal phone-viewport:leading-[1.5]", expandable && !expanded ? "mx-business-excerpt line-clamp-4" : "mx-business-description text-pretty")}
             lang="en"
           >
             {expandable && !expanded ? excerpt + " …" : summary}
@@ -214,7 +214,7 @@ export function CompanyOverview({
       >
         {date && (
           <Button variant="ghost"
-            className="mx-event-link flex w-full justify-between gap-5 border-0 px-0 py-3 text-start text-[length:inherit] font-normal leading-[inherit] whitespace-normal"
+            className="flex w-full justify-between gap-5 border-0 px-0 py-3 text-start text-[length:inherit] font-normal leading-[inherit] whitespace-normal"
             onClick={() => update({ view: "analyst", analystView: "events" })}
           >
             <span>{t("下次财报", "Next report")}</span>

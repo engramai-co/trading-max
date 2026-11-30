@@ -1,6 +1,6 @@
 "use client";
 
-import { financialReadingClass } from "./research-styles";
+import { financialReadingClass, financialTableClass, researchSourceListClass, researchSparkCellClass, researchUnitClass } from "./research-styles";
 
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceSheet } from "./overlay";
@@ -8,6 +8,7 @@ import { useLocale } from "@/components/locale-provider";
 import { formatCalendarDate } from "@/ui/formatters";
 
 import type { ResearchLensSnapshot } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
@@ -295,7 +296,7 @@ export function FinancialWorkbench({
               // The period picker above already shows the period; the heading keeps it for assistive technology.
               title={<span className="sr-only">{period.label}</span>}
               action={
-                <span className="mx-unit">
+                <span className={researchUnitClass}>
                   {facts.currency ?? t("币种未提供", "Currency unavailable")}
                 </span>
               }
@@ -468,7 +469,7 @@ export function FinancialWorkbench({
                 />
                 <details className="mx-chart-data">
                 <summary>{t("各期数值", "Values by period")}</summary>
-                <Table containerProps={{ className: "mx-table-scroll" }} label={t("图表数据", "Chart data")} className="mx-financial-table">
+                <Table containerProps={{ className: "mx-table-scroll" }} label={t("图表数据", "Chart data")} className={financialTableClass}>
                   <TableHeader>
                     <TableRow>
                       <TableHead scope="col">{t("报告期", "Period")}</TableHead>
@@ -604,7 +605,7 @@ export function FinancialWorkbench({
                     })}
                   />
                   <ChartRecordsPanel>
-                    <p className="mx-unit my-2">{period.label} · {facts.currency ?? t("币种未提供", "Currency unavailable")}</p>
+                    <p className={researchUnitClass + " my-2"}>{period.label} · {facts.currency ?? t("币种未提供", "Currency unavailable")}</p>
                     <EvidenceTable chart label={t("利润桥接", "Income bridge")} rows={bridge} columns={[
                       { label: t("项目", "Step"), value: ({ metric }) => label(metric) },
                       { label: t("金额", "Amount"), numeric: true, value: ({ from, to, total }) => bridgeAmount(to - from, total, true) },
@@ -617,11 +618,11 @@ export function FinancialWorkbench({
           {(["income", "balance", "cash"] as const).map((section) => (
             <div id={"research-" + section} key={section}>
             <Panel title={statementTitles[section]}>
-              <Table containerProps={{ className: "mx-table-scroll" }} stickyHeader label={statementTitles[section]} className="mx-financial-table">
+              <Table containerProps={{ className: "mx-table-scroll" }} stickyHeader label={statementTitles[section]} className={financialTableClass}>
                 <TableHeader>
                   <TableRow>
                     <TableHead scope="col">{facts.currency}</TableHead>
-                    <TableHead scope="col" className="mx-spark-cell">
+                    <TableHead scope="col" className={researchSparkCellClass}>
                       <span className="sr-only">{t("趋势", "Trend")}</span>
                     </TableHead>
                     {newestPeriods.map((p) => (
@@ -641,11 +642,11 @@ export function FinancialWorkbench({
                       <TableRow
                         key={key}
                         className={
-                          /Margin|Growth/.test(key) ? "mx-submetric" : ""
+                          /Margin|Growth/.test(key) ? "text-[12px] text-(color:--mx-muted) [&_th]:pl-[24px] [&_th]:font-normal" : ""
                         }
                       >
                         <TableHead scope="row">{label(key)}</TableHead>
-                        <TableCell className="mx-spark-cell">
+                        <TableCell className={researchSparkCellClass}>
                           <Sparkbars values={periods.map((p) => get(p.id, key)?.value)} />
                         </TableCell>
                         {newestPeriods.map((p) => (
@@ -746,7 +747,7 @@ export function FinancialWorkbench({
               })}
             />
             <h3>{t("数据来源", "Source evidence")}</h3>
-            <ul className="mx-source-list">
+            <ul className={cn(researchSourceListClass, "my-[1em]")}>
               {(activeDetail.evidence ?? []).map((source, i) => {
                 const url = safeUrl(source.url ?? "");
                 return <li key={i}>

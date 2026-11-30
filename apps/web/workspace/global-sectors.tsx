@@ -16,6 +16,7 @@ import {
   SectorDetail, SectorList, SectorRanks, sectorFactsClass, sectorMemberNameClass, sectorMembersListClass,
   sectorSubgroupsClass, type SectorDetailBoard,
 } from "./sectors-detail";
+import { sectorClockClass } from "./sectors-clock";
 import { changeTone, SectorMap, sectorListLayout, sectorMapLayout } from "./sectors-map";
 
 const ledgerHeading = "mx-0 mt-0 mb-mx-xs text-[13px] font-semibold";
@@ -137,7 +138,7 @@ export function GlobalSectors({ query, demo, phone, sector, onSelect, hrefFor, o
       market:"global",observed:answer.asOf,selected:Boolean(explicit),
       worldFigures:[selected.weight, answer.weightsAsOf, answer.weightsStale, selected.contribution],
     } : undefined}
-    context={phone && explicit && <div className="mx-sectors-clock w-full">
+    context={phone && explicit && <div className={cn(sectorClockClass, "w-full")}>
       {answer.asOf && <time dateTime={answer.asOf}>{t("截至 ", "As of ")}{formatDateTime(answer.asOf, locale, timeZone)}</time>}
       {answer.pricesStale && <Tag tone="warn">{t("全球报价未更新", "Global quotes haven’t updated")}</Tag>}
       <WorldSectorHelp answer={answer} failed={query.isError} />

@@ -82,6 +82,7 @@ test("validateGlobalsManifest enforces layer order, production sources, and opti
   const valid = [
     "@layer theme, base, surfaces, components, utilities;",
     '@import "tailwindcss/theme.css" layer(theme);',
+    '@import "tailwindcss/preflight.css" layer(base);',
     '@import "tailwindcss/utilities.css" layer(utilities) source(none);',
     '@import "tw-animate-css";',
     '@import "shadcn/tailwind.css";',
@@ -101,11 +102,17 @@ test("validateGlobalsManifest enforces layer order, production sources, and opti
   );
   assert.deepEqual(validateGlobalsManifest(withTheme, ["app/styles/01-foundation.css"], true), []);
 
-  const withPreflight = valid.replace(
-    '@import "tailwindcss/theme.css" layer(theme);',
-    '@import "tailwindcss/theme.css" layer(theme);\n@import "tailwindcss/preflight.css" layer(base);',
-  );
-  assert.ok(validateGlobalsManifest(withPreflight, ["app/styles/01-foundation.css"]).some((m) => /preflight/i.test(m)));
+  const preflight = '@import "tailwindcss/preflight.css" layer(base);';
+  for (const replacement of ["", preflight.replace("layer(base)", "layer(surfaces)")]) {
+    const invalid = valid.replace(preflight, replacement);
+    assert.ok(validateGlobalsManifest(invalid, ["app/styles/01-foundation.css"]).some((m) => /Tailwind and shadcn/.test(m)));
+  }
+  const commented = valid.replace(preflight, `/* Base reset */ ${preflight} /* Keep the utilities below it. */`);
+  assert.deepEqual(validateGlobalsManifest(commented, ["app/styles/01-foundation.css"]), []);
+  const misplaced = '/* Extra reset */ @import "tailwindcss/preflight.css" layer(utilities);';
+  const duplicate = valid.replace(preflight, `${preflight}\n${misplaced}`);
+  assert.ok(validateGlobalsManifest(duplicate, ["app/styles/01-foundation.css"]).length);
+  assert.ok(validateGlobalsManifest(valid.replace(preflight, misplaced), ["app/styles/01-foundation.css"]).length);
 
   const wrongLayerOrder = valid.replace(
     "@layer theme, base, surfaces, components, utilities;",

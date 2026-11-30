@@ -50,6 +50,15 @@ const readingLayoutClass = cn(
   "research-reading-narrow:grid-cols-1 research-reading-narrow:gap-[12px] research-reading-narrow:data-[index=pin]:grid-cols-1 research-reading-narrow:data-[index=pin]:gap-[12px]",
   "[&:has(.mx-tech-chart-short)]:gap-y-0",
 );
+const readingSectionsClass = cn(
+  "mx-reading-sections grid min-w-0 grid-cols-1 gap-[20px] [grid-area:1/1] research-reading-narrow:[grid-area:2/1]",
+  "[:where(&>[id])]:grid [:where(&>[id])]:grid-cols-1 [:where(&>[id])]:gap-mx-md [:where(&>[id])]:scroll-mt-[12px]",
+  "research-reading-narrow:[:where(&>[id])]:scroll-mt-[56px] research-reading-narrow:[:where(&_[data-sticky-header])]:[--tm-table-rail-height:45px]",
+  "[:where(&>section>h2)]:m-0 [:where(&>section>h2)]:text-[18px]",
+  "[:where(&_:is(.mx-panel,details,.mx-model-output,.mx-plot,.mx-table-wrap))]:min-w-0",
+  "phone-viewport:[@media_screen]:[:where(&_.mx-table)]:w-max phone-viewport:[@media_screen]:[:where(&_.mx-table)]:min-w-full",
+  "phone-viewport:[@media_screen]:[:where(&_:is(.mx-table-wrap,.mx-table-scroll))]:max-w-full phone-viewport:[@media_screen]:[:where(&_:is(.mx-table-wrap,.mx-table-scroll))]:overflow-x-auto",
+);
 const sectionRailClass = cn(
   "mx-section-rail sticky top-[calc(var(--shell-sticky-height)+12px)] z-4 col-start-2 row-start-1 grid min-w-0 gap-[8px]",
   "research-reading-narrow:[grid-area:1/1] research-reading-narrow:top-[var(--shell-sticky-height)] research-reading-narrow:block research-reading-narrow:border-b research-reading-narrow:border-b-border research-reading-narrow:bg-background",
@@ -284,7 +293,7 @@ export function ResearchReading({ sections, parameter, children, before, initial
         </div>
       </div>
       <div ref={content} className={cn(
-        "mx-reading-sections grid min-w-0 grid-cols-1 gap-[20px] [grid-area:1/1] research-reading-narrow:[grid-area:2/1]",
+        readingSectionsClass,
         parameter === "valuationView" && "[&:where(:has(>#research-scenario))_.mx-panel]:rounded-(--radius-panel)",
       )}>{before}{children}</div>
     </div>

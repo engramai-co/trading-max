@@ -43,7 +43,10 @@ export function OverviewBrief({ snapshot, scope = "total" }: { snapshot: string;
   }), [role, title, t, benchmark, reading, snapshot]);
   usePageRole(card);
   const portfolio = reading?.lines.find(line => line.section === "portfolio");
-  return <DigestRow storageKey="overview" pending={query.isPending && query.fetchStatus !== "paused"} header={<div className="inline-flex items-center rounded-full border border-transparent bg-muted p-[3px]" role="group" aria-label={t("简报周期", "Brief period")}>
+  return <DigestRow storageKey="overview"
+    className="rounded-(--radius-panel) border-panel-edge bg-card [box-shadow:var(--shadow-panel)]"
+    toggleClassName="rounded-(--radius-control) [min-block-size:var(--mx-action-size)] focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2"
+    pending={query.isPending && query.fetchStatus !== "paused"} header={<div className="inline-flex items-center rounded-full border border-transparent bg-muted p-[3px]" role="group" aria-label={t("简报周期", "Brief period")}>
     {(["daily", "weekly"] as const).map(v => <Button key={v} variant="ghost"
       className="min-h-8 min-w-10 px-2.5 py-0 text-xs text-muted-foreground before:absolute before:inset-x-0 before:-inset-y-1 hover:text-foreground aria-pressed:bg-[var(--segment-indicator)] aria-pressed:text-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:before:hidden"
       aria-pressed={role === v} onClick={() => { if (role !== v) { generate.reset(); setRole(v); } }}>

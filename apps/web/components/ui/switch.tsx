@@ -42,7 +42,7 @@ function Switch({
         "[transform:translateX(0)] data-checked:[transform:translateX(18px)] motion-safe:[transition:transform_var(--motion-fast)]",
         "forced-colors:bg-[ButtonText] forced-colors:text-[ButtonFace] forced-colors:[forced-color-adjust:none]",
       )}>
-        {saving && <Spinner />}
+        {saving && <Spinner className="motion-reduce:animate-spin" />}
       </SwitchPrimitive.Thumb>
     </SwitchPrimitive.Root>
   );

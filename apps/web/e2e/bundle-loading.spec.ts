@@ -37,7 +37,7 @@ for (const presentation of ["web", "app"] as const) {
       if (valuationChunk) valuationRequested = true;
       const delay = new Promise(resolve => setTimeout(resolve, 400));
       // Keep these modules pending during keyboard operations even on a slow runner.
-      if (valuationChunk || source.includes('"tm-command-search"')) {
+      if (valuationChunk || source.includes('"command-search"')) {
         await Promise.all([delay, holdInteractiveChunks]);
       } else {
         await delay;

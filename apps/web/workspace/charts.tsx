@@ -271,6 +271,13 @@ export function HistoryChart({
   );
 }
 
+export const chartLegendClass = [
+  "mx-chart-legend flex flex-wrap items-center gap-[19px] px-0 pt-[12px] pb-[4px] text-[12px] text-muted-foreground",
+  "[.mx-money-timeline-heading>&]:gap-x-[12px] [.mx-money-timeline-heading>&]:gap-y-[4px] [.mx-money-timeline-heading>&]:pb-0",
+  "[.mx-money-timeline-heading>&:not(.mx-source-legend)]:pt-0",
+  "phone-viewport:in-[.mx-page]:text-(length:--mx-text-label) phone-viewport:in-[.mx-page]:font-medium phone-viewport:in-[.mx-page]:leading-[1.5]",
+].join(" ");
+
 export function Legend({
   items,
 }: {
@@ -279,7 +286,7 @@ export function Legend({
   const colours = useChartColours();
   const seriesColours = [colours.brand, colours.accent, colours.secondary, colours.series5, colours.comparison];
   return (
-    <div role="list" className="mx-chart-legend">
+    <div role="list" className={chartLegendClass}>
       {items.map((item, i) => {
         const dashArray = item.dash ? LINE_DASH_PATTERNS[item.dash].swatch : item.dotted ? "1 4" : item.dashed ? "4 3" : undefined;
         const width = item.dash ? 18 : 15;

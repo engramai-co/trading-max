@@ -14,6 +14,19 @@ async function openSearch(page: Page) {
 test.describe("workspace shell styling", () => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL?.startsWith("http://127.0.0.1:"), "Use an isolated synthetic local service.");
 
+  test("text-size adjustment follows the device width", async ({ browser, browserName }) => {
+    // Desktop WebKit does not compute -webkit-text-size-adjust; Chromium resolves the same cascade.
+    test.skip(browserName !== "chromium", "Chromium exposes the computed text-size adjustment.");
+    for (const [width, height, body] of [[1440, 900, "auto"], [390, 844, "100%"]] as const) {
+      const context = await browser.newContext({ viewport: { width, height }, screen: { width, height } });
+      const page = await context.newPage();
+      await page.goto("/");
+      await expect(page.locator("html")).toHaveCSS("-webkit-text-size-adjust", "auto");
+      await expect(page.locator("body")).toHaveCSS("-webkit-text-size-adjust", body);
+      await context.close();
+    }
+  });
+
   test.describe("before navigation hydrates", () => {
     test.use({ javaScriptEnabled: false });
 

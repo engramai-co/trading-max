@@ -23,6 +23,7 @@ const expectedLayerOrder = "@layer theme, base, surfaces, components, utilities;
 const expectedDarkVariant = '@custom-variant dark (&:where([data-tm-color-scheme="dark"], [data-tm-color-scheme="dark"] *));';
 const requiredToolchainImports = [
   '@import "tailwindcss/theme.css" layer(theme);',
+  '@import "tailwindcss/preflight.css" layer(base);',
   '@import "tailwindcss/utilities.css" layer(utilities) source(none);',
   '@import "tw-animate-css";',
   '@import "shadcn/tailwind.css";',
@@ -137,14 +138,17 @@ function readCssString(source, start) {
   return { end: i + 1, value };
 }
 
+function cssCommentEnd(source, start) {
+  const close = source.indexOf("*/", start + 2);
+  return close < 0 ? source.length : close + 2;
+}
+
 function skipCssSpaceAndComments(source, start) {
   let i = start;
   while (i < source.length) {
     if (/\s/.test(source[i])) i += 1;
-    else if (source.startsWith("/*", i)) {
-      const close = source.indexOf("*/", i + 2);
-      i = close < 0 ? source.length : close + 2;
-    } else break;
+    else if (source.startsWith("/*", i)) i = cssCommentEnd(source, i);
+    else break;
   }
   return i;
 }
@@ -164,8 +168,7 @@ export function findForbiddenStylesheetImports(source) {
   let i = 0;
   while (i < source.length) {
     if (source.startsWith("/*", i)) {
-      const close = source.indexOf("*/", i + 2);
-      i = close < 0 ? source.length : close + 2;
+      i = cssCommentEnd(source, i);
     } else if (source[i] === '"' || source[i] === "'") {
       i = readCssString(source, i).end;
     } else if (source[i] === "\\") {
@@ -299,20 +302,34 @@ export function findPxSpacingViolations(counts, baseline) {
   return issues;
 }
 
+function stripCssComments(source) {
+  let text = "";
+  let start = 0;
+  let i = 0;
+  while (i < source.length) {
+    if (source.startsWith("/*", i)) {
+      text += source.slice(start, i) + " ";
+      i = cssCommentEnd(source, i);
+      start = i;
+    } else if (source[i] === '"' || source[i] === "'") {
+      i = readCssString(source, i).end;
+    } else {
+      i += source[i] === "\\" ? 2 : 1;
+    }
+  }
+  return text + source.slice(start);
+}
+
 export function validateGlobalsManifest(globalsSource, styleFiles, hasThemeStylesheet = false) {
   const issues = [];
-  const lines = globalsSource
+  const lines = stripCssComments(globalsSource)
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith("/*"));
+    .filter(Boolean);
 
   if (lines[0] !== expectedLayerOrder) {
     issues.push(`app/globals.css must start with "${expectedLayerOrder}"`);
   }
-  if (lines.some((line) => /@import\s+["']tailwindcss(?:\/preflight(?:\.css)?)?["']/.test(line))) {
-    issues.push("app/globals.css must not import Tailwind preflight during migration");
-  }
-
   const toolchainImports = [...requiredToolchainImports];
   if (hasThemeStylesheet) {
     toolchainImports.splice(toolchainImports.indexOf('@import "shadcn/tailwind.css";') + 1, 0, themeImport);

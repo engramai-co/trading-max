@@ -31,7 +31,7 @@ import {
   verdictWord,
 } from "./review-decisions";
 import { toolHorizon, type Habit } from "./review-patterns";
-import { reviewEmpty } from "./review-styles";
+import { reviewEmpty, reviewInlineReading } from "./review-styles";
 type Evidence = components["schemas"]["InvestmentReviewEvidence"];
 type FillEffect = components["schemas"]["FillEffect"];
 type HoldingMove = components["schemas"]["HoldingMove"];
@@ -425,7 +425,8 @@ function DecisionLine({
     );
   }
   const open = expansion.location === "extremes" && expansion.selected === row;
-  return <div className="mx-review-expandable group/decision" data-open={open || undefined}>
+  return <div className={cn(reviewInlineReading, "group/decision",
+    "[&_.mx-reading-line+_.mx-reading-line]:[border-top:1px_solid_var(--border)]")} data-open={open || undefined}>
     <div className="mx-review-expand-head flex items-center gap-mx-xs group-data-open/decision:rounded-(--radius-control) group-data-open/decision:bg-selection group-data-open/decision:[&_:is(small,.mx-muted)]:text-foreground">
       <Button variant={null} size={null} className={cn(decisionLine, "min-w-0 flex-1 shrink-0 border-0 bg-transparent text-start whitespace-normal text-inherit font-[inherit] motion-safe:active:scale-100")} aria-expanded={open} aria-controls={open ? expansion.id : undefined}
         onClick={event => expansion.toggle(row,"extremes",event.currentTarget)}>{contents}<ChevronDown size={16} aria-hidden="true" className={cn(decisionArrow, "group-data-open/decision:[transform:rotate(180deg)]")} /></Button>
@@ -615,7 +616,7 @@ function JournalItem({
       <div className="mx-journal-body grid min-w-0 gap-[7px]">{body}</div>
       <span className="mx-journal-figure grid justify-items-end font-semibold whitespace-nowrap tabular-nums">{figure}</span>
       {expansion?.location === "recent" && entry.kind === "trade" && expansion.selected && entry.rows.includes(expansion.selected) &&
-        <div className="mx-journal-reading col-span-full">{expansion.reading}</div>}
+        <div className={cn(reviewInlineReading, "col-span-full")}>{expansion.reading}</div>}
     </li>
   );
 }

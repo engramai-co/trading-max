@@ -7,6 +7,7 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
   test("buttons draw a single 2px focus ring and keep exact width while loading", async ({ page }) => {
     let hold = false;
     const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     await page.route("**/api/backend/health/details", async (route) => {
       if (hold) await gate;
@@ -45,9 +46,16 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
     await page.keyboard.press("Enter");
     const checking = page.getByRole("button", { name: "Checking…", exact: true });
     await expect(checking).toBeVisible();
-    await expect(checking.locator("[data-slot=button-spinner]")).toBeVisible();
+    const spinner = checking.locator("[data-slot=button-spinner]");
+    await expect(spinner).toBeVisible();
+    await expect(spinner).toHaveCSS("animation-name", "spin");
+    await expect(spinner).toHaveCSS("animation-iteration-count", "infinite");
+    await expect(spinner).toHaveCSS("animation-duration", "1s");
     await expect(checking).toHaveAttribute("aria-busy", "true");
     await expect(checking).toHaveAttribute("aria-disabled", "true");
+    await expect(checking).toHaveCSS("transition-property", /\bopacity\b/);
+    await expect(checking).toHaveCSS("transition-duration", "0.12s");
+    await expect(checking).toHaveCSS("opacity", "0.5");
     await expect(checking).toBeFocused();
     const loadingWidth = (await checking.boundingBox())!.width;
     expect(Math.abs(loadingWidth - beforeWidth)).toBeLessThanOrEqual(0.5);

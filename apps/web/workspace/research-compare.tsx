@@ -1,5 +1,6 @@
 "use client";
 
+import { financialTableClass } from "./research-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceDialog } from "./overlay";
 import { useLocale, type Locale } from "@/components/locale-provider";
@@ -284,7 +285,7 @@ export function ResearchComparison({
         {requests.some((q) => q.isPending) ? (
           <Pending />
         ) : (
-          <Table containerProps={{ className: "mx-table-scroll" }} label={t("财务指标比较", "Financial comparison")} className="mx-financial-table">
+          <Table containerProps={{ className: "mx-table-scroll" }} label={t("财务指标比较", "Financial comparison")} className={financialTableClass}>
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">{t("指标", "Metric")}</TableHead>

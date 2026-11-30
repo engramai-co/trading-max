@@ -126,9 +126,9 @@ export function TechnicalWorkspace({ ticker, runId, snapshotId, data, pending, e
   return <ResearchReading sections={seasonality ? technicalSections : technicalSections.slice(0, 2)} parameter="technicalView">
     <QueryReadStatus label={t("技术诊断", "Technical diagnosis")} failed={error && !data} ready={!!data} />
     <Card as="div" appearance="plain" className="mx-tech-workspace grid min-w-0 grid-cols-[minmax(0,1fr)_248px] [@media(max-width:1000px)]:grid-cols-1 rounded-[var(--radius-panel)] border border-panel-edge bg-card shadow-[var(--shadow-panel)] max-phone:shadow-none">
-      <div id="research-price" className="mx-tech-main grid min-w-0 grid-cols-1 gap-5"><PriceHistory ticker={ticker} runId={runId} snapshotId={snapshotId} technical compactChart context={data} /></div>
+      <div id="research-price" className="mx-tech-main grid min-w-0 scroll-mt-[12px] grid-cols-1 gap-5 research-reading-narrow:scroll-mt-[56px]"><PriceHistory ticker={ticker} runId={runId} snapshotId={snapshotId} technical compactChart context={data} /></div>
       <Panel bare className="mx-tech-rail min-w-0 border-s border-border px-5 py-4 [@media(max-width:1000px)]:border-s-0 [@media(max-width:1000px)]:border-t [@media(max-width:1000px)]:[&_.mx-tech-heading]:col-start-1"><TechnicalScoreCard data={data?.technical} quote={data?.context?.quote} pending={pending} />{error && !data && <QueryError retry={retry} />}</Panel>
-      <div id="research-data" className="mx-tech-diagnosis-slot col-span-full min-w-0 border-t border-border [&>section]:px-5 [&>section]:pt-[18px] [&>section]:pb-2.5">{data ? <TechnicalDiagnosis data={data} />
+      <div id="research-data" className="mx-tech-diagnosis-slot col-span-full min-w-0 scroll-mt-[12px] research-reading-narrow:scroll-mt-[56px] border-t border-border [&>section]:px-5 [&>section]:pt-[18px] [&>section]:pb-2.5">{data ? <TechnicalDiagnosis data={data} />
         : <Panel bare title={t("技术诊断", "Technical diagnosis")}>{error ? <QueryError retry={retry} /> : pending ? <Pending /> : <Empty title="—" />}</Panel>}</div>
     </Card>
     {seasonality}
@@ -185,7 +185,7 @@ export function SeasonalitySection({ ticker, revision, preview, summaryReady, su
     };
   }, [canPrint, near]);
 
-  return <div id="research-seasonality" ref={box} data-print-unavailable={near && !!lens.data && !canPrint || undefined}>
+  return <div id="research-seasonality" className="print:block print:data-print-unavailable:hidden" ref={box} data-print-unavailable={near && !!lens.data && !canPrint || undefined}>
     <QueryReadStatus key={ticker} label={t("月度季节性", "Monthly seasonality")} failed={near && lens.isError && !lens.data} ready={near && !!lens.data} error={lens.error} />
     {(near || (printing && canPrint)) && lens.data ? <Seasonality data={lens.data} revision={revision} printing={printing} />
       : <Panel title={t("月度季节性", "Monthly seasonality")}>

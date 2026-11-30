@@ -567,7 +567,11 @@ export function PerformanceContent({
             {inspection}
             {view === "returns" && <DrawdownReading episode={returnEpisode} dates={returnDates} basis="selected" />}
             {view === "returns" && (
-              <Table containerProps={{ className: "mx-table-wrap mx-return-table" }} label={t("收益与回撤对比", "Return and drawdown comparison")} className="mx-table">
+              <Table
+                containerProps={{ className: "mx-table-wrap mt-[16px]" }}
+                label={t("收益与回撤对比", "Return and drawdown comparison")}
+                className="mx-table phone-viewport:[&_td]:py-(--mx-space-items)"
+              >
                 <TableHeader>
                   <TableRow>
                     <TableHead scope="col"><span className="sr-only">{t("曲线", "Series")}</span></TableHead>
@@ -583,7 +587,9 @@ export function PerformanceContent({
                     const maximumDrawdown = minimumObserved(drawdown);
                     return (
                       <TableRow key={line.name}>
-                        <TableHead scope="row">{line.name}</TableHead>
+                        <TableHead scope="row" className="whitespace-nowrap [background:transparent] text-(--mx-ink) font-[550] phone-viewport:font-normal">
+                          {line.name}
+                        </TableHead>
                         <TableCell className={"mx-align-right mx-" + tone(end)}>{percent(end, true, 2)}</TableCell>
                         <TableCell className={"mx-align-right mx-" + tone(maximumDrawdown)}>{percent(maximumDrawdown, false, 2)}</TableCell>
                         <TableCell className="mx-align-right">{percent(drawdown.findLast((value) => value != null), false, 2)}</TableCell>
