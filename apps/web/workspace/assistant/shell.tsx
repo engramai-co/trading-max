@@ -23,6 +23,13 @@ const panelClass = [
   "compact-viewport:[padding:env(safe-area-inset-top)_env(safe-area-inset-right)_env(safe-area-inset-bottom)_env(safe-area-inset-left)]",
   "dock-viewport:w-full dock-viewport:rounded-t-(--radius-panel) dock-viewport:[border:0]",
   "dock-viewport:data-keyboard:[padding-block-end:0] dock-viewport:[--assistant-slide:translateY(100%)]",
+  "landscape-dock:data-keyboard:data-short-keyboard:[&_.mx-assistant-heading]:absolute landscape-dock:data-keyboard:data-short-keyboard:[&_.mx-assistant-heading]:inset-x-0 landscape-dock:data-keyboard:data-short-keyboard:[&_.mx-assistant-heading]:invisible",
+  "landscape-dock:data-keyboard:[&_.mx-assistant-transcript]:[padding-block:0]",
+  "landscape-dock:data-keyboard:[&_.mx-assistant-composer]:grid-cols-[minmax(0,1fr)_auto_auto] landscape-dock:data-keyboard:[&_.mx-assistant-composer]:items-center",
+  "landscape-dock:data-keyboard:[&_.mx-assistant-composer]:mb-1 landscape-dock:data-keyboard:[&_.mx-assistant-composer]:py-1",
+  "landscape-dock:data-keyboard:[&_:is(.mx-assistant-input,.mx-assistant-composer-tools)]:col-span-full",
+  // Leave room for the touch controls and the scope row, including any draft actions.
+  "landscape-dock:data-keyboard:[--assistant-draft-max:max(36px,calc(var(--assistant-viewport-height)-118px))]",
   "[transition:transform_var(--motion-slow),opacity_var(--motion-slow)]",
   "[&:is([data-starting-style],[data-ending-style])]:opacity-0",
   "motion-safe:[&:is([data-starting-style],[data-ending-style])]:[transform:var(--assistant-slide,translateX(100%))]",
@@ -73,6 +80,31 @@ export function AssistantPanel({ page, scopeLabel, searchOpen, overlay }: { over
   const restoreDraftCaret = useRef(false);
   const [composer, setComposer] = useState<HTMLTextAreaElement | null>(null);
   const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const surface = panel.current?.closest(".mx-assistant-panel");
+    const form = composer?.form;
+    const thread = form?.parentElement;
+    const heading = thread?.querySelector(".mx-assistant-heading");
+    const transcript = thread?.querySelector(".mx-assistant-transcript");
+    if (!open || !overlay || !surface || !thread || !form || !heading || !transcript) return;
+
+    const observer = new ResizeObserver(() => {
+      if (!getComputedStyle(surface).getPropertyValue("--assistant-draft-max")) {
+        surface.removeAttribute("data-short-keyboard");
+        return;
+      }
+      // The transcript can give up its height. The hidden heading keeps its size outside the flex flow.
+      const spare = transcript.getBoundingClientRect().height + thread.getBoundingClientRect().bottom
+        - form.getBoundingClientRect().bottom - parseFloat(getComputedStyle(form).marginBlockEnd);
+      const required = surface.hasAttribute("data-short-keyboard") ? heading.getBoundingClientRect().height : 0;
+      surface.toggleAttribute("data-short-keyboard", spare + 0.5 < required);
+    });
+    for (const element of [surface, form, heading]) observer.observe(element);
+    return () => {
+      observer.disconnect();
+      surface.removeAttribute("data-short-keyboard");
+    };
+  }, [open, overlay, composer]);
   const lastControl = useRef<HTMLElement>(null);
   const opener = useRef<HTMLElement>(null);
   const wasModal = useRef(overlay);

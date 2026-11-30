@@ -73,7 +73,7 @@ const composerInputClass = [
   'not-supports-[field-sizing:content]:after:content-[attr(data-value)_"_"]',
   "not-supports-[field-sizing:content]:after:invisible not-supports-[field-sizing:content]:after:pointer-events-none not-supports-[field-sizing:content]:after:overflow-hidden",
   "[&>textarea,&::after]:box-border [&>textarea,&::after]:block [&>textarea,&::after]:min-h-[36px]",
-  "[&>textarea,&::after]:max-h-[min(132px,28dvh)] [&>textarea,&::after]:w-full [&>textarea,&::after]:border-0",
+  "[&>textarea,&::after]:max-h-[min(132px,28dvh,var(--assistant-draft-max,132px))] [&>textarea,&::after]:w-full [&>textarea,&::after]:border-0",
   "[&>textarea,&::after]:px-0.5 [&>textarea,&::after]:py-1 [&>textarea,&::after]:whitespace-pre-wrap [&>textarea,&::after]:wrap-anywhere",
   "[&>textarea,&::after]:[line-height:22px] pointer-coarse:[&>textarea,&::after]:[font-size:16px]",
 ].join(" ");

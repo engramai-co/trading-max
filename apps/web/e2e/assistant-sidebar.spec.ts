@@ -2,7 +2,7 @@ import { captureCitation, previewCitation } from "./citation-preview";
 import historicalEvents from "../tests/fixtures/historical-events.json";
 import historicalDividend from "../tests/fixtures/historical-dividend.json";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { join } from "node:path";
 import type { DashboardLens } from "../lib/types";
 import { backendFixture } from "../tests/loading/fixtures";
@@ -911,6 +911,17 @@ for (const transition of ["reopening", "delayed overlay activation"] as const) {
   });
 }
 
+// iOS keeps the layout viewport, shrinks the visual viewport and pans it to reveal the field.
+function simulateKeyboard(page: Page, height: number, offsetTop: number, scale = 1, event = "resize") {
+  return page.evaluate(([height, offsetTop, scale, event]) => {
+    const viewport = window.visualViewport!;
+    for (const [key, value] of Object.entries({height, offsetTop, scale})) {
+      Object.defineProperty(viewport, key, {configurable:true, get:() => value});
+    }
+    viewport.dispatchEvent(new Event(event));
+  }, [height, offsetTop, scale, event] as const);
+}
+
 test("the phone sheet stays within the visible area above the on-screen keyboard", async ({page}, info) => {
   test.skip(info.project.name !== "mobile", "Only phones dock MaxAI as a full-screen sheet.");
   await fixtures(page);
@@ -924,16 +935,7 @@ test("the phone sheet stays within the visible area above the on-screen keyboard
   const fill = page.locator(".mx-assistant-keyboard-fill");
   await panel.getByRole("textbox", {name:"Message"}).focus();
   const full = await page.evaluate(() => innerHeight);
-  // iOS keeps the layout viewport, shrinks the visual viewport and pans it to reveal the field.
-  const keyboard = (height: number, offsetTop: number, scale = 1, event = "resize") => page.evaluate(([height, offsetTop, scale, event]) => {
-    const viewport = window.visualViewport!;
-    for (const [key, value] of Object.entries({height, offsetTop, scale})) {
-      Object.defineProperty(viewport, key, {configurable:true, get:() => value});
-    }
-    viewport.dispatchEvent(new Event(event));
-  }, [height, offsetTop, scale, event] as const);
-
-  await keyboard(full - 300, 120);
+  await simulateKeyboard(page, full - 300, 120);
   await expect(panel).toHaveCSS("top", "120px");
   await expect(panel).toHaveCSS("height", `${full - 300}px`);
   await expect(panel).toHaveCSS("padding-bottom", "0px");
@@ -947,24 +949,151 @@ test("the phone sheet stays within the visible area above the on-screen keyboard
   expect(box.y + box.height).toBeGreaterThan(visible.bottom - 40);
 
   // Panning alone fires only a scroll event.
-  await keyboard(full - 300, 0, 1, "scroll");
+  await simulateKeyboard(page, full - 300, 0, 1, "scroll");
   await expect(panel).toHaveCSS("top", "0px");
   await expect(fill).toHaveCSS("top", `${full - 300}px`);
   // In landscape the keyboard can be more than twice as tall as the visible area.
-  await keyboard(100, 0);
+  await simulateKeyboard(page, 100, 0);
   await expect(panel).toHaveCSS("height", "100px");
   await expect(fill).toHaveCSS("top", "100px");
   await expect(fill).toHaveCSS("height", `${full - 100}px`);
-  await keyboard(full, 0);
+  await simulateKeyboard(page, full, 0);
   await expect(panel).toHaveCSS("height", `${full}px`);
   await expect(panel).not.toHaveAttribute("data-keyboard");
   await expect(fill).toBeHidden();
   // Pinch zoom also shrinks the visual viewport; the sheet keeps its layout.
-  await keyboard(full / 2, 40, 2);
+  await simulateKeyboard(page, full / 2, 40, 2);
   await expect(panel).toHaveCSS("top", "0px");
   await expect(panel).toHaveCSS("height", `${full}px`);
   await expect(fill).toBeHidden();
   if (process.env.ASSISTANT_SCREENSHOTS) await page.screenshot({path:join(process.env.ASSISTANT_SCREENSHOTS, info.project.name + "-keyboard.png")});
+});
+
+test("the landscape keyboard leaves the MaxAI message and Send button fully visible", async ({page, browserName, isMobile}) => {
+  test.skip(browserName !== "webkit" || !isMobile, "The dock follows the visual viewport on iPhones.");
+  const landscape = {width:844, height:390};
+  await page.setViewportSize(landscape);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await fixtures(page);
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  await page.goto("/");
+  await page.locator("[data-assistant-trigger]").click();
+  const panel = page.getByRole("dialog", {name:ASSISTANT_NAME});
+  const draft = panel.getByRole("textbox", {name:"Message"});
+  const send = panel.getByRole("button", {name:"Send"});
+  const close = panel.getByRole("button", {name:"Close sidebar"});
+  const scope = panel.locator(".mx-assistant-scope");
+  await expect(close).toBeVisible();
+  await draft.fill("Check this holding");
+  await expect(send).toBeEnabled();
+
+  const height = 150;
+  const offsetTop = 80;
+  await simulateKeyboard(page, height, offsetTop);
+  await expect(panel).toHaveCSS("height", `${height}px`);
+  await expect(draft).toBeFocused();
+  const expectComposerVisible = async (visibleHeight: number, ...actions: Locator[]) => {
+    for (const control of [scope, draft, send, ...actions]) {
+      const box = (await control.boundingBox())!;
+      expect.soft(box.x).toBeGreaterThanOrEqual(0);
+      expect.soft(box.x + box.width).toBeLessThanOrEqual(landscape.width);
+      expect.soft(box.y).toBeGreaterThanOrEqual(offsetTop);
+      expect.soft(box.y + box.height).toBeLessThanOrEqual(offsetTop + visibleHeight);
+    }
+  };
+  await expectComposerVisible(height);
+  await expect(close).toBeHidden();
+  const multiline = "First line\nSecond line\nThird line\nFourth line";
+  await draft.fill(multiline);
+  await expectComposerVisible(height);
+
+  await simulateKeyboard(page, 300, 20);
+  await expect(panel).toHaveAttribute("data-keyboard", "");
+  await expect(close).toBeVisible();
+
+  await simulateKeyboard(page, landscape.height - 1, 0);
+  await expect(close).toBeVisible();
+  await expect(panel).not.toHaveAttribute("data-keyboard");
+
+  await draft.press("Enter");
+  await expect(panel.locator('[data-turn-status="completed"]')).toBeVisible();
+  const original = "Keep this unsent draft";
+  await draft.fill(original);
+  await close.click();
+  const digest = page.locator(".mx-digest");
+  await digest.locator(".mx-digest-toggle").click();
+  await digest.locator(".mx-reading-actions button").first().click();
+  const restore = panel.getByRole("button", {name:"Restore previous draft"});
+  await expect(restore).toBeVisible();
+  await panel.getByRole("button", {name:"Edit prompt"}).click();
+  const cancel = panel.getByRole("button", {name:"Cancel edit"});
+  await expect(cancel).toBeVisible();
+  await expect(draft).toHaveValue(multiline);
+  for (const visibleHeight of [249, 250, 300]) {
+    await simulateKeyboard(page, visibleHeight, offsetTop);
+    await expect(panel).toHaveCSS("height", `${visibleHeight}px`);
+    await expect.soft(close).toBeVisible({visible:visibleHeight === 300, timeout:1_500});
+    await expectComposerVisible(visibleHeight, restore, cancel);
+  }
+  await simulateKeyboard(page, 249, offsetTop);
+  await draft.fill("Short edit");
+  await expect(close).toBeVisible();
+  await draft.fill(multiline);
+  await expect(close).toBeHidden();
+
+  await simulateKeyboard(page, height, offsetTop);
+  await expect(panel).toHaveCSS("height", `${height}px`);
+  await expectComposerVisible(height, restore, cancel);
+  await restore.click();
+  await expect(draft).toHaveValue(original);
+  await expect(cancel).toBeHidden();
+  await expectComposerVisible(height, restore);
+
+  await simulateKeyboard(page, landscape.height, 0);
+  await expect(panel).not.toHaveAttribute("data-keyboard");
+  await expect(close).toBeVisible();
+
+  await page.setViewportSize({width:390, height:844});
+  await simulateKeyboard(page, 844, 0);
+  const heading = panel.locator(".mx-assistant-heading");
+  const composer = panel.locator(".mx-assistant-composer");
+  const portraitGeometry = () => Promise.all([heading, composer, scope, draft, send].map(async control => {
+    const {height, width} = (await control.boundingBox())!;
+    return {height, width};
+  }));
+  const portrait = await portraitGeometry();
+  await simulateKeyboard(page, 544, 120);
+  await expect(panel).toHaveCSS("height", "544px");
+  await expect(close).toBeVisible();
+  expect(await portraitGeometry()).toEqual(portrait);
+});
+
+test("print hides an open MaxAI panel and restores its screen layout and draft", async ({page, isMobile}) => {
+  await fixtures(page);
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  if (isMobile) await page.setViewportSize({width:390, height:844});
+  await page.goto("/");
+  await page.locator("[data-assistant-trigger]").click();
+  const panel = page.locator("#mx-assistant-panel");
+  const draft = panel.getByRole("textbox", {name:"Message"});
+  const surfaces = [panel];
+  await draft.fill("Keep this draft through print");
+  if (isMobile) {
+    await simulateKeyboard(page, 544, 120);
+    surfaces.push(page.locator(".mx-assistant-backdrop"), page.locator(".mx-assistant-keyboard-fill"));
+  }
+  for (const surface of surfaces) await expect(surface).toBeVisible();
+  const main = page.locator("#main-content");
+  const screenWidth = (await main.boundingBox())!.width;
+
+  await page.emulateMedia({media:"print"});
+  for (const surface of surfaces) await expect(surface).toBeHidden();
+  expect((await main.boundingBox())!.width).toBe((await page.locator(".mx-app").boundingBox())!.width);
+
+  await page.emulateMedia({media:"screen"});
+  for (const surface of surfaces) await expect(surface).toBeVisible();
+  await expect(draft).toHaveValue("Keep this draft through print");
+  expect((await main.boundingBox())!.width).toBe(screenWidth);
 });
 
 test("phone readings preserve their type sizes at a 125% root font", async ({page}, info) => {

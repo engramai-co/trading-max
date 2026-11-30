@@ -21,7 +21,7 @@ import {
   Search,
 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
 import { isImeComposing } from "./shortcut-platform";
 import { api, isReadTimeout, jsonRequest, readApi } from "@/workspace/data";
 import { Tip,
@@ -44,20 +44,16 @@ import {
 } from "./research-company";
 import { ResearchComparison } from "./research-compare";
 import { useLensRefresh } from "./research-clock";
-import { FinancialWorkbench } from "./research-financials";
 import { IndexResearchWorkspace } from "./research-index";
 import { SecurityFinder, useSearchHandover } from "./research-finder";
 import { FundJournal, FundPending, FundWorkbench } from "./research-funds";
 import { SecurityActions, SecurityHeader } from "./research-header";
 import { resolveResearchIdentity } from "./research-identity";
-import { ResearchNotebook } from "./research-notebook";
-import { OptionsView } from "./research-options";
 import { PricePreview } from "./research-price-preview";
 import { basisPrice, lensFallback, quoteObservedAt } from "./research-price-basis";
 import { SeasonalitySection, TechnicalWorkspace } from "./research-technical";
 import { researchPageClass } from "./research-styles";
 import { UniverseHeading, UniverseList, useResearchUniverse } from "./research-universe";
-import { ValuationWorkbench } from "./research-valuation-workbench";
 import { researchLensQuery, researchPriceQuery } from "./research-queries";
 import { usePublicationFailure } from "@/ui/publication-provider";
 import { useChartRuntime } from "@/ui/charts/use-echarts";
@@ -101,6 +97,57 @@ export function useOverviewPrices(ticker: string, revision: string, enabled: boo
 }
 
 const CitedResearch = dynamic(() => import("./assistant/cited-research"));
+
+type ResearchTabCode = {
+  FinancialWorkbench?: typeof import("./research-financials").FinancialWorkbench;
+  ResearchNotebook?: typeof import("./research-notebook").ResearchNotebook;
+  OptionsView?: typeof import("./research-options").OptionsView;
+  ValuationWorkbench?: typeof import("./research-valuation-workbench").ValuationWorkbench;
+};
+type ResearchTabLoader = () => Promise<ResearchTabCode>;
+type ResearchTabLoad = { code: ResearchTabCode } | { error: unknown };
+
+const loadFinancials = () => import("./research-financials").then(({ FinancialWorkbench }) => ({ FinancialWorkbench }));
+const researchTabLoaders: Partial<Record<ResearchTab, ResearchTabLoader>> = {
+  financials: loadFinancials,
+  fundamentals: loadFinancials,
+  ledger: () => import("./research-notebook").then(({ ResearchNotebook }) => ({ ResearchNotebook })),
+  options: () => import("./research-options").then(({ OptionsView }) => ({ OptionsView })),
+  valuation: () => import("./research-valuation-workbench").then(({ ValuationWorkbench }) => ({ ValuationWorkbench })),
+};
+
+function researchTabLoader(tab: ResearchTab, isFund: boolean) {
+  if (isFund && (tab === "financials" || tab === "fundamentals")) return undefined;
+  return researchTabLoaders[tab];
+}
+
+const tabLoads = new Map<ResearchTabLoader, ResearchTabLoad | undefined>();
+const tabLoadListeners = new Set<() => void>();
+
+function subscribeToTabLoads(listener: () => void) {
+  tabLoadListeners.add(listener);
+  return () => { tabLoadListeners.delete(listener); };
+}
+
+function preloadResearchTab(load: ResearchTabLoader | undefined) {
+  if (!load || tabLoads.has(load)) return;
+  tabLoads.set(load, undefined);
+  const settle = (result: ResearchTabLoad) => {
+    tabLoads.set(load, result);
+    tabLoadListeners.forEach(listener => listener());
+  };
+  void load().then(code => settle({ code }), error => settle({ error }));
+}
+
+function useResearchTabCode(loader: ResearchTabLoader | undefined) {
+  const result = useSyncExternalStore(
+    subscribeToTabLoads,
+    () => loader ? tabLoads.get(loader) : undefined,
+    () => undefined,
+  );
+  useEffect(() => { preloadResearchTab(loader); }, [loader]);
+  return result;
+}
 
 export function ResearchWorkspace() {
   const { params } = useRouteState();
@@ -205,6 +252,8 @@ function SecurityResearchWorkspace() {
   const restricted = readOnly && !availableTabs.includes(requestedPerspective);
   const candidate = restricted ? "overview" : isFund ? fundResearchTab(requestedTab, params.get("fundMode")) : requestedTab;
   const tab = availableTabs.includes(candidate === "financials" ? "fundamentals" : candidate) ? candidate : "overview";
+  const loader = selected ? researchTabLoader(tab, isFund) : undefined;
+  const tabLoad = useResearchTabCode(loader);
   const [restrictedLink, setRestrictedLink] = useState<{ ticker: string; view: ResearchTab }>();
   if (restricted && (restrictedLink?.ticker !== ticker || restrictedLink?.view !== requestedPerspective)) {
     setRestrictedLink({ ticker, view: requestedPerspective });
@@ -279,11 +328,15 @@ function SecurityResearchWorkspace() {
     snapshotId: shown?.data.runId,
   });
   const displayData = shown?.data;
+  const waitingForTabCode = Boolean(displayData && loader && !tabLoad);
+  const { FinancialWorkbench, OptionsView, ResearchNotebook, ValuationWorkbench } =
+    tabLoad && "code" in tabLoad ? tabLoad.code : {};
   const switching = Boolean(shown && (!currentLens || lens.isPlaceholderData) && !lens.isError);
   const failure = lens.isError ? lens : shell.isRefetchError ? shell : null;
   const publicationFailure = usePublicationFailure(shown?.updatedAt ?? 0);
-  const waitingForResearch = !shown && !technicalPrice && !awaitingHeldFund && (
-    !lens.isError && (overviewWaiting || lens.isPending || fetching)
+  // Keep the same loading panel mounted when the data arrives ahead of the view module.
+  const waitingForResearch = waitingForTabCode || (
+    !shown && !technicalPrice && !awaitingHeldFund && !lens.isError && (overviewWaiting || lens.isPending || fetching)
   );
   const exploreHolding = (symbol: string) => {
     const target = instruments.find((i) => i.ticker === symbol);
@@ -436,6 +489,10 @@ function SecurityResearchWorkspace() {
         }}
       />
   );
+  if (displayData && tabLoad && "error" in tabLoad) throw tabLoad.error;
+  const pendingLens = <Panel><Pending key={ticker + tab} shape="chart" height={338}
+    label={t("正在读取", "Loading ") + perspectiveTitle(tab) + "…"} /></Panel>;
+
   return (
     <Page
       className={researchPageClass}
@@ -646,6 +703,7 @@ function SecurityResearchWorkspace() {
                   value={tab === "financials" ? "fundamentals" : tab}
                   options={availableTabs.map((value) => ({
                     value,
+                    onIntent: () => preloadResearchTab(researchTabLoader(value, isFund)),
                     label: perspectiveTitle(value),
                     short: isFund && value === "fundamentals" ? t("持仓", "Holdings")
                       : shortTitles[value],
@@ -656,7 +714,7 @@ function SecurityResearchWorkspace() {
                   failed={runtime.status === "failed" && !!shown} ready={runtime.status === "ready" && !!shown} />}
                 <QueryReadStatus key={ticker + tab} label={perspectiveTitle(tab)}
                   failed={lens.isError && !displayData && selected.status !== "failed" && !technicalPrice}
-                  ready={!!displayData && !lens.isError} error={lens.error} />
+                  ready={!!displayData && !waitingForTabCode && !lens.isError} error={lens.error} />
                 {failure && shown && isReadTimeout(failure.error) && <Notice tone="warn">
                   {t("研究请求超时，仍显示上一次资料。", "Research request timed out. Showing the previous reading.")}
                 </Notice>}
@@ -671,8 +729,7 @@ function SecurityResearchWorkspace() {
                 ) : waitingForResearch ? (
                   tab === "overview" && prices.data && runtime.status === "ready"
                     ? <PricePreview ticker={ticker} query={prices} pending />
-                    : <Panel><Pending key={ticker + tab} shape="chart" height={338}
-                        label={t("正在读取", "Loading ") + perspectiveTitle(tab) + "…"} /></Panel>
+                    : pendingLens
                 ) : (
                 <div className="mx-data-body mx-research-read grid gap-[inherit]" aria-busy={switching || undefined}>
                 {tab === "overview" && !prices.isPlaceholderData && (prices.data?.publishedSeriesId || prices.data?.observedSeriesId) && <PositionReading
@@ -740,7 +797,7 @@ function SecurityResearchWorkspace() {
                           )}
                         </>
                       )}
-                      {tab === "valuation" && !isFund && (
+                      {tab === "valuation" && !isFund && ValuationWorkbench && (
                         <ValuationWorkbench key={displayData.ticker} publication={shell.data?.status.runId} data={displayData} revision={revision} price={price} />
                       )}
                       {tab === "fundamentals" &&
@@ -750,7 +807,7 @@ function SecurityResearchWorkspace() {
                             data={displayData}
                             onExplore={exploreHolding}
                           />
-                        ) : (
+                        ) : FinancialWorkbench && (
                           <FinancialWorkbench key={ticker} data={displayData} ticker={ticker} revision={revision} preview={readOnly}
                             earningsBrief={earnings} />
                         ))}
@@ -761,7 +818,7 @@ function SecurityResearchWorkspace() {
                             data={displayData}
                             onExplore={exploreHolding}
                           />
-                        ) : (
+                        ) : FinancialWorkbench && (
                           <FinancialWorkbench
                             key={ticker}
                             data={displayData}
@@ -783,8 +840,8 @@ function SecurityResearchWorkspace() {
                       {tab === "analyst" && !isFund && (
                         <AnalystView earningsBrief={tab === "analyst" ? earnings : null} key={ticker} data={displayData} revision={revision} price={price} />
                       )}
-                      {tab === "options" && <OptionsView key={displayData.ticker} data={displayData} />}
-                      {tab === "ledger" && (
+                      {tab === "options" && OptionsView && <OptionsView key={displayData.ticker} data={displayData} />}
+                      {tab === "ledger" && ResearchNotebook && (
                         <>
                           <ResearchNotebook key={ticker} data={displayData} fund={isFund} />
                           {isFund && <FundJournal data={displayData} />}

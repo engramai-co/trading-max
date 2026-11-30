@@ -854,7 +854,7 @@ export function Tabs<T extends string>({
   activation = "manual",
 }: {
   value: T;
-  options: Array<{ value: T; label: string; short?: string; ref?: RefObject<HTMLButtonElement | null> }>;
+  options: Array<{ value: T; label: string; short?: string; ref?: RefObject<HTMLButtonElement | null>; onIntent?: () => void }>;
   label: string;
   activation?: "automatic" | "manual";
 }) {
@@ -903,6 +903,9 @@ export function Tabs<T extends string>({
             "focus-visible:[outline:2px_solid_var(--ring)] focus-visible:-outline-offset-2 forced-colors:focus-visible:outline-[Highlight]",
             "phone-viewport:px-[4px] phone-viewport:pointer-coarse:px-[6px]")}
           onClick={value === option.value ? reselect : undefined}
+          onFocus={option.onIntent}
+          onPointerEnter={option.onIntent}
+          onPointerDown={option.onIntent}
           {...(!focusedWithin ? { tabIndex: option.value === value ? 0 : -1 } : {})}
           aria-label={option.short ? option.label : undefined}
         >

@@ -28,6 +28,41 @@ test.describe("workspace shell styling", () => {
     });
   });
 
+  for (const [name, href] of Object.entries({
+    Research: "/research?ticker=NVDA&view=overview",
+    Holdings: "/holdings",
+    Review: "/review",
+  })) {
+    test(`${name} print uses the page width without workspace navigation`, async ({ page, isMobile }) => {
+      await page.goto(href);
+      const topbar = page.locator(".mx-topbar");
+      const rail = page.locator(".mx-sidebar");
+      const dock = page.locator(".mx-mobile-dock");
+      const navigation = isMobile ? dock : rail;
+      const main = page.locator("#main-content");
+      const geometry = () => main.evaluate(element => {
+        const { left, width } = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return { left, width, paddingLeft: style.paddingLeft, paddingRight: style.paddingRight };
+      });
+      await expect(topbar).toBeVisible();
+      await expect(navigation).toBeVisible();
+      const screen = await geometry();
+
+      await page.emulateMedia({ media: "print" });
+      for (const chrome of [topbar, rail, dock]) {
+        expect.soft(await chrome.evaluate(element => getComputedStyle(element).display)).toBe("none");
+      }
+      const { x: left, width } = (await page.locator(".mx-app").boundingBox())!;
+      expect.soft(await geometry()).toEqual({ left, width, paddingLeft: "0px", paddingRight: "0px" });
+
+      await page.emulateMedia({ media: "screen" });
+      await expect(topbar).toBeVisible();
+      await expect(navigation).toBeVisible();
+      expect(await geometry()).toEqual(screen);
+    });
+  }
+
   test("phone Research tools align to the start of the heading", async ({ page, isMobile }) => {
     test.skip(!isMobile);
     await page.setViewportSize({ width: 390, height: 844 });

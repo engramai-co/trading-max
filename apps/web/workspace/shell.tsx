@@ -59,12 +59,13 @@ const workspace = [
   "compact-viewport:[--shell-page-gutter:26px] compact-viewport:[--shell-page-top:16px] compact-viewport:[--shell-page-bottom:26px]",
   "dock-viewport:[--shell-rail-width:0px] dock-viewport:[--shell-page-gutter:18px] dock-viewport:[--shell-page-top:26px] dock-viewport:[--shell-page-bottom:32px]",
   "phone-viewport:[--shell-page-gutter:var(--mx-space-panel)] phone-viewport:[--shell-page-top:var(--mx-space-panel)]",
+  "print:min-h-0",
 ].join(" ");
 
 const sidebar = [
   "mx-sidebar fixed inset-y-0 left-0 z-(--z-nav) flex [inline-size:var(--shell-rail-width)] flex-col overflow-y-auto",
   "[scroll-padding-block:8px] [border-inline-end:1px_solid_var(--sidebar-border)] bg-sidebar px-[12px] pt-mx-lg pb-mx-md text-sidebar-foreground",
-  "dock-viewport:hidden app-chrome:pt-[36px]",
+  "dock-viewport:hidden app-chrome:pt-[36px] print:hidden",
 ].join(" ");
 
 const topbar = [
@@ -73,7 +74,7 @@ const topbar = [
   "in-[html[data-scrolled]]:border-b-border",
   "dock-viewport:gap-[8px] dock-viewport:pt-(--shell-safe-top) dock-viewport:pl-[max(8px,var(--shell-safe-left))] dock-viewport:pr-[max(8px,var(--shell-safe-right))]",
   "landscape-dock:inset-bs-[calc(var(--shell-sticky-height)-var(--shell-topbar-height))]",
-  "app-chrome:z-[120] app-chrome:has-[:is(.mx-assistant-trigger,.mx-tag)]:pt-[28px]",
+  "app-chrome:z-[120] app-chrome:has-[:is(.mx-assistant-trigger,.mx-tag)]:pt-[28px] print:hidden",
 ].join(" ");
 
 const topbarTitle = [
@@ -93,6 +94,7 @@ const main = [
   "pl-[max(var(--shell-page-gutter),var(--shell-safe-left))] pr-[max(var(--shell-page-gutter),var(--shell-safe-right))]",
   "[min-block-size:calc(100dvh-var(--shell-topbar-height)-var(--shell-dock-clearance))] outline-none",
   "phone-viewport:text-[length:var(--mx-text-body)] phone-viewport:font-normal phone-viewport:leading-[1.5]",
+  "print:[max-inline-size:none] print:[min-block-size:0] print:p-0",
 ].join(" ");
 
 const mobileDock = [
@@ -101,7 +103,7 @@ const mobileDock = [
   "dock-viewport:pt-[5px] dock-viewport:pb-[calc(6px+var(--shell-safe-bottom))]",
   "dock-viewport:pl-[max(8px,var(--shell-safe-left))] dock-viewport:pr-[max(8px,var(--shell-safe-right))]",
   "narrow-english-dock:pl-(--shell-safe-left) narrow-english-dock:pr-(--shell-safe-right)",
-  "landscape-dock:pt-px landscape-dock:pb-[calc(2px+var(--shell-safe-bottom))]",
+  "landscape-dock:pt-px landscape-dock:pb-[calc(2px+var(--shell-safe-bottom))] print:hidden!",
 ].join(" ");
 
 function SearchRouteObserver({ onChange }: { onChange: (search: string) => void }) {
@@ -583,7 +585,7 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
         </div>
 
       </aside>
-      <div className="mx-content ms-(--shell-rail-width) [padding-block-end:var(--shell-dock-clearance)]" inert={assistantOverlay || undefined}>
+      <div className="mx-content ms-(--shell-rail-width) [padding-block-end:var(--shell-dock-clearance)] print:[margin-inline:0] print:[padding-block-end:0]" inert={assistantOverlay || undefined}>
         <header className={topbar} ref={topbarRef}>
           <div className="mx-topbar-title [min-inline-size:0] flex-[1] text-[0.8125rem]">
             <span className="mx-topbar-workspace hidden">
