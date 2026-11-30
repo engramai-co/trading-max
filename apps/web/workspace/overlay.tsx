@@ -84,8 +84,8 @@ export function WorkspacePersistentSheet({
     const viewport = window.visualViewport;
     if (!open || !modal || !mounted || !node || !fill || !viewport) return;
     // iOS keeps the layout viewport when the keyboard opens and pans the visible area instead.
-    // Pin the sheet to the visible area so its header stays in view and the composer sits on
-    // the keyboard. The fill paints the sheet colour behind the translucent keyboard.
+    // Pin the sheet to the visible area above the keyboard. The fill paints the sheet
+    // colour behind the translucent keyboard.
     const targets = [node, fill];
     const properties = ["--assistant-viewport-top", "--assistant-viewport-height", "--assistant-keyboard-cover"];
     function release() {
@@ -98,7 +98,7 @@ export function WorkspacePersistentSheet({
       if (!viewport) return;
       const cover = Math.round(window.innerHeight - viewport.height);
       // Pinch zoom also shrinks the visual viewport; the sheet keeps its layout then.
-      if (Math.abs(viewport.scale - 1) > 0.01 || cover <= 0) {
+      if (Math.abs(viewport.scale - 1) > 0.01 || cover <= 1) {
         release();
         return;
       }
@@ -127,7 +127,7 @@ export function WorkspacePersistentSheet({
     }
     onClose();
   }}>
-    <SheetPortal keepMounted>
+    <SheetPortal keepMounted className="print:hidden">
       {modal && <SheetOverlay className={cn("mx-assistant-backdrop", backdropClassName)} />}
       <SheetSurface ref={surfaceRef} id="mx-assistant-panel" className={cn("mx-assistant-panel", className)}
         role={modal ? "dialog" : "complementary"} aria-modal={modal || undefined} aria-label={label}

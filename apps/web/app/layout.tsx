@@ -8,7 +8,6 @@ import { PresentationShell } from "@/workspace/presentation-shell";
 import { SettingsDraftProvider } from "@/workspace/settings-draft-provider";
 import { LocaleProvider } from "@/components/locale-provider";
 import { TradingMaxProvider } from "@/ui/provider";
-import { Toaster } from "@/components/ui/toast";
 
 import "./globals.css";
 
@@ -61,11 +60,9 @@ export default async function RootLayout({
       <body>
         <TradingMaxProvider key={scope} scope={scope} desktopCache={desktopCache}>
           <LocaleProvider>
-            <Toaster>
-              <SettingsDraftProvider>
-                <PresentationShell localWorkspace={Boolean(process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID)} demonstration={process.env.TRADING_MAX_ENV === "desktop-preview"}>{children}</PresentationShell>
-              </SettingsDraftProvider>
-            </Toaster>
+            <SettingsDraftProvider>
+              <PresentationShell localWorkspace={Boolean(process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID)} demonstration={process.env.TRADING_MAX_ENV === "desktop-preview"}>{children}</PresentationShell>
+            </SettingsDraftProvider>
           </LocaleProvider>
         </TradingMaxProvider>
       </body>

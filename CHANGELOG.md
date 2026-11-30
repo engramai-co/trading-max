@@ -4,6 +4,17 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.95.2] - 2026-11-30
+
+### Fixed
+
+- On phones in landscape, the MaxAI message field and Send button stay above the keyboard, including while you edit an earlier prompt.
+- Printed pages use the full paper width. Navigation, the top bar and an open MaxAI panel are left out of the printout.
+
+### Changed
+
+- Pages download less JavaScript on first load, especially in the desktop App and Research. Research's Financials, Journal, Options and Valuation views load when you open them.
+
 ## [1.95.1] - 2026-11-29
 
 ### Fixed
