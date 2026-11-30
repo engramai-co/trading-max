@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.96.0] - 2026-11-30
+
+### Changed
+
+- More styles now live with their components, and the shared base uses Tailwind’s standard reset. Hand-written global CSS fell from about 4,400 to 2,100 lines. The layout and appearance are intended to stay the same.
+- Reduced-motion settings are now handled by each component instead of one global override. Loading spinners, short fades and the first-sync progress bar keep the same behaviour as before.
+
 ## [1.95.2] - 2026-11-30
 
 ### Fixed

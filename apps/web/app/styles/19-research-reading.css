@@ -1,48 +1,4 @@
-/* Shared reading layout, records and print compatibility. */
-.mx-reading-sections > [id] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-  scroll-margin-top: 12px;
-}
-/* The chart and its diagnosis share the score rail's grid; each still lands below the bar. */
-.mx-reading-sections .mx-tech-workspace > [id] {
-  scroll-margin-top: 12px;
-}
-.mx-reading-sections > section > h2 {
-  font-size: 18px;
-  margin: 0;
-}
-.mx-reading-sections :is(.mx-panel, details, .mx-model-output, .mx-plot, .mx-table-wrap) {
-  min-width: 0;
-}
-.mx-reading-sections .mx-forecast-table th:first-child {
-  white-space: nowrap;
-}
-/* The reading strip clears anchored content and sticky headers in the shared lenses. */
-@container research-reading (max-width: 920px) {
-  .mx-reading-sections [data-sticky-header] {
-    --tm-table-rail-height: 45px;
-  }
-  .mx-reading-sections > [id], .mx-reading-sections .mx-tech-workspace > [id] {
-    scroll-margin-top: 56px;
-  }
-}
-/* Legend marker in the analyst targets chart. */
-.mx-target-key {
-  margin-inline-start: 8px;
-  font-size: inherit;
-}
-.mx-target-key::before {
-  content: "";
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--mx-muted);
-  vertical-align: middle;
-  margin-inline-end: 4px;
-}
+/* Shared reading records and print compatibility. */
 .mx-reading-detail {
   margin: 0;
 }
@@ -74,24 +30,6 @@
 .mx-compact-records .mx-text-link {
   white-space: normal;
 }
-.mx-compact-records h4 {
-  margin: 0 0 6px;
-}
-.mx-compact-records abbr {
-  text-decoration: none;
-}
-
-@media screen and (max-width: 767px) {
-  .mx-reading-sections .mx-table {
-    width: max-content;
-    min-width: 100%;
-  }
-  .mx-reading-sections :is(.mx-target-values, .mx-table-wrap, .mx-table-scroll) {
-    max-width: 100%;
-    overflow-x: auto;
-  }
-}
-
 @media print {
   [data-print-chart] .mx-plot {
     break-inside: avoid;

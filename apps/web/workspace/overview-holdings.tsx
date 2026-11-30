@@ -65,7 +65,13 @@ const ledgerHead = cn(
 );
 const ledgerRow = "mx-ledger-row cursor-pointer [border-bottom:1px_solid_var(--border)] [transition:background-color_150ms_var(--mx-ease)] last:[border-bottom:0] data-focus:bg-muted hover:bg-muted motion-reduce:[transition:none]";
 const ledgerFocus = "focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2";
-const ledgerLink = cn("mx-ledger-link flex min-w-0 items-center gap-[12px] rounded-(--radius-heat-tile) text-inherit no-underline", ledgerFocus);
+const ledgerLink = cn(
+  "mx-ledger-link flex min-w-0 items-center gap-[12px] rounded-(--radius-heat-tile) text-inherit no-underline",
+  "[&_.mx-instrument-name]:max-w-none [&_.mx-instrument-name]:leading-[16px]",
+  "[&_.mx-instrument_strong]:text-[13px] [&_.mx-instrument_strong]:leading-[17px]",
+  "[&_.mx-monogram]:size-[26px] [&_.mx-monogram]:rounded-[6px]",
+  ledgerFocus,
+);
 const ledgerDot = "mx-ledger-dot size-2 shrink-0 rounded-full bg-(--mx-dot) data-rest:bg-allocation-rest";
 const ledgerDate = "mx-ledger-date [display:var(--mx-ledger-date-display,inline-block)] me-[var(--mx-ledger-date-gap,6px)]";
 const ledgerPhoneGroup = "mx-ledger-phone-group phone-viewport:[.mx-ledger-phone-group+&]:mt-(--mx-space-items)";
@@ -80,7 +86,7 @@ const ledgerListHead = cn(
   "phone-viewport:[&_span]:break-keep phone-viewport:[&_span]:wrap-anywhere",
 );
 const ledgerList = "phone-viewport:m-0 phone-viewport:list-none phone-viewport:p-0";
-const ledgerItem = "mx-ledger-item phone-viewport:relative phone-viewport:block phone-viewport:py-(--mx-space-items) phone-viewport:text-inherit phone-viewport:no-underline phone-viewport:[li+&]:[border-top:1px_solid_var(--border)]";
+const ledgerItem = "mx-ledger-item phone-viewport:[&_.tm-reading-trigger]:relative phone-viewport:[&_.tm-reading-trigger]:z-1 phone-viewport:relative phone-viewport:block phone-viewport:py-(--mx-space-items) phone-viewport:text-inherit phone-viewport:no-underline phone-viewport:[li+&]:[border-top:1px_solid_var(--border)]";
 const ledgerItemHead = cn(
   "mx-ledger-item-head", ledgerFocus,
   "phone-viewport:flex phone-viewport:min-w-0 phone-viewport:items-center phone-viewport:gap-mx-sm phone-viewport:after:absolute phone-viewport:after:inset-0 phone-viewport:after:content-['']",
@@ -148,7 +154,7 @@ function figures(row: LedgerRow, t: Copy, when: EvidenceTime) {
       value={percent(row.pnl, true, 1)} className={changeClass(row.pnl, 1)} />,
     score: <FlaggedReading facts={row.facts} kinds={["score", "rsi"]} label={t("技术评分", "Technical score")}
       value={String(row.score ?? "—")} />,
-    tracking: tracking && <span className="mx-ledger-etf whitespace-nowrap">
+    tracking: tracking && <span className="mx-ledger-etf whitespace-nowrap has-[.mx-ledger-tracking-status]:[&_.tm-reading-trigger]:[max-inline-size:100%] has-[.mx-ledger-tracking-status]:[&_.tm-reading-trigger]:flex-wrap has-[.mx-ledger-tracking-status]:[&_.tm-reading-trigger]:justify-end phone-viewport:has-[.mx-ledger-tracking-status]:[&_.tm-reading-trigger]:justify-start">
       <FlaggedReading facts={row.facts} kinds={["tracking"]} label={t("一年跟踪差", "1-year tracking difference")}
         value={hasTracking ? tracking.display : "—"} basis={tracking.description} status={tracking.status} />
     </span>,
@@ -233,7 +239,7 @@ export function OverviewHoldings({
   };
   return (
     <Panel
-      className="mx-overview-holdings @container/holdings-ledger [&>.mx-panel-heading]:flex-row [&>.mx-panel-heading]:flex-wrap phone:[&>.mx-panel-heading]:mb-[20px] phone:[&>.mx-panel-heading]:items-start phone:[&>.mx-panel-heading]:gap-[12px] phone-viewport:[&>.mx-panel-heading]:items-center"
+      className="mx-overview-holdings @container/holdings-ledger [&_.mx-company-logo_img]:p-[3px] [&>.mx-panel-heading]:flex-row [&>.mx-panel-heading]:flex-wrap phone:[&>.mx-panel-heading]:mb-[20px] phone:[&>.mx-panel-heading]:items-start phone:[&>.mx-panel-heading]:gap-[12px] phone-viewport:[&>.mx-panel-heading]:items-center"
       title={holdingsLabel}
       help={locale === "zh"
         ? `占比按已投资市值计算，不含现金。最多标记 ${SIGNAL_LIMIT} 只持仓；每只显示所有触及阈值的读数。红色：浮亏 ≥ ${percent(-THRESHOLD.loss, false, 0)}。黄色：技术评分 ≤ ${THRESHOLD.score}、RSI ≥ ${THRESHOLD.rsiHigh} 或 ≤ ${THRESHOLD.rsiLow}、模型空间 ≤ ${percent(THRESHOLD.upside, true, 0)}。基金的一年跟踪差可比且在有效期内，≤ ${signedPoints(THRESHOLD.trackingPp)} 个百分点时标记。“未更新”标记表示跟踪差已过期或日期未验证。`

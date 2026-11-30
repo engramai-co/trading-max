@@ -32,24 +32,6 @@
   min-height: inherit;
   background: var(--mx-placeholder);
 }
-.mx-loading-chart > .mx-loading-shape {
-  background: repeating-linear-gradient(
-    to bottom,
-    transparent 0 calc(25% - 1px),
-    var(--mx-placeholder) calc(25% - 1px) 25%
-  );
-}
-.mx-loading-summary > .mx-loading-shape {
-  background:
-    linear-gradient(var(--mx-placeholder) 0 0) 0 28px / min(50%, 230px) 48px no-repeat,
-    linear-gradient(var(--mx-placeholder) 0 0) 100% 34px / 32% 34px no-repeat;
-}
-.mx-loading-review > .mx-loading-shape,
-.mx-loading-holdings > .mx-loading-shape {
-  background:
-    linear-gradient(var(--mx-placeholder) 0 0) 0 8px / 100% 80px no-repeat,
-    repeating-linear-gradient(to bottom, transparent 0 41px, var(--mx-placeholder) 41px 42px) 0 108px / 100% 70% no-repeat;
-}
 /* Bootstrap the previous Overview layout before the holdings request settles. */
 .mx-ledger-pending {
   --mx-ledger-rows: 5;
@@ -119,18 +101,6 @@ html[data-mx-boot-ledger="empty"] [data-layout-bootstrap] .mx-ledger-rows-placeh
     grid-template-rows: auto minmax(0, 1fr);
   }
 }
-.mx-loading-research > .mx-loading-shape {
-  background:
-    linear-gradient(var(--mx-placeholder) 0 0) 0 0 / 100% 72px no-repeat,
-    linear-gradient(var(--mx-placeholder) 0 0) 0 90px / 85% 28px no-repeat,
-    linear-gradient(var(--mx-placeholder) 0 0) 0 136px / 100% calc(100% - 136px) no-repeat;
-}
-.mx-loading-sectors > .mx-loading-shape {
-  background:
-    linear-gradient(var(--mx-placeholder) 0 0) 0 0 / calc(52% - 2px) 100% no-repeat,
-    linear-gradient(var(--mx-placeholder) 0 0) 100% 0 / calc(48% - 2px) calc(60% - 2px) no-repeat,
-    linear-gradient(var(--mx-placeholder) 0 0) 100% 100% / calc(48% - 2px) calc(40% - 2px) no-repeat;
-}
 .mx-data-body {
   transition: opacity 150ms ease-out;
 }
@@ -164,10 +134,6 @@ html[data-mx-boot-ledger="empty"] [data-layout-bootstrap] .mx-ledger-rows-placeh
 }
 .mx-research-page {
   position: relative;
-}
-/* Loading regions have their own transition; skip the generic tab entrance. */
-.mx-tab-content > .mx-data-body {
-  animation: none !important;
 }
 /* Keep the panel's flex spacing between figures and touch targets. */
 .mx-overview-history > .mx-data-body {

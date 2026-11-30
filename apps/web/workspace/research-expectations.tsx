@@ -2,6 +2,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import { researchPriceQuery } from "./research-queries";
 
 import type { ResearchLensSnapshot } from "@/lib/types";
@@ -22,6 +23,17 @@ import { panelTitleClass } from "./foundation";
 import { quoteAmount, quoteUnit, quoteValue } from "./financial-values";
 import { basisPrice, lensFallback, sessionsMissed, type ResearchPrice } from "./research-price-basis";
 
+const expectationsHeadingClass = "flex min-h-[24px] items-center justify-between gap-[8px] mb-[20px]";
+const expectationsTitleClass = "text-[14px]/[1.6] font-semibold";
+const targetComparisonClass = "pb-[3px] text-[12px]";
+const targetCellClass = "px-[7px] py-mx-xs text-right text-[12px] font-[450] last:pr-0 phone-viewport:px-[5px] phone-viewport:last:pr-0";
+const targetHeadingCellClass = cn(
+  targetCellClass, "first:pl-0 first:text-left first:text-(color:--mx-muted) phone-viewport:first:pl-0 phone-viewport:text-(length:--mx-text-label) phone-viewport:font-medium",
+);
+const targetValueCellClass = cn(targetCellClass, "phone-viewport:text-(length:--mx-text-body) phone-viewport:font-normal");
+const targetMedianCellClass = "font-[650] text-(color:--mx-ink) phone-viewport:font-semibold";
+const targetAvailabilityClass = "mt-mx-sm text-[12px] text-(color:--mx-warning) data-[tone=muted]:text-(color:--mx-muted)";
+
 function ConsensusGauge({
   score,
   label,
@@ -37,7 +49,7 @@ function ConsensusGauge({
   const tip = point(angle, 67);
   return (
     <svg
-      className="mx-consensus-gauge"
+      className="block h-auto w-[180px] max-w-full mx-auto mt-mx-xs mb-mx-md [@container_(max-width:640px)]:col-start-1 [@container_(max-width:640px)]:row-start-3 [@container_(max-width:640px)]:my-0"
       viewBox="0 0 220 130"
       role="img"
       aria-label={label}
@@ -218,15 +230,19 @@ export function AnalystExpectations({
             ? t("历史价格币种不同", "Historical currency differs")
             : null;
   return (
-    <Panel className="mx-expectations">
-      <div className="mx-expectations-grid">
+    <Panel className="mx-expectations @container">
+      <div className="grid grid-cols-[220px_minmax(0,1fr)] gap-[26px] [@container_(max-width:640px)]:grid-cols-1 [@container_(max-width:640px)]:gap-[22px]">
         <section
-          className="mx-consensus"
+          className={cn(
+            "[border-right:1px_solid_var(--mx-border)] pr-[26px]",
+            "[@container_(max-width:640px)]:grid [@container_(max-width:640px)]:grid-cols-[minmax(100px,0.9fr)_minmax(0,1.1fr)] [@container_(max-width:640px)]:gap-x-[22px]",
+            "[@container_(max-width:640px)]:[border-right:0] [@container_(max-width:640px)]:[border-bottom:1px_solid_var(--mx-border)] [@container_(max-width:640px)]:pr-0 [@container_(max-width:640px)]:pb-[20px]",
+          )}
           aria-label={t("分析师共识", "Analyst consensus")}
         >
-          <div className="mx-expectations-heading">
+          <div className={cn(expectationsHeadingClass, "[@container_(max-width:640px)]:col-span-full [@container_(max-width:640px)]:mb-mx-sm")}>
             <div className={panelTitleClass}>
-              <h2>{t("分析师共识", "Analyst consensus")}</h2>
+              <h2 className={expectationsTitleClass}>{t("分析师共识", "Analyst consensus")}</h2>
               <Help label={t("分析师共识", "Analyst consensus")}>
                 {t(
                   "评级由强烈买入到卖出按 1–5 分加权，指针表示平均分，文字取最接近的评级。评级数只统计评级记录，不代表目标价样本数。任何档位缺失时，不推算共识。",
@@ -235,11 +251,11 @@ export function AnalystExpectations({
               </Help>
             </div>
           </div>
-          <div className="mx-consensus-verdict">
-            <strong>
+          <div className="mt-[12px] text-start [@container_(max-width:640px)]:col-start-1 [@container_(max-width:640px)]:row-start-2 [@container_(max-width:640px)]:mt-[8px]">
+            <strong className="block text-[26px]/[1.4] font-[550] tracking-[-0.6px] text-(color:--mx-ink) phone-viewport:font-semibold">
               {consensus}
             </strong>
-            <span>
+            <span className="mt-mx-xs block text-[12px] text-(color:--mx-muted)">
               {summary.complete
                 ? summary.knownTotal + (summary.knownTotal === 1 ? t(" 项评级", " rating") : t(" 项评级", " ratings"))
                 : t("评级覆盖不完整", "Incomplete coverage")}
@@ -256,32 +272,39 @@ export function AnalystExpectations({
             }
           />
           <ul
-            className="mx-rating-distribution"
+            className={cn(
+              "m-0 grid list-none gap-[12px] p-0",
+              "[@container_(max-width:640px)]:col-start-2 [@container_(max-width:640px)]:row-start-2 [@container_(max-width:640px)]:row-end-4 [@container_(max-width:640px)]:content-center [@container_(max-width:640px)]:gap-[13px]",
+            )}
             aria-label={t("评级分布", "Rating distribution")}
           >
             {summary.counts.map((count, index) => (
-              <li key={ratingLabels[index]}>
+              <li key={ratingLabels[index]} className={cn(
+                "grid grid-cols-[62px_minmax(25px,1fr)_20px] items-center gap-[9px] text-[12px]",
+                "[@container_(max-width:640px)]:grid-cols-[72px_minmax(14px,1fr)_15px] [@container_(max-width:640px)]:gap-[5px]",
+              )}>
                 <span>{ratingLabels[index]}</span>
-                <span className="mx-rating-track" aria-hidden="true">
+                <span className="mx-rating-track h-[5px] rounded-[3px] bg-muted" aria-hidden="true">
                   <span
+                    className="block h-full rounded-[inherit]"
                     style={{
                       width: `${summary.knownTotal ? ((count ?? 0) / summary.knownTotal) * 100 : 0}%`,
                       background: `var(--mx-rating-${index})`,
                     }}
                   />
                 </span>
-                <strong>{number(count, 0)}</strong>
+                <strong className="text-right text-[12px] font-[550] phone-viewport:font-semibold">{number(count, 0)}</strong>
               </li>
             ))}
           </ul>
         </section>
         <section
-          className="mx-target-context"
+          className="min-w-0"
           aria-label={t("价格与市场预期", "Price and market expectations")}
         >
-          <div className="mx-expectations-heading">
+          <div className={expectationsHeadingClass}>
             <div className={panelTitleClass}>
-              <h2>{t("目标价中位数", "Median price target")}</h2>
+              <h2 className={expectationsTitleClass}>{t("目标价中位数", "Median price target")}</h2>
               <Help label={t("价格与市场预期", "Price & expectations")}>
                 <p>
                   {hasForwardTargets
@@ -312,19 +335,19 @@ export function AnalystExpectations({
             </div>
             <Tag>{code}</Tag>
           </div>
-          <div className="mx-target-summary">
+          <div className="mx-target-summary mb-[22px] flex flex-wrap items-end justify-start gap-[12px] phone-viewport:gap-[8px]">
             <div>
-              <strong>{quoteValue(median.value, code)}</strong>
+              <strong className="mt-[3px] block text-[29px]/[1.25] font-[550] tracking-[-1px] phone-viewport:text-[27px]/[1.25] phone-viewport:font-semibold">{quoteValue(median.value, code)}</strong>
             </div>
             {median.value != null && median.change == null
-              ? <Badge className="mx-target-comparison" tone="warn">{t("无法与现价比较", "Price comparison unavailable")}</Badge>
-              : <span className={median.change == null ? "mx-muted" : "mx-" + tone(median.change)}>
-                  <b>{percent(median.change, true)}</b>{" "}{t("相对现价", "vs current price")}
+              ? <Badge className={cn(targetComparisonClass, "[max-inline-size:100%] text-start whitespace-normal")} tone="warn">{t("无法与现价比较", "Price comparison unavailable")}</Badge>
+              : <span className={cn(targetComparisonClass, "text-right phone-viewport:max-w-[110px]", median.change == null ? "mx-muted" : "mx-" + tone(median.change))}>
+                  <b className="mr-[4px] text-[16px] font-[550] phone-viewport:mb-[3px] phone-viewport:block phone-viewport:font-semibold">{percent(median.change, true)}</b>{" "}{t("相对现价", "vs current price")}
                 </span>}
           </div>
-          <div className="mx-target-chart-heading">
-            <span>{t("近 12 个月价格", "12-month prices")}<small className="mx-target-key" style={firmPoints.length ? undefined : { visibility: "hidden" }}>{t("历史目标价", "Firm targets")}</small></span>
-            {(hasForwardTargets || targetAsOf) && <span className="mx-target-snapshot-heading">
+          <div className="mx-target-chart-heading grid grid-cols-[minmax(0,1fr)_auto] text-[12px] text-(color:--mx-muted)">
+            <span>{t("近 12 个月价格", "12-month prices")}<small className="mx-target-key ms-[8px] [font-size:inherit] before:me-[4px] before:inline-block before:size-[6px] before:rounded-full before:bg-(--mx-muted) before:align-middle before:content-['']" style={firmPoints.length ? undefined : { visibility: "hidden" }}>{t("历史目标价", "Firm targets")}</small></span>
+            {(hasForwardTargets || targetAsOf) && <span className="grid text-center [&>span]:[grid-area:1/1]">
               {/* Keep the heading height stable while the chart verifies the target basis. */}
               {!hasForwardTargets && <span className="invisible" aria-hidden="true">{forwardLabel} · {targetDateLabel}</span>}
               <span>
@@ -333,10 +356,10 @@ export function AnalystExpectations({
               </span>
             </span>}
           </div>
-          <div className="mx-target-chart">
+          <div className="mx-target-chart relative">
             {priceProblem && (
-              <div className="mx-price-context-status" role="status">
-                <span>{priceProblem}</span>
+              <div className="mx-price-context-status absolute top-[12px] left-mx-xs z-1 w-fit max-w-[calc(100%-18px)] bg-card px-[8px] py-[4px] text-start text-[12px]/[1.7] text-warning" role="status">
+                <span className="block">{priceProblem}</span>
                 {prices.isError && (
                   <Button variant="outline" className="mt-2" onClick={() => void prices.refetch()}>
                     {t("重试", "Retry")}
@@ -477,10 +500,10 @@ export function AnalystExpectations({
               })}
             />
           </div>
-          <div className="mx-target-dateline">
+          <div className="mx-target-dateline flex justify-between gap-[8px] pb-[13px] text-[12px] text-(color:--mx-muted)">
             <span>
               {t("现价", "Current price")}{" "}
-              <strong>{quoteValue(datedSpot, code)}</strong>
+              <strong className="ml-[5px] font-medium text-(color:--mx-ink) phone-viewport:font-semibold">{quoteValue(datedSpot, code)}</strong>
             </span>
             <span>
               {spotLabel || t("价格日期未提供", "Price date unavailable")}
@@ -489,17 +512,18 @@ export function AnalystExpectations({
           <ChartRecords render={<div className="mx-chart-data" />}>
             <ChartRecordsTrigger label={t("目标价明细", "Price target details")} />
             <ChartRecordsPanel bordered={false}>
-              <Table containerProps={{ className: "mx-target-values" }} label={t("目标价明细", "Price target details")}>
+              <Table
+                className="w-full border-collapse text-[12px] whitespace-nowrap"
+                containerProps={{ className: "overflow-x-auto [border-top:1px_solid_var(--mx-border)] pt-[8px]" }}
+                label={t("目标价明细", "Price target details")}>
                 <TableHeader>
                   <TableRow>
-                    <TableHead scope="col">{code}</TableHead>
+                    <TableHead scope="col" className={cn(targetHeadingCellClass, "text-(color:--mx-muted)")}>{code}</TableHead>
                     {targets.rows.map((row) => (
                       <TableHead
                         scope="col"
                         key={row.key}
-                        className={
-                          row.key === "median" ? "mx-target-primary" : undefined
-                        }
+                        className={cn(targetHeadingCellClass, "text-(color:--mx-muted)", row.key === "median" && targetMedianCellClass)}
                       >
                         {targetLabels[row.key]}
                       </TableHead>
@@ -508,28 +532,22 @@ export function AnalystExpectations({
                 </TableHeader>
                 <TableBody>
                   <TableRow>
-                    <TableHead scope="row">{t("目标价", "Target")}</TableHead>
+                    <TableHead scope="row" className={targetHeadingCellClass}>{t("目标价", "Target")}</TableHead>
                     {targets.rows.map((row) => (
                       <TableCell
                         key={row.key}
-                        className={
-                          row.key === "median" ? "mx-target-primary" : undefined
-                        }
+                        className={cn(targetValueCellClass, row.key === "median" && targetMedianCellClass)}
                       >
                         {quoteValue(row.value, code, { style: "number" })}
                       </TableCell>
                     ))}
                   </TableRow>
                   <TableRow>
-                    <TableHead scope="row">{t("相对现价", "vs current price")}</TableHead>
+                    <TableHead scope="row" className={targetHeadingCellClass}>{t("相对现价", "vs current price")}</TableHead>
                     {targets.rows.map((row) => (
                       <TableCell
                         key={row.key}
-                        className={
-                          row.change == null
-                            ? "mx-muted"
-                            : "mx-" + tone(row.change)
-                        }
+                        className={cn(targetValueCellClass, row.change == null ? "mx-muted" : "mx-" + tone(row.change))}
                       >
                         {percent(row.change, true)}
                       </TableCell>
@@ -540,12 +558,12 @@ export function AnalystExpectations({
             </ChartRecordsPanel>
           </ChartRecords>
           {targets.rows.some((row) => row.value == null) && (
-            <p className="mx-target-availability">
+            <p className={targetAvailabilityClass}>
               {t("部分目标价未提供", "Some price targets are unavailable")}
             </p>
           )}
           {priceDate && spotDay && priceDate !== spotDay && (
-            <p className="mx-target-availability" data-tone={historyLate ? undefined : "muted"}>
+            <p className={targetAvailabilityClass} data-tone={historyLate ? undefined : "muted"}>
               {t("历史价格截至 ", "Price history through ") + formatCalendarDate(priceDate, locale)}
             </p>
           )}

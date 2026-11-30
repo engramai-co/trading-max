@@ -1,11 +1,12 @@
 "use client";
 
 import { useBreakpoint } from "@/lib/hooks";
+import { cn } from "@/lib/utils";
 import { useCallback, useMemo, type ReactNode } from "react";
 import { useLocale } from "@/components/locale-provider";
 import { formatDate, formatReadingTime, type ReadingGranularity } from "@/ui/formatters";
 import { useChartColours } from "@/ui/charts/palette";
-import { Legend, Plot } from "./charts";
+import { chartLegendClass, Legend, Plot } from "./charts";
 import { currency, percent } from "@/workspace/data";
 import { EvidenceTable } from "./evidence-table";
 import { Empty, useCopy } from "./foundation";
@@ -190,7 +191,7 @@ export function TimelineChart({
     <>
       {moneyLayout ? <div className="mx-money-timeline relative">{plot}</div> : plot}
       {sourceKeys.length > 0 && (
-        <div className="mx-chart-legend mx-source-legend pt-1.5 [&>span]:inline-flex [&>span]:items-center [&>span]:gap-[7px]">
+        <div className={cn(chartLegendClass, "mx-source-legend pt-1.5 [&>span]:inline-flex [&>span]:items-center [&>span]:gap-[7px]")}>
           {sourceKeys.map((key) => (
             <span key={key.label}>
               <svg className="flex-none" width="18" height="4" aria-hidden="true">

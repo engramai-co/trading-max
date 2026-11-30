@@ -1,6 +1,6 @@
 "use client";
 
-import { researchTechnicalDisclosureClass } from "./research-styles";
+import { researchSparkCellClass, researchTechnicalDisclosureClass, researchUnitClass } from "./research-styles";
 
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { SearchInput } from "@/components/ui/search-input";
@@ -75,7 +75,7 @@ export function TechnicalView({ data, embedded = false }: { data: ResearchLensSn
       className={embedded ? "mx-tech-raw border-0 bg-transparent p-0 pt-6 shadow-none phone-viewport:p-[var(--mx-space-panel)]" : undefined}
       title={t("技术数据", "Technical data")}
       action={
-        <span className="mx-unit">
+        <span className={researchUnitClass}>
           {tech.asOf} · {t("日线", "Daily")} · {quoteUnit(tech.currency).currency}
         </span>
       }
@@ -558,7 +558,7 @@ export function FinancialStatements({
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">{t("会计科目", "Line item")}</TableHead>
-                <TableHead scope="col" className="mx-spark-cell">
+                <TableHead scope="col" className={researchSparkCellClass}>
                   <span className="sr-only">{t("趋势", "Trend")}</span>
                 </TableHead>
                 {dates.map((date) => (
@@ -581,7 +581,7 @@ export function FinancialStatements({
                   <TableHead scope="row" title={str(row.index ?? row.name)}>
                     {label(row)}
                   </TableHead>
-                  <TableCell className="mx-spark-cell">
+                  <TableCell className={researchSparkCellClass}>
                     <Sparkbars values={ascendingDates.map((date) => numeric(row[date]))} />
                   </TableCell>
                   {dates.map((date) => {

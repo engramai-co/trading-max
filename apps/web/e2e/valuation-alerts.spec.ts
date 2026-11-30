@@ -33,12 +33,16 @@ for (const locale of ["zh", "en"] as const) for (const scheme of ["light", "dark
     await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", scheme);
     const toggle = page.locator("#valuation-assumptions").getByRole("button", { name: en ? "See new evidence" : "看新证据", exact: true });
     await expect(toggle).toHaveAccessibleDescription(en ? "New evidence: New statements, EPS consensus" : "有新证据：新报表、EPS 一致预期");
-    await expect(toggle.locator(".mx-evidence-dot")).toBeVisible();
+    const toggleDot = toggle.locator(".mx-evidence-dot");
+    await expect(toggleDot).toBeVisible();
+    await expect(toggleDot).toHaveCSS("margin-inline-start", "6px");
     await capture(page, `${info.project.name}-${locale}-${scheme}`, "#valuation-assumptions", shots);
     // The research list marks the security as well.
     await page.getByRole("button", { name: en ? /, open research list$/ : /，打开研究清单$/ }).click();
     const list = page.getByRole("dialog");
-    await expect(list.getByRole("img", { name: en ? "New evidence" : "有新证据", exact: true })).toHaveCount(1);
+    const watchlistDot = list.getByRole("img", { name: en ? "New evidence" : "有新证据", exact: true });
+    await expect(watchlistDot).toBeVisible();
+    await expect(watchlistDot).toHaveCSS("margin-inline-start", "0px");
     await capture(page, `${info.project.name}-${locale}-${scheme}-list`, ".mx-watchlist", shots);
     await page.keyboard.press("Escape");
     await expect(list).toHaveCount(0);
@@ -247,6 +251,7 @@ test("the journal opens a saved version's new evidence in the valuation", async 
   const link = page.getByRole("link", { name: "See new evidence", exact: true });
   await expect(link).toHaveAttribute("href", "/research?ticker=SYNT&view=valuation&valuationView=scenario&evidence=open");
   await expect(link).toHaveAccessibleDescription("New evidence: New statements, EPS consensus");
+  await expect(link.locator(".mx-evidence-dot")).toHaveCSS("margin-inline-start", "6px");
   await capture(page, info.project.name + "-journal", ".mx-financial-table", shots);
   await link.click();
   await expect(page.locator("#valuation-evidence")).toBeFocused();

@@ -1,35 +1,3 @@
-/* Shared by Markets and the Overview sector board. */
-.mx-sectors-clock {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  margin: 0;
-  color: var(--muted-foreground);
-  font-size: 0.8125rem;
-}
-.mx-sectors-clock > span:not(.mx-tag) + span:not(.mx-tag)::before {
-  content: "";
-  display: inline-block;
-  width: 2px;
-  height: 2px;
-  margin-inline-end: 8px;
-  border-radius: 50%;
-  background: currentColor;
-  vertical-align: middle;
-}
-@media (max-width: 767px) {
-  .mx-sectors-clock {
-    flex: 1 1 100%;
-    font-size: var(--mx-text-label);
-  }
-}
-
-/* Preserve the outline Button variant's precedence on the market picker. */
-.mx-sector-market-overflow [data-selected-market] {
-  color: var(--link);
-}
-
 /* Sector detail entrance. The component opts in when motion is allowed. */
 @keyframes mx-sector-in {
   from {
@@ -51,20 +19,4 @@
   .mx-index-cards::-webkit-scrollbar-track {
     background: var(--scrollbar-track);
   }
-}
-
-/* Keep the inspection sizing at the shared floating surface's cascade layer. */
-.mx-global-inspection {
-  max-width: min(264px, calc(100% - 16px));
-  max-height: min(60dvh, var(--market-inspection-height, 60dvh));
-}
-
-/* The benchmark heat washes need a local ink palette for both appearances. */
-.mx-global-benchmarks {
-  --mx-benchmark-gain-ink: #a0e8b3;
-  --mx-benchmark-loss-ink: #ffc0b9;
-}
-html[data-tm-color-scheme="light"] .mx-global-benchmarks {
-  --mx-benchmark-gain-ink: #163c23;
-  --mx-benchmark-loss-ink: #592019;
 }

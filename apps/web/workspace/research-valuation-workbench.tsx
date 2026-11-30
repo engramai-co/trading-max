@@ -6,6 +6,7 @@ import { FieldError } from "@/components/ui/field";
 import { TextareaField } from "@/components/ui/form-field";
 import { NumericInput } from "@/components/ui/numeric-input";
 import { useBuildNavigationGuard } from "@/ui/publication-provider";
+import { evidenceDotClass, financialTableClass, researchUnitClass } from "./research-styles";
 import type { ResearchLensSnapshot } from "@/lib/types";
 import { useDebouncedValue } from "@/lib/hooks";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -295,7 +296,7 @@ export function ValuationWorkbench({
         id="valuation-assumptions" className="mx-model-inputs static top-[20px] scroll-mt-[20px]
           [@container_research-reading_(min-width:921px)]:[.mx-model-workbench[data-draft-enabled]_&]:[&>.mx-panel-heading]:gap-x-[4px]" help={methodology}
         action={<div className="flex flex-wrap items-center gap-mx-xs">
-          {source && <span className="mx-unit mx-assumption-source">{source}</span>}
+          {source && <span className={researchUnitClass + " mx-assumption-source"}>{source}</span>}
           {editor && <span ref={setEvidenceAction} className="contents" />}
           {enabled && <span className="mx-valuation-draft-action [@container_research-reading_(min-width:921px)]:inline-grid
             [@container_research-reading_(min-width:921px)]:justify-items-end [@container_research-reading_(min-width:921px)]:[&>*]:[grid-area:1/1]" ref={setDraftAction}>
@@ -756,7 +757,7 @@ function ModelEditor({
           onPointerEnter={loadEvidence} onFocus={loadEvidence}
           onClick={toggleReview}>
           {t("看新证据", "See new evidence")}
-          {unopened && <span className="mx-evidence-dot" aria-hidden="true" />}
+          {unopened && <span className={evidenceDotClass + " ms-mx-xs"} aria-hidden="true" />}
         </Button>
         {unopened && <span id="valuation-evidence-notice" className="sr-only">
           {t("有新证据：", "New evidence: ") + noticeKinds(unopened, t)}
@@ -865,7 +866,7 @@ function ModelEditor({
             )}
             <details className="mx-disclosure mx-valuation-disclosure rounded-(--radius-heat-tile) [padding-block:5px]">
               <summary className={valuationSummaryClass}>{t("比较情景假设", "Compare scenario assumptions")}</summary>
-              <Table containerProps={{ className: "mx-table-scroll" }} label={t("情景对比", "Scenario comparison")} className="mx-financial-table">
+              <Table containerProps={{ className: "mx-table-scroll" }} label={t("情景对比", "Scenario comparison")} className={financialTableClass}>
                 <TableHeader>
                   <TableRow>
                     <TableHead scope="col">{t("情景", "Scenario")}</TableHead>
@@ -987,7 +988,7 @@ function ModelEditor({
                   }} />;
               }
               const fieldLocked = isLocked(selected, field.key);
-              const lockMark = fieldLocked && <><Lock className="mx-lock-mark ms-[4px] text-muted-foreground align-[-1px]" size={16} aria-hidden="true" />
+              const lockMark = fieldLocked && <><Lock className="mx-lock-mark ms-[4px] inline text-muted-foreground align-[-1px]" size={16} aria-hidden="true" />
                 <span className="sr-only">{t("已锁定", "Locked")}</span></>;
               return field.key === activeField ? (
                 // The selected row is the input; its label names the field once.
@@ -1121,7 +1122,7 @@ function ModelEditor({
         <Panel
           title={t("经营参考", "Operating reference")}
           action={
-            <span className="mx-unit">
+            <span className={researchUnitClass}>
               {statementPeriod(result, data, t)}
             </span>
           }

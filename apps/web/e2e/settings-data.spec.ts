@@ -196,6 +196,7 @@ test.describe("reconstruction market data", () => {
     await expect(toggle).toBeChecked();
     await expect(toggle).toHaveAttribute("aria-busy", "true");
     await expect(toggle.locator("[data-slot=spinner]")).toHaveCSS("animation-iteration-count", "infinite");
+    await expect(toggle.locator("[data-slot=spinner]")).toHaveCSS("animation-duration", "1s");
     await expect(toggle).toBeFocused();
     await expect(announcer).toHaveText("Saving…");
     // A second press while the change saves is ignored.

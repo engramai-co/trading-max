@@ -1,17 +1,3 @@
-/* Research-threshold mark shared with the watchlist and universe. */
-.mx-evidence-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-inline-start: 6px;
-  border-radius: 50%;
-  background: var(--warning);
-  flex-shrink: 0;
-}
-.mx-watchlist-item .mx-evidence-dot {
-  margin-inline-start: 0;
-}
-
 /* Keep the outline in the same cascade layer as the original forced-color rule. */
 @media (forced-colors: active) {
   .mx-scenario-cards button[aria-pressed="true"]:not(:focus-visible) {

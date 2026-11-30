@@ -526,7 +526,8 @@ function ExposurePager({
   value: number;
   onChange: (value: number) => void;
 }) {
-  return <Pagination label={label} total={total} value={value} onChange={onChange} responsive />;
+  return <Pagination label={label} total={total} value={value} onChange={onChange} responsive
+    className="min-w-0 flex-auto phone-viewport:basis-full" />;
 }
 
 /**
@@ -991,7 +992,7 @@ function Exposure({
               phone={phone}
               search={
                 <SearchInput
-                  className="mx-search-input"
+                  className="mx-search-input w-[260px] max-w-full phone-viewport:w-full"
                   ref={searchInput}
                   defaultValue={search}
                   onChange={e => changeCompanyFilters({ search: e.currentTarget.value })}
@@ -1086,7 +1087,7 @@ function Exposure({
             </section>}
             <StatusMessage message={pageAnnounced && pages > 1 ? pageStatus : undefined} />
             {compactRecords && pages > 1 && (
-              <div className={exposurePagingClass + " mx-exposure-paging-top " + holdingFocusClass} ref={listTop} tabIndex={-1}
+              <div className={exposurePagingClass + " mb-[4px] [scroll-margin-block-start:24px] dock-viewport:[scroll-margin-block-start:16px] " + holdingFocusClass} ref={listTop} tabIndex={-1}
                 role="group" aria-label={t("底层持仓分页", "Underlying holding pages")}>
                 <ExposurePager
                   label={t("底层持仓分页（列表上方）", "Underlying holding pages, above the list")}
@@ -1274,7 +1275,7 @@ function Exposure({
       <WorkspaceSheet
         modal={!dockedAssistant}
         preventOutsideDismiss={dockedAssistant}
-        className={dockedAssistant ? "mx-exposure-sheet-docked" : undefined}
+        className={dockedAssistant ? "mx-exposure-sheet-docked right-[calc(var(--mx-assistant-dock-width)+14px)] max-w-[calc(100%-var(--mx-assistant-dock-width)-14px)]" : undefined}
         open={Boolean(selection) && !(phone && (sidebarOpen || (ready && readingChoice)))}
         onClose={() => {setSelection(null); setChoice(null);}}
         title={t("穿透后的真实敞口", "Underlying exposure")}

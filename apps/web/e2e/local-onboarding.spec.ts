@@ -8,6 +8,46 @@ const state = {
   readiness: { status: "ready", latestRunId: currentRun },
 };
 
+test("indeterminate first sync keeps its native progress cycle under reduced motion", async ({ page, browserName }) => {
+  test.skip(process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID !== "synthetic-onboarding",
+    "Requires the synthetic first-sync workspace preview.");
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  await page.route("**/api/backend/local-workspace", route => route.fulfill({ json: {
+    ...state, activeJobId: "synthetic-first-sync", canConfirm: false, readiness: { status: "not_ready" },
+  } }));
+  await page.goto("/settings?tab=accounts&onboarding=1");
+  const progress = page.getByRole("progressbar", { name: "Sync progress" });
+  await expect(progress).toBeVisible();
+  await expect(progress).not.toHaveAttribute("value");
+
+  // Browser CSSOM exposes the authored vendor rules even when computed style cannot read the internal progress fill.
+  const pseudo = browserName === "firefox" ? "::-moz-progress-bar" : "::-webkit-progress-value";
+  for (const [reducedMotion, duration] of [["no-preference", "1.5s"], ["reduce", "10s"]] as const) {
+    await page.emulateMedia({ reducedMotion });
+    const animation = await progress.evaluate((element, fill) => {
+      const properties = ["animation-name", "animation-duration", "animation-iteration-count"];
+      const result: Record<string, string> = {};
+      function collect(rules: CSSRuleList) {
+        for (const rule of rules) {
+          if (rule instanceof CSSMediaRule && !matchMedia(rule.conditionText).matches) continue;
+          if (rule instanceof CSSStyleRule && rule.selectorText.endsWith(fill) && element.matches(rule.selectorText.slice(0, -fill.length))) {
+            for (const name of properties) {
+              const value = rule.style.getPropertyValue(name);
+              if (value) result[name] = value;
+            }
+          }
+          if ("cssRules" in rule) collect(rule.cssRules as CSSRuleList);
+        }
+      }
+      for (const sheet of document.styleSheets) collect(sheet.cssRules);
+      return result;
+    }, pseudo);
+    expect(animation).toEqual({
+      "animation-name": "tm-sync-indeterminate", "animation-duration": duration, "animation-iteration-count": "infinite",
+    });
+  }
+});
+
 test("idle local setup announces a failed poll and successful retry with cached status", async ({ page }) => {
   test.skip(process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID !== "synthetic-onboarding",
     "Requires the synthetic first-sync workspace preview.");

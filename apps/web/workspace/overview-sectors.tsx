@@ -20,7 +20,7 @@ import { Empty, Panel, Pending, ReadStatus, Tag, Tip, UpdateFailure, useCopy } f
 import { globalMarketContributionKey, globalMarketReading, useGlobalContribution, type GlobalMarketContribution } from "./global-markets-data";
 import Link from "./link";
 import { InlineRetry, waitingAsOfClass } from "./dashboard-controls";
-import { SectorSources, SessionClock, useMinute, usePhaseNames } from "./sectors-clock";
+import { sectorClockClass, SectorSources, SessionClock, useMinute, usePhaseNames } from "./sectors-clock";
 import { SECTOR_MARKETS, heatMix, marketPhase, sectorMarket, squarify, type Tile } from "./sectors-data";
 import { changeTone, groupName } from "./sectors-map";
 import {
@@ -199,6 +199,9 @@ export function OverviewSectors({ online, sharedRecovery = false }: { online: bo
 
 const sectorPanel = cn(
   "mx-overview-sectors flex flex-col",
+  "phone-viewport:[&>.mx-panel-heading]:gap-x-(--mx-space-items) phone-viewport:[&>.mx-panel-heading]:gap-y-(--mx-space-group)",
+  "phone-viewport:[&_.mx-panel-title>.mx-info]:[min-inline-size:44px] phone-viewport:[&_.mx-panel-title>.mx-info]:[min-block-size:44px]",
+  "[&>:is(.mx-loading,.mx-empty)]:min-h-[248px] [&_.mx-empty_p]:[max-inline-size:32ch] [&_.mx-empty_p]:text-balance",
   "[&>.mx-panel-heading]:flex-row [&>.mx-panel-heading]:flex-wrap [&>.mx-panel-heading]:items-center phone:[&>.mx-panel-heading]:mb-[20px] phone:[&>.mx-panel-heading]:gap-[12px]",
 );
 
@@ -206,6 +209,8 @@ const sectorPanel = cn(
 const pendingSectorPanel = cn(
   "mx-overview-sectors-pending [block-size:var(--mx-overview-sectors-size,auto)] tablet:[block-size:auto] tablet:[min-block-size:var(--mx-overview-sectors-size,0px)]",
   "[&>.mx-loading]:flex-auto",
+  "[:is([data-sectors-reserved],html[data-mx-boot-sectors]_[data-layout-bootstrap])_&>.mx-loading]:[min-block-size:0]",
+  "[:is([data-sectors-reserved],html[data-mx-boot-sectors]_[data-layout-bootstrap])_&>.mx-loading]:overflow-clip",
 );
 
 const unavailableSectorPanel = "mx-overview-unavailable grid min-h-[244px] place-items-center phone-viewport:min-h-[327px]";
@@ -375,7 +380,7 @@ function GlobalStamp({ answer }: { answer: GlobalMarketContribution }) {
   // A finished day is named by its MSCI date; the publication clock belongs to the next day in Europe and Asia.
   const closedDay = answer.phase === "completed" ? answer.referenceDate : null;
   return (
-    <div className="mx-sectors-clock">
+    <div className={sectorClockClass}>
       {phase && <span>{phase}</span>}
       <span>{closedDay
         ? <time dateTime={closedDay}>{formatCalendarDate(closedDay, locale)}</time>

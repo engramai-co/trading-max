@@ -8,38 +8,6 @@
   }
 }
 
-.mx-page {
-  gap: 22px;
-}
-.mx-page-heading {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 20px;
-  padding-bottom: 8px;
-}
-.mx-eyebrow {
-  font-size: 0.75rem;
-  font-weight: 650;
-  margin-bottom: 9px;
-}
-.mx-page-heading h1 {
-  font-size: 1.75rem;
-  letter-spacing: -0.02em;
-  font-weight: 600;
-  line-height: 1.29;
-  overflow-wrap: anywhere;
-}
-.mx-page-heading p {
-  color: var(--mx-muted);
-  font-size: 0.75rem;
-  line-height: 1.8;
-  margin-top: 10px;
-}
-.mx-page-actions {
-  gap: 10px;
-  justify-content: flex-end;
-}
 .mx-panel {
   background: var(--card);
   border: 1px solid var(--panel-edge);
@@ -47,37 +15,6 @@
   padding: 23px;
   box-shadow: var(--shadow-panel);
   min-width: 0;
-}
-.mx-panel-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 22px;
-}
-.mx-panel-heading h2 {
-  font-size: 1rem;
-  font-weight: 600;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.mx-panel-heading p {
-  margin-top: 5px;
-  color: var(--mx-muted);
-  font-size: 0.75rem;
-  line-height: 1.7;
-}
-.mx-panel-heading > div {
-  min-width: 0;
-}
-.mx-metric-label {
-  /* Help and caveats move down when the label fills the row. */
-  flex-wrap: wrap;
-  overflow-wrap: break-word;
-  gap: 5px;
-  font-size: 0.75rem;
-  line-height: 1.65;
 }
 .mx-number {
   font-size: clamp(1.3125rem, 2vw, 1.8125rem);
@@ -90,18 +27,6 @@
   font-size: clamp(2.375rem, 4.6vw, 3.75rem);
   letter-spacing: -2.3px;
   line-height: 1.17;
-}
-.mx-metric-note {
-  font-size: 0.75rem;
-  line-height: 1.7;
-  margin-top: 6px;
-}
-
-.mx-info {
-  width: 40px;
-  min-height: 40px;
-  /* Grow the target without adding to the intrinsic width of table headings. */
-  margin: -9px -4px;
 }
 
 .mx-freshness {
@@ -121,55 +46,11 @@
   flex-shrink: 0;
 }
 
-.mx-help-body {
-  font-size: 0.75rem;
-  line-height: 1.85;
-}
-.mx-help-sheet-body .mx-help-body {
-  font-size: 13px;
-  line-height: 1.7;
-}
-
-/* Phone type roles and badges inside readings refine these defaults. */
-.mx-tag {
-  display: inline-flex;
-  white-space: nowrap;
-  padding-block: 4px;
-  font-size: 0.75rem;
-  line-height: 1.4;
-  font-weight: 500;
-}
-.mx-metric-label .mx-tag {
-  display: inline-flex;
-  white-space: nowrap;
-  padding-block: 1px;
-}
-.mx-empty {
-  min-height: 200px;
-  padding: 28px 15px;
-}
-/* Empty-state type stays a default here: later page rules for headings and copy override it. */
+/* Keep the heading default below surface-specific typography utilities. */
 .mx-empty > :is(h2, h3) {
   font-size: 0.875rem;
   font-weight: 600;
   line-height: 1.8;
-  text-wrap: balance;
-}
-.mx-empty p {
-  overflow-wrap: anywhere;
-  font-size: 0.75rem;
-  line-height: 1.8;
-  max-width: 400px;
-  color: var(--mx-muted);
-  margin: 8px 0 17px;
-}
-/* At the narrowest phone widths keep ordinary wrapping for Chinese prose. */
-@media (min-width: 360px) {
-  .mx-empty p:lang(zh) {
-    text-wrap: pretty;
-  }
-}
-.mx-not-found .mx-empty p:lang(zh) {
   text-wrap: balance;
 }
 
@@ -194,9 +75,6 @@
   align-items: center;
   gap: 14px;
   flex-wrap: wrap;
-}
-.mx-toolbar .mx-tabs {
-  width: auto;
 }
 .mx-instrument {
   display: flex;

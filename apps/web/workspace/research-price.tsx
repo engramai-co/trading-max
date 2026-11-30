@@ -60,6 +60,15 @@ import {
 import { SelectPicker } from "./picker";
 
 const intervals = priceIntervals;
+const priceToolsClass = cn(
+  "mx-price-tools [container:mx-price-tools/inline-size] mb-[18px] flex scroll-mt-[100px] flex-wrap items-center justify-between gap-3.5",
+  "phone-viewport:pointer-coarse:w-full phone-viewport:[&>.mx-segments]:max-w-full phone-viewport:[&>.mx-segments]:overflow-x-auto",
+  "[@container_mx-price-tools_(width<365px)]:[&>.mx-segments:has(>button:nth-of-type(8))]:grid",
+  "[@container_mx-price-tools_(width<365px)]:[&>.mx-segments:has(>button:nth-of-type(8))]:grid-cols-5",
+  "[@container_mx-price-tools_(width<365px)]:[&>.mx-segments:has(>button:nth-of-type(8))]:w-full",
+  "[@container_mx-price-tools_(width<310px)]:[&>.mx-segments:has(>button:nth-of-type(7)):not(:has(>button:nth-of-type(8)))]:w-full",
+  "[@container_mx-price-tools_(width<310px)]:[&>.mx-segments:has(>button:nth-of-type(7)):not(:has(>button:nth-of-type(8)))>button]:flex-[1_0_25%]",
+);
 const movingAverageStyles = {
   sma20: { colour: "text", dash: "long" },
   sma50: { colour: "axis", dash: "short" },
@@ -363,7 +372,7 @@ export function PriceHistory({
     </div>
   );
   const tools = (
-    <div className="mx-price-tools [container:mx-price-tools/inline-size] mb-[18px] flex scroll-mt-[100px] flex-wrap items-center justify-between gap-3.5 phone-viewport:[&>.mx-segments]:max-w-full phone-viewport:[&>.mx-segments]:overflow-x-auto">
+    <div className={priceToolsClass}>
       {compactActions
         ? <CompactRangeControl {...rangeProps} compact />
         : <Segments {...rangeProps} />}

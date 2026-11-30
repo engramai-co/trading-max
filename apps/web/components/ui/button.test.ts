@@ -84,7 +84,8 @@ describe("Button and CloseButton rendering", () => {
 
     expect(fallbackBusyHtml).toContain("inline-grid");
     expect(fallbackBusyHtml).toContain('data-slot="button-spinner"');
-    expect(fallbackBusyHtml).toContain("size-4 animate-spin");
+    expect(fallbackBusyHtml).toContain("size-4");
+    expect(fallbackBusyHtml).toContain("motion-safe:animate-spin");
     expect(fallbackBusyHtml).toContain("gap-2");
     expect(fallbackBusyHtml).toContain('aria-busy="true"');
     expect(fallbackBusyHtml).toContain("Save connection");

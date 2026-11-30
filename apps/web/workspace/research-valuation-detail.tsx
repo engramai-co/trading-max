@@ -1,5 +1,6 @@
 "use client";
 
+import { financialTableClass, researchSourceListClass, researchUnitClass } from "./research-styles";
 import { Table, TableHeader, TableBody, TableFooter, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type { ResearchLensSnapshot } from "@/lib/types";
@@ -8,6 +9,7 @@ import { useLocale } from "@/components/locale-provider";
 import { formatCalendarDate } from "@/ui/formatters";
 import { compact, number, object, objects, percent, str } from "@/workspace/data";
 import { numeric } from "@/lib/numeric";
+import { cn } from "@/lib/utils";
 import { Facts, Panel, useCopy } from "./foundation";
 import type { Preview } from "./research-facts";
 import { evidenceGroups, metricNames } from "./research-facts";
@@ -56,7 +58,7 @@ export function ValuationSensitivity({ result }: { result: Preview }) {
       <Panel
         title={residual ? t("ROE × 股权成本","ROE × cost of equity") : t("增长 × 折现率", "Growth × cost of equity")}
         action={
-          <span className="mx-unit">
+          <span className={researchUnitClass}>
             {t("中性情景", "Base scenario")} · {result.horizon}
             {t(" 年", " years")} · {quoteUnit(result.basis.currency).currency}
           </span>
@@ -165,7 +167,7 @@ export function ValuationWorksheet({
         title={t("年度计算底稿", "Annual projection")}
         action={
           <div className="flex min-w-0 flex-wrap items-center gap-2 max-md:grid">
-            <span className="mx-unit" aria-hidden="true">{t("底稿情景", "Worksheet scenario")}</span>
+            <span className={researchUnitClass} aria-hidden="true">{t("底稿情景", "Worksheet scenario")}</span>
             <SelectPicker
               aria-label={t("底稿情景", "Worksheet scenario")}
               value={worksheet}
@@ -175,7 +177,7 @@ export function ValuationWorksheet({
           </div>
         }
       >
-        <Table containerProps={{ className: "mx-table-scroll" }} label={t("现金流预测明细", "Cash-flow projection details")} className="mx-financial-table" pinFooter>
+        <Table containerProps={{ className: "mx-table-scroll" }} label={t("现金流预测明细", "Cash-flow projection details")} className={financialTableClass} pinFooter>
           <TableHeader>
             <TableRow>
               <TableHead scope="col">{t("年份", "Year")}</TableHead>
@@ -238,7 +240,7 @@ export function ValuationWorksheet({
         </Table>
         <Table containerProps={{ className: "mx-worksheet-compact-totals hidden phone-viewport:[@media_screen]:grid " +
           "phone-viewport:[@media_screen]:mbs-[8px] phone-viewport:[@media_screen]:[border-block-start:1px_solid_var(--border)]" }}
-          label={t("底稿合计", "Worksheet totals")} className="mx-financial-table" pinFirst={false}>
+          label={t("底稿合计", "Worksheet totals")} className={cn(financialTableClass, "border-current")} pinFirst={false}>
           <TableBody>
             {totals.map(({ label, value }) => <TableRow key={label}>
               <TableHead scope="row" className="not-phone-viewport:font-semibold phone-viewport:[@media_screen]:whitespace-normal
@@ -249,7 +251,7 @@ export function ValuationWorksheet({
         </Table>
         <details className="mx-chart-data mx-valuation-disclosure">
           <summary className={valuationSummaryClass}>{t("输入与来源", "Inputs & sources")}</summary>
-          <dl className="mx-evidence-inputs grid grid-cols-[1fr_1fr] gap-[12px] text-[13px]">
+          <dl className="mx-evidence-inputs my-[1em] grid grid-cols-[1fr_1fr] gap-[12px] text-[13px]">
             {residual ? <>
               <dt>{t("普通股净利润", "Common earnings")}</dt>
               <dd className={evidenceInputValue}>{quoteValue(result.basis.commonEarnings, result.basis.currency, { digits: 0 })}</dd>
@@ -268,7 +270,7 @@ export function ValuationWorksheet({
             <dt>{t("总股数", "Shares outstanding")}</dt>
             <dd className={evidenceInputValue}>{number(result.basis.shares, 0)}</dd>
           </dl>
-          <ul className="mx-source-list">
+          <ul className={cn(researchSourceListClass, "my-[1em]")}>
             {(result.references ?? []).map((reference, i) => (
               <li key={`reference-${i}`}>
                 <strong>

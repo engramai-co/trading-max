@@ -10,6 +10,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { evidenceNoticesQuery } from "./evidence-notices";
+import { evidenceDotClass } from "./research-styles";
 import { Instrument, useCopy } from "./foundation";
 import Link from "./link";
 import {
@@ -220,7 +221,7 @@ export function UniverseList({
               >
                 <Instrument ticker={i.ticker} name={i.name} small />
                 {notices?.some((notice) => notice.ticker === i.ticker.toUpperCase()) && (
-                  <span className="mx-evidence-dot" role="img" aria-label={t("有新证据", "New evidence")} />
+                  <span className={evidenceDotClass} role="img" aria-label={t("有新证据", "New evidence")} />
                 )}
                 {i.held && (
                   <span className="mx-status-dot" role="img" aria-label={t("已持有", "Held")} />

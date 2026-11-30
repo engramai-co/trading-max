@@ -158,17 +158,28 @@ export function DayDrivers({ drivers, span = "1D" }: { drivers: Drivers; span?: 
   const { locale, timeZone } = useLocale();
   return (
     <ul
-      className="mx-day-drivers"
+      className={[
+        "mx-day-drivers -mt-[4px] mb-mx-md flex list-none flex-wrap items-center gap-x-[18px] gap-y-mx-xs p-0 text-[13px] tabular-nums",
+        "phone-viewport:mt-0 phone-viewport:mb-(--mx-space-group) phone-viewport:gap-x-(--mx-space-items) phone-viewport:gap-y-(--mx-space-tight)",
+        "phone-viewport:text-(length:--mx-text-body) phone-viewport:font-normal phone-viewport:leading-[1.5]",
+        "phone-viewport:pointer-coarse:gap-y-mx-lg phone-viewport:pointer-coarse:leading-[20px] phone-viewport:pointer-coarse:[.mx-period-figure+&]:mt-[4px]",
+        "phone-viewport:[.mx-overview-lead_&]:m-0 phone-viewport:[.mx-overview-lead-figure:has(>.mx-tag-help)+&]:[margin-block-start:8px]",
+        "[&_li]:inline-flex [&_li]:items-baseline [&_li]:gap-mx-xs",
+      ].join(" ")}
       aria-label={span === "5D" ? t("近 5 日变动来源", "What moved over five days") : t("今日变动来源", "What moved today")}
     >
       {drivers.lateOpening && (
         <li>
-          <span>{openingLabel(drivers.lateOpening, span, locale, timeZone)}</span>
+          <span className="text-(--mx-muted)">{openingLabel(drivers.lateOpening, span, locale, timeZone)}</span>
         </li>
       )}
       {drivers.named.map((row) => (
         <li key={row.ticker}>
-          <Link href={"/research?ticker=" + encodeURIComponent(row.ticker)} title={row.name}>
+          <Link href={"/research?ticker=" + encodeURIComponent(row.ticker)} title={row.name} className={[
+            "relative font-semibold text-(--mx-ink) no-underline [&:hover]:text-(--mx-brand)",
+            "after:absolute after:[inset:-10px_-6px] phone-viewport:pointer-coarse:after:[inset:-12px_min(-6px,calc(50%-22px))]",
+            "focus-visible:rounded-[3px] focus-visible:[outline:2px_solid_var(--mx-brand)] focus-visible:outline-offset-2",
+          ].join(" ")}>
             {row.ticker}
           </Link>
           <span className={"mx-" + tone(row.amount)}>{signedPounds(row.amount)}</span>
@@ -176,7 +187,7 @@ export function DayDrivers({ drivers, span = "1D" }: { drivers: Drivers; span?: 
       ))}
       {Math.abs(drivers.other) >= 0.005 && (
         <li>
-          <span>{t("其他", "Other")}</span>
+          <span className="text-(--mx-muted)">{t("其他", "Other")}</span>
           <span className={"mx-" + tone(drivers.other)}>{signedPounds(drivers.other)}</span>
         </li>
       )}

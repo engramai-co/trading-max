@@ -1,30 +1,6 @@
-/* The print reading layout and the month-cell colour fallback retain their original cascade. */
+/* Seasonality switches from a screen grid to a paginated reading in print. */
 @media print {
-  .mx-reading-sections > #research-seasonality {
-    display: block;
-  }
-  .mx-reading-sections > #research-seasonality[data-print-unavailable] {
-    display: none;
-  }
   #research-seasonality > .mx-panel + .mx-panel {
     margin-block-start: 16px;
-  }
-}
-
-.mx-month-cell {
-  --mx-month-fill: var(--muted);
-}
-.mx-month-cell[data-tone="up"] {
-  --mx-month-fill: var(--heat-gain-subtle);
-}
-.mx-month-cell[data-tone="down"] {
-  --mx-month-fill: var(--heat-loss-subtle);
-}
-@supports (background: color-mix(in oklab, red, blue)) {
-  .mx-month-cell[data-tone="up"] {
-    --mx-month-fill: color-mix(in oklab, var(--gain) 9%, var(--card));
-  }
-  .mx-month-cell[data-tone="down"] {
-    --mx-month-fill: color-mix(in oklab, var(--loss) 9%, var(--card));
   }
 }

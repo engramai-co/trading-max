@@ -203,13 +203,13 @@ function Peek({ ticker, priceTicker, position, session, quote, range, portalCont
   // The existing row owns activation. The preview stays anchored to its name.
   return (
     <HoverCard open={opened} onOpenChange={(open) => { cancel(); setOpened(open); }}>
-      <div ref={target} className="mx-peek-target"
+      <div ref={target} className="mx-peek-target min-w-0"
         onPointerEnter={(event) => { if (event.pointerType !== "touch") schedule(true); }}
         onPointerLeave={() => schedule(false)}>
         {children}
       </div>
       <HoverCardContent id={description} anchor={target} align="start" alignOffset={0} sideOffset={6} portalContainer={portalContainer}
-        className="mx-peek" onClick={(event) => event.stopPropagation()}
+        className="mx-peek w-[240px] [padding:10px_12px_4px]" onClick={(event) => event.stopPropagation()}
         onPointerEnter={cancel} onPointerLeave={() => schedule(false)}>
         {session ? <SessionPeek ticker={ticker} position={position} session={session} /> :
           range === "1D" ? <DayPeek ticker={ticker} priceTicker={priceTicker} position={position} quote={quote} /> : <PeekBody ticker={ticker} position={position} />}
@@ -217,6 +217,10 @@ function Peek({ ticker, priceTicker, position, session, quote, range, portalCont
     </HoverCard>
   );
 }
+
+const peekSparkMargin = "mt-[8px] mb-[2px]";
+const peekSkeletonClass = peekSparkMargin + " h-[44px] rounded-[6px] bg-(--mx-soft)";
+const peekFactsClass = "[&>div]:px-0 [&>div]:py-mx-xs";
 
 function positionFact(position: PeekPosition | undefined, label: string): Array<[string, ReactNode]> {
   if (position?.valueGbp == null || position.valueGbp <= 0) return [];
@@ -227,10 +231,10 @@ function positionFact(position: PeekPosition | undefined, label: string): Array<
 /** Code and price; a 6px warning dot marks a price whose source or time differs from the row's. */
 function PeekHead({ ticker, price, note }: { ticker: string; price: string; note?: string | null }) {
   return (
-    <div className="mx-peek-head">
+    <div className="flex items-baseline justify-between gap-[12px] text-[12px] text-(color:--mx-muted)">
       <span>{ticker}</span>
-      <strong aria-label={note ? price + "，" + note : undefined}>
-        {note && <i className="mx-peek-flag" aria-hidden="true" />}
+      <strong className="inline-flex items-center gap-mx-xs text-[16px] font-semibold text-(color:--mx-ink) tabular-nums" aria-label={note ? price + "，" + note : undefined}>
+        {note && <i className="size-[6px] flex-none rounded-full bg-(--mx-warning)" aria-hidden="true" />}
         {price}
       </strong>
     </div>
@@ -242,7 +246,7 @@ function SessionPeek({ ticker, session, position }: { ticker: string; session: P
   return (
     <>
       <PeekHead ticker={ticker} price={quoteValue(session.price, session.currency)} />
-      <Facts rows={[
+      <Facts className={peekFactsClass} rows={[
         [session.label, session.closed ? <ClosedMarket /> : <span key="session" className={session.share == null ? undefined : "mx-" + tone(session.share)}>
           {percent(session.share, true, 2)}
         </span>],
@@ -341,8 +345,9 @@ function DayPeek({ ticker, priceTicker, position, quote }: { ticker: string; pri
     <>
       <PeekHead ticker={ticker} price={price} note={basis.note} />
       {/* The path takes the tone of the move shown beside it, so the two never disagree in colour. */}
-      {query.isPending ? <div className="mx-peek-skeleton" /> : bars > 1 && <Sparkline values={closes} className={"mx-" + tone(move)} />}
+      {query.isPending ? <div className={peekSkeletonClass} /> : bars > 1 && <Sparkline values={closes} className={peekSparkMargin + " mx-" + tone(move)} />}
       <Facts
+        className={peekFactsClass}
         rows={[
           ...(quote?.closed ? [[label, <ClosedMarket key="closed" />] as [string, ReactNode]]
             : move != null ? [[label, <span key="change" className={"mx-" + tone(move)}>{percent(move, true, 2)}</span>] as [string, ReactNode]] : []),
@@ -373,8 +378,9 @@ function PeekBody({ ticker, position }: { ticker: string; position?: PeekPositio
   return (
     <>
       <PeekHead ticker={ticker} price={last != null ? quoteValue(last, query.data?.currency) : query.isPending ? "" : "—"} />
-      {query.isPending ? <div className="mx-peek-skeleton" /> : closes.length > 1 && <Sparkline values={closes} className={"mx-" + tone(change)} />}
+      {query.isPending ? <div className={peekSkeletonClass} /> : closes.length > 1 && <Sparkline values={closes} className={peekSparkMargin + " mx-" + tone(change)} />}
       <Facts
+        className={peekFactsClass}
         rows={[
           ...(change != null ? [["3M", <span key="change" className={"mx-" + tone(change)}>{percent(change, true, 1)}</span>] as [string, ReactNode]] : []),
           ...positionFact(position, t("持仓", "Holding")),

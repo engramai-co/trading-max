@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "@/lib/utils";
 import { documentFeedClass } from "./research-styles";
 
 import { SearchInput } from "@/components/ui/search-input";
@@ -429,27 +430,30 @@ function RatingHistory({ data }: { data: ResearchLensSnapshot }) {
     return months + (months === 1 ? t(" 个月前", " month ago") : t(" 个月前", " months ago"));
   };
   if (!recommendations.length) return null;
-  return <ChartRecords render={<div className="mx-chart-data mx-rating-history" />}>
+  return <ChartRecords render={<div className="mx-chart-data mx-rating-history m-0" />}>
         <ChartRecordsTrigger label={t("评级分布历史", "Historical rating distribution")} />
         <ChartRecordsPanel bordered={false}>
-          <ul className="mx-rating-history-rows" aria-label={t("各类评级的分析师数量", "Analyst counts by rating category")}>
+          <ul className="m-0 mt-[8px] grid max-w-[640px] list-none grid-cols-[max-content_minmax(0,1fr)_max-content] gap-x-[12px] gap-y-mx-sm p-0" aria-label={t("各类评级的分析师数量", "Analyst counts by rating category")}>
             {recommendations.map((row, index) => {
               const counts = ratingKeys.map((key) => numeric(row[key]) ?? 0);
               const total = counts.reduce((sum, count) => sum + count, 0);
               // Every rating is read, zeros included; the bar draws only those with analysts.
               const spoken = counts.map((count, i) => labels[i] + " " + number(count, 0)).join(locale === "zh" ? "，" : ", ");
-              return <li key={str(row.period) || index}>
+              return <li key={str(row.period) || index} className={cn(
+                "col-span-full grid grid-cols-[minmax(10ch,14ch)_minmax(0,1fr)_minmax(4ch,8ch)] items-center gap-x-[12px] text-[12px]",
+                "supports-[grid-template-columns:subgrid]:grid-cols-subgrid",
+              )}>
                 <span>{period(row.period)}</span>
-                <span className="mx-rating-history-bar" role="img" aria-label={spoken}>
+                <span className="mx-rating-history-bar flex h-[8px] gap-[2px] rounded-[4px]" role="img" aria-label={spoken}>
                   {counts.map((count, i) => count > 0 &&
-                    <span key={ratingKeys[i]} style={{ flexGrow: count, background: `var(--mx-rating-${i})` }} />)}
+                    <span key={ratingKeys[i]} className="min-w-[2px]" style={{ flexGrow: count, background: `var(--mx-rating-${i})` }} />)}
                 </span>
-                <strong>{number(total, 0)}</strong>
+                <strong className="text-right font-[550] tabular-nums phone-viewport:font-semibold">{number(total, 0)}</strong>
               </li>;
             })}
           </ul>
-          <ul className="mx-rating-history-key" aria-hidden="true">
-            {labels.map((label, i) => <li key={label}><span style={{ background: `var(--mx-rating-${i})` }} />{label}</li>)}
+          <ul className="m-0 mt-[12px] flex list-none flex-wrap gap-x-[14px] gap-y-[4px] p-0 text-[12px] text-muted-foreground" aria-hidden="true">
+            {labels.map((label, i) => <li key={label} className="inline-flex items-center gap-[5px]"><span className="size-[8px] rounded-[2px]" style={{ background: `var(--mx-rating-${i})` }} />{label}</li>)}
           </ul>
           <ChartRecords render={<div className="mx-chart-data" />}>
             <ChartRecordsTrigger label={t("评级数量", "Rating counts")} />

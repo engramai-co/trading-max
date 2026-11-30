@@ -231,6 +231,8 @@
     --heat-missing: #18181b;
     --heat-gain-subtle: #1a241e;
     --heat-loss-subtle: #281c1c;
+    --mx-benchmark-gain-ink: #a0e8b3;
+    --mx-benchmark-loss-ink: #ffc0b9;
     --brand-mark-accent: #5b9dff;
     --world-land: var(--heat-base);
     --allocation-1: #8fa3bf;
@@ -318,6 +320,8 @@
     --heat-missing: #ececee;
     --heat-gain-subtle: #eaf2ed;
     --heat-loss-subtle: #f7eceb;
+    --mx-benchmark-gain-ink: #163c23;
+    --mx-benchmark-loss-ink: #592019;
     --brand-mark-accent: var(--primary);
     --world-land: var(--heat-base);
     --allocation-1: #8395ae;
@@ -363,6 +367,15 @@
 }
 
 /* Shared graphic primitives: resolved fallbacks before OKLab color-mix() and border/outline focus states that survive forced colours. */
+@layer base {
+  @supports (content-visibility: hidden) {
+    /* Keep retired Look-through rows contained while their batches are removed. */
+    [data-company-retired][hidden] {
+      display: block !important;
+    }
+  }
+}
+
 @layer components {
   .tm-heat-surface {
     --mx-heat-hue: var(--heat-base);

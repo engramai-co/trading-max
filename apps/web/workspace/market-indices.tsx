@@ -34,6 +34,7 @@ import {
 } from "./market-indices-data";
 import { heatMix, sparkline } from "./sectors-data";
 import { SearchPicker } from "./picker";
+import { sectorClockClass } from "./sectors-clock";
 
 const IndexDrawdownChart = dynamic(() => import("./index-drawdown-chart").then((module) => module.IndexDrawdownChart));
 const Plot = dynamic(() => import("./charts").then((module) => module.Plot));
@@ -142,7 +143,7 @@ export function IndexStrip({ market, open, selected, marketName, globalClock }: 
       });
     }
     return <section className="mx-index-strip mx-index-global min-w-0 tabular-nums" aria-label={t("市场指数", "Market indices")}>
-      {(stamp || error) && <div className="mx-index-stamp mx-sectors-clock mx-0 -mt-[5px] mb-0 text-[13px]">
+      {(stamp || error) && <div className={cn(sectorClockClass, "mx-index-stamp -mt-[5px] text-[13px] phone-viewport:text-[13px]")}>
         {stamp && <>
           <span>{phase}</span>
           <span data-quote-time="">{closedDay
@@ -156,7 +157,7 @@ export function IndexStrip({ market, open, selected, marketName, globalClock }: 
       </div>}
       {query.isPending && <Pending label={t("正在加载指数", "Loading indices")} compact />}
       {quotes.size > 0 && <div className={cn(
-        "mx-global-benchmarks mt-[15px] grid grid-cols-3 gap-mx-lg phone:grid-cols-[1fr_2fr_2fr_1fr] phone:max-tablet:gap-[12px]",
+        "mt-[15px] grid grid-cols-3 gap-mx-lg phone:grid-cols-[1fr_2fr_2fr_1fr] phone:max-tablet:gap-[12px]",
         "phone-viewport:grid-cols-1 phone-viewport:gap-mx-xs",
       )}>
         {GLOBAL_GROUPS.map(({ name, ids }) => <section className="mx-global-benchmark" key={name[1]}>
@@ -303,7 +304,7 @@ function IndexCard({ quote, open, selected, nameOverride, primaryBenchmark, glob
         <span className={cn("mx-index-spark relative", sparkTone, globalBenchmark && "max-[767px]:hidden")}>
           {points.length > 1 && (
             <svg
-              className={cn("h-full stroke-current [stroke-width:1.5px]", globalBenchmark ? "w-[72%]" : "w-full")}
+              className={cn("inline h-full stroke-current [stroke-width:1.5px]", globalBenchmark ? "w-[72%]" : "w-full")}
               aria-hidden="true"
               viewBox="0 0 200 25"
               preserveAspectRatio="none"

@@ -5,6 +5,7 @@ import { WorkspaceDrawer } from "../overlay";
 import { ChevronDown, X } from "lucide-react";
 import { createContext, useContext, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { useLocale } from "@/components/locale-provider";
+import { cn } from "@/lib/utils";
 import { MEDIA_QUERIES } from "@/lib/breakpoints";
 import { useBreakpoint } from "@/lib/hooks";
 import { useCopy } from "../foundation";
@@ -145,7 +146,10 @@ export function AnchoredReading({ card, onClose, children, closeOnCitation, onFo
   return <div className="mx-anchored-reading absolute end-0 z-3"><button className="mx-reading-close absolute top-[4px] right-[4px] grid size-[36px] place-items-center appearance-none rounded-[8px] border-0 bg-transparent text-muted-foreground" onClick={onClose} aria-label={t("关闭", "Close")}><X size={18} aria-hidden="true" /></button>
     <ReadingContent card={card}>{children}</ReadingContent></div>;
 }
-export function DigestRow({ storageKey, header, headline, summary, summarySource, children, pending }: { storageKey: string; header: ReactNode; headline: ReactNode; summary?: string; summarySource?: ReactNode; children: ReactNode; pending?: boolean }) {
+export function DigestRow({ storageKey, header, headline, summary, summarySource, children, pending, className, toggleClassName }: {
+  storageKey: string; header: ReactNode; headline: ReactNode; summary?: string; summarySource?: ReactNode;
+  children: ReactNode; pending?: boolean; className?: string; toggleClassName?: string;
+}) {
   const { ready } = useAssistant();
   const id = useId();
   const [open, setOpen] = useState(() => { try { return localStorage.getItem("tm-reading-" + storageKey) === "open"; } catch { return false; } });
@@ -154,7 +158,7 @@ export function DigestRow({ storageKey, header, headline, summary, summarySource
     setOpen(!open);
     try { localStorage.setItem("tm-reading-" + storageKey, open ? "closed" : "open"); } catch {}
   }
-  return <section className="mx-digest" data-waiting={pending || undefined}><div className="mx-digest-head flex items-center gap-mx-sm text-[15px]/[inherit] font-semibold [&>span]:text-muted-foreground"><span aria-hidden="true">✦</span>{header}
-    <button className="mx-digest-toggle flex min-w-0 flex-1 items-center justify-between gap-mx-sm text-start aria-expanded:[&_svg]:[transform:rotate(180deg)]" aria-expanded={open} aria-controls={id} onClick={toggle}><span className="mx-digest-label grid min-w-0 items-baseline gap-x-3 gap-y-0.5 phone:grid-flow-col phone:grid-cols-[auto_minmax(0,1fr)]">{headline}{!open && summary && <span className="mx-digest-summary truncate font-normal">{summary}</span>}</span><ChevronDown aria-hidden="true" size={16} /></button>{!open && summarySource}</div>
+  return <section className={cn("mx-digest", className)} data-waiting={pending || undefined}><div className="mx-digest-head flex items-center gap-mx-sm text-[15px]/[inherit] font-semibold [&>span]:text-muted-foreground"><span aria-hidden="true">✦</span>{header}
+    <button className={cn("mx-digest-toggle flex min-w-0 flex-1 items-center justify-between gap-mx-sm text-start aria-expanded:[&_svg]:[transform:rotate(180deg)]", toggleClassName)} aria-expanded={open} aria-controls={id} onClick={toggle}><span className="mx-digest-label grid min-w-0 items-baseline gap-x-3 gap-y-0.5 phone:grid-flow-col phone:grid-cols-[auto_minmax(0,1fr)]">{headline}{!open && summary && <span className="mx-digest-summary truncate font-normal">{summary}</span>}</span><ChevronDown aria-hidden="true" size={16} /></button>{!open && summarySource}</div>
     <div id={id} hidden={!open}>{children}</div></section>;
 }

@@ -690,6 +690,7 @@ test.describe("market index layer", () => {
 
   test("China map region names the CSI 300 and opens its market", async ({ page }, { project }) => {
     const mobile = project.name === "mobile";
+    await page.emulateMedia({ reducedMotion: "reduce" });
     if (mobile) await page.setViewportSize({ width: 390, height: 844 });
     await mockIndices(page, { global: chinaGlobal });
     await page.goto("/sectors");
@@ -704,6 +705,7 @@ test.describe("market index layer", () => {
     else await hit.hover();
     const inspection = page.locator("#mx-global-inspection");
     await expect(china).toHaveAttribute("data-linked", "true");
+    await expect(inspection).toHaveCSS("transition-property", "opacity");
     await expect(inspection).toContainText(/沪深 300.*1.23|CSI 300.*1.23/);
     await expect(inspection).toContainText(/计入新兴市场|Included in emerging markets/);
     if (folder && !mobile) await page.locator(".mx-global-map").screenshot({ path: path.join(folder, "global-map-1440.png") });

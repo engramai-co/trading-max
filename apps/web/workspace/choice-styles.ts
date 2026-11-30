@@ -1,7 +1,8 @@
-export const choiceTrackClass = "relative isolate items-center max-w-full bg-muted border border-transparent rounded-(--radius-control) pointer-coarse:[border-block:0] pointer-coarse:py-0";
+export const choiceTrackClass = "relative isolate inline-flex items-center max-w-full bg-muted border border-transparent rounded-(--radius-control) p-[3px] pointer-coarse:[border-block:0] pointer-coarse:py-0";
 
 export const choiceItemClass = [
   "relative z-1 [border:0] rounded-(--radius-control) bg-transparent",
+  "shrink-0 min-h-[32px] min-w-[32px] px-[9px] py-[5px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]",
   "text-muted-foreground [font-family:inherit] text-xs/[1.5] font-[550] whitespace-nowrap cursor-pointer",
   "[transition:color_var(--motion-fast),background-color_var(--motion-fast)]",
   "pointer-fine:before:absolute pointer-fine:before:inset-x-0 pointer-fine:before:-inset-y-[4px] pointer-fine:before:content-['']",

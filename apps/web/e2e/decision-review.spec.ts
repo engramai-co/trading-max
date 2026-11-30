@@ -315,6 +315,19 @@ test.describe("decision review", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/review?account=A&decision=2026-09-02.buy.SYNB");
     const entry = page.locator(".mx-decision-focus .mx-decision-entry");
+    const row = entry.getByRole("link");
+    await expect(row).toHaveCSS("row-gap", "8px");
+    await expect(row).toHaveCSS("column-gap", "12px");
+    const wrappedGap = await row.evaluate((element) => {
+      const instrument = element.querySelector(".mx-instrument")!;
+      const value = element.querySelector(".mx-row-value > span")!;
+      const arrow = element.querySelector(":scope > svg")!;
+      const details = element.querySelector(".mx-row-value > small")!;
+      const firstRowEnd = Math.max(...[instrument, value, arrow].map((item) => item.getBoundingClientRect().bottom));
+      return details.getBoundingClientRect().top - firstRowEnd;
+    });
+    expect(wrappedGap).toBeCloseTo(8, 0);
+
     const more = entry.getByRole("button", { name: /项/ });
     await more.press("Space");
     const dialog = page.getByRole("dialog");

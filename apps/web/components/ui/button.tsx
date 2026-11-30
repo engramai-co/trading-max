@@ -11,7 +11,7 @@ const buttonVariants = cva(
   [
     "group/button relative inline-flex shrink-0 items-center justify-center appearance-none no-underline",
     "rounded-full border border-transparent bg-clip-padding text-sm font-medium leading-snug whitespace-nowrap select-none cursor-pointer",
-    "motion-safe:transition-[background-color,border-color,color,scale] motion-reduce:transition-[background-color,border-color,color] duration-[120ms] ease-[cubic-bezier(0.2,0,0,1)]",
+    "motion-safe:transition-[background-color,border-color,color,scale] motion-reduce:transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[cubic-bezier(0.2,0,0,1)]",
     "motion-safe:[&:not(:disabled):not([aria-disabled='true'])]:active:scale-[0.98]",
     "outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring forced-colors:focus-visible:outline-[Highlight]",
     "disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50",
@@ -117,7 +117,7 @@ const Button = React.forwardRef<HTMLElement, ButtonProps>(function Button(
             aria-hidden={!isLoading ? true : undefined}
           >
             {isLoading ? (
-              <Spinner data-slot="button-spinner" />
+              <Spinner data-slot="button-spinner" className="motion-reduce:animate-spin" />
             ) : (
               <span
                 data-slot="button-spinner-placeholder"

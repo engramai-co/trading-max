@@ -277,7 +277,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
       )}
       <details className={statusDisclosureClass}>
         <HealthSummary>{t("更新范围说明", "What each schedule updates")}</HealthSummary>
-        <ul className="mx-review-prerequisites">
+        <ul className="mx-review-prerequisites list-disc">
           <li>{t("账户状态与日内采样：在活动时段刷新余额、持仓并保存日内观测点。", "Account state and intraday sampling: refresh balances and positions and record intraday readings during the active window.")}</li>
           <li>{t("绩效：使用已核对的账户历史计算收益、回撤和风险。", "Performance: calculate returns, drawdowns and risk from reconciled account history.")}</li>
           <li>{t("研究、板块与每日对账：更新研究资料，在交易时段采集板块行情，并每日核对账户流水。", "Research, sectors and daily reconciliation: update research, collect sector quotes during market hours and reconcile account transactions daily.")}</li>
@@ -378,6 +378,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
             "phone-viewport:[&_h2]:text-(length:--mx-text-page) phone-viewport:[&_h2]:leading-[1.25] phone-viewport:[&_h2]:font-semibold phone-viewport:[&_h2]:tracking-[-0.025em]",
             "[&_p]:mt-2 [&_p]:text-[0.75rem] [&_p]:leading-[1.8] [&_p]:text-muted-foreground",
             "phone-viewport:[&_p]:text-(length:--mx-text-body) phone-viewport:[&_p]:leading-[1.5] phone-viewport:[&_p]:font-normal",
+            "phone-viewport:[&_:is(h2,p)+.mx-freshness]:mt-(--mx-space-tight)",
           ].join(" ")} data-ready={tone === "ready" && !stale ? "" : undefined}>
             <div className={"mx-health-symbol grid flex-none place-items-center rounded-[var(--radius-control)] bg-muted text-warning phone-viewport:size-[32px] group-data-[ready]/status:text-foreground " + (desktop ? "size-[40px]" : "size-[70px]")}>
               {tone === "running" ? (
@@ -584,7 +585,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
             {jobsUnavailable ? (
               <Notice tone="warn">{t("暂时无法读取更新记录。", "Update history is temporarily unavailable.")}</Notice>
             ) : data.jobs.filter((j) => filter === "all" || j.status === filter).length ? (<>
-              <div className="mx-job-list mt-[22px]">
+              <div className="mt-[22px] phone-viewport:text-(length:--mx-text-body) phone-viewport:font-normal phone-viewport:leading-[1.5]">
                 {(filter === "all" && !everyRun
                   ? collapseRoutineRuns(data.jobs)
                   : data.jobs.filter((j) => filter === "all" || j.status === filter).map((job) => ({ job, repeats: 0 }))
@@ -606,7 +607,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
                           <Clock aria-hidden="true" size={20} />
                         )}
                       </span>
-                      <span className="mx-job-name flex min-w-0 flex-1 flex-col gap-[7px] wrap-break-word">
+                      <span className="flex min-w-0 flex-1 flex-col gap-[7px] wrap-break-word">
                         <strong className="text-[0.8125rem] font-[550]">
                           {scopes.find((s) => s.value === j.scope)?.label ??
                             j.scope}

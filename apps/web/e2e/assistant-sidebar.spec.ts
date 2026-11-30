@@ -101,6 +101,7 @@ test("explicit follow-up keeps its scope, conversation and draft", async ({ page
   const body = request.postDataJSON();
   expect(body.context).toMatchObject({page:"overview",role:"daily",scope:"broker_total"});
   expect(body.messages).toHaveLength(1);
+  await expect(page.locator(".mx-assistant-user-bubble")).toHaveCSS("tab-size", "8");
   await expect(page.locator(".mx-turn-assistant")).toContainText("本期净盈亏 £21.50");
   expect(sends).toHaveLength(1);
   const liveReply = page.locator("#mx-assistant-panel [data-assistant-announcement]");

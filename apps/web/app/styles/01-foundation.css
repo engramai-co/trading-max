@@ -50,17 +50,14 @@
     --mx-text-label: 12px;
   }
 }
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
 html {
   font-variant-numeric: tabular-nums;
   scroll-behavior: smooth;
+  tab-size: revert;
+  -webkit-tap-highlight-color: revert;
+  -webkit-text-size-adjust: revert;
 }
 body {
-  margin: 0;
   font-family: "Avenir Next", Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
   font-size: 0.9375rem;
   line-height: 1.55;
@@ -74,24 +71,44 @@ body {
     -webkit-text-size-adjust: 100%;
   }
 }
+/* Preserve the browser defaults used by existing surfaces and native controls. */
+*, ::before, ::after {
+  border-style: revert;
+}
+:where(button, input, select, textarea, optgroup) {
+  padding: revert;
+  border: revert;
+  color: revert;
+  background-color: revert;
+}
+:where(button, input[type="button"], input[type="reset"], input[type="submit"]) {
+  appearance: revert;
+}
+:where(h1, h2, h3, h4, h5, h6) {
+  font-size: revert;
+  font-weight: revert;
+}
+:where(small, code, kbd, samp, pre) {
+  font-size: revert;
+}
+:where(code, kbd, samp, pre) {
+  font-family: revert;
+}
+:where(img, svg, video, canvas, audio, iframe, embed, object, progress) {
+  vertical-align: revert;
+}
 button,
 a,
 input,
 select {
   -webkit-tap-highlight-color: transparent;
 }
-input,
-button,
-textarea,
-select {
-  font: inherit;
-}
 button,
 select {
   text-transform: none;
 }
 a {
-  color: inherit;
+  text-decoration: revert;
   text-underline-offset: 4px;
 }
 button:not(:disabled),
@@ -111,10 +128,4 @@ button:disabled {
 }
 [tabindex="-1"]:focus {
   outline: none;
-}
-h1,
-h2,
-h3,
-p {
-  margin: 0;
 }

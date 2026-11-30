@@ -14,13 +14,6 @@
   color: var(--mx-warning);
   font-size: 12px;
 }
-@container mx-price-tools (width < 365px) {
-  .mx-price-tools > .mx-segments:has(> button:nth-of-type(8)) {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    width: 100%;
-  }
-}
 .mx-plot [tabindex]:focus-visible {
   outline: 2px solid var(--mx-brand);
   outline-offset: -2px;

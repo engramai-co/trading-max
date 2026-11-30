@@ -477,7 +477,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
               style={{ width: 320 }}
             />
           )}
-          <span className={partialExpiries ? "mx-warning-text" : "mx-muted"}>
+          <span className={partialExpiries ? "text-warning" : "mx-muted"}>
             {t("已采集", "Captured")} {available.length}
             {listedExpiries ? ` / ${listedExpiries}` : ""}{" "}
             {(listedExpiries || available.length) === 1 ? t("个到期日", "expiration") : t("个到期日", "expirations")}

@@ -10,39 +10,6 @@
   scroll-margin-top: 70px;
 }
 
-/* Keep shared button focus utilities above the default for keyboard controls. */
-.mx-assistant-panel :is(button, a, textarea, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
-/* Keep the viewport positioning in the same layer as the App title bar override. */
-.mx-assistant-panel {
-  inset: 0 0 0 auto;
-}
-.mx-assistant-keyboard-fill {
-  display: none;
-}
-@variant dock-viewport {
-  .mx-assistant-panel {
-    inset-block: var(--assistant-viewport-top, 0px) auto;
-    block-size: var(--assistant-viewport-height, 100%);
-  }
-  .mx-assistant-keyboard-fill[data-keyboard] {
-    display: block;
-    position: fixed;
-    inset-inline: 0;
-    inset-block-start: calc(var(--assistant-viewport-top) + var(--assistant-viewport-height));
-    z-index: var(--z-dialog);
-    block-size: var(--assistant-keyboard-cover);
-    background: var(--card);
-    pointer-events: none;
-  }
-}
-html[data-desktop-chrome="overlay"] .mx-assistant-panel {
-  inset-block-start: 28px;
-}
-
 @supports not (scrollbar-color: auto) {
   .mx-assistant-transcript::-webkit-scrollbar {
     width: 8px;

@@ -20,8 +20,16 @@ function SheetClose({ ...props }: SheetPrimitive.Close.Props) {
   return <SheetPrimitive.Close data-slot="sheet-close" {...props} />
 }
 
-function SheetPortal({ ...props }: SheetPrimitive.Portal.Props) {
-  return <SheetPrimitive.Portal className={modalLayerClass} data-slot="sheet-portal" {...props} />
+function SheetPortal({ className, ...props }: SheetPrimitive.Portal.Props) {
+  return (
+    <SheetPrimitive.Portal
+      className={typeof className === "function"
+        ? (state) => cn(modalLayerClass, className(state))
+        : cn(modalLayerClass, className)}
+      data-slot="sheet-portal"
+      {...props}
+    />
+  )
 }
 
 function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
@@ -58,6 +66,7 @@ function SheetContent({
         className={cn(
           modalSurfaceClass,
           "tm-overlay-sheet [--tm-overlay-padding:24px] inset-y-0 [&:not(.mx-exposure-sheet-docked)]:right-0 left-auto max-h-dvh border w-[min(var(--tm-overlay-width,500px),100%)] [border-radius:var(--radius-dialog)_0_0_var(--radius-dialog)]",
+          "[&.mx-exposure-sheet-docked]:right-[calc(var(--mx-assistant-dock-width)+14px)] [&.mx-exposure-sheet-docked]:max-w-[calc(100%-var(--mx-assistant-dock-width)-14px)]",
           "[&:is([data-starting-style],[data-ending-style])]:[transform:translateX(24px)] motion-reduce:[&:is([data-starting-style],[data-ending-style])]:[transform:none]",
           className
         )}

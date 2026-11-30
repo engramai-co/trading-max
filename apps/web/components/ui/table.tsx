@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { cn } from "@/lib/utils"
-import { wideTableClass } from "./table-styles"
+import { stickyTableHeaderClass, wideTableClass } from "./table-styles"
 
 function Table({
   className,
@@ -168,7 +168,8 @@ function Table({
       {...region}
       ref={setScrollRef}
       className={cn(
-        "tm-table-scrollport relative isolate min-w-0 max-w-full overflow-auto print:overflow-visible [scroll-padding-inline-end:8px]",
+        "tm-table-scrollport relative isolate grid grid-cols-[minmax(0,1fr)] min-w-0 max-w-full overflow-auto print:block print:overflow-visible [scroll-padding-inline-end:8px]",
+        stickyTableHeaderClass,
         "focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[Highlight]",
         "before:[grid-area:1/1] after:[grid-area:1/1] before:sticky after:sticky before:w-mx-xs after:w-mx-xs",
         "before:pointer-events-none after:pointer-events-none before:z-[calc(var(--z-sticky)+1)] after:z-[calc(var(--z-sticky)+1)]",
@@ -180,11 +181,14 @@ function Table({
     >
       <table
         data-slot="table"
-        className={cn("caption-top tabular-nums [grid-area:1/1]", className)}
+        className={cn(
+          "caption-top tabular-nums [grid-area:1/1] border-separate border-spacing-0 [--tm-table-cell-inline:12px] text-[length:var(--mx-text-body,0.875rem)]",
+          className,
+        )}
         ref={tableRef}
         {...props}
       >
-        {label && <TableCaption className={showCaption ? "mx-table-caption" : "sr-only"}>
+        {label && <TableCaption className={showCaption ? "px-0 py-[12px] text-left text-[12px]" : "sr-only"}>
           {caption ?? label}
         </TableCaption>}
         {children}

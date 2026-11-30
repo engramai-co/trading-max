@@ -4,6 +4,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@
 import { WorkspaceSheet } from "./overlay";
 import { TextareaField, TextField } from "@/components/ui/form-field";
 import { useBuildNavigationGuard } from "@/ui/publication-provider";
+import { evidenceDotClass, financialTableClass } from "./research-styles";
 import type { components } from "@/lib/api-schema";
 import type { ResearchLensSnapshot } from "@/lib/types";
 import { skipToken, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -322,7 +323,7 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
                       </Button>
                     )}
                     {!!content.evidenceUrls?.length && (
-                      <ul className="mx-note-links pl-[18px]">
+                      <ul className="mx-note-links my-[1em] list-disc pl-[18px]">
                         {content.evidenceUrls.map((url, index) => {
                           const href = safeUrl(url);
                           return href && <li key={index}>
@@ -623,7 +624,7 @@ function ModelVersions({ journal }: { journal: Journal }) {
             {t("在估值页保存一个模型版本", "Save a model version from Valuation")}
           </Link>} />
         ) : (
-          <Table containerProps={{ className: "mx-table-scroll" }} label={t("冻结模型对比", "Saved model comparison")} className="mx-financial-table">
+          <Table containerProps={{ className: "mx-table-scroll" }} label={t("冻结模型对比", "Saved model comparison")} className={financialTableClass}>
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">{t("模型内容", "Model detail")}</TableHead>
@@ -653,7 +654,7 @@ function ModelVersions({ journal }: { journal: Journal }) {
                         aria-describedby="model-evidence-notice"
                       >
                         {t("看新证据", "See new evidence")}
-                        <span className="mx-evidence-dot" aria-hidden="true" />
+                        <span className={evidenceDotClass + " ms-mx-xs"} aria-hidden="true" />
                       </Link>
                       <span id="model-evidence-notice" className="sr-only">
                         {t("有新证据：", "New evidence: ") + noticeKinds(notice, t)}

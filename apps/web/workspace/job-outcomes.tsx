@@ -47,6 +47,9 @@ export function recovery(cause: Cause, locale: "zh" | "en", timeZone: string, no
   return (locale === "zh" ? `之后已成功 ${amount} 次` : `${amount} successful since`) + when;
 }
 
+const outcomeSummaryClass =
+  "mt-0 mx-0 mb-mx-md text-[13px] phone-viewport:text-(length:--mx-text-body) phone-viewport:font-normal phone-viewport:leading-[1.5]";
+
 /** Seven days of finished updates; quiet when everything succeeded. */
 export function JobOutcomeSummary({
   outcomes,
@@ -63,23 +66,23 @@ export function JobOutcomeSummary({
   const count = (value: number) => value.toLocaleString(locale === "zh" ? "zh-CN" : "en-GB");
   if (!failures)
     return (
-      <p className="mx-job-outcomes mx-muted">
+      <p className={outcomeSummaryClass + " mx-muted"}>
         {locale === "zh" ? `近 7 天 ${count(finished)} 次更新全部成功`
           : `${finished === 1 ? "1 update" : "All " + count(finished) + " updates"} in the last 7 days succeeded`}
       </p>
     );
   return (
-    <section className="mx-job-outcomes" aria-label={t("近 7 天失败", "Failures in the last 7 days")}>
-      <p>
+    <section className={outcomeSummaryClass} aria-label={t("近 7 天失败", "Failures in the last 7 days")}>
+      <p className="mt-0 mx-0 mb-[8px]">
         {locale === "zh"
           ? `近 7 天 ${count(finished)} 次更新，${count(failures)} 次失败（${(rate * 100).toFixed(1)}%）`
           : `${count(failures)} of ${count(finished)} ${finished === 1 ? "update" : "updates"} failed in the last 7 days (${(rate * 100).toFixed(1)}%)`}
       </p>
-      <ul>
+      <ul className="m-0 list-none border-t border-border p-0">
         {(outcomes.causes ?? []).slice(0, 4).map((cause: Cause) => {
           const recovered = recovery(cause, locale, timeZone);
           return (
-            <li key={[cause.errorCode, cause.scope, cause.kind].join("|")}>
+            <li className="flex flex-wrap items-baseline gap-x-[14px] gap-y-[4px] border-b border-border py-mx-sm tabular-nums wrap-anywhere" key={[cause.errorCode, cause.scope, cause.kind].join("|")}>
               <strong>{causeArea(cause.errorCode, t)}</strong>
               {causeKind(cause.kind, t) && <span>{causeKind(cause.kind, t)}</span>}
               <span>{scopeLabel(cause.scope)}</span>
@@ -92,9 +95,9 @@ export function JobOutcomeSummary({
               )}
               {recovered && <span className="mx-muted">{recovered}</span>}
               {cause.lastMessage && (
-                <details>
-                  <summary>{t("技术详情", "Technical details")}</summary>
-                  <code>{cause.lastMessage}</code>
+                <details className="basis-full [min-inline-size:0] text-[0.75rem]">
+                  <summary className="font-normal text-muted-foreground hover:text-(--mx-brand)">{t("技术详情", "Technical details")}</summary>
+                  <code className="mt-mx-xs block rounded-(--radius-tooltip) bg-muted px-mx-sm py-[8px] text-[0.6875rem] leading-[1.6] whitespace-pre-wrap wrap-anywhere text-muted-foreground">{cause.lastMessage}</code>
                 </details>
               )}
             </li>

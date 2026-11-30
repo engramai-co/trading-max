@@ -21,9 +21,6 @@
   .mx-panel {
     padding: 20px;
   }
-  .mx-research-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 @media (max-width: 959px) {
   .mx-grid-three {
@@ -32,62 +29,14 @@
   .mx-metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .mx-settings-layout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 18px;
-  }
-  .mx-settings-nav {
-    flex-direction: row;
-    overflow-x: auto;
-  }
-  .mx-settings-nav button {
-    white-space: nowrap;
-  }
 }
 @media (max-width: 767px) {
-  .mx-page-heading h1 {
-    font-size: 29px;
-  }
-  .mx-page-heading p {
-    margin-top: 8px;
-  }
   .mx-panel {
     padding: 18px;
     border-radius: 10px;
   }
-  .mx-panel-heading {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 12px;
-    margin-bottom: 18px;
-  }
-  .mx-panel-heading h2 {
-    font-size: 14px;
-  }
-  .mx-panel-heading p {
-    font-size: 12px;
-  }
   .mx-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .mx-overview-page > .mx-page-heading h1 {
-    font-size: 26px;
-  }
-  .mx-summary {
-    padding: 20px 18px 8px;
-  }
-  .mx-summary-top {
-    margin-bottom: 20px;
-  }
-  .mx-overview-totals {
-    gap: 20px;
-  }
-  .mx-overview-totals > .mx-metric .mx-number {
-    font-size: clamp(32px, 10vw, 42px);
-    letter-spacing: -1.3px;
-  }
-  .mx-overview-notice {
-    padding: 0 18px 20px;
   }
   .mx-metric-large .mx-number {
     font-size: 46px;
@@ -98,25 +47,12 @@
   .mx-metric-grid {
     gap: 18px;
   }
-  .mx-holdings-sort {
-    display: block;
-  }
-  .mx-search-input {
-    width: 100%;
-  }
   .mx-toolbar {
     align-items: stretch;
-  }
-  .mx-setting-row {
-    align-items: flex-start;
-    gap: 16px;
   }
   .mx-facts > div {
     gap: 15px;
     font-size: 12px;
-  }
-  .mx-form-actions {
-    flex-wrap: wrap;
   }
 }
 @media (max-width: 359px) {
@@ -127,26 +63,5 @@
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
-  }
-  /* Movement stops; opacity and colour still ease. */
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-property: opacity, color, background-color, border-color, outline-color, box-shadow,
-      fill, stroke !important;
-  }
-  .mx-tab-scope:not(.mx-settings-page > *) > .mx-tabs ~ .mx-tab-content > *,
-  .mx-tab-scope > .mx-toolbar:has(> .mx-tabs) ~ .mx-tab-content > *,
-  .mx-number-value[data-changed] {
-    animation-name: mx-fade !important;
-    animation-duration: 160ms !important;
-  }
-  /* Loading spinners keep turning because they indicate work in progress. */
-  [data-slot="button-spinner"],
-  [data-slot="switch"] [data-slot="spinner"] {
-    animation-duration: 1s !important;
-    animation-iteration-count: infinite !important;
   }
 }

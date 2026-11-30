@@ -187,6 +187,8 @@ export function Tip({
 
 export const helpBodyClass = [
   "mx-help-body min-h-0 max-h-[min(420px,60dvh)] overflow-y-auto wrap-anywhere",
+  "text-[0.75rem] leading-[1.85] in-[.mx-help-sheet-body]:text-[13px] in-[.mx-help-sheet-body]:leading-[1.7]",
+  "phone-viewport:in-[.mx-page]:text-(length:--mx-text-body) phone-viewport:in-[.mx-page]:font-normal phone-viewport:in-[.mx-page]:leading-[1.5]",
   "[&_p+p:not(.mx-help-basis)]:mt-mx-sm [&_.mx-help-basis]:mt-3",
 ].join(" ");
 
@@ -213,7 +215,10 @@ const tagHelpTouch = [
   "mx-tag-help pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-[6px] pointer-coarse:after:content-['']",
   "phone-viewport:pointer-coarse:in-[.mx-page]:after:inset-[min(0px,calc(50%-22px))]",
 ].join(" ");
-const infoTouch = "mx-info pointer-coarse:size-[44px] pointer-coarse:-mx-[4px] pointer-coarse:-my-[11px]";
+const infoTouch = [
+  // The larger target stays out of the heading's intrinsic width.
+  "mx-info w-[40px] min-h-[40px] -mx-[4px] -my-[9px] pointer-coarse:size-[44px] pointer-coarse:-my-[11px]",
+].join(" ");
 
 /** Phones read help in a bottom drawer; wider windows read it beside the trigger. */
 export const helpPopoverClass = [
@@ -292,17 +297,19 @@ export function Help({
 }
 
 const pageRhythm = [
-  "mx-page",
+  "mx-page gap-[22px]",
   "min-[1600px]:[&:not(.mx-global-page,.mx-desktop-surface_*)]:gap-[26px]",
   "phone-viewport:[&:not(.mx-global-page,.mx-desktop-surface_*)]:gap-(--mx-space-section)",
 ].join(" ");
 const pageHeading = [
-  "mx-page-heading",
+  "mx-page-heading flex items-end justify-between gap-[20px] pb-[8px]",
   "tablet-viewport:[&:not(:is(.mx-overview-page,.mx-research-page,.mx-desktop-surface)_*,.mx-page-tools)]:items-start",
   "phone-viewport:[&:not(:is(.mx-overview-page,.mx-health-page)_*)]:flex-col",
   "phone-viewport:gap-(--mx-space-heading) phone-viewport:pb-0 phone-viewport:mb-[calc(var(--mx-space-heading)-var(--mx-space-section))]",
   "phone-viewport:[&:is(.mx-health-page_*)]:flex-wrap phone-viewport:[&:is(.mx-health-page_*):not(.mx-desktop-surface_*)]:items-center",
 ].join(" ");
+const pageTitleClass = "text-[1.75rem] tracking-[-0.02em] font-semibold leading-[1.29] wrap-anywhere";
+const pageDescriptionClass = "mt-[10px] text-[0.75rem] leading-[1.8] text-(color:--mx-muted) phone-viewport:mt-(--mx-space-tight) phone-viewport:text-(length:--mx-text-body) phone-viewport:font-normal phone-viewport:leading-[1.5]";
 const pageTools = " mx-page-tools justify-start [&:where(:not(.mx-desktop-surface_*))]:items-center phone-viewport:[&:is(.mx-research-page_*)]:items-start pb-0";
 
 export function Page({
@@ -328,20 +335,24 @@ export function Page({
   children: ReactNode;
   className?: string;
 }) {
-  const heading = <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className={titleHidden ? "sr-only" : undefined}>{title}</h1>;
+  const heading = <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className={cn(pageTitleClass,
+    titleHidden
+      ? "sr-only phone-viewport:text-[29px]"
+      : "phone-viewport:text-(length:--mx-text-page) phone-viewport:leading-[1.25]",
+  )}>{title}</h1>;
   return (
     <div className={cn(pageRhythm, "flex flex-col", className)}>
       <ReadScope scope={typeof title === "string" ? title : undefined}>
-        <header className={pageHeading + (titleHidden ? pageTools : "")}>
+        <header className={cn(pageHeading, titleHidden && pageTools)}>
           <div className={titleHidden ? "contents" : "phone-viewport:min-w-0"}>
-            {eyebrow && <div className="mx-eyebrow tracking-[2px] leading-[1.7] text-[var(--mx-brand)] phone-viewport:mb-[7px] phone-viewport:text-[12px] phone-viewport:font-semibold">{eyebrow}</div>}
+            {eyebrow && <div className="mb-[9px] text-[0.75rem] font-[650] tracking-[2px] leading-[1.7] text-[var(--mx-brand)] phone-viewport:mb-[7px] phone-viewport:text-[12px] phone-viewport:font-semibold">{eyebrow}</div>}
             {nav ? <div className="mx-page-title flex flex-wrap items-center gap-x-[22px] gap-y-3">{heading}{nav}</div> : heading}
-            {description && <p>{description}</p>}
+            {description && <p className={pageDescriptionClass}>{description}</p>}
           </div>
-          {actions && <div className={[
-            "mx-page-actions flex flex-wrap items-center tablet-viewport:justify-start phone-viewport:gap-(--mx-space-group)",
+          {actions && <div className={cn(
+            "mx-page-actions flex flex-wrap items-center justify-end gap-[10px] tablet-viewport:justify-start phone-viewport:gap-(--mx-space-group)",
             titleHidden && "justify-start gap-[8px]",
-          ].filter(Boolean).join(" ")}>{actions}</div>}
+          )}>{actions}</div>}
         </header>
         {children}
       </ReadScope>
@@ -351,6 +362,25 @@ export function Page({
 const PanelHeadingScope = createContext(false);
 
 export const panelTitleClass = "mx-panel-title flex min-w-0 items-center gap-[3px]";
+
+const panelHeadingClass = [
+  "mx-panel-heading flex flex-wrap items-start justify-between gap-[16px] mb-[22px] [&>div]:min-w-0",
+  "phone-viewport:flex-col phone-viewport:items-stretch phone-viewport:gap-[12px] phone-viewport:mb-[18px]",
+  "phone-viewport:in-[.mx-page]:gap-(--mx-space-group) phone-viewport:in-[.mx-page]:mb-(--mx-space-heading)",
+  "phone-viewport:pointer-coarse:in-[.mx-page]:gap-y-(--mx-space-heading)",
+  "has-[>[data-chart-records-heading]]:relative has-[>[data-chart-records-heading]]:pe-[44px]",
+].join(" ");
+
+const panelHeadingTitleClass = [
+  "text-[1rem] font-semibold leading-[1.5] wrap-anywhere phone-viewport:text-[14px]",
+  "phone-viewport:in-[.mx-page]:text-(length:--mx-text-title) phone-viewport:in-[.mx-page]:leading-[1.45]",
+].join(" ");
+
+const panelHeadingDescriptionClass = [
+  "mt-[5px] text-(color:--mx-muted) text-[0.75rem] leading-[1.7] phone-viewport:text-[12px]",
+  "phone-viewport:in-[.mx-page]:mt-(--mx-space-tight) phone-viewport:in-[.mx-page]:text-(length:--mx-text-body)",
+  "phone-viewport:in-[.mx-page]:font-normal phone-viewport:in-[.mx-page]:leading-[1.5]",
+].join(" ");
 
 export function Panel({
   title,
@@ -384,15 +414,15 @@ export function Panel({
   return (
     <Card as="section" appearance={bare ? "plain" : "panel"} className={(bare ? "mx-bento-cell " : "") + className} id={id}>
       {(title || action) && (
-        <div className="mx-panel-heading">
+        <div className={panelHeadingClass}>
           <div>
             {title && (
               <div className={panelTitleClass}>
-                <h2>{title}</h2>
+                <h2 className={panelHeadingTitleClass}>{title}</h2>
                 {help && <Help label={helpLabel ?? title} basis={helpBasis} anchor={helpAnchor}>{help}</Help>}
               </div>
             )}
-            {description && <p>{description}</p>}
+            {description && <p className={panelHeadingDescriptionClass}>{description}</p>}
           </div>
           {action}
         </div>
@@ -412,6 +442,19 @@ export function Bento({ children, className = "" }: { children: ReactNode; class
     className,
   ].join(" ")}>{children}</Card>;
 }
+const metricLabelClass = [
+  // Help and caveats move down when the label fills the row.
+  "mx-metric-label flex flex-wrap items-center wrap-break-word gap-[5px] text-(color:--mx-muted) text-[0.75rem] leading-[1.65]",
+  "phone-viewport:in-[.mx-page]:gap-(--mx-space-tight) phone-viewport:in-[.mx-page]:text-(length:--mx-text-label) phone-viewport:in-[.mx-page]:font-medium phone-viewport:in-[.mx-page]:leading-[1.5]",
+  "phone-viewport:[.mx-review-lead>.mx-metric-lead_&]:wrap-anywhere",
+  "phone-viewport:pointer-coarse:[.mx-page_&:has(.mx-tag-help)]:gap-y-[20px]",
+].join(" ");
+
+export const metricNoteClass = [
+  "mx-metric-note mt-[6px] text-(color:--mx-muted) text-[0.75rem] leading-[1.7]",
+  "phone-viewport:in-[.mx-page]:mt-(--mx-space-tight) phone-viewport:in-[.mx-page]:text-(length:--mx-text-label) phone-viewport:in-[.mx-page]:font-medium phone-viewport:in-[.mx-page]:leading-[1.5]",
+].join(" ");
+
 export function Metric({
   label,
   value,
@@ -436,14 +479,18 @@ export function Metric({
   const changes = useChangeCount(typeof value === "string" || typeof value === "number" ? String(value) : null);
   return (
     <div className={cn("mx-metric max-w-full", large && "mx-metric-large")}>
-      <div className="mx-metric-label flex items-center text-[var(--mx-muted)]">
+      <div className={metricLabelClass}>
         {label}
         {help && <Help label={helpLabel ?? label} basis={helpBasis}>{help}</Help>}
       </div>
       <div className={cn("mx-number [max-inline-size:100%] wrap-break-word", tone && "mx-" + tone)}>
-        <span key={changes} className="mx-number-value data-changed:inline-block data-changed:animate-[mx-number-in_180ms_var(--mx-ease)]" data-changed={changes ? "" : undefined}>{value}</span>
+        <span
+          key={changes}
+          className="mx-number-value data-changed:inline-block motion-safe:data-changed:animate-[mx-number-in_180ms_var(--mx-ease)] motion-reduce:data-changed:animate-[mx-fade_160ms_var(--mx-ease)]"
+          data-changed={changes ? "" : undefined}
+        >{value}</span>
       </div>
-      {note && <div className="mx-metric-note text-[var(--mx-muted)]">{note}</div>}
+      {note && <div className={metricNoteClass}>{note}</div>}
     </div>
   );
 }
@@ -569,20 +616,33 @@ export function LoadingStatus({ label }: { label: string }) {
 }
 
 export const loadingShapeClass = "mx-loading-shape rounded-(--radius-tooltip) [.mx-plot-loading_&]:h-full";
+const tablePlaceholderClass = "[background:linear-gradient(var(--mx-placeholder)_0_0)_0_8px/100%_80px_no-repeat,repeating-linear-gradient(to_bottom,transparent_0_41px,var(--mx-placeholder)_41px_42px)_0_108px/100%_70%_no-repeat]";
+const loadingBackground = {
+  generic: "",
+  compact: "",
+  chart: "[background:repeating-linear-gradient(to_bottom,transparent_0_calc(25%-1px),var(--mx-placeholder)_calc(25%-1px)_25%)]",
+  // Overview supplies its own geometry and gradient before the first read settles.
+  summary: "[&:not(.mx-overview-read_*)]:[background:linear-gradient(var(--mx-placeholder)_0_0)_0_28px/min(50%,230px)_48px_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_100%_34px/32%_34px_no-repeat]",
+  review: tablePlaceholderClass,
+  holdings: tablePlaceholderClass,
+  research: "[background:linear-gradient(var(--mx-placeholder)_0_0)_0_0/100%_72px_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_0_90px/85%_28px_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_0_136px/100%_calc(100%-136px)_no-repeat]",
+  sectors: "[background:linear-gradient(var(--mx-placeholder)_0_0)_0_0/calc(52%-2px)_100%_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_100%_0/calc(48%-2px)_calc(60%-2px)_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_100%_100%/calc(48%-2px)_calc(40%-2px)_no-repeat]",
+};
 
-export function Pending({ compact = false, shape, label, height, quiet = false }: {
+export function Pending({ compact = false, shape, label, height, quiet = false, className }: {
   compact?: boolean;
   shape?: "summary" | "holdings" | "review" | "chart" | "research" | "sectors";
   label?: string;
   height?: number;
   quiet?: boolean;
+  className?: string;
 }) {
   const t = useCopy();
   const variant = shape ?? (compact ? "compact" : "generic");
   return (
-    <div className={`mx-loading mx-loading-${variant} [.mx-plot-loading_&]:h-full`}
+    <div className={cn(`mx-loading mx-loading-${variant} [.mx-plot-loading_&]:h-full`, className)}
       style={{ minHeight: height }}>
-      <Skeleton className={loadingShapeClass} />
+      <Skeleton className={cn(loadingShapeClass, loadingBackground[variant])} />
       {!quiet && <LoadingStatus label={label ?? t("正在读取数据…", "Loading data…")} />}
     </div>
   );
@@ -682,6 +742,21 @@ export function Freshness({
     : <span className="mx-freshness">{content}</span>;
 }
 export { TextLink } from "@/components/ui/text-link";
+const segmentsTrackClass = [
+  "mx-segments w-fit gap-[2px] data-full-width:w-full data-overlong-label:flex-wrap phone-viewport:flex-wrap",
+  "pointer-coarse:flex-wrap pointer-coarse:gap-0 pointer-coarse:p-0",
+  "pointer-coarse:[--mx-segment-cell:max(44px,calc(var(--mx-segment-label,24px)+20px))]",
+  "pointer-coarse:data-overlong-label:[--mx-segment-cell:min(100%,max(44px,calc(var(--mx-segment-label,24px)+20px)))]",
+  "phone-viewport:[.mx-page_.mx-overview-history_.mx-period-control>&]:col-span-full",
+  "phone-viewport:[.mx-page_.mx-overview-history_.mx-period-control>&]:w-[calc(100%+2*var(--mx-space-panel))]",
+  "phone-viewport:[.mx-page_.mx-overview-history_.mx-period-control>&]:mx-[calc(-1*var(--mx-space-panel))]",
+].join(" ");
+
+const segmentItemClass = [
+  "pointer-coarse:min-w-[var(--mx-segment-cell)] pointer-coarse:px-[10px] pointer-coarse:py-[7px]",
+  "phone-viewport:[.mx-dashboard-ranges>.mx-segments>&]:[flex:1] phone-viewport:[.mx-dashboard-ranges>.mx-segments>&]:min-h-[44px]",
+].join(" ");
+
 export function Segments<T extends string>({
   value,
   onChange,
@@ -751,7 +826,8 @@ export function Segments<T extends string>({
       value: option.value,
       "data-compact-option": option.compact,
       className: cn(choiceItemClass,
-        fullWidth && "text-sm/[1.5]",
+        segmentItemClass,
+        fullWidth ? "flex-auto text-sm/[1.5]" : "pointer-coarse:flex-[1_0_0]",
         "[[data-overlong-label]>_&]:[max-inline-size:100%]",
         "focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[Highlight]",
         "forced-colors:[&:is([aria-pressed=true],[aria-checked=true])]:after:absolute forced-colors:[&:is([aria-pressed=true],[aria-checked=true])]:after:inset-[2px]",
@@ -765,7 +841,7 @@ export function Segments<T extends string>({
         {option.short ? (
           <>
             <span className="mx-segment-long phone-viewport:hidden">{option.label}</span>
-            <span className="mx-segment-short phone-viewport:inline">{option.short}</span>
+            <span className="hidden phone-viewport:inline">{option.short}</span>
           </>
         ) : (
           option.label
@@ -791,7 +867,10 @@ export function Segments<T extends string>({
   });
   const sharedProps = {
     ref: listRef,
-    className: cn("mx-segments data-overlong-label:flex-wrap phone-viewport:flex-wrap", choiceTrackClass),
+    className: cn(
+      choiceTrackClass,
+      segmentsTrackClass,
+    ),
     "aria-label": label,
     "data-full-width": fullWidth || undefined,
   };
@@ -822,6 +901,12 @@ export function TabsScope<T extends string>({
     <TabsRoot className={cn(
       "mx-tab-scope contents gap-[inherit]",
       "[&>.mx-tab-content]:flex [&>.mx-tab-content]:flex-col [&>.mx-tab-content]:gap-[inherit] [&>.mx-tab-content]:min-w-0",
+      "[&:not(.mx-settings-page>*)>.mx-tabs~.mx-tab-content>:not(.mx-data-body)]:animate-[mx-fade_var(--tm-tab-fade-duration,120ms)_ease-out]",
+      "[&>.mx-toolbar:has(>.mx-tabs)~.mx-tab-content>:not(.mx-data-body)]:animate-[mx-fade_var(--tm-tab-fade-duration,120ms)_ease-out]",
+      "motion-reduce:[--tm-tab-fade-duration:160ms]",
+      // Loading bodies skip the regular entrance but retain the reduced-motion fade.
+      "motion-reduce:[&:not(.mx-settings-page>*)>.mx-tabs~.mx-tab-content>.mx-data-body]:animate-[mx-fade_160ms]",
+      "motion-reduce:[&>.mx-toolbar:has(>.mx-tabs)~.mx-tab-content>.mx-data-body]:animate-[mx-fade_160ms]",
       "[&>.mx-tab-panel:focus-visible]:[outline:2px_solid_var(--ring)] [&>.mx-tab-panel:focus-visible]:outline-offset-2",
       "forced-colors:[&>.mx-tab-panel:focus-visible]:outline-[Highlight]",
     )} value={value} onValueChange={onChange}>
@@ -879,7 +964,7 @@ export function Tabs<T extends string>({
   return (
     <TabsList
       ref={listRef}
-      className={cn("mx-tabs min-w-0 overflow-x-auto [scroll-padding-inline:4px]", choiceTrackClass,
+      className={cn("mx-tabs min-w-0 w-full gap-[10px] overflow-x-auto [scroll-padding-inline:4px] in-[.mx-toolbar]:w-auto", choiceTrackClass,
         "data-indicated:[--tm-tab-underline:0px] forced-colors:data-indicated:[--tm-tab-underline:2px]",
         "phone-viewport:gap-[12px] phone-viewport:px-[2px] phone-viewport:pointer-coarse:gap-0 pointer-coarse:gap-0",
         "phone-viewport:pointer-coarse:grid phone-viewport:pointer-coarse:grid-flow-col",
@@ -913,7 +998,7 @@ export function Tabs<T extends string>({
             {option.short ? (
               <>
                 <span className="mx-tab-long phone-viewport:hidden">{option.label}</span>
-                <span className="mx-tab-short phone-viewport:inline">{option.short}</span>
+                <span className="hidden phone-viewport:inline">{option.short}</span>
               </>
             ) : option.label}
           </span>

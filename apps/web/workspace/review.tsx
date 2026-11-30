@@ -90,6 +90,18 @@ const ReviewHabits = lazy(async () => ({ default: (await import("./assistant/rev
 const DecisionReading = dynamic(() => import("./assistant/review").then(module => module.DecisionReading));
 const FallTimeline = dynamic(() => import("./assistant/review-falls").then(module => module.FallTimeline));
 
+const reviewHabits = [
+  "[&>.mx-digest]:min-block-(--mx-habits-head-height) [&>.mx-digest]:rounded-(--radius-panel)",
+  "[&>.mx-digest]:border-panel-edge [&>.mx-digest]:shadow-(--shadow-panel)",
+  "[&_.mx-digest-toggle]:min-block-[40px] pointer-coarse:[&_.mx-digest-toggle]:min-block-[44px]",
+  "[&_.mx-digest-toggle:focus-visible]:[outline:2px_solid_var(--ring)]",
+  "[&_.mx-digest-toggle:focus-visible]:outline-offset-2 [&_.mx-digest-toggle:focus-visible]:rounded-(--radius-control)",
+  // A 40px toggle fits the space already reserved before MaxAI becomes ready.
+  "phone:[&>.mx-digest]:py-[12px]",
+  "phone:[&>.mx-digest>div:not(.mx-digest-head):not([hidden])]:[block-size:18rem]",
+  "phone:[&>.mx-digest>div:not(.mx-digest-head):not([hidden])]:overflow-auto",
+].join(" ");
+
 const ACCOUNT_REVIEW_SELECTION = { detail: "summary" as const };
 
 function HabitsSpace({ unavailable = false }: { unavailable?: boolean }) {
@@ -280,8 +292,11 @@ export function ReviewWorkspace() {
           <QueryError title={all ? undefined : unavailableTitle} error={query.error} retry={query.refetch} />
         )
       ) : (
-        <div className="mx-data-body mx-review-body grid grid-cols-[minmax(0,1fr)] gap-[22px] max-phone:gap-[var(--mx-space-section)] [&>*]:m-0
-          [--mx-habits-head-height:66px] phone-viewport:[--mx-habits-head-height:max(70px,calc(2lh+30px))] phone:pointer-coarse:[--mx-habits-head-height:70px]">
+        <div className={cn(
+          "mx-data-body grid grid-cols-[minmax(0,1fr)] gap-[22px] max-phone:gap-[var(--mx-space-section)] [&>*]:m-0",
+          "[--mx-habits-head-height:66px] phone-viewport:[--mx-habits-head-height:max(70px,calc(2lh+30px))] phone:pointer-coarse:[--mx-habits-head-height:70px]",
+          reviewHabits,
+        )}>
           {shown === "C" ? (
             <AccountAnalysis key="C" data={data} code="C" />
           ) : (
@@ -413,7 +428,7 @@ function AccountMoney({ data }: { data: DashboardLens }) {
 function ReviewPrerequisites({ cfd, onImports }: { cfd: boolean; onImports: () => void }) {
   const t = useCopy();
   return <Panel title={t("开始复盘所需的记录", "History needed for review")}>
-    <ul className="mx-review-prerequisites">
+    <ul className="mx-review-prerequisites list-disc">
       <li>{cfd
         ? t("CFD 已平仓交易及费用：导出券商的详细历史 CSV。", "Closed CFD trades and fees: export the broker’s detailed history CSV.")
         : t("成交历史：在设置中连接账户，授予只读交易历史权限。", "Fills: connect the account in Settings with read-only history access.")}</li>
@@ -478,7 +493,12 @@ function AccountAnalysis({ data, code }: { data: DashboardLens; code: AccountCod
     <>
       {cfd && (
         <Card as="section" className="mx-review-lead" aria-label={t("复盘结论", "Review summary")}>
-          <div className="mx-metric-grid mx-metric-lead">
+          {/* A wider amount takes its own row before it can overlap another metric. */}
+          <div className={cn(
+            "mx-metric-grid mx-metric-lead phone-viewport:flex phone-viewport:flex-wrap",
+            "phone-viewport:[&>.mx-metric]:flex-[1_1_40%]",
+            "phone-viewport:[&>.mx-metric_.mx-metric-label]:wrap-anywhere phone-viewport:[&>.mx-metric_.mx-number]:whitespace-nowrap",
+          )}>
             <Metric
               label={
                 // The caveat sits beside the figure it qualifies, not in a banner above the page.
@@ -505,7 +525,8 @@ function AccountAnalysis({ data, code }: { data: DashboardLens; code: AccountCod
       <section
         ref={evidence}
         tabIndex={-1}
-        className="mx-review-evidence flex scroll-mt-[20px] flex-col gap-[22px] phone-viewport:gap-(--mx-space-section)"
+        className="flex scroll-mt-[20px] flex-col gap-[22px] phone-viewport:gap-(--mx-space-section)
+          phone-viewport:[&>.mx-tab-scope>.mx-tabs]:mb-[calc(var(--mx-space-heading)-var(--mx-space-section))]"
         aria-label={t("账户分析", "Account analysis")}
       >
         <TabsScope value={tab} onChange={(view) => update({ reviewView: view })}>
@@ -543,7 +564,12 @@ function AccountAnalysis({ data, code }: { data: DashboardLens; code: AccountCod
             </Panel>
             {cfd && <CfdCashEvidence review={review} />}
             <Panel title={t("资金与记录", "Money and records")}>
-              <div className="mx-grid-two mx-reconcile">
+              <div className={cn(
+                "mx-grid-two gap-x-[48px] gap-y-0 phone-viewport:gap-(--mx-space-section)",
+                "[&>.mx-facts>div:last-child]:[border-bottom:1px_solid_var(--mx-border)]",
+                "tablet-viewport:[&>.mx-facts:last-child>div:last-child]:[border:0]",
+                "tablet:[&>.mx-facts>div:last-child]:[border:0]",
+              )}>
                 <Facts
                   rows={[
                     [t("期初价值", "Opening value"), currency(money.opening_value_gbp ?? money.openingRealisedCashEquityProxyGbp)],
@@ -598,7 +624,7 @@ function AccountAnalysis({ data, code }: { data: DashboardLens; code: AccountCod
 }
 
 const highlight = cn(
-  "mx-review-highlight grid min-w-0 grid-cols-[auto_minmax(0,1fr)] [align-content:start] justify-items-start gap-y-[9px]",
+  "grid min-w-0 grid-cols-[auto_minmax(0,1fr)] [align-content:start] justify-items-start gap-y-[9px]",
   `[grid-template-areas:"title_go"_"subject_subject"_"value_value"] [&>.mx-tag]:col-span-full`,
   "not-first:border-l not-first:border-l-border not-first:pl-mx-lg",
   "phone-viewport:flex phone-viewport:min-h-[44px] phone-viewport:flex-wrap phone-viewport:content-center phone-viewport:items-center phone-viewport:justify-between",
@@ -647,16 +673,21 @@ function ReviewHighlights({
   ];
   return (
     <Card as="section" className="mx-review-highlights-panel" aria-label={t("账户要点", "Account highlights")}>
-      <div className="mx-review-highlights grid grid-cols-3 gap-mx-lg phone-viewport:-my-(--mx-space-tight) phone-viewport:grid-cols-1 phone-viewport:gap-y-0 phone-viewport:gap-x-(--mx-space-items)">
+      <div className="grid grid-cols-3 gap-mx-lg phone-viewport:-my-(--mx-space-tight) phone-viewport:grid-cols-1 phone-viewport:gap-y-0 phone-viewport:gap-x-(--mx-space-items)">
         {cards.map((card) => {
           // The title, subject and amount stack on wider screens. On a phone the subject, amount and
           // arrow follow the title on its line, or move under it together when they do not fit.
           const body = (
             <>
-              <span className="mx-highlight-title [grid-area:title] [font-size:12px] leading-[1.9] text-muted-foreground phone-viewport:text-(length:--mx-text-label) phone-viewport:leading-[1.5] phone-viewport:font-medium">{card.title}</span>
+              <span className="[grid-area:title] [font-size:12px] leading-[1.9] text-muted-foreground phone-viewport:text-(length:--mx-text-label) phone-viewport:leading-[1.5] phone-viewport:font-medium">{card.title}</span>
               <span className="mx-highlight-figure contents phone-viewport:ml-auto phone-viewport:flex phone-viewport:items-center phone-viewport:gap-(--mx-space-items)">
-                <strong className="mx-highlight-subject [grid-area:subject] [font-size:13px] font-[550] [overflow-wrap:anywhere] group-hover/highlight:text-link phone-viewport:text-right phone-viewport:font-semibold">{card.label}</strong>
-                <span className={cn("mx-highlight-value [grid-area:value] [font-size:24px] leading-[1.4] tracking-[-0.6px] phone-viewport:text-(length:--mx-text-metric) phone-viewport:leading-[1.25] phone-viewport:tracking-[-0.02em]", "mx-" + (tone(card.value) ?? "neutral"))}>
+                <strong className="[grid-area:subject] [font-size:13px] font-[550] [overflow-wrap:anywhere] group-hover/highlight:text-link phone-viewport:text-right phone-viewport:font-semibold">{card.label}</strong>
+                <span className={cn(
+                  "[grid-area:value] [font-size:24px] leading-[1.4] tracking-[-0.6px]",
+                  "phone-viewport:mt-(--mx-space-tight) phone-viewport:text-(length:--mx-text-metric) phone-viewport:font-semibold",
+                  "phone-viewport:leading-[1.25] phone-viewport:tracking-[-0.02em]",
+                  "mx-" + (tone(card.value) ?? "neutral"),
+                )}>
                   {currency(card.value, "GBP", 2)}
                 </span>
                 {card.available && <ArrowRight className="mx-highlight-go ml-mx-xs self-center [grid-area:go] text-muted-foreground group-hover/highlight:text-link motion-safe:[transition:color_var(--motion-fast)] motion-reduce:transition-none phone-viewport:ml-0" size={16} aria-hidden="true" />}

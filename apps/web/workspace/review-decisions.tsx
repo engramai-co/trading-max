@@ -367,7 +367,15 @@ function DecisionEntry({
   const hasMore = hidden > 0 || place.clipped;
   return (
     <div ref={entry} className="mx-decision-entry relative">
-      <Link ref={link} className="mx-row-link mx-decision-row" href={href}>
+      <Link ref={link} href={href} className={cn(
+        "mx-row-link @container grid grid-cols-[minmax(0,1fr)_auto_20px] gap-x-[16px] gap-y-[6px]",
+        "phone-viewport:gap-y-(--mx-space-group) phone-viewport:gap-x-(--mx-space-items)",
+        "[&>svg]:justify-self-end [&>svg]:text-(--mx-muted)",
+        "[border-bottom:1px_solid_var(--mx-border)] [.mx-decision-entry:last-child>&]:[border-bottom:0]",
+        "[.mx-decision-focus>.mx-decision-entry>&]:[padding-inline:16px_10px]",
+        "[.mx-decision-focus>.mx-decision-entry>&]:[border-bottom:0] [.mx-decision-focus>.mx-decision-entry>&]:rounded-[10px]",
+        "[.mx-decision-focus>.mx-decision-entry>&]:focus-visible:-outline-offset-2",
+      )}>
         {children}
         {context.length > 0 && (
           <span ref={line} className="mx-decision-context col-span-full flex gap-[14px] min-w-0 overflow-hidden whitespace-nowrap text-[12px] text-[var(--mx-muted)] [&>span]:flex-none [&>span:first-child]:flex-[0_1_auto] [&>span:first-child]:min-w-0 [&>span:first-child]:overflow-hidden [&>span:first-child]:text-ellipsis" style={hasMore ? { paddingInlineEnd: place.room } : undefined}>
@@ -386,7 +394,12 @@ function DecisionEntry({
               ref={button}
               variant="ghost"
               size={null}
-              className="mx-decision-more absolute border-0 text-xs leading-[inherit] -my-[3px] -mx-mx-xs py-[3px] px-mx-xs data-idle:invisible"
+              className={cn(
+                "absolute border-0 text-xs leading-[inherit] -my-[3px] -mx-mx-xs py-[3px] px-mx-xs data-idle:invisible",
+                // The target extends into the row padding below the line.
+                "pointer-coarse:after:absolute pointer-coarse:after:inset-[-2px_-6px_-10px] pointer-coarse:after:content-['']",
+                "phone-viewport:pointer-coarse:after:inset-[-2px_-9px_-12px]",
+              )}
               data-idle={hasMore ? undefined : ""}
               aria-haspopup="dialog"
               aria-expanded={opened}
@@ -473,9 +486,14 @@ export function DecisionRow({ row, horizon, days = 20, sided = false }: { row: T
       <SecurityPeek ticker={row.ticker}>
         <Instrument ticker={row.ticker} name={row.name} small />
       </SecurityPeek>
-      <span className={"mx-row-value mx-" + effectTone(effect)}>
+      {/* In a narrow row, the date and amount wrap under the security and effect. */}
+      <span className={cn(
+        "mx-row-value [@container_(max-width:440px)]:contents",
+        "mx-" + effectTone(effect),
+      )}>
         <span className={state ? "mx-muted" : undefined}>{state ?? signedMoney(effect)}</span>
-        <small>
+        <small className="[@container_(max-width:440px)]:col-span-full [@container_(max-width:440px)]:row-start-2
+          [@container_(max-width:440px)]:mt-0 [@container_(max-width:440px)]:text-left [@container_(max-width:440px)]:whitespace-normal">
           {formatCalendarDate(row.date, locale)} · {action}
           {currency(row.amountGbp)}
           {change != null && " · " + t("之后 ", "then ") + percent(change, true, 1)}
@@ -815,7 +833,10 @@ export function roundTripVerdict(summary: AccountDecisions["roundTripSummary"] |
   };
 }
 
-const decisionTable = "mx-decision-table [&_td]:whitespace-nowrap [&_tbody_th]:whitespace-nowrap";
+const decisionTable = [
+  "[&_td]:whitespace-nowrap [&_tbody_th]:whitespace-nowrap",
+  "phone-viewport:[&_.mx-table_td]:py-(--mx-space-items)",
+].join(" ");
 const decisionTableMetrics = "mx-metric-grid mx-metric-grid-three mb-[22px] phone-viewport:mb-(--mx-space-heading)";
 
 export function RoundTrips({ data }: { data: AccountDecisions }) {
@@ -1063,7 +1084,7 @@ export function DecisionTimelinePanel({
   return (
     <ChartRecords>
     <Panel
-      className="mx-decision-review"
+      className="mx-decision-review phone-viewport:[&>.mx-panel-heading:has(>[data-chart-records-heading])]:pe-[36px]"
       action={<>{action}{rows.some((row) => row.side === "buy" || row.side === "sell") &&
         <ChartRecordsTrigger label={t("查看精确读数", "View exact values")} placement="heading" />}</>}
       title={title}
@@ -1107,7 +1128,7 @@ export function DecisionTimelinePanel({
       )}
       <DecisionTimeline rows={rows} horizon={horizon} days={days} focus={focus} onPick={onPick} accountOf={accountOf} recordsAccountOf={recordsAccountOf} decisionUrl={decisionUrl} />
       {unpriced.length > 0 && (
-        <p className="mx-muted mx-decision-coverage">
+        <p className="mx-muted mx-0 mt-[12px] mb-0 text-[12px]">
           {locale === "zh"
             ? `${unpriced.length} 项持仓没有可核对的行情，未计入：${unpriced.join("、")}`
             : `${unpriced.length} ${unpriced.length === 1 ? "holding has" : "holdings have"} no reconcilable prices and ${unpriced.length === 1 ? "is" : "are"} excluded: ${unpriced.join(", ")}`}

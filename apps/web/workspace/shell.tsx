@@ -78,7 +78,7 @@ const topbar = [
 ].join(" ");
 
 const topbarTitle = [
-  "block truncate font-semibold opacity-0 [transform:translateY(4px)] [transition:opacity_var(--motion-base),transform_var(--motion-base)]",
+  "block truncate font-semibold opacity-0 [transform:translateY(4px)] motion-safe:[transition:opacity_var(--motion-base),transform_var(--motion-base)] motion-reduce:[transition:opacity_var(--motion-base)]",
   "in-[html[data-scrolled]]:opacity-100 in-[html[data-scrolled]]:[transform:none] motion-reduce:[transform:none]",
 ].join(" ");
 
@@ -100,6 +100,8 @@ const main = [
 const mobileDock = [
   "mx-mobile-dock hidden dock-viewport:fixed dock-viewport:inset-x-0 dock-viewport:bottom-0 dock-viewport:z-(--z-nav) dock-viewport:flex",
   "dock-viewport:[border-top:1px_solid_var(--border)]",
+  "dock-viewport:bg-background dock-viewport:supports-[background:color-mix(in_srgb,black,white)]:bg-[color-mix(in_srgb,var(--background)_86%,transparent)]",
+  "dock-viewport:[-webkit-backdrop-filter:blur(16px)] dock-viewport:[backdrop-filter:blur(16px)]",
   "dock-viewport:pt-[5px] dock-viewport:pb-[calc(6px+var(--shell-safe-bottom))]",
   "dock-viewport:pl-[max(8px,var(--shell-safe-left))] dock-viewport:pr-[max(8px,var(--shell-safe-right))]",
   "narrow-english-dock:pl-(--shell-safe-left) narrow-english-dock:pr-(--shell-safe-right)",

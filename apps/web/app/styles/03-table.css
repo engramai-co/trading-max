@@ -1,14 +1,6 @@
-.tm-table-scrollport {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-
+/* Reading tables can override the default width to keep their columns legible on phones. */
 :where([data-slot="table"]) {
-  border-collapse: separate;
-  border-spacing: 0;
-  --tm-table-cell-inline: 12px;
   inline-size: 100%;
-  font-size: var(--mx-text-body, 0.875rem);
 }
 
 :where([data-slot="table"] :is(th, td)) {
@@ -63,23 +55,6 @@
   background-color: var(--selection);
 }
 
-/* Keep the original header in the horizontal scroller while it follows page
-   scroll. The transform is limited to the table's own block extent. */
-:where([data-sticky-header]) :where(thead) {
-  position: relative;
-  z-index: var(--z-sticky);
-  background-color: var(--card);
-  translate: 0 clamp(
-    0px,
-    calc(var(--tm-table-page-offset, -100vh) + var(--shell-sticky-height, 56px) + var(--tm-table-rail-height, 0px)),
-    var(--tm-table-header-travel, 0px)
-  );
-}
-:where([data-sticky-header]) :where(tbody) :is(button, a, input) {
-  /* The document scroll padding already clears the shell top bar. */
-  scroll-margin-block-start: calc(var(--tm-table-rail-height, 0px) + var(--tm-table-header-size, 0px));
-}
-
 /* Overlay the native scrollport edges without participating in table sizing. */
 .tm-table-scrollport::before,
 .tm-table-scrollport::after {
@@ -112,10 +87,10 @@
 /* Restore print flow before the responsive rules select a representation. */
 @media print {
   .tm-table-scrollport {
-    display: block;
     container-type: normal;
   }
-  .tm-table-scrollport :is(thead, th) {
+  .tm-table-scrollport:not([data-sticky-header]) thead,
+  .tm-table-scrollport th {
     position: static;
     translate: none;
   }
@@ -128,28 +103,6 @@
   --tm-compact-layout: flex;
   flex-direction: column;
 }
-@container record-table (max-width: 32rem) {
-  .tm-table-variants .mx-holdings-sort {
-    display: block;
-  }
-}
-.mx-holdings-list th:has(> .tm-table-sort) {
-  padding: 4px;
-}
-[aria-sort="ascending"] > .tm-table-sort svg {
-  rotate: 180deg;
-}
-/* Secondary dates and basis labels can wrap without splitting a signed figure. */
-.mx-holdings-list .mx-table :is(.mx-holding-quote-basis, .tm-holding-day-detail) {
-  white-space: normal;
-}
-.tm-holding-day-detail > span {
-  white-space: nowrap;
-}
-.mx-return-table tbody th {
-  white-space: nowrap;
-}
-
 
 .mx-chart-records-table :is(th, td) {
   padding: 12px;
