@@ -32,6 +32,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { useLocale } from "@/components/locale-provider";
+import { cn } from "@/lib/utils";
 import { useFinePointer } from "@/ui/pointer";
 import { usePublicationFailure } from "@/ui/publication-provider";
 import { useDashboardLens } from "@/lib/dashboard-lenses";
@@ -320,6 +321,12 @@ const initialCompanyFilters = { search: "", country: "all", sector: "all", owner
   sort: "total" as LookthroughSort };
 type CompanyFilters = typeof initialCompanyFilters;
 
+function companyFilterKey({ search, country, sector, ownership, sort }: CompanyFilters) {
+  return JSON.stringify([search.trim().toLowerCase(), country, sector, ownership, sort]);
+}
+
+const inactiveCompanyResults = "data-[company-inactive]:hidden! supports-[content-visibility:hidden]:data-[company-inactive]:block! supports-[content-visibility:hidden]:data-[company-inactive]:[content-visibility:hidden]";
+
 const CompanyResultView = memo(function CompanyResultView({ result, retired, nextToRemove, release }: {
   result: CompanyResultSet;
   retired: boolean;
@@ -334,8 +341,8 @@ const CompanyResultView = memo(function CompanyResultView({ result, retired, nex
 
   // The retired table keeps its last render through the result swap.
   // Keep inactive results mounted until their groups are removed, outside layout and focus.
-  return <div ref={container} hidden={retired} aria-hidden={retired || undefined}
-    className="data-[company-inactive]:hidden! supports-[content-visibility:hidden]:data-[company-inactive]:block! supports-[content-visibility:hidden]:data-[company-inactive]:[content-visibility:hidden]"
+  return <div ref={container} hidden={retired} inert={retired || undefined} aria-hidden={retired || undefined}
+    className={inactiveCompanyResults}
     data-company-result="" data-company-inactive={retired || undefined} data-company-retired={retired || undefined}>
     <CompanyPeekContainer.Provider value={container}>
       <CompanyRecords {...result.input} id={result.id} retired={cleanUp} release={release} />
@@ -343,8 +350,9 @@ const CompanyResultView = memo(function CompanyResultView({ result, retired, nex
   </div>;
 });
 
-const UnderlyingHoldings = memo(function UnderlyingHoldings({ resultSets, ...input }: CompanyRecordsInput & {
+const UnderlyingHoldings = memo(function UnderlyingHoldings({ resultSets, filterKey, ...input }: CompanyRecordsInput & {
   resultSets: RefObject<HTMLDivElement | null>;
+  filterKey: string;
 }) {
   const [results, setResults] = useState<{ active: CompanyResultSet; retired: CompanyResultSet[] }>({
     active: { id: 0, input },
@@ -365,7 +373,9 @@ const UnderlyingHoldings = memo(function UnderlyingHoldings({ resultSets, ...inp
     setResults(current => ({ ...current, retired: current.retired.filter(set => set.id !== id) }));
   }, []);
 
-  return <div ref={resultSets}>{[...results.retired, results.active].map(set => (
+  // Newly mounted results start hidden until the owning commit checks the requested filters.
+  return <div ref={resultSets} inert data-company-inactive="" data-company-filter-key={filterKey}
+    className={inactiveCompanyResults}>{[...results.retired, results.active].map(set => (
     <CompanyResultView key={set.id} result={set} retired={set.id !== results.active.id}
       nextToRemove={set.id === results.retired[0]?.id} release={release} />
   ))}</div>;
@@ -531,6 +541,13 @@ function ExposurePager({
     className="min-w-0 flex-auto phone-viewport:basis-full" />;
 }
 
+function CompanyCount({ count, countRef }: { count?: string; countRef: RefObject<HTMLSpanElement | null> }) {
+  return <span ref={countRef} inert data-company-inactive="" className={cn("data-[company-inactive]:invisible", !count && "sr-only")}>
+    <span data-company-count="" aria-hidden="true">{count}</span>
+    <StatusMessage message={count} currentOnly />
+  </span>;
+}
+
 /**
  * The company list's controls. Desktop keeps every filter inline. Phones keep search with 筛选 on one row and
  * sort with the view switch on the next; country, sector and ownership open under 筛选, which counts those set.
@@ -544,6 +561,7 @@ function CompanyToolbar({
   active,
   filtered,
   count,
+  countRef,
   onClear,
   searchInput,
 }: {
@@ -557,6 +575,7 @@ function CompanyToolbar({
   /** A search or a filter is set, so the result count and 清除筛选 apply. */
   filtered: boolean;
   count: string;
+  countRef: RefObject<HTMLSpanElement | null>;
   onClear: () => void;
   searchInput: RefObject<HTMLInputElement | null>;
 }) {
@@ -581,7 +600,7 @@ function CompanyToolbar({
                 {t("清除筛选", "Clear filters")}
               </Button>
           )}
-          <StatusMessage className={filtered ? "" : "sr-only"} message={filtered ? count : undefined} />
+          <CompanyCount count={filtered ? count : undefined} countRef={countRef} />
         </div>
         {view}
       </div>
@@ -617,7 +636,7 @@ function CompanyToolbar({
       </div>
       {/* Mounted while empty, so the first count after a change is announced as well. */}
       <div className="mx-exposure-result data-[filtered]:flex data-[filtered]:items-center data-[filtered]:justify-between data-[filtered]:gap-3 data-[filtered]:text-[12px] data-[filtered]:text-muted-foreground data-[filtered]:tabular-nums [&:not([data-filtered])]:mt-0" data-filtered={filtered || undefined}>
-        <StatusMessage message={filtered ? count : undefined} className={filtered ? "" : "sr-only"} />
+        <CompanyCount count={filtered ? count : undefined} countRef={countRef} />
         {filtered && (
           <Button
             variant="ghost"
@@ -708,8 +727,10 @@ function Exposure({
   const [filters, setFilters] = useState(initialCompanyFilters);
   const { search, country, sector, ownership, sort } = filters;
   const latestFilters = useRef(filters);
+  const requestedFilterKey = useRef(companyFilterKey(initialCompanyFilters));
   const searchInput = useRef<HTMLInputElement>(null);
   const resultSets = useRef<HTMLDivElement>(null);
+  const countRef = useRef<HTMLSpanElement>(null);
   const [selection, setSelection] = useState(() => linkedCompany ? { position: linkedCompany, snapshotId: snapshot } : null);
   const selected = selection?.position;
   const detailTrigger = useRef<HTMLButtonElement>(null);
@@ -755,16 +776,23 @@ function Exposure({
     setPageAnnounced(false);
     setStart((value - 1) * pageSize);
   };
-  const markCompanyResults = (inactive: boolean) => {
-    const result = resultSets.current?.querySelector<HTMLElement>(":scope > [data-company-result]:not([data-company-retired])");
-    if (!result) return;
-    result.toggleAttribute("data-company-inactive", inactive);
-    if (inactive) result.setAttribute("aria-hidden", "true");
-    else result.removeAttribute("aria-hidden");
+  const syncCompanyResults = () => {
+    const results = resultSets.current;
+    if (!results) return;
+    const inactive = results.dataset.companyFilterKey !== requestedFilterKey.current;
+    for (const element of [results, countRef.current]) {
+      if (!element || element.inert === inactive) continue;
+      element.inert = inactive;
+      element.toggleAttribute("data-company-inactive", inactive);
+    }
   };
+  // A transition can commit after another input event. Check the key again before paint.
+  useLayoutEffect(syncCompanyResults);
   const changeCompanyFilters = (updates: Partial<CompanyFilters>) => {
     const next = { ...latestFilters.current, ...updates };
     latestFilters.current = next;
+    requestedFilterKey.current = companyFilterKey(next);
+    syncCompanyResults();
     const apply = () => {
       setFilters(next);
       setPage(1);
@@ -773,10 +801,7 @@ function Exposure({
       apply();
       return;
     }
-    // Hide obsolete results in the input event. Keep the replacement render
-    // interruptible by later input. A quick reversal can reveal the same list.
-    markCompanyResults(next.search.trim().toLowerCase() !== effectiveSearch ||
-      next.country !== country || next.sector !== sector || next.ownership !== ownership || next.sort !== sort);
+    // Keep the replacement render interruptible by later input.
     startTransition(apply);
   };
   const changePage = (value: number, fromBottom = false) => {
@@ -790,9 +815,8 @@ function Exposure({
       listTop.current?.focus({ preventScroll: true });
     }
   };
-  const batchKey = showAll
-    ? JSON.stringify([effectiveSearch, country, sector, ownership, sort])
-    : "";
+  const filterKey = companyFilterKey({ search: effectiveSearch, country, sector, ownership, sort });
+  const batchKey = showAll ? filterKey : "";
   const displayedRows = useMemo(
     () =>
       showAll
@@ -1070,6 +1094,7 @@ function Exposure({
               active={activeFilters}
               filtered={filtered}
               count={number(rows.length, 0) + " / " + number(data.positions.length, 0)}
+              countRef={countRef}
               onClear={clearFilters}
               searchInput={searchInput}
             />
@@ -1099,6 +1124,7 @@ function Exposure({
               items={displayedRows}
               expanded={showAll}
               resultSets={resultSets}
+              filterKey={filterKey}
               batchKey={batchKey}
               phone={compactRecords}
               sort={sort}
