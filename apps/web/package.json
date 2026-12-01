@@ -13,7 +13,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "check:architecture": "node --test scripts/check-frontend-architecture.test.mjs && node scripts/check-frontend-architecture.mjs",
+    "check:architecture": "node --test scripts/check-frontend-architecture.test.mjs scripts/check-initial-bundle.test.mjs && node scripts/check-frontend-architecture.mjs",
+    "check:initial-bundle": "node scripts/check-initial-bundle.mjs",
     "generate:api-types": "openapi-typescript ../../contracts/openapi.json -o lib/api-schema.ts",
     "check:api-types": "node scripts/check-api-types.mjs",
     "postbuild": "node ../../deploy/local/prepare-standalone.mjs",
