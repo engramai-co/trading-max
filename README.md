@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/workspace-overview.png" alt="Trading Max overview with account value, a year of net P&amp;L and a global market map weighted by MSCI ACWI" width="100%">
+  <img src="docs/assets/workspace-overview.png" alt="Trading Max overview with account value, a year of net P&amp;L and daily moves across 12 global markets" width="100%">
 </p>
 
 ## What you get
@@ -56,7 +56,7 @@
 </p>
 <p align="center">
   <img src="docs/assets/research-technicals.png" alt="AMD price and technicals: a year of daily candles with your buys marked beneath, and its technical score" width="49%">
-  <img src="docs/assets/research-valuation.png" alt="Microsoft selected in the Research list beside five-year bear, base and bull valuations, the quoted price and cash flow assumptions" width="49%">
+  <img src="docs/assets/research-valuation.png" alt="Apple selected in the Research list beside five-year bear, base and bull valuations, the quoted price and cash flow assumptions" width="49%">
 </p>
 
 <p align="center"><sub>Screenshots use a hypothetical portfolio. Market and company data come from real providers and show dated examples, not live quotes.</sub></p>
