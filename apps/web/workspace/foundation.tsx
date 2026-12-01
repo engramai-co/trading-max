@@ -553,13 +553,17 @@ export function Empty({
 }
 
 /** Start empty even when a newly mounted panel is already in an error state. */
-export function StatusMessage({ message, className = "sr-only" }: { message?: string; className?: string }) {
+export function StatusMessage({ message, className = "sr-only", currentOnly = false }: {
+  message?: string; className?: string; currentOnly?: boolean;
+}) {
   const [announced, setAnnounced] = useState<string>();
   useEffect(() => {
     const timer = window.setTimeout(() => setAnnounced(message), 100);
     return () => window.clearTimeout(timer);
   }, [message]);
-  return <span className={className} role="status" aria-atomic="true">{announced}</span>;
+  return <span className={className} role="status" aria-atomic="true">
+    {!currentOnly || message === announced ? announced : undefined}
+  </span>;
 }
 
 const ReadScopeLabel = createContext<string | undefined>(undefined);

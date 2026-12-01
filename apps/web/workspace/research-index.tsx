@@ -6,7 +6,7 @@ import { WorkspaceSheet } from "./overlay";
 import { useAssistant } from "./assistant/context";
 import { ChevronDown, Ellipsis, Trash } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { quoteUnit, quoteValue } from "./financial-values";
 import { useComputedColorScheme } from "@/components/color-scheme-provider";
 import { useLocale } from "@/components/locale-provider";
@@ -67,8 +67,12 @@ export function IndexResearchWorkspace() {
   });
   const [listOpen, setListOpen] = useState(false);
   const listTrigger = useRef<HTMLElement>(null);
+  const listSheet = useRef<HTMLElement>(null);
   const indexHeading = useRef<HTMLHeadingElement>(null);
   const navigatingFrom = useRef<string | null>(null);
+  const rememberListSheet = useCallback((button: HTMLButtonElement | null) => {
+    if (button) listSheet.current = button.closest<HTMLElement>('[data-slot="sheet-content"]');
+  }, []);
   function openList(event: React.MouseEvent<HTMLElement>) {
     navigatingFrom.current = null;
     listTrigger.current = event.currentTarget;
@@ -202,7 +206,13 @@ export function IndexResearchWorkspace() {
       {!listOpen && finderOverlay}
       <WorkspaceSheet
         open={listOpen}
-        finalFocus={() => indexHeading.current?.querySelector("button") ?? listTrigger.current}
+        closeRef={rememberListSheet}
+        finalFocus={() => {
+          const focus = document.activeElement;
+          // The exiting sheet may finish after the user has focused a different control.
+          if (focus && focus !== document.body && !listSheet.current?.contains(focus)) return false;
+          return indexHeading.current?.querySelector("button") ?? listTrigger.current;
+        }}
         onClose={() => setListOpen(false)}
         title={t("研究清单", "Research list")}
         closeLabel={t("关闭研究清单", "Close research list")}

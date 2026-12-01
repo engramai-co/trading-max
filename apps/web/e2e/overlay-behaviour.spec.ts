@@ -141,7 +141,12 @@ test.describe("workspace overlays", () => {
     await expect(selection).toContainText("Synthetic One");
     await expect(cancel).toBeFocused();
 
-    await alert.getByRole("button", { name: "Remove", exact: true }).click();
+    const [response] = await Promise.all([
+      page.waitForResponse(response =>
+        new URL(response.url()).pathname === "/api/backend/watchlist/SYN1" && response.request().method() === "POST"),
+      alert.getByRole("button", { name: "Remove", exact: true }).click(),
+    ]);
+    expect(response.ok()).toBe(true);
     await expect(alert).toHaveCount(0);
     expect(removed).toEqual([{ path: "/api/backend/watchlist/SYN1", body: { action: "remove" } }]);
     await expect(selection).toContainText("Synthetic Two");

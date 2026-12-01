@@ -423,6 +423,80 @@ test.describe("look-through 5,100 companies", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
+
+  test("overlapping searches expose only rows and counts for the latest input", async ({ page, context, browserName }) => {
+    await open(page, "en", undefined, largePositions);
+    await page.getByRole("button", { name: "Show all 5,100", exact: true }).click();
+    const search = page.getByRole("searchbox", { name: "Search underlying holdings" });
+    const count = page.locator("[data-company-count]");
+    await search.fill("L0");
+    await expect(count).toHaveText("999 / 5,100");
+    await expect(count).toBeVisible();
+    const protocol = browserName === "chromium" ? await context.newCDPSession(page) : null;
+    await protocol?.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+
+    const observation = await search.evaluateHandle((input: HTMLInputElement) => {
+      const panel = input.closest('[role="tabpanel"]')!;
+      const rows = () => panel.querySelector<HTMLElement>("[data-company-result]:not([data-company-retired])");
+      const counter = panel.querySelector<HTMLElement>("[data-company-count]")!;
+      const live = counter.parentElement!.querySelector('[role="status"]')!;
+      const samples: Array<{
+        source: string; search: string; ticker: string | null; count: string; announcement: string; covered: boolean;
+      }> = [];
+      function sample(source: string) {
+        if (input.value !== "L4" && input.value !== "L2500") return;
+        const active = rows();
+        const covered = Boolean(active?.closest("[inert], [hidden]"));
+        const first = active?.querySelector<HTMLElement>("[data-company-key]");
+        samples.push({
+          source,
+          search: input.value,
+          ticker: !covered && first ? first.textContent?.match(/L\d{4}/)?.[0] ?? null : null,
+          count: getComputedStyle(counter).visibility === "visible" ? counter.textContent ?? "" : "",
+          announcement: live.closest("[inert]") ? "" : live.textContent ?? "",
+          covered,
+        });
+      }
+      const inputEvent = () => sample("input");
+      document.addEventListener("input", inputEvent);
+      const mutations = new MutationObserver(() => sample("commit"));
+      mutations.observe(panel, { childList: true, subtree: true, attributes: true, characterData: true,
+        attributeFilter: ["inert", "data-company-retired", "data-company-filter-key"] });
+      let frame: number;
+      function measureFrame() {
+        sample("frame");
+        frame = requestAnimationFrame(measureFrame);
+      }
+      frame = requestAnimationFrame(measureFrame);
+      return () => {
+        document.removeEventListener("input", inputEvent);
+        mutations.disconnect();
+        cancelAnimationFrame(frame);
+        return samples;
+      };
+    });
+
+    await search.fill("L4");
+    await search.fill("L2500");
+    await expect(page.getByRole("button", { name: /L2500/ })).toBeVisible();
+    await expect(count).toHaveText("1 / 5,100");
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const samples = await observation.evaluate(stop => stop());
+    await observation.dispose();
+    await protocol?.detach();
+    for (const query of ["L4", "L2500"]) {
+      expect(samples).toContainEqual({ source: "input", search: query, ticker: null, count: "", announcement: "", covered: true });
+    }
+    const latest = { search: "L2500", ticker: "L2500", count: "1 / 5,100", covered: false };
+    expect(samples).toContainEqual({ source: "commit", ...latest, announcement: "" });
+    expect(samples).toContainEqual(expect.objectContaining({ source: "frame", ...latest }));
+    expect(samples.filter(sample => sample.search === "L2500" && (
+      sample.ticker !== null && sample.ticker !== "L2500" ||
+      sample.count !== (sample.ticker === "L2500" ? "1 / 5,100" : "") ||
+      sample.announcement !== "" && sample.announcement !== "1 / 5,100"
+    ))).toEqual([]);
+    await expect(count.locator("..").getByRole("status")).toHaveText("1 / 5,100");
+  });
 });
 
 test("a refreshed snapshot preserves focus beyond the first page of expanded holdings", async ({ page, isMobile }) => {
