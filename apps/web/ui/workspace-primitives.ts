@@ -17,7 +17,7 @@ export const metricGridClass = [
   "mx-metric-grid [:where(&)]:grid [:where(&:not(.mx-metric-grid-three))]:grid-cols-4 [:where(&)]:gap-[22px]",
   "tablet-viewport:[:where(&:not(.mx-metric-grid-three))]:grid-cols-2 phone-viewport:[:where(&)]:gap-[18px]",
   "phone-viewport:[:where(.mx-page_&:not(.mx-overview-statistics))]:gap-(--mx-space-items)",
-  "[@media(max-width:359px)]:[:where(&)]:grid-cols-1",
+  "[@media(max-width:359px)]:[:where(&:not(.mx-metric-grid-three))]:grid-cols-1",
 ].join(" ");
 
 export const numberClass = [

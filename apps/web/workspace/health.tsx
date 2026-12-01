@@ -122,7 +122,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
       void query.refetch({ cancelRefetch: false });
     },
   });
-  const Controls = desktop ? "details" : Fragment;
+  const Controls = desktop ? Disclosure : Fragment;
   const Actions = desktop ? "div" : Fragment;
   const controlsProps = desktop ? {
     className: "mx-activity-controls [&>.mx-panel]:mx-5 [&>.mx-panel]:mb-5 " + statusCardClass,
