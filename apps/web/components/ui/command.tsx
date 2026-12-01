@@ -15,7 +15,8 @@ function CommandInput(props: ComponentProps<typeof InputGroupInput>) {
 
 function CommandList({ children, ...props }: ComponentProps<"div">) {
   return (
-    <div data-slot="command-list" role="listbox" {...props}>
+    // The combobox owns keyboard focus, including in scrollable popup layouts.
+    <div data-slot="command-list" role="listbox" tabIndex={-1} {...props}>
       <div className="grid gap-[3px]" role="presentation">{children}</div>
     </div>
   )
