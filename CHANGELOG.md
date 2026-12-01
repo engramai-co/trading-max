@@ -4,6 +4,19 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.1] - 2026-12-01
+
+### Fixed
+
+- Filtering a long Look-through company list stays responsive while you type and never briefly shows results for an earlier search. The result count changes together with the rows.
+- On an index page, opening the actions menu right after closing the Research list keeps keyboard focus in the menu.
+- Search keeps the first characters you type immediately after opening it.
+
+### Changed
+
+- Pages download about 20–30 KiB less JavaScript on first load. Search no longer loads a separate dialog library, the phone Help drawer loads in the background once the page is ready, and the desktop App's local workspace setup loads only when needed.
+- The remaining shared styles now live with their components. Hand-written global CSS fell from about 2,100 to 700 lines. The layout and appearance are intended to stay the same.
+
 ## [1.97.0] - 2026-12-01
 
 ### Changed
