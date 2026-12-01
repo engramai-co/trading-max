@@ -1,9 +1,9 @@
 "use client";
 
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowRight, type LucideIcon } from "lucide-react";
 import { Button, CloseButton } from "@/components/ui/button";
-import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { CommandGroup, CommandInput, CommandList, CommandOption } from "@/components/ui/command";
 import { searchInputHints } from "@/components/ui/search-input";
 import { highlightParts, type SearchResult } from "./command-search";
 import { StatusMessage, useCopy } from "./foundation";
@@ -40,9 +40,6 @@ function SearchHighlight({ text, query }: { text: string; query: string }) {
     ? <mark key={index} className="bg-transparent text-link font-bold">{part.text}</mark>
     : <Fragment key={index}>{part.text}</Fragment>);
 }
-
-// cmdk auto-selects an item when its controlled value is empty.
-const noSelection = "__no_selection__";
 
 function fitMobileViewport(element: HTMLDivElement | null) {
   const dialog = element?.closest<HTMLElement>(".tm-command-dialog");
@@ -90,16 +87,23 @@ export function CommandPalette({
   const t = useCopy();
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
-  const keyboard = useRef(false);
-  const [selection, setSelection] = useState<string>();
-  const selectedExists = results.some((item) => item.href === selection);
-  if (selection && selection !== noSelection && !selectedExists) setSelection(noSelection);
+  // undefined follows the implicit result. null keeps selection empty after
+  // an explicitly selected result disappears during an asynchronous update.
+  const [selection, setSelection] = useState<string | null>();
+  const explicit = results.find((item) => item.href === selection);
+  if (selection && !explicit) setSelection(null);
   const first = results[0];
-  const implicit = first && (allowImplicitFallback || (first.group !== "holdings" && first.group !== "securities")) ? first.href : noSelection;
-  const selected = selection === undefined ? implicit : selectedExists ? selection : noSelection;
-  const selectedId = selected === noSelection ? undefined : id + encodeURIComponent(selected);
+  const selected = selection === undefined && first &&
+    (allowImplicitFallback || (first.group !== "holdings" && first.group !== "securities"))
+    ? first : explicit;
+  const selectedId = selected ? id + encodeURIComponent(selected.href) : undefined;
   useEffect(() => {
-    if (open && selectedId) document.getElementById(selectedId)?.scrollIntoView({ block: "nearest" });
+    if (!open || !selectedId) return;
+    const option = document.getElementById(selectedId);
+    if (option && option === option.parentElement?.firstElementChild) {
+      option.parentElement.previousElementSibling?.scrollIntoView({ block: "nearest" });
+    }
+    option?.scrollIntoView({ block: "nearest" });
   }, [open, selectedId]);
 
   const searchLabel = t("搜索", "Search");
@@ -116,6 +120,29 @@ export function CommandPalette({
     const group = grouped.get(item.group);
     if (group) group.push(item);
     else grouped.set(item.group, [item]);
+  }
+  function selectWithKeyboard(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || isImeComposing(event)) return;
+    const { key } = event;
+    const inputFocused = event.target === input.current;
+    if (key === "Enter") {
+      event.preventDefault();
+      if (selected) onSelect(selected, inputFocused);
+      return;
+    }
+    if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
+    event.preventDefault();
+    const items = Array.from(grouped.values()).flat();
+    if (!items.length) return;
+    const forward = key === "ArrowDown";
+    if (key === "Home" || key === "End" || event.metaKey) {
+      setSelection(items[key === "Home" || key === "ArrowUp" ? 0 : items.length - 1].href);
+      return;
+    }
+    const step = forward ? 1 : -1;
+    const index = selected ? items.indexOf(selected) : forward ? -1 : 0;
+    const next = (index + step + items.length) % items.length;
+    setSelection(items[next].href);
   }
   const reading = searchHint ?? noResults ?? (matchCount === undefined || matchCount === 0 ? undefined
     : matchCount + (matchCount === 1 ? t(" 项结果", " result") : t(" 项结果", " results")));
@@ -139,15 +166,12 @@ export function CommandPalette({
       width={600}
     >
       <StatusMessage message={announcement} />
-      <Command
+      <div
         ref={fitMobileViewport}
+        data-slot="command"
         className="flex flex-col [min-block-size:calc(var(--command-size)+5rem)] [min-inline-size:0]"
-        label={searchLabel}
-        shouldFilter={false}
-        value={selected}
-        onValueChange={setSelection}
-        disablePointerSelection
-        vimBindings={false}
+        tabIndex={-1}
+        onKeyDown={selectWithKeyboard}
       >
         <div data-slot="command-search" className="flex-none [margin-inline-end:calc(var(--command-size)+8px)]" role="search" aria-label={searchLabel}>
           <CommandInput
@@ -155,25 +179,18 @@ export function CommandPalette({
             ref={input}
             name="q"
             value={query}
+            aria-label={searchLabel}
+            aria-controls={id + "-results"}
+            aria-expanded={open}
             aria-activedescendant={selectedId}
             maxLength={160}
             placeholder={t("页面、代码或名称", "Page, ticker or name")}
             onKeyDown={(event) => {
-              // Leave the IME's default editing action intact. cmdk must not
-              // see the confirming Enter before composition finishes.
-              if (isImeComposing(event)) {
-                event.stopPropagation();
-                return;
-              }
-              // Keep text-editing keys and OS shortcuts ahead of cmdk.
-              if (event.key === "Home" || event.key === "End" ||
+              // Leave composition confirmation and native text editing in the
+              // field, including Safari's late IME-confirming keydown.
+              if (isImeComposing(event) || event.key === "Home" || event.key === "End" ||
                   ((event.key === "ArrowDown" || event.key === "ArrowUp") && (event.altKey || event.metaKey))) {
                 event.stopPropagation();
-                return;
-              }
-              if (event.key === "Enter") {
-                keyboard.current = true;
-                queueMicrotask(() => { keyboard.current = false; });
               }
             }}
             onChange={(event) => {
@@ -183,35 +200,36 @@ export function CommandPalette({
           />
         </div>
         <CommandList
-          className="my-[16px] mx-[-5px] [max-block-size:370px] overflow-auto overscroll-contain dock-viewport:flex-auto dock-viewport:[max-block-size:none] [&_[cmdk-list-sizer]]:grid [&_[cmdk-list-sizer]]:gap-[3px]"
-          label={t("搜索结果", "Search results")}
+          className="my-[16px] mx-[-5px] [max-block-size:370px] overflow-auto overscroll-contain dock-viewport:flex-auto dock-viewport:[max-block-size:none]"
+          id={id + "-results"}
+          aria-label={t("搜索结果", "Search results")}
         >
           {Array.from(grouped, ([group, items]) => (
-            <CommandGroup
-              key={group} heading={groups[group]}
-              className="[&_[cmdk-group-heading]]:[padding:12px_12px_8px] [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:text-[0.75rem] [&_[cmdk-group-heading]]:font-[550] [&:first-child_[cmdk-group-heading]]:pt-0 [&_[cmdk-group-items]]:grid [&_[cmdk-group-items]]:gap-[3px]"
-            >
+            <CommandGroup key={group} heading={groups[group]} headingId={id + "-" + group}>
               {items.map((item) => (
-                <CommandItem
+                <CommandOption
                   key={item.href}
-                  value={item.href}
-                  asChild
-                  onSelect={() => onSelect(item, keyboard.current)}
+                  id={id + encodeURIComponent(item.href)}
+                  className={resultClass}
+                  selected={selected === item}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setSelection(item.href);
+                    onSelect(item, false);
+                  }}
                 >
-                  <div className={resultClass} id={id + encodeURIComponent(item.href)} onMouseDown={(event) => event.preventDefault()}>
-                    <item.Icon size={20} aria-hidden="true" />
-                    <span className="flex-1 [min-inline-size:0] wrap-anywhere">
-                      <strong className="block text-[0.875rem] font-semibold"><SearchHighlight text={item.label} query={query} /></strong>
-                      {item.detail && <small className="block [margin-block-start:4px] text-muted-foreground text-[0.75rem]"><SearchHighlight text={item.detail} query={query} /></small>}
-                    </span>
-                    <ArrowRight size={16} aria-hidden="true" />
-                  </div>
-                </CommandItem>
+                  <item.Icon size={20} aria-hidden="true" />
+                  <span className="flex-1 [min-inline-size:0] wrap-anywhere">
+                    <strong className="block text-[0.875rem] font-semibold"><SearchHighlight text={item.label} query={query} /></strong>
+                    {item.detail && <small className="block [margin-block-start:4px] text-muted-foreground text-[0.75rem]"><SearchHighlight text={item.detail} query={query} /></small>}
+                  </span>
+                  <ArrowRight size={16} aria-hidden="true" />
+                </CommandOption>
               ))}
             </CommandGroup>
           ))}
         </CommandList>
-      </Command>
+      </div>
       <CloseButton className="absolute [inset-block-start:var(--command-top)] [inset-inline-end:var(--command-right)]" iconSize={18} aria-label={t("关闭", "Close")} onClick={onClose} />
       {reading && (searchHint || noResults) && <p className={statusClass} aria-hidden="true">{reading}</p>}
       {providerNotice && (

@@ -25,7 +25,9 @@ for (const presentation of ["web", "app"] as const) {
     await expect(overview).toHaveAttribute("aria-selected", "true");
     page.off("response", rememberScript);
     const hasValuation = (body: string) => body.includes('"Adjust assumptions"');
-    expect((await Promise.all(initialScripts)).some(hasValuation)).toBe(false);
+    const firstLoad = await Promise.all(initialScripts);
+    expect(firstLoad.some(hasValuation)).toBe(false);
+    expect(firstLoad.some((body) => body.includes('Symbol.for("radix-ui")') || body.includes('"cmdk-root"'))).toBe(false);
 
     let valuationRequested = false;
     let releaseChunk: () => void = () => {};
