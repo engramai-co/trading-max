@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowRight, type LucideIcon } from "lucide-react";
 import { Button, CloseButton } from "@/components/ui/button";
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -90,6 +90,11 @@ export function CommandPalette({
   const t = useCopy();
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
+  const focusInput = useCallback((node: HTMLInputElement | null) => {
+    input.current = node;
+    // The dialog's deferred initial focus can miss input immediately after the shortcut.
+    if (open) node?.focus({ preventScroll: true });
+  }, [open]);
   const keyboard = useRef(false);
   const [selection, setSelection] = useState<string>();
   const selectedExists = results.some((item) => item.href === selection);
@@ -152,7 +157,7 @@ export function CommandPalette({
         <div data-slot="command-search" className="flex-none [margin-inline-end:calc(var(--command-size)+8px)]" role="search" aria-label={searchLabel}>
           <CommandInput
             {...searchInputHints}
-            ref={input}
+            ref={focusInput}
             name="q"
             value={query}
             aria-activedescendant={selectedId}
