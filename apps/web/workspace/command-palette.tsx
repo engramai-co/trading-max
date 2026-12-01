@@ -137,17 +137,24 @@ export function CommandPalette({
     }
     if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
     event.preventDefault();
-    const items = Array.from(grouped.values()).flat();
-    if (!items.length) return;
+    const groupsInOrder = Array.from(grouped.values());
+    const items = groupsInOrder.flat();
     const forward = key === "ArrowDown";
-    if (key === "Home" || key === "End" || event.metaKey) {
-      setSelection(items[key === "Home" || key === "ArrowUp" ? 0 : items.length - 1].href);
-      return;
-    }
     const step = forward ? 1 : -1;
-    const index = selected ? items.indexOf(selected) : -1;
-    const next = items[index + step];
-    if (next) setSelection(next.href);
+    let next: CommandResult | undefined;
+    if (key === "Home" || key === "End" || event.metaKey) {
+      next = key === "Home" || key === "ArrowUp" ? items[0] : items.at(-1);
+    } else {
+      if (event.altKey && selected) {
+        const groupIndex = groupsInOrder.findIndex(group => group[0].group === selected.group);
+        next = groupsInOrder[groupIndex + step]?.[0];
+      }
+      const index = selected ? items.indexOf(selected) : -1;
+      next ??= items[index + step];
+    }
+    if (!next || next === selected) return;
+    if (event.target === event.currentTarget) input.current?.focus({ preventScroll: true });
+    setSelection(next.href);
   }
   const reading = searchHint ?? noResults ?? (matchCount === undefined || matchCount === 0 ? undefined
     : matchCount + (matchCount === 1 ? t(" 项结果", " result") : t(" 项结果", " results")));

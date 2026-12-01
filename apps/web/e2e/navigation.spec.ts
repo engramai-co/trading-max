@@ -162,6 +162,43 @@ test.describe("workspace navigation refinements", () => {
     await expect(trigger).toBeFocused();
   });
 
+  test("search returns root focus and uses Alt arrows only outside the input", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+    await page.route("**/api/backend/indices/catalog", route => route.fulfill({ json: [] }));
+    await page.goto("/");
+    const input = await openSearch(page);
+    await input.fill("BE");
+    const groups = page.getByRole("listbox").getByRole("group");
+    const firstGroup = groups.first().getByRole("option");
+    const nextGroup = groups.nth(1).getByRole("option").first();
+    await expect(firstGroup.first()).toContainText("BE");
+    await expect(firstGroup.nth(1)).toContainText("GOOGL");
+    await expect(nextGroup).toBeVisible();
+    const root = page.locator('[data-slot="command"]');
+    async function focusBlankSpace() {
+      const inputBox = (await input.boundingBox())!;
+      await page.mouse.click(inputBox.x + inputBox.width / 2, inputBox.y + inputBox.height + 8);
+      await expect(root).toBeFocused();
+    }
+
+    await focusBlankSpace();
+    await page.keyboard.press("ArrowDown");
+    await expect(firstGroup.nth(1)).toHaveAttribute("aria-selected", "true");
+    await expect(input).toBeFocused();
+    for (const key of ["Alt+ArrowUp", "Alt+ArrowDown", "Home", "End"]) await input.press(key);
+    await expect(firstGroup.nth(1)).toHaveAttribute("aria-selected", "true");
+
+    await focusBlankSpace();
+    await page.keyboard.press("Alt+ArrowDown");
+    await expect(nextGroup).toHaveAttribute("aria-selected", "true");
+    await expect(input).toBeFocused();
+
+    await focusBlankSpace();
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect(firstGroup.first()).toHaveAttribute("aria-selected", "true");
+    await expect(input).toBeFocused();
+  });
+
   test("paused directory reads announce offline and resume without moving search focus", async ({ page, context }) => {
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     await page.route("**/api/backend/indices/catalog", (route) => route.fulfill({ json: [] }));
