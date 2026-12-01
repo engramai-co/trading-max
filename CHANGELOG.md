@@ -17,6 +17,10 @@ All notable public Trading Max releases are recorded here.
 - Pages download about 20–30 KiB less JavaScript on first load. Search no longer loads a separate dialog library, the phone Help drawer loads in the background once the page is ready, and the desktop App's local workspace setup loads only when needed.
 - The remaining shared styles now live with their components. Hand-written global CSS fell from about 2,100 to 700 lines. The layout and appearance are intended to stay the same.
 
+### Security
+
+- Updated ws to 8.23.1 in the ChatGPT sign-in helper for a denial-of-service advisory.
+
 ## [1.97.0] - 2026-12-01
 
 ### Changed
