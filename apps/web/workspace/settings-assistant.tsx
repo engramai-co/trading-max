@@ -3,18 +3,21 @@
 import { WorkspaceAlertDialog, WorkspaceDialog } from "./overlay";
 import { Switch } from "@/components/ui/switch";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
+import { FieldLabel } from "@/components/ui/field";
+import { identifierHints, Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { AssistantSettings, AssistantUpdate, UserProfile } from "@/lib/types";
+import type { AssistantModelRegistration, AssistantSettings, AssistantUpdate, UserProfile } from "@/lib/types";
 import { useBuildNavigationGuard } from "@/ui/publication-provider";
 import { api, ApiError, jsonRequest } from "./data";
 import { Notice, Panel, QueryError, QueryReadStatus, useCopy } from "./foundation";
 import { workspaceProfileKey } from "./profile";
-import { ASSISTANT_NAME, assistantSettingsChange, assistantSettingsKey, conversationsErasedEvent, connectedAssistantModels, DISCLOSURE_REVISION } from "./assistant-settings";
+import { ASSISTANT_NAME, assistantSettingsChange, assistantSettingsKey, conversationsErasedEvent, connectedAssistantModels, complexAssistantModels, consentedFreeformConnection, DISCLOSURE_REVISION } from "./assistant-settings";
 import { NativePicker } from "./picker";
 import { SettingsLoading } from "./settings-loading";
 import {
+  guardSettingsFormEnter,
   settingsRetryLinkClass,
   settingsRowClass,
   settingsRowHeadingClass,
@@ -25,7 +28,13 @@ import {
 const path = "/settings/assistant";
 const actionKey = [...assistantSettingsKey, "action"];
 type ModelOption = ReturnType<typeof connectedAssistantModels>[number];
-type Dialog = { kind: "consent"; option: ModelOption; enable: boolean; revision: number } | { kind: "delete" };
+type Dialog = { kind: "consent"; option: ModelOption; complexModel?: string; enable: boolean; revision: number }
+  | { kind: "register"; option: ModelOption; revision: number }
+  | { kind: "delete" };
+
+function registrationConflict(error: unknown) {
+  return error instanceof ApiError && (error.status === 403 || error.status === 409);
+}
 
 export function AssistantPreferences({ openModels }: { openModels: () => void }) {
   const t = useCopy();
@@ -57,41 +66,65 @@ function AssistantControls({ settings, openModels }: { settings: AssistantSettin
   const t = useCopy();
   const client = useQueryClient();
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const modelId = useId();
   useBuildNavigationGuard(Boolean(dialog));
   const models = connectedAssistantModels(settings);
   const selected = settings.route ? models.find((option) => option.value === settings.route) : models[0];
+  const { options: complexOptions, defaultModel: complexDefault } = complexAssistantModels(settings, models, selected);
+  const complex = settings.complexRoute ? complexOptions.find((option) => option.value === settings.complexRoute) : complexDefault;
   const consented = settings.acceptedConsentRevision === settings.consentRevision;
-  const selectedConsent = Boolean(consented && selected &&
-    settings.route === selected.value && settings.acceptedDestination === selected.destination);
-  const canProbe = settings.enabled && selectedConsent;
+  const consentedModel = (option?: ModelOption) => Boolean(consented && option &&
+    settings.route?.startsWith(option.provider + "/") && settings.acceptedDestination === option.destination);
+  const selectedConsent = settings.route === selected?.value && consentedModel(selected);
+  const complexConsent = consentedModel(complex);
   const enabled = settings.enabled && consented;
+  const testedModels = [selectedConsent ? selected : undefined, complexConsent ? complex : undefined]
+    .filter((option, index, all): option is ModelOption => Boolean(option && all.indexOf(option) === index));
   const currentDisclosure = settings.consentRevision === DISCLOSURE_REVISION;
+  const freeform = currentDisclosure ? consentedFreeformConnection(settings, models) : undefined;
   const busy = useIsMutating({ mutationKey: actionKey }) > 0;
   const inFlight = () => client.isMutating({ mutationKey: actionKey }) > 0;
+
+  async function publishSettings(next: AssistantSettings) {
+    await Promise.all([assistantSettingsKey, workspaceProfileKey].map(queryKey => client.cancelQueries({queryKey, exact:true})));
+    client.setQueryData(assistantSettingsKey, next);
+    client.setQueryData<UserProfile>(workspaceProfileKey, previous => previous && ({
+      ...previous, assistantEnabled: next.enabled && next.acceptedConsentRevision === next.consentRevision,
+    }));
+    try { localStorage.setItem(assistantSettingsChange, String(next.revision)); } catch { /* Restricted browser storage. */ }
+    setDialog(null);
+  }
+
+  function refreshAfterConflict() {
+    setDialog(null);
+    return client.invalidateQueries({ queryKey: assistantSettingsKey, exact: true });
+  }
 
   const save = useMutation({
     mutationKey: actionKey,
     mutationFn: (change: AssistantUpdate) => api<AssistantSettings>(path, jsonRequest("PUT", change)),
-    onSuccess: async (next) => {
-      await Promise.all([assistantSettingsKey, workspaceProfileKey].map(queryKey => client.cancelQueries({queryKey, exact:true})));
-      client.setQueryData(assistantSettingsKey, next);
-      client.setQueryData<UserProfile>(workspaceProfileKey, previous => previous && ({
-        ...previous, assistantEnabled:next.enabled && next.acceptedConsentRevision === next.consentRevision,
-      }));
-      try { localStorage.setItem(assistantSettingsChange, String(next.revision)); } catch { /* Restricted browser storage. */ }
-      setDialog(null);
-    },
+    onSuccess: publishSettings,
     onError: (error) => {
-      if (error instanceof ApiError && error.status === 409) {
-        setDialog(null);
-        void client.invalidateQueries({ queryKey: assistantSettingsKey, exact: true });
-      }
+      if (error instanceof ApiError && error.status === 409) return refreshAfterConflict();
     },
   });
   const probe = useMutation({
     mutationKey: actionKey,
-    mutationFn: async (option: ModelOption) => {
-      await api("/settings/llm/providers/" + option.provider + "/assistant/test", jsonRequest("POST", { model: option.model }));
+    mutationFn: async (tested: ModelOption[]) => {
+      const results = await Promise.allSettled(tested.map((option) =>
+        api("/settings/llm/providers/" + option.provider + "/assistant/test", jsonRequest("POST", { model: option.model }))));
+      const failures = results.flatMap((result, index) => result.status === "rejected" ?
+        [{ model: tested[index].model, error: result.reason as unknown }] : []);
+      return failures;
+    },
+  });
+  const register = useMutation({
+    mutationKey: actionKey,
+    mutationFn: ({ option, candidate }: { option: ModelOption; candidate: AssistantModelRegistration }) =>
+      api<AssistantSettings>("/settings/llm/providers/" + option.provider + "/assistant/models", jsonRequest("POST", candidate)),
+    onSuccess: publishSettings,
+    onError: (error) => {
+      if (registrationConflict(error)) return refreshAfterConflict();
     },
   });
   const erase = useMutation({
@@ -106,6 +139,7 @@ function AssistantControls({ settings, openModels }: { settings: AssistantSettin
   function reset() {
     save.reset();
     probe.reset();
+    register.reset();
     erase.reset();
   }
   function update(change: AssistantUpdate) {
@@ -115,17 +149,23 @@ function AssistantControls({ settings, openModels }: { settings: AssistantSettin
   }
   function consent(option: ModelOption, enable: boolean) {
     reset();
-    setDialog({ kind: "consent", option, enable, revision: settings.revision });
+    const complexModel = option.value === selected?.value ? complex :
+      complexAssistantModels(settings, models, option).defaultModel;
+    setDialog({ kind: "consent", option, complexModel: complexModel?.model, enable, revision: settings.revision });
   }
+  const settingsChanged = t("设置已更改。请检查最新设置后重试。", "Settings changed. Check the latest settings and try again.");
   const saveError = save.isError && <Notice tone="bad">{save.error instanceof ApiError && save.error.status === 409
-    ? t("设置已更改。请检查最新设置后重试。", "Settings changed. Check the latest settings and try again.")
+    ? settingsChanged
     : t("未能保存。请检查模型连接后重试。", "Could not save. Check the model connection and try again.")}</Notice>;
   const preferences = [
     { key: "backgroundBriefsEnabled", label: t("后台预写简报", "Write briefs in the background") },
     { key: "shareValuationAssumptions", label: t("分享已保存的估值假设", "Share saved valuation assumptions") },
   ] as const;
-  const probeMatches = canProbe && selected && probe.variables?.value === selected.value &&
-    probe.variables.destination === selected.destination;
+  const canProbe = enabled && testedModels.length > 0;
+  const probeMatches = canProbe && probe.variables?.length === testedModels.length &&
+    probe.variables.every((option, index) => option.value === testedModels[index].value &&
+      option.destination === testedModels[index].destination);
+  const probeFailures = probeMatches ? probe.data : undefined;
 
   const closeDialog = () => { if (!inFlight()) setDialog(null); };
   return <Panel
@@ -135,41 +175,61 @@ function AssistantControls({ settings, openModels }: { settings: AssistantSettin
       className={cn("mx-assistant-enable", settingsSwitchOffsetClass)}
       aria-label={t("启用 ", "Enable ") + ASSISTANT_NAME}
       saving={save.isPending && save.variables.enabled != null}
-      checked={enabled} disabled={busy || (!enabled && (!selected || !currentDisclosure))}
+      checked={enabled} disabled={busy || (!enabled && (!currentDisclosure || (!selected && !complexConsent)))}
       onCheckedChange={() => {
         if (inFlight()) return;
         if (enabled) update({ enabled: false });
-        else if (selectedConsent) update({ enabled: true });
+        else if (selectedConsent || complexConsent) update({ enabled: true });
         else if (selected) consent(selected, true);
       }}
     />}
   >
     <div className={cn(settingsRowClass, "flex-wrap items-end justify-start gap-3")}>
       {models.length ? <>
-        <NativePicker label={t("模型", "Model")} value={selected?.value ?? ""} disabled={busy}
-          options={[...(!selected ? [{ value: "", label: t("请选择已连接的模型", "Choose a connected model"), disabled: true }] : []), ...models.map(({ value, label }) => ({ value, label }))]}
-          onChange={(event) => {
-            const option = models.find((item) => item.value === event.currentTarget.value);
-            if (!option || inFlight()) return;
-            if (consented && settings.route?.split("/")[0] !== option.provider) consent(option, enabled);
-            else update({ route: option.value });
-          }} />
+        <div role="group" aria-label={t("模型", "Models")} className="flex min-w-0 flex-1 basis-96 flex-wrap items-end gap-3">
+          <NativePicker label={t("简单任务", "Quick tasks")} className="flex-1 basis-48"
+            value={selected?.value ?? ""} disabled={busy}
+            options={[...(!selected ? [{ value: "", label: t("请选择已连接的模型", "Choose a connected model"), disabled: true }] : []), ...models.map(({ value, label }) => ({ value, label }))]}
+            onChange={(event) => {
+              const option = models.find((item) => item.value === event.currentTarget.value);
+              if (!option || inFlight()) return;
+              if (consented && (settings.route?.split("/")[0] !== option.provider || settings.acceptedDestination !== option.destination)) {
+                consent(option, enabled);
+              } else update({ route: option.value });
+            }} />
+          <NativePicker label={t("复杂任务", "Complex tasks")} className="flex-1 basis-48"
+            value={complex ? settings.complexRoute ?? "" : "unavailable"} disabled={busy || !complexOptions.length && !complexDefault}
+            options={[
+              ...(!complex ? [{ value: "unavailable", label: t("模型不可用", "Model unavailable"), disabled: true }] : []),
+              ...(complexDefault ? [{ value: "", label: t("默认 · ", "Default · ") + complexDefault.model }] : []),
+              ...complexOptions.map(({ value, model }) => ({ value, label: model })),
+            ]}
+            onChange={(event) => update({ route: settings.route ? undefined : selected?.value, complexRoute: event.currentTarget.value || null })} />
+        </div>
         <Button type="button" variant="secondary" disabled={!canProbe || busy} loading={probe.isPending} loadingLabel={t("测试中…", "Testing…")} onClick={() => {
-          if (!selected || !canProbe || inFlight()) return;
+          if (!canProbe || inFlight()) return;
           reset();
-          probe.mutate(selected);
+          probe.mutate(testedModels);
         }}>{t("测试工具调用", "Test tool calls")}</Button>
+        {freeform && <Button type="button" variant="secondary" disabled={busy} onClick={() => {
+          if (inFlight()) return;
+          reset();
+          setDialog({kind: "register", option: freeform, revision: settings.revision});
+        }}>{t("添加模型", "Add model")}</Button>}
       </> : <>
         <h3 className={settingsRowHeadingClass}>{t("尚无已连接的模型", "No connected model")}</h3>
         <Button type="button" variant="secondary" onClick={openModels}>{t("连接模型", "Connect a model")}</Button>
       </>}
     </div>
     {models.length > 0 && settings.route && !selected && <Notice tone="warn">{t("已选模型不可用。请重新连接或选择其他模型。", "The selected model is unavailable. Reconnect it or choose another model.")}</Notice>}
+    {settings.complexRoute && !complex && <Notice tone="warn">{t("已选复杂任务模型不可用。", "The complex model is unavailable.")}</Notice>}
     {!currentDisclosure && <Notice tone="warn">{t("请更新工作区以查看当前同意条款。", "Update the workspace to review the current consent terms.")}</Notice>}
-    {probeMatches && probe.isSuccess && <Notice tone="good">{t("工具调用测试通过。", "Tool call succeeded.")}</Notice>}
-    {probeMatches && probe.isError && <Notice tone="bad">{probe.error instanceof ApiError && probe.error.code === "assistant_tools_unsupported"
-      ? t("此模型未能调用工具。请选择其他模型。", "This model could not call a tool. Choose another model.")
-      : t("工具测试失败。请检查模型连接后重试。", "Tool test failed. Check the model connection and try again.")}</Notice>}
+    {probeFailures?.length === 0 && <Notice tone="good">{t("工具调用测试通过。", "Tool call succeeded.")}</Notice>}
+    {probeFailures?.map(({ model, error }) => <Notice key={model} tone="bad">
+      <strong>{model}</strong>{" "}{error instanceof ApiError && error.code === "assistant_tools_unsupported"
+        ? t("未能调用工具。请选择其他模型。", "could not call a tool. Choose another model.")
+        : t("工具测试失败。请检查模型连接后重试。", "failed the tool test. Check the model connection and try again.")}
+    </Notice>)}
     {preferences.map(({ key, label }) => <div key={key} className={settingsRowClass}>
       <Switch className={settingsSwitchRowClass} label={label} labelPosition="left"
         saving={save.isPending && save.variables[key] != null}
@@ -182,12 +242,39 @@ function AssistantControls({ settings, openModels }: { settings: AssistantSettin
       <Button type="button" variant="secondary" disabled={busy} onClick={() => { reset(); setDialog({ kind: "delete" }); }}>{t("删除对话", "Delete conversations")}</Button>
     </div>
     {!dialog && saveError}
+    {!dialog && registrationConflict(register.error) && <Notice tone="bad">{settingsChanged}</Notice>}
     {erase.isSuccess && <Notice tone="good">{t("已删除此工作区中的对话。", "Conversations deleted from this workspace.")}</Notice>}
     <span role="status" className="sr-only">{save.isPending ? t("正在保存…", "Saving…") : save.isSuccess ? t("已保存", "Saved") : null}</span>
+    <WorkspaceDialog open={dialog?.kind === "register"} onClose={closeDialog} preventDismiss={busy}
+      className="mx-assistant-dialog" title={t("添加模型", "Add model")}>
+      {dialog?.kind === "register" && <form className="flex flex-col gap-mx-md" method="post"
+        onKeyDown={guardSettingsFormEnter} onSubmit={(event) => {
+          event.preventDefault();
+          const model = String(new FormData(event.currentTarget).get("model") ?? "").trim();
+          if (inFlight() || !model) return;
+          register.mutate({ option: dialog.option, candidate: { model, expectedRevision: dialog.revision } });
+        }}>
+        <div className="flex flex-col gap-2">
+          <FieldLabel htmlFor={modelId}>{t("模型 ID", "Model ID")}</FieldLabel>
+          <Input id={modelId} name="model" type="text" required maxLength={128} autoComplete="off"
+            {...identifierHints} data-autofocus readOnly={busy} />
+        </div>
+        {register.isError && <Notice tone="bad">{register.error instanceof ApiError &&
+          register.error.code === "assistant_tools_unsupported"
+          ? t("此模型未能调用工具。", "This model could not call a tool.")
+          : t("未能添加模型。请检查模型 ID 和连接后重试。", "Could not add the model. Check the model ID and connection.")}
+        </Notice>}
+        <div className="flex flex-wrap items-center justify-end gap-mx-md">
+          <Button type="button" variant="secondary" disabled={busy} onClick={closeDialog}>{t("取消", "Cancel")}</Button>
+          <Button type="submit" disabled={busy} loading={register.isPending}
+            loadingLabel={t("测试中…", "Testing…")}>{t("测试并保存", "Test and save")}</Button>
+        </div>
+      </form>}
+    </WorkspaceDialog>
     <WorkspaceDialog open={dialog?.kind === "consent"} onClose={closeDialog} preventDismiss={busy}
       className="mx-assistant-dialog" title={t("同意向模型分享数据", "Consent to share data")}>
       {dialog?.kind === "consent" && <div className="flex flex-col gap-mx-md">
-        <p className="wrap-anywhere"><strong>{dialog.option.recipient} ({dialog.option.model}){dialog.option.local && <> · {dialog.option.destination}</>}</strong>{" "}{t(
+        <p className="wrap-anywhere"><strong>{dialog.option.recipient} ({[...new Set([dialog.option.model, dialog.complexModel].filter(Boolean))].join(", ")}){dialog.option.local && <> · {dialog.option.destination}</>}</strong>{" "}{t(
           "将收到你的消息、当前对话和工具读取的数据，包括持仓和金额。",
           "will receive your question, this conversation and the data read by tools, including holdings and amounts.",
         )}</p>

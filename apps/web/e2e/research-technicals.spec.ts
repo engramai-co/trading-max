@@ -285,8 +285,8 @@ test("seasonality uses the phone label and body sizes at 125% text", async ({ pa
   await page.goto(technical + "&technicalView=seasonality");
   await page.addStyleTag({ content: "html { font-size: 125% !important; }" });
   const detail = page.locator(".mx-season-detail");
-  await expect(detail.locator(".mx-facts dt").first()).toHaveCSS("font-size", "12px");
-  await expect(detail.locator(".mx-facts dd").first()).toHaveCSS("font-size", "13px");
+  await expect(detail.locator(".mx-facts dt").first()).toHaveCSS("font-size", "15px");
+  await expect(detail.locator(".mx-facts dd").first()).toHaveCSS("font-size", "16.25px");
 });
 
 test("diagnosis opens one factor group and keeps the raw SMA links", async ({ page }) => {

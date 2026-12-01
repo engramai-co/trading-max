@@ -2,7 +2,7 @@
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { hasOpenDialog, WorkspaceDrawer } from "./overlay";
+import { hasOpenDialog, OverlayPopupContainer, WorkspaceDrawer } from "./overlay";
 import { MEDIA_QUERIES } from "@/lib/breakpoints";
 import { useBreakpoint } from "@/lib/hooks";
 import {
@@ -162,7 +162,7 @@ export function useEscapeLayer(opened: boolean, scope: RefObject<Element | null>
 
 /** Supplemental text shares one delay and one collision-aware portal. */
 export function Tip({
-  children, label, describes = true, decorative = false, disabled, position = "top", offset = 8,
+  children, label, describes = true, decorative = false, disabled, position = "top", offset = 8, portalContainer,
 }: {
   children: ReactElement<Record<string, unknown>>;
   label: ReactNode;
@@ -171,6 +171,7 @@ export function Tip({
   disabled?: boolean;
   position?: "top" | "right" | "bottom-end";
   offset?: number;
+  portalContainer?: RefObject<HTMLDivElement | null>;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -178,7 +179,7 @@ export function Tip({
   const description = [children.props["aria-describedby"], describes && shown ? id : undefined].filter(Boolean).join(" ");
   return <Tooltip disabled={disabled} onOpenChange={setOpen}>
     <TooltipTrigger render={cloneElement(children, { "aria-describedby": description || undefined })} />
-    <TooltipContent id={id} side={position === "bottom-end" ? "bottom" : position}
+    <TooltipContent id={id} container={portalContainer} side={position === "bottom-end" ? "bottom" : position}
       align={position === "bottom-end" ? "end" : "center"} sideOffset={offset} aria-hidden={decorative || undefined}>
       {label}
     </TooltipContent>
@@ -279,7 +280,7 @@ export function Help({
     {button}
     <WorkspaceDrawer open={open} onClose={() => setOpen(false)} title={label} finalFocus={trigger}
       closeLabel={t("关闭说明", "Close explanation")}
-      className="mx-help-sheet bottom-[max(var(--tm-keyboard-inset,0px),calc(var(--mx-mobile-dock-height,68px)+env(safe-area-inset-bottom)))] max-h-[min(60dvh,var(--tm-drawer-available,100dvh))]" headerClassName="mx-help-sheet-header py-0 ps-4 pe-mx-xs" bodyClassName="mx-help-sheet-body flex flex-col overflow-hidden">
+      className="mx-help-sheet bottom-[max(var(--tm-keyboard-inset,0px),var(--shell-dock-clearance,0px))] max-h-[min(60dvh,var(--tm-drawer-available,100dvh))]" headerClassName="mx-help-sheet-header py-0 ps-4 pe-mx-xs" bodyClassName="mx-help-sheet-body flex flex-col overflow-hidden">
       {reading}
     </WorkspaceDrawer>
   </>;
@@ -793,6 +794,7 @@ export function Segments<T extends string>({
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   const modifier = useAltDigitModifier();
+  const popupContainer = useContext(OverlayPopupContainer);
   const bound = shortcuts && modifier != null;
   const radio = selection === "radio";
   const visibleOptions = compact ? options.filter((option) => option.compact) : options;
@@ -859,6 +861,7 @@ export function Segments<T extends string>({
       <Tip
         key={option.value}
         disabled={!shortcut}
+        portalContainer={popupContainer}
         label={<span className="mx-tooltip-keys inline-flex items-center">{option.label}<kbd>{(modifier === "⌥" ? "⌥" : "Alt ") + position}</kbd></span>}
       >
         {button}

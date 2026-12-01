@@ -18,6 +18,7 @@ from .assistant_settings import (
     ASSISTANT_CONSENT_REVISION,
     AssistantSettingsError,
     parse_assistant_route,
+    resolve_complex_assistant_route,
     validate_assistant_integration,
 )
 from .config import Settings
@@ -25,13 +26,14 @@ from .credentials import CredentialStore, CredentialStoreError, secret_fingerpri
 from .llm_routing import (
     DEFAULT_ROUTE,
     PROVIDER_REGISTRY,
+    AssistantTier,
     LLMProvider,
     LLMRoute,
     LLMRouteError,
     ProviderSpec,
     parse_route,
 )
-from .models import AssistantPreferences, AssistantReasoning, IntegrationSummary
+from .models import AssistantReasoning, IntegrationSummary
 from .oauth import OAuthCredentialVault
 from .settings import SettingsRepository
 
@@ -48,6 +50,8 @@ class ProviderRuntimeError(RuntimeError):
 class AssistantConnection:
     provider: LLMProvider
     model: str
+    quick_model: str | None
+    complex_model: str | None
     base_url: str
     api_key: str | None = field(repr=False)
     codex_credentials: OpenAICodexCredentialSource | None = field(repr=False)
@@ -122,36 +126,15 @@ def assistant_provider_credentials(
         ) from None
 
 
-def _consented_assistant_route(
-    preferences: SettingsRepository, requested_route: str | None, *, background: bool = False
-) -> tuple[AssistantPreferences, LLMRoute, IntegrationSummary, str, CancellationToken]:
-    current, integration, access = preferences.assistant_connection_snapshot(background=background)
-    if not current.enabled or (background and not current.background_briefs_enabled):
-        raise ProviderRuntimeError("assistant_disabled", "enable the assistant in Settings")
-    if current.accepted_consent_revision != ASSISTANT_CONSENT_REVISION:
-        raise ProviderRuntimeError(
-            "assistant_consent_required", "accept the current assistant consent revision"
-        )
-    try:
-        route = parse_assistant_route(current.route)
-        integration, base_url = validate_assistant_integration(route, integration)
-    except AssistantSettingsError as exc:
-        raise ProviderRuntimeError(exc.code, str(exc)) from None
-    if current.accepted_destination != base_url or (
-        requested_route is not None and route.route_id != requested_route
-    ):
-        raise ProviderRuntimeError(
-            "assistant_consent_required", "review the selected assistant destination"
-        )
-    return current, route, integration, base_url, access
-
-
 def resolve_assistant_connection(
     settings: Settings,
     preferences: SettingsRepository,
     credentials: CredentialStore,
     *,
     requested_route: str | None = None,
+    register_at_revision: int | None = None,
+    tier: AssistantTier = "quick",
+    for_readiness: bool = False,
     background: bool = False,
     stop: threading.Event | None = None,
 ) -> AssistantConnection:
@@ -159,9 +142,57 @@ def resolve_assistant_connection(
 
     Run in a worker thread: the credential manager is synchronous.
     """
-    current, route, integration, base_url, access = _consented_assistant_route(
-        preferences, requested_route, background=background
-    )
+    registering = register_at_revision is not None
+    current, integration, access = preferences.assistant_connection_snapshot(background=background)
+    if (not current.enabled and not registering) or (
+        background and not current.background_briefs_enabled
+    ):
+        raise ProviderRuntimeError("assistant_disabled", "enable the assistant in Settings")
+    if current.accepted_consent_revision != ASSISTANT_CONSENT_REVISION:
+        raise ProviderRuntimeError(
+            "assistant_consent_required", "accept the current assistant consent revision"
+        )
+    if registering and current.revision != register_at_revision:
+        raise ProviderRuntimeError(
+            "assistant_settings_changed", "review the current assistant connection"
+        )
+    try:
+        quick = parse_assistant_route(current.route)
+        complex_route = resolve_complex_assistant_route(quick, current.complex_route)
+        spec = PROVIDER_REGISTRY[quick.provider]
+        known_models = integration.assistant_models if integration is not None else ()
+        quick_available = not spec.freeform_models or quick.model in known_models
+        complex_available = not spec.freeform_models or complex_route.model in known_models
+        route = complex_route if tier == "complex" or background else quick
+        if registering:
+            route = parse_assistant_route(requested_route)
+            if not spec.freeform_models or route.provider != quick.provider:
+                raise ProviderRuntimeError(
+                    "assistant_consent_required", "review the selected assistant destination"
+                )
+        elif requested_route is not None:
+            # A saved tool test can probe either active model.
+            if requested_route == quick.route_id:
+                route = quick
+            elif requested_route == complex_route.route_id:
+                route = complex_route
+            else:
+                raise ProviderRuntimeError(
+                    "assistant_consent_required", "review the selected assistant destination"
+                )
+        elif for_readiness and not quick_available:
+            # Both tiers share a connection. Check its credentials once even
+            # when only the explicitly selected complex model is available.
+            route = complex_route
+        integration, base_url = validate_assistant_integration(
+            route, integration, allow_unregistered_model=registering
+        )
+    except AssistantSettingsError as exc:
+        raise ProviderRuntimeError(exc.code, str(exc)) from None
+    if current.accepted_destination != base_url:
+        raise ProviderRuntimeError(
+            "assistant_consent_required", "review the selected assistant destination"
+        )
 
     def before_request() -> None:
         try:
@@ -172,7 +203,7 @@ def resolve_assistant_connection(
             raise ProviderRuntimeError(
                 "assistant_settings_changed", "the current assistant settings could not be verified"
             ) from None
-        if not enabled or (background and not background_enabled):
+        if (not enabled and not registering) or (background and not background_enabled):
             raise ProviderRuntimeError("assistant_disabled", "enable the assistant in Settings")
         if (
             consent != ASSISTANT_CONSENT_REVISION
@@ -184,7 +215,6 @@ def resolve_assistant_connection(
                 "assistant_settings_changed", "start a new turn with the current settings"
             )
 
-    spec = PROVIDER_REGISTRY[route.provider]
     # A credential lookup can block while another request changes the endpoint.
     before_request()
     key, codex_credentials = (
@@ -207,10 +237,16 @@ def resolve_assistant_connection(
     return AssistantConnection(
         provider=route.provider,
         model=route.model,
+        quick_model=quick.model if quick_available else None,
+        complex_model=complex_route.model if complex_available else None,
         base_url=base_url,
         api_key=key,
         codex_credentials=codex_credentials,
-        reasoning=current.reasoning,
+        # Quick selection and restatement are bounded tasks. Leave their reasoning
+        # at the provider default and apply the saved effort to complex runs.
+        reasoning=current.reasoning
+        if requested_route is None and (tier == "complex" or background)
+        else None,
         route_id=route.route_id,
         provider_revision=integration.revision,
         preferences_revision=current.revision,

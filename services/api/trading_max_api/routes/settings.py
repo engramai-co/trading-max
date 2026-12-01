@@ -27,6 +27,7 @@ from ..agent.probe import check_assistant_connection
 from ..assistant_settings import (
     ASSISTANT_CONSENT_REVISION,
     AssistantSettingsError,
+    parse_assistant_route,
 )
 from ..credentials import CredentialStoreError, secret_fingerprint
 from ..llm_routing import (
@@ -46,6 +47,7 @@ from ..models import (
     ApiModel,
     AssistantIntegrationCandidate,
     AssistantIntegrationRequest,
+    AssistantModelRegistration,
     AssistantPreferences,
     AssistantPreferencesUpdate,
     AssistantProviderDescriptor,
@@ -752,6 +754,11 @@ def _assistant_settings(
         preferences = repository.get_assistant_preferences()
     specs = [spec for spec in PROVIDER_REGISTRY.values() if "assistant" in spec.allowed_workloads]
     integrations = {item.provider: item for item in repository.list_integrations()}
+    provider, _, quick_model = (preferences.route or "").partition("/")
+    integration = integrations.get(provider)
+    if integration is not None and quick_model in integration.assistant_models:
+        # Older App clients reconstruct the freeform picker from this single field.
+        integrations[provider] = integration.model_copy(update={"model": quick_model})
     return AssistantSettingsResponse(
         **preferences.model_dump(by_alias=False),
         consent_revision=ASSISTANT_CONSENT_REVISION,
@@ -762,6 +769,7 @@ def _assistant_settings(
                 base_url=spec.base_url,
                 models=list(spec.models),
                 default_model=spec.default_model,
+                complex_models=list(spec.complex_models),
                 auth_method=spec.auth_method,
                 freeform_models=spec.freeform_models,
                 local=spec.local,
@@ -882,6 +890,49 @@ async def test_assistant_provider(
             else None
         ),
     )
+
+
+@router.post(
+    "/v1/settings/llm/providers/{provider}/assistant/models",
+    response_model=AssistantSettingsResponse,
+    dependencies=[Depends(require_write_auth)],
+)
+async def register_assistant_model(
+    provider: str, body: AssistantModelRegistration, request: Request
+) -> AssistantSettingsResponse:
+    spec = _llm_spec_or_404(provider, workload="assistant")
+    try:
+        if not spec.freeform_models:
+            raise LLMRouteError("assistant model registration requires a freeform provider")
+        model = validate_model(spec, body.model)
+        route = parse_assistant_route(f"{spec.provider}/{model}")
+    except (LLMRouteError, AssistantSettingsError):
+        raise HTTPException(status_code=422, detail={"code": "model_not_allowed"}) from None
+
+    repository = app_service(request, "settings_repository")
+    try:
+        connection = await run_in_threadpool(
+            resolve_assistant_connection,
+            app_service(request, "settings"),
+            repository,
+            app_service(request, "credential_store"),
+            requested_route=route.route_id,
+            register_at_revision=body.expected_revision,
+            stop=app_service(request, "shutdown_event"),
+        )
+        await check_assistant_connection(connection.to_model_connection())
+        await run_in_threadpool(connection.before_request)
+        preferences = await run_in_threadpool(
+            repository.register_assistant_model,
+            route,
+            preferences_revision=connection.preferences_revision,
+            provider_revision=connection.provider_revision,
+        )
+    except AssistantSettingsError as exc:
+        raise HTTPException(status_code=409, detail={"code": exc.code}) from None
+    except Exception as exc:
+        raise _safe_integration_error(exc) from None
+    return await run_in_threadpool(_assistant_settings, request, preferences)
 
 
 @router.put(

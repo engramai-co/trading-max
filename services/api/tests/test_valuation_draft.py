@@ -93,7 +93,8 @@ def desk(tmp_path, monkeypatch):
     transcript = []
     model = selecting(transcript)
 
-    async def bind():
+    async def bind(tier):
+        assert tier == "complex"
         return BoundModel(model, {})
 
     state.assistant = SimpleNamespace(bind_model=bind)
@@ -275,7 +276,7 @@ def test_gates_limits_timeout_and_stale_editor(desk, monkeypatch):
     )
     assert not transcript
 
-    async def slow():
+    async def slow(_tier):
         await asyncio.sleep(5)
 
     state.assistant.bind_model = slow
@@ -360,7 +361,7 @@ def test_draft_fields_follow_the_selected_engine(desk, family, override):
         else "base.target_fcf_margin.statement-margin"
     )
 
-    async def bind():
+    async def bind(_tier):
         return BoundModel(selecting(transcript, [pick]), {})
 
     state.assistant.bind_model = bind
@@ -401,7 +402,7 @@ def test_only_deferred_evaluated_candidates_can_leave_the_run(desk, monkeypatch)
     _, body = inputs(client)
 
     def use_model(model):
-        async def bind():
+        async def bind(_tier):
             return BoundModel(model, {})
 
         state.assistant.bind_model = bind
@@ -449,7 +450,7 @@ def test_revocation_or_disconnect_cancels_pending_provider_and_releases_workspac
             finally:
                 cancelled.set()
 
-        async def bind():
+        async def bind(_tier):
             return BoundModel(FunctionModel(block), {}, token)
 
         state.assistant.bind_model = bind
@@ -547,7 +548,7 @@ def test_saved_source_records_respect_the_privacy_switch(desk):
     assert "draftAudit" not in json.loads(journal_file.read_text())["models"][0]
     _, body = inputs(client)
 
-    async def bind():
+    async def bind(_tier):
         return BoundModel(selecting(transcript, []), {})
 
     state.assistant.bind_model = bind
@@ -836,9 +837,9 @@ def test_new_publication_discards_the_draft_even_if_the_desk_basis_is_unchanged(
     _, body = inputs(client)
     bind = state.assistant.bind_model
 
-    async def republish():
+    async def republish(tier):
         _publish(state.store, MATURE)
-        return await bind()
+        return await bind(tier)
 
     state.assistant.bind_model = republish
     assert post(client, body)[-1]["code"] == "valuation-draft-review-required"
@@ -897,7 +898,7 @@ def test_family_aware_contract_without_revenue_and_explicit_override(desk):
 
     _publish(state.store, MATURE, inject=bank)
 
-    async def bind():
+    async def bind(_tier):
         return BoundModel(selecting(transcript, []), {})
 
     state.assistant.bind_model = bind

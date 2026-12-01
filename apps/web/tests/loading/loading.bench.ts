@@ -117,7 +117,7 @@ async function sample(browser: Browser, origin: string, scenario: Scenario, mode
     await page.route("**/api/backend/**", async (route) => {
       const url = new URL(route.request().url());
       if (url.origin !== origin || route.request().method() !== "GET") return route.fallback();
-      const json = backendFixture(url);
+      const json = backendFixture(url, true);
       if (json === undefined) {
         errors.add("No synthetic fixture for " + url.pathname);
         return route.fulfill({ status: 501, json: { detail: "No synthetic benchmark fixture" } });

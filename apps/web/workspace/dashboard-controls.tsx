@@ -3,11 +3,12 @@
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { ChevronDown } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useBreakpoint } from "@/lib/hooks";
 import { PORTFOLIO_RANGES } from "@/lib/portfolio/history";
 import type { Range } from "@/lib/portfolio/nav";
 import { Segments, useCopy } from "./foundation";
+import { OverlayPopupContainer } from "./overlay";
 import { scheduleLoadingStatus } from "./loading-state";
 
 export function rangeName(range: Range, all: string) {
@@ -41,6 +42,7 @@ export function CompactRangeControl<T extends string>({ value, onChange, label, 
   custom?: boolean;
 }) {
   const t = useCopy();
+  const popupContainer = useContext(OverlayPopupContainer);
   const more = options.filter((item) => !item.compact);
   const selected = custom ? undefined : more.find((item) => item.value === value);
   const moreLabel = t("更多区间", "More periods");
@@ -55,7 +57,7 @@ export function CompactRangeControl<T extends string>({ value, onChange, label, 
             aria-label={moreLabel + (selected ? " · " + selected.label : "")}>
             {selected?.label ?? t("更多", "More")} <ChevronDown size={16} className="-mx-[2px] shrink-0" aria-hidden="true" />
           </button>} />
-        <DropdownMenuContent align="end" aria-label={moreLabel}>
+        <DropdownMenuContent portalContainer={popupContainer} align="end" aria-label={moreLabel}>
           {more.map((item) => (
             <DropdownMenuItem key={item.value} aria-current={!custom && value === item.value || undefined}
               onClick={() => onChange(item.value)}>{item.label}</DropdownMenuItem>

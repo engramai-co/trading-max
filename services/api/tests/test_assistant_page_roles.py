@@ -118,7 +118,7 @@ def test_verified_selections_are_cached_in_both_languages(
     service, deps, calls, _ = sample(tmp_path)
     deps = replace(deps, page_sources=inputs())
 
-    async def bind():
+    async def bind(_tier):
         calls.append(True)
         return BoundModel(TestModel(custom_output_args={"indices": indices}), {})
 
@@ -404,7 +404,7 @@ def test_failed_refresh_is_diagnosed_from_its_terminal_record(tmp_path, with_pub
         page_sources=replace(inputs(), job=lambda job_id: job),
     )
 
-    async def bind():
+    async def bind(_tier):
         return BoundModel(TestModel(custom_output_args={"indices": [0, 1]}), {})
 
     service.assistant.bind_model = bind
@@ -698,7 +698,7 @@ def test_first_failed_refresh_reading_survives_publication_and_filters_private_j
     client = TestClient(app)
     attempts = []
 
-    async def bind():
+    async def bind(_tier):
         attempts.append(True)
         return BoundModel(TestModel(custom_output_args={"indices": [0, 1]}), {})
 

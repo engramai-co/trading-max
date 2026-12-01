@@ -33,6 +33,7 @@ from starlette.responses import Response, StreamingResponse
 from trading_max.infrastructure import SnapshotIntegrityError
 from trading_max.reference.indices import IndexScope
 
+from ..llm_routing import AssistantTier
 from .deps import AccountScope
 from .insights import CalendarDay
 from .roles import PageRole, RoleContext
@@ -384,7 +385,7 @@ class AssistantService:
 
     agent: Agent
     store: SqliteConversationStore
-    bind_model: Callable[[], Awaitable[BoundModel]]
+    bind_model: Callable[[AssistantTier], Awaitable[BoundModel]]
     deps_for_run: DepsForRun
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     check_ready: Callable[[], Awaitable[dict[str, Any]]] | None = None
@@ -441,7 +442,7 @@ class AssistantService:
         response_format: ChatFormat,
     ) -> Response:
         try:
-            bound = await self.bind_model()
+            bound = await self.bind_model("complex")
         except AssistantUnavailable as exc:
             raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from None
         zone = _timezone(context.timezone)

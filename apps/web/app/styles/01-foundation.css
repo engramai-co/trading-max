@@ -41,13 +41,13 @@
     --mx-space-items: 12px;
     --mx-space-group: 8px;
     --mx-space-tight: 4px;
-    --mx-text-lead: 40px;
-    --mx-text-page: 28px;
-    --mx-text-figure: 24px;
-    --mx-text-metric: 20px;
-    --mx-text-title: 15px;
-    --mx-text-body: 13px;
-    --mx-text-label: 12px;
+    --mx-text-lead: 2.5rem;
+    --mx-text-page: 1.75rem;
+    --mx-text-figure: 1.5rem;
+    --mx-text-metric: 1.25rem;
+    --mx-text-title: 0.9375rem;
+    --mx-text-body: 0.8125rem;
+    --mx-text-label: 0.75rem;
   }
 }
 html {

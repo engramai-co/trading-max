@@ -13,3 +13,27 @@ test("reduced motion keeps a visible stationary indeterminate connection indicat
   await expect(indicator).toHaveCSS("background-image", /linear-gradient/);
   await expect(indicator).toHaveCSS("animation-name", "none");
 });
+
+test("light App focus rings clear 3:1 on the connection surface and the Settings rail", async ({ page, isMobile }) => {
+  test.skip(isMobile, "The native splash is a desktop surface.");
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setContent('<main><button>Connect</button></main><nav class="preferences-sidebar"><button class="nav-item">Settings</button></nav>');
+  await page.addStyleTag({ path: resolve("../desktop/splash/style.css") });
+  await page.addStyleTag({ path: resolve("../desktop/splash/settings.css") });
+  for (const name of ["Connect", "Settings"]) {
+    const button = page.getByRole("button", { name });
+    await page.keyboard.press("Tab");
+    await expect(button).toBeFocused();
+    const contrast = await button.evaluate(el => {
+      const luminance = (color: string) => {
+        const [r, g, b] = color.match(/\d+/g)!.map(channel => Number(channel) / 255)
+          .map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const focus = luminance(getComputedStyle(el).outlineColor);
+      const surface = luminance(getComputedStyle(el.closest("nav") ?? document.documentElement).backgroundColor);
+      return (Math.max(focus, surface) + 0.05) / (Math.min(focus, surface) + 0.05);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(3);
+  }
+});

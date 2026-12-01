@@ -6,7 +6,7 @@ import { profileFreshFor, useWorkspaceProfile, workspaceProfileKey, workspacePro
 import { api } from "../data";
 import { withTimeoutSignal } from "../abort";
 import { assistantSettingsChange, assistantSettingsKey, assistantStatusKey } from "../assistant-settings";
-import type { AssistantSettings } from "@/lib/types";
+import type { AssistantSettings, AssistantStatus } from "@/lib/types";
 import { desktopPage } from "../desktop-routing";
 import type { Reading } from "./evidence";
 
@@ -51,7 +51,7 @@ export type RoleCard = {
 const statusFreshFor = 30_000;
 type Handoff = { card: RoleCard; draft: string; sequence: number; touch: boolean };
 type AssistantState = {
-  open: boolean; ready: boolean; pending: boolean; suspended: boolean; consented: boolean; code: string | null; retryStatus: () => void; model: string | null; toggle: () => void; close: () => void;
+  open: boolean; ready: boolean; chatReady: boolean; pending: boolean; suspended: boolean; consented: boolean; code: string | null; retryStatus: () => void; model: string | null; toggle: () => void; close: () => void;
   closeForCitation: () => void; consumeCitationDismissal: () => boolean;
   pageCard: RoleCard | null; setPageCard: (card: RoleCard | null) => void;
   pageContext: PageTurnContext | null;
@@ -144,14 +144,17 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     (externalRevision === 0 && optedIn === undefined && open && !profile.isPending));
   const status = useQuery({ queryKey: [...assistantStatusKey, settings.data?.revision ?? null, externalRevision],
     queryFn: ({ signal }) => withTimeoutSignal(signal, 4000, (combined) =>
-      api<{ ready: boolean; code: string | null; model?: string | null }>("/assistant/status", { signal: combined, priority: "low" })),
+      api<AssistantStatus>("/assistant/status", { signal: combined, priority: "low" })),
     enabled: checkStatus, staleTime: statusFreshFor, retry: false, networkMode: "always",
   });
-  const ready = checkStatus && !status.isError && Boolean(status.data?.ready);
+  const statusCurrent = checkStatus && !status.isError;
+  const chatReady = statusCurrent && status.data?.ready === true;
+  const ready = statusCurrent && (status.data?.quickReady ?? status.data?.ready ?? false);
   const consentDenied = optedIn === false || status.data?.code === "assistant_disabled" || status.data?.code === "assistant_consent_required";
   // Keep the local draft hidden through an outage or an unresolved profile.
   // Only a confirmed loss of consent discards it.
-  const suspended = !ready && (waitingForConsent || !consentDenied);
+  const suspended = !chatReady && (waitingForConsent || !consentDenied);
+  const code = optedIn === false ? "assistant_disabled" : status.data?.code ?? null;
   const confirmConsent = useCallback(async () => {
     const revision = ++nextRevision.current;
     setExternalRevision(revision);
@@ -208,7 +211,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     else void profile.refetch();
   }
   function continueInSidebar(card: RoleCard, draft = "") {
-    if (!ready) return;
+    if (!ready && !chatReady) return;
     revalidate();
     const page = (desktopPage(location.pathname) ?? location.pathname.slice(1)) || "overview";
     const origin = card.origin ?? {page, search: location.search, snapshotId: card.reading?.snapshotId ?? undefined};
@@ -216,7 +219,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     setHandoff(previous => ({ card: {...card, origin}, draft, sequence: (previous?.sequence ?? 0) + 1, touch }));
     setOpen(true);
   }
-  return <Context.Provider value={{ open, ready, suspended, consented: !waitingForConsent && optedIn === true && !consentDenied, retryStatus, pending: (waitingForConsent && !profile.isError) || profile.isPending || (checkStatus && (status.isPending || status.isFetching)), model: ready ? status.data?.model ?? null : null, code: optedIn === false ? "assistant_disabled" : status.data?.code ?? null, toggle, close, closeForCitation, consumeCitationDismissal, pageCard, setPageCard, pageContext, setPageContext, researchChartWindows, setResearchChartWindows, continueInSidebar, handoff }}>
+  return <Context.Provider value={{ open, ready, chatReady, suspended, consented: !waitingForConsent && optedIn === true && !consentDenied, retryStatus, pending: (waitingForConsent && !profile.isError) || profile.isPending || (checkStatus && (status.isPending || status.isFetching)), model: chatReady ? status.data?.complexModel ?? status.data?.model ?? null : null, code, toggle, close, closeForCitation, consumeCitationDismissal, pageCard, setPageCard, pageContext, setPageContext, researchChartWindows, setResearchChartWindows, continueInSidebar, handoff }}>
     {children}
   </Context.Provider>;
 }

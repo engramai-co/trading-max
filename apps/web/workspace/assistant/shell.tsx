@@ -54,7 +54,7 @@ export function AssistantEntry() {
   </Button>;
 }
 export function AssistantPanel({ page, scopeLabel, searchOpen, overlay }: { overlay: boolean; page: string; scopeLabel: string; searchOpen: boolean }) {
-  const { open, close, toggle, ready, pending, suspended, code, handoff, retryStatus, consumeCitationDismissal } = useAssistant();
+  const { open, close, toggle, chatReady: ready, pending, suspended, code, handoff, retryStatus, consumeCitationDismissal } = useAssistant();
   const t = useCopy();
   const keyboardOpen = useRef(false);
   const shortcut = useEffectEvent((event: KeyboardEvent) => {

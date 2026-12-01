@@ -3,8 +3,8 @@ import { numeric } from "@/lib/numeric";
 import { compact } from "@/workspace/data";
 import type { Reading, ReadingItem, ReadingTone } from "./chart-readout";
 
-/** The typographic minus used by readings and axes. */
-export const MINUS = "\u2212";
+import { MINUS } from "./reading-figures";
+export { MINUS } from "./reading-figures";
 
 const fixedFormats = new Map<number, Intl.NumberFormat>();
 /** A figure with a fixed number of decimals, grouped in the en-GB style both locales use for numbers. */

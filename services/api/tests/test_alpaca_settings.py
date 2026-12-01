@@ -114,7 +114,10 @@ def test_upgrade_preserves_existing_provider_metadata(tmp_path):
     database.close()
     database = SqliteDatabase(database_path, migrations_dir=migrations)
     with database.read() as connection:
-        assert dict(connection.execute("SELECT * FROM integration_settings").fetchone()) == before
+        assert dict(connection.execute("SELECT * FROM integration_settings").fetchone()) == {
+            **before,
+            "assistant_models_json": None,
+        }
         assert (
             connection.execute(
                 "SELECT COUNT(*) FROM integration_settings WHERE provider = 'alpaca'"

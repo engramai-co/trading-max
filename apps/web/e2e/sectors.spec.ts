@@ -4,6 +4,8 @@ import type { GlobalMarketContribution } from "../workspace/global-markets-data"
 import type { IndexContext, IndexIdentity } from "../workspace/market-indices-data";
 import AxeBuilder from "@axe-core/playwright";
 import { devices, expect, test, webkit, type Locator, type Page } from "@playwright/test";
+import { backendFixture } from "../tests/loading/fixtures";
+import { installProbe, scenarios, type Sample } from "../tests/loading/milestones";
 
 // Entirely synthetic market data: invented tickers, weights and moves.
 const SECTORS: Array<[string, string, number, number]> = [
@@ -474,6 +476,31 @@ const depthFixture: Pick<IndexContext, "breadthHistory" | "vix" | "valuation" | 
     asOf: "2026-10-30", fetchedAt: "2026-11-01T13:00:00Z", pe: 26.52, forwardPe: 22.4,
   },
 };
+
+test("Markets loading milestone waits for the US heat and contribution data", async ({ page, isMobile }) => {
+  test.skip(isMobile, "The loading benchmark uses desktop Chromium.");
+  await mockIndices(page);
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  const scenario = scenarios.find(({ name }) => name === "Markets")!;
+  await page.addInitScript(installProbe, { scenario });
+  const { promise: ready, resolve: release } = Promise.withResolvers<void>();
+  await page.route("**/api/backend/indices/global-contribution", async route => {
+    await ready;
+    return route.fulfill({ json: backendFixture(new URL(route.request().url()), true) });
+  });
+  const read = () => page.evaluate(() => (window as Window & { __loadingBenchmark?: { result: Sample } }).__loadingBenchmark?.result);
+  try {
+    await page.goto("/sectors");
+    await expect(page.locator('.mx-global-map [data-market="us"] .tm-world-shape')).toBeVisible();
+    await expect.poll(async () => (await read())?.firstContent).toBeGreaterThan(0);
+    expect((await read())?.charts).toBeNull();
+  } finally {
+    release();
+  }
+  await expect(page.locator('.mx-global-map [data-market="us"]')).toHaveAttribute("data-tone", "up");
+  await expect(page.locator('.mx-global-rows [data-market="us"] .mx-global-bar i')).toBeVisible();
+  await expect.poll(async () => (await read())?.charts).toBeGreaterThan(0);
+});
 
 async function mockIndices(page: Page, { fail = false, now = Date.now(), global = globalFixture }:
   { fail?: boolean; now?: number; global?: GlobalMarketContribution } = {}) {

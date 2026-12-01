@@ -350,6 +350,7 @@ MARKET_ROLES = (
         SectorContext,
         "Choose one observation from each section, up to four. Keep news as a separate dated lead, never an explanation for a move.",
         sector_facts,
+        tier="quick",
         data_version=lambda reader, _: "exchange-session-v2:" + reader.deps.snapshot_id,
         tool_bindings=bind_selection("market_sector", "sector_headline"),
     ),
@@ -360,6 +361,7 @@ MARKET_ROLES = (
         RegionalMapContext,
         "Order the two regional-map angles by relevance, starting with estimated contribution where published.",
         map_facts,
+        tier="quick",
         tool_bindings=bind_selection("global_map"),
     ),
 )

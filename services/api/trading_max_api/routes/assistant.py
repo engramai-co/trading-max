@@ -34,9 +34,12 @@ class AssistantConversationMessages(ApiModel):
 
 class AssistantStatus(ApiModel):
     ready: bool
+    quick_ready: bool | None = None
     code: str | None = None
     provider: str | None = None
     model: str | None = None
+    quick_model: str | None = None
+    complex_model: str | None = None
 
 
 def _service(request: Request) -> AssistantService:

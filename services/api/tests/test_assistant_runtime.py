@@ -80,7 +80,8 @@ def answer_after_tool(tool: str, args: str = "{}"):
 
 
 def make_app(tmp_path: Path, stream, *, bind=None) -> tuple[FastAPI, AssistantService]:
-    async def bound() -> BoundModel:
+    async def bound(tier) -> BoundModel:
+        assert tier == "complex"
         return BoundModel(FunctionModel(stream_function=stream), run_settings(None))
 
     service = AssistantService(
@@ -252,7 +253,8 @@ def test_follow_ups_have_independent_request_tool_and_token_budgets(tmp_path, mo
 
 
 def test_unavailable_assistant_and_invalid_ids_are_rejected_before_any_run(tmp_path):
-    async def disabled() -> BoundModel:
+    async def disabled(tier) -> BoundModel:
+        assert tier == "complex"
         raise AssistantUnavailable("assistant_disabled", 403)
 
     stream, seen = answer_after_tool("lookup_total")
@@ -337,7 +339,8 @@ def test_the_model_client_is_released_after_the_stream(tmp_path):
     stream, _ = answer_after_tool("lookup_total")
     model = CountingModel(FunctionModel(stream_function=stream))
 
-    async def bound() -> BoundModel:
+    async def bound(tier) -> BoundModel:
+        assert tier == "complex"
         return BoundModel(model, run_settings(None))
 
     app, _ = make_app(tmp_path, stream, bind=bound)
@@ -365,7 +368,8 @@ def test_closing_the_connection_cancels_the_run(tmp_path):
 
     model = CountingModel(FunctionModel(stream_function=slow))
 
-    async def bound() -> BoundModel:
+    async def bound(tier) -> BoundModel:
+        assert tier == "complex"
         return BoundModel(model, run_settings(None))
 
     app, _ = make_app(tmp_path, slow, bind=bound)
@@ -486,7 +490,8 @@ def test_invalid_tool_arguments_are_retried(tmp_path):
         """Read-only synthetic tool with a required argument."""
         return f"saved:{text}"
 
-    async def bound() -> BoundModel:
+    async def bound(tier) -> BoundModel:
+        assert tier == "complex"
         return BoundModel(FunctionModel(stream_function=stream), run_settings(None))
 
     app, service = make_app(tmp_path, stream, bind=bound)
@@ -535,9 +540,12 @@ def test_the_wired_app_reports_why_the_assistant_cannot_start(tmp_path):
     with TestClient(app) as client:
         assert client.get("/v1/assistant/status").json() == {
             "ready": False,
+            "quickReady": False,
             "code": "assistant_disabled",
             "provider": None,
             "model": None,
+            "quickModel": None,
+            "complexModel": None,
         }
         refused = client.post("/v1/assistant/chat", json=user_turn("chat15", "u1", "hi"))
         assert refused.status_code == 403

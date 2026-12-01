@@ -1,6 +1,7 @@
 import { portfolioRange } from "@/lib/portfolio/history";
 import { historyPage, pnlsAt, prepareHistory } from "@/lib/portfolio/prepared";
 import type { NavPoint } from "@/lib/types";
+import type { GlobalMarketContribution } from "@/workspace/global-markets-data";
 
 export const ticker = "SYNT";
 const runId = "synthetic-loading";
@@ -84,6 +85,48 @@ const quote = {
   changePct: 0.01, delayMinutes: 0, source: "synthetic", listing: "US:" + ticker, schedule: null,
 };
 
+const benchmarkDecision = {
+  date: dailyDates.at(-21), ticker, name: holdings[0].name, side: "buy", kind: "B",
+  quantity: 10, amountGbp: 1_000, returnHorizon: 0.05, effectHorizonGbp: 50,
+  returnToDate: 0.06, effectToDateGbp: 60, observedDays: 20, horizonComplete: true,
+};
+const benchmarkMarket = {
+  market: "us", indexId: "sp-500", move: 0.01, weight: 0.6, contribution: 0.006, notOpen: false,
+} satisfies GlobalMarketContribution["rows"][number];
+const benchmarkContribution = {
+  acwiMove: 0.01, acwiLevel: 110, referenceDate: day, phase: "completed", asOf,
+  weightsAsOf: day, weightsStale: false, pricesStale: false, state: "ready",
+  markets: [benchmarkMarket], rows: [benchmarkMarket], otherWeight: 0.4, residual: 0.004,
+} satisfies GlobalMarketContribution;
+const benchmarkResponses: Record<string, unknown> = {
+  "/indices": {
+    scope: "global", refreshFailed: false,
+    quotes: [
+      ["msci-acwi", "MSCI ACWI"],
+      ["ftse-all-world-etf", "FTSE All-World ETF"],
+      ["msci-world", "MSCI World"],
+      ["msci-world-ex-usa", "MSCI World ex USA"],
+      ["msci-em", "MSCI EM"],
+      ["msci-em-imi", "MSCI EM IMI"],
+    ].map(([id, name], i) => ({
+      index: { id, name, nameZh: name, scope: "global", currency: "USD", basis: "price", kind: "index", source: "Synthetic" },
+      sessionDate: day, level: 110 + i, change: 0.01, asOf, state: "observed", calendarKnown: true,
+      points: times.map((at, j) => ({ at, value: 110 + i + j / 5 })),
+    })),
+  },
+  "/indices/global-contribution": benchmarkContribution,
+  "/dashboard/lens/review": {
+    ...summary, reviewAsOf: asOf,
+    decisionReviews: {
+      A: {
+        status: "available", asOf, horizonDays: 20, coverage: { decisions: 1, scored: 1 },
+        decisions: [benchmarkDecision], buys: { count: 1, evaluated: 1, favourable: 1, effectHorizonGbp: 50, effectToDateGbp: 60 },
+      },
+    },
+  },
+  "/health/outcomes": null,
+};
+
 const responses: Record<string, unknown> = {
   "/profile": { displayName: "Synthetic workspace", accountLabels: { A: "Synthetic Invest" } },
   "/health": health,
@@ -108,8 +151,9 @@ const responses: Record<string, unknown> = {
   },
 };
 
-export function backendFixture(url: URL) {
+export function backendFixture(url: URL, benchmark = false) {
   const path = url.pathname.slice("/api/backend".length);
+  if (benchmark && Object.hasOwn(benchmarkResponses, path)) return benchmarkResponses[path];
   if (path !== "/dashboard/history") return responses[path];
   const range = portfolioRange(url.searchParams.get("range"));
   const prepared = prepareHistory(historyFixture, { range, scope: "total" });

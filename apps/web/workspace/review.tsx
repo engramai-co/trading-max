@@ -13,7 +13,7 @@ import { useDashboardLens } from "@/lib/dashboard-lenses";
 import { numeric } from "@/lib/numeric";
 import type { AccountCode, DashboardLens } from "@/lib/types";
 import { navNumber, observedNav, type Scope } from "@/lib/portfolio/nav";
-import { currency, object, percent, str, tone, type Json } from "@/workspace/data";
+import { currency, object, percent, signedCurrency, str, tone, type Json } from "@/workspace/data";
 import { PerformanceContent } from "./performance";
 import { CfdImports } from "./settings-preferences";
 import {
@@ -165,7 +165,7 @@ export function ReviewWorkspace() {
     [data, shown],
   );
   const rows = useMemo(() => ledgerRows.filter(row => !row.unpriced), [ledgerRows]);
-  const {ready, consented, pending: readinessPending} = useAssistant();
+  const {chatReady: ready, consented, pending: readinessPending} = useAssistant();
   const ordinal = params.get("reviewOrdinal");
   // A cited decision can disambiguate two listings with the same ticker on one day.
   const focus = shown === "all" || shown === "C" ? undefined : ordinal && /^\d{1,4}$/.test(ordinal) && reference
@@ -405,18 +405,18 @@ function AccountMoney({ data }: { data: DashboardLens }) {
     ? [[t("券商快照市值", "Broker snapshot value"), currency(data.selectedAccount?.totalValueGbp, "GBP", 2), undefined]]
     : [
       [t("期末价值", "Ending value"), currency(money.ending_value_gbp, "GBP", 2), undefined],
-      [t("历史净盈亏", "Historical net P&L"), currency(pnl, "GBP", 2), tone(pnl) ?? undefined],
-      [t("最大盈亏回撤", "Max P&L drawdown"), currency(money.max_pnl_drawdown_gbp), "down"],
+      [t("历史净盈亏", "Historical net P&L"), signedCurrency(pnl, "GBP", 2), tone(pnl) ?? undefined],
+      [t("最大盈亏回撤", "Max P&L drawdown"), signedCurrency(money.max_pnl_drawdown_gbp), "down"],
       [t("净入金", "Net deposits"), currency(money.net_external_flows_gbp), undefined],
     ];
   return (
     <>
       <dl className="mx-review-money mt-[22px] mb-0 grid grid-cols-4 gap-x-7 gap-y-3 border-t border-border pt-[18px]
-        max-phone:mt-[var(--mx-space-items)] max-phone:grid-cols-2 max-phone:pt-[var(--mx-space-items)]">
+        max-phone:mt-[var(--mx-space-items)] max-phone:grid-cols-[repeat(auto-fit,minmax(min(100%,max(7rem,calc((100%-1.75rem)/2))),1fr))] max-phone:pt-[var(--mx-space-items)]">
         {rows.map(([label, value, tone]) => (
           <div key={label} className="grid min-w-0 gap-0.5">
-            <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
-            <dd className={"m-0 text-[1.0625rem] font-semibold tabular-nums" + (tone ? " mx-" + tone : "")}>{value}</dd>
+            <dt className="min-w-0 wrap-anywhere text-xs font-medium text-muted-foreground">{label}</dt>
+            <dd className={"m-0 whitespace-nowrap text-[1.0625rem] font-semibold tabular-nums" + (tone ? " mx-" + tone : "")}>{value}</dd>
           </div>
         ))}
       </dl>
@@ -680,15 +680,15 @@ function ReviewHighlights({
           const body = (
             <>
               <span className="[grid-area:title] [font-size:12px] leading-[1.9] text-muted-foreground phone-viewport:text-(length:--mx-text-label) phone-viewport:leading-[1.5] phone-viewport:font-medium">{card.title}</span>
-              <span className="mx-highlight-figure contents phone-viewport:ml-auto phone-viewport:flex phone-viewport:items-center phone-viewport:gap-(--mx-space-items)">
+              <span className="mx-highlight-figure contents phone-viewport:ml-auto phone-viewport:flex phone-viewport:min-w-0 phone-viewport:max-w-full phone-viewport:items-center phone-viewport:gap-(--mx-space-items)">
                 <strong className="[grid-area:subject] [font-size:13px] font-[550] [overflow-wrap:anywhere] group-hover/highlight:text-link phone-viewport:text-right phone-viewport:font-semibold">{card.label}</strong>
                 <span className={cn(
-                  "[grid-area:value] [font-size:24px] leading-[1.4] tracking-[-0.6px]",
+                  "[grid-area:value] shrink-0 whitespace-nowrap [font-size:24px] leading-[1.4] tracking-[-0.6px]",
                   "phone-viewport:mt-(--mx-space-tight) phone-viewport:text-(length:--mx-text-metric) phone-viewport:font-semibold",
                   "phone-viewport:leading-[1.25] phone-viewport:tracking-[-0.02em]",
                   "mx-" + (tone(card.value) ?? "neutral"),
                 )}>
-                  {currency(card.value, "GBP", 2)}
+                  {signedCurrency(card.value, "GBP", 2)}
                 </span>
                 {card.available && <ArrowRight className="mx-highlight-go ml-mx-xs self-center [grid-area:go] text-muted-foreground group-hover/highlight:text-link motion-safe:[transition:color_var(--motion-fast)] motion-reduce:transition-none phone-viewport:ml-0" size={16} aria-hidden="true" />}
               </span>

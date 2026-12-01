@@ -132,7 +132,7 @@ test.describe("research section navigation", () => {
     });
     await page.goto("/research?ticker=AAPL&view=analyst&analystView=forecast");
     await page.addStyleTag({ content: "html { font-size: 125% !important; }" });
-    await expect(page.locator(".mx-security-meta")).toHaveCSS("font-size", "12px");
+    await expect(page.locator(".mx-security-meta")).toHaveCSS("font-size", "15px");
     const forecasts = page.locator("#research-forecast");
     const empty = forecasts.getByRole("heading", { name: "No estimates for this period" });
     await expect(empty).toHaveCSS("font-size", "14px");

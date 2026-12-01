@@ -1,5 +1,6 @@
 import type { Locale } from "@/components/locale-provider";
 import { numeric } from "@/lib/numeric";
+import { minus } from "./reading-figures";
 import { withTimeoutSignal } from "./abort";
 export type Json = Record<string, unknown>;
 export const object = (value: unknown): Json =>
@@ -47,13 +48,13 @@ export const currency = (value: unknown, code = "GBP", digits = 0) => {
 };
 /** Use the mathematical minus for readings while keeping the existing currency layout elsewhere. */
 export const signedCurrency = (value: unknown, code = "GBP", digits = 0) =>
-  currency(value, code, digits).replace(/^-/, "−");
+  minus(currency(value, code, digits));
 export const percent = (value: unknown, signed = false, digits = 1) => {
   const n = numeric(value);
   const rounded = n == null ? null : Number((n * 100).toFixed(digits));
   return n == null
     ? "—"
-    : (signed && rounded! > 0 ? "+" : "") + rounded!.toFixed(digits) + "%";
+    : (signed && rounded! > 0 ? "+" : "") + minus(rounded!.toFixed(digits)) + "%";
 };
 // Large figures in the reader's units. English keeps the en-GB short scale
 // ("3.8bn", "518.3m"); Chinese counts in 万, 亿 and 万亿 to four significant

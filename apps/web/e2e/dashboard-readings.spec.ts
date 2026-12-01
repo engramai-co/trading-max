@@ -230,7 +230,7 @@ test.describe("dashboard readings", () => {
     await page.getByRole("tab", { name: "Risk profile" }).click();
     expect(new URL((await request).url()).searchParams.get("scope")).toBe("isa");
     await expect(page.locator(".mx-risk-basis")).toContainText("All available history");
-    await expect(page.locator(".mx-risk-readings")).toContainText("-25.00%");
+    await expect(page.locator(".mx-risk-readings")).toContainText("−25.00%");
     await expect(page.locator(".mx-risk-drawdown-episode time").first()).toHaveAttribute("datetime", dates[0]);
     await expect(page.locator(".mx-risk-drawdown-episode time").last()).toHaveAttribute("datetime", dates[1]);
     await expect(page.getByRole("group", { name: "Performance range" })).toHaveCount(0);

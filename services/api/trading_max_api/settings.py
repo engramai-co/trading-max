@@ -20,6 +20,7 @@ from .assistant_settings import (
     ASSISTANT_CONSENT_REVISION,
     AssistantSettingsError,
     parse_assistant_route,
+    resolve_complex_assistant_route,
     validate_assistant_integration,
 )
 from .llm_routing import (
@@ -375,8 +376,14 @@ class SettingsRepository:
             and row["base_url"]
             and row["last_test_status"] == "succeeded"
         )
+        assistant_models = []
+        if spec is not None and spec.freeform_models and row["last_test_status"] == "succeeded":
+            assistant_models = json.loads(row["assistant_models_json"] or "[]")
+            if row["model"]:
+                assistant_models.insert(0, row["model"])
         return IntegrationSummary(
             integration_id=row["integration_id"],
+            assistant_models=assistant_models,
             provider=row["provider"],
             profile=row["profile"],
             enabled=bool(row["enabled"]),
@@ -415,6 +422,7 @@ class SettingsRepository:
         return AssistantPreferences(
             enabled=bool(row["enabled"]),
             route=row["route"],
+            complex_route=row["complex_route"],
             reasoning=row["reasoning"],
             background_briefs_enabled=bool(row["background_briefs_enabled"]),
             share_valuation_assumptions=bool(row["share_valuation_assumptions"]),
@@ -496,6 +504,8 @@ class SettingsRepository:
             changes = update.model_dump(by_alias=False, exclude_unset=True)
             enabled = previous.enabled if update.enabled is None else update.enabled
             route_id = changes.get("route", previous.route)
+            if "route" in changes and route_id is not None:
+                route_id = parse_assistant_route(route_id).route_id
             reasoning = changes.get("reasoning", previous.reasoning)
             background = (
                 previous.background_briefs_enabled
@@ -510,6 +520,9 @@ class SettingsRepository:
             provider_changed = (route_id or "").partition("/")[0] != (
                 previous.route or ""
             ).partition("/")[0]
+            complex_route_id = changes.get(
+                "complex_route", None if provider_changed else previous.complex_route
+            )
             consent = changes.get("accepted_consent_revision", previous.accepted_consent_revision)
             consent_updated = "accepted_consent_revision" in changes
             if consent_updated and consent not in (None, ASSISTANT_CONSENT_REVISION):
@@ -526,15 +539,44 @@ class SettingsRepository:
                 )
             granting_consent = consent_updated and consent is not None
             accepted_destination = previous.accepted_destination if consent is not None else None
-            if enabled or granting_consent or ("route" in changes and route_id is not None):
+            if (
+                enabled
+                or granting_consent
+                or complex_route_id is not None
+                or (route_id is not None and "route" in changes)
+            ):
                 route = parse_assistant_route(route_id)
                 route_id = route.route_id
+                complex_route = resolve_complex_assistant_route(route, complex_route_id)
+                if complex_route_id is not None:
+                    complex_route_id = complex_route.route_id
                 spec = PROVIDER_REGISTRY[route.provider]
                 destination = spec.base_url
-                if enabled or (granting_consent and spec.local):
-                    _, destination = validate_assistant_integration(
-                        route, self.get_integration(route.provider)
+                requires_connection = enabled or (granting_consent and spec.local)
+                selecting_complex = (
+                    spec.freeform_models
+                    and complex_route_id is not None
+                    and "complex_route" in changes
+                )
+                integration = (
+                    self.get_integration(route.provider)
+                    if requires_connection or selecting_complex
+                    else None
+                )
+                if requires_connection:
+                    # A tested explicit complex model can keep the consented provider
+                    # usable while its quick model is unavailable.
+                    available_route = (
+                        complex_route
+                        if route_id == previous.route
+                        and integration is not None
+                        and route.model not in integration.assistant_models
+                        and complex_route.model in integration.assistant_models
+                        else route
                     )
+                    _, destination = validate_assistant_integration(available_route, integration)
+                if selecting_complex:
+                    validate_assistant_integration(complex_route, integration)
                 if granting_consent:
                     if (spec.local or update.expected_consent_destination is not None) and (
                         update.expected_consent_destination != destination
@@ -551,6 +593,7 @@ class SettingsRepository:
             access_changed = (
                 enabled,
                 route_id,
+                complex_route_id,
                 reasoning,
                 assumptions,
                 consent,
@@ -558,6 +601,7 @@ class SettingsRepository:
             ) != (
                 previous.enabled,
                 previous.route,
+                previous.complex_route,
                 previous.reasoning,
                 previous.share_valuation_assumptions,
                 previous.accepted_consent_revision,
@@ -577,13 +621,14 @@ class SettingsRepository:
             )
             revision = previous.revision + 1
             row = connection.execute(
-                """UPDATE assistant_preferences SET enabled = ?, route = ?, reasoning = ?,
+                """UPDATE assistant_preferences SET enabled = ?, route = ?, complex_route = ?, reasoning = ?,
                    background_briefs_enabled = ?, share_valuation_assumptions = ?,
                    accepted_consent_revision = ?, accepted_destination = ?, accepted_at = ?, revision = ?, updated_at = ?
                    WHERE preference_id = 'local' RETURNING *""",
                 (
                     int(enabled),
                     route_id,
+                    complex_route_id,
                     reasoning,
                     int(background),
                     int(assumptions),
@@ -607,6 +652,48 @@ class SettingsRepository:
             else:
                 self._cancel_background_access()
             return self._assistant_preferences(row)
+
+    def register_assistant_model(
+        self, route: LLMRoute, *, preferences_revision: int, provider_revision: int
+    ) -> AssistantPreferences:
+        """Record a successful tool test against the exact connection it used."""
+        with self.database.transaction(immediate=True) as connection:
+            current = self.get_assistant_preferences()
+            integration = self.get_integration(route.provider)
+            if (
+                current.revision != preferences_revision
+                or integration is None
+                or integration.revision != provider_revision
+            ):
+                raise AssistantSettingsError(
+                    "assistant_settings_changed", "review the current assistant connection"
+                )
+            if route.model in integration.assistant_models:
+                return current
+            current_models = [
+                model for model in integration.assistant_models if model != integration.model
+            ]
+            revision = integration.revision + 1
+            connection.execute(
+                """UPDATE integration_settings SET assistant_models_json = ?, revision = ?, updated_at = ?
+                   WHERE integration_id = ?""",
+                (
+                    json.dumps([*current_models, route.model]),
+                    revision,
+                    _iso(),
+                    integration.integration_id,
+                ),
+            )
+            self._assistant_integration_changed(connection, route.provider)
+            self._audit(
+                connection,
+                actor="local",
+                action="integration.assistant_model_registered",
+                integration_id=integration.integration_id,
+                revision=revision,
+                metadata={},
+            )
+            return self.get_assistant_preferences()
 
     def get_route_policy(self) -> LLMRoutePolicy:
         with self.database.read() as connection:
@@ -763,23 +850,40 @@ class SettingsRepository:
                 # serialized with cancellation until the transaction commits.
                 completion.enter_context(publish)
             previous = connection.execute(
-                "SELECT revision FROM integration_settings WHERE integration_id = ?",
+                "SELECT * FROM integration_settings WHERE integration_id = ?",
                 (integration_id,),
             ).fetchone()
             revision = int(previous["revision"]) + 1 if previous else 1
+            spec = PROVIDER_REGISTRY.get(provider)
+            previous_models = None
+            if (
+                spec is not None
+                and spec.freeform_models
+                and model
+                and test_status == "succeeded"
+                and previous is not None
+                and previous["last_test_status"] == "succeeded"
+                and previous["base_url"] == base_url
+                and previous["credential_ref"] == (credential_ref or integration_id)
+                and previous["credential_fingerprint"] == credential_fingerprint
+            ):
+                # A second tested model shares the existing destination and credentials.
+                previous_models = json.dumps(
+                    [saved for saved in self._summary(previous).assistant_models if saved != model]
+                )
             connection.execute(
                 """INSERT INTO integration_settings (
                     integration_id, provider, profile, enabled, model, base_url,
                     credential_ref, credential_fingerprint, last_test_at,
-                    last_test_status, last_error_code, revision, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    last_test_status, last_error_code, revision, updated_at, assistant_models_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(integration_id) DO UPDATE SET
                     enabled=excluded.enabled, model=excluded.model, base_url=excluded.base_url,
                     credential_ref=excluded.credential_ref,
                     credential_fingerprint=excluded.credential_fingerprint,
                     last_test_at=excluded.last_test_at, last_test_status=excluded.last_test_status,
                     last_error_code=excluded.last_error_code, revision=excluded.revision,
-                    updated_at=excluded.updated_at""",
+                    updated_at=excluded.updated_at, assistant_models_json=excluded.assistant_models_json""",
                 (
                     integration_id,
                     provider,
@@ -794,9 +898,9 @@ class SettingsRepository:
                     error_code,
                     revision,
                     now,
+                    previous_models,
                 ),
             )
-            spec = PROVIDER_REGISTRY.get(provider)
             if spec is not None and spec.local:
                 # A replacement endpoint needs fresh consent even if the model ID stays the same.
                 connection.execute(

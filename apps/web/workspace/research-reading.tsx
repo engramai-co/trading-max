@@ -45,7 +45,7 @@ export const financialSections = [
 type Section = readonly [id: string, zh: string, en: string];
 
 const readingLayoutClass = cn(
-  "mx-reading-layout grid grid-cols-[minmax(0,1fr)_var(--mx-action-size)] [align-items:start] gap-[calc(48px-var(--mx-action-size))]",
+  "mx-reading-layout grid [--mx-section-control:max(var(--mx-action-size),2.5rem)] pointer-coarse:[--mx-section-control:max(var(--mx-action-size),2.75rem)] grid-cols-[minmax(0,1fr)_var(--mx-section-control)] [align-items:start] gap-[max(0rem,calc(48px-var(--mx-section-control)))]",
   "data-[index=pin]:grid-cols-[minmax(0,1fr)_142px] data-[index=pin]:gap-mx-lg",
   "research-reading-narrow:grid-cols-1 research-reading-narrow:gap-[12px] research-reading-narrow:data-[index=pin]:grid-cols-1 research-reading-narrow:data-[index=pin]:gap-[12px]",
   "[&:has(.mx-tech-chart-short)]:gap-y-0",
@@ -256,7 +256,7 @@ export function ResearchReading({ sections, parameter, children, before, initial
   return <div className="mx-reading-container @container/research-reading min-w-0">
     <div className={readingLayoutClass} data-index={indexMode}>
       <div className={sectionRailClass}>
-        <div className={cn("mx-section-panel grid gap-mx-xs", indexMode === "float" && floatingSectionPanelClass)}>
+        <div className={cn("mx-section-panel grid min-w-0 gap-mx-xs", indexMode === "float" && floatingSectionPanelClass)}>
           <div className="mx-section-tools flex justify-end gap-[2px] research-reading-narrow:hidden">
             {indexOpen && (
               <Tip describes={false} label={indexPinned ? t("取消固定", "Unpin") : t("固定", "Pin")}>

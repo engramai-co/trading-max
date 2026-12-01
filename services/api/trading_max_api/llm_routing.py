@@ -25,6 +25,7 @@ LLMProvider = Literal[
     "lmstudio",
 ]
 ProviderAuth = Literal["api_key", "oauth", "optional_api_key"]
+AssistantTier = Literal["quick", "complex"]
 
 SYNTHESIS_WORKLOADS = ("portfolio", "ticker", "taxonomy")
 WORKLOADS = (*SYNTHESIS_WORKLOADS, "assistant")
@@ -48,11 +49,19 @@ class ProviderSpec:
     default_model: str | None
     credential_ref: str
     allowed_workloads: frozenset[str]
+    # The curated model tuple orders the complex tier from its floor upwards.
+    complex_model: str | None = None
     legacy: bool = False
     auth_method: ProviderAuth = "api_key"
     legacy_models: tuple[str, ...] = ()
     freeform_models: bool = False
     local: bool = False
+
+    @property
+    def complex_models(self) -> tuple[str, ...]:
+        if self.complex_model is None:
+            return ()
+        return self.models[self.models.index(self.complex_model) :]
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +82,7 @@ PROVIDER_REGISTRY: dict[LLMProvider, ProviderSpec] = {
         base_url="https://api.openai.com/v1",
         models=("gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol"),
         default_model="gpt-5.6-luna",
+        complex_model="gpt-5.6-sol",
         legacy_models=("gpt-5.4-mini", "gpt-5.4", "gpt-4.1-mini"),
         credential_ref="openai:default",
         allowed_workloads=_ALL_WORKLOADS,
@@ -84,6 +94,7 @@ PROVIDER_REGISTRY: dict[LLMProvider, ProviderSpec] = {
         base_url="https://chatgpt.com/backend-api",
         models=("gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol"),
         default_model="gpt-5.6-luna",
+        complex_model="gpt-5.6-sol",
         credential_ref="openai-codex:default",
         allowed_workloads=_ALL_WORKLOADS,
         auth_method="oauth",
@@ -95,6 +106,7 @@ PROVIDER_REGISTRY: dict[LLMProvider, ProviderSpec] = {
         base_url="https://api.anthropic.com",
         models=("claude-haiku-4-5-20251001", "claude-sonnet-5", "claude-fable-5-1"),
         default_model="claude-haiku-4-5-20251001",
+        complex_model="claude-sonnet-5",
         legacy_models=("claude-sonnet-4-6", "claude-haiku-4-5", "claude-opus-4-6"),
         credential_ref="anthropic:default",
         allowed_workloads=_ALL_WORKLOADS,
@@ -106,6 +118,7 @@ PROVIDER_REGISTRY: dict[LLMProvider, ProviderSpec] = {
         base_url="https://generativelanguage.googleapis.com/v1beta",
         models=("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"),
         default_model="gemini-3.8-flash",
+        complex_model="gemini-3.1-pro-preview",
         legacy_models=("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"),
         credential_ref="google:default",
         allowed_workloads=_ALL_WORKLOADS,
@@ -117,6 +130,7 @@ PROVIDER_REGISTRY: dict[LLMProvider, ProviderSpec] = {
         base_url="https://opencode.ai/zen/go/v1",
         models=("deepseek-v4-flash", "deepseek-v4-pro"),
         default_model="deepseek-v4-flash",
+        complex_model="deepseek-v4-pro",
         credential_ref="opencode:default",
         allowed_workloads=_ALL_WORKLOADS,
         legacy=True,
@@ -126,14 +140,10 @@ PROVIDER_REGISTRY: dict[LLMProvider, ProviderSpec] = {
         label="DeepSeek",
         adapter="pydantic-ai",
         base_url="https://api.deepseek.com",
-        # Retain old API routes for compatibility, outside the connection picker.
-        models=(
-            "deepseek-v4-flash",
-            "deepseek-v4-pro",
-            "deepseek-chat",
-            "deepseek-reasoner",
-        ),
+        models=("deepseek-v4-flash", "deepseek-v4-pro"),
+        legacy_models=("deepseek-chat", "deepseek-reasoner"),
         default_model="deepseek-v4-flash",
+        complex_model="deepseek-v4-pro",
         credential_ref="deepseek:default",
         allowed_workloads=_ALL_WORKLOADS,
         legacy=True,

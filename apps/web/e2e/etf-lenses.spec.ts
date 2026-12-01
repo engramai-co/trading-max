@@ -366,7 +366,7 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/research?ticker=EQQQ.L");
     const price = page.locator(".mx-security-price");
-    await expect(price.locator(".mx-security-change")).toHaveText("-4.00% (-£25.00)");
+    await expect(price.locator(".mx-security-change")).toHaveText("−4.00% (−£25.00)");
     const close = price.locator(".mx-quote-as-of");
     await expect(close).toHaveText("11月11日收盘");
     await expect(close.locator(".mx-tag-warn")).toHaveCount(0);

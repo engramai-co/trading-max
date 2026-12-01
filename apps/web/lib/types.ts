@@ -15,7 +15,9 @@ export type AccountSummary = ApiSchemas["AccountSummary"];
 export type CfdSummary = ApiSchemas["CfdSummary"];
 export type CfdImportStatus = Concrete<ApiSchemas["CfdImportStatus"]>;
 export type AssistantSettings = ApiSchemas["AssistantSettingsResponse"];
+export type AssistantStatus = ApiSchemas["AssistantStatus"];
 export type AssistantUpdate = ApiSchemas["AssistantPreferencesUpdate"];
+export type AssistantModelRegistration = ApiSchemas["AssistantModelRegistration"];
 
 export type AutomationSettings = Concrete<ApiSchemas["AutomationSettings"]> & {
   liveEnabled?: boolean;

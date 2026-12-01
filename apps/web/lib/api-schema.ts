@@ -1433,6 +1433,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/settings/llm/providers/{provider}/assistant/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register Assistant Model */
+        post: operations["register_assistant_model_v1_settings_llm_providers__provider__assistant_models_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/settings/llm/providers/{provider}/assistant/test": {
         parameters: {
             query?: never;
@@ -2521,12 +2538,21 @@ export interface components {
             /** Validationtoken */
             validationToken: string;
         };
+        /** AssistantModelRegistration */
+        AssistantModelRegistration: {
+            /** Expectedrevision */
+            expectedRevision: number;
+            /** Model */
+            model: string;
+        };
         /** AssistantPreferencesUpdate */
         AssistantPreferencesUpdate: {
             /** Acceptedconsentrevision */
             acceptedConsentRevision?: number | null;
             /** Backgroundbriefsenabled */
             backgroundBriefsEnabled?: boolean | null;
+            /** Complexroute */
+            complexRoute?: string | null;
             /** Enabled */
             enabled?: boolean | null;
             /** Expectedconsentdestination */
@@ -2549,6 +2575,8 @@ export interface components {
             authMethod: "api_key" | "oauth" | "optional_api_key";
             /** Baseurl */
             baseUrl: string;
+            /** Complexmodels */
+            complexModels?: string[];
             /** Defaultmodel */
             defaultModel: string | null;
             /** Freeformmodels */
@@ -2575,6 +2603,8 @@ export interface components {
             acceptedDestination: string | null;
             /** Backgroundbriefsenabled */
             backgroundBriefsEnabled: boolean;
+            /** Complexroute */
+            complexRoute?: string | null;
             /** Consentrevision */
             consentRevision: number;
             /** Enabled */
@@ -2601,10 +2631,16 @@ export interface components {
         AssistantStatus: {
             /** Code */
             code?: string | null;
+            /** Complexmodel */
+            complexModel?: string | null;
             /** Model */
             model?: string | null;
             /** Provider */
             provider?: string | null;
+            /** Quickmodel */
+            quickModel?: string | null;
+            /** Quickready */
+            quickReady?: boolean | null;
             /** Ready */
             ready: boolean;
         };
@@ -6273,6 +6309,8 @@ export interface components {
         };
         /** IntegrationSummary */
         IntegrationSummary: {
+            /** Assistantmodels */
+            assistantModels?: string[];
             /** Baseurl */
             baseUrl?: string | null;
             /**
@@ -14566,6 +14604,43 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_assistant_model_v1_settings_llm_providers__provider__assistant_models_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantModelRegistration"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantSettingsResponse"];
+                };
             };
             /** @description Validation Error */
             422: {

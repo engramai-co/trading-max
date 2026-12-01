@@ -6,6 +6,7 @@
   --muted:#536176;
   --line:#dbe4ef;
   --blue:#1768e5;
+  --focus:var(--blue);
   --soft:#edf5ff;
   --green:#2f7a49;
   --danger:#b4473a;
@@ -241,7 +242,7 @@ button:active:not(:disabled):not(:focus-visible) {
   transform:scale(.985)
 }
 button:focus-visible,input:focus-visible {
-  outline:3px solid #83acf4;
+  outline:3px solid var(--focus);
   outline-offset:3px
 }
 .secondary {
@@ -571,6 +572,7 @@ body.picker .choice {
     --muted:#a3a8b2;
     --line:#2b2e34;
     --blue:#7eb3ff;
+    --focus:#83acf4;
     --soft:#1a2638;
     --green:#78cf91;
     --danger:#ff958a;
@@ -633,3 +635,7 @@ button:not(.text-button) { min-height:40px; }
   background:var(--soft);
 }
 .local-recent button { flex-shrink:0; }
+
+@media (forced-colors:active) {
+  :root { --focus:Highlight; }
+}

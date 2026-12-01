@@ -105,7 +105,8 @@ export function ValuationScenarioComparison({ preview, selected, onSelect, befor
         <span className="text-muted-foreground">{t("现价", "Current price")}</span>
         <strong className="text-[22px] tabular-nums">{quoteValue(preview.basis.spot, preview.basis.currency)}</strong>
       </div>
-      <div className="mx-scenario-cards grid grid-cols-3 gap-mx-sm [@media(max-width:480px)]:gap-mx-xs
+      <div className="mx-scenario-cards grid [--mx-scenario-gap:var(--spacing-mx-sm)] gap-(--mx-scenario-gap) [@media(max-width:480px)]:[--mx-scenario-gap:var(--spacing-mx-xs)]
+        grid-cols-[repeat(auto-fit,minmax(min(100%,max(4.25rem,calc((100%-2*var(--mx-scenario-gap))/3))),1fr))]
         [.mx-model-workbench:has(.mx-assumption-picker[data-reviewing])_&]:[&_button]:grid-rows-[auto_auto_auto_3lh]
         [.mx-model-workbench:has(.mx-assumption-picker[data-reviewing])_&]:[&_button]:[align-content:start]" role="group" aria-label={t("选择估值情景", "Select a valuation scenario")}>
         {keys.map((key) => {
@@ -124,7 +125,7 @@ export function ValuationScenarioComparison({ preview, selected, onSelect, befor
             onFocus={() => light(key)} onBlur={() => light(null)}>
             <span className="min-w-0 wrap-anywhere">{name(key)}{displayed.equityFloorAdjustment > 0 && floor}</span>
             <strong className="min-w-0 overflow-x-auto text-[clamp(15px,1.7vw,23px)] whitespace-nowrap">{quoteValue(displayed.value, preview.basis.currency)}</strong>
-            <span className={`min-w-0 wrap-anywhere mx-${tone(displayed.upside)}`}>{percent(displayed.upside, true, 2)}</span>
+            <span className={`min-w-0 whitespace-nowrap mx-${tone(displayed.upside)}`}>{percent(displayed.upside, true, 2)}</span>
             {staged && <span className={`mx-draft-reading min-w-0 wrap-anywhere ${draftMarkClass}`}>{t("草稿", "Draft")} {pendingScenarios.includes(key) ? "…" : `${quoteValue(scenario.value, preview.basis.currency)} (${percent(scenario.upside, true, 2)})${scenario.equityFloorAdjustment > 0 ? floor : ""}`}</span>}
           </Button>;
         })}

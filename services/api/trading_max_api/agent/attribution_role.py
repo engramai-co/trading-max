@@ -336,6 +336,7 @@ ATTRIBUTION = PageRole(
     AttributionContext,
     "Select one fact from each section for the selected range. Preserve benchmark currency and basis. Price and currency effects apply only to held shares.",
     attribution_facts,
+    tier="quick",
     data_version=lambda reader, _: "intervals-v2:" + reader.deps.snapshot_id,
     tool_bindings=bind_selection("selected_daily", "selected_fx", "selected_money"),
 )

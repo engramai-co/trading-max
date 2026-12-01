@@ -72,7 +72,7 @@ def desk(tmp_path, monkeypatch):
     transcript = []
     bound = []
 
-    async def bind():
+    async def bind(_tier):
         bound.append(True)
         return BoundModel(selecting(transcript, state.choices), {})
 

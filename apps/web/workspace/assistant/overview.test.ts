@@ -14,7 +14,7 @@ const { state } = vi.hoisted(() => ({
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
 vi.mock("./context", () => ({
-  useAssistant: () => ({ ready: true, open: false, close: vi.fn(), continueInSidebar: vi.fn() }),
+  useAssistant: () => ({ ready: false, chatReady: true, open: false, close: vi.fn(), continueInSidebar: vi.fn() }),
   usePageRole: vi.fn(),
 }));
 vi.mock("./reading", () => ({

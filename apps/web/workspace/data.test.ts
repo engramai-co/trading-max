@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compact, compactTick, currency, percent, safeUrl } from "@/workspace/data";
+import { compact, compactTick, currency, percent, safeUrl, signedCurrency } from "@/workspace/data";
 import { chartNumber } from "@/workspace/research-chart-format";
 import { difference, inRange, periodReturn } from "@/lib/portfolio/nav";
 import { numeric } from "@/lib/numeric";
@@ -29,6 +29,13 @@ describe("financial presentation boundaries", () => {
     expect(currency(1234.5, "USD", 2)).toBe("US$1,234.50");
     expect(currency(1234.5, "INVALID", 0)).toBe("1,235 INVALID");
     expect(percent(-0.00001, true)).toBe("0.0%");
+  });
+  it("uses the mathematical minus in signed readings and localized chart labels", () => {
+    expect(percent(-0.0043, true, 2)).toBe("−0.43%");
+    expect(percent(0.0043, true, 2)).toBe("+0.43%");
+    expect(signedCurrency(-15926.46, "GBP", 2)).toBe("−£15,926.46");
+    expect(chartNumber(-12.34)).toBe("−12.34");
+    expect(chartNumber(-3_812_345_678, "zh")).toBe("−38.12亿");
   });
   it("rebases compounded return instead of subtracting cumulative percentages", () => {
     expect(periodReturn(0.2, 0.32)).toBeCloseTo(0.1);

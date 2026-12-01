@@ -338,7 +338,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   const params = useSearchParams();
   const search = params.toString();
   const route = page + "?" + search;
-  const { open, ready, pending, model, close, pageCard, handoff, pageContext, researchChartWindows } = useAssistant();
+  const { open, chatReady: ready, pending, model, close, pageCard, handoff, pageContext, researchChartWindows } = useAssistant();
   const phone = useBreakpoint("phone");
   const openRecord = useAssistantRecordNavigation();
   const [draft, setDraft] = useState(initial.draft);
@@ -885,7 +885,7 @@ function History({ select, back, removed, local }: {
   const [confirm, setConfirm] = useState<{ id: string; title: string } | null>(null);
   const [error, setError] = useState<"read" | "delete" | null>(null);
   const [busy, setBusy] = useState(false);
-  const { ready } = useAssistant();
+  const { chatReady: ready } = useAssistant();
   const conversations = useQuery({
     enabled: ready, queryKey: ["assistant-conversations"],
     queryFn: ({ signal }) => readApi<HistoryConversation[]>("/assistant/conversations", signal),

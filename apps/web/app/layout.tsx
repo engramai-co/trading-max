@@ -42,7 +42,7 @@ const shellScrollClass = [
   "[--shell-topbar-height:56px] [--shell-sticky-height:var(--shell-topbar-height)] [--shell-dock-clearance:0px]",
   "[--shell-anchor-gap:max(0px,calc(80px+var(--shell-safe-top)-var(--shell-topbar-height)))]",
   "has-[.mx-app]:[scroll-padding-block:var(--shell-topbar-height)_var(--shell-dock-clearance)]",
-  "dock-viewport:[--shell-topbar-height:calc(64px+var(--shell-safe-top))] dock-viewport:[--mx-mobile-dock-height:68px] dock-viewport:[--shell-dock-clearance:calc(var(--mx-mobile-dock-height)+var(--shell-safe-bottom))]",
+  "dock-viewport:[--shell-topbar-height:calc(64px+var(--shell-safe-top))] dock-viewport:[--mx-mobile-dock-height:68px] dock-viewport:[--shell-dock-clearance:max(var(--shell-measured-dock-height,0px),calc(var(--mx-mobile-dock-height)+var(--shell-safe-bottom)))]",
   "landscape-dock:[--mx-mobile-dock-height:48px]",
   // A portal menu keeps the sticky bar and its anchor visible while focus is inside the menu.
   "landscape-dock:[&:not([data-desktop-chrome=overlay],:has(.mx-topbar-more[aria-expanded=true])):has(.mx-topbar[data-scroll-down]:not(:focus-within))]:[--shell-sticky-height:0px]",
