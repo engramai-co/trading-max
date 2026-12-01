@@ -1,10 +1,8 @@
 "use client";
 
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
-import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
-import { Dialog, DialogClose, DialogContent, DialogOverlay, DialogPortal, DialogSurface, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogClose, AlertDialogContent, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { DrawerSwipeHandle, drawerBackdropClass, drawerContentClass, drawerPopupClass, drawerTitleClass, drawerViewportClass, useDrawerViewport } from "@/components/ui/drawer-shell";
 import { Sheet, SheetClose, SheetContent, SheetOverlay, SheetPortal, SheetSurface, SheetTitle } from "@/components/ui/sheet";
 import { CloseButton } from "@/components/ui/button";
 import { useLocale } from "@/components/locale-provider";
@@ -61,108 +59,52 @@ export function WorkspaceSheet(props: OverlayProps) {
 
 type DrawerModule = typeof import("./overlay-drawer");
 let drawerModule: DrawerModule | undefined;
-let drawerRequest: Promise<DrawerModule> | undefined;
+let drawerRequest: Promise<DrawerModule | null> | undefined;
 
-function loadDrawer() {
-  drawerRequest ??= import("./overlay-drawer").then((module) => {
-    drawerModule = module;
-    return module;
-  }, (error: unknown) => {
+export function preloadWorkspaceDrawer() {
+  drawerRequest ??= import(/* webpackFetchPriority: "low" */ "./overlay-drawer").then(loaded => {
+    drawerModule = loaded;
+    return loaded;
+  }, () => {
     drawerRequest = undefined;
-    throw error;
+    return null;
   });
   return drawerRequest;
 }
 
-export function preloadWorkspaceDrawer() {
-  void loadDrawer().catch(() => {
-    // A failed preload can be retried when the drawer is opened.
-  });
+export function hasWorkspaceDrawer() {
+  return drawerModule !== undefined;
 }
 
-export function WorkspaceDrawer({ open, onClose, finalFocus, ...props }: OverlayProps) {
-  const [drawer, setDrawer] = useState(() => drawerModule && { module: drawerModule, resumeOpen: false });
-  const [contentReady, setContentReady] = useState(false);
-  const shellEntered = useRef(false);
-  const handingOff = useRef(false);
-  const upgrade = useCallback((module: DrawerModule) => {
-    if (!shellEntered.current) return;
-    handingOff.current = true;
-    setDrawer({ module, resumeOpen: true });
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!open || drawer) return;
-    let active = true;
-    void loadDrawer().then((loaded) => {
-      if (!active) return;
-      setContentReady(true);
-      upgrade(loaded);
-    }, () => {
-      // The reading is already local, so it can remain available without swipe.
-      if (active) setContentReady(true);
-    });
-    return () => {
-      active = false;
-      shellEntered.current = false;
-    };
-  }, [drawer, open, upgrade]);
-
-  if (drawer) {
-    const Drawer = drawer.module.default;
-    return <Drawer {...props} open={open} onClose={onClose} finalFocus={finalFocus} resumeOpen={drawer.resumeOpen}
-      onOpenChangeComplete={() => {
-        if (drawer.resumeOpen) setDrawer({ ...drawer, resumeOpen: false });
-      }}
-    />;
+export function scheduleWorkspaceDrawerPreload() {
+  if (typeof window.requestIdleCallback === "function") {
+    const id = window.requestIdleCallback(preloadWorkspaceDrawer, { timeout: 1_000 });
+    return () => window.cancelIdleCallback(id);
   }
-
-  // Finish the shared entry before swapping primitives, so it only plays once.
-  return <PendingDrawer {...props} open={open} pending={!contentReady}
-    onEntered={() => {
-      shellEntered.current = true;
-      if (drawerModule) upgrade(drawerModule);
-    }}
-    onClose={() => {
-      shellEntered.current = false;
-      setContentReady(false);
-      onClose();
-    }}
-    finalFocus={interaction => {
-      if (handingOff.current) return false;
-      if (typeof finalFocus === "function") return finalFocus(interaction);
-      return typeof finalFocus === "object" ? finalFocus.current : finalFocus ?? true;
-    }}
-  />;
+  const id = window.setTimeout(preloadWorkspaceDrawer, 150);
+  return () => window.clearTimeout(id);
 }
 
-function PendingDrawerTitle({ className, ...props }: DialogPrimitive.Title.Props) {
-  return <DialogPrimitive.Title data-slot="drawer-title" className={cn(drawerTitleClass, className)} {...props} />;
-}
+export function WorkspaceDrawer(props: OverlayProps) {
+  const [loaded, setLoaded] = useState<DrawerModule | null | undefined>(() => drawerModule);
+  const [canOpen, setCanOpen] = useState(false);
+  useLayoutEffect(() => {
+    if (!props.open || loaded !== undefined) return;
+    let active = true;
+    void preloadWorkspaceDrawer().then(result => {
+      if (active) setLoaded(result);
+    });
+    return () => { active = false; };
+  }, [loaded, props.open]);
+  useLayoutEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Commit the real drawer closed so Base UI can animate it open before the next paint.
+    if (loaded) setCanOpen(true);
+  }, [loaded]);
 
-function PendingDrawer({ pending, onEntered, bodyClassName, modal = true, ...props }: OverlayProps & {
-  pending: boolean;
-  onEntered: () => void;
-}) {
-  const resize = useDrawerViewport();
-  const { state, surface, heading, dismissOutside } = useOverlaySurface({
-    ...props, modal, bodyClassName: cn(bodyClassName, pending && "invisible"),
-  }, PendingDrawerTitle, DialogClose);
-  return <Dialog {...state} modal={modal} disablePointerDismissal={dismissOutside} onOpenChangeComplete={nextOpen => {
-    if (nextOpen) onEntered();
-    else state.onOpenChangeComplete(false);
-  }}>
-    <DialogPortal data-slot="drawer-portal">
-      {modal && <DialogOverlay data-slot="drawer-overlay" className={drawerBackdropClass} />}
-      <div ref={resize} data-slot="drawer-viewport" data-modal={modal} className={drawerViewportClass}>
-        <DialogSurface {...surface} data-slot="drawer-popup" data-swipe-axis="y"
-          data-drawer-pending={pending ? "" : undefined} className={cn(drawerPopupClass, surface.className)}>
-          <DrawerSwipeHandle />
-          <div data-slot="drawer-content" className={drawerContentClass}>{heading}</div>
-        </DialogSurface>
-      </div>
-    </DialogPortal>
-  </Dialog>;
+  if (loaded === undefined) return null;
+  const Surface = loaded?.default ?? WorkspaceDialog;
+  return <Surface {...props} open={props.open && (canOpen || loaded === null)}
+    className={loaded ? props.className : undefined} />;
 }
 
 /** Keep one sheet subtree while its role changes between a dock and a modal. */

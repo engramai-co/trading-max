@@ -3,8 +3,7 @@
 import * as React from "react"
 import { Drawer as DrawerPrimitive } from "@base-ui/react/drawer"
 import { cn } from "@/lib/utils"
-import { DrawerSwipeHandle, drawerBackdropClass, drawerContentClass, drawerPopupClass, drawerTitleClass, drawerViewportClass, useDrawerViewport } from "./drawer-shell"
-import { backdropClass, modalLayerClass } from "./overlay-styles"
+import { backdropClass, modalLayerClass, modalSurfaceClass } from "./overlay-styles"
 
 type DrawerContextProps = {
   hasSnapPoints: boolean
@@ -72,7 +71,30 @@ function DrawerOverlay({
   return (
     <DrawerPrimitive.Backdrop
       data-slot="drawer-overlay"
-      className={cn(backdropClass, drawerBackdropClass, className)}
+      className={cn(
+        backdropClass,
+        "tm-drawer-backdrop [&:not([data-starting-style],[data-ending-style])]:opacity-[calc(1-var(--drawer-swipe-progress,0))]",
+        "data-swiping:[transition:none] data-swiping:data-ending-style:[transition:none] motion-reduce:data-swiping:[transition:none]",
+        className
+      )}
+      {...props}
+    />
+  )
+}
+
+function DrawerSwipeHandle({
+  className,
+  ...props
+}: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="drawer-swipe-handle"
+      aria-hidden="true"
+      className={cn(
+        "tm-drawer-handle grid flex-none place-items-center min-h-[16px] touch-none cursor-grab",
+        "after:h-[4px] after:w-[40px] after:rounded-(--radius-control) after:bg-switch-off after:content-['']",
+        className
+      )}
       {...props}
     />
   )
@@ -81,38 +103,61 @@ function DrawerOverlay({
 function DrawerContent({
   className,
   children,
-  resumeOpen,
   ...props
-}: DrawerPrimitive.Popup.Props & { resumeOpen?: boolean }) {
+}: DrawerPrimitive.Popup.Props) {
   const { hasSnapPoints, modal, showSwipeHandle, swipeDirection } = useDrawer()
   const swipeAxis =
     swipeDirection === "down" || swipeDirection === "up" ? "y" : "x"
 
-  const resize = useDrawerViewport()
+  const resize = React.useCallback((element: HTMLDivElement | null) => {
+    const viewport = window.visualViewport;
+    if (!element || !viewport) return;
+    const update = () => {
+      const bottom = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      element.style.setProperty("--tm-keyboard-inset", `${bottom}px`);
+      element.style.setProperty("--tm-drawer-available", `${viewport.height}px`);
+    };
+    update();
+    viewport.addEventListener("resize", update);
+    viewport.addEventListener("scroll", update);
+    return () => {
+      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("scroll", update);
+    };
+  }, []);
 
   return (
     <DrawerPortal data-slot="drawer-portal">
       {modal === true && (
-        <DrawerOverlay data-snap-points={hasSnapPoints ? "" : undefined} data-resume-open={resumeOpen ? "" : undefined} />
+        <DrawerOverlay data-snap-points={hasSnapPoints ? "" : undefined} />
       )}
       <DrawerPrimitive.Viewport
         ref={resize}
         data-slot="drawer-viewport"
         data-modal={modal}
-        className={drawerViewportClass}
+        className="tm-drawer-viewport fixed inset-0 z-(--z-dialog) pointer-events-none"
       >
         <DrawerPrimitive.Popup
           data-slot="drawer-popup"
           data-swipe-axis={swipeAxis}
           data-snap-points={hasSnapPoints ? "" : undefined}
-          data-resume-open={resumeOpen ? "" : undefined}
-          className={cn(drawerPopupClass, className)}
+          className={cn(modalSurfaceClass,
+            "tm-overlay-drawer inset-x-0 top-auto border",
+            "[&:not(:is(.mx-help-sheet,.mx-reading-sheet))]:bottom-[var(--tm-keyboard-inset,0px)]",
+            "[&:not(:is(.mx-help-sheet,.mx-reading-sheet))]:max-h-[var(--tm-drawer-available,100dvh)]",
+            "[border-radius:var(--radius-dialog)_var(--radius-dialog)_0_0] pointer-events-auto [transform:translateY(var(--drawer-swipe-movement-y,0px))]",
+            "[&:is([data-starting-style],[data-ending-style])]:[transform:translateY(100%)] motion-reduce:[&:is([data-starting-style],[data-ending-style])]:[transform:none]",
+            "data-swiping:[transition:none] data-swiping:data-ending-style:[transition:none] motion-reduce:data-swiping:[transition:none]",
+            className,
+          )}
           {...props}
         >
           {showSwipeHandle && <DrawerSwipeHandle />}
           <DrawerPrimitive.Content
             data-slot="drawer-content"
-            className={drawerContentClass}
+            className={cn(
+              "tm-drawer-content flex min-h-0 flex-col pb-[env(safe-area-inset-bottom)]"
+            )}
           >
             {children}
           </DrawerPrimitive.Content>
@@ -149,7 +194,10 @@ function DrawerTitle({ className, ...props }: DrawerPrimitive.Title.Props) {
   return (
     <DrawerPrimitive.Title
       data-slot="drawer-title"
-      className={cn(drawerTitleClass, className)}
+      className={cn(
+        "text-base font-medium text-foreground",
+        className
+      )}
       {...props}
     />
   )
