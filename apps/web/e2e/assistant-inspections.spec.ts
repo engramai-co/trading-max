@@ -973,6 +973,48 @@ test("the assistant reading drawer clears the phone dock on a short viewport", a
   await expect(reading).toHaveCSS("max-height", "252px");
 });
 
+for (const action of ["Escape", "outside tap", "navigation", "release"] as const) {
+  test(`the assistant reading drawer handles ${action} while its chunk is held`, async ({ page, isMobile }) => {
+    test.skip(!isMobile);
+    const calls = await setup(page, "en", false);
+    const holdsChunk = Promise.withResolvers<void>();
+    const servedChunk = Promise.withResolvers<void>();
+    let requested = false;
+    await page.route("**/_next/static/chunks/*.js", async route => {
+      const response = await route.fetch();
+      if (!(await response.text()).includes("--drawer-swipe-strength")) return route.fulfill({ response });
+      requested = true;
+      await holdsChunk.promise;
+      await route.fulfill({ response });
+      servedChunk.resolve();
+    });
+    const reading = page.locator(".mx-reading-sheet");
+    try {
+      await page.goto("/holdings?view=lookthrough&dimension=sector&category=Information%20Technology", { waitUntil: "domcontentloaded" });
+      await expect.poll(() => requested && calls.some(call => call.role === "exposure")).toBe(true);
+      await expect(reading).toHaveCount(0);
+      if (action === "Escape") await page.keyboard.press("Escape");
+      if (action === "outside tap") await page.getByRole("heading", { name: "Holdings", exact: true }).tap();
+      if (action === "navigation") {
+        await page.evaluate(() => {
+          const url = new URL(window.location.href);
+          url.searchParams.set("pendingReadingNavigation", "1");
+          history.pushState(null, "", url);
+        });
+      }
+    } finally {
+      holdsChunk.resolve();
+    }
+    await servedChunk.promise;
+    if (action === "release") {
+      await expect(reading).toBeVisible();
+    } else {
+      await page.waitForLoadState("networkidle");
+      await expect(reading).toHaveCount(0);
+    }
+  });
+}
+
 test("opening a Returns citation record on a phone dismisses its MaxAI sheet and focuses the chart heading", async ({page, isMobile}) => {
   test.skip(!isMobile);
   await setup(page, "en", false);

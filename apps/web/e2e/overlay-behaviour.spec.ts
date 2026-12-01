@@ -515,6 +515,29 @@ test.describe("workspace overlays", () => {
       await expect(page.getByRole("dialog", { name: "Period net P&L", exact: true }))
         .toHaveAttribute("data-swipe-direction", "down");
     });
+
+    test("phone Help stays open through landscape and back to portrait", async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await waitForDrawerPreload(page);
+      const trigger = page.locator('button[aria-label="Period net P&L explained"]').first();
+      const reading = page.getByText(/It is an amount, not a return/);
+      await trigger.tap();
+      await expect(page.locator(".mx-help-sheet").filter({ has: reading })).toBeVisible();
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+      await page.setViewportSize({ width: 844, height: 390 });
+      await expect(page.locator(".mx-help-popover").filter({ has: reading })).toBeVisible();
+      await expect(page.locator(".mx-help-sheet")).toHaveCount(0);
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(page.locator(".mx-help-sheet").filter({ has: reading })).toBeVisible();
+      await expect(page.locator(".mx-help-popover")).toHaveCount(0);
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".mx-help-sheet")).toHaveCount(0);
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    });
   });
 
   test("phone Help keeps the reading and page when the drawer chunk fails", async ({ page }) => {

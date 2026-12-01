@@ -2,7 +2,7 @@
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { hasOpenDialog, hasWorkspaceDrawer, OverlayPopupContainer, preloadWorkspaceDrawer, WorkspaceDialog, WorkspaceDrawer } from "./overlay";
+import { hasOpenDialog, hasWorkspaceDrawer, OverlayPopupContainer, preloadWorkspaceDrawer, requestWorkspaceDrawer, WorkspaceDialog, WorkspaceDrawer } from "./overlay";
 import { MEDIA_QUERIES } from "@/lib/breakpoints";
 import { useBreakpoint } from "@/lib/hooks";
 import {
@@ -245,10 +245,10 @@ export function Help({
 }) {
   const t = useCopy();
   const [open, setOpen] = useState(false);
-  const [phoneHelp, setPhoneHelp] = useState<{ open: boolean; failed: boolean }>();
+  const [drawerResult, setDrawerResult] = useState<"ready" | "failed">();
   const sheet = useBreakpoint("phone");
   const trigger = useRef<HTMLButtonElement>(null);
-  const pending = useRef<AbortController | null>(null);
+  const pending = useRef<(() => void) | null>(null);
   const close = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const explanation = typeof label === "string"
@@ -256,18 +256,18 @@ export function Help({
     : t("查看说明", "Read explanation");
 
   const cancelPending = useCallback(() => {
-    pending.current?.abort();
+    pending.current?.();
     pending.current = null;
   }, []);
   useLayoutEffect(() => cancelPending, [cancelPending, sheet]);
 
-  function closePhoneHelp() {
-    setPhoneHelp(previous => previous && { ...previous, open: false });
-  }
+  const recordDrawerResult = useCallback((loaded: boolean) => {
+    setDrawerResult(loaded ? "ready" : "failed");
+  }, []);
 
   function togglePhoneHelp() {
-    if (phoneHelp?.open) {
-      closePhoneHelp();
+    if (open) {
+      setOpen(false);
       return;
     }
     if (pending.current) {
@@ -275,31 +275,18 @@ export function Help({
       return;
     }
     if (hasWorkspaceDrawer()) {
-      setPhoneHelp({ open: true, failed: false });
+      recordDrawerResult(true);
+      setOpen(true);
       return;
     }
-    const opener = trigger.current;
-    if (!opener) return;
-    const location = window.location.href;
-    const intent = new AbortController();
-    const { signal } = intent;
-    pending.current = intent;
-    const cancelOutside = (event: Event) => {
-      if (!event.composedPath().includes(opener)) cancelPending();
-    };
-    document.addEventListener("pointerdown", cancelOutside, { capture: true, signal });
-    document.addEventListener("click", cancelOutside, { capture: true, signal });
-    document.addEventListener("keydown", event => {
-      if (event.key === "Escape" && !isImeComposing(event)) cancelPending();
-    }, { capture: true, signal });
-    window.addEventListener("popstate", cancelPending, { signal });
-    window.addEventListener("pagehide", cancelPending, { signal });
-    void preloadWorkspaceDrawer().then(loaded => {
-      if (signal.aborted) return;
-      cancelPending();
-      if (opener.isConnected && window.location.href === location) {
-        setPhoneHelp({ open: true, failed: loaded === null });
-      }
+    pending.current = requestWorkspaceDrawer({
+      opener: trigger.current,
+      onReady: loaded => {
+        pending.current = null;
+        recordDrawerResult(loaded !== null);
+        setOpen(true);
+      },
+      onCancel: () => { pending.current = null; },
     });
   }
 
@@ -316,7 +303,7 @@ export function Help({
         : cn(infoTouch, "p-0 border-0 bg-transparent text-[var(--mx-muted)] leading-0 inline-flex items-center justify-center shrink-0 rounded-[50%] [&:is(:hover,[aria-expanded=true])]:text-foreground [&:is(:hover,[aria-expanded=true])]:bg-accent focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[Highlight]")}
       aria-label={triggerLabel ?? (tag ? undefined : explanation)}
       aria-haspopup="dialog"
-      aria-expanded={sheet ? phoneHelp?.open ?? false : open}
+      aria-expanded={open && (!sheet || drawerResult !== undefined)}
       onPointerDown={sheet ? preloadWorkspaceDrawer : undefined}
       onTouchStart={sheet ? preloadWorkspaceDrawer : undefined}
       onFocus={sheet ? preloadWorkspaceDrawer : undefined}
@@ -331,18 +318,23 @@ export function Help({
   </OverlayReading>;
 
   if (sheet) {
-    const Surface = phoneHelp?.failed ? WorkspaceDialog : WorkspaceDrawer;
+    const failed = drawerResult === "failed";
+    const Surface = failed ? WorkspaceDialog : WorkspaceDrawer;
     return <>
       {button}
-      {phoneHelp && <Surface open={phoneHelp.open} onClose={closePhoneHelp} title={label} finalFocus={trigger}
+      {(open || drawerResult !== undefined) && <Surface open={open} onClose={() => setOpen(false)} title={label} finalFocus={trigger}
+        {...(failed ? {} : { onLoadSettled: recordDrawerResult })}
         closeLabel={t("关闭说明", "Close explanation")}
-        className={phoneHelp.failed ? undefined : "mx-help-sheet bottom-[max(var(--tm-keyboard-inset,0px),var(--shell-dock-clearance,0px))] max-h-[min(60dvh,var(--tm-drawer-available,100dvh))]"}
+        className={failed ? undefined : "mx-help-sheet bottom-[max(var(--tm-keyboard-inset,0px),var(--shell-dock-clearance,0px))] max-h-[min(60dvh,var(--tm-drawer-available,100dvh))]"}
         headerClassName="mx-help-sheet-header py-0 ps-4 pe-mx-xs" bodyClassName="mx-help-sheet-body flex flex-col overflow-hidden">
         {reading}
       </Surface>}
     </>;
   }
-  return <Popover open={open} onOpenChange={setOpen} modal="trap-focus">
+  return <Popover open={open} onOpenChange={next => {
+    if (next) setDrawerResult(undefined);
+    setOpen(next);
+  }} modal="trap-focus">
     <PopoverTrigger render={button} />
     <PopoverContent className={helpPopoverClass} aria-labelledby={titleId}
       anchor={anchor} align="start" sideOffset={8} initialFocus={close} finalFocus={trigger}>

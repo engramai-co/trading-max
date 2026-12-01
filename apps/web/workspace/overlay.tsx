@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogClose, AlertDialogContent, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Sheet, SheetClose, SheetContent, SheetOverlay, SheetPortal, SheetSurface, SheetTitle } from "@/components/ui/sheet";
@@ -76,6 +76,43 @@ export function hasWorkspaceDrawer() {
   return drawerModule !== undefined;
 }
 
+export function requestWorkspaceDrawer({ opener, onReady, onCancel }: {
+  opener?: HTMLElement | null;
+  onReady: (loaded: DrawerModule | null) => void;
+  onCancel: () => void;
+}) {
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const url = window.location.href;
+  const cancel = () => {
+    lifetime.abort();
+    onCancel();
+  };
+  const outside = (event: Event) => {
+    if (!opener || !event.composedPath().includes(opener)) cancel();
+  };
+  document.addEventListener("pointerdown", outside, { capture: true, signal });
+  document.addEventListener("click", event => {
+    // Pointer activations are handled on pointerdown. Include keyboard activation.
+    if (event.detail === 0) outside(event);
+  }, { capture: true, signal });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !isImeComposing(event)) cancel();
+  }, { capture: true, signal });
+  window.addEventListener("popstate", cancel, { signal });
+  window.addEventListener("pagehide", cancel, { signal });
+  void preloadWorkspaceDrawer().then(loaded => {
+    if (signal.aborted) return;
+    if (window.location.href !== url || (opener && !opener.isConnected)) {
+      cancel();
+      return;
+    }
+    lifetime.abort();
+    onReady(loaded);
+  });
+  return () => lifetime.abort();
+}
+
 export function scheduleWorkspaceDrawerPreload() {
   if (typeof window.requestIdleCallback === "function") {
     const id = window.requestIdleCallback(preloadWorkspaceDrawer, { timeout: 1_000 });
@@ -85,21 +122,24 @@ export function scheduleWorkspaceDrawerPreload() {
   return () => window.clearTimeout(id);
 }
 
-export function WorkspaceDrawer(props: OverlayProps) {
+export function WorkspaceDrawer({ onPendingCancel, onLoadSettled, ...props }: OverlayProps & {
+  onPendingCancel?: () => void;
+  onLoadSettled?: (loaded: boolean) => void;
+}) {
   const [loaded, setLoaded] = useState<DrawerModule | null | undefined>(() => drawerModule);
   const [canOpen, setCanOpen] = useState(false);
+  const cancelPending = useEffectEvent(() => (onPendingCancel ?? props.onClose)());
   useLayoutEffect(() => {
     if (!props.open || loaded !== undefined) return;
-    let active = true;
-    void preloadWorkspaceDrawer().then(result => {
-      if (active) setLoaded(result);
-    });
-    return () => { active = false; };
+    return requestWorkspaceDrawer({ onReady: setLoaded, onCancel: cancelPending });
   }, [loaded, props.open]);
   useLayoutEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Commit the real drawer closed so Base UI can animate it open before the next paint.
     if (loaded) setCanOpen(true);
   }, [loaded]);
+  useLayoutEffect(() => {
+    if (props.open && loaded !== undefined) onLoadSettled?.(loaded !== null);
+  }, [loaded, onLoadSettled, props.open]);
 
   if (loaded === undefined) return null;
   const Surface = loaded?.default ?? WorkspaceDialog;

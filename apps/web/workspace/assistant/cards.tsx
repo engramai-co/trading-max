@@ -120,7 +120,7 @@ function ReadingSheet({ card, children, onClose, focusClose, returnFocusRef, clo
   }
   // The full-screen sidebar owns the phone screen; the sheet returns when it closes.
   if (open) return null;
-  return <WorkspaceDrawer open onClose={dismiss} title={<span className={readingTitleClass}><span aria-hidden="true">✦</span>{card.title + " · " + card.object}</span>}
+  return <WorkspaceDrawer open onClose={dismiss} onPendingCancel={onClose} title={<span className={readingTitleClass}><span aria-hidden="true">✦</span>{card.title + " · " + card.object}</span>}
     finalFocus={false} closeRef={closeButton} closeLabel={t("关闭解读", "Close reading")}
     className="mx-reading-sheet bottom-[max(var(--tm-keyboard-inset,0px),var(--shell-dock-clearance,0px))] max-h-[min(60dvh,var(--tm-drawer-available,100dvh))]">
     <FollowCitation.Provider value={onFollowCitation ?? (closeOnCitation ? onClose : null)}>
