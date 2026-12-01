@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/workspace-overview.png" alt="Trading Max overview: account value, a year of period net P&L, today's US sector map and the holdings panel" width="100%">
+  <img src="docs/assets/workspace-overview.png" alt="Trading Max overview with account value, a year of net P&amp;L and a global market map weighted by MSCI ACWI" width="100%">
 </p>
 
 ## What you get
@@ -51,12 +51,12 @@
   weights.
 
 <p align="center">
-  <img src="docs/assets/markets-sectors.png" alt="Markets, US sectors: US index cards, the S&P 500 sector map sized by index weight and the Information Technology detail with its intraday path, breadth and your exposure" width="49%">
+  <img src="docs/assets/markets-sectors.png" alt="Markets global sectors with index cards, a weighted sector map and Information Technology's intraday move, estimated MSCI World contribution and portfolio exposure" width="49%">
   <img src="docs/assets/holdings-exposure.png" alt="Look-through by company as a composition ring, with AMD's value held directly and via funds" width="49%">
 </p>
 <p align="center">
   <img src="docs/assets/research-technicals.png" alt="AMD price and technicals: a year of daily candles with your buys marked beneath, and its technical score" width="49%">
-  <img src="docs/assets/research-valuation.png" alt="Bloom Energy valuation: bear, base and bull scenarios against the current price, with editable assumptions" width="49%">
+  <img src="docs/assets/research-valuation.png" alt="Microsoft valuation with five-year bear, base and bull scenarios against the quoted price, plus editable cash flow assumptions" width="49%">
 </p>
 
 <p align="center"><sub>Screenshots use a hypothetical portfolio. Market and company data come from real providers and show dated examples, not live quotes.</sub></p>
