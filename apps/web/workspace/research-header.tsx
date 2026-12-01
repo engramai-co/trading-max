@@ -1,5 +1,6 @@
 "use client";
 
+import { textLinkClass } from "@/ui/workspace-primitives";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { ResearchLensSnapshot, ResearchShell } from "@/lib/types";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -192,7 +193,7 @@ export function SecurityHeader({
                   selected.exchange}
               </span>
               {usPeer && (
-                <Link className="mx-text-link" href={`/research?ticker=${encodeURIComponent(usPeer.fund.ticker)}`}>
+                <Link className={textLinkClass} href={`/research?ticker=${encodeURIComponent(usPeer.fund.ticker)}`}>
                   {t("美国同类", "US peer")} · {usPeer.fund.ticker}
                 </Link>
               )}

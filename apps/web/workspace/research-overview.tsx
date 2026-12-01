@@ -1,4 +1,6 @@
 "use client";
+import { metricGridClass, textLinkClass } from "@/ui/workspace-primitives";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -101,7 +103,7 @@ export function CompanyOverview({
           <div className="flex flex-wrap items-center gap-x-3">
             <span className="text-sm text-muted-foreground">{t("暂无经营要点", "Operating facts unavailable")}</span>
             {financialsAvailable && (
-              <a className="mx-text-link min-h-[var(--mx-action-size)]" href={"?" + financials}>
+              <a className={textLinkClass + " min-h-[var(--mx-action-size)]"} href={"?" + financials}>
                 {t("查看财报", "View financials")}
               </a>
             )}
@@ -109,7 +111,7 @@ export function CompanyOverview({
         )}
       >
         {period && (
-          <div className="mx-metric-grid mx-overview-facts grid-cols-4 gap-y-7 phone-viewport:grid-cols-2 phone-viewport:gap-y-[var(--mx-space-items)]">
+          <div className={metricGridClass + " mx-overview-facts grid-cols-4 gap-y-7 phone-viewport:grid-cols-2 phone-viewport:gap-y-[var(--mx-space-items)]"}>
             {keys.flatMap((key) => {
               const value = get(period.id, key);
               if (value?.value == null) return [];
@@ -152,7 +154,7 @@ export function CompanyOverview({
         action={
           safeUrl(str(info.website)) ? (
             <a
-              className="mx-text-link"
+              className={textLinkClass}
               href={safeUrl(str(info.website))}
               target="_blank"
               rel="noreferrer"
@@ -252,7 +254,7 @@ export function CompanyOverview({
             </Link>
           }
         >
-          <div className="mx-metric-grid">
+          <div className={metricGridClass}>
             <Metric
               label={t("直接持有", "Direct")}
               value={currency(impact.directValueGbp)}
@@ -275,7 +277,7 @@ export function CompanyOverview({
             />
           </div>
           {impact.etfContributors.length > 0 && (
-            <details>
+            <Disclosure>
               <summary>{t("基金来源", "Fund contributors")}</summary>
               <Facts
                 rows={impact.etfContributors.map((raw) => {
@@ -286,7 +288,7 @@ export function CompanyOverview({
                   ];
                 })}
               />
-            </details>
+            </Disclosure>
           )}
         </Panel>
       )}

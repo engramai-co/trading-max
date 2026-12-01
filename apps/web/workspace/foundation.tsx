@@ -1,5 +1,6 @@
 "use client";
 
+import { freshnessClass, instrumentClass, instrumentNameClass, monogramClass, numberClass, statusDotClass } from "@/ui/workspace-primitives";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { hasOpenDialog, OverlayPopupContainer, WorkspaceDrawer } from "./overlay";
@@ -484,7 +485,7 @@ export function Metric({
         {label}
         {help && <Help label={helpLabel ?? label} basis={helpBasis}>{help}</Help>}
       </div>
-      <div className={cn("mx-number [max-inline-size:100%] wrap-break-word", tone && "mx-" + tone)}>
+      <div className={cn(numberClass + " [max-inline-size:100%] wrap-break-word", tone && "mx-" + tone)}>
         <span
           key={changes}
           className="mx-number-value data-changed:inline-block motion-safe:data-changed:animate-[mx-number-in_180ms_var(--mx-ease)] motion-reduce:data-changed:animate-[mx-fade_160ms_var(--mx-ease)]"
@@ -737,10 +738,10 @@ export function Freshness({
       ? formatDate(date, locale, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" })
       : formatDateTime(date, locale, timeZone)
     : t("尚未更新", "Awaiting update");
-  const content = <><span className="mx-status-dot" aria-hidden="true" />{copy}{" "}{displayDate}</>;
+  const content = <><span className={statusDotClass} aria-hidden="true" />{copy}{" "}{displayDate}</>;
   return date
-    ? <time className="mx-freshness" dateTime={date}>{content}</time>
-    : <span className="mx-freshness">{content}</span>;
+    ? <time className={freshnessClass} dateTime={date}>{content}</time>
+    : <span className={freshnessClass}>{content}</span>;
 }
 export { TextLink } from "@/components/ui/text-link";
 const segmentsTrackClass = [
@@ -1011,9 +1012,20 @@ export function Tabs<T extends string>({
     </TabsList>
   );
 }
+const factsClass = [
+  "mx-facts [:where(&)]:m-0 [&>div]:items-baseline [&>div]:justify-between [&_dt]:text-[var(--mx-muted)] [&_dd]:wrap-anywhere",
+  "[:where(&>div)]:flex [:where(&>div)]:gap-mx-lg [:where(&>div)]:py-[13px] [:where(&>div)]:[padding-inline:0] [:where(&>div)]:text-[0.75rem]",
+  "[:where(&>div:not(:last-child))]:[border-bottom:1px_solid_var(--mx-border)]",
+  "[:where(&_dd)]:m-0 [:where(&_dd)]:font-[550] [:where(&_dd)]:text-right [:where(&_dd>.mx-muted)]:font-normal",
+  "[:where(&_dd_small)]:block [:where(&_dd_small)]:mt-[2px] [:where(&_dd_small)]:text-[0.75rem] [:where(&_dd_small)]:font-normal [:where(&_dd_small)]:text-(color:--mx-muted)",
+  "phone-viewport:[:where(&>div)]:gap-[15px] phone-viewport:[:where(&>div)]:text-[12px]",
+  "phone-viewport:[:where(.mx-page_&_dt)]:text-(length:--mx-text-label) phone-viewport:[:where(.mx-page_&_dd)]:text-(length:--mx-text-body)",
+  "phone-viewport:[:where(.mx-page_&_:is(dt,dd))]:font-medium phone-viewport:[:where(.mx-page_&_:is(dt,dd))]:leading-[1.5]",
+].join(" ");
+
 export function Facts({ rows, className }: { rows: Array<[ReactNode, ReactNode]>; className?: string }) {
   return (
-    <dl className={cn("mx-facts [&>div]:items-baseline [&>div]:justify-between [&_dt]:text-[var(--mx-muted)] [&_dd]:wrap-anywhere", className)}>
+    <dl className={cn(factsClass, className)}>
       {rows.map(([label, value], index) => (
         <div key={index}>
           <dt>{label}</dt>
@@ -1029,7 +1041,7 @@ export function companyLogoSrc(ticker: string, isin?: string | null) {
 }
 function SecurityMark({ ticker, isin }: { ticker: string; isin?: string | null }) {
   return (
-    <Avatar appearance="logo" className="mx-monogram mx-company-logo" aria-hidden="true">
+    <Avatar appearance="logo" className={monogramClass + " mx-company-logo"} aria-hidden="true">
       <AvatarImage
         className="rounded-none object-contain data-[error]:hidden data-[loading]:invisible"
         src={companyLogoSrc(ticker, isin)}
@@ -1062,11 +1074,11 @@ export function Instrument({
   isin?: string | null;
 }) {
   return (
-    <div className={"mx-instrument" + (small ? " mx-instrument-small" : "")}>
+    <div className={instrumentClass + (small ? " mx-instrument-small" : "")}>
       <SecurityMark key={ticker + (isin ?? "")} ticker={ticker} isin={isin} />
       <span>
         <strong>{ticker}{listing && <span className="mx-instrument-listing"> · {listing}</span>}</strong>
-        {name && <span className="mx-instrument-name">{name}</span>}
+        {name && <span className={instrumentNameClass}>{name}</span>}
         {detail}
       </span>
     </div>

@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { cn } from "@/lib/utils"
+import { workspaceTableClass } from "./table-rhythm"
 import { stickyTableHeaderClass, wideTableClass } from "./table-styles"
 
 function Table({
@@ -183,6 +184,7 @@ function Table({
         data-slot="table"
         className={cn(
           "caption-top tabular-nums [grid-area:1/1] border-separate border-spacing-0 [--tm-table-cell-inline:12px] text-[length:var(--mx-text-body,0.875rem)]",
+          className?.split(/\s+/).includes("mx-table") && workspaceTableClass,
           className,
         )}
         ref={tableRef}

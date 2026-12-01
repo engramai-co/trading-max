@@ -1,5 +1,7 @@
 "use client";
 
+import { textLinkClass } from "@/ui/workspace-primitives";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceSheet } from "./overlay";
 import { TextareaField, TextField } from "@/components/ui/form-field";
@@ -620,7 +622,7 @@ function ModelVersions({ journal }: { journal: Journal }) {
         }
       >
         {!models.length ? (
-          <Empty title={<Link className="mx-text-link" href={`/research?ticker=${encodeURIComponent(journal.ticker)}&view=valuation&valuationView=scenario`}>
+          <Empty title={<Link className={textLinkClass} href={`/research?ticker=${encodeURIComponent(journal.ticker)}&view=valuation&valuationView=scenario`}>
             {t("在估值页保存一个模型版本", "Save a model version from Valuation")}
           </Link>} />
         ) : (
@@ -868,7 +870,7 @@ function ModelVersions({ journal }: { journal: Journal }) {
               {quoteValue(detail.preview.scenarios[scenario].value, detail.preview.basis.currency)}
               <ValuationFloorNote adjustment={detail.preview.scenarios[scenario].equityFloorAdjustment} />
             </p>
-            <details>
+            <Disclosure>
               <summary>{t("冻结的输入与来源", "Frozen inputs & sources")}</summary>
               <EvidenceTable
                 label={t("模型来源", "Model sources")}
@@ -900,7 +902,7 @@ function ModelVersions({ journal }: { journal: Journal }) {
                   {r.period} · {percent(r.value)} · {r.source} · {r.asOf}
                 </p>
               ))}
-            </details>
+            </Disclosure>
           </>
         )}
       </WorkspaceSheet>

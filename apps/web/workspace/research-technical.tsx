@@ -1,5 +1,6 @@
 "use client";
 
+import { Disclosure } from "@/components/ui/disclosure";
 import { researchTechnicalDisclosureClass, rankingLinkClass } from "./research-styles";
 import { cn } from "@/lib/utils";
 
@@ -109,11 +110,11 @@ function TechnicalDiagnosis({ data }: { data: ResearchLensSnapshot }) {
           </span>
         </div>)}</div>
       </section>;
-    })}<details className="mx-details mx-tech-disclosure mt-1"><summary className={researchTechnicalDisclosureClass + " py-2.5"}>{t("评分合计", "Score accounting")}</summary>
+    })}<Disclosure className="mx-details mx-tech-disclosure mt-1"><summary className={researchTechnicalDisclosureClass + " py-2.5"}>{t("评分合计", "Score accounting")}</summary>
       <p>{t("中性起点", "Neutral base")} {breakdown.baseScore} + {t("分项净影响", "Net effect")} {breakdown.rawScore - breakdown.baseScore} = {breakdown.rawScore}</p>
       {breakdown.clampAdjustment !== 0 && <p>{t("0–100 边界调整", "0–100 boundary adjustment")} {breakdown.clampAdjustment > 0 ? "+" : ""}{breakdown.clampAdjustment} → {breakdown.score}</p>}
-    </details></div> : <Empty title={tech.scoreExplanationState === "mismatch" ? t("评分依据暂不可核对", "Score inputs cannot be reconciled") : t("评分依据尚未就绪", "Score inputs unavailable")} />}
-    <details className="mx-details mx-tech-disclosure mt-1"><summary className={researchTechnicalDisclosureClass + " py-2.5"}>{t("原始指标", "Original readings")}</summary><TechnicalView data={data} embedded /></details>
+    </Disclosure></div> : <Empty title={tech.scoreExplanationState === "mismatch" ? t("评分依据暂不可核对", "Score inputs cannot be reconciled") : t("评分依据尚未就绪", "Score inputs unavailable")} />}
+    <Disclosure className="mx-details mx-tech-disclosure mt-1"><summary className={researchTechnicalDisclosureClass + " py-2.5"}>{t("原始指标", "Original readings")}</summary><TechnicalView data={data} embedded /></Disclosure>
   </Panel>;
 }
 

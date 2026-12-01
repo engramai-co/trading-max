@@ -1,5 +1,6 @@
 "use client";
 
+import { textLinkClass } from "@/ui/workspace-primitives";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBreakpoint } from "@/lib/hooks";
 import { Button } from "@/components/ui/button";
@@ -319,7 +320,7 @@ export function DecisionReading({
           ))}
           <ReadingStatus run={run} />
           {(run.state === "error" || run.state === "empty") && (
-            <Link className="mx-text-link" href={decisionHref(row.account, row, {snapshot, horizon, habit})} onNavigate={onClose}>
+            <Link className={textLinkClass} href={decisionHref(row.account, row, {snapshot, horizon, habit})} onNavigate={onClose}>
               {t("查看这笔决定", "View this decision")} →
             </Link>
           )}

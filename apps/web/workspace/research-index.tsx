@@ -1,5 +1,6 @@
 "use client";
 
+import { formHelpClass, textLinkClass } from "@/ui/workspace-primitives";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { WorkspaceSheet } from "./overlay";
 import { useAssistant } from "./assistant/context";
@@ -193,7 +194,7 @@ export function IndexResearchWorkspace() {
                       : <TrackingProducts products={selected.data?.products ?? []} />}
               </TabPanel>
             </TabsScope>
-            <Link className="mx-text-link mt-2.5 inline-block py-[9px]" href={indexHref(index)}>
+            <Link className={textLinkClass + " mt-2.5 inline-block py-[9px]"} href={indexHref(index)}>
               {t("在市场页查看", "Open in Markets")}
             </Link>
           </>}
@@ -279,7 +280,7 @@ function IndexOverview({ index, data }: { index: IndexIdentity; data: IndexResea
       </div>
     </Panel>}
     {!!data.products?.length && <Panel title={t("跟踪产品", "Tracking products")} action={
-      <Link className="mx-text-link" href={researchIndexHref(index, "tracking")}>{t("查看全部", "View all")}</Link>
+      <Link className={textLinkClass} href={researchIndexHref(index, "tracking")}>{t("查看全部", "View all")}</Link>
     }>
       <ProductRows products={data.products.slice(0, 3)} simple />
     </Panel>}
@@ -302,7 +303,7 @@ function ProductRows({ products, simple = false }: { products: IndexProduct[]; s
   return <ul className="m-0 list-none p-0">
     {products.map((fund) => <li key={fund.isin} className="grid grid-cols-2 items-start gap-x-[18px] gap-y-2 border-t border-border py-2.5">
       <div className="grid gap-[3px] wrap-anywhere">
-        <Link className="mx-text-link" href={`/research?ticker=${encodeURIComponent(fund.ticker)}`}>{fund.ticker}</Link>
+        <Link className={textLinkClass} href={`/research?ticker=${encodeURIComponent(fund.ticker)}`}>{fund.ticker}</Link>
         <span>{fund.name !== fund.ticker ? fund.name : ""}</span>
         {!simple && <small className="text-muted-foreground">{[fund.domicile, fund.shareCurrency, fund.hedged ? t("对冲", "Hedged") : t("未对冲", "Unhedged"),
           fund.replication, fund.incomeUse].filter(Boolean).join(" · ")}</small>}
@@ -318,7 +319,7 @@ function ProductRows({ products, simple = false }: { products: IndexProduct[]; s
             fund.trackingDifference != null ? [t("年化跟踪差", "Annualised tracking difference"), formatDeltaPercent(fund.trackingDifference, locale, 2)].join(" ") : null,
           ].filter(Boolean).join(" · ")}
         </small>}
-        {!simple && safeUrl(fund.evidenceUrl) && <a className="mx-text-link" href={fund.evidenceUrl} target="_blank" rel="noreferrer">{t("发行商", "Issuer")} · {formatCalendarDate(fund.evidenceDate, locale)}</a>}
+        {!simple && safeUrl(fund.evidenceUrl) && <a className={textLinkClass} href={fund.evidenceUrl} target="_blank" rel="noreferrer">{t("发行商", "Issuer")} · {formatCalendarDate(fund.evidenceDate, locale)}</a>}
       </div>
     </li>)}
   </ul>;
@@ -339,7 +340,7 @@ function TrackingProducts({ products }: { products: IndexProduct[] }) {
       if (!matching.length && key !== "same-benchmark") return null;
       return <section key={key} className="[&+section]:mt-4" aria-label={label}>
         <h3 className="m-0 mb-1 text-sm">{label}</h3>
-        {matching.length ? <ProductRows products={matching} /> : <p className="mx-form-help">{
+        {matching.length ? <ProductRows products={matching} /> : <p className={formHelpClass}>{
           products.some((fund) => fund.group === "held" && fund.relationship === "exact")
             ? t("尚无其他已核实基金", "No other verified funds yet") : t("尚无已核实基金", "No verified funds yet")
         }</p>}
@@ -377,7 +378,7 @@ function IndexMembers({ index, basket }: { index: IndexIdentity; basket?: IndexC
         : t("暂无已确认的成分篮子", "No verified constituent basket")} /> : <>
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-[5px] text-xs text-muted-foreground">
           {basket.sourceUrl && safeUrl(basket.sourceUrl)
-            ? <a className="mx-text-link" href={basket.sourceUrl} target="_blank" rel="noreferrer">{basket.source}</a> : basket.source}
+            ? <a className={textLinkClass} href={basket.sourceUrl} target="_blank" rel="noreferrer">{basket.source}</a> : basket.source}
           <span>{basket.basketBasis === "market-proxy" ? t("市场代理篮子", "Market proxy basket")
             : basket.basketBasis === "official" ? t("官方价格权重", "Official price weights") : t("发行商组合", "Issuer basket")}</span>
           <time dateTime={basket.holdingsDate}>{formatCalendarDate(basket.holdingsDate, locale)}</time>
@@ -393,7 +394,7 @@ function IndexMembers({ index, basket }: { index: IndexIdentity; basket?: IndexC
         {rows.length > 0 && <Heatmap rows={raw} />}
         <EvidenceTable label={t("成分权重", "Constituent weights")} rows={rows} rowKey={(row) => row.ticker + ":" + (row.isin ?? "")} className="tm-constituent-table" compactRecords
           sort={{ column: sort === "name" ? 0 : sort === "move" ? 2 : 1, direction: sort === "name" ? "ascending" : "descending" }} columns={[
-          { label: t("名称", "Name"), value: (row) => <Link className="mx-text-link" href={`/research?ticker=${encodeURIComponent(row.ticker)}`}>
+          { label: t("名称", "Name"), value: (row) => <Link className={textLinkClass} href={`/research?ticker=${encodeURIComponent(row.ticker)}`}>
             {row.ticker}{row.ticker !== row.name ? " · " + row.name : ""}
           </Link> },
           { label: t("权重", "Weight"), numeric: true, value: (row) => formatPercent(row.weight, locale, 2) },
@@ -545,7 +546,7 @@ function Heatmap({ rows }: { rows: IndexConstituent[] }) {
           aria-live="polite"
         >
           <span className="flex min-w-0 items-baseline gap-2">
-            <Link className="mx-text-link font-semibold" href={`/research?ticker=${encodeURIComponent(inspected.ticker)}`}>
+            <Link className={textLinkClass + " font-semibold"} href={`/research?ticker=${encodeURIComponent(inspected.ticker)}`}>
               {inspected.ticker}
             </Link>
             {inspected.name && inspected.name !== inspected.ticker && (

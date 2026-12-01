@@ -1,5 +1,6 @@
 "use client";
 
+import { chartFooterClass, textLinkClass } from "@/ui/workspace-primitives";
 import { useResearchChartWindow } from "./assistant/context";
 import Link from "./link";
 import { useBreakpoint } from "@/lib/hooks";
@@ -44,7 +45,7 @@ export function PricePreview({ ticker, query, summary, pending = false }: {
       className="mx-price-diagnosis-preview"
       action={<>
         {query.isRefetchError && <UpdateFailure updatedAt={query.dataUpdatedAt} retry={query.refetch} />}
-        <Link className="mx-text-link" href={`/research?${new URLSearchParams({ ticker, view: "technical", priceRange: "3M", priceStyle: "candles" })}`}>
+        <Link className={textLinkClass} href={`/research?${new URLSearchParams({ ticker, view: "technical", priceRange: "3M", priceStyle: "candles" })}`}>
           {t("价格与技术", "Price & technicals")}
         </Link>
       </>}
@@ -110,7 +111,7 @@ export function PricePreview({ ticker, query, summary, pending = false }: {
                   }] : [])],
                 })}
               />
-              <div className="mx-chart-footer">{formatDateSpan(points[0].date, latest.date, locale)}</div>
+              <div className={chartFooterClass}>{formatDateSpan(points[0].date, latest.date, locale)}</div>
             </>
           )}
         </div>

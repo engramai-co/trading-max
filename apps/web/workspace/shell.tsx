@@ -503,7 +503,7 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
       >
         <Ellipsis size={20} aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent portalContainer={popupContainer} align="end" className={"mx-more-menu w-[220px] " + menuContent}>
+      <DropdownMenuContent portalContainer={popupContainer} align="end" className={"mx-more-menu w-[220px] [:where(&_[data-slot=dropdown-menu-item][aria-current])]:bg-accent [:where(&_[data-slot=dropdown-menu-item][aria-current])]:text-accent-foreground [:where(&_[data-slot=dropdown-menu-item][aria-current])]:font-semibold " + menuContent}>
         {navigation.filter((n) => n.group === 2).map((n) => (
           <DropdownMenuItem
             key={n.href}

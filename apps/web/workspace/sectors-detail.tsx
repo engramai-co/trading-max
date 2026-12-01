@@ -1,5 +1,6 @@
 "use client";
 
+import { panelClass } from "@/ui/workspace-primitives";
 import { ChevronRight } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -337,7 +338,7 @@ export function SectorList({ groups, board, sessions, kind, focusKey, onFocused,
   const spots = positions(board, session);
   return (
     <ol ref={list} className={cn(
-      "mx-panel mx-sector-list m-0 list-none [&_li+li]:border-t [&_li+li]:border-border",
+      panelClass + " mx-sector-list m-0 list-none [&_li+li]:border-t [&_li+li]:border-border",
       "phone-viewport:px-(--mx-space-panel) phone-viewport:[&:not(.mx-page_*)]:py-0",
       "[.mx-sectors-phone[data-fetching]_&]:opacity-55",
     )} data-index-only={indexOnly || undefined}>

@@ -1,5 +1,6 @@
 "use client";
 
+import { textLinkClass } from "@/ui/workspace-primitives";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useLocale } from "@/components/locale-provider";
 import type { ResearchLensSnapshot } from "@/lib/types";
@@ -86,7 +87,7 @@ function RevenueReading({ result, retry, refreshing }: { result: Preview } & Ref
         {(showRetry || attempt === "complete") &&
           <span className="mx-reverse-status block data-settled:not-focus-within:invisible" role={showRetry ? "alert" : undefined} data-settled={!showRetry || undefined}>
             {t("未能按最新价格重算", "Not revalued at the latest price")}{" "}
-            <button ref={button} type="button" className="mx-text-link" aria-disabled={refreshing || attempt === "pending" || !retry}
+            <button ref={button} type="button" className={textLinkClass} aria-disabled={refreshing || attempt === "pending" || !retry}
               onClick={async () => {
                 if (!retry || refreshing || attempt === "pending") return;
                 setAttempt("pending");
@@ -156,7 +157,7 @@ export function ValuationReadout({ data, preview, reading, retry, refreshing, wi
     <ReverseReading result={result} retry={retry} refreshing={refreshing} />
     <Metric label={t("中性情景", "Base scenario")} value={base && result ? <>
       {quoteValue(base.value, result.basis.currency)}
-      {base.upside != null && <small className={"mx-metric-change whitespace-nowrap mx-" + tone(base.upside)}>{percent(base.upside, true)}</small>}
+      {base.upside != null && <small className={"mx-metric-change ml-[8px] text-[13px] font-medium tracking-normal whitespace-nowrap mx-" + tone(base.upside)}>{percent(base.upside, true)}</small>}
     </> : "—"}
       note={<>
         <span className="mx-valuation-source block min-h-[1lh]">{[status, modelSource, base && result && result.horizon + t(" 年", "Y"), withheldReason].filter(Boolean).join(" · ")}</span>

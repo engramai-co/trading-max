@@ -1,5 +1,7 @@
 "use client";
 
+import { gridClass, metricGridClass, rowLinkClass, rowValueClass } from "@/ui/workspace-primitives";
+import { Disclosure } from "@/components/ui/disclosure";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -90,12 +92,12 @@ export function ReviewDisclosure({ label, className, children }: {
   children: ReactNode;
 }) {
   return (
-    <details className={cn("mx-review-disclosure", className)}>
+    <Disclosure className={cn("mx-review-disclosure", className)}>
       <summary className="min-block-[40px] cursor-pointer focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-[44px] [.mx-review-disclosure:not(.mx-chart-data)>&]:font-semibold [.mx-review-disclosure:not(.mx-chart-data)>&]:text-link">
         {label}
       </summary>
       {children}
-    </details>
+    </Disclosure>
   );
 }
 
@@ -305,8 +307,7 @@ export function ReviewLead({ rows, horizon, days, combinedScope, trips, children
         {combinedScope && <>{combinedScope} · </>}
         {t("买卖相对不交易", "Buys and sells vs no trade")} · {windowLabel}
       </p>
-      <div role="group" aria-labelledby={basisId} className="mx-metric-grid mx-metric-grid-three mx-review-verdicts
-        [&_.mx-number]:[font-size:30px] [&_.mx-number]:tracking-[-0.02em] phone-viewport:[&_.mx-number]:text-(length:--mx-text-metric)">
+      <div role="group" aria-labelledby={basisId} className={metricGridClass + " mx-metric-grid-three mx-review-verdicts\n        [&_.mx-number]:[font-size:30px] [&_.mx-number]:tracking-[-0.02em] phone-viewport:[&_.mx-number]:text-(length:--mx-text-metric)"}>
         <Verdict label={t("买入后", "Buys")} side="buy" summary={sideVerdict(rows, "buy", horizon)} />
         <Verdict label={t("卖出后", "Sells")} side="sell" summary={sideVerdict(rows, "sell", horizon)} />
         {trips.count > 0 && (
@@ -385,7 +386,7 @@ export function ReviewAccounts({ accounts, horizon, onOpen }: {
   );
 }
 
-const decisionLine = "mx-row-link mx-review-line grid grid-cols-[minmax(0,1fr)_auto_20px] gap-x-mx-md phone-viewport:gap-x-(--mx-space-items)";
+const decisionLine = rowLinkClass + " mx-review-line grid grid-cols-[minmax(0,1fr)_auto_20px] gap-x-mx-md phone-viewport:gap-x-(--mx-space-items)";
 const decisionArrow = "[justify-self:end] text-muted-foreground";
 
 /** One decision in a short list: the security, what was done and when, and what it did since. */
@@ -411,7 +412,7 @@ function DecisionLine({
       <Instrument ticker={row.ticker} small detail={<span className="mx-review-line-meta block text-xs leading-[1.6] text-muted-foreground whitespace-normal">
         {detail.map((part, index) => <span key={index} className="inline-block [max-inline-size:100%] align-top not-last:me-[0.25em]">{index > 0 && " · "}{part}</span>)}
       </span>} />
-      <span className={"mx-row-value mx-" + effectTone(effect)}>
+      <span className={rowValueClass + " mx-" + effectTone(effect)}>
         <span>{signedMoney(effect)}</span>
         {change != null && <small>{t("之后 ", "then ") + percent(change, true, 1)}</small>}
       </span>
@@ -460,7 +461,7 @@ export function DecisionExtremes({
     )) : <p className={reviewEmpty}>{empty}</p>;
   };
   return (
-    <div className="mx-grid mx-review-extremes">
+    <div className={gridClass + " mx-review-extremes"}>
       <Panel title={t("帮你最多", "Helped most")}>{list(helped, t("还没有帮到你的决定", "No decision has helped yet"))}</Panel>
       <Panel title={t("代价最大", "Cost most")}>{list(cost, t("还没有代价明显的决定", "No decision has cost you yet"))}</Panel>
     </div>

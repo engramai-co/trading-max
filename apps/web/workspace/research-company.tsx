@@ -1,5 +1,7 @@
 "use client";
 
+import { toolbarClass } from "@/ui/workspace-primitives";
+import { Disclosure } from "@/components/ui/disclosure";
 import { researchSparkCellClass, researchTechnicalDisclosureClass, researchUnitClass } from "./research-styles";
 
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -54,10 +56,10 @@ export function TechnicalView({ data, embedded = false }: { data: ResearchLensSn
       ? object(tech.relativeStrength?.[benchmark + "_63d"])
       : {};
   const more = (title: string, rows: Array<[string, string]>) => (
-    <details className="mx-technical-more mt-3.5 text-[12px]">
+    <Disclosure className="mx-technical-more mt-3.5 text-[12px]">
       <summary className={researchTechnicalDisclosureClass + " cursor-pointer py-1.5 pointer-coarse:py-[11px]"}>{title}</summary>
       <Facts rows={rows} />
-    </details>
+    </Disclosure>
   );
   const showAverage = (key: string) =>
     update({
@@ -281,7 +283,7 @@ export function TechnicalView({ data, embedded = false }: { data: ResearchLensSn
         </Notice>
       )}
       {tech.adrResearch && (
-        <details className="mx-chart-data">
+        <Disclosure className="mx-chart-data">
           <summary>
             {t("存托凭证数据口径", "Depositary receipt context")}
           </summary>
@@ -305,7 +307,7 @@ export function TechnicalView({ data, embedded = false }: { data: ResearchLensSn
               ],
             ]}
           />
-        </details>
+        </Disclosure>
       )}
     </Panel>
   );
@@ -495,7 +497,7 @@ export function FinancialStatements({
         "Newest periods first. YoY matches the same fiscal quarter or year; non-positive or missing baselines stay unavailable. TTM sums four quarters; balance-sheet items use the ending value.",
       )}
     >
-      <div className="mx-toolbar" style={{ marginBottom: 24 }}>
+      <div className={toolbarClass} style={{ marginBottom: 24 }}>
         <Segments
           label={t("报表类型", "Statement type")}
           value={statement}
@@ -538,7 +540,7 @@ export function FinancialStatements({
           />
         )}
       </div>
-      <div className="mx-toolbar mx-statement-filter mb-5">
+      <div className={toolbarClass + " mx-statement-filter mb-5"}>
         <SearchInput
           className="mx-research-filter phone-viewport:w-full"
           aria-label={t("查找报表科目", "Find a statement line")}

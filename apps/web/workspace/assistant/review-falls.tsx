@@ -1,4 +1,5 @@
 "use client";
+import { gridClass, rowLinkClass, rowValueClass } from "@/ui/workspace-primitives";
 import { useMemo, type ReactNode } from "react";
 import { useLocale } from "@/components/locale-provider";
 import { formatCalendarDate } from "@/ui/formatters";
@@ -68,7 +69,7 @@ export function FallTimeline({
           ranked.map((point) => (
             <Link
               key={[point.account, point.date, point.ticker].join("/")}
-              className="mx-row-link"
+              className={rowLinkClass}
               href={"/research?" + new URLSearchParams({ ticker: point.ticker, view: "technical" })}
             >
               <Instrument
@@ -76,7 +77,7 @@ export function FallTimeline({
                 ticker={point.ticker}
                 name={formatCalendarDate(point.date, locale) + " · " + accountName(profile, point.account)}
               />
-              <span className="mx-row-value">{signedMoney(Math.abs(point.value)).replace(/^\+/, "")}</span>
+              <span className={rowValueClass}>{signedMoney(Math.abs(point.value)).replace(/^\+/, "")}</span>
             </Link>
           ))
         ) : (
@@ -139,7 +140,7 @@ export function FallTimeline({
           </p>
         )}
       </Panel>
-      <div className="mx-grid mx-review-extremes">
+      <div className={gridClass + " mx-review-extremes"}>
         {ranking(false)}
         {ranking(true)}
       </div>

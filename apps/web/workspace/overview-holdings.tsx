@@ -1,5 +1,6 @@
 "use client";
 
+import { instrumentClass, instrumentNameClass, monogramClass } from "@/ui/workspace-primitives";
 import { compactTableClass } from "@/components/ui/table-styles";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -384,8 +385,8 @@ function LedgerPlaceholder({ rows, savedHeight, savedWidth }: { rows?: LedgerRow
 function LedgerSizingSample() {
   const kinds = ["stocks", "funds"] as const;
   const samples = [false, true, false];
-  const instrument = <span className="mx-instrument mx-instrument-small">
-    <span className="mx-monogram" /><span><strong>0</strong><span className="mx-instrument-name">0</span></span>
+  const instrument = <span className={instrumentClass + " mx-instrument-small"}>
+    <span className={monogramClass} /><span><strong>0</strong><span className={instrumentNameClass}>0</span></span>
   </span>;
   return <>
     {["single", "both"].map(sample => <Table key={sample} className={ledgerTable} containerProps={{ className: "tm-table-wide" }} data-probe-table={sample}>

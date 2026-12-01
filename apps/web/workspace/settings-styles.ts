@@ -1,5 +1,6 @@
 "use client";
 
+import { textLinkClass } from "@/ui/workspace-primitives";
 import { type KeyboardEvent } from "react";
 import { isImeComposing } from "./shortcut-platform";
 
@@ -46,7 +47,7 @@ export const settingsDangerZoneClass =
   "mt-4 border-t border-border pt-6";
 
 export const settingsRetryLinkClass = [
-  "mx-text-link border-0 bg-transparent p-0 text-[color-mix(in_srgb,var(--link)_78%,var(--foreground))]",
+  textLinkClass + " border-0 bg-transparent p-0 text-[color-mix(in_srgb,var(--link)_78%,var(--foreground))]",
   "-my-2.5 pointer-coarse:min-h-11 pointer-coarse:-my-3",
 ].join(" ");
 

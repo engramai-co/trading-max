@@ -1,5 +1,6 @@
 "use client";
 
+import { textLinkClass } from "@/ui/workspace-primitives";
 import { ArrowRight } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocale } from "@/components/locale-provider";
@@ -42,6 +43,6 @@ export function PriceRecord({evidence, text}: {evidence: Evidence; text: string}
       {row.volume != null && <p>{t("成交", "Volume")} {volume(row.volume, locale)}
         {ratio !== null && " · " + t("20 日均量", "20-day average") + " " + number(ratio, 2) + t(" 倍", "×")}</p>}
     </> : <p>{text}</p>}
-    <Link className="mx-text-link" href={href} onNavigate={() => openRecord(href)}>{t("打开记录", "Open record")} <ArrowRight size={16} aria-hidden="true" /></Link>
+    <Link className={textLinkClass} href={href} onNavigate={() => openRecord(href)}>{t("打开记录", "Open record")} <ArrowRight size={16} aria-hidden="true" /></Link>
   </aside>;
 }

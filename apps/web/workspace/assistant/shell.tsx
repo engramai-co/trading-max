@@ -1,5 +1,6 @@
 "use client";
 
+import { textLinkClass } from "@/ui/workspace-primitives";
 import dynamic from "next/dynamic";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { X } from "lucide-react";
@@ -219,7 +220,7 @@ export function AssistantPanel({ page, scopeLabel, searchOpen, overlay }: { over
           <p><StatusMessage className="" message={pending ? t("正在检查连接…","Checking connection…") : settingsIssue
             ? errorLabel(code ?? "assistant_unavailable", t) : t("暂时无法检查连接。", "Could not check the connection.")} /></p>
           {!pending && (settingsIssue
-            ? <Link tabIndex={0} href="/settings?tab=assistant" prefetch={false} onClick={close} className="mx-text-link">{t("打开设置","Open Settings")}</Link>
+            ? <Link tabIndex={0} href="/settings?tab=assistant" prefetch={false} onClick={close} className={textLinkClass}>{t("打开设置","Open Settings")}</Link>
             : <Button tabIndex={0} variant="secondary" onClick={retryStatus}>{t("重试", "Retry")}</Button>)}
         </div>
       </>}

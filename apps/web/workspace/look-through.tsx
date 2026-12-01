@@ -1,5 +1,6 @@
 "use client";
 
+import { companyInstrumentScopeClass, proseClass, textLinkClass, toolbarClass } from "@/ui/workspace-primitives";
 import { tableModeProbeClass, tableVariantsClass } from "@/components/ui/table-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceSheet } from "./overlay";
@@ -479,7 +480,7 @@ const CompanyRecords = memo(function CompanyRecords({
     return <KeepCompanyFocus records={records}>
       <div ref={records as React.Ref<HTMLDivElement>}
         data-company-records={count} data-company-expanded={grouped || undefined} data-company-batches={pending ? "pending" : undefined}
-        className="mx-mobile-holdings mx-holdings-active flex print:flex-col">{visibleRows}</div>
+        className={companyInstrumentScopeClass + " mx-mobile-holdings mx-holdings-active flex print:flex-col"}>{visibleRows}</div>
     </KeepCompanyFocus>;
   }
   return (
@@ -488,6 +489,7 @@ const CompanyRecords = memo(function CompanyRecords({
       (grouped ? " mx-company-table-expanded [@media_screen]:[container-type:normal]" : ""), ref: tableContainer }}
       label={t("底层持仓", "Underlying holdings")}
       className={[
+        companyInstrumentScopeClass,
         "mx-table [@media_screen]:data-[company-expanded]:block",
         "[@media_screen]:data-[company-expanded]:[&_:is(thead,tbody)]:block",
         "[@media_screen]:data-[company-expanded]:[&_tr]:grid [@media_screen]:data-[company-expanded]:[&_tr]:grid-cols-(--company-columns) [@media_screen]:data-[company-expanded]:[&_tr]:items-stretch",
@@ -567,7 +569,7 @@ function CompanyToolbar({
   // Desktop: filters on the left, the view switch on the right, one row.
   if (!phone)
     return (
-      <div className="mx-toolbar" style={{ margin: "20px 0" }}>
+      <div className={toolbarClass} style={{ margin: "20px 0" }}>
         <div className="mx-exposure-filters flex flex-wrap items-center gap-mx-sm [&_.tm-picker]:w-[160px]">
           {search}
           {filters}
@@ -1212,7 +1214,7 @@ function Exposure({
                   ]}
                 />
                 {href && (
-                  <TextLink href={href} className="mx-text-link" data-slot="text-link" inline>
+                  <TextLink href={href} className={textLinkClass} data-slot="text-link" inline>
                     {t("查看来源", "View source")}
                   </TextLink>
                 )}
@@ -1252,7 +1254,7 @@ function Exposure({
               rowKey={categoryKey}
               className="tm-allocation-table"
               columns={[
-                { label: t("分类", "Category"), value: row => ready ? <button type="button" className="mx-text-link" data-cited-allocation={params?.has("evidence") && (dimension === "country" ? place(categoryKey(row)) === place(params.get("category") ?? "") : categoryKey(row) === params.get("category")) || undefined} onClick={() => inspect({name:allocationLabel(row),category:categoryKey(row)})}>{allocationLabel(row)}</button> : allocationLabel(row) },
+                { label: t("分类", "Category"), value: row => ready ? <button type="button" className={textLinkClass} data-cited-allocation={params?.has("evidence") && (dimension === "country" ? place(categoryKey(row)) === place(params.get("category") ?? "") : categoryKey(row) === params.get("category")) || undefined} onClick={() => inspect({name:allocationLabel(row),category:categoryKey(row)})}>{allocationLabel(row)}</button> : allocationLabel(row) },
                 {
                   label: t("金额 · GBP", "Value · GBP"),
                   value: (r) => currency(r.valueGbp),
@@ -1320,7 +1322,7 @@ function Exposure({
             />
             {!finePointer && <MarketQuoteBasis ticker={selected.ticker} />}
             {chart !== "pie" && (phone && ready ?
-              <button type="button" data-autofocus className="mx-text-link"
+              <button type="button" data-autofocus className={textLinkClass}
                 onClick={() => inspectPosition(selected, selection.snapshotId)}>
                 ✦ {t("敞口","Exposure")}
               </button> : role)}
@@ -1338,7 +1340,7 @@ function Exposure({
                   />
                 ))
               ) : (
-                <p className="mx-prose">
+                <p className={proseClass}>
                   {t("无间接持仓来源。", "No indirect holding sources.")}
                 </p>
               )}

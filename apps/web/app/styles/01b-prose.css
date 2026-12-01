@@ -1,6 +1,0 @@
-/* Narrative lists carry meaning through their native markers and indentation. */
-.mx-prose ul {
-  list-style: revert;
-  margin-block: revert;
-  padding-inline-start: revert;
-}

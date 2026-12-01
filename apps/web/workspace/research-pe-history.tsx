@@ -1,5 +1,6 @@
 "use client";
 
+import { Disclosure } from "@/components/ui/disclosure";
 import { useLocale, type Locale } from "@/components/locale-provider";
 import type { ResearchLensSnapshot } from "@/lib/types";
 import { useChartColours, type ChartColours } from "@/ui/charts/palette";
@@ -326,7 +327,7 @@ export function PeHistoryChart({ trailing, forward, sales, disclosure }: { trail
           />
         </>
       )}
-      {basis !== "sales" && <details className="mx-chart-data mx-valuation-disclosure"><summary className={valuationSummaryClass}>{t("披露时的估值", "Valuation at disclosure")}</summary>{disclosure}</details>}
+      {basis !== "sales" && <Disclosure className="mx-chart-data mx-valuation-disclosure"><summary className={valuationSummaryClass}>{t("披露时的估值", "Valuation at disclosure")}</summary>{disclosure}</Disclosure>}
     </Panel>
   );
 }

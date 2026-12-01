@@ -1,5 +1,7 @@
 "use client";
 
+import { metricGridClass } from "@/ui/workspace-primitives";
+import { Disclosure } from "@/components/ui/disclosure";
 import { financialReadingClass, financialTableClass, researchSourceListClass, researchSparkCellClass, researchUnitClass } from "./research-styles";
 
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -301,7 +303,7 @@ export function FinancialWorkbench({
                 </span>
               }
             >
-              <div className="mx-metric-grid">
+              <div className={metricGridClass}>
                 {["revenue", "revenueGrowth", "netMargin", "freeCashflow"].map((key) => {
                   const value = selected(key)?.value ?? null;
                   const revenue = selected("revenue")?.value ?? null;
@@ -467,7 +469,7 @@ export function FinancialWorkbench({
                     colour: historyColours[i],
                   }))}
                 />
-                <details className="mx-chart-data">
+                <Disclosure className="mx-chart-data">
                 <summary>{t("各期数值", "Values by period")}</summary>
                 <Table containerProps={{ className: "mx-table-scroll" }} label={t("图表数据", "Chart data")} className={financialTableClass}>
                   <TableHeader>
@@ -507,7 +509,7 @@ export function FinancialWorkbench({
                     ))}
                   </TableBody>
                 </Table>
-                </details>
+                </Disclosure>
               </Panel>
               {bridge.length > 0 && (
                 // The summary above carries the currency once; each step's reading adds its share of revenue.

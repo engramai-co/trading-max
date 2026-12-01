@@ -1,5 +1,6 @@
 "use client";
 
+import { textLinkClass } from "@/ui/workspace-primitives";
 import { Activity, ArrowRight, CircleAlert, CloudCheck, Info, Settings, Upload } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { usePathname } from "next/navigation";
@@ -61,7 +62,7 @@ export function DesktopSurface({ children, localWorkspace, demonstration }: { ch
         <strong className="truncate text-[13px] font-semibold">{name}</strong>
         <span className="shrink-0 text-[12px] text-muted-foreground">{demonstration ? t("演示数据 · 只读", "Demo data · Read-only") : localWorkspace ? t("本地工作区", "Local workspace") : t("当前服务", "Current service")}</span>
       </div>
-      <Link href="/" className="mx-text-link flex items-center gap-[7px] text-[12px] whitespace-nowrap">{t("回到工作区", "Back to workspace")}<ArrowRight aria-hidden="true" size={16} /></Link>
+      <Link href="/" className={textLinkClass + " flex items-center gap-[7px] text-[12px] whitespace-nowrap"}>{t("回到工作区", "Back to workspace")}<ArrowRight aria-hidden="true" size={16} /></Link>
     </header>
     <main id="main-content" tabIndex={-1} className="mx-auto my-0 max-w-[1060px] px-mx-xl pt-[30px] pb-12 desktop-aux-compact:px-[18px] desktop-aux-compact:py-mx-lg">{children}</main>
   </div>;

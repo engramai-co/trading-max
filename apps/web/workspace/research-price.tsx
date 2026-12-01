@@ -1,5 +1,6 @@
 "use client";
 
+import { chartFooterClass } from "@/ui/workspace-primitives";
 import { cn } from "@/lib/utils";
 
 import { WorkspaceDialog } from "./overlay";
@@ -799,7 +800,7 @@ export function PriceHistory({
             />
           )}
           {gapSeries.length > 0 && <Legend items={[{ label: t("缺失行情", "Missing price bars"), colour: colours.axis, dotted: true }]} />}
-          <div className="mx-chart-footer mx-price-footer flex-wrap items-center gap-2">
+          <div className={chartFooterClass + " mx-price-footer flex-wrap items-center gap-2"}>
             {full ? <ChartToolbar className="flex flex-wrap items-center gap-1" aria-label={t("图表缩放", "Chart zoom")}>
               {zoomControls.map((button) => <Toolbar.Button key={button.key} render={button} />)}
             </ChartToolbar> : <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t("图表缩放", "Chart zoom")}>

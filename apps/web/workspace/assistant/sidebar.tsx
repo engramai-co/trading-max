@@ -1,5 +1,6 @@
 "use client";
 
+import { Disclosure } from "@/components/ui/disclosure";
 import { Button } from "@/components/ui/button";
 import { AlertDialogDescription } from "@/components/ui/alert-dialog";
 import { CopyButton } from "@/components/ui/copy-button";
@@ -284,12 +285,12 @@ function WorkStepsDisclosure({ steps, seconds, durations, children }: {
   if (!steps.length) return null;
   const sources = [...new Set(steps.map(step => step.source).filter(Boolean))];
   return (
-    <details className="mx-assistant-steps mb-[9px] text-[13px]/[inherit] text-muted-foreground [&[open]_summary_svg]:[transform:rotate(90deg)]">
+    <Disclosure className="mx-assistant-steps mb-[9px] text-[13px]/[inherit] text-muted-foreground [&[open]_summary_svg]:[transform:rotate(90deg)]">
       <summary className="relative -my-[8px] flex min-h-[40px] w-fit list-none items-center gap-1 font-normal text-muted-foreground before:content-none hover:text-link pointer-coarse:my-0 pointer-coarse:min-h-[44px]" tabIndex={0}><ChevronRight size={16} aria-hidden="true" />{
         [t("工作过程", "Work steps"), sources.join(t("、", ", ")), seconds === undefined ? "" : seconds + t(" 秒", " s")].filter(Boolean).join(" · ")
       }</summary>
       {children ?? <WorkStepItems steps={steps} durations={durations} />}
-    </details>
+    </Disclosure>
   );
 }
 

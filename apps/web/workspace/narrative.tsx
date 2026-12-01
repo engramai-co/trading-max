@@ -1,4 +1,5 @@
 "use client";
+import { proseClass } from "@/ui/workspace-primitives";
 import { RotateCw, Sparkles } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -88,7 +89,7 @@ function NarrativePanel({ lens, ticker, snapshot }: NarrativeProps) {
             <Pending compact />
           ) : query.data ? (
             <>
-              <div className="mx-prose">
+              <div className={proseClass}>
                 <h3>{query.data.content.headline[locale]}</h3>
                 <p>{query.data.content.summary[locale]}</p>
                 {query.data.content.evidence.map((e, i) => (

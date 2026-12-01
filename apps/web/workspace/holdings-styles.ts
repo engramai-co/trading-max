@@ -1,3 +1,4 @@
+import { rowValueClass } from "@/ui/workspace-primitives";
 export const holdingFocusClass =
   "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring forced-colors:focus-visible:outline-[Highlight]";
 
@@ -13,7 +14,7 @@ export const mobileHoldingClass = [
 ].join(" ");
 
 export const holdingRowValueClass =
-  "mx-row-value flex-none [max-inline-size:calc(100%-64px)] whitespace-normal wrap-anywhere";
+  rowValueClass + " flex-none [max-inline-size:calc(100%-64px)] whitespace-normal wrap-anywhere";
 
 export const holdingDetailNameClass =
   "[&_.mx-instrument-name]:block [&_.mx-instrument-name]:max-w-none [&_.mx-instrument-name]:whitespace-normal [&_.mx-instrument-name]:wrap-anywhere [&_.mx-instrument-name]:text-[13px] [&_.mx-instrument-name]:text-foreground";

@@ -1,5 +1,6 @@
 "use client";
 
+import { gridClass, metricGridClass, rowLinkClass, rowValueClass } from "@/ui/workspace-primitives";
 import { ArrowUpRight } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -239,7 +240,7 @@ export function TradeQuality({
         help={help}
       >
         <Availability data={data} />
-        <div className="mx-metric-grid">
+        <div className={metricGridClass}>
           <Metric
             label={t("已结束交易", "Closed trades")}
             value={number(count, 0)}
@@ -264,7 +265,7 @@ export function TradeQuality({
           />
         </div>
       </Panel>
-      <div className="mx-grid">
+      <div className={gridClass}>
         <Panel title={t("盈利与亏损", "Winners and losers")}>
           <Bars
             label={t("交易数量分布", "Distribution of closed trades")}
@@ -396,7 +397,7 @@ export function TradeQuality({
         />
       </Panel>
       {(best.length > 0 || worst.length > 0) && (
-        <div className="mx-grid">
+        <div className={gridClass}>
           {[
             { label: t("主要盈利交易", "Largest winning trades"), rows: best },
             { label: t("主要亏损交易", "Largest losing trades"), rows: worst },
@@ -405,13 +406,13 @@ export function TradeQuality({
               {group.rows.slice(0, 10).map((r, i) => (
                 <Link
                   key={i}
-                  className="mx-row-link"
+                  className={rowLinkClass}
                   href={"/research?ticker=" + encodeURIComponent(str(r.ticker))}
                 >
                   <SecurityPeek ticker={str(r.ticker)}>
                     <Instrument ticker={str(r.ticker)} name={str(r.name)} small />
                   </SecurityPeek>
-                  <span className={"mx-row-value mx-" + tone(r.netResultGbp)}>
+                  <span className={rowValueClass + " mx-" + tone(r.netResultGbp)}>
                     {currency(r.netResultGbp, "GBP", 2)}
                     <small>
                       {number(r.durationDays, 0)} {number(r.durationDays, 0) === "1" ? t("天", "day") : t("天", "days")}
@@ -573,7 +574,9 @@ export function Phases({ data, focusPhase }: { data: Json; focusPhase?: string }
               id={`review-phase-${str(row.phaseId)}`}
               tabIndex={-1}
               className={[
-                "mx-timeline-entry relative [border-left:1px_solid_var(--mx-border)] ml-[5px] pl-6 pb-[27px] last:pb-0 scroll-mt-[var(--shell-anchor-gap)]",
+                "mx-timeline-entry [:where(&_time)]:block [:where(&_time)]:text-[12px] [:where(&_time)]:text-(color:--mx-muted) [:where(&_time)]:mb-[7px]",
+                "[:where(&_p)]:text-[12px] [:where(&_p)]:leading-[1.9] [:where(&_p)]:text-(color:--mx-muted) [:where(&_p)]:mt-[7px]",
+                "relative [border-left:1px_solid_var(--mx-border)] ml-[5px] pl-6 pb-[27px] last:pb-0 scroll-mt-[var(--shell-anchor-gap)]",
                 "before:absolute before:top-[4px] before:-left-[4px] before:size-[7px] before:rounded-[50%] before:bg-(--mx-brand)",
                 // Phase headings, including empty-state titles inside a phase, keep the timeline's type.
                 "[&.mx-timeline-entry_h3]:text-[13px] [&.mx-timeline-entry_h3]:leading-[1.7] [&.mx-timeline-entry_h3]:font-[550]",
@@ -592,7 +595,7 @@ export function Phases({ data, focusPhase }: { data: Json; focusPhase?: string }
                   {currency(pnl, "GBP", 2)}
                 </Tag>
               </div>
-              <div className="mx-metric-grid" style={{ margin: "16px 0" }}>
+              <div className={metricGridClass} style={{ margin: "16px 0" }}>
                 <Metric
                   label={t("期初价值", "Opening value")}
                   value={currency(
@@ -710,7 +713,7 @@ export function EndingRisk({
   return (
     <>
       <Panel title={t("复盘终点，仍然持有什么", "What remained at the end")}>
-        <div className="mx-metric-grid">
+        <div className={metricGridClass}>
           <Metric
             label={t("持仓数量", "Holdings")}
             value={number(data.position_count ?? holdings.length, 0)}
