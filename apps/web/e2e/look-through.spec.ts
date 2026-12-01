@@ -145,6 +145,20 @@ test.describe("look-through companies", () => {
     }
   });
 
+  test("the phone exposure sheet keeps its figure size at both root text scales", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page);
+    await page.getByRole("button", { name: /SYN01/ }).first().press("Enter");
+
+    const sheet = page.getByRole("dialog", { name: "Underlying exposure", exact: true });
+    await expect(sheet).toBeVisible();
+    const figure = sheet.locator(".mx-metric-large .mx-number");
+    for (const size of ["100%", "125%"]) {
+      await page.evaluate((rootSize) => { document.documentElement.style.fontSize = rootSize; }, size);
+      await expect(figure).toHaveCSS("font-size", "46px");
+    }
+  });
+
   test("wider screens keep every filter inline", async ({ page, isMobile }) => {
     test.skip(isMobile, "The desktop layout");
     await open(page);

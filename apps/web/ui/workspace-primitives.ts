@@ -22,9 +22,9 @@ export const metricGridClass = [
 
 export const numberClass = [
   "mx-number [:where(&)]:mt-[7px] [:where(&)]:text-[clamp(1.3125rem,2vw,1.8125rem)] [:where(&)]:font-[550] [:where(&)]:tracking-[-0.9px] [:where(&)]:leading-[1.4]",
-  "[:where(.mx-metric-large_&:not(.mx-metric-grid.mx-metric-lead>.mx-metric:not(:first-child)_*))]:text-[clamp(2.375rem,4.6vw,3.75rem)] [:where(.mx-metric-large_&:not(.mx-metric-grid.mx-metric-lead>.mx-metric:not(:first-child)_*))]:tracking-[-2.3px] [:where(.mx-metric-large_&)]:leading-[1.17]",
+  "not-phone-viewport:[:where(.mx-metric-large_&:not(.mx-metric-grid.mx-metric-lead>.mx-metric:not(:first-child)_*))]:text-[clamp(2.375rem,4.6vw,3.75rem)] [:where(.mx-metric-large_&:not(.mx-metric-grid.mx-metric-lead>.mx-metric:not(:first-child)_*))]:tracking-[-2.3px] [:where(.mx-metric-large_&)]:leading-[1.17]",
   "phone-viewport:[:where(&)]:text-[25px] phone-viewport:[:where(&)]:font-semibold",
-  "phone-viewport:[:where(.mx-metric-large_&)]:text-[46px]",
+  "phone-viewport:[:where(.mx-metric-large_&:not(.mx-metric-grid.mx-metric-lead>.mx-metric:not(:first-child)_*))]:text-[46px]",
   "[:where(.mx-metric-grid.mx-metric-lead>.mx-metric:not(:first-child)_&)]:text-[clamp(18px,1.6vw,23px)]",
   "[:where(.mx-metric-grid.mx-metric-lead>.mx-metric:not(:first-child)_&)]:tracking-[-0.5px]",
   "phone-viewport:[:where(.mx-page_.mx-metric_&)]:mt-(--mx-space-tight) phone-viewport:[:where(.mx-page_.mx-metric_&)]:font-semibold",
