@@ -973,6 +973,30 @@ test("the assistant reading drawer clears the phone dock on a short viewport", a
   await expect(reading).toHaveCSS("max-height", "252px");
 });
 
+test("the assistant reading drawer keeps phone touch targets when its chunk fails", async ({ page, isMobile }) => {
+  test.skip(!isMobile);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup(page, "en", false);
+  let blocked = 0;
+  await page.route("**/_next/static/chunks/*.js", async route => {
+    const response = await route.fetch();
+    if (!(await response.text()).includes("--drawer-swipe-strength")) return route.fulfill({ response });
+    blocked += 1;
+    await route.abort();
+  });
+  await page.goto("/holdings?view=lookthrough&dimension=sector&category=Information%20Technology");
+  await expect.poll(() => blocked).toBeGreaterThanOrEqual(2);
+  const reading = page.getByRole("dialog", { name: /Information Technology/ });
+  await expect(reading).toHaveAttribute("data-slot", "dialog-content");
+  await expect(reading).toContainText("SWDA");
+  const actions = reading.locator(".mx-reading-actions").getByRole("button");
+  const heights = await actions.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().height));
+  expect(heights.length).toBeGreaterThan(1);
+  for (const height of heights) expect(height).toBeGreaterThanOrEqual(44);
+  await expect(reading).toContainClass("mx-reading-sheet");
+  expect(await reading.evaluate(dialog => parseFloat(getComputedStyle(dialog).maxHeight) / innerHeight)).toBeCloseTo(0.9);
+});
+
 for (const view of ["Holdings", "Health"] as const) {
   for (const reducedMotion of ["no-preference", "reduce"] as const) {
     test(`the ${view} assistant reading drawer is settled on its first frame (${reducedMotion})`, async ({ page, isMobile }) => {

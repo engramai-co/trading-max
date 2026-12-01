@@ -4,7 +4,7 @@ import { freshnessClass, instrumentClass, instrumentNameClass, monogramClass, nu
 import { companyLogoClass, loadingShapeClass } from "./read-styles";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { hasOpenDialog, hasWorkspaceDrawer, OverlayPopupContainer, preloadWorkspaceDrawer, requestWorkspaceDrawer, WorkspaceDialog, WorkspaceDrawer } from "./overlay";
+import { hasOpenDialog, hasWorkspaceDrawer, OverlayPopupContainer, preloadWorkspaceDrawer, readingDrawerLayoutClass, requestWorkspaceDrawer, WorkspaceDialog, WorkspaceDrawer } from "./overlay";
 import { MEDIA_QUERIES } from "@/lib/breakpoints";
 import { useBreakpoint } from "@/lib/hooks";
 import {
@@ -325,9 +325,9 @@ export function Help({
     return <>
       {button}
       {(open || drawerResult !== undefined) && <Surface open={open} onClose={() => setOpen(false)} title={label} finalFocus={trigger}
-        {...(failed ? {} : { animateInitialOpen: true, onLoadSettled: recordDrawerResult })}
+        {...(failed ? {} : { animateInitialOpen: true, drawerClassName: readingDrawerLayoutClass, onLoadSettled: recordDrawerResult })}
         closeLabel={t("关闭说明", "Close explanation")}
-        className={failed ? undefined : "mx-help-sheet bottom-[max(var(--tm-keyboard-inset,0px),var(--shell-dock-clearance,0px))] max-h-[min(60dvh,var(--tm-drawer-available,100dvh))]"}
+        className="mx-help-sheet"
         headerClassName="mx-help-sheet-header py-0 ps-4 pe-mx-xs" bodyClassName="mx-help-sheet-body flex flex-col overflow-hidden">
         {reading}
       </Surface>}

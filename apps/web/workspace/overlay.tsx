@@ -122,8 +122,11 @@ export function scheduleWorkspaceDrawerPreload() {
   return () => window.clearTimeout(id);
 }
 
-export function WorkspaceDrawer({ animateInitialOpen = false, onPendingCancel, onLoadSettled, ...props }: OverlayProps & {
+export const readingDrawerLayoutClass = "bottom-[max(var(--tm-keyboard-inset,0px),var(--shell-dock-clearance,0px))] max-h-[min(60dvh,var(--tm-drawer-available,100dvh))]";
+
+export function WorkspaceDrawer({ animateInitialOpen = false, drawerClassName, onPendingCancel, onLoadSettled, ...props }: OverlayProps & {
   animateInitialOpen?: boolean;
+  drawerClassName?: string;
   onPendingCancel?: () => void;
   onLoadSettled?: (loaded: boolean) => void;
 }) {
@@ -145,7 +148,7 @@ export function WorkspaceDrawer({ animateInitialOpen = false, onPendingCancel, o
   if (loaded === undefined) return null;
   const Surface = loaded?.default ?? WorkspaceDialog;
   return <Surface {...props} open={props.open && (!animateInitialOpen || canOpen || loaded === null)}
-    className={loaded ? props.className : undefined} />;
+    className={cn(props.className, loaded && drawerClassName)} />;
 }
 
 /** Keep one sheet subtree while its role changes between a dock and a modal. */

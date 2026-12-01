@@ -1,7 +1,7 @@
 "use client";
 
 import "./readings.css";
-import { WorkspaceDrawer } from "../overlay";
+import { readingDrawerLayoutClass, WorkspaceDrawer } from "../overlay";
 import { ChevronDown, X } from "lucide-react";
 import { createContext, useContext, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { useLocale } from "@/components/locale-provider";
@@ -122,7 +122,7 @@ function ReadingSheet({ card, children, onClose, focusClose, returnFocusRef, clo
   if (open) return null;
   return <WorkspaceDrawer open onClose={dismiss} onPendingCancel={onClose} title={<span className={readingTitleClass}><span aria-hidden="true">✦</span>{card.title + " · " + card.object}</span>}
     finalFocus={false} closeRef={closeButton} closeLabel={t("关闭解读", "Close reading")}
-    className="mx-reading-sheet bottom-[max(var(--tm-keyboard-inset,0px),var(--shell-dock-clearance,0px))] max-h-[min(60dvh,var(--tm-drawer-available,100dvh))]">
+    className="mx-reading-sheet" drawerClassName={readingDrawerLayoutClass}>
     <FollowCitation.Provider value={onFollowCitation ?? (closeOnCitation ? onClose : null)}>
       {children ?? <ReadingLines card={card} />}<FollowUps card={card} onContinue={onClose} inDrawer />
     </FollowCitation.Provider>

@@ -545,7 +545,7 @@ test.describe("workspace overlays", () => {
     });
   });
 
-  test("phone Help keeps the reading and page when the drawer chunk fails", async ({ page }) => {
+  test("phone Help keeps the reading and page when the drawer chunk fails", async ({ page, isMobile }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     let blocked = 0;
     await page.route("**/_next/static/chunks/*.js", async route => {
@@ -562,7 +562,11 @@ test.describe("workspace overlays", () => {
     const help = page.getByRole("dialog", { name: "Period net P&L", exact: true });
     await expect(help).toHaveAttribute("data-slot", "dialog-content");
     await expect(help.getByText(/It is an amount, not a return/)).toBeVisible();
-    await help.getByRole("button", { name: "Close explanation" }).click();
+    await expect(help).toContainClass("mx-help-sheet");
+    expect(await help.evaluate(dialog => parseFloat(getComputedStyle(dialog).maxHeight) / innerHeight)).toBeCloseTo(0.9);
+    const close = help.getByRole("button", { name: "Close explanation" });
+    await expect(close).toHaveCSS("height", isMobile ? "44px" : "40px");
+    await close.click();
     await expect(help).toHaveCount(0);
     await expect(trigger).toBeFocused();
     await expect(page.locator(".mx-overview-portfolio")).toBeVisible();
