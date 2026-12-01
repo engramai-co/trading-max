@@ -1,5 +1,6 @@
 /** Extra rhythm and pointer affordances for workspace reading tables. */
 export const workspaceTableClass = [
+  "[:where(&_.mx-table-button)]:text-left [:where(&_.mx-table-button)]:[border:0] [:where(&_.mx-table-button)]:p-0 [:where(&_.mx-table-button)]:bg-transparent [:where(&_.mx-table-button)]:text-inherit [:where(&_.mx-table-button)]:flex [:where(&_.mx-table-button)]:items-center [:where(&_.mx-table-button)]:gap-mx-sm [:where(&_.mx-table-button)]:w-full",
   "[@media(hover:hover)]:[:where(&_tbody_tr:hover)]:[background:var(--mx-soft)]",
   "[:where(&_td_small)]:block [:where(&_td_small)]:mt-[4px] [:where(&_td_small)]:text-[12px] [:where(&_td_small)]:text-muted-foreground",
   "[:where(&_th_small)]:block [:where(&_th_small)]:mt-[2px] [:where(&_th_small)]:text-[11px] [:where(&_th_small)]:font-normal [:where(&_th_small)]:tracking-normal [:where(&_th_small)]:text-(color:--mx-muted)",

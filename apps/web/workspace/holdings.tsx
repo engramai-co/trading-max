@@ -1,6 +1,6 @@
 "use client";
 
-import { metricGridClass, tableButtonClass, toolbarClass } from "@/ui/workspace-primitives";
+import { metricGridClass, toolbarClass } from "@/ui/workspace-primitives";
 import { compactTableClass, tableModeProbeClass, tableVariantsClass } from "@/components/ui/table-styles";
 import { Card } from "@/components/ui/card";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -375,7 +375,7 @@ function Positions() {
                         <TableHead scope="row">
                           <button
                             type="button"
-                            className={tableButtonClass + " " + holdingFocusClass}
+                            className={"mx-table-button " + holdingFocusClass}
                             aria-haspopup="dialog"
                             onClick={(event) => selectHolding(h, event.currentTarget)}
                           >

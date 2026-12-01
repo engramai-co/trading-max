@@ -1,6 +1,6 @@
 "use client";
 
-import { instrumentClass, instrumentNameClass, monogramClass, proseClass, tableButtonClass, textLinkClass, toolbarClass } from "@/ui/workspace-primitives";
+import { companyInstrumentScopeClass, proseClass, textLinkClass, toolbarClass } from "@/ui/workspace-primitives";
 import { tableModeProbeClass, tableVariantsClass } from "@/components/ui/table-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceSheet } from "./overlay";
@@ -98,8 +98,8 @@ const CompanyPeekContainer = createContext<RefObject<HTMLDivElement | null> | un
 function CompanyInstrument({ ticker, name }: { ticker: string; name: string }) {
   const showLogo = useContext(CompanyLogos);
   return (
-    <div className={instrumentClass + " mx-instrument-small"}>
-      <span className={monogramClass + " mx-company-logo mx-exposure-logo relative isolate"} aria-hidden="true">
+    <div className="mx-instrument mx-instrument-small">
+      <span className="mx-monogram mx-company-logo mx-exposure-logo relative isolate" aria-hidden="true">
         {/* The existing logo endpoint serves a plain lazy image for each record. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {showLogo && <img key={ticker} className="invisible absolute inset-0 data-[loaded]:visible" src={companyLogoSrc(ticker)} alt="" loading="lazy" decoding="async"
@@ -108,7 +108,7 @@ function CompanyInstrument({ ticker, name }: { ticker: string; name: string }) {
       </span>
       <span>
         <strong>{ticker}</strong>
-        {name && <span className={instrumentNameClass}>{name}</span>}
+        {name && <span className="mx-instrument-name">{name}</span>}
       </span>
     </div>
   );
@@ -134,7 +134,7 @@ const DesktopHoldingRow = memo(function DesktopHoldingRow({
       <TableHead scope="row" role="rowheader">
         <button
           type="button"
-          className={tableButtonClass + " " + holdingFocusClass}
+          className={"mx-table-button " + holdingFocusClass}
           aria-haspopup="dialog"
           onClick={(event) => onSelect(p, event.currentTarget)}
         >
@@ -480,7 +480,7 @@ const CompanyRecords = memo(function CompanyRecords({
     return <KeepCompanyFocus records={records}>
       <div ref={records as React.Ref<HTMLDivElement>}
         data-company-records={count} data-company-expanded={grouped || undefined} data-company-batches={pending ? "pending" : undefined}
-        className="mx-mobile-holdings mx-holdings-active flex print:flex-col">{visibleRows}</div>
+        className={companyInstrumentScopeClass + " mx-mobile-holdings mx-holdings-active flex print:flex-col"}>{visibleRows}</div>
     </KeepCompanyFocus>;
   }
   return (
@@ -489,6 +489,7 @@ const CompanyRecords = memo(function CompanyRecords({
       (grouped ? " mx-company-table-expanded [@media_screen]:[container-type:normal]" : ""), ref: tableContainer }}
       label={t("底层持仓", "Underlying holdings")}
       className={[
+        companyInstrumentScopeClass,
         "mx-table [@media_screen]:data-[company-expanded]:block",
         "[@media_screen]:data-[company-expanded]:[&_:is(thead,tbody)]:block",
         "[@media_screen]:data-[company-expanded]:[&_tr]:grid [@media_screen]:data-[company-expanded]:[&_tr]:grid-cols-(--company-columns) [@media_screen]:data-[company-expanded]:[&_tr]:items-stretch",

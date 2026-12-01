@@ -58,25 +58,31 @@ export const toolbarClass = [
   "phone-viewport:[:where(.mx-page_&)]:[gap:var(--mx-space-group)_var(--mx-space-items)]",
 ].join(" ");
 
-export const instrumentClass = [
-  "mx-instrument [:where(&)]:flex [:where(&)]:items-center [:where(&)]:gap-[12px] [:where(&)]:min-w-0",
-  "[:where(&.mx-instrument-small)]:gap-[9px] [:where(&>span:last-child)]:min-w-0",
-  "[:where(&_strong)]:block [:where(&_strong)]:wrap-anywhere [:where(&_strong)]:text-[0.75rem] [:where(&_strong)]:leading-[1.6] [:where(&_strong)]:font-[650]",
-  "phone-viewport:[:where(&_strong)]:font-semibold",
+const instrumentStyles = [
+  "[:where(&.mx-instrument,&_.mx-instrument)]:flex [:where(&.mx-instrument,&_.mx-instrument)]:items-center [:where(&.mx-instrument,&_.mx-instrument)]:gap-[12px] [:where(&.mx-instrument,&_.mx-instrument)]:min-w-0",
+  "[:where(&.mx-instrument-small,&_.mx-instrument-small)]:gap-[9px] [:where(&.mx-instrument>span:last-child,&_.mx-instrument>span:last-child)]:min-w-0",
+  "[:where(&.mx-instrument_strong,&_.mx-instrument_strong)]:block [:where(&.mx-instrument_strong,&_.mx-instrument_strong)]:wrap-anywhere [:where(&.mx-instrument_strong,&_.mx-instrument_strong)]:text-[0.75rem] [:where(&.mx-instrument_strong,&_.mx-instrument_strong)]:leading-[1.6] [:where(&.mx-instrument_strong,&_.mx-instrument_strong)]:font-[650]",
+  "phone-viewport:[:where(&.mx-instrument_strong,&_.mx-instrument_strong)]:font-semibold",
 ].join(" ");
 
-export const monogramClass = [
-  "mx-monogram [:where(&)]:grid [:where(&)]:place-items-center [:where(&)]:size-[40px] [:where(&)]:shrink-0 [:where(&)]:overflow-hidden",
-  "[:where(&:not(.mx-company-logo))]:bg-(--mx-soft) [:where(&)]:[border:1px_solid_var(--mx-border)] [:where(&)]:rounded-(--radius-tooltip)",
-  "[:where(&)]:text-[0.75rem] [:where(&)]:font-[650] [:where(&)]:tracking-[-0.5px] [:where(&)]:text-(color:--mx-ink)",
-  "[:where(.mx-instrument-small_&)]:size-[32px] phone-viewport:[:where(&)]:font-semibold",
-  "[:where(&_img)]:size-full [:where(&_img)]:object-contain [:where(&:not(.mx-company-logo)_img)]:p-[5px] [:where(&_img)]:bg-(--mx-surface)",
+const monogramStyles = [
+  "[:where(&.mx-monogram,&_.mx-monogram)]:grid [:where(&.mx-monogram,&_.mx-monogram)]:place-items-center [:where(&.mx-monogram,&_.mx-monogram)]:size-[40px] [:where(&.mx-monogram,&_.mx-monogram)]:shrink-0 [:where(&.mx-monogram,&_.mx-monogram)]:overflow-hidden",
+  "[:where(&.mx-monogram:not(.mx-company-logo),&_.mx-monogram:not(.mx-company-logo))]:bg-(--mx-soft) [:where(&.mx-monogram,&_.mx-monogram)]:[border:1px_solid_var(--mx-border)] [:where(&.mx-monogram,&_.mx-monogram)]:rounded-(--radius-tooltip)",
+  "[:where(&.mx-monogram,&_.mx-monogram)]:text-[0.75rem] [:where(&.mx-monogram,&_.mx-monogram)]:font-[650] [:where(&.mx-monogram,&_.mx-monogram)]:tracking-[-0.5px] [:where(&.mx-monogram,&_.mx-monogram)]:text-(color:--mx-ink)",
+  "[:where(.mx-instrument-small_&.mx-monogram,&_.mx-instrument-small_.mx-monogram)]:size-[32px] phone-viewport:[:where(&.mx-monogram,&_.mx-monogram)]:font-semibold",
+  "[:where(&.mx-monogram_img,&_.mx-monogram_img)]:size-full [:where(&.mx-monogram_img,&_.mx-monogram_img)]:object-contain [:where(&.mx-monogram:not(.mx-company-logo)_img,&_.mx-monogram:not(.mx-company-logo)_img)]:p-[5px] [:where(&.mx-monogram_img,&_.mx-monogram_img)]:bg-(--mx-surface)",
 ].join(" ");
 
-export const instrumentNameClass = [
-  "mx-instrument-name [:where(&)]:block [:where(&)]:text-[0.75rem] [:where(&)]:leading-[1.6]",
-  "[:where(&)]:text-(color:--mx-muted) [:where(&)]:truncate [:where(&)]:max-w-[230px]",
+const instrumentNameStyles = [
+  "[:where(&.mx-instrument-name,&_.mx-instrument-name)]:block [:where(&.mx-instrument-name,&_.mx-instrument-name)]:text-[0.75rem] [:where(&.mx-instrument-name,&_.mx-instrument-name)]:leading-[1.6]",
+  "[:where(&.mx-instrument-name,&_.mx-instrument-name)]:text-(color:--mx-muted) [:where(&.mx-instrument-name,&_.mx-instrument-name)]:truncate [:where(&.mx-instrument-name,&_.mx-instrument-name)]:max-w-[230px]",
 ].join(" ");
+
+// Dense company views can apply the same styles once to their table or list.
+export const companyInstrumentScopeClass = [instrumentStyles, monogramStyles, instrumentNameStyles].join(" ");
+export const instrumentClass = "mx-instrument " + instrumentStyles;
+export const monogramClass = "mx-monogram " + monogramStyles;
+export const instrumentNameClass = "mx-instrument-name " + instrumentNameStyles;
 
 export const rowLinkClass = [
   "mx-row-link [:where(&)]:flex [:where(&)]:items-center [:where(&)]:justify-between [:where(&)]:gap-mx-md [:where(&)]:min-h-[76px]",
@@ -96,8 +102,6 @@ export const chartFooterClass = [
   "mx-chart-footer [:where(&)]:[border-top:1px_solid_var(--mx-border)] [:where(&)]:pt-[15px] [:where(&)]:mt-mx-sm",
   "[:where(&)]:flex [:where(&)]:justify-between [:where(&)]:gap-[12px] [:where(&)]:flex-wrap [:where(&)]:text-[12px] [:where(&)]:text-(color:--mx-muted) [:where(&)]:leading-[1.7]",
 ].join(" ");
-
-export const tableButtonClass = "mx-table-button [:where(&)]:text-left [:where(&)]:[border:0] [:where(&)]:p-0 [:where(&)]:bg-transparent [:where(&)]:text-inherit [:where(&)]:flex [:where(&)]:items-center [:where(&)]:gap-mx-sm [:where(&)]:w-full";
 
 export const chartMetricsClass = [
   "mx-chart-metrics [:where(&)]:mb-[27px]",
