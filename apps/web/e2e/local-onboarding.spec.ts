@@ -127,3 +127,38 @@ for (const trigger of ["retry", "reconnect"] as const) {
     await expect(retry).toHaveCount(0);
   });
 }
+
+test("a failed setup chunk leaves App accounts mounted and can be retried", async ({ page }) => {
+  const base = process.env.DESKTOP_DEMO_QA_URL;
+  test.skip(!base || process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID !== "synthetic-onboarding",
+    "Requires the synthetic first-sync App preview.");
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  await page.route("**/api/backend/local-workspace", route => route.fulfill({ json: {
+    ...state, canConfirm: false, readiness: { status: "not_ready" },
+  } }));
+  let blockSetup = true;
+  let blocked = 0;
+  await page.route("**/_next/static/chunks/*.js", async route => {
+    const response = await route.fetch();
+    if (blockSetup && (await response.text()).includes('"Start first sync"')) {
+      blocked += 1;
+      return route.abort();
+    }
+    await route.fulfill({ response });
+  });
+
+  await page.goto(new URL("/desktop/settings?tab=preferences", base).href);
+  await page.getByRole("tab", { name: "Accounts & data" }).click();
+  const accounts = page.getByRole("heading", { name: /Trading.212 accounts/ });
+  await expect(accounts).toBeVisible();
+  const accountHeading = await accounts.elementHandle();
+  const setup = page.locator("#local-onboarding");
+  await expect(setup).toContainText("Local workspace setup could not be loaded.");
+  expect(blocked).toBeGreaterThan(0);
+
+  blockSetup = false;
+  await setup.getByRole("button", { name: "Try again" }).click();
+  await expect(setup.getByRole("heading", { name: "Set up your local workspace" })).toBeVisible();
+  await expect(setup.getByRole("button", { name: "Start first sync" })).toBeEnabled();
+  expect(await accounts.evaluate((node, original) => node === original, accountHeading)).toBe(true);
+});

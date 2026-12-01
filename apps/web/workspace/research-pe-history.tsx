@@ -1,5 +1,7 @@
 "use client";
 
+import { Disclosure } from "@/components/ui/disclosure";
+import { priceCaveatClass } from "./read-styles";
 import { useLocale, type Locale } from "@/components/locale-provider";
 import type { ResearchLensSnapshot } from "@/lib/types";
 import { useChartColours, type ChartColours } from "@/ui/charts/palette";
@@ -307,9 +309,9 @@ export function PeHistoryChart({ trailing, forward, sales, disclosure }: { trail
         <Empty title={emptyReason} />
       ) : (
         <>
-          {!distribution && <p className="mx-price-caveat text-[12px] text-warning">{t("有效样本不足，暂无分位带", "Not enough observations for a percentile band")}</p>}
-          {latestValue === null && nonPositive && <p className="mx-price-caveat text-[12px] text-warning">{t("最新 EPS 不为正，无法计算 P/E", "Latest EPS is nonpositive; P/E is undefined")}</p>}
-          {latestValue === null && withheld && <p className="mx-price-caveat text-[12px] text-warning">{withheldState}</p>}
+          {!distribution && <p className={priceCaveatClass}>{t("有效样本不足，暂无分位带", "Not enough observations for a percentile band")}</p>}
+          {latestValue === null && nonPositive && <p className={priceCaveatClass}>{t("最新 EPS 不为正，无法计算 P/E", "Latest EPS is nonpositive; P/E is undefined")}</p>}
+          {latestValue === null && withheld && <p className={priceCaveatClass}>{withheldState}</p>}
           {latestValue === null && !nonPositive && !withheld && <p>{isTrailing
             ? t("最新收盘暂无 P/E", "No P/E for the latest close")
             : t("最新存档暂无 P/E", "No P/E for the latest archive date")}</p>}
@@ -326,7 +328,7 @@ export function PeHistoryChart({ trailing, forward, sales, disclosure }: { trail
           />
         </>
       )}
-      {basis !== "sales" && <details className="mx-chart-data mx-valuation-disclosure"><summary className={valuationSummaryClass}>{t("披露时的估值", "Valuation at disclosure")}</summary>{disclosure}</details>}
+      {basis !== "sales" && <Disclosure variant="chart-data" className="mx-valuation-disclosure"><summary className={valuationSummaryClass}>{t("披露时的估值", "Valuation at disclosure")}</summary>{disclosure}</Disclosure>}
     </Panel>
   );
 }

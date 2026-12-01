@@ -1,5 +1,6 @@
 "use client";
 
+import { formHelpClass, rowLinkClass } from "@/ui/workspace-primitives";
 import { WorkspaceDialog } from "./overlay";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { searchInputHints } from "@/components/ui/search-input";
@@ -148,7 +149,7 @@ export function SecurityFinder({
               />
             </InputGroup>
           </form>
-          <CloseButton className="mx-search-close dock-viewport:size-[44px] phone-viewport:min-w-[44px] phone-viewport:min-h-[44px]" iconSize={18} aria-label={t("关闭", "Close")} onClick={onClose} />
+          <CloseButton className="mx-search-close focus-visible:[outline:2px_solid_var(--ring)]! focus-visible:outline-offset-2! forced-colors:focus-visible:outline-[Highlight]! dock-viewport:size-[44px] phone-viewport:min-w-[44px] phone-viewport:min-h-[44px]" iconSize={18} aria-label={t("关闭", "Close")} onClick={onClose} />
         </div>
         <div className="sr-only" role="status">
           {resultCount > 0 ? resultCount + (resultCount === 1 ? t(" 条结果", " result") : t(" 条结果", " results")) : ""}
@@ -156,11 +157,11 @@ export function SecurityFinder({
         {indices.length > 0 && <ul role="list" className="mx-index-search my-3 list-none p-0" aria-label={t("指数", "Indices")}>
           {indices.map((index) => (
             <li key={index.id}>
-              <Link className={cn(buttonVariants({ variant: "ghost" }), "mx-row-link min-h-[76px] w-full justify-between gap-4 px-0")}
+              <Link className={cn(buttonVariants({ variant: "ghost" }), rowLinkClass + " min-h-[76px] w-full justify-between gap-4 px-0")}
                 href={researchIndexHref(index)} data-finder-result onNavigate={onSelectIndex}
                 aria-label={t("查看 ", "Open ") + t(index.nameZh, index.name) + " · " + (index.symbol ?? index.compiler)}>
                 <Instrument ticker={t(index.nameZh, index.name)} name={index.symbol ?? index.compiler} small />
-                <span className="mx-form-help">{t("指数", "Index")}</span>
+                <span className={formHelpClass}>{t("指数", "Index")}</span>
                 <span>{t("查看", "Open")}</span>
               </Link>
             </li>
@@ -178,9 +179,9 @@ export function SecurityFinder({
         ) : results.length ? (
           <ul role="list" className="mx-finder-results mb-0 mt-5 list-none p-0" aria-label={t("股票与基金", "Stocks and funds")}>
             {results.map((r, i) => (
-              <li className="mx-row-link not-last:border-b not-last:border-border" key={r.figi || r.ticker + i}>
+              <li className={rowLinkClass + " not-last:border-b not-last:border-border"} key={r.figi || r.ticker + i}>
                 <Instrument ticker={r.ticker} name={r.name} small />
-                <span className="mx-form-help">{r.exchange}</span>
+                <span className={formHelpClass}>{r.exchange}</span>
                 <Button
                   variant={r.alreadyWatched ? "outline" : "secondary"}
                   data-finder-result

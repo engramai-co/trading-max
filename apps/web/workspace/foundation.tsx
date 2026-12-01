@@ -1,8 +1,10 @@
 "use client";
 
+import { freshnessClass, instrumentClass, instrumentNameClass, monogramClass, numberClass, statusDotClass } from "@/ui/workspace-primitives";
+import { companyLogoClass, loadingShapeClass } from "./read-styles";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { hasOpenDialog, OverlayPopupContainer, WorkspaceDrawer } from "./overlay";
+import { hasOpenDialog, hasWorkspaceDrawer, OverlayPopupContainer, preloadWorkspaceDrawer, readingDrawerLayoutClass, requestWorkspaceDrawer, WorkspaceDialog, WorkspaceDrawer } from "./overlay";
 import { MEDIA_QUERIES } from "@/lib/breakpoints";
 import { useBreakpoint } from "@/lib/hooks";
 import {
@@ -245,13 +247,51 @@ export function Help({
 }) {
   const t = useCopy();
   const [open, setOpen] = useState(false);
+  const [drawerResult, setDrawerResult] = useState<"ready" | "failed">();
   const sheet = useBreakpoint("phone");
   const trigger = useRef<HTMLButtonElement>(null);
+  const pending = useRef<(() => void) | null>(null);
   const close = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const explanation = typeof label === "string"
     ? label + t("说明", " explained")
     : t("查看说明", "Read explanation");
+
+  const cancelPending = useCallback(() => {
+    pending.current?.();
+    pending.current = null;
+  }, []);
+  useLayoutEffect(() => cancelPending, [cancelPending, sheet]);
+
+  const recordDrawerResult = useCallback((loaded: boolean) => {
+    setDrawerResult(loaded ? "ready" : "failed");
+  }, []);
+
+  function togglePhoneHelp() {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    if (pending.current) {
+      cancelPending();
+      return;
+    }
+    if (hasWorkspaceDrawer()) {
+      recordDrawerResult(true);
+      setOpen(true);
+      return;
+    }
+    pending.current = requestWorkspaceDrawer({
+      opener: trigger.current,
+      onReady: loaded => {
+        pending.current = null;
+        recordDrawerResult(loaded !== null);
+        setOpen(true);
+      },
+      onCancel: () => { pending.current = null; },
+    });
+  }
+
   const button = (
     <button
       ref={trigger}
@@ -265,8 +305,11 @@ export function Help({
         : cn(infoTouch, "p-0 border-0 bg-transparent text-[var(--mx-muted)] leading-0 inline-flex items-center justify-center shrink-0 rounded-[50%] [&:is(:hover,[aria-expanded=true])]:text-foreground [&:is(:hover,[aria-expanded=true])]:bg-accent focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[Highlight]")}
       aria-label={triggerLabel ?? (tag ? undefined : explanation)}
       aria-haspopup="dialog"
-      aria-expanded={open}
-      onClick={sheet ? () => setOpen(value => !value) : undefined}
+      aria-expanded={open && (!sheet || drawerResult !== undefined)}
+      onPointerDown={sheet ? preloadWorkspaceDrawer : undefined}
+      onTouchStart={sheet ? preloadWorkspaceDrawer : undefined}
+      onFocus={sheet ? preloadWorkspaceDrawer : undefined}
+      onClick={sheet ? togglePhoneHelp : undefined}
     >
       {triggerContent ?? (tag ? <>{tag}<span className="sr-only"> {explanation}</span></> : <CircleQuestionMark size={16} aria-hidden="true" />)}
     </button>
@@ -276,15 +319,24 @@ export function Help({
     {basis && <DataBasis>{basis}</DataBasis>}
   </OverlayReading>;
 
-  if (sheet) return <>
-    {button}
-    <WorkspaceDrawer open={open} onClose={() => setOpen(false)} title={label} finalFocus={trigger}
-      closeLabel={t("关闭说明", "Close explanation")}
-      className="mx-help-sheet bottom-[max(var(--tm-keyboard-inset,0px),var(--shell-dock-clearance,0px))] max-h-[min(60dvh,var(--tm-drawer-available,100dvh))]" headerClassName="mx-help-sheet-header py-0 ps-4 pe-mx-xs" bodyClassName="mx-help-sheet-body flex flex-col overflow-hidden">
-      {reading}
-    </WorkspaceDrawer>
-  </>;
-  return <Popover open={open} onOpenChange={setOpen} modal="trap-focus">
+  if (sheet) {
+    const failed = drawerResult === "failed";
+    const Surface = failed ? WorkspaceDialog : WorkspaceDrawer;
+    return <>
+      {button}
+      {(open || drawerResult !== undefined) && <Surface open={open} onClose={() => setOpen(false)} title={label} finalFocus={trigger}
+        {...(failed ? {} : { animateInitialOpen: true, drawerClassName: readingDrawerLayoutClass, onLoadSettled: recordDrawerResult })}
+        closeLabel={t("关闭说明", "Close explanation")}
+        className="mx-help-sheet"
+        headerClassName="mx-help-sheet-header py-0 ps-4 pe-mx-xs" bodyClassName="mx-help-sheet-body flex flex-col overflow-hidden">
+        {reading}
+      </Surface>}
+    </>;
+  }
+  return <Popover open={open} onOpenChange={next => {
+    if (next) setDrawerResult(undefined);
+    setOpen(next);
+  }} modal="trap-focus">
     <PopoverTrigger render={button} />
     <PopoverContent className={helpPopoverClass} aria-labelledby={titleId}
       anchor={anchor} align="start" sideOffset={8} initialFocus={close} finalFocus={trigger}>
@@ -484,7 +536,7 @@ export function Metric({
         {label}
         {help && <Help label={helpLabel ?? label} basis={helpBasis}>{help}</Help>}
       </div>
-      <div className={cn("mx-number [max-inline-size:100%] wrap-break-word", tone && "mx-" + tone)}>
+      <div className={cn(numberClass + " [max-inline-size:100%] wrap-break-word", tone && "mx-" + tone)}>
         <span
           key={changes}
           className="mx-number-value data-changed:inline-block motion-safe:data-changed:animate-[mx-number-in_180ms_var(--mx-ease)] motion-reduce:data-changed:animate-[mx-fade_160ms_var(--mx-ease)]"
@@ -551,13 +603,17 @@ export function Empty({
 }
 
 /** Start empty even when a newly mounted panel is already in an error state. */
-export function StatusMessage({ message, className = "sr-only" }: { message?: string; className?: string }) {
+export function StatusMessage({ message, className = "sr-only", currentOnly = false }: {
+  message?: string; className?: string; currentOnly?: boolean;
+}) {
   const [announced, setAnnounced] = useState<string>();
   useEffect(() => {
     const timer = window.setTimeout(() => setAnnounced(message), 100);
     return () => window.clearTimeout(timer);
   }, [message]);
-  return <span className={className} role="status" aria-atomic="true">{announced}</span>;
+  return <span className={className} role="status" aria-atomic="true">
+    {!currentOnly || message === announced ? announced : undefined}
+  </span>;
 }
 
 const ReadScopeLabel = createContext<string | undefined>(undefined);
@@ -610,14 +666,24 @@ export function LoadingStatus({ label }: { label: string }) {
   useEffect(() => scheduleLoadingStatus(() => setVisible(true)), []);
   return (
     <div className="mx-loading-status absolute inset-0 z-1 grid place-items-center text-muted-foreground text-[.8125rem] pointer-events-none [.mx-research-page>&]:top-[244px] [.mx-research-page>&]:bottom-auto [.mx-research-page>&]:h-[115px]">
-      <span className="mx-loading-message invisible animate-[tm-reveal-read-placeholder_0s_800ms_forwards] px-mx-sm py-1 rounded-[4px] bg-card" aria-hidden="true">{label}</span>
+      <span className="mx-loading-message invisible animate-read-message px-mx-sm py-1 rounded-[4px] bg-card" aria-hidden="true">{label}</span>
       <span className="sr-only" role="status">{visible ? label : ""}</span>
     </div>
   );
 }
 
-export const loadingShapeClass = "mx-loading-shape rounded-(--radius-tooltip) [.mx-plot-loading_&]:h-full";
+export { loadingShapeClass } from "./read-styles";
 const tablePlaceholderClass = "[background:linear-gradient(var(--mx-placeholder)_0_0)_0_8px/100%_80px_no-repeat,repeating-linear-gradient(to_bottom,transparent_0_41px,var(--mx-placeholder)_41px_42px)_0_108px/100%_70%_no-repeat]";
+const loadingMinimum = {
+  generic: undefined,
+  compact: "[:where(&)]:min-h-[100px]",
+  chart: undefined,
+  summary: "[:where(&)]:min-h-[114px]",
+  review: "[:where(&)]:min-h-[330px]",
+  holdings: "[:where(&)]:min-h-[280px]",
+  research: "[:where(&)]:min-h-[348px]",
+  sectors: undefined,
+};
 const loadingBackground = {
   generic: "",
   compact: "",
@@ -641,7 +707,9 @@ export function Pending({ compact = false, shape, label, height, quiet = false, 
   const t = useCopy();
   const variant = shape ?? (compact ? "compact" : "generic");
   return (
-    <div className={cn(`mx-loading mx-loading-${variant} [.mx-plot-loading_&]:h-full`, className)}
+    <div className={cn(`mx-loading mx-loading-${variant}`,
+      "relative [.mx-plot-loading_&]:h-full [.mx-plot-loading_&]:min-h-0",
+      loadingMinimum[variant] ?? "[:where(&)]:min-h-[244px]", className)}
       style={{ minHeight: height }}>
       <Skeleton className={cn(loadingShapeClass, loadingBackground[variant])} />
       {!quiet && <LoadingStatus label={label ?? t("正在读取数据…", "Loading data…")} />}
@@ -737,10 +805,10 @@ export function Freshness({
       ? formatDate(date, locale, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" })
       : formatDateTime(date, locale, timeZone)
     : t("尚未更新", "Awaiting update");
-  const content = <><span className="mx-status-dot" aria-hidden="true" />{copy}{" "}{displayDate}</>;
+  const content = <><span className={statusDotClass} aria-hidden="true" />{copy}{" "}{displayDate}</>;
   return date
-    ? <time className="mx-freshness" dateTime={date}>{content}</time>
-    : <span className="mx-freshness">{content}</span>;
+    ? <time className={freshnessClass} dateTime={date}>{content}</time>
+    : <span className={freshnessClass}>{content}</span>;
 }
 export { TextLink } from "@/components/ui/text-link";
 const segmentsTrackClass = [
@@ -1011,9 +1079,20 @@ export function Tabs<T extends string>({
     </TabsList>
   );
 }
+const factsClass = [
+  "mx-facts [:where(&)]:m-0 [&>div]:items-baseline [&>div]:justify-between [&_dt]:text-[var(--mx-muted)] [&_dd]:wrap-anywhere",
+  "[:where(&>div)]:flex [:where(&>div)]:gap-mx-lg [:where(&>div)]:py-[13px] [:where(&>div)]:[padding-inline:0] [:where(&>div)]:text-[0.75rem]",
+  "[:where(&>div:not(:last-child))]:[border-bottom:1px_solid_var(--mx-border)]",
+  "[:where(&_dd)]:m-0 [:where(&_dd)]:font-[550] [:where(&_dd)]:text-right [:where(&_dd>.mx-muted)]:font-normal",
+  "[:where(&_dd_small)]:block [:where(&_dd_small)]:mt-[2px] [:where(&_dd_small)]:text-[0.75rem] [:where(&_dd_small)]:font-normal [:where(&_dd_small)]:text-(color:--mx-muted)",
+  "phone-viewport:[:where(&>div)]:gap-[15px] phone-viewport:[:where(&>div)]:text-[12px]",
+  "phone-viewport:[:where(.mx-page_&_dt)]:text-(length:--mx-text-label) phone-viewport:[:where(.mx-page_&_dd)]:text-(length:--mx-text-body)",
+  "phone-viewport:[:where(.mx-page_&_:is(dt,dd))]:font-medium phone-viewport:[:where(.mx-page_&_:is(dt,dd))]:leading-[1.5]",
+].join(" ");
+
 export function Facts({ rows, className }: { rows: Array<[ReactNode, ReactNode]>; className?: string }) {
   return (
-    <dl className={cn("mx-facts [&>div]:items-baseline [&>div]:justify-between [&_dt]:text-[var(--mx-muted)] [&_dd]:wrap-anywhere", className)}>
+    <dl className={cn(factsClass, className)}>
       {rows.map(([label, value], index) => (
         <div key={index}>
           <dt>{label}</dt>
@@ -1029,7 +1108,7 @@ export function companyLogoSrc(ticker: string, isin?: string | null) {
 }
 function SecurityMark({ ticker, isin }: { ticker: string; isin?: string | null }) {
   return (
-    <Avatar appearance="logo" className="mx-monogram mx-company-logo" aria-hidden="true">
+    <Avatar appearance="logo" className={monogramClass + " " + companyLogoClass} aria-hidden="true">
       <AvatarImage
         className="rounded-none object-contain data-[error]:hidden data-[loading]:invisible"
         src={companyLogoSrc(ticker, isin)}
@@ -1062,11 +1141,11 @@ export function Instrument({
   isin?: string | null;
 }) {
   return (
-    <div className={"mx-instrument" + (small ? " mx-instrument-small" : "")}>
+    <div className={instrumentClass + (small ? " mx-instrument-small" : "")}>
       <SecurityMark key={ticker + (isin ?? "")} ticker={ticker} isin={isin} />
       <span>
         <strong>{ticker}{listing && <span className="mx-instrument-listing"> · {listing}</span>}</strong>
-        {name && <span className="mx-instrument-name">{name}</span>}
+        {name && <span className={instrumentNameClass}>{name}</span>}
         {detail}
       </span>
     </div>

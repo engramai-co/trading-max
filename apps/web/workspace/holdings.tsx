@@ -1,6 +1,8 @@
 "use client";
 
-import { compactTableClass, tableModeProbeClass, tableVariantsClass } from "@/components/ui/table-styles";
+import { metricGridClass, toolbarClass } from "@/ui/workspace-primitives";
+import { compactTableClass, tableModeProbeClass, tableVariantsClass, compactHoldingsClass } from "@/components/ui/table-styles";
+import { freshnessGroupClass } from "./read-styles";
 import { Card } from "@/components/ui/card";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceSheet } from "./overlay";
@@ -223,7 +225,7 @@ function Positions() {
   return (
     <>
           <Card as="div" className="mx-holdings-summary phone-viewport:border-transparent phone-viewport:bg-transparent">
-            <div className="mx-toolbar mb-[24px] phone-viewport:mb-(--mx-space-heading) phone-viewport:items-center phone-viewport:gap-(--mx-space-group)">
+            <div className={toolbarClass + " mb-[24px] phone-viewport:mb-(--mx-space-heading) phone-viewport:items-center phone-viewport:gap-(--mx-space-group)"}>
               <SelectPicker
                 aria-label={t("选择账户", "Choose account")}
                 intrinsic
@@ -241,14 +243,14 @@ function Positions() {
                   { value: "B", label: accountName(profile, "B") },
                 ]}
               />
-              <span className="mx-freshness-group">
+              <span className={freshnessGroupClass}>
                 <Freshness date={summary?.asOf ?? query.data?.brokerAsOf} />
                 {failure && <UpdateFailure {...failure} />}
               </span>
             </div>
             {!query.data ? <Pending shape="summary" height={68} quiet />
               : <div className={[
-                "mx-metric-grid mx-metric-lead phone-viewport:flex phone-viewport:flex-wrap phone-viewport:gap-(--mx-space-group)",
+                metricGridClass + " mx-metric-lead phone-viewport:flex phone-viewport:flex-wrap phone-viewport:gap-(--mx-space-group)",
                 "phone-viewport:[&>.mx-metric]:flex-[1_1_0] phone-viewport:[&>.mx-metric]:[max-inline-size:100%]",
                 "phone-viewport:[&>.mx-metric:first-child]:grow-[1.3] phone-viewport:[&>.mx-metric:first-child_.mx-number]:text-(length:--mx-text-figure)",
                 "phone-viewport:[&_.mx-number-value]:inline-block phone-viewport:[&_.mx-number-value]:[inline-size:max-content] phone-viewport:[&_.mx-number-value]:[max-inline-size:100%] phone-viewport:[&_.mx-number-value]:break-all",
@@ -271,7 +273,7 @@ function Positions() {
           <Panel className={"mx-holdings-list " + tableVariantsClass}>
             <span className={tableModeProbeClass} ref={setRecordProbe} aria-hidden="true" />
             <span className="sr-only" id={weightBasisId}>{weightBasis}</span>
-            <div className="mx-toolbar mb-[22px] phone-viewport:mb-(--mx-space-heading)">
+            <div className={toolbarClass + " mb-[22px] phone-viewport:mb-(--mx-space-heading)"}>
               <SearchInput
                 className="mx-search-input w-[260px] max-w-full phone-viewport:w-full"
                 ref={searchInput}
@@ -474,7 +476,7 @@ function Positions() {
                       </TableRow>
                     ))}
                   </TableBody>
-                </Table> : <div className={"mx-mobile-holdings mx-holdings-active [&.mx-holdings-active]:flex print:flex-col " + compactTableClass}>
+                </Table> : <div className={compactHoldingsClass + " mx-holdings-active [&.mx-holdings-active]:flex " + compactTableClass}>
                   {visibleRows.map((h) => (
                     <button
                       type="button"

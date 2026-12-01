@@ -1,5 +1,6 @@
 "use client";
 
+import { textLinkClass } from "@/ui/workspace-primitives";
 import dynamic from "next/dynamic";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { X } from "lucide-react";
@@ -49,8 +50,11 @@ const isApplePlatform = () => /Macintosh|MacIntel|iPhone|iPad|iPod/i.test(naviga
 export function AssistantEntry() {
   const { open, toggle } = useAssistant();
   const apple = useSyncExternalStore(subscribePlatform, isApplePlatform, () => false);
-  return <Button variant="ghost" data-assistant-trigger className="mx-assistant-trigger" aria-expanded={open} aria-controls="mx-assistant-panel" aria-keyshortcuts={apple ? "Meta+J" : "Control+J"} onClick={toggle}>
-    <span aria-hidden="true">✦</span> {ASSISTANT_NAME} <kbd>{apple ? "⌘J" : "Ctrl+J"}</kbd>
+  return <Button variant="ghost" data-assistant-trigger className="mx-assistant-trigger [.mx-topbar_&]:gap-mx-xs! [.mx-topbar_&]:px-mx-sm! [.mx-topbar_&]:py-px-4! [.mx-topbar_&]:text-muted-foreground!
+      [.mx-topbar_&]:aria-expanded:[background:var(--accent)]! [.mx-topbar_&]:aria-expanded:text-foreground!
+      [.mx-topbar_&]:focus-visible:[outline:2px_solid_var(--ring)]! [.mx-topbar_&]:focus-visible:outline-offset-2!
+      forced-colors:[.mx-topbar_&]:focus-visible:outline-[Highlight]!" aria-expanded={open} aria-controls="mx-assistant-panel" aria-keyshortcuts={apple ? "Meta+J" : "Control+J"} onClick={toggle}>
+    <span aria-hidden="true">✦</span> {ASSISTANT_NAME} <kbd className="[border:1px_solid_var(--border-strong)] rounded-[4px] px-px-3 [font-family:inherit] [font-feature-settings:inherit] [font-variation-settings:inherit] text-[0.75rem] dock-viewport:hidden">{apple ? "⌘J" : "Ctrl+J"}</kbd>
   </Button>;
 }
 export function AssistantPanel({ page, scopeLabel, searchOpen, overlay }: { overlay: boolean; page: string; scopeLabel: string; searchOpen: boolean }) {
@@ -219,7 +223,7 @@ export function AssistantPanel({ page, scopeLabel, searchOpen, overlay }: { over
           <p><StatusMessage className="" message={pending ? t("正在检查连接…","Checking connection…") : settingsIssue
             ? errorLabel(code ?? "assistant_unavailable", t) : t("暂时无法检查连接。", "Could not check the connection.")} /></p>
           {!pending && (settingsIssue
-            ? <Link tabIndex={0} href="/settings?tab=assistant" prefetch={false} onClick={close} className="mx-text-link">{t("打开设置","Open Settings")}</Link>
+            ? <Link tabIndex={0} href="/settings?tab=assistant" prefetch={false} onClick={close} className={textLinkClass}>{t("打开设置","Open Settings")}</Link>
             : <Button tabIndex={0} variant="secondary" onClick={retryStatus}>{t("重试", "Retry")}</Button>)}
         </div>
       </>}

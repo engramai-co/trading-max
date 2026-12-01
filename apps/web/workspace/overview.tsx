@@ -16,6 +16,8 @@
  *   DESIGN.md, and every shipping raster carrying its provenance.
  */
 
+import { metricGridClass, periodControlClass } from "@/ui/workspace-primitives";
+import { dataBodyClass, freshnessGroupClass, loadingShapeClass } from "./read-styles";
 import { ArrowRight, ChartLine } from "lucide-react";
 import Link from "./link";
 import { Fragment, useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -62,11 +64,8 @@ import { ReadingBoundary, useReadingBoundary } from "@/ui/charts/reading";
 import { usePublicationFailure, useUnavailablePublicationRetry } from "@/ui/publication-provider";
 import { useCurrentDay } from "./current-day";
 import { DemoAsOf, useDemonstration } from "./demonstration";
-import {
-  fetchLocalWorkspaceStatus,
-  LOCAL_ONBOARDING_QUERY_KEY,
-  LocalOnboarding,
-} from "./local-onboarding";
+import { fetchLocalWorkspaceStatus, LOCAL_ONBOARDING_QUERY_KEY } from "./local-onboarding-query";
+import { LocalOnboarding } from "./local-onboarding";
 import { OverviewHoldings } from "./overview-holdings";
 import { hasOverviewAccountData, useOverviewLayout, useSaveOverviewLayout } from "./overview-layout";
 import { overviewLedgerRows, overviewScopedHoldings } from "./overview-holdings-data";
@@ -154,7 +153,7 @@ function CitedAccountBalances({ snapshotId, scope }: { snapshotId: string | null
     action={balance?.asOf ? <Freshness date={balance.asOf} /> : undefined}>
     {enabled && query.isFetching ? <Pending shape="summary" quiet /> : !balance ? (
       <p role="status" data-cited-account="">{t("引用的快照已不可用", "Cited publication unavailable")}</p>
-    ) : <div className="mx-metric-grid mx-metric-lead" data-cited-account="">
+    ) : <div className={metricGridClass + " mx-metric-lead"} data-cited-account="">
       <Metric large label={scope === "cfd" ? t("已实现现金权益", "Realised cash equity") : t("账户价值", "Account value")}
         value={currency(balance.totalValueGbp, "GBP", 2)} />
       {balance.cashGbp != null && <Metric label={t("现金", "Cash balance")} value={currency(balance.cashGbp, "GBP", 2)} />}
@@ -338,7 +337,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
               onChange={(v) => update({ scope: v === "total" ? null : v })}
             />
             {(!initialError || summaryFailure) && (
-              <span className="mx-freshness-group [max-inline-size:60cqi] [@media(max-width:400px)]:[.mx-summary-top:lang(en)>&]:[justify-self:start] [@media(max-width:400px)]:[.mx-summary-top:lang(en)>&]:[max-inline-size:100%]">
+              <span className={freshnessGroupClass + " [max-inline-size:60cqi] [@media(max-width:400px)]:[.mx-summary-top:lang(en)>&]:[justify-self:start] [@media(max-width:400px)]:[.mx-summary-top:lang(en)>&]:[max-inline-size:100%]"}>
                 {initialWaiting ? offline ? <span className={waitingAsOfClass}>{offlineLabel}</span>
                     : <WaitingAsOf label={t("正在读取账户价值…", "Loading account value…")} />
                   : initialError ? null
@@ -435,7 +434,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
         ? <div className={briefReservation}><OverviewBrief snapshot={data.runId} scope={scope} /></div>
         : briefWaiting &&
           <div className={briefReservation} aria-hidden="true">
-            <Skeleton className="mx-loading-shape [min-block-size:inherit] rounded-(--radius-tooltip)" />
+            <Skeleton className={loadingShapeClass + " [min-block-size:inherit]"} />
           </div>}
     </div></ReadingBoundary.Provider>
   );
@@ -472,7 +471,7 @@ function Attention({ items }: { items: AttentionItem[] }) {
     return zh ? `账户数据 ${hours} 小时未更新` : `No account update for ${hours} ${hours === 1 ? "hour" : "hours"}`;
   };
   return (
-    <nav className="mx-attention mt-mx-lg flex flex-wrap items-center gap-[8px] phone-viewport:mt-(--mx-space-group) phone-viewport:pointer-coarse:mt-[12px] [@media(max-width:700px)]:mx-[-4px] [@media(max-width:700px)]:[margin-block-end:-8px] [@media(max-width:700px)]:flex-nowrap [@media(max-width:700px)]:[scroll-snap-type:x_proximity] [@media(max-width:700px)]:overflow-x-auto [@media(max-width:700px)]:p-[4px] [@media(max-width:700px)]:scroll-px-[4px] [@media(max-width:700px)]:[scrollbar-width:thin] [@media(max-width:700px)]:[scrollbar-color:var(--scrollbar-thumb)_var(--scrollbar-track)]" aria-label={t("需要关注", "Needs attention")}>
+    <nav className="mx-attention mt-mx-lg flex flex-wrap items-center gap-[8px] phone-viewport:mt-(--mx-space-group) phone-viewport:pointer-coarse:mt-[12px] [@media(max-width:700px)]:mx-[-4px] [@media(max-width:700px)]:[margin-block-end:-8px] [@media(max-width:700px)]:flex-nowrap [@media(max-width:700px)]:[scroll-snap-type:x_proximity] [@media(max-width:700px)]:overflow-x-auto [@media(max-width:700px)]:p-[4px] [@media(max-width:700px)]:scroll-px-[4px] [@media(max-width:700px)]:[&::-webkit-scrollbar]:[block-size:4px] [@media(max-width:700px)]:[&::-webkit-scrollbar-thumb]:rounded-(--radius-control) [@media(max-width:700px)]:[&::-webkit-scrollbar-thumb]:bg-(--scrollbar-thumb) [@media(max-width:700px)]:[scrollbar-width:thin] [@media(max-width:700px)]:[scrollbar-color:var(--scrollbar-thumb)_var(--scrollbar-track)]" aria-label={t("需要关注", "Needs attention")}>
       {items.map((item) =>
         item.kind === "refresh" ? (
           <Link key="refresh" href="/health" data-slot="button" className={attentionButton}>
@@ -553,7 +552,7 @@ function OverviewLead({ selection, data, failed, retained, dayAttribution, windo
     return failed ? null : (
       <div className={cn(overviewLead, summaryReservation, "mx-overview-lead-pending phone-viewport:block")} aria-hidden="true">
         <Skeleton className={cn(
-          "mx-loading-shape rounded-(--radius-tooltip) phone-viewport:[min-block-size:calc(var(--mx-action-size)+1.12*var(--mx-overview-lead-font)+var(--mx-space-tight))]",
+          loadingShapeClass + " phone-viewport:[min-block-size:calc(var(--mx-action-size)+1.12*var(--mx-overview-lead-font)+var(--mx-space-tight))]",
           "phone-viewport:[background:linear-gradient(var(--mx-placeholder)_0_0)_0_2px/14%_12px_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_0_24px/52%_38px_no-repeat]",
         )} />
         <Skeleton className={estimatePlaceholder} />
@@ -678,7 +677,7 @@ function OverviewHistory({
       help={<HistoryHelp />}
       helpAnchor={figureAnchor}
       action={
-        <div className="mx-period-control phone-viewport:contents phone-viewport:[container:none] phone-viewport:[&>.mx-period-span]:col-start-2">
+        <div className={periodControlClass + " phone-viewport:contents phone-viewport:[container:none] phone-viewport:[&>.mx-period-span]:col-start-2"}>
           <PeriodSpan points={initialWaiting ? [] : points} reserve />
           {failure && <UpdateFailure {...failure} showRetry />}
           <DashboardRanges label={t("图表区间", "Chart range")} value={requestedRange} onChange={onRange} />
@@ -711,7 +710,7 @@ function OverviewHistory({
           <InlineRetry label={unavailable} retry={retry} />
         </div>
       ) : (
-        <div className="mx-data-body" aria-busy={waiting && !failed || undefined}>
+        <div className={dataBodyClass + " flex flex-col"} aria-busy={waiting && !failed || undefined}>
           {range !== requestedRange && <p className="mx-prior-range mt-0 mx-0 mb-2 text-[var(--mx-muted)] text-[12px]">
             {t("当前显示 ", "Showing ")}{rangeName(range, t("全部", "all"))}
           </p>}

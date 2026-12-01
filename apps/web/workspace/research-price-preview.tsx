@@ -1,5 +1,7 @@
 "use client";
 
+import { chartFooterClass, textLinkClass } from "@/ui/workspace-primitives";
+import { priceCaveatClass } from "./read-styles";
 import { useResearchChartWindow } from "./assistant/context";
 import Link from "./link";
 import { useBreakpoint } from "@/lib/hooks";
@@ -44,7 +46,7 @@ export function PricePreview({ ticker, query, summary, pending = false }: {
       className="mx-price-diagnosis-preview"
       action={<>
         {query.isRefetchError && <UpdateFailure updatedAt={query.dataUpdatedAt} retry={query.refetch} />}
-        <Link className="mx-text-link" href={`/research?${new URLSearchParams({ ticker, view: "technical", priceRange: "3M", priceStyle: "candles" })}`}>
+        <Link className={textLinkClass} href={`/research?${new URLSearchParams({ ticker, view: "technical", priceRange: "3M", priceStyle: "candles" })}`}>
           {t("价格与技术", "Price & technicals")}
         </Link>
       </>}
@@ -60,7 +62,7 @@ export function PricePreview({ ticker, query, summary, pending = false }: {
             <Empty title={t("暂无价格数据", "Price history unavailable")} />
           ) : (
             <>
-              {!candles && <p className="mx-price-caveat text-[12px] text-warning" role="status">{t("暂无 OHLC，仅显示收盘价", "OHLC unavailable; closing prices shown")}</p>}
+              {!candles && <p className={priceCaveatClass} role="status">{t("暂无 OHLC，仅显示收盘价", "OHLC unavailable; closing prices shown")}</p>}
               <Plot
                 research
                 height={height}
@@ -110,7 +112,7 @@ export function PricePreview({ ticker, query, summary, pending = false }: {
                   }] : [])],
                 })}
               />
-              <div className="mx-chart-footer">{formatDateSpan(points[0].date, latest.date, locale)}</div>
+              <div className={chartFooterClass}>{formatDateSpan(points[0].date, latest.date, locale)}</div>
             </>
           )}
         </div>

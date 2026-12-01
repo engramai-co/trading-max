@@ -1,31 +1,6 @@
-.mx-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 22px;
-  align-items: start;
-}
-.mx-grid-three {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-.mx-metric-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 22px;
-}
-/* The first figure in a strip leads; the rest support it at a smaller size. */
-.mx-metric-grid.mx-metric-lead > .mx-metric:not(:first-child) .mx-number {
-  font-size: clamp(18px, 1.6vw, 23px);
-  letter-spacing: -0.5px;
-}
+/* Semantic colour hooks also used by chart-rendered marks. */
 .mx-muted {
   color: var(--mx-muted);
-}
-/* A change beside its amount, such as today's percentage. */
-.mx-metric-change {
-  margin-left: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: 0;
 }
 .mx-up {
   color: var(--mx-up);

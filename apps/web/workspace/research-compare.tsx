@@ -1,5 +1,7 @@
 "use client";
 
+import { chartFooterClass, metricGridClass, toolbarClass } from "@/ui/workspace-primitives";
+import { Disclosure } from "@/components/ui/disclosure";
 import { financialTableClass } from "./research-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceDialog } from "./overlay";
@@ -250,7 +252,7 @@ export function ResearchComparison({
         className="mx-research-compare-dialog"
         width="min(1200px, 96vw)"
       >
-        <div className="mx-toolbar">
+        <div className={toolbarClass}>
           <SearchMultiPicker
             revealLabels
             canRemove={(option) => option.value !== ticker}
@@ -406,7 +408,7 @@ export function ResearchComparison({
                 readout={returnsReadout}
                 option={(c) => compareReturnsOption(c, tickers, dates, returnSeries, locale)}
               />
-              <div className="mx-chart-footer">
+              <div className={chartFooterClass}>
                 <span>{formatDateSpan(dates[0], dates.at(-1), locale)}</span>
                 <span>{prices[0].data?.currency}</span>
               </div>
@@ -419,7 +421,7 @@ export function ResearchComparison({
             </>
           )}
         </Panel>
-        <details>
+        <Disclosure>
           <summary>{t("比较口径", "Comparison basis")}</summary>
           <p>
             {t(
@@ -427,7 +429,7 @@ export function ResearchComparison({
               "TTM uses each company's latest complete four quarters, with endpoints shown above. Annual periods match fiscal-year labels. Current-price multiples use the selected financial period; they are not historical multiples. Unmatched currencies and missing data are not ranked.",
             )}
           </p>
-        </details>
+        </Disclosure>
       </WorkspaceDialog>
     </>
   );
@@ -440,7 +442,7 @@ function FactsEnd({
   values: number[];
 }) {
   return (
-    <div className="mx-metric-grid">
+    <div className={metricGridClass}>
       {tickers.map((ticker, i) => (
         <div key={ticker}>
           <strong>{ticker}</strong>

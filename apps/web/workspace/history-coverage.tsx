@@ -1,5 +1,6 @@
 "use client";
 
+import { periodSpanClass } from "@/ui/workspace-primitives";
 import { useLocale } from "@/components/locale-provider";
 import type { ReactNode } from "react";
 import type { NavPoint } from "@/lib/types";
@@ -37,8 +38,8 @@ export function periodSpan(points: Array<Pick<NavPoint, "date">>, locale: Locale
 export function PeriodSpan({ points, reserve = false }: { points: Array<Pick<NavPoint, "date">>; reserve?: boolean }) {
   const { locale, timeZone } = useLocale();
   const span = periodSpan(points, locale, timeZone);
-  return span ? <span className="mx-period-span">{span}</span> : reserve
-    ? <span className="mx-period-span mx-period-span-reserved min-w-[86px]" aria-hidden="true">&nbsp;</span>
+  return span ? <span className={periodSpanClass}>{span}</span> : reserve
+    ? <span className={periodSpanClass + " mx-period-span-reserved min-w-[86px]"} aria-hidden="true">&nbsp;</span>
     : null;
 }
 

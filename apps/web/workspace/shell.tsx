@@ -503,7 +503,7 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
       >
         <Ellipsis size={20} aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent portalContainer={popupContainer} align="end" className={"mx-more-menu w-[220px] " + menuContent}>
+      <DropdownMenuContent portalContainer={popupContainer} align="end" className={"mx-more-menu w-[220px] [:where(&_[data-slot=dropdown-menu-item][aria-current])]:bg-accent [:where(&_[data-slot=dropdown-menu-item][aria-current])]:text-accent-foreground [:where(&_[data-slot=dropdown-menu-item][aria-current])]:font-semibold " + menuContent}>
         {navigation.filter((n) => n.group === 2).map((n) => (
           <DropdownMenuItem
             key={n.href}
@@ -602,7 +602,7 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
         </div>
 
       </aside>
-      <div className="mx-content ms-(--shell-rail-width) [padding-block-end:var(--shell-dock-clearance)] print:[margin-inline:0] print:[padding-block-end:0]" inert={assistantOverlay || undefined}>
+      <div className="mx-content ms-(--shell-rail-width) desktop:[@media_screen]:[.mx-app[data-assistant-open]_&]:[margin-inline-end:var(--mx-assistant-dock-width)] [padding-block-end:var(--shell-dock-clearance)] print:[margin-inline:0] print:[padding-block-end:0]" inert={assistantOverlay || undefined}>
         <header className={topbar} ref={topbarRef}>
           <div className="mx-topbar-title [min-inline-size:0] flex-[1] text-[0.8125rem]">
             <span className="mx-topbar-workspace hidden">

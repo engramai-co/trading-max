@@ -13,7 +13,7 @@ const readingStyles: Record<string, string> = {
   "mx-reading-primary": "flex min-w-0 flex-wrap items-baseline gap-x-2",
   "mx-reading-label": "me-auto inline-flex min-w-0 items-center gap-1.5 wrap-anywhere text-muted-foreground",
   "mx-reading-value": "max-w-full overflow-x-auto text-base font-semibold whitespace-nowrap [.mx-chart-popup_&]:overflow-visible [.mx-chart-popup_&]:whitespace-normal [.mx-chart-popup_&]:wrap-anywhere",
-  "mx-reading-detail": "font-medium whitespace-nowrap [.mx-chart-popup_&]:max-w-full [.mx-chart-popup_&]:whitespace-normal [.mx-chart-popup_&]:wrap-anywhere",
+  "mx-reading-detail": "[:where(&)]:m-0 font-medium whitespace-nowrap [.mx-chart-popup_&]:max-w-full [.mx-chart-popup_&]:whitespace-normal [.mx-chart-popup_&]:wrap-anywhere",
   "mx-reading-group": "m-0 grid gap-1 [&+.mx-reading-group]:mt-1 data-[columns=2]:grid-cols-2 data-[columns=2]:gap-x-4",
   "mx-reading-ohlc": "m-0 grid grid-cols-2 gap-x-4 gap-y-1",
   "mx-reading-row": "grid min-w-0 grid-cols-[minmax(0,1fr)_fit-content(72%)] items-baseline gap-3 [&>dt]:inline-flex [&>dt]:min-w-0 [&>dt]:items-center [&>dt]:gap-1.5 [&>dt]:wrap-anywhere [&>dt]:text-muted-foreground [&>dd]:m-0 [&>dd]:min-w-0 [&>dd]:overflow-x-auto [&>dd]:text-end [&>dd]:font-medium [&>dd]:whitespace-nowrap [.mx-chart-popup_&]:[&>dd]:overflow-visible [.mx-chart-popup_&]:[&>dd]:whitespace-normal [.mx-chart-popup_&]:[&>dd]:wrap-anywhere [.mx-reading-tooltip_&]:grid-cols-[max-content_minmax(0,1fr)] [&>dd>.mx-reading-detail]:ms-1.5",

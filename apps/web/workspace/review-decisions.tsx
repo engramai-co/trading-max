@@ -1,5 +1,8 @@
 "use client";
 
+import { metricGridClass, rowLinkClass, rowValueClass, textLinkClass } from "@/ui/workspace-primitives";
+import { Disclosure } from "@/components/ui/disclosure";
+import { threeMetricGridClass } from "./read-styles";
 import { quoteValue } from "./financial-values";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -368,7 +371,7 @@ function DecisionEntry({
   return (
     <div ref={entry} className="mx-decision-entry relative">
       <Link ref={link} href={href} className={cn(
-        "mx-row-link @container grid grid-cols-[minmax(0,1fr)_auto_20px] gap-x-[16px] gap-y-[6px]",
+        rowLinkClass + " @container grid grid-cols-[minmax(0,1fr)_auto_20px] gap-x-[16px] gap-y-[6px]",
         "phone-viewport:gap-y-(--mx-space-group) phone-viewport:gap-x-(--mx-space-items)",
         "[&>svg]:justify-self-end [&>svg]:text-(--mx-muted)",
         "[border-bottom:1px_solid_var(--mx-border)] [.mx-decision-entry:last-child>&]:[border-bottom:0]",
@@ -488,7 +491,7 @@ export function DecisionRow({ row, horizon, days = 20, sided = false }: { row: T
       </SecurityPeek>
       {/* In a narrow row, the date and amount wrap under the security and effect. */}
       <span className={cn(
-        "mx-row-value [@container_(max-width:440px)]:contents",
+        rowValueClass + " [@container_(max-width:440px)]:contents",
         "mx-" + effectTone(effect),
       )}>
         <span className={state ? "mx-muted" : undefined}>{state ?? signedMoney(effect)}</span>
@@ -792,7 +795,7 @@ export function DecisionTimeline({ rows, horizon, days, focus, onPick, accountOf
           { label: t("日期", "Date"), value: ({ row }) => formatCalendarDate(row.date, locale) },
           { label: t("决定", "Decision"), value: ({ row }) => {
             const name = decisionName(row, t, locale);
-            return decisionUrl ? <Link className="mx-text-link" href={decisionUrl(row)}>{name}</Link> : name;
+            return decisionUrl ? <Link className={textLinkClass} href={decisionUrl(row)}>{name}</Link> : name;
           } },
           ...(recordsAccountOf ? [{ label: t("账户", "Account"), value: ({ row }: (typeof marks)[number]) => recordsAccountOf(row) }] : []),
           { label: t("结果 · GBP", "Outcome · GBP"), numeric: true, value: ({ row }) => signedMoney(decisionEffect(row, horizon), 2) },
@@ -837,7 +840,7 @@ const decisionTable = [
   "[&_td]:whitespace-nowrap [&_tbody_th]:whitespace-nowrap",
   "phone-viewport:[&_.mx-table_td]:py-(--mx-space-items)",
 ].join(" ");
-const decisionTableMetrics = "mx-metric-grid mx-metric-grid-three mb-[22px] phone-viewport:mb-(--mx-space-heading)";
+const decisionTableMetrics = metricGridClass + " " + threeMetricGridClass + " mb-[22px] phone-viewport:mb-(--mx-space-heading)";
 
 export function RoundTrips({ data }: { data: AccountDecisions }) {
   const t = useCopy();
@@ -875,10 +878,10 @@ export function RoundTrips({ data }: { data: AccountDecisions }) {
       </div>
       <EvidenceTable label={t("结果最大的日内往返", "Largest round trips")} rows={largest} columns={columns} />
       {rows.length > largest.length && (
-        <details className="mx-chart-data">
+        <Disclosure variant="chart-data">
           <summary>{locale === "zh" ? `全部 ${rows.length} 次` : `All ${rows.length} round trips`}</summary>
           <EvidenceTable label={t("日内往返记录", "Same-day round trips")} rows={rows} pageSize={20} showCount={false} columns={columns} />
-        </details>
+        </Disclosure>
       )}
     </Panel>
   );
@@ -924,10 +927,10 @@ export function BestCloses({ rows }: { rows: ClosedTrade[] }) {
       </div>
       <EvidenceTable label={t("少赚最多的已结束交易", "Closed trades that left the most behind")} rows={largest} columns={columns} />
       {rows.length > largest.length && (
-        <details className="mx-chart-data">
+        <Disclosure variant="chart-data">
           <summary>{locale === "zh" ? `全部 ${rows.length} 笔` : `All ${rows.length} closed trades`}</summary>
           <EvidenceTable label={t("已结束交易与持有期最高收盘对照", "Closed trades against the best close while held")} rows={rows} pageSize={20} showCount={false} columns={columns} />
-        </details>
+        </Disclosure>
       )}
     </Panel>
   );
@@ -1020,8 +1023,7 @@ export function ModelAtDecision({ row }: { row: Pick<TradeDecision, "ticker" | "
   if (!model) return null;
   const day = formatReadingTime(model.savedAt, locale, timeZone, "day");
   return (
-    <Link className="mx-text-link mx-decision-model col-span-full mt-[-6px] mr-0 mb-[14px] ml-mx-md justify-self-start [font-size:12px]
-      pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:inset-[-12px_-8px] pointer-coarse:after:content-['']"
+    <Link className={textLinkClass + " mx-decision-model col-span-full mt-[-6px] mr-0 mb-[14px] ml-mx-md justify-self-start [font-size:12px]\n      pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:inset-[-12px_-8px] pointer-coarse:after:content-['']"}
       href={`/research?ticker=${encodeURIComponent(row.ticker)}&view=ledger&notebook=models&model=${encodeURIComponent(model.id)}`}>
       {locale === "zh" ? `当时的估值模型 · ${day}保存` : `Valuation model at the time · saved ${day}`}
     </Link>

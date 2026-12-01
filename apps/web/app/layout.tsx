@@ -38,6 +38,7 @@ export const viewport: Viewport = {
 
 // The shell's sticky chrome, document scrollport and jump targets share these dimensions.
 const shellScrollClass = [
+  "[--mx-action-size:40px] pointer-coarse:[--mx-action-size:44px] motion-reduce:scroll-auto",
   "[--shell-safe-top:env(safe-area-inset-top,0px)] [--shell-safe-right:env(safe-area-inset-right,0px)] [--shell-safe-bottom:env(safe-area-inset-bottom,0px)] [--shell-safe-left:env(safe-area-inset-left,0px)]",
   "[--shell-topbar-height:56px] [--shell-sticky-height:var(--shell-topbar-height)] [--shell-dock-clearance:0px]",
   "[--shell-anchor-gap:max(0px,calc(80px+var(--shell-safe-top)-var(--shell-topbar-height)))]",
@@ -73,7 +74,7 @@ export default async function RootLayout({
         }} />
         <ColorSchemeScript defaultColorScheme={DEFAULT_COLOR_SCHEME} overviewScope={scope} />
       </head>
-      <body>
+      <body className="[:where(&_[data-assistant-evidence])]:[outline:2px_solid_var(--ring)] [:where(&_[data-assistant-evidence])]:outline-offset-3 [:where(&_[data-assistant-evidence])]:[scroll-margin-top:70px]">
         <TradingMaxProvider key={scope} scope={scope} desktopCache={desktopCache}>
           <LocaleProvider>
             <SettingsDraftProvider>

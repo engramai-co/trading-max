@@ -1,5 +1,6 @@
 "use client";
 
+import { formHelpClass, statusDotClass } from "@/ui/workspace-primitives";
 import { SearchInput } from "@/components/ui/search-input";
 import { cn } from "@/lib/utils";
 
@@ -224,7 +225,7 @@ export function UniverseList({
                   <span className={evidenceDotClass} role="img" aria-label={t("有新证据", "New evidence")} />
                 )}
                 {i.held && (
-                  <span className="mx-status-dot" role="img" aria-label={t("已持有", "Held")} />
+                  <span className={statusDotClass} role="img" aria-label={t("已持有", "Held")} />
                 )}
                 {ticker === i.ticker && <Check className="ml-auto" size={14} aria-hidden="true" />}
               </Link>
@@ -240,14 +241,14 @@ export function UniverseList({
               onNavigate={onNavigateToIndex}
             >
               <Instrument ticker={t(index.nameZh, index.name)} name={index.symbol ?? index.compiler} small />
-              <span className="mx-form-help">{t("指数", "Index")}</span>
+              <span className={formHelpClass}>{t("指数", "Index")}</span>
               {indexId === index.id && <Check size={14} aria-hidden="true" />}
             </Link>
           </li>
         ))}
       </ul>
       {(isIndexCategory || !displayed.length) && !indices.length && (
-        <p className="mx-form-help">
+        <p className={formHelpClass}>
           {t("没有匹配项", "No matches")}
         </p>
       )}

@@ -1,14 +1,14 @@
 import { cn } from "@/lib/utils";
 
 export const researchPageClass = cn(
-  "mx-research-page",
+  "mx-research-page relative",
   "[&>.mx-page-heading]:items-center [&>.mx-page-heading]:pb-0 [&>.mx-page-heading_h1]:text-[28px]",
   "phone-viewport:[&>.mx-page-heading]:flex-col phone-viewport:[&>.mx-page-heading]:items-start phone-viewport:[&>.mx-page-heading]:gap-[var(--mx-space-heading)] phone-viewport:[&>.mx-page-heading_h1]:text-[25px]",
   "[&_.mx-page-actions]:flex-auto phone-viewport:[&_.mx-page-actions]:self-stretch",
 );
 
 export const financialTableClass = cn(
-  "mx-financial-table [:where(&_:is(th,td))]:whitespace-nowrap [:where(&_:is(th,td):not(:first-child))]:text-end",
+  "mx-financial-table [:where(&_:is(th,td))]:whitespace-nowrap [:where(&_:is(th,td):not(:first-child))]:[--tm-table-cell-align:end]",
   "[:where(&_th_small)]:mt-[4px] [:where(&_th_small)]:block [:where(&_th_small)]:text-[12px] [:where(&_th_small)]:font-normal",
   "[:where(&_button:not([data-slot=button]))]:cursor-pointer [:where(&_button:not([data-slot=button]):not(:hover))]:[color:inherit]",
   "[:where(&_button:not([data-slot=button]))]:[background:none] [:where(&_button:not([data-slot=button]))]:[border:0]",
@@ -18,7 +18,7 @@ export const financialTableClass = cn(
   "[:where(&_td>button:not([data-slot=button]))]:relative [:where(&_td>button:not([data-slot=button]))]:after:absolute",
   "[:where(&_td>button:not([data-slot=button]))]:after:[inset:-10px_-8px] [:where(&_td>button:not([data-slot=button]))]:after:content-['']",
   "[:where(&_tr[data-active])]:bg-(--mx-soft) [:where(&_tfoot)]:font-semibold",
-  "phone-viewport:[:where(&_:is(th,td))]:px-[8px] phone-viewport:[:where(&_:is(th,td))]:py-[12px]",
+  "phone-viewport:[:where(&_:is(th,td))]:[--tm-table-cell-inline:var(--spacing-px-8)]",
   "phone-viewport:[:where(.mx-page_&_:is(td,tbody_th))]:text-(length:--mx-text-body) phone-viewport:[:where(.mx-page_&_:is(td,tbody_th))]:font-normal phone-viewport:[:where(.mx-page_&_:is(td,tbody_th))]:leading-[1.5]",
   "phone-viewport:[:where(.mx-page_&_thead_th)]:text-(length:--mx-text-label) phone-viewport:[:where(.mx-page_&_thead_th)]:font-medium phone-viewport:[:where(.mx-page_&_thead_th)]:leading-[1.5]",
 );

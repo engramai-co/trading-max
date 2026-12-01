@@ -1,6 +1,7 @@
 "use client";
 
-import { compactTableClass, tableVariantsClass } from "@/components/ui/table-styles";
+import { gridClass } from "@/ui/workspace-primitives";
+import { compactRecordsClass, tableVariantsClass } from "@/components/ui/table-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import type { ResearchLensSnapshot } from "@/lib/types";
 import type { ReactNode } from "react";
@@ -94,7 +95,7 @@ export function AnalystEstimates({ data }: { data: ResearchLensSnapshot }) {
         />
       }
     >
-      <div className="mx-grid mx-forecast-grid [&_h3]:mx-0 [&_h3]:mt-0 [&_h3]:mb-[14px] [&_h3]:text-[14px] [&_h3]:font-semibold [&>section]:min-w-0 [&>section+section]:border-l [&>section+section]:border-border [&>section+section]:pl-[22px] phone-viewport:[&>section+section]:border-l-0 phone-viewport:[&>section+section]:border-t phone-viewport:[&>section+section]:pt-[22px] phone-viewport:[&>section+section]:pl-0">
+      <div className={gridClass + " mx-forecast-grid [&_h3]:mx-0 [&_h3]:mt-0 [&_h3]:mb-[14px] [&_h3]:text-[14px] [&_h3]:font-semibold [&>section]:min-w-0 [&>section+section]:border-l [&>section+section]:border-border [&>section+section]:pl-[22px] phone-viewport:[&>section+section]:border-l-0 phone-viewport:[&>section+section]:border-t phone-viewport:[&>section+section]:pt-[22px] phone-viewport:[&>section+section]:pl-0"}>
         {measures.map((measure) => {
           const rows =
             estimateGroups(measure.rows).find((group) => group.key === period)
@@ -133,7 +134,7 @@ export function AnalystEstimates({ data }: { data: ResearchLensSnapshot }) {
                     <TableHead scope="row">{field.label}</TableHead>{rows.map((row, i) => <TableCell key={i}>{field.read(row, false)}</TableCell>)}
                   </TableRow>)}</TableBody>
                 </Table>
-                <div className={"mx-compact-records " + compactTableClass}>
+                <div className={compactRecordsClass}>
                   {rows.map((row, i) => {
                     const period = row.period ?? row.index;
                     const fullLabel = label(period);

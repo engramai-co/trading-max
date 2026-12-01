@@ -1,5 +1,7 @@
 "use client";
 
+import { metricGridClass, toolbarClass } from "@/ui/workspace-primitives";
+import { Disclosure } from "@/components/ui/disclosure";
 import { cn } from "@/lib/utils";
 
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -448,7 +450,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
         }
       >
         {relationship}
-        <div className="mx-toolbar" ref={snapshotControls}>
+        <div className={toolbarClass} ref={snapshotControls}>
           <Segments
             label={t("期权快照", "Chain snapshot")}
             value={historical ? "history" : "current"}
@@ -504,7 +506,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
           />
         ) : (
           <>
-            <div className="mx-metric-grid" style={{ margin: "24px 0" }}>
+            <div className={metricGridClass} style={{ margin: "24px 0" }}>
               <Metric
                 label={t("快照标的价", "Underlying at capture")}
                 value={value(options.spot)}
@@ -539,7 +541,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
               ]}
             />
             {(mode === "chain" || mode === "iv") && (
-              <div className="mx-toolbar" style={{ marginTop: 20 }}>
+              <div className={toolbarClass} style={{ marginTop: 20 }}>
                 <Checkbox
                   label={t("仅有效双边报价", "Valid two-sided quotes")}
                   checked={liquid}
@@ -566,7 +568,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
             )}
             {mode === "chain" && (
               <>
-                <div className="mx-toolbar" style={{ margin: "20px 0" }}>
+                <div className={toolbarClass} style={{ margin: "20px 0" }}>
                   <MultiPicker
                     removeLabel={(option) => t("移除列 ", "Remove column ") + option.label}
                     aria-label={t("期权链列", "Option chain columns")}
@@ -696,7 +698,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
             )}
             {mode === "gamma" && (
               <div style={{ marginTop: 24 }}>
-                <div className="mx-metric-grid">
+                <div className={metricGridClass}>
                   <Metric
                     label={t("Gamma 敞口估算", "Estimated gamma exposure")}
                     value={value(gex)}
@@ -734,7 +736,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
                     )}
                   />
                 )}
-                <details>
+                <Disclosure>
                   <summary>{t("估算方法与输入", "Method and inputs")}</summary>
                   <Facts
                     rows={[
@@ -773,7 +775,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
                       ],
                     ]}
                   />
-                </details>
+                </Disclosure>
               </div>
             )}
             {mode === "payoff" && (
@@ -785,7 +787,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
               />
             )}
             {activeSummary?.expiryInstant && (
-              <details style={{ marginTop: 20 }}>
+              <Disclosure style={{ marginTop: 20 }}>
                 <summary>
                   {t("合约时间与覆盖", "Contract time and coverage")}
                 </summary>
@@ -802,7 +804,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
                     ],
                   ]}
                 />
-              </details>
+              </Disclosure>
             )}
           </>
         )}
@@ -1180,7 +1182,7 @@ function Payoff({
           )}
         />
       )}
-      <details>
+      <Disclosure>
         <summary>{t("试算假设", "Payoff assumptions")}</summary>
         <p>
           {t(
@@ -1188,7 +1190,7 @@ function Payoff({
             "Expiration intrinsic value less entered premiums and costs; excludes early assignment, financing and tax. Negative quantities are short. Naked short calls have unlimited loss; the chart range is not a risk bound.",
           )}
         </p>
-      </details>
+      </Disclosure>
     </div>
   );
 }

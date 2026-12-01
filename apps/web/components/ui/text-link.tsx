@@ -1,5 +1,6 @@
 "use client";
 
+import { textLinkClass } from "@/ui/workspace-primitives";
 import { ArrowRight } from "lucide-react";
 import * as React from "react";
 import { cn } from "@/lib/utils";
@@ -23,7 +24,7 @@ export const TextLink = React.forwardRef<HTMLAnchorElement, TextLinkProps>(funct
   const isExternal = external ?? /^https?:\/\//.test(href);
   const classes = inline
     ? cn("text-link font-medium underline-offset-4 hover:underline", focusRing, className)
-    : cn("mx-text-link", focusRing, className);
+    : cn(textLinkClass, focusRing, className);
 
   if (isExternal) {
     return (

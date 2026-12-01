@@ -16,6 +16,11 @@ import { Empty, Panel, Pending, QueryError, QueryReadStatus, Segments, Tip, useC
 import { SelectPicker } from "./picker";
 
 const cellButton = [
+  "min-w-[54px] tabular-nums [:where(&:not(.mx-up,.mx-down))]:text-foreground [:where(&:not(.mx-up,.mx-down))]:bg-heat-base",
+  "[:where(&.mx-up)]:text-gain [:where(&.mx-up)]:bg-(--heat-gain-subtle) [:where(&.mx-down)]:text-loss [:where(&.mx-down)]:bg-(--heat-loss-subtle)",
+  "supports-[background-color:color-mix(in_oklab,red,blue)]:[&:not(.mx-up,.mx-down)]:bg-[color-mix(in_oklab,currentColor_calc(7%+var(--mx-heat,0)*17%),transparent)]",
+  "supports-[background-color:color-mix(in_oklab,red,blue)]:[&.mx-up]:text-[color-mix(in_oklab,var(--gain)_72%,var(--foreground))] supports-[background-color:color-mix(in_oklab,red,blue)]:[&.mx-up]:bg-[color-mix(in_oklab,var(--gain)_calc(7%+var(--mx-heat,0)*17%),var(--card))]",
+  "supports-[background-color:color-mix(in_oklab,red,blue)]:[&.mx-down]:text-[color-mix(in_oklab,var(--loss)_72%,var(--foreground))] supports-[background-color:color-mix(in_oklab,red,blue)]:[&.mx-down]:bg-[color-mix(in_oklab,var(--loss)_calc(7%+var(--mx-heat,0)*17%),var(--card))]",
   "gap-0 rounded-[var(--radius-heat-tile)] px-[5px] font-semibold [font-size:inherit] [line-height:inherit]",
   "aria-pressed:border-link forced-colors:aria-pressed:border-[ButtonText]",
   "data-[partial=true]:underline data-[partial=true]:decoration-dotted data-[partial=true]:underline-offset-[3px]",
@@ -86,7 +91,7 @@ export function ReturnGrid({ scope, onSelect, selected, runId }: {
           {query.isPending ? <Pending compact /> : query.isError && !query.data ? <QueryError retry={query.refetch} />
             : !year ? <Empty title={t("需要更多每日收益记录", "More daily return observations are needed")} />
             : <Table containerProps={{ className: "mx-table-wrap max-phone:block" }} label={returnLabel}
-                pinFirst={!phone} role="table" className="mx-table mx-month-table">
+                pinFirst={!phone} role="table" className="mx-table mx-month-table [:where(&_thead_th:not(:first-child))]:text-center">
                 {/* Retain table roles in WebKit when the phone view lays out the row as a grid. */}
                 <TableHeader role="rowgroup" className="max-phone:sr-only">
                   <TableRow role="row">
@@ -98,7 +103,7 @@ export function ReturnGrid({ scope, onSelect, selected, runId }: {
                   {(phone ? [year] : periods.years).map((item) =>
                     <TableRow role="row" key={item} className="max-phone:grid max-phone:grid-cols-[repeat(3,minmax(min-content,1fr))] max-phone:gap-1">
                       <TableHead scope="row" role="rowheader" className={hasYearPicker || (phone && kind === "year") ? "sr-only" : "max-phone:col-span-full"}>{item}</TableHead>
-                      {columns(item).map((key) => <TableCell role="cell" key={key} className="mx-month-return max-phone:border-0 max-phone:p-0">{render(key)}</TableCell>)}
+                      {columns(item).map((key) => <TableCell role="cell" key={key} className="mx-month-return [:where(&)]:[padding:9px_4px] [:where(&)]:text-center max-phone:border-0 max-phone:p-0">{render(key)}</TableCell>)}
                     </TableRow>
                   )}
                 </TableBody>

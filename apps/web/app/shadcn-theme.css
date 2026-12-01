@@ -11,6 +11,42 @@
   --spacing-mx-md: 16px;
   --spacing-mx-lg: 24px;
   --spacing-mx-xl: 32px;
+  /* Fixed offsets retained when the root text size changes. */
+  --spacing-px-3: 3px;
+  --spacing-px-4: 4px;
+  --spacing-px-7: 7px;
+  --spacing-px-8: 8px;
+  --spacing-px-12: 12px;
+  --spacing-px-14: 14px;
+  --spacing-px-18: 18px;
+  --spacing-px-20: 20px;
+  --animate-read-placeholder: tm-reveal-read-placeholder 0s 150ms forwards;
+  --animate-read-message: tm-reveal-read-placeholder 0s 800ms forwards;
+  --animate-sector-entrance: mx-sector-in 180ms var(--mx-ease) both;
+
+  @keyframes tm-reveal-read-placeholder {
+    to {
+      visibility: visible;
+    }
+  }
+  @keyframes tm-sync-indeterminate {
+    from, to {
+      inline-size: 35%;
+      margin-right: auto;
+    }
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(100cqi);
+    }
+  }
+  @keyframes mx-sector-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
 }
 
 /* Review account columns follow the width of their panel. */
@@ -22,6 +58,7 @@
 @custom-variant research-reading-wide (@container research-reading (min-width: 921px));
 
 @theme inline {
+  --animate-sync-indeterminate: tm-sync-indeterminate 1.5s linear infinite;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -47,12 +84,9 @@
   --color-chart-5: var(--chart-5);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
   --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
   --color-gain: var(--gain);
   --color-loss: var(--loss);
   --color-warning: var(--warning);
@@ -65,13 +99,6 @@
   --color-allocation-rest: var(--allocation-rest);
   --color-panel-edge: var(--panel-edge);
   --color-heat-base: var(--heat-base);
-  --color-heat-gain: var(--heat-gain);
-  --color-heat-loss: var(--heat-loss);
-  --color-heat-gain-fallback: var(--heat-gain-fallback);
-  --color-heat-loss-fallback: var(--heat-loss-fallback);
-  --color-heat-missing: var(--heat-missing);
-  --color-heat-gain-subtle: var(--heat-gain-subtle);
-  --color-heat-loss-subtle: var(--heat-loss-subtle);
   --color-world-land: var(--world-land);
 }
 
@@ -136,14 +163,13 @@
 
 @layer theme {
   :root {
-    /* Luma geometry, elevation, and motion tokens (reserved for per-component migrations). */
+    /* Shared control geometry, elevation, and motion. */
     --radius-control: 9999px;
     --radius-panel: 26px;
     --radius-dialog: 26px;
     --radius-popover: 22px;
     --radius-menu: 22px;
     --radius-select: 22px;
-    --radius-reading: 22px;
     --radius-menu-item: 16px;
     --radius-tooltip: 12px;
     --radius-heat-tile: 12px;
@@ -359,6 +385,10 @@
 
 :root {
   --mx-placeholder: var(--border);
+  --mx-overlay-elevation: var(--shadow-popover);
+  --mx-overlay-edge: 1px solid var(--panel-edge);
+  --mx-overlay-z: var(--z-popover);
+  --mx-assistant-dock-width: 426px;
 }
 @supports (background: color-mix(in oklab, black, white)) {
   :root {
@@ -453,109 +483,6 @@
     }
   }
 
-  /* World map SVG regions: resolved land/gain/loss fills first, OKLab mixing where supported, and high-contrast focus strokes. */
-  .tm-world-region {
-    --mx-world-mix: var(--mx-world-heat-light);
-    outline: none;
-  }
-  html[data-tm-color-scheme="dark"] .tm-world-region {
-    --mx-world-mix: var(--mx-world-heat-dark);
-  }
-  .tm-world-shape {
-    fill: var(--world-land);
-  }
-  .tm-world-region[data-tone="up"]:not([data-neutral]) .tm-world-shape {
-    fill: var(--heat-gain-fallback);
-  }
-  .tm-world-region[data-tone="down"]:not([data-neutral]) .tm-world-shape {
-    fill: var(--heat-loss-fallback);
-  }
-  @supports (fill: color-mix(in oklab, red, blue)) {
-    .tm-world-region:is([data-tone="up"], [data-tone="down"]):not([data-neutral]) .tm-world-shape {
-      fill: color-mix(in oklab, var(--mx-world-hue) var(--mx-world-mix), var(--heat-base));
-    }
-  }
-  .tm-world-shape,
-  .tm-world-pin {
-    stroke: transparent;
-    stroke-linejoin: round;
-    stroke-width: 0.65px;
-    vector-effect: non-scaling-stroke;
-    transition: stroke var(--motion-base);
-  }
-  .tm-world-region:not([data-neutral]) :is(.tm-world-shape, .tm-world-pin) {
-    stroke: var(--mx-world-hue);
-  }
-  @supports (stroke: color-mix(in oklab, red, blue)) {
-    .tm-world-region:not([data-neutral]) :is(.tm-world-shape, .tm-world-pin) {
-      stroke: color-mix(in oklab, var(--mx-world-hue) 68%, var(--world-land));
-    }
-  }
-  .tm-world-region[data-linked] :is(.tm-world-shape, .tm-world-pin),
-  .tm-world-region:focus-visible :is(.tm-world-shape, .tm-world-pin) {
-    stroke: var(--ring);
-    stroke-width: 1.5px;
-  }
-  .tm-world-pin {
-    fill: var(--mx-world-hue);
-  }
-  .tm-world-leader {
-    fill: none;
-    stroke: var(--muted-foreground);
-    stroke-width: 0.8px;
-    vector-effect: non-scaling-stroke;
-  }
-  .tm-world-hit {
-    fill: transparent;
-    stroke: transparent;
-    vector-effect: non-scaling-stroke;
-  }
-  .tm-world-region:focus-visible .tm-world-hit,
-  .tm-world-region[data-market="jp"][data-linked] .tm-world-hit {
-    stroke: var(--ring);
-    stroke-width: 1.5px;
-  }
-  .tm-world-region[data-market="jp"][data-linked] .tm-world-leader {
-    stroke: var(--ring);
-  }
-  .tm-world-region text {
-    fill: var(--foreground);
-    paint-order: stroke;
-    stroke: var(--card);
-    stroke-opacity: 0.7;
-    stroke-width: 2px;
-    stroke-linejoin: round;
-    font-size: 18px;
-    font-weight: 650;
-    pointer-events: none;
-  }
-  .tm-world-label-phone {
-    display: none;
-  }
-  @media (max-width: 767px) {
-    .tm-world-region text {
-      font-size: 25px;
-    }
-    .tm-world-label-phone {
-      display: block;
-    }
-    .tm-world-label-desktop {
-      display: none;
-    }
-  }
-  @media (forced-colors: active) {
-    .tm-world-region:focus-visible :is(.tm-world-shape, .tm-world-pin, .tm-world-hit) {
-      stroke: Highlight;
-      stroke-width: 2px;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .tm-world-shape,
-    .tm-world-pin {
-      transition: none;
-    }
-  }
-
   /* Subtle signed wash for seasonality cells, return matrices and valuation sensitivity tables. */
   .tm-heat-subtle[data-tone="up"] {
     background-color: var(--heat-gain-subtle);
@@ -569,55 +496,6 @@
     }
     .tm-heat-subtle[data-tone="down"] {
       background-color: color-mix(in oklab, var(--loss) 9%, var(--card));
-    }
-  }
-
-  /* Periodic return pills: resolved surface first, then OKLab wash and ink blend meeting 4.5:1 across the full ramp. */
-  .tm-heat-pill {
-    display: inline-block;
-    min-width: 54px;
-    padding: 6px 5px;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    background-color: var(--heat-base);
-    color: var(--foreground);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-  .tm-heat-pill.mx-up {
-    color: var(--gain);
-    background-color: var(--heat-gain-subtle);
-  }
-  .tm-heat-pill.mx-down {
-    color: var(--loss);
-    background-color: var(--heat-loss-subtle);
-  }
-  @supports (background-color: color-mix(in oklab, red, blue)) {
-    .tm-heat-pill {
-      background-color: color-mix(in oklab, currentColor calc(7% + var(--mx-heat, 0) * 17%), transparent);
-    }
-    .tm-heat-pill.mx-up {
-      color: color-mix(in oklab, var(--gain) 72%, var(--foreground));
-      background-color: color-mix(in oklab, var(--gain) calc(7% + var(--mx-heat, 0) * 17%), var(--card));
-    }
-    .tm-heat-pill.mx-down {
-      color: color-mix(in oklab, var(--loss) 72%, var(--foreground));
-      background-color: color-mix(in oklab, var(--loss) calc(7% + var(--mx-heat, 0) * 17%), var(--card));
-    }
-  }
-  .tm-heat-pill[aria-pressed="true"] {
-    border-color: var(--link);
-  }
-  .tm-heat-pill:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-  }
-  @media (forced-colors: active) {
-    .tm-heat-pill[aria-pressed="true"] {
-      border-color: ButtonText;
-    }
-    .tm-heat-pill:focus-visible {
-      outline: 2px solid Highlight;
     }
   }
 }

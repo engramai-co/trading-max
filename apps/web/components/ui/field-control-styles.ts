@@ -4,7 +4,7 @@ export const fieldFocusClass =
   "focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[Highlight]";
 
 export const fieldControlVariants = cva([
-  "tm-field-control box-border [min-block-size:2.5rem] rounded-(--radius-control) text-foreground",
+  "tm-field-control box-border [min-block-size:2.5rem] rounded-(--radius-control) text-foreground [&::-webkit-search-cancel-button]:hidden",
   "border border-input bg-field text-sm/[1.5] px-[14px] [font-family:inherit]",
   "hover:[&:not(:disabled,[data-disabled],[aria-invalid=true])]:border-(--input-hover)",
   "aria-invalid:border-destructive aria-invalid:hover:border-destructive",

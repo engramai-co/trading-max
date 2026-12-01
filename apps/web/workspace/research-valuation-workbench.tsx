@@ -1,5 +1,7 @@
 "use client";
 
+import { metricGridClass, textLinkClass } from "@/ui/workspace-primitives";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceDialog } from "./overlay";
 import { FieldError } from "@/components/ui/field";
@@ -692,7 +694,7 @@ function ModelEditor({
   }
   const reReview = staleDraft && <div className={draftStatusClass} role="alert">
     {t("估值口径或父模型已改变。", "The valuation basis or parent model changed.")}{" "}
-    <button type="button" className="mx-text-link" onClick={reloadForReview}>
+    <button type="button" className={textLinkClass} onClick={reloadForReview}>
       {t("重新载入并重审", "Reload for review")}
     </button>
   </div>;
@@ -864,7 +866,7 @@ function ModelEditor({
                 {t("预览计算失败，当前仍为上次结果。", "Preview failed. The previous result is retained.")}
               </p>
             )}
-            <details className="mx-disclosure mx-valuation-disclosure rounded-(--radius-heat-tile) [padding-block:5px]">
+            <Disclosure className="mx-disclosure mx-valuation-disclosure rounded-(--radius-heat-tile) [padding-block:5px]">
               <summary className={valuationSummaryClass}>{t("比较情景假设", "Compare scenario assumptions")}</summary>
               <Table containerProps={{ className: "mx-table-scroll" }} label={t("情景对比", "Scenario comparison")} className={financialTableClass}>
                 <TableHeader>
@@ -900,7 +902,7 @@ function ModelEditor({
                   ))}
                 </TableBody>
               </Table>
-            </details>
+            </Disclosure>
           </Panel>, output)}
           {draftModule && <draftModule.DraftStatus phase={drafting.phase} error={failedBlock ? null : drafting.error}
             cancelled={drafting.cancelled} summary={!draft ? null : changes.length ?
@@ -1067,7 +1069,7 @@ function ModelEditor({
               );
             })}
           </div>
-          <details className="mx-model-sources mx-valuation-disclosure m-0 my-[12px] text-[12px] [&_p]:leading-[1.7]
+          <Disclosure className="mx-model-sources mx-valuation-disclosure m-0 my-[12px] text-[12px] [&_p]:leading-[1.7]
               phone-viewport:pointer-coarse:[margin-block:16px]" id="valuation-assumption-sources">
             <summary className={valuationSummaryClass}>{t("参数依据", "Assumption sources")}</summary>
             {draftModule && draft && <draftModule.DraftEvidence draft={draft} />}
@@ -1085,7 +1087,7 @@ function ModelEditor({
                 ];
               })}
             />
-          </details>
+          </Disclosure>
           <Button
             variant="ghost"
             onClick={() => {
@@ -1128,7 +1130,7 @@ function ModelEditor({
           }
           help={methodology}
         >
-          <div className="mx-metric-grid grid-cols-[1fr_1fr] not-phone-viewport:[&_.mx-number]:text-[26px]">
+          <div className={metricGridClass + " grid-cols-[1fr_1fr] not-phone-viewport:[&_.mx-number]:text-[26px]"}>
             {residual ? <Metric label={t("普通股净利润", "Common earnings")} value={quoteValue(result.basis.commonEarnings, result.basis.currency, { style: "compact", locale })} /> :
               <Metric label={t("营收", "Revenue")} value={quoteValue(result.basis.revenue, result.basis.currency, { style: "compact", locale })} />}
             <Metric
@@ -1140,7 +1142,7 @@ function ModelEditor({
               }
             />
           </div>
-          <details className="mx-chart-data mx-valuation-disclosure [&_.mx-facts>div]:py-[8px]">
+          <Disclosure variant="chart-data" className="mx-valuation-disclosure [&_.mx-facts>div]:py-[8px]">
             <summary className={valuationSummaryClass}>{t("基数与资本结构", "Basis & capital structure")}</summary>
             <Facts
               rows={[
@@ -1168,12 +1170,12 @@ function ModelEditor({
               ]}
             />
             <a
-              className="mx-text-link"
+              className={textLinkClass}
               href={`/research?ticker=${encodeURIComponent(data.ticker)}&view=fundamentals&financialMode=cash&frequency=ttm`}
             >
               {t("查看现金流与披露", "View cash flow & disclosures")} ↗
             </a>
-          </details>
+          </Disclosure>
         </Panel>
         {!residual && <GrowthContext data={data} analyst={analyst} />}
       </>, referencePanel)}

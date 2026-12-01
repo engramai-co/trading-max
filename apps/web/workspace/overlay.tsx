@@ -1,10 +1,9 @@
 "use client";
 
-import { createContext, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogClose, AlertDialogContent, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Sheet, SheetClose, SheetContent, SheetOverlay, SheetPortal, SheetSurface, SheetTitle } from "@/components/ui/sheet";
-import { Drawer, DrawerClose, DrawerContent, DrawerTitle } from "@/components/ui/drawer";
 import { CloseButton } from "@/components/ui/button";
 import { useLocale } from "@/components/locale-provider";
 import { cn } from "@/lib/utils";
@@ -13,7 +12,7 @@ import { isImeComposing } from "./shortcut-platform";
 type PopupProps = React.ComponentProps<typeof DialogContent>;
 type DismissEvent = { event: Event; cancel: () => void };
 
-type OverlayProps = {
+export type OverlayProps = {
   open: boolean;
   onClose: () => void;
   title: ReactNode;
@@ -58,8 +57,98 @@ export function WorkspaceSheet(props: OverlayProps) {
   return <Overlay {...props} kind="sheet" />;
 }
 
-export function WorkspaceDrawer(props: OverlayProps) {
-  return <Overlay {...props} kind="drawer" />;
+type DrawerModule = typeof import("./overlay-drawer");
+let drawerModule: DrawerModule | undefined;
+let drawerRequest: Promise<DrawerModule | null> | undefined;
+
+export function preloadWorkspaceDrawer() {
+  drawerRequest ??= import(/* webpackFetchPriority: "low" */ "./overlay-drawer").then(loaded => {
+    drawerModule = loaded;
+    return loaded;
+  }, () => {
+    drawerRequest = undefined;
+    return null;
+  });
+  return drawerRequest;
+}
+
+export function hasWorkspaceDrawer() {
+  return drawerModule !== undefined;
+}
+
+export function requestWorkspaceDrawer({ opener, onReady, onCancel }: {
+  opener?: HTMLElement | null;
+  onReady: (loaded: DrawerModule | null) => void;
+  onCancel: () => void;
+}) {
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const url = window.location.href;
+  const cancel = () => {
+    lifetime.abort();
+    onCancel();
+  };
+  const outside = (event: Event) => {
+    if (!opener || !event.composedPath().includes(opener)) cancel();
+  };
+  document.addEventListener("pointerdown", outside, { capture: true, signal });
+  document.addEventListener("click", event => {
+    // Pointer activations are handled on pointerdown. Include keyboard activation.
+    if (event.detail === 0) outside(event);
+  }, { capture: true, signal });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !isImeComposing(event)) cancel();
+  }, { capture: true, signal });
+  window.addEventListener("popstate", cancel, { signal });
+  window.addEventListener("pagehide", cancel, { signal });
+  void preloadWorkspaceDrawer().then(loaded => {
+    if (signal.aborted) return;
+    if (window.location.href !== url || (opener && !opener.isConnected)) {
+      cancel();
+      return;
+    }
+    lifetime.abort();
+    onReady(loaded);
+  });
+  return () => lifetime.abort();
+}
+
+export function scheduleWorkspaceDrawerPreload() {
+  if (typeof window.requestIdleCallback === "function") {
+    const id = window.requestIdleCallback(preloadWorkspaceDrawer, { timeout: 1_000 });
+    return () => window.cancelIdleCallback(id);
+  }
+  const id = window.setTimeout(preloadWorkspaceDrawer, 150);
+  return () => window.clearTimeout(id);
+}
+
+export const readingDrawerLayoutClass = "bottom-[max(var(--tm-keyboard-inset,0px),var(--shell-dock-clearance,0px))] max-h-[min(60dvh,var(--tm-drawer-available,100dvh))]";
+
+export function WorkspaceDrawer({ animateInitialOpen = false, drawerClassName, onPendingCancel, onLoadSettled, ...props }: OverlayProps & {
+  animateInitialOpen?: boolean;
+  drawerClassName?: string;
+  onPendingCancel?: () => void;
+  onLoadSettled?: (loaded: boolean) => void;
+}) {
+  const [loaded, setLoaded] = useState<DrawerModule | null | undefined>(() => drawerModule);
+  const [canOpen, setCanOpen] = useState(false);
+  const cancelPending = useEffectEvent(() => (onPendingCancel ?? props.onClose)());
+  useLayoutEffect(() => {
+    if (!props.open || loaded !== undefined) return;
+    return requestWorkspaceDrawer({ onReady: setLoaded, onCancel: cancelPending });
+  }, [loaded, props.open]);
+  useLayoutEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Commit the real drawer closed so Base UI can animate it open before the next paint.
+    if (animateInitialOpen && loaded) setCanOpen(true);
+  }, [animateInitialOpen, loaded]);
+  useLayoutEffect(() => {
+    if (props.open && loaded !== undefined) onLoadSettled?.(loaded !== null);
+  }, [loaded, onLoadSettled, props.open]);
+
+  if (loaded === undefined) return null;
+  const Surface = loaded?.default ?? WorkspaceDialog;
+  return <Surface {...props} open={props.open && (!animateInitialOpen || canOpen || loaded === null)}
+    className={cn(props.className, loaded && drawerClassName)} />;
 }
 
 /** Keep one sheet subtree while its role changes between a dock and a modal. */
@@ -145,11 +234,11 @@ export function WorkspacePersistentSheet({
   </Sheet>;
 }
 
-function Overlay({
-  kind, open, onClose, title, children, width, className, headerClassName, bodyClassName,
+export function useOverlaySurface({
+  open, onClose, title, children, width, className, headerClassName, bodyClassName,
   closeClassName, headerActions, closeLabel, closeRef, hideClose, preventDismiss, preventOutsideDismiss,
-  onClosed, initialFocus, finalFocus, fullscreen, modal = true,
-}: OverlayProps & { kind: "dialog" | "alert" | "sheet" | "drawer" }) {
+  onClosed, initialFocus, finalFocus, modal = true,
+}: OverlayProps, Title: typeof DialogTitle, Close: typeof DialogClose) {
   const { locale } = useLocale();
   const popup = useRef<HTMLDivElement>(null);
   const change = (nextOpen: boolean, details: DismissEvent) => {
@@ -174,8 +263,6 @@ function Overlay({
     ref: popup, className, initialFocus: focus, finalFocus, "aria-modal": modal || undefined,
     style: width === undefined ? undefined : { "--tm-overlay-width": typeof width === "number" ? `${width}px` : width } as CSSProperties,
   };
-  const Title = { dialog: DialogTitle, alert: AlertDialogTitle, sheet: SheetTitle, drawer: DrawerTitle }[kind];
-  const Close = { dialog: DialogClose, alert: AlertDialogClose, sheet: SheetClose, drawer: DrawerClose }[kind];
   const heading = <>
     <div data-slot="dialog-header" className={cn(
       "tm-overlay-header flex flex-none items-center justify-between min-w-0 gap-2",
@@ -194,11 +281,14 @@ function Overlay({
       <OverlayPopupContainer.Provider value={popup}>{children}</OverlayPopupContainer.Provider>
     </div>
   </>;
+  return { state, surface, heading, dismissOutside };
+}
+
+function Overlay({ kind, fullscreen, modal = true, ...props }: OverlayProps & { kind: "dialog" | "alert" | "sheet" }) {
+  const Title = { dialog: DialogTitle, alert: AlertDialogTitle, sheet: SheetTitle }[kind];
+  const Close = { dialog: DialogClose, alert: AlertDialogClose, sheet: SheetClose }[kind];
+  const { state, surface, heading, dismissOutside } = useOverlaySurface({ ...props, modal }, Title, Close);
   switch (kind) {
-    case "drawer":
-      return <Drawer {...state} showSwipeHandle disablePointerDismissal={dismissOutside}>
-        <DrawerContent {...surface}>{heading}</DrawerContent>
-      </Drawer>;
     case "sheet":
       return <Sheet {...state} modal={modal} disablePointerDismissal={dismissOutside}>
         <SheetContent {...surface} showBackdrop={modal} showCloseButton={false}>{heading}</SheetContent>

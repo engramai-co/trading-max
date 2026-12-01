@@ -36,10 +36,11 @@ const sourceDirectives = [
 ];
 
 function isForbiddenUiPackage(specifier) {
-  return specifier.startsWith("@mantine/") || specifier.startsWith("@phosphor-icons/");
+  return specifier.startsWith("@mantine/") || specifier.startsWith("@phosphor-icons/")
+    || specifier.startsWith("@radix-ui/") || /^(?:cmdk|radix-ui)(?:\/|$)/.test(specifier);
 }
 
-const forbiddenScopes = new Set(["@mantine", "@phosphor-icons"]);
+const forbiddenScopes = new Set(["@mantine", "@phosphor-icons", "@radix-ui"]);
 
 function isStringRaw(tag) {
   return ts.isPropertyAccessExpression(tag) && ts.isIdentifier(tag.expression)

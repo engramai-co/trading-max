@@ -1,5 +1,8 @@
 "use client";
 
+import { gridClass, metricGridClass, textLinkClass, toolbarClass } from "@/ui/workspace-primitives";
+import { Disclosure } from "@/components/ui/disclosure";
+import { researchFilterClass } from "./read-styles";
 import { documentFeedClass, financialReadingClass, financialTableClass, researchUnitClass } from "./research-styles";
 
 import { Button } from "@/components/ui/button";
@@ -196,7 +199,7 @@ export function BusinessSegments({ data }: { data: ResearchLensSnapshot }) {
         />
       }
     >
-      <div className="mx-toolbar">
+      <div className={toolbarClass}>
         <Segments
           label={t("分部图表", "Segment chart")}
           value={trend ? "trend" : "composition"}
@@ -368,7 +371,7 @@ export function BusinessSegments({ data }: { data: ResearchLensSnapshot }) {
           })}
         </TableBody>
       </Table>
-      <details className="mx-detail-records">
+      <Disclosure className="mx-detail-records">
         <summary>{t("分部历史明细", "Segment history details")}</summary>
         <EvidenceTable
           rows={rows}
@@ -400,7 +403,7 @@ export function BusinessSegments({ data }: { data: ResearchLensSnapshot }) {
             },
           ]}
         />
-      </details>
+      </Disclosure>
       {Boolean(safeUrl(str(selected[0]?.url))) && (
         <a
           className="mx-source-link mt-4 inline-block text-[12px]"
@@ -420,7 +423,7 @@ export function CompanyOwnership({ data }: { data: ResearchLensSnapshot }) {
   const { locale } = useLocale();
   const info = object(object(data.fundamentals).metrics);
   return (
-    <div className="mx-grid">
+    <div className={gridClass}>
       <Panel title={t("股权结构", "Ownership")}>
         <Facts
           rows={[
@@ -520,7 +523,7 @@ export function DividendHistory({ data, eager }: { data: ResearchLensSnapshot; e
         "Provider-adjusted dividends per share, summed by ex-date without applying split factors twice.",
       )}
     >
-      <div className="mx-dividend-summary mx-metric-grid mb-[22px] [&_.mx-number]:text-[24px] phone-viewport:[&_.mx-number]:text-[length:var(--mx-text-metric)]">
+      <div className={"mx-dividend-summary " + metricGridClass + " mb-[22px] [&_.mx-number]:text-[24px] phone-viewport:[&_.mx-number]:text-[length:var(--mx-text-metric)]"}>
         <Metric label={`${summary.year} YTD`} value={number(summary.ytd, 2)} />
         <Metric
           label={t("去年同期", "Prior-year YTD")}
@@ -585,7 +588,7 @@ export function DividendHistory({ data, eager }: { data: ResearchLensSnapshot; e
       ) : (
         <Empty title={t("尚无完整年度记录", "No complete-year records yet")} />
       )}
-      <details className="mx-chart-data">
+      <Disclosure variant="chart-data">
         <summary onClick={() => setAll(true)}>
           {t("除息记录", "Ex-dividend records")}
         </summary>
@@ -609,7 +612,7 @@ export function DividendHistory({ data, eager }: { data: ResearchLensSnapshot; e
             </TableBody>
           </Table>
         )}
-      </details>
+      </Disclosure>
     </Panel>
   );
 }
@@ -667,7 +670,7 @@ export function ResearchDocuments({
       action={
         <div className="flex flex-wrap items-center gap-mx-xs">
           <SearchInput
-          className="mx-research-filter"
+          className={researchFilterClass}
             aria-label={t("查找研究材料", "Find research materials")}
             placeholder={t(
               "标题、财期或文件编号",
@@ -705,7 +708,7 @@ export function ResearchDocuments({
     >
       {eventDate && (
         <button
-          className="mx-text-link"
+          className={textLinkClass}
           onClick={() => update({ documentDate: null })}
         >
           {eventDate} ± 3 {t("天 · 清除日期筛选", "days · Clear date filter")}
@@ -785,7 +788,7 @@ export function ResearchDocuments({
                   </>
                 )}
                 <button
-                  className="mx-text-link"
+                  className={textLinkClass}
                   onClick={() =>
                     update({
                       view: "technical",
@@ -805,7 +808,7 @@ export function ResearchDocuments({
         </div>
       )}
       {rows.length > limit && (
-        <button className="mx-text-link" onClick={() => setLimit(limit + 20)}>
+        <button className={textLinkClass} onClick={() => setLimit(limit + 20)}>
           {t("更多记录", "More records")}
         </button>
       )}

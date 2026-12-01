@@ -161,9 +161,17 @@ test.describe("dashboard readings", () => {
     await expect(label).toBeVisible();
     await expect(switcher).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    const labelBox = (await label.boundingBox())!;
-    const switchBox = (await switcher.boundingBox())!;
-    expect(switchBox.x).toBeGreaterThanOrEqual(labelBox.x + labelBox.width);
+    // ResizeObserver sizes the touch cells from the loaded option labels.
+    await expect.poll(() => switcher.evaluate(track => {
+      const labels = [...track.querySelectorAll(".mx-segment-label")];
+      const measured = track.style.getPropertyValue("--mx-segment-label");
+      return measured === Math.max(...labels.map(element => element.scrollWidth)) + "px";
+    })).toBe(true);
+    const { labelBox, switchBox } = await label.evaluate((element, track) => ({
+      labelBox: element.getBoundingClientRect().toJSON() as DOMRect,
+      switchBox: track.getBoundingClientRect().toJSON() as DOMRect,
+    }), await switcher.elementHandle());
+    expect(switchBox.x).toBeGreaterThanOrEqual(labelBox.right);
     expect(Math.abs(labelBox.y + labelBox.height / 2 - switchBox.y - switchBox.height / 2)).toBeLessThan(1);
     expect(Math.abs(switchBox.height - 44)).toBeLessThan(1);
   });

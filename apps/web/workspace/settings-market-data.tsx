@@ -1,5 +1,6 @@
 "use client";
 
+import { Disclosure } from "@/components/ui/disclosure";
 import { WorkspaceAlertDialog, WorkspaceDialog } from "./overlay";
 import { CredentialField, useRequiredFields } from "@/components/ui/form-field";
 import { useBuildNavigationGuard } from "@/ui/publication-provider";
@@ -114,7 +115,7 @@ export function ReconstructionMarketData({ integration }: { integration?: Integr
         {integration?.lastTestAt && <Freshness date={integration.lastTestAt} label={t("连接测试", "Connection tested")} />}
         {outcome === "failed" && <Notice tone="bad">{t("无法更改设置，请检查 Alpaca 连接后重试。", "Could not update settings. Check the Alpaca connection and retry.")}</Notice>}
         {outcome === "saved" && <Notice tone="good">{t("设置已保存，下一次账户更新会重新计算历史重建。", "Saved. The next account update will recalculate reconstruction history.")}</Notice>}
-        <details className={settingsDetailsBodyClass}>
+        <Disclosure className={settingsDetailsBodyClass}>
           <summary>{integration?.configured ? t("管理 Alpaca 密钥", "Manage Alpaca keys") : t("覆盖范围与密钥获取", "Coverage and API keys")}</summary>
           {integration?.configured && (
             <div className="mt-3 flex flex-wrap items-center gap-mx-md">
@@ -124,7 +125,7 @@ export function ReconstructionMarketData({ integration }: { integration?: Integr
           )}
           <p className="max-w-[40em]">{t("使用免费 Paper 账户的 API Key ID 和 Secret。密钥保存在服务器的系统凭据库中。", "Use a free Paper account’s API Key ID and Secret. Keys are kept in the server’s operating-system credential store.")}</p>
           <a href="https://app.alpaca.markets/dashboard/overview" target="_blank" rel="noreferrer">{t("打开 Alpaca → Paper → API Keys", "Open Alpaca → Paper → API Keys")}</a>
-        </details>
+        </Disclosure>
       </div>
       {/* A dialog stays open until its write settles, so its outcome shows where it was asked for. */}
       <WorkspaceDialog preventDismiss={busy} open={opened} onClose={() => { if (!busy) setOpened(false); }} title={t("连接 Alpaca 行情", "Connect Alpaca market data")}>

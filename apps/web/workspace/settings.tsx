@@ -1,5 +1,7 @@
 "use client";
 
+import { freshnessClass, statusDotClass, textLinkClass, toolbarClass } from "@/ui/workspace-primitives";
+import { Disclosure } from "@/components/ui/disclosure";
 import { WorkspaceAlertDialog, WorkspaceDialog, WorkspaceSheet } from "./overlay";
 import { CredentialField, useRequiredFields } from "@/components/ui/form-field";
 import { useBuildNavigationGuard } from "@/ui/publication-provider";
@@ -215,11 +217,11 @@ export function SettingsWorkspace({
                     "Credentials saved. Data becomes ready after the next update passes readiness checks.",
                   )}{" "}
               {localWorkspace ? (
-                <a href="#local-onboarding" className="mx-text-link">
+                <a href="#local-onboarding" className={textLinkClass}>
                   {t("前往首次同步", "Go to first sync")}
                 </a>
               ) : (
-                <Link href="/health" className="mx-text-link">
+                <Link href="/health" className={textLinkClass}>
                   {t("前往数据状态", "Go to Data status")}
                 </Link>
               )}
@@ -583,7 +585,7 @@ function ConnectionCard({
   const testLabel = t("上次测试", "Last tested");
   return (
     <div className={settingsConnectionCardClass}>
-      <div className="mx-toolbar">
+      <div className={toolbarClass}>
         <h3 className={settingsConnectionTitleClass}>{title}</h3>
         <Tag
           tone={integration?.lastTestStatus === "failed" && !connected ? "warn" : "neutral"}
@@ -601,8 +603,8 @@ function ConnectionCard({
       {(connected || integration?.lastTestAt) && (integration?.lastTestAt ? (
         <Freshness date={integration.lastTestAt} label={testLabel} />
       ) : (
-        <span className="mx-freshness">
-          <span className="mx-status-dot" aria-hidden="true" />
+        <span className={freshnessClass}>
+          <span className={statusDotClass} aria-hidden="true" />
           {testLabel}{" "}{t("未测试", "Not tested")}
         </span>
       ))}
@@ -788,7 +790,7 @@ function ConnectionForm({
           )}
           {required.liveRegion}
           {connection.kind === "broker" && (
-            <details className={settingsBrokerKeyHelpClass}>
+            <Disclosure className={settingsBrokerKeyHelpClass}>
               <summary>
                 {t("如何创建只读 API 密钥？", "How do I create a read-only API key?")}
               </summary>
@@ -818,7 +820,7 @@ function ConnectionForm({
               >
                 {t("Trading\u00a0212 官方指南", "Trading\u00a0212 API key guide")}
               </a>
-            </details>
+            </Disclosure>
           )}
           {connection.kind === "model" && (
             <Checkbox
@@ -1074,7 +1076,7 @@ function ModelRouting({
     return (
       <button
         type="button"
-        className="mx-text-link self-start min-h-10 border-0 bg-transparent p-0 focus-visible:outline-offset-2 pointer-coarse:min-h-11"
+        className={textLinkClass + " self-start min-h-10 border-0 bg-transparent p-0 focus-visible:outline-offset-2 pointer-coarse:min-h-11"}
         onClick={(event) => onConnectProvider(provider, event.currentTarget)}
       >
         {t("连接 ", "Connect ") + (provider.provider === "openai-codex" ? "OpenAI" : provider.label)}
@@ -1153,7 +1155,7 @@ function ModelRouting({
             />
             {defaultRouteUnavailable && reconnect(defaultRoute)}
           </div>
-          <details className="mx-details">
+          <Disclosure variant="details">
             <summary>{t("代码识别单独设置", "Override ticker matching model")}</summary>
             <div className={settingsFormGridClass}>
               {lenses.map((lens) => (
@@ -1181,7 +1183,7 @@ function ModelRouting({
                 </div>
               ))}
             </div>
-          </details>
+          </Disclosure>
           {mutation.isError && (
             <Notice tone="bad">
               {mutation.error instanceof ApiError && mutation.error.status === 409

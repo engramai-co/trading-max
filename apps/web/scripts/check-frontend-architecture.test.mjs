@@ -32,6 +32,9 @@ test("forbids static, type-only, re-exported, dynamic and CommonJS UI imports", 
     ['require("@phosphor-icons/" + "react");', "@phosphor-icons/react"],
     ['import(("@mantine/" + scope) + `/${entry}`);', "@mantine/"],
     ['require("@phosphor-icons" + suffix + "/react");', "@phosphor-icons"],
+    ['import { Command } from "cmdk";', "cmdk"],
+    ['import { Dialog } from "radix-ui";', "radix-ui"],
+    ['import { Root } from "@radix-ui/react-dialog";', "@radix-ui/react-dialog"],
   ];
   for (const [source, specifier] of cases) {
     assert.deepEqual(findForbiddenUiImports("sample.cts", source), [specifier], source);

@@ -1,5 +1,8 @@
 "use client";
 
+import { chartDataClass } from "@/components/ui/disclosure";
+import { chartFooterClass } from "@/ui/workspace-primitives";
+import { dataBodyClass, freshnessGroupClass, priceCaveatClass } from "./read-styles";
 import { cn } from "@/lib/utils";
 
 import { WorkspaceDialog } from "./overlay";
@@ -435,11 +438,11 @@ export function PriceHistory({
         </div>
       )}
       <QueryReadStatus key={ticker + interval} label={t("价格走势", "Price history")} failed={!listingUnavailable && query.isError && !priceData} ready={!listingUnavailable && !!priceData && !!points.length} error={query.error} />
-      {!listingUnavailable && query.isError && shown && points.length > 0 && <div className="mx-freshness-group">
+      {!listingUnavailable && query.isError && shown && points.length > 0 && <div className={freshnessGroupClass}>
         <Freshness date={dates.at(-1)} />
         <UpdateFailure updatedAt={shown.updatedAt} retry={query.refetch} />
       </div>}
-      <div className="mx-data-body" aria-busy={updating || undefined}>
+      <div className={dataBodyClass} aria-busy={updating || undefined}>
       {listingUnavailable ? (
         <Empty title={t("暂无此上市证券的价格记录", "Price history unavailable for this listing")} />
       ) : query.isPending && !priceData ? (
@@ -495,7 +498,7 @@ export function PriceHistory({
                   )}
             </p>
           )}
-          {style === "candles" && !candle && !normalized && <p className="mx-price-caveat text-[12px] text-warning" role="status">
+          {style === "candles" && !candle && !normalized && <p className={priceCaveatClass} role="status">
             {t("暂无 OHLC，仅显示收盘价", "OHLC unavailable; closing prices shown")}
           </p>}
           <Plot
@@ -799,7 +802,7 @@ export function PriceHistory({
             />
           )}
           {gapSeries.length > 0 && <Legend items={[{ label: t("缺失行情", "Missing price bars"), colour: colours.axis, dotted: true }]} />}
-          <div className="mx-chart-footer mx-price-footer flex-wrap items-center gap-2">
+          <div className={chartFooterClass + " mx-price-footer flex-wrap items-center gap-2"}>
             {full ? <ChartToolbar className="flex flex-wrap items-center gap-1" aria-label={t("图表缩放", "Chart zoom")}>
               {zoomControls.map((button) => <Toolbar.Button key={button.key} render={button} />)}
             </ChartToolbar> : <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t("图表缩放", "Chart zoom")}>
@@ -816,7 +819,7 @@ export function PriceHistory({
             days={full || eventTrack === true ? days : days.filter((day) => day.marker)}
             openEarnings={(event) => update({ view: "analyst", analystView: "events", eventId: event.id, eventDate: event.date, chart: null })}
           />}
-          <div className="mx-chart-data min-w-0">
+          <div className={chartDataClass + " min-w-0"}>
           <ChartRecords>
             <ChartRecordsTrigger label={t("行情与指标明细", "Price & indicator records")} />
             <ChartRecordsPanel bordered={false}>

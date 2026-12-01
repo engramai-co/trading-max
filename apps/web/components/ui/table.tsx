@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { cn } from "@/lib/utils"
-import { stickyTableHeaderClass, wideTableClass } from "./table-styles"
+import { stickyTableHeaderClass, tableReadingClass, tableScrollStateClass, wideTableClass } from "./table-styles"
 
 function Table({
   className,
@@ -176,13 +176,15 @@ function Table({
         "before:start-0 before:justify-self-start after:justify-self-end",
         "before:bg-[linear-gradient(to_right,var(--border-strong),transparent)] after:bg-[linear-gradient(to_left,var(--border-strong),transparent)]",
         "print:before:content-none print:after:content-none",
+        tableScrollStateClass,
         region.className?.split(/\s+/).map(name => name === "tm-table-wide" ? wideTableClass : name).join(" "),
       )}
     >
       <table
         data-slot="table"
         className={cn(
-          "caption-top tabular-nums [grid-area:1/1] border-separate border-spacing-0 [--tm-table-cell-inline:12px] text-[length:var(--mx-text-body,0.875rem)]",
+          "caption-top tabular-nums [grid-area:1/1] border-separate border-spacing-0 [--tm-table-cell-inline:var(--spacing-px-12)] text-[length:var(--mx-text-body,0.875rem)]",
+          tableReadingClass,
           className,
         )}
         ref={tableRef}

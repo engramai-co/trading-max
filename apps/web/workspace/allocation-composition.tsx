@@ -1,5 +1,7 @@
 "use client";
 
+import { formHelpClass } from "@/ui/workspace-primitives";
+import { Disclosure } from "@/components/ui/disclosure";
 import { useReducedMotion } from "@/lib/hooks";
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ECharts, EChartsOption } from "echarts";
@@ -149,13 +151,13 @@ export function AllocationComposition({ rows, companies = false, remainder, init
         </div>
         {companies ? <span id={description} className="sr-only">
           {t("点击扇区或公司查看详情，也可用左右方向键切换。", "Select a slice or company for details. Arrow keys also switch companies.")}
-        </span> : <p id={description} className="mx-form-help mx-3 my-0 text-center leading-[1.7] phone-viewport:leading-[1.5]">
+        </span> : <p id={description} className={formHelpClass + " mx-3 my-0 text-center leading-[1.7] phone-viewport:leading-[1.5]"}>
           <CenteredCopy>{t("点击扇区或分类查看详情，也可用左右方向键切换。", "Select a slice or category for details. Arrow keys also switch categories.")}</CenteredCopy>
         </p>}
       </div>
-      <div className="mx-allocation-details min-w-0 pt-4 [@media(max-width:1050px)]:pt-0">
+      <div className="mx-allocation-details min-w-0 pt-4 [@media(max-width:1050px)]:pt-0 [&_h3]:my-0 [&_h3]:mt-mx-xs [&_h3]:mb-px-20 [&_h3]:wrap-anywhere [&_h3]:text-[20px] [&_p]:m-0">
         <section id={detailId} aria-label={t("所选分类详情", "Selected category details")} aria-live="polite" aria-atomic="true">
-          <p className="mx-form-help">{t("所选分类", "Selected category")}</p>
+          <p className={formHelpClass}>{t("所选分类", "Selected category")}</p>
           <h3>{active.fullName || active.name}</h3>
           <dl className="mx-allocation-facts mx-0 mt-0 mb-6 flex flex-wrap gap-x-9 gap-y-[18px] [&_dt]:mb-2 [&_dt]:text-[12px] [&_dt]:text-muted-foreground [&_dd]:m-0 [&_dd]:text-[24px] [&_dd]:leading-[1.3] [&_dd]:font-semibold [&_dd]:tabular-nums">
             <div><dt>{t("金额 · GBP", "Value · GBP")}</dt><dd>{currency(active.value, "GBP", 2)}</dd></div>
@@ -164,14 +166,14 @@ export function AllocationComposition({ rows, companies = false, remainder, init
             {companies && active.indirectValue !== undefined && <div><dt>{t("基金内持有", "Via funds")}</dt><dd>{currency(active.indirectValue, "GBP", 2)}</dd></div>}
           </dl>
           {!companies && activeIndex === 12 && rows.length > 12 && (
-            <details key={activeIndex} open>
+            <Disclosure key={activeIndex} open>
               <summary>{t("包含分类", "Included categories")} · {rows.length - 12}</summary>
               <ul className="mx-allocation-other mx-0 mt-3 mb-5 max-h-[180px] list-none overflow-auto p-0 [&_li]:flex [&_li]:justify-between [&_li]:gap-3 [&_li]:border-b [&_li]:border-border [&_li]:py-2 [&_li]:text-[12px] [&_li_span:first-child]:wrap-anywhere [&_li_span:last-child]:shrink-0 [@media(max-width:420px)]:[&_li]:flex-wrap [@media(max-width:420px)]:[&_li]:gap-1">
                 {rows.slice(12).map((row, index) => (
                   <li key={index}><span>{row.name}</span><span>{currency(row.value, "GBP", 2)} · {percent(row.weight)}</span></li>
                 ))}
               </ul>
-            </details>
+            </Disclosure>
           )}
         </section>
         {reading}

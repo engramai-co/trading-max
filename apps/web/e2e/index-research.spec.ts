@@ -127,9 +127,13 @@ async function exercise(page: Page, baseURL: string, name: string) {
   // An index joins the research list the way a stock or fund does, and is listed there.
   await page.getByRole("button", { name: "加入研究清单", exact: true }).click();
   await expect(page.getByRole("button", { name: "加入研究清单", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: index.nameZh + "，打开研究清单" }).click();
-  await expect(page.getByRole("dialog").getByRole("link", { name: new RegExp(index.nameZh) })).toBeVisible();
+  const listTrigger = page.getByRole("button", { name: index.nameZh + "，打开研究清单" });
+  const list = page.getByRole("dialog", { name: "研究清单" });
+  await listTrigger.click();
+  await expect(list.getByRole("link", { name: new RegExp(index.nameZh) })).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(listTrigger).toBeFocused();
   await page.getByRole("button", { name: "更多操作" }).click();
   await expect(page.getByRole("menuitem", { name: "从研究清单移除" })).toBeEnabled();
   await page.keyboard.press("Escape");
@@ -190,6 +194,64 @@ async function exercise(page: Page, baseURL: string, name: string) {
 test("a fund benchmark opens an index with private exposure, constituents and chart tools", async ({ page, baseURL }, info) => {
   await page.setViewportSize({ width: info.project.name === "mobile" ? 390 : 1440, height: 900 });
   await exercise(page, baseURL!, info.project.name);
+});
+
+test("an exiting Research list leaves focus with immediately opened actions", async ({ page, baseURL, isMobile }) => {
+  await indexFixture(page, baseURL!, "en");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(`/research?type=index&index=${index.id}`);
+  await page.getByRole("button", { name: "Add to research list", exact: true }).click();
+  const actions = page.getByRole("button", { name: "More actions", exact: true });
+  await expect(actions).toBeVisible();
+  const box = (await actions.boundingBox())!;
+  const activatedDuringExit = await actions.evaluateHandle(button => {
+    let duringExit = false;
+    button.addEventListener("pointerdown", () => {
+      duringExit = Boolean(document.querySelector('[data-slot="sheet-content"][data-ending-style]'));
+    }, { once: true });
+    return () => duringExit;
+  });
+  const listTrigger = page.getByRole("button", { name: index.name + ", open research list" });
+  const list = page.getByRole("dialog", { name: "Research list", exact: true });
+  await listTrigger.click();
+  await expect(list).toHaveCSS("opacity", "1");
+  const exit = await list.evaluateHandle(sheet => {
+    let animations: Animation[] = [];
+    const observer = new MutationObserver(() => {
+      if (!sheet.hasAttribute("data-ending-style")) return;
+      observer.disconnect();
+      // Keep the sheet in its real exit state while the driver sends pointer input.
+      animations = sheet.getAnimations();
+      animations.forEach(animation => animation.pause());
+    });
+    observer.observe(sheet, { attributes: true, attributeFilter: ["data-ending-style"] });
+    return {
+      paused: () => animations.length > 0 && animations.every(animation => animation.playState === "paused"),
+      resume: () => {
+        observer.disconnect();
+        animations.forEach(animation => animation.play());
+      },
+    };
+  });
+  try {
+    await page.keyboard.press("Escape");
+    await expect.poll(() => exit.evaluate(control => control.paused())).toBe(true);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    if (isMobile) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+    expect(await activatedDuringExit.evaluate(read => read())).toBe(true);
+  } finally {
+    await exit.evaluate(control => control.resume());
+    await exit.dispose();
+    await activatedDuringExit.dispose();
+  }
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await expect(page.locator('[data-slot="sheet-content"]')).toHaveCount(0);
+  await expect(listTrigger).not.toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", { name: "Remove from research list" })).toBeFocused();
 });
 
 test("index overview keeps the full-size technical score on phones", async ({ page, baseURL }) => {

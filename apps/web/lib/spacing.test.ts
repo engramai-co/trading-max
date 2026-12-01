@@ -10,7 +10,7 @@ const CONVERTED_SPACING_SITES: ReadonlyArray<readonly [string, readonly string[]
   ["workspace/foundation.tsx", ["gap-mx-md"]],
   ["workspace/health.tsx", ["gap-mx-xs", "gap-mx-sm", "gap-mx-md", "gap-mx-lg"]],
   ["workspace/holdings.tsx", ["gap-mx-sm"]],
-  ["workspace/local-onboarding.tsx", ["gap-mx-md", "gap-mx-lg", "gap-mx-xl", "mb-mx-sm", "mt-mx-sm"]],
+  ["workspace/local-onboarding-panel.tsx", ["gap-mx-md", "gap-mx-lg", "gap-mx-xl", "mb-mx-sm", "mt-mx-sm"]],
   ["workspace/look-through.tsx", ["gap-mx-sm", "gap-mx-md", "gap-mx-lg", "mb-mx-md", "mt-mx-lg"]],
   ["workspace/narrative.tsx", ["gap-mx-md"]],
   ["workspace/research-analyst.tsx", ["gap-mx-xs"]],

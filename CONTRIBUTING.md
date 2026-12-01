@@ -161,7 +161,8 @@ npm --prefix apps/web run check:architecture
 npm --prefix apps/web run typecheck
 npm --prefix apps/web run lint
 npm --prefix apps/web test
-npm --prefix apps/web run build
+npm --prefix apps/web run build -- --analyze
+npm --prefix apps/web run check:initial-bundle
 uv run python tools/generate_openapi.py --check
 uv run python tools/check_repository_hygiene.py
 uv run python tools/check_release_readiness.py

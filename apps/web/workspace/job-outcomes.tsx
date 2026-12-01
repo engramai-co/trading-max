@@ -1,5 +1,6 @@
 "use client";
 
+import { Disclosure } from "@/components/ui/disclosure";
 import { useLocale } from "@/components/locale-provider";
 import type { JobOutcomes } from "@/lib/types";
 import { formatDateTime } from "@/ui/formatters";
@@ -95,10 +96,10 @@ export function JobOutcomeSummary({
               )}
               {recovered && <span className="mx-muted">{recovered}</span>}
               {cause.lastMessage && (
-                <details className="basis-full [min-inline-size:0] text-[0.75rem]">
+                <Disclosure className="basis-full [min-inline-size:0] text-[0.75rem]">
                   <summary className="font-normal text-muted-foreground hover:text-(--mx-brand)">{t("技术详情", "Technical details")}</summary>
                   <code className="mt-mx-xs block rounded-(--radius-tooltip) bg-muted px-mx-sm py-[8px] text-[0.6875rem] leading-[1.6] whitespace-pre-wrap wrap-anywhere text-muted-foreground">{cause.lastMessage}</code>
-                </details>
+                </Disclosure>
               )}
             </li>
           );
