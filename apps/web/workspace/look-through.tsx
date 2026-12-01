@@ -16,6 +16,7 @@ import {
   Component,
   createContext,
   memo,
+  startTransition,
   useCallback,
   useContext,
   useDeferredValue,
@@ -709,8 +710,6 @@ function Exposure({
   const latestFilters = useRef(filters);
   const searchInput = useRef<HTMLInputElement>(null);
   const resultSets = useRef<HTMLDivElement>(null);
-  const cancelFilters = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => () => cancelFilters.current?.(), []);
   const [selection, setSelection] = useState(() => linkedCompany ? { position: linkedCompany, snapshotId: snapshot } : null);
   const selected = selection?.position;
   const detailTrigger = useRef<HTMLButtonElement>(null);
@@ -764,11 +763,9 @@ function Exposure({
     else result.removeAttribute("aria-hidden");
   };
   const changeCompanyFilters = (updates: Partial<CompanyFilters>) => {
-    cancelFilters.current?.();
     const next = { ...latestFilters.current, ...updates };
     latestFilters.current = next;
     const apply = () => {
-      cancelFilters.current = undefined;
       setFilters(next);
       setPage(1);
     };
@@ -776,11 +773,11 @@ function Exposure({
       apply();
       return;
     }
-    // Hide obsolete results in the input event, then calculate and render the
-    // replacement in its own task. A quick reversal can reveal the same list.
+    // Hide obsolete results in the input event. Keep the replacement render
+    // interruptible by later input. A quick reversal can reveal the same list.
     markCompanyResults(next.search.trim().toLowerCase() !== effectiveSearch ||
       next.country !== country || next.sector !== sector || next.ownership !== ownership || next.sort !== sort);
-    cancelFilters.current = scheduleCompanyWork(() => flushSync(apply));
+    startTransition(apply);
   };
   const changePage = (value: number, fromBottom = false) => {
     setStart((value - 1) * pageSize);
