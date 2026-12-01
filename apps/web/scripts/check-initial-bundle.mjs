@@ -17,10 +17,10 @@ export async function initialBundleViolations(routes, records) {
   const initialByRoute = new Map(routes.map(route => [route, new Set()]));
   const exactChunks = new Set();
   const forbiddenByChunk = new Map();
-  function rememberForbidden(chunk, modules) {
-    for (const module of modules.filter(isForbiddenModule)) {
+  function rememberForbidden(chunk, identities) {
+    for (const identity of identities.filter(isForbiddenModule)) {
       if (!forbiddenByChunk.has(chunk)) forbiddenByChunk.set(chunk, new Set());
-      forbiddenByChunk.get(chunk).add(module);
+      forbiddenByChunk.get(chunk).add(identity);
     }
   }
   for await (const record of records) {
