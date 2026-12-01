@@ -26,7 +26,7 @@ export const chartDataClass = [
 
 export const priceCaveatClass = "mx-price-caveat text-[12px] text-warning";
 
-export const textLinkButtonClass = "mx-text-link [:where(&)]:py-px-8 [:where(&)]:px-0 [:where(&)]:min-h-[40px] [:where(&)]:border-0 [:where(&)]:bg-transparent [:where(&)]:text-left";
+export const textLinkButtonClass = "mx-text-link [:where(&)]:py-px-8 [:where(&)]:px-0 [:where(&)]:min-h-[40px] [:where(&)]:[border:0] [:where(&)]:[background:transparent] [:where(&)]:text-left";
 
 export const companyLogoClass = "mx-company-logo shrink-0 bg-(--mx-surface) [border:1px_solid_var(--mx-border)] [:where(&_img)]:object-contain [:where(&_img)]:p-px-7";
 
