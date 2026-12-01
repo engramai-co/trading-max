@@ -53,6 +53,28 @@ the Python suite verifies model requests against synthetic Pi baselines.
 Use a separate synthetic state root for manual development. Never point tests
 or development commands at a production state directory.
 
+## Frontend
+
+The web app uses Tailwind CSS v4 and shadcn/ui on Base UI. Shared primitives
+live in `apps/web/components/ui`. The `base-luma` style is configured in
+[`apps/web/components.json`](apps/web/components.json). From `apps/web`, run
+`npm exec -- shadcn add <component>` with the version pinned in `package.json`.
+When updating a component, review the generated diff and preserve local
+adaptations. Record what changed in the
+[component source README](apps/web/components/ui/README.md).
+
+Keep Tailwind utilities with the component and define shared primitive styles
+once. Use the shared viewport variants in `app/shadcn-theme.css`. Keep global
+CSS for tokens, fonts, root defaults and drawn graphics. Use rem for type,
+the shared spacing scale for layout, and fixed pixels for geometry such as
+hairlines and chart marks. The architecture check rejects increases in
+hard-coded pixel spacing and rejects Mantine and Phosphor imports. Use Lucide
+for icons.
+
+Consult Modern Web Guidance before changing HTML, CSS or client-side JavaScript.
+Follow the workflow and browser support floor in
+[`AGENTS.md`](AGENTS.md#browser-support).
+
 ## Web loading benchmark
 
 From the root of a clean worktree without local `.env` files, build the web app
