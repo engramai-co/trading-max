@@ -973,6 +973,105 @@ test("the assistant reading drawer clears the phone dock on a short viewport", a
   await expect(reading).toHaveCSS("max-height", "252px");
 });
 
+for (const view of ["Holdings", "Health"] as const) {
+  for (const reducedMotion of ["no-preference", "reduce"] as const) {
+    test(`the ${view} assistant reading drawer is settled on its first frame (${reducedMotion})`, async ({ page, isMobile }) => {
+      test.skip(!isMobile);
+      await setup(page, "en", false);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.emulateMedia({ reducedMotion });
+      const holdings = view === "Holdings";
+      await page.goto(holdings ? "/holdings?view=lookthrough&dimension=sector" : "/health");
+      if (holdings) {
+        await page.getByRole("group", { name: "Allocation chart" })
+          .getByRole("button", { name: /^(Composition|Mix)$/ }).tap();
+      }
+      const trigger = holdings
+        ? page.getByRole("group", { name: "Choose allocation category" }).getByRole("button").first()
+        : page.locator(".mx-health-hero").getByRole("button", { name: /Why/ });
+      const reading = page.locator(".mx-reading-sheet");
+      await expect(trigger).toBeVisible();
+      await expect(reading).toHaveCount(0);
+      await page.evaluate(() => document.fonts.ready);
+      const monitor = await page.evaluateHandle(() => {
+        const frames: Array<{ opacity: number; offset: number; bottom: number }> = [];
+        function sample() {
+          const drawer = document.querySelector(".mx-reading-sheet:not([hidden])");
+          if (drawer) {
+            const { opacity, transform } = getComputedStyle(drawer);
+            frames.push({
+              opacity: Number(opacity),
+              offset: new DOMMatrixReadOnly(transform === "none" ? undefined : transform).m42,
+              bottom: drawer.getBoundingClientRect().bottom,
+            });
+          }
+          frame = requestAnimationFrame(sample);
+        }
+        let frame = requestAnimationFrame(sample);
+        return () => {
+          cancelAnimationFrame(frame);
+          return frames;
+        };
+      });
+      await trigger.tap();
+      await expect(reading).toContainText(holdings ? "SWDA" : "Pie");
+      await expect(reading).toHaveCSS("opacity", "1");
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      const frames = await monitor.evaluate(stop => stop());
+      await monitor.dispose();
+      expect(frames.length).toBeGreaterThan(1);
+      const settled = frames.at(-1)!;
+      for (const frame of frames) {
+        expect(frame.opacity).toBe(1);
+        expect(frame.offset).toBe(0);
+        expect(Math.abs(frame.bottom - settled.bottom)).toBeLessThanOrEqual(1);
+      }
+    });
+  }
+}
+
+for (const action of ["Escape", "outside tap", "navigation", "release"] as const) {
+  test(`the assistant reading drawer handles ${action} while its chunk is held`, async ({ page, isMobile }) => {
+    test.skip(!isMobile);
+    const calls = await setup(page, "en", false);
+    const holdsChunk = Promise.withResolvers<void>();
+    const servedChunk = Promise.withResolvers<void>();
+    let requested = false;
+    await page.route("**/_next/static/chunks/*.js", async route => {
+      const response = await route.fetch();
+      if (!(await response.text()).includes("--drawer-swipe-strength")) return route.fulfill({ response });
+      requested = true;
+      await holdsChunk.promise;
+      await route.fulfill({ response });
+      servedChunk.resolve();
+    });
+    const reading = page.locator(".mx-reading-sheet");
+    try {
+      await page.goto("/holdings?view=lookthrough&dimension=sector&category=Information%20Technology", { waitUntil: "domcontentloaded" });
+      await expect.poll(() => requested && calls.some(call => call.role === "exposure")).toBe(true);
+      await expect(reading).toHaveCount(0);
+      if (action === "Escape") await page.keyboard.press("Escape");
+      if (action === "outside tap") await page.getByRole("heading", { name: "Holdings", exact: true }).tap();
+      if (action === "navigation") {
+        await page.evaluate(() => {
+          const url = new URL(window.location.href);
+          url.searchParams.set("pendingReadingNavigation", "1");
+          history.pushState(null, "", url);
+        });
+      }
+    } finally {
+      holdsChunk.resolve();
+    }
+    await servedChunk.promise;
+    if (action === "release") {
+      await expect(reading).toBeVisible();
+    } else {
+      await page.waitForLoadState("networkidle");
+      await expect(reading).toHaveCount(0);
+    }
+  });
+}
+
 test("opening a Returns citation record on a phone dismisses its MaxAI sheet and focuses the chart heading", async ({page, isMobile}) => {
   test.skip(!isMobile);
   await setup(page, "en", false);

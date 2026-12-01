@@ -3,10 +3,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement as el, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { prerenderToNodeStream } from "react-dom/static";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/components/locale-provider";
 import { ApiError } from "./data";
-import { LOCAL_ONBOARDING_QUERY_KEY, type LocalWorkspaceStatus } from "./local-onboarding";
+import { LOCAL_ONBOARDING_QUERY_KEY, type LocalWorkspaceStatus } from "./local-onboarding-query";
 import { OverviewWorkspace } from "./overview";
 
 const { state } = vi.hoisted(() => ({
@@ -119,14 +120,17 @@ function render(child: ReactNode, setup?: (client: QueryClient) => void) {
   );
 }
 
-async function renderAsync(child: ReactNode, setup: (client: QueryClient) => Promise<void>) {
+async function renderAsync(child: ReactNode, setup: (client: QueryClient) => void | Promise<void>) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Infinity } },
   });
   await setup(client);
-  return renderToStaticMarkup(
+  const { prelude } = await prerenderToNodeStream(
     el(QueryClientProvider, { client }, el(LocaleProvider, { children: child })),
   );
+  let html = "";
+  for await (const chunk of prelude.setEncoding("utf8")) html += chunk;
+  return html;
 }
 
 beforeEach(() => {
@@ -165,8 +169,8 @@ describe("OverviewWorkspace error, freshness, and local onboarding states", () =
     expect(html).not.toContain("还没有持仓");
   });
 
-  it("shows first-run onboarding for a truly new empty unconfirmed local workspace", () => {
-    const html = render(el(OverviewWorkspace, { localWorkspace: true }), (client) => {
+  it("shows first-run onboarding for a truly new empty unconfirmed local workspace", async () => {
+    const html = await renderAsync(el(OverviewWorkspace, { localWorkspace: true }), (client) => {
       client.setQueryData(LOCAL_ONBOARDING_QUERY_KEY, workspaceStatus({ confirmed: false }));
     });
     expect(html).toContain("开始使用你的本地工作区");
@@ -174,7 +178,7 @@ describe("OverviewWorkspace error, freshness, and local onboarding states", () =
     expect(html).not.toContain("账户价值暂不可用");
   });
 
-  it("shows indeterminate first sync until the active job reports stages", () => {
+  it("shows indeterminate first sync until the active job reports stages", async () => {
     const job: NonNullable<LocalWorkspaceStatus["latestFullJob"]> = {
       jobId: "synthetic-sync-job",
       createdAt: "2026-11-26T00:00:00Z",
@@ -185,16 +189,16 @@ describe("OverviewWorkspace error, freshness, and local onboarding states", () =
       status: "running",
       stages: [{ name: "account", label: "Account", status: "succeeded" }, { name: "history", label: "History", status: "running" }],
     };
-    const renderSync = (id: string) => render(el(OverviewWorkspace, { localWorkspace: true }), (client) => {
+    const renderSync = (id: string) => renderAsync(el(OverviewWorkspace, { localWorkspace: true }), (client) => {
       client.setQueryData(LOCAL_ONBOARDING_QUERY_KEY, workspaceStatus({
         connectedAccounts: ["invest"], activeJobId: id, latestFullJob: job,
       }));
     });
-    const waiting = renderSync("synthetic-queued-job");
+    const waiting = await renderSync("synthetic-queued-job");
     expect(waiting).toContain("等待任务开始");
     expect(waiting.match(/<progress[^>]*>/)?.[0]).not.toMatch(/\bvalue=/);
     expect(waiting).toContain('aria-label="同步进度"');
-    const running = renderSync(job.jobId);
+    const running = await renderSync(job.jobId);
     expect(running).toContain("1 / 2");
     expect(running).toContain('aria-valuenow="1"');
     expect(running).toContain('aria-valuemax="2"');

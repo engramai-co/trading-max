@@ -6,7 +6,7 @@ import {
   applyLocalWorkspaceConfirmation,
   LOCAL_ONBOARDING_QUERY_KEY,
   type LocalWorkspaceStatus,
-} from "./local-onboarding";
+} from "./local-onboarding-query";
 
 function confirmedStatus(): LocalWorkspaceStatus {
   return {

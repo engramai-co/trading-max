@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { initialBundleViolations } from "./check-initial-bundle.mjs";
+
+const shared = "static/chunks/shared.js";
+const settings = "static/chunks/settings.js";
+const onDemand = "static/chunks/assistant.js";
+const radix = "[project]/node_modules/@radix-ui/react-dialog/dist/index.mjs [app-client] (ecmascript)";
+const foldedRadix = "[project]/node_modules/@radix-ui/react-tooltip/dist/index.mjs";
+const routes = ["/", "/settings"];
+const graph = [
+  { type: "group", route: "/", kind: "bootstrap", outputs: [shared] },
+  { type: "group", route: "/settings", kind: "bootstrap", outputs: [shared] },
+  { type: "group", route: "/settings", kind: "render_dependent", outputs: [settings] },
+  { type: "group", route: "/settings", kind: "async", outputs: [onDemand] },
+  { type: "output", route: "/", filename: shared, coverage: "exact", modules: ["[project]/workspace/shell.tsx"] },
+  { type: "output", route: "/settings", filename: settings, coverage: "exact", modules: ["[project]/workspace/settings.tsx"] },
+  { type: "output", route: "/settings", filename: onDemand, coverage: "exact", modules: ["[project]/workspace/assistant/sidebar.tsx"] },
+  { type: "part", route: "/settings", filename: onDemand, source_path: foldedRadix },
+];
+
+test("allows Radix in an on-demand chunk with complete initial coverage", async () => {
+  assert.deepEqual(await initialBundleViolations(routes, graph), []);
+});
+
+test("detects an eager Radix import on a single route", async () => {
+  const eager = [...graph, { type: "group", route: "/settings", kind: "render_dependent", outputs: [onDemand] }];
+  assert.deepEqual(await initialBundleViolations(routes, eager), [`/settings: ${foldedRadix} in ${onDemand}`]);
+});
+
+test("detects a package listed as an initial module", async () => {
+  const eager = [...graph, { type: "output", route: "/settings", filename: settings, coverage: "exact", modules: [radix] }];
+  assert.deepEqual(await initialBundleViolations(routes, eager), [`/settings: ${radix} in ${settings}`]);
+});
+
+test("fails when initial module membership or a route's groups are unavailable", async () => {
+  const incomplete = [graph[0]];
+  assert.deepEqual(await initialBundleViolations(routes, incomplete), [
+    `/: missing module coverage for ${shared}`,
+    "/settings: missing initial client chunk groups",
+  ]);
+});

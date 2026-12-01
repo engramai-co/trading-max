@@ -1,53 +1,41 @@
 "use client"
 
-import type { ComponentProps } from "react"
-import {
-  CommandGroup as CommandGroupPrimitive,
-  CommandInput as CommandInputPrimitive,
-  CommandItem as CommandItemPrimitive,
-  CommandList as CommandListPrimitive,
-  CommandRoot as CommandPrimitive,
-} from "cmdk"
+import type { ComponentProps, ReactNode } from "react"
 import { SearchIcon } from "lucide-react"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 
-function Command(props: ComponentProps<typeof CommandPrimitive>) {
-  return <CommandPrimitive data-slot="command" {...props} />
-}
-
 function CommandInput(props: ComponentProps<typeof InputGroupInput>) {
-  // The caller owns both filtering and the active result. Keep cmdk's internal
-  // query empty so its search effect cannot select the first row again.
   return (
     <InputGroup>
       <InputGroupAddon aria-hidden="true"><SearchIcon size={20} /></InputGroupAddon>
-      <CommandInputPrimitive asChild value="">
-        <InputGroupInput {...props} />
-      </CommandInputPrimitive>
+      <InputGroupInput role="combobox" aria-autocomplete="list" type="text" {...props} />
     </InputGroup>
   )
 }
 
-// cmdk calls the List slot component to insert its measuring wrapper.
-function ListContainer(props: ComponentProps<"div">) {
-  return <div {...props} />
-}
-
-function CommandList({ children, ...props }: Omit<ComponentProps<typeof CommandListPrimitive>, "asChild">) {
+function CommandList({ children, ...props }: ComponentProps<"div">) {
   return (
-    <CommandListPrimitive data-slot="command-list" asChild {...props}>
-      {/* The input retains focus and supplies the active descendant. */}
-      <ListContainer aria-activedescendant={undefined}>{children}</ListContainer>
-    </CommandListPrimitive>
+    // The combobox owns keyboard focus, including in scrollable popup layouts.
+    <div data-slot="command-list" role="listbox" tabIndex={-1} {...props}>
+      <div className="grid gap-[3px]" role="presentation">{children}</div>
+    </div>
   )
 }
 
-function CommandGroup(props: ComponentProps<typeof CommandGroupPrimitive>) {
-  return <CommandGroupPrimitive data-slot="command-group" {...props} />
+function CommandGroup({ heading, headingId, children }: { heading: string; headingId: string; children: ReactNode }) {
+  return (
+    <div data-slot="command-group" role="presentation"
+      className="[&:first-child>div:first-child]:pt-0">
+      <div id={headingId} aria-hidden="true" className="[padding:12px_12px_8px] text-muted-foreground text-[0.75rem] font-[550]">
+        {heading}
+      </div>
+      <div role="group" aria-labelledby={headingId} className="grid gap-[3px]">{children}</div>
+    </div>
+  )
 }
 
-function CommandItem(props: ComponentProps<typeof CommandItemPrimitive>) {
-  return <CommandItemPrimitive data-slot="command-item" {...props} />
+function CommandOption({ selected, ...props }: ComponentProps<"div"> & { selected: boolean }) {
+  return <div data-slot="command-item" role="option" aria-selected={selected} data-selected={selected} {...props} />
 }
 
-export { Command, CommandGroup, CommandInput, CommandItem, CommandList }
+export { CommandGroup, CommandInput, CommandList, CommandOption }
