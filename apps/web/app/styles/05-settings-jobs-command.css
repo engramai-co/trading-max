@@ -1,65 +1,4 @@
-.mx-form-help {
-  font-size: 12px;
-  color: var(--mx-muted);
-  line-height: 1.9;
-}
-.mx-disclosure {
-  border: 1px solid var(--mx-border);
-  border-radius: 7px;
-  padding: 15px;
-  font-size: 12px;
-}
-.mx-disclosure > summary {
-  color: var(--mx-brand);
-  font-weight: 550;
-}
-.mx-disclosure[open] > summary {
-  margin-bottom: 15px;
-}
-/* One drawn chevron for every disclosure. Reveal is transform-only so a paused WebView never leaves content invisible. */
-details > summary {
-  list-style: none;
-}
-details > summary::-webkit-details-marker {
-  display: none;
-}
-details:not(.mx-job-row) > summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: fit-content;
-  max-width: 100%;
-  color: var(--mx-ink);
-  font-weight: 500;
-  transition: color 150ms var(--mx-ease);
-}
-details:not(.mx-job-row) > summary::before {
-  content: "";
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin: 0 3px 2px 1px;
-  border-right: 1.5px solid var(--mx-muted);
-  border-bottom: 1.5px solid var(--mx-muted);
-  transform: rotate(-45deg);
-}
-details[open]:not(.mx-job-row) > summary::before {
-  transform: rotate(45deg);
-  margin-bottom: 4px;
-}
-@media (prefers-reduced-motion: no-preference) {
-  details:not(.mx-job-row) > summary::before {
-    transition: transform 180ms var(--mx-ease);
-  }
-  details[open]:not(.mx-job-row) > :not(summary) {
-    animation: mx-reveal 200ms var(--mx-ease) both;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  details[open]:not(.mx-job-row) > :not(summary) {
-    animation: mx-reveal 0.01ms var(--mx-ease) both;
-  }
-}
+/* Open disclosures keep their content visible throughout the reveal. */
 @keyframes mx-reveal {
   from {
     transform: translateY(-4px);
@@ -67,28 +6,4 @@ details[open]:not(.mx-job-row) > summary::before {
   to {
     transform: none;
   }
-}
-@media (hover: hover) {
-  details:not(.mx-job-row) > summary:hover {
-    color: var(--mx-brand);
-  }
-}
-.mx-prose {
-  font-size: 12px;
-  line-height: 1.95;
-  color: var(--mx-muted);
-}
-.mx-prose li + li {
-  margin-top: 9px;
-}
-.mx-prose h3 {
-  color: var(--mx-ink);
-  margin: 18px 0 8px;
-  font-size: 13px;
-}
-/* The current destination in the phone More menu reads at a glance: an accent row beside its check mark. */
-.mx-more-menu [data-slot="dropdown-menu-item"][aria-current] {
-  background: var(--accent);
-  color: var(--accent-foreground);
-  font-weight: 600;
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { instrumentClass, instrumentNameClass, monogramClass, proseClass, tableButtonClass, textLinkClass, toolbarClass } from "@/ui/workspace-primitives";
 import { tableModeProbeClass, tableVariantsClass } from "@/components/ui/table-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceSheet } from "./overlay";
@@ -97,8 +98,8 @@ const CompanyPeekContainer = createContext<RefObject<HTMLDivElement | null> | un
 function CompanyInstrument({ ticker, name }: { ticker: string; name: string }) {
   const showLogo = useContext(CompanyLogos);
   return (
-    <div className="mx-instrument mx-instrument-small">
-      <span className="mx-monogram mx-company-logo mx-exposure-logo relative isolate" aria-hidden="true">
+    <div className={instrumentClass + " mx-instrument-small"}>
+      <span className={monogramClass + " mx-company-logo mx-exposure-logo relative isolate"} aria-hidden="true">
         {/* The existing logo endpoint serves a plain lazy image for each record. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {showLogo && <img key={ticker} className="invisible absolute inset-0 data-[loaded]:visible" src={companyLogoSrc(ticker)} alt="" loading="lazy" decoding="async"
@@ -107,7 +108,7 @@ function CompanyInstrument({ ticker, name }: { ticker: string; name: string }) {
       </span>
       <span>
         <strong>{ticker}</strong>
-        {name && <span className="mx-instrument-name">{name}</span>}
+        {name && <span className={instrumentNameClass}>{name}</span>}
       </span>
     </div>
   );
@@ -133,7 +134,7 @@ const DesktopHoldingRow = memo(function DesktopHoldingRow({
       <TableHead scope="row" role="rowheader">
         <button
           type="button"
-          className={"mx-table-button " + holdingFocusClass}
+          className={tableButtonClass + " " + holdingFocusClass}
           aria-haspopup="dialog"
           onClick={(event) => onSelect(p, event.currentTarget)}
         >
@@ -567,7 +568,7 @@ function CompanyToolbar({
   // Desktop: filters on the left, the view switch on the right, one row.
   if (!phone)
     return (
-      <div className="mx-toolbar" style={{ margin: "20px 0" }}>
+      <div className={toolbarClass} style={{ margin: "20px 0" }}>
         <div className="mx-exposure-filters flex flex-wrap items-center gap-mx-sm [&_.tm-picker]:w-[160px]">
           {search}
           {filters}
@@ -1212,7 +1213,7 @@ function Exposure({
                   ]}
                 />
                 {href && (
-                  <TextLink href={href} className="mx-text-link" data-slot="text-link" inline>
+                  <TextLink href={href} className={textLinkClass} data-slot="text-link" inline>
                     {t("查看来源", "View source")}
                   </TextLink>
                 )}
@@ -1252,7 +1253,7 @@ function Exposure({
               rowKey={categoryKey}
               className="tm-allocation-table"
               columns={[
-                { label: t("分类", "Category"), value: row => ready ? <button type="button" className="mx-text-link" data-cited-allocation={params?.has("evidence") && (dimension === "country" ? place(categoryKey(row)) === place(params.get("category") ?? "") : categoryKey(row) === params.get("category")) || undefined} onClick={() => inspect({name:allocationLabel(row),category:categoryKey(row)})}>{allocationLabel(row)}</button> : allocationLabel(row) },
+                { label: t("分类", "Category"), value: row => ready ? <button type="button" className={textLinkClass} data-cited-allocation={params?.has("evidence") && (dimension === "country" ? place(categoryKey(row)) === place(params.get("category") ?? "") : categoryKey(row) === params.get("category")) || undefined} onClick={() => inspect({name:allocationLabel(row),category:categoryKey(row)})}>{allocationLabel(row)}</button> : allocationLabel(row) },
                 {
                   label: t("金额 · GBP", "Value · GBP"),
                   value: (r) => currency(r.valueGbp),
@@ -1320,7 +1321,7 @@ function Exposure({
             />
             {!finePointer && <MarketQuoteBasis ticker={selected.ticker} />}
             {chart !== "pie" && (phone && ready ?
-              <button type="button" data-autofocus className="mx-text-link"
+              <button type="button" data-autofocus className={textLinkClass}
                 onClick={() => inspectPosition(selected, selection.snapshotId)}>
                 ✦ {t("敞口","Exposure")}
               </button> : role)}
@@ -1338,7 +1339,7 @@ function Exposure({
                   />
                 ))
               ) : (
-                <p className="mx-prose">
+                <p className={proseClass}>
                   {t("无间接持仓来源。", "No indirect holding sources.")}
                 </p>
               )}

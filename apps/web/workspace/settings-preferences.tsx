@@ -1,5 +1,7 @@
 "use client";
 
+import { metricGridClass, textLinkClass, toolbarClass } from "@/ui/workspace-primitives";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { FilePicker } from "@/components/ui/file-picker";
 import { TextField, useRequiredFields } from "@/components/ui/form-field";
@@ -193,7 +195,7 @@ export function AutomationPreferences({ active }: { active: boolean }) {
               />
             </div>
           ))}
-          <Link className="mx-text-link whitespace-normal" href="/health">
+          <Link className={textLinkClass + " whitespace-normal"} href="/health">
             {t("查看运行时间与更新记录", "See the schedule and update history")}
           </Link>
           <div className="text-xs leading-[1.9] text-muted-foreground" role="status">
@@ -351,7 +353,7 @@ export function CfdImports({
           ) : (
             data && (
               <div className="flex flex-col gap-mx-lg">
-                <div className="mx-toolbar">
+                <div className={toolbarClass}>
                   {data.isStale && !retired && (
                     <Tag tone="warn">{t("记录需要更新", "History needs updating")}</Tag>
                   )}
@@ -368,7 +370,7 @@ export function CfdImports({
                   />
                 </div>
                 {!retired && (
-                  <div className="mx-metric-grid mx-metric-grid-three">
+                  <div className={metricGridClass + " mx-metric-grid-three"}>
                     {counts.map(([label, value]) => (
                       <Metric key={label} label={label} value={value} />
                     ))}
@@ -472,7 +474,7 @@ export function CfdImports({
                     )}
                   </Notice>
                 )}
-                <details className="mx-details">
+                <Disclosure className="mx-details">
                   <summary>{t("查看导入记录与覆盖范围", "Import history & coverage")}</summary>
                   <Facts
                     rows={[
@@ -514,7 +516,7 @@ export function CfdImports({
                       {t("尚未导入任何文件", "No imports yet")}
                     </p>
                   )}
-                </details>
+                </Disclosure>
               </div>
             )
           )}

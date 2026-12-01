@@ -1,5 +1,6 @@
 "use client";
 
+import { panelClass } from "@/ui/workspace-primitives";
 import { useLocale } from "@/components/locale-provider";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LoadingStatus, useCopy } from "./foundation";
@@ -22,7 +23,7 @@ export function SettingsLoading({ section, desktop = false, onboarding = false }
   // data-dependent states can add content after the first read.
   function panel(height: string, children: React.ReactNode) {
     return (
-      <Skeleton className={`mx-panel ${height}`}>
+      <Skeleton className={`${panelClass} ${height}`}>
         <div className="mb-6 h-3 w-36 max-w-full rounded-full bg-muted max-[767px]:mb-4" />
         {children}
       </Skeleton>

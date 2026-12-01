@@ -1,5 +1,6 @@
 "use client";
 
+import { chartMetricsClass, gridClass, metricGridClass, periodControlClass, toolbarClass } from "@/ui/workspace-primitives";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -379,7 +380,7 @@ export function PerformanceContent({
                     : requestedScope,
             })
           }>
-      <div className="mx-toolbar mx-analytics-toolbar">
+      <div className={toolbarClass + " mx-analytics-toolbar"}>
         <Tabs
           label={t("绩效分析方式", "Performance perspective")}
           value={view}
@@ -427,7 +428,7 @@ export function PerformanceContent({
           <Panel className="mx-performance-chart [scroll-margin-block-start:var(--shell-anchor-gap)]">
             {ready && <h2 className="sr-only" data-citation-ready={Boolean(shown && !waiting) || undefined}>{view === "money" ? t("资金与盈亏","Money and P&L") : t("收益对比","Return comparison")}</h2>}
             {/* The tab names the view; the chart's controls share one row. */}
-            <div className="mx-toolbar mx-chart-toolbar rounded-xl focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring forced-colors:focus-visible:outline-[Highlight]"
+            <div className={toolbarClass + " mx-chart-toolbar [:where(&)]:mb-mx-lg phone-viewport:[:where(.mx-page_&)]:mb-(--mx-space-heading) rounded-xl focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring forced-colors:focus-visible:outline-[Highlight]"}
               ref={chartToolbar} tabIndex={view === "returns" ? -1 : undefined}
               role={view === "returns" ? "group" : undefined} aria-label={view === "returns" ? t("收益对比", "Return comparison") : undefined}>
               {view === "money" ? (
@@ -463,7 +464,7 @@ export function PerformanceContent({
                   style={{ width: 220 }}
                 />
               )}
-              <div className="mx-period-control max-phone:w-full max-phone:[&>.mx-dashboard-ranges]:w-full" onClickCapture={event => {
+              <div className={periodControlClass + " max-phone:w-full max-phone:[&>.mx-dashboard-ranges]:w-full"} onClickCapture={event => {
                 const button = event.target instanceof Element ? event.target.closest("button") : null;
                 // The More menu is portalled. Keep its persistent opener when a menu item is chosen.
                 if (button && event.currentTarget.contains(button)) rangeTrigger.current = button;
@@ -502,7 +503,7 @@ export function PerformanceContent({
             {view === "money" ? (
               <MoneySummary money={money} points={points} />
             ) : (
-              <div className="mx-metric-grid mx-metric-lead mx-chart-metrics mx-return-reading min-w-0 grid-cols-[max-content_minmax(0,1fr)] items-end max-phone:grid-cols-1 phone:[&>:is(.mx-return-comparator,.mx-retry-reading)]:pb-2">
+              <div className={metricGridClass + " mx-metric-lead " + chartMetricsClass + " mx-return-reading min-w-0 grid-cols-[max-content_minmax(0,1fr)] items-end max-phone:grid-cols-1 phone:[&>:is(.mx-return-comparator,.mx-retry-reading)]:pb-2"}>
                 <Metric
                   large
                   label={t("组合 TWR", "Portfolio TWR")}
@@ -640,7 +641,7 @@ function PerformancePending({ money }: { money: boolean }) {
     height: 550, grids: [{ top: 24, height: 225 }, { top: 277, height: 175 }],
   };
   return <>
-    <div className={money ? "mx-money-summary grid gap-2 mb-[27px] phone-viewport:gap-(--mx-space-group) phone-viewport:mb-(--mx-space-heading)" : "mx-chart-metrics"}>
+    <div className={money ? "mx-money-summary grid gap-2 mb-[27px] phone-viewport:gap-(--mx-space-group) phone-viewport:mb-(--mx-space-heading)" : chartMetricsClass}>
       <Metric large label={money ? t("区间净盈亏", "Period net P&L") : t("组合 TWR", "Portfolio TWR")}
         value={<Skeleton as="span" className="mx-reading-placeholder block w-[5.5ch] max-w-full h-[1em] rounded-[4px] bg-(--mx-placeholder)" />} />
       {money && <div className={moneyEquationClassName} aria-hidden="true">
@@ -740,7 +741,7 @@ function RiskDashboard({ data, scope, unavailable, retry, onBrush, rangeTrigger,
         {inspection}
         {data && <DrawdownReading episode={episode} dates={dates} basis="all" />}
       </Panel>
-      {data && <div className="mx-grid">
+      {data && <div className={gridClass}>
         {(["A", "B"] as const)
           .filter(
             (code) =>
@@ -795,7 +796,7 @@ function RiskCard({
       {metrics ? (
         <>
           <div
-            className="mx-metric-grid"
+            className={metricGridClass}
             style={{ gridTemplateColumns: "1fr 1fr", marginBottom: 16 }}
           >
             <Metric

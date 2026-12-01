@@ -1,5 +1,6 @@
 "use client";
 
+import { textLinkClass } from "@/ui/workspace-primitives";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -228,7 +229,7 @@ export function Inspection({
     return (
       <button
         type="button"
-        className="mx-text-link"
+        className={textLinkClass}
         onClick={() => setPinned({ object: activeObject, key })}
       >
         {t("解读最新记录", "Read updated records")}
@@ -238,7 +239,7 @@ export function Inspection({
     return (
       <button
         type="button"
-        className="mx-text-link"
+        className={textLinkClass}
         onClick={() => setClosed("")}
       >
         ✦ {card.title}
@@ -258,7 +259,7 @@ export function Inspection({
   return (
     <Container card={card} onClose={close} focusClose={unavailable} returnFocusRef={returnFocusRef} closeOnCitation onFollowCitation={onFollowCitation} showInline={showInline}>
       <StatusMessage message={readingStatus} />
-      {onUpdate && <button type="button" className="mx-text-link" onClick={onUpdate}>{t("解读最新记录","Read updated records")}</button>}
+      {onUpdate && <button type="button" className={textLinkClass} onClick={onUpdate}>{t("解读最新记录","Read updated records")}</button>}
       {unavailable ? <p>{readingStatus}</p> : !reading ? (
         <div className="mx-inspection-status text-[14px]/[1.5]">
           {query.isFetching && partial?.key === key && (

@@ -1,4 +1,5 @@
 "use client";
+import { Disclosure } from "@/components/ui/disclosure";
 import { cn } from "@/lib/utils";
 import { useLocale } from "@/components/locale-provider";
 import { formatCalendarDate, formatDate, formatDateSpan } from "@/ui/formatters";
@@ -360,7 +361,7 @@ export function FilingMultiples({
                     {
                       label: t("计算输入", "Calculation inputs"),
                       value: (r: Record<string, unknown>) => (
-                        <details>
+                        <Disclosure>
                           <summary>{t("查看", "Open")}</summary>
                           <p>
                             {t("普通股股数", "Common shares")}:{" "}
@@ -382,7 +383,7 @@ export function FilingMultiples({
                               )}
                             </p>
                           ))}
-                        </details>
+                        </Disclosure>
                       ),
                     },
                   ]

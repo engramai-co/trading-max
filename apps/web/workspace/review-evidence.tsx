@@ -1,5 +1,7 @@
 "use client";
 
+import { gridClass } from "@/ui/workspace-primitives";
+import { Disclosure } from "@/components/ui/disclosure";
 import { behaviorObservation, reviewLabel, systemReason } from "./review-copy";
 import { useState, type ReactNode } from "react";
 import { Bars, HistoryChart } from "./charts";
@@ -54,10 +56,10 @@ export function SystemNotes({ values }: { values: string[] }) {
   if (!messages.length) return null;
   return <Notice>
     {messages.map((message) => <p key={message}>{message}</p>)}
-    <details className="mx-chart-data">
+    <Disclosure className="mx-chart-data">
       <summary>{t("诊断详情", "Diagnostic details")}</summary>
       {values.map((value, i) => <p key={i}>{value}</p>)}
-    </details>
+    </Disclosure>
   </Notice>;
 }
 const CFD_BEHAVIOR_FIELDS: Field[] = [
@@ -164,7 +166,7 @@ export function CfdCashEvidence({ review }: { review: Json }) {
   const series = objects(review.realisedSeries);
   return (
     <>
-      <div className="mx-grid">
+      <div className={gridClass}>
         <Panel
           title={t("账户与家庭出入金", "Account and household deposits and withdrawals")}
         >

@@ -1,5 +1,6 @@
 "use client";
 
+import { metricGridClass, tableButtonClass, toolbarClass } from "@/ui/workspace-primitives";
 import { compactTableClass, tableModeProbeClass, tableVariantsClass } from "@/components/ui/table-styles";
 import { Card } from "@/components/ui/card";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -223,7 +224,7 @@ function Positions() {
   return (
     <>
           <Card as="div" className="mx-holdings-summary phone-viewport:border-transparent phone-viewport:bg-transparent">
-            <div className="mx-toolbar mb-[24px] phone-viewport:mb-(--mx-space-heading) phone-viewport:items-center phone-viewport:gap-(--mx-space-group)">
+            <div className={toolbarClass + " mb-[24px] phone-viewport:mb-(--mx-space-heading) phone-viewport:items-center phone-viewport:gap-(--mx-space-group)"}>
               <SelectPicker
                 aria-label={t("选择账户", "Choose account")}
                 intrinsic
@@ -248,7 +249,7 @@ function Positions() {
             </div>
             {!query.data ? <Pending shape="summary" height={68} quiet />
               : <div className={[
-                "mx-metric-grid mx-metric-lead phone-viewport:flex phone-viewport:flex-wrap phone-viewport:gap-(--mx-space-group)",
+                metricGridClass + " mx-metric-lead phone-viewport:flex phone-viewport:flex-wrap phone-viewport:gap-(--mx-space-group)",
                 "phone-viewport:[&>.mx-metric]:flex-[1_1_0] phone-viewport:[&>.mx-metric]:[max-inline-size:100%]",
                 "phone-viewport:[&>.mx-metric:first-child]:grow-[1.3] phone-viewport:[&>.mx-metric:first-child_.mx-number]:text-(length:--mx-text-figure)",
                 "phone-viewport:[&_.mx-number-value]:inline-block phone-viewport:[&_.mx-number-value]:[inline-size:max-content] phone-viewport:[&_.mx-number-value]:[max-inline-size:100%] phone-viewport:[&_.mx-number-value]:break-all",
@@ -271,7 +272,7 @@ function Positions() {
           <Panel className={"mx-holdings-list " + tableVariantsClass}>
             <span className={tableModeProbeClass} ref={setRecordProbe} aria-hidden="true" />
             <span className="sr-only" id={weightBasisId}>{weightBasis}</span>
-            <div className="mx-toolbar mb-[22px] phone-viewport:mb-(--mx-space-heading)">
+            <div className={toolbarClass + " mb-[22px] phone-viewport:mb-(--mx-space-heading)"}>
               <SearchInput
                 className="mx-search-input w-[260px] max-w-full phone-viewport:w-full"
                 ref={searchInput}
@@ -374,7 +375,7 @@ function Positions() {
                         <TableHead scope="row">
                           <button
                             type="button"
-                            className={"mx-table-button " + holdingFocusClass}
+                            className={tableButtonClass + " " + holdingFocusClass}
                             aria-haspopup="dialog"
                             onClick={(event) => selectHolding(h, event.currentTarget)}
                           >

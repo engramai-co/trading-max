@@ -1,5 +1,6 @@
 "use client";
 
+import { freshnessClass } from "@/ui/workspace-primitives";
 import { createContext, useContext } from "react";
 import { useLocale } from "@/components/locale-provider";
 import { formatDate } from "@/ui/formatters";
@@ -17,7 +18,7 @@ export function DemoAsOf({ date }: { date?: string | null }) {
   const { locale, timeZone } = useLocale();
   if (!date) return null;
 
-  return <time dateTime={date} className="mx-freshness">
+  return <time dateTime={date} className={freshnessClass}>
     {t("数据截至", "Data as of")}{" "}
     {formatDate(date, locale, { year: "numeric", month: "short", day: "numeric", timeZone: date.length === 10 ? "UTC" : timeZone })}
   </time>;

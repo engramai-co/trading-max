@@ -1,5 +1,6 @@
 "use client";
 
+import { Disclosure } from "@/components/ui/disclosure";
 import { useState } from "react";
 import { deepestDrawdown } from "@/lib/portfolio/drawdown-episodes";
 import { drawdowns } from "@/lib/portfolio/math";
@@ -12,10 +13,10 @@ export function IndexDrawdownChart({ history }: { history: IndexHistory }) {
   const t = useCopy();
   const [open, setOpen] = useState(false);
   if ((history.points?.length ?? 0) < 3) return null;
-  return <details className="mx-chart-data" onToggle={(event) => setOpen(event.currentTarget.open)}>
+  return <Disclosure className="mx-chart-data" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>{t("指数回撤", "Index drawdown")}</summary>
     {open && <DrawdownContent rows={indexHistoryRows(history)} />}
-  </details>;
+  </Disclosure>;
 }
 
 function DrawdownContent({ rows }: { rows: Array<{ at: string; left?: number | null }> }) {

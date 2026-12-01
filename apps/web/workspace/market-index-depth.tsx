@@ -1,5 +1,6 @@
 "use client";
 
+import { textLinkClass } from "@/ui/workspace-primitives";
 import dynamic from "next/dynamic";
 import type { SeriesOption } from "echarts";
 import { Card } from "@/components/ui/card";
@@ -66,7 +67,7 @@ export function IndexBreadthPanel({ history, stale, phone }: {
         <span><time dateTime={history.asOf}>{formatCalendarDate(history.asOf, locale)}</time>
           {stale ? ` · ${t("未更新", "Stale")}` : ""}</span>
         <Help label={t("宽度计算与来源", "Breadth method and sources")} basis={<>
-          <a href={history.holdingsUrl} target="_blank" rel="noreferrer" className="mx-text-link">{history.fund}</a>
+          <a href={history.holdingsUrl} target="_blank" rel="noreferrer" className={textLinkClass}>{history.fund}</a>
           {` ${t("成分篮子", "basket")} · ${t("持仓日期", "holdings dated")} ${formatCalendarDate(history.holdingsAsOf, locale)} · ${t("抓取于", "retrieved")} ${formatDateTime(history.holdingsFetchedAt, locale, timeZone)}${t("。", ". ")}`}
           {`${history.pricesSource} ${t("本地币种日收盘价", "daily closes in listing currency")} · ${t("最近抓取于", "last retrieved")} ${formatDateTime(history.pricesFetchedAt, locale, timeZone)}${t("。", ".")}`}
         </>}>
@@ -160,7 +161,7 @@ export function IndexValuationPanel({ snapshot, reference }: {
         <div><dt>{t("远期 P/E", "Forward P/E")}</dt><dd>{multiple(snapshot.forwardPe)}</dd></div>
       </dl> : null}
       <p className="mx-index-note m-0 text-[0.8125rem] text-muted-foreground">{!snapshot && <>{t("暂无快照", "No snapshot")} · </>}
-        <a href={reference.sourceUrl} target="_blank" rel="noreferrer" className="mx-text-link">{reference.source}</a>
+        <a href={reference.sourceUrl} target="_blank" rel="noreferrer" className={textLinkClass}>{reference.source}</a>
       </p>
     </Card>
   );

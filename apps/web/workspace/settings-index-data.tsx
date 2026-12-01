@@ -1,5 +1,6 @@
 "use client";
 
+import { Disclosure } from "@/components/ui/disclosure";
 import { WorkspaceAlertDialog, WorkspaceDialog } from "./overlay";
 import { CredentialField, useRequiredFields } from "@/components/ui/form-field";
 import { useBuildNavigationGuard } from "@/ui/publication-provider";
@@ -81,14 +82,14 @@ export function IndexMarketData({ integration }: { integration?: IntegrationSumm
         </Button>}
       </div>
     </div>
-    <details className={settingsDetailsBodyClass}>
+    <Disclosure className={settingsDetailsBodyClass}>
       <summary>{t("覆盖范围", "Coverage")}</summary>
       <p className="max-w-[40em]">{t(
         "提供东证指数、恒生科技、沪深 300 和 KOSPI 200 的指数日线。免费计划每天最多使用 {limit} 次，默认关闭。",
         "Provides daily TOPIX, Hang Seng TECH, CSI 300 and KOSPI 200 history. The free plan uses up to {limit} calls per day and is off by default.",
       ).replace("{limit}", String(indexData.dailyLimit))}</p>
       <a href={indexData.keysUrl} target="_blank" rel="noreferrer">{t("前往 EODHD", "Open EODHD")}</a>
-    </details>
+    </Disclosure>
     {commit.isError && !mode && error}
     <WorkspaceDialog open={mode === "keys"} onClose={() => open(null)} preventDismiss={busy} title={t("连接 EODHD", "Connect EODHD")}>
       <form

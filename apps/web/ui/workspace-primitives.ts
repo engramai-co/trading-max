@@ -1,0 +1,131 @@
+// Zero-specificity defaults let surface utilities refine the shared primitives.
+export const panelClass = [
+  "mx-panel [:where(&)]:bg-card [:where(&)]:[border:1px_solid_var(--panel-edge)] [:where(&)]:rounded-(--radius-panel)",
+  "[:where(&)]:p-[23px] [:where(&)]:[box-shadow:var(--shadow-panel)] [:where(&)]:min-w-0",
+  "[@media(min-width:1600px)]:[:where(&)]:p-[28px] compact-viewport:[:where(&)]:p-[20px]",
+  "phone-viewport:[:where(&)]:p-[18px] phone-viewport:[:where(&)]:rounded-[10px]",
+  "phone-viewport:[:where(.mx-page_&:not(.mx-bento,.mx-overview-portfolio))]:p-(--mx-space-panel)",
+  "phone-viewport:[:where(.mx-page_&)]:[box-shadow:none]",
+].join(" ");
+
+export const gridClass = [
+  "mx-grid [:where(&)]:grid [:where(&)]:grid-cols-2 [:where(&)]:gap-[22px] [:where(&)]:[align-items:start]",
+  "phone-viewport:[:where(&)]:grid-cols-1 phone-viewport:[:where(&)]:gap-(--mx-space-section)",
+].join(" ");
+
+export const metricGridClass = [
+  "mx-metric-grid [:where(&)]:grid [:where(&:not(.mx-metric-grid-three))]:grid-cols-4 [:where(&)]:gap-[22px]",
+  "tablet-viewport:[:where(&:not(.mx-metric-grid-three))]:grid-cols-2 phone-viewport:[:where(&)]:gap-[18px]",
+  "phone-viewport:[:where(.mx-page_&:not(.mx-overview-statistics))]:gap-(--mx-space-items)",
+  "[@media(max-width:359px)]:[:where(&)]:grid-cols-1",
+].join(" ");
+
+export const numberClass = [
+  "mx-number [:where(&)]:mt-[7px] [:where(&)]:text-[clamp(1.3125rem,2vw,1.8125rem)] [:where(&)]:font-[550] [:where(&)]:tracking-[-0.9px] [:where(&)]:leading-[1.4]",
+  "[:where(.mx-metric-large_&:not(.mx-metric-grid.mx-metric-lead>.mx-metric:not(:first-child)_*))]:text-[clamp(2.375rem,4.6vw,3.75rem)] [:where(.mx-metric-large_&:not(.mx-metric-grid.mx-metric-lead>.mx-metric:not(:first-child)_*))]:tracking-[-2.3px] [:where(.mx-metric-large_&)]:leading-[1.17]",
+  "phone-viewport:[:where(&)]:text-[25px] phone-viewport:[:where(&)]:font-semibold",
+  "phone-viewport:[:where(.mx-metric-large_&)]:text-[46px]",
+  "[:where(.mx-metric-grid.mx-metric-lead>.mx-metric:not(:first-child)_&)]:text-[clamp(18px,1.6vw,23px)]",
+  "[:where(.mx-metric-grid.mx-metric-lead>.mx-metric:not(:first-child)_&)]:tracking-[-0.5px]",
+  "phone-viewport:[:where(.mx-page_.mx-metric_&)]:mt-(--mx-space-tight) phone-viewport:[:where(.mx-page_.mx-metric_&)]:font-semibold",
+  "phone-viewport:[:where(.mx-page_.mx-metric_&)]:text-(length:--mx-text-metric) phone-viewport:[:where(.mx-page_.mx-metric_&)]:leading-[1.25] phone-viewport:[:where(.mx-page_.mx-metric_&)]:tracking-[-0.02em]",
+  "phone-viewport:[:where(.mx-page_.mx-metric-grid.mx-metric-lead>.mx-metric:first-child:not(.mx-metric-large)_&)]:text-(length:--mx-text-page)",
+  "phone-viewport:[:where(.mx-page_.mx-metric-grid.mx-metric-lead>.mx-metric:first-child:not(.mx-metric-large)_&)]:tracking-[-0.025em]",
+  "phone-viewport:[:where(.mx-page_.mx-metric-grid.mx-metric-lead>.mx-metric-large:first-child_&)]:text-(length:--mx-text-lead)",
+  "phone-viewport:[:where(.mx-page_.mx-metric-grid.mx-metric-lead>.mx-metric-large:first-child_&)]:leading-[1.12] phone-viewport:[:where(.mx-page_.mx-metric-grid.mx-metric-lead>.mx-metric-large:first-child_&)]:tracking-[-0.035em]",
+  "phone-viewport:[:where(.mx-page_.mx-money-summary_.mx-metric-large_&)]:text-[min(var(--mx-text-lead),calc((100vw-64px)/7.2))] phone-viewport:[:where(.mx-page_.mx-money-summary_.mx-metric-large_&)]:leading-[1.12] phone-viewport:[:where(.mx-page_.mx-money-summary_.mx-metric-large_&)]:tracking-[-0.035em]",
+].join(" ");
+
+export const freshnessClass = [
+  "mx-freshness [:where(&)]:inline-flex [:where(&)]:items-center [:where(&)]:gap-[7px] [:where(&)]:flex-wrap",
+  "[:where(&)]:text-[0.75rem] [:where(&)]:text-(color:--mx-muted) [:where(&)]:leading-[1.7]",
+  "phone-viewport:[:where(.mx-page_&)]:text-(length:--mx-text-label) phone-viewport:[:where(.mx-page_&)]:font-medium phone-viewport:[:where(.mx-page_&)]:leading-[1.5]",
+].join(" ");
+
+export const statusDotClass = "mx-status-dot [:where(&)]:size-[5px] [:where(&)]:rounded-[50%] [:where(&)]:bg-current [:where(&)]:shrink-0";
+
+export const textLinkClass = [
+  "mx-text-link [:where(&)]:inline-flex [:where(&)]:items-center [:where(&)]:gap-[7px] [:where(&)]:text-(color:--mx-brand) [:where(&)]:text-[0.75rem] [:where(&)]:font-semibold [:where(&)]:no-underline",
+  "[:where(&:not(button))]:min-h-[32px] pointer-coarse:[:where(&:not(button))]:min-h-[44px]",
+  "[:where(&:not(.mx-compact-records_*,.tm-constituent-table_th:first-child_*,.tm-allocation-table_:is(th,td):first-child_*))]:whitespace-nowrap",
+  "[:where(&[data-slot=text-link]:not(:is(td,th)_*))]:[min-block-size:var(--mx-action-size)]",
+  "[@media(hover:hover)]:[:where(&:hover)]:underline",
+].join(" ");
+
+export const toolbarClass = [
+  "mx-toolbar [:where(&)]:flex [:where(&)]:justify-between [:where(&)]:items-center [:where(&)]:gap-[14px] [:where(&)]:flex-wrap",
+  "phone-viewport:[:where(&)]:items-stretch",
+  "phone-viewport:[:where(.mx-page_&)]:[gap:var(--mx-space-group)_var(--mx-space-items)]",
+].join(" ");
+
+export const instrumentClass = [
+  "mx-instrument [:where(&)]:flex [:where(&)]:items-center [:where(&)]:gap-[12px] [:where(&)]:min-w-0",
+  "[:where(&.mx-instrument-small)]:gap-[9px] [:where(&>span:last-child)]:min-w-0",
+  "[:where(&_strong)]:block [:where(&_strong)]:wrap-anywhere [:where(&_strong)]:text-[0.75rem] [:where(&_strong)]:leading-[1.6] [:where(&_strong)]:font-[650]",
+  "phone-viewport:[:where(&_strong)]:font-semibold",
+].join(" ");
+
+export const monogramClass = [
+  "mx-monogram [:where(&)]:grid [:where(&)]:place-items-center [:where(&)]:size-[40px] [:where(&)]:shrink-0 [:where(&)]:overflow-hidden",
+  "[:where(&:not(.mx-company-logo))]:bg-(--mx-soft) [:where(&)]:[border:1px_solid_var(--mx-border)] [:where(&)]:rounded-(--radius-tooltip)",
+  "[:where(&)]:text-[0.75rem] [:where(&)]:font-[650] [:where(&)]:tracking-[-0.5px] [:where(&)]:text-(color:--mx-ink)",
+  "[:where(.mx-instrument-small_&)]:size-[32px] phone-viewport:[:where(&)]:font-semibold",
+  "[:where(&_img)]:size-full [:where(&_img)]:object-contain [:where(&:not(.mx-company-logo)_img)]:p-[5px] [:where(&_img)]:bg-(--mx-surface)",
+].join(" ");
+
+export const instrumentNameClass = [
+  "mx-instrument-name [:where(&)]:block [:where(&)]:text-[0.75rem] [:where(&)]:leading-[1.6]",
+  "[:where(&)]:text-(color:--mx-muted) [:where(&)]:truncate [:where(&)]:max-w-[230px]",
+].join(" ");
+
+export const rowLinkClass = [
+  "mx-row-link [:where(&)]:flex [:where(&)]:items-center [:where(&)]:justify-between [:where(&)]:gap-mx-md [:where(&)]:min-h-[76px]",
+  "[:where(&)]:py-[14px] [:where(&)]:[padding-inline:0] [:where(&)]:text-inherit [:where(&)]:no-underline",
+  "[:where(&:not(:last-child))]:[border-bottom:1px_solid_var(--mx-border)]",
+  "phone-viewport:[:where(.mx-page_&)]:text-(length:--mx-text-body) phone-viewport:[:where(.mx-page_&)]:font-normal phone-viewport:[:where(.mx-page_&)]:leading-[1.5]",
+  "phone-viewport:[:where(.mx-page_&)]:[gap:var(--mx-space-group)_var(--mx-space-items)]",
+  "[@media(hover:hover)]:[:where(&:hover_.mx-instrument_strong)]:text-(color:--mx-brand)",
+].join(" ");
+
+export const rowValueClass = [
+  "mx-row-value [:where(&)]:text-right [:where(&)]:text-[13px] [:where(&)]:font-semibold [:where(&)]:whitespace-nowrap",
+  "[:where(&_small)]:block [:where(&_small)]:text-[12px] [:where(&_small)]:font-medium [:where(&_small)]:text-(color:--mx-muted) [:where(&_small)]:mt-[4px]",
+].join(" ");
+
+export const chartFooterClass = [
+  "mx-chart-footer [:where(&)]:[border-top:1px_solid_var(--mx-border)] [:where(&)]:pt-[15px] [:where(&)]:mt-mx-sm",
+  "[:where(&)]:flex [:where(&)]:justify-between [:where(&)]:gap-[12px] [:where(&)]:flex-wrap [:where(&)]:text-[12px] [:where(&)]:text-(color:--mx-muted) [:where(&)]:leading-[1.7]",
+].join(" ");
+
+export const tableButtonClass = "mx-table-button [:where(&)]:text-left [:where(&)]:[border:0] [:where(&)]:p-0 [:where(&)]:bg-transparent [:where(&)]:text-inherit [:where(&)]:flex [:where(&)]:items-center [:where(&)]:gap-mx-sm [:where(&)]:w-full";
+
+export const chartMetricsClass = [
+  "mx-chart-metrics [:where(&)]:mb-[27px]",
+  "phone-viewport:[:where(.mx-page_&)]:mb-(--mx-space-heading) phone-viewport:[:where(.mx-page_&)]:flex phone-viewport:[:where(.mx-page_&)]:flex-wrap",
+  "phone-viewport:[:where(.mx-page_&>.mx-metric)]:flex-[1_1_34%] phone-viewport:[:where(.mx-page_&>.mx-metric:has(.mx-tag-help))]:basis-full",
+  "[@media(max-width:359px)]:[:where(.mx-page_&>.mx-metric)]:basis-full",
+].join(" ");
+
+export const formHelpClass = [
+  "mx-form-help [:where(&)]:text-[12px] [:where(&)]:text-(color:--mx-muted) [:where(&)]:leading-[1.9]",
+  "phone-viewport:[:where(.mx-page_&)]:text-(length:--mx-text-body) phone-viewport:[:where(.mx-page_&)]:font-normal phone-viewport:[:where(.mx-page_&)]:leading-[1.5]",
+].join(" ");
+
+export const proseClass = [
+  "mx-prose [:where(&)]:text-[12px] [:where(&)]:leading-[1.95] [:where(&)]:text-(color:--mx-muted)",
+  "[:where(&_ul)]:[list-style:revert] [:where(&_ul)]:[margin-block:revert] [:where(&_ul)]:[padding-inline-start:revert]",
+  "[:where(&_li+li)]:mt-[9px] [:where(&_h3)]:text-(color:--mx-ink) [:where(&_h3)]:[margin:18px_0_8px] [:where(&_h3)]:text-[13px]",
+  "phone-viewport:[:where(.mx-page_&)]:text-(length:--mx-text-body) phone-viewport:[:where(.mx-page_&)]:font-normal phone-viewport:[:where(.mx-page_&)]:leading-[1.5]",
+].join(" ");
+
+export const periodControlClass = [
+  "mx-period-control [:where(&)]:flex [:where(&)]:items-center [:where(&)]:flex-wrap [:where(&)]:justify-end [:where(&)]:[gap:8px_14px]",
+  "phone-viewport:pointer-coarse:[:where(&)]:w-full",
+  "phone-viewport:[:where(.mx-page_&)]:[gap:var(--mx-space-group)_var(--mx-space-items)]",
+  "desktop-aux-compact:[:where(&)]:justify-start",
+].join(" ");
+
+export const periodSpanClass = [
+  "mx-period-span [:where(&)]:text-(color:--mx-muted) [:where(&)]:text-[12px] [:where(&)]:tabular-nums [:where(&)]:whitespace-nowrap",
+  "phone-viewport:[:where(.mx-page_&)]:text-(length:--mx-text-label) phone-viewport:[:where(.mx-page_&)]:font-medium phone-viewport:[:where(.mx-page_&)]:leading-[1.5]",
+].join(" ");

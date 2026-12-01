@@ -1,5 +1,7 @@
 "use client";
 
+import { metricGridClass, toolbarClass } from "@/ui/workspace-primitives";
+import { Disclosure } from "@/components/ui/disclosure";
 import { WorkspaceSheet } from "./overlay";
 import {
   Activity,
@@ -258,7 +260,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
         />
       )}
       {Boolean(data.health?.eventRefreshes?.length) && (
-        <details className={statusDisclosureClass} open={statusView.eventFailures.length > 0}>
+        <Disclosure className={statusDisclosureClass} open={statusView.eventFailures.length > 0}>
           <HealthSummary>{t("新闻与日历数据时间", "News and calendar freshness")}</HealthSummary>
           <Facts rows={(data.health?.eventRefreshes ?? []).map((source) => [
             eventSourceLabel(source.kind, t),
@@ -273,17 +275,17 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
               {failure.checkedAt && <small className="text-muted-foreground tabular-nums"><span>{t("上次尝试", "Last attempt")}</span> {formatDateTime(failure.checkedAt, locale, timeZone)}</small>}
             </div>
           )))}
-        </details>
+        </Disclosure>
       )}
-      <details className={statusDisclosureClass}>
+      <Disclosure className={statusDisclosureClass}>
         <HealthSummary>{t("更新范围说明", "What each schedule updates")}</HealthSummary>
         <ul className="mx-review-prerequisites list-disc">
           <li>{t("账户状态与日内采样：在活动时段刷新余额、持仓并保存日内观测点。", "Account state and intraday sampling: refresh balances and positions and record intraday readings during the active window.")}</li>
           <li>{t("绩效：使用已核对的账户历史计算收益、回撤和风险。", "Performance: calculate returns, drawdowns and risk from reconciled account history.")}</li>
           <li>{t("研究、板块与每日对账：更新研究资料，在交易时段采集板块行情，并每日核对账户流水。", "Research, sectors and daily reconciliation: update research, collect sector quotes during market hours and reconcile account transactions daily.")}</li>
         </ul>
-      </details>
-      <details className={statusDisclosureClass}>
+      </Disclosure>
+      <Disclosure className={statusDisclosureClass}>
         <HealthSummary>{t("运行诊断详情", "Runtime diagnostics")}</HealthSummary>
         <Facts
           rows={[
@@ -329,7 +331,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
             "Counts retained valuations in the current snapshot, not past update jobs. Deposit and withdrawal coverage does not certify time-weighted returns.",
           )}
         </p>
-      </details>
+      </Disclosure>
     </Panel>
   );
   return (
@@ -424,7 +426,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
             )}
           </Card>
           {!readOnly && failures.length > 0 && <Notice tone="warn">
-            <div className="mx-toolbar">
+            <div className={toolbarClass}>
               <span>
                 {t("需要检查的范围：", "Scopes needing attention: ")}
                 {failures.map((job) => scopeLabel(job.scope)).join(" · ")}
@@ -571,7 +573,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
               )
             }
           >
-            {!desktop && (queued > 0 || running > 0) && <div className="mx-metric-grid mx-metric-grid-three">
+            {!desktop && (queued > 0 || running > 0) && <div className={metricGridClass + " mx-metric-grid-three"}>
               <Metric
                 label={t("等待执行", "In queue")}
                 value={number(queued, 0)}
@@ -745,7 +747,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
                     )}
                   </span>
                   <div className="min-w-0 flex-1 text-xs">
-                    <div className="mx-toolbar">
+                    <div className={toolbarClass}>
                       <strong className="min-w-0 wrap-break-word">{stageText(stage.name, t)}</strong>
                       <Tag tone={statusTone(stage.status)}>
                         {statusText(stage.status, t)}
@@ -817,10 +819,10 @@ function TaskDiagnostic({ detail, children }: { detail: string; children: React.
   const t = useCopy();
   return <Notice tone="warn">
     {children}
-    <details>
+    <Disclosure>
       <HealthSummary>{t("技术详情", "Technical details")}</HealthSummary>
       <code className={diagnosticCodeClass}>{detail}</code>
-    </details>
+    </Disclosure>
   </Notice>;
 }
 

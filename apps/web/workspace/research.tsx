@@ -1,5 +1,6 @@
 "use client";
 
+import { panelClass } from "@/ui/workspace-primitives";
 import { hasOpenDialog, WorkspaceAlertDialog, WorkspaceDialog, WorkspaceSheet } from "./overlay";
 import dynamic from "next/dynamic";
 import { useEarningsBrief, PositionReading } from "./assistant/research-entry";
@@ -569,7 +570,7 @@ function SecurityResearchWorkspace() {
       <QueryReadStatus label={t("研究清单", "Research list")} failed={shell.isError && !shell.data} ready={!!shell.data} error={shell.error} />
       {!shell.data ? (
         <>
-          {ticker && <section className="mx-panel"><h2>{ticker}</h2></section>}
+          {ticker && <section className={panelClass}><h2>{ticker}</h2></section>}
           {shell.isPending ? <Pending shape="research" quiet />
             : <QueryError retry={shell.refetch} error={shell.error} />}
         </>

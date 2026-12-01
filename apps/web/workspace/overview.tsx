@@ -16,6 +16,7 @@
  *   DESIGN.md, and every shipping raster carrying its provenance.
  */
 
+import { metricGridClass, periodControlClass } from "@/ui/workspace-primitives";
 import { ArrowRight, ChartLine } from "lucide-react";
 import Link from "./link";
 import { Fragment, useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -154,7 +155,7 @@ function CitedAccountBalances({ snapshotId, scope }: { snapshotId: string | null
     action={balance?.asOf ? <Freshness date={balance.asOf} /> : undefined}>
     {enabled && query.isFetching ? <Pending shape="summary" quiet /> : !balance ? (
       <p role="status" data-cited-account="">{t("引用的快照已不可用", "Cited publication unavailable")}</p>
-    ) : <div className="mx-metric-grid mx-metric-lead" data-cited-account="">
+    ) : <div className={metricGridClass + " mx-metric-lead"} data-cited-account="">
       <Metric large label={scope === "cfd" ? t("已实现现金权益", "Realised cash equity") : t("账户价值", "Account value")}
         value={currency(balance.totalValueGbp, "GBP", 2)} />
       {balance.cashGbp != null && <Metric label={t("现金", "Cash balance")} value={currency(balance.cashGbp, "GBP", 2)} />}
@@ -678,7 +679,7 @@ function OverviewHistory({
       help={<HistoryHelp />}
       helpAnchor={figureAnchor}
       action={
-        <div className="mx-period-control phone-viewport:contents phone-viewport:[container:none] phone-viewport:[&>.mx-period-span]:col-start-2">
+        <div className={periodControlClass + " phone-viewport:contents phone-viewport:[container:none] phone-viewport:[&>.mx-period-span]:col-start-2"}>
           <PeriodSpan points={initialWaiting ? [] : points} reserve />
           {failure && <UpdateFailure {...failure} showRetry />}
           <DashboardRanges label={t("图表区间", "Chart range")} value={requestedRange} onChange={onRange} />

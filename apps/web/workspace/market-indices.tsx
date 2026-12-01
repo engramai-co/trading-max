@@ -1,5 +1,7 @@
 "use client";
 
+import { formHelpClass, textLinkClass } from "@/ui/workspace-primitives";
+import { Disclosure } from "@/components/ui/disclosure";
 import { ChartColumnIncreasing, ChevronRight, RotateCw } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
@@ -167,10 +169,10 @@ export function IndexStrip({ market, open, selected, marketName, globalClock }: 
             return quote && card(quote);
           })}</div>
         </section>)}
-        {[...quotes.values()].some(({ index }) => GLOBAL_PRICE_PROXIES.has(index.id)) && <details className="mx-global-benchmark mx-global-proxy">
+        {[...quotes.values()].some(({ index }) => GLOBAL_PRICE_PROXIES.has(index.id)) && <Disclosure className="mx-global-benchmark mx-global-proxy">
           <summary className={cn(indexSummaryClass, "text-[0.875rem]")}>{t("ETF 市价代理", "ETF price proxies")}</summary>
           <div className={benchmarkCardsClass}>{[...quotes.values()].filter(({ index }) => GLOBAL_PRICE_PROXIES.has(index.id)).map(card)}</div>
-        </details>}
+        </Disclosure>}
       </div>}
     </section>;
   }
@@ -178,7 +180,7 @@ export function IndexStrip({ market, open, selected, marketName, globalClock }: 
     <section className="mx-index-strip min-w-0 tabular-nums" aria-label={t("市场指数", "Market indices")}>
       <h2 className={marketName ? "mx-index-scope mx-[2px] mt-0 mb-mx-xs text-[15px]" : "sr-only"}>{marketName ?? t("市场指数", "Market indices")}</h2>
       {query.isPending ? <Pending label={t("正在加载指数", "Loading indices")} compact /> : null}
-      {query.data && <details className="mx-index-directory" open={!marketName || undefined}>
+      {query.data && <Disclosure className="mx-index-directory" open={!marketName || undefined}>
         <summary className={indexSummaryClass}>{t("全部指数", "All indices")}</summary>
         {(["official", "proxy"] as const).map((kind) => {
           const group = query.data.quotes.filter(({ index }) => (index.kind === "etf-price") === (kind === "proxy"));
@@ -191,7 +193,7 @@ export function IndexStrip({ market, open, selected, marketName, globalClock }: 
             )}>{group.map(card)}</div>
           </section>;
         })}
-      </details>}
+      </Disclosure>}
       {(newest || error) && <div className="mx-index-stamp mx-[2px] mt-[5px] mb-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
         {newest && <time dateTime={newest}>{t("指数截至 ", "Indices as of ")}{formatDateTime(newest, locale, timeZone)}</time>}
         {error && <>
@@ -581,7 +583,7 @@ export function IndexDetail({ id, market, period: requestedPeriod, gbp, comparis
         {!points.length && !hasHistory && index.rights === "licensed-source-required"
           ? <Empty headingLevel={3} title={t("官方指数走势需要授权数据", "Official index history requires a licensed source")}
               description={t("当前工作区没有获授权的指数报价。可查看基金市价走势；它不同于基金净值或官方指数总回报。", "This workspace has no licensed index feed. The ETF’s listed price is available as a proxy and differs from its NAV and the official index total return.")}
-              action={index.id === "ftse-all-world" && <Link className="mx-text-link" href="/sectors?market=global&index=ftse-all-world-etf">
+              action={index.id === "ftse-all-world" && <Link className={textLinkClass} href="/sectors?market=global&index=ftse-all-world-etf">
                 {t("查看富时全球 ETF 市价代理", "View FTSE All-World ETF price proxy")}
               </Link>} />
           : !points.length && hasHistory && query.isPending
@@ -591,10 +593,10 @@ export function IndexDetail({ id, market, period: requestedPeriod, gbp, comparis
                   description={t("行情源未返回此范围的读数。选择其他时间范围，或稍后重试。", "The source returned no readings for this range. Choose another range or retry later.")} />
               : null}
         {history?.coverageReason === "source-interval-mismatch" &&
-          <p className="mx-form-help">{t("数据源未返回日线。已保留原始频率：", "The provider did not return daily bars. Reported interval: ")}
+          <p className={formHelpClass}>{t("数据源未返回日线。已保留原始频率：", "The provider did not return daily bars. Reported interval: ")}
             {history.sourceInterval ?? t("未知", "unknown")}</p>}
         {history?.coverageReason === "daily-coverage-incomplete" &&
-          <p className="mx-form-help">{t("此区间的日线覆盖不完整。", "Daily history is incomplete for this range.")}</p>}
+          <p className={formHelpClass}>{t("此区间的日线覆盖不完整。", "Daily history is incomplete for this range.")}</p>}
         {incompatiblePeer && <p className="mx-index-note m-0 text-[0.8125rem] text-muted-foreground">{name(incompatiblePeer)} · {t("当前币种或时段无法比较。切回共同口径可恢复对比。", "Unavailable for this currency or range. Switch back to a shared basis to restore the comparison.")}</p>}
         {points.length > 0 && <Plot fullscreen label={chartLabel} height={phone ? 235 : 300}
           inlineActions={<ChartRecordsTrigger label={t("查看精确读数", "View exact values")} placement="actions" />}
@@ -700,7 +702,7 @@ function IndexContextPanels({ id, phone }: { id: string; phone: boolean }) {
                 ? t("贡献是成分权重乘以当日涨跌，单位为百分点。缺少报价的权重保留为空；残差只比较同一时段的指数报价。", "Contributions are weights multiplied by session moves, in percentage points. Unpriced weights stay missing. The residual uses an index quote from the same session and time.")
                 : t("仅显示发行商公布的成分篮子权重。", "Only weights from the issuer’s constituent basket are shown.")}</p>
             <p>{basket.sourceUrl
-              ? <><a href={basket.sourceUrl} target="_blank" rel="noreferrer" className="mx-text-link">{basket.fund}</a> · </>
+              ? <><a href={basket.sourceUrl} target="_blank" rel="noreferrer" className={textLinkClass}>{basket.fund}</a> · </>
               : null}{t("持仓日期", "Holdings dated")} {formatCalendarDate(basket.holdingsDate, locale)}
               {basket.holdingsFetchedAt && <> · {t("抓取于", "Retrieved")} {formatDateTime(basket.holdingsFetchedAt, locale, timeZone)}</>}</p>
             {basket.estimatedMove != null && basket.fetchedAt && <p>{(basket.pricesSource ?? "Yahoo Finance").replace("IEX real-time / SIP", t("IEX 实时 / SIP", "IEX real-time / SIP"))} · {t("抓取于", "Retrieved")} {formatDateTime(basket.fetchedAt, locale, timeZone)}</p>}
@@ -718,13 +720,13 @@ function IndexContextPanels({ id, phone }: { id: string; phone: boolean }) {
           <ContributionList title={t("正贡献", "Top contributors")} items={basket.leaders} />
           <ContributionList title={t("负贡献", "Top detractors")} items={basket.laggards} />
         </div></>}
-        <details className="mx-details"><summary>{basket.estimatedMove != null
+        <Disclosure className="mx-details"><summary>{basket.estimatedMove != null
           ? t("板块权重与贡献", "Sector weights and contribution") : t("板块权重", "Sector weights")}</summary>
           <ContributionList items={basket.sectors} showWeight showContribution={basket.estimatedMove != null} />
-        </details>
-        <details className="mx-details"><summary>{t("前十大成分", "Top ten constituents")}</summary>
+        </Disclosure>
+        <Disclosure className="mx-details"><summary>{t("前十大成分", "Top ten constituents")}</summary>
           <ContributionList items={basket.topHoldings} showWeight showContribution={basket.estimatedMove != null} />
-        </details>
+        </Disclosure>
       </Card>}
       {context.breadthHistory && <IndexBreadthPanel history={context.breadthHistory} stale={!!context.breadthStale} phone={phone} />}
       {context.vix && <IndexVixPanel vix={context.vix} stale={!!context.vixStale} />}
@@ -740,11 +742,11 @@ function IndexContextPanels({ id, phone }: { id: string; phone: boolean }) {
             {context.funds.map((fund) => <li key={fund.isin} className={cn(indexReadingRowClass,
               "grid-cols-[auto_minmax(0,1fr)_repeat(3,auto)] phone-viewport:grid-cols-[minmax(0,1fr)_auto_auto]",
             )}>
-              <Link href={`/research?ticker=${encodeURIComponent(fund.ticker)}&view=tracking`} className="mx-text-link">{fund.ticker}</Link>
+              <Link href={`/research?ticker=${encodeURIComponent(fund.ticker)}&view=tracking`} className={textLinkClass}>{fund.ticker}</Link>
               <span className="phone-viewport:col-[1/3] phone-viewport:row-start-2">{fund.name}</span>
               <span>{fund.shares == null ? "—" : `${formatNumber(fund.shares, locale)} ${formatNumber(fund.shares, locale) === "1" ? t("份", "share") : t("份", "shares")}`}</span>
               <strong>{formatCurrency(fund.valueGbp, locale)}</strong>
-              <Link href={`/research?ticker=${encodeURIComponent(fund.ticker)}&view=fundamentals`} className="mx-text-link">{t("穿透持仓", "Look through")}</Link>
+              <Link href={`/research?ticker=${encodeURIComponent(fund.ticker)}&view=fundamentals`} className={textLinkClass}>{t("穿透持仓", "Look through")}</Link>
             </li>)}
           </ul>
         </> : <p className="mx-index-note m-0 text-[0.8125rem] text-muted-foreground">{t("未找到基准已确认的持仓。", "No holdings with a confirmed benchmark.")}</p>}

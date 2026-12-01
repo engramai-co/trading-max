@@ -86,7 +86,7 @@ export function ReturnGrid({ scope, onSelect, selected, runId }: {
           {query.isPending ? <Pending compact /> : query.isError && !query.data ? <QueryError retry={query.refetch} />
             : !year ? <Empty title={t("需要更多每日收益记录", "More daily return observations are needed")} />
             : <Table containerProps={{ className: "mx-table-wrap max-phone:block" }} label={returnLabel}
-                pinFirst={!phone} role="table" className="mx-table mx-month-table">
+                pinFirst={!phone} role="table" className="mx-table mx-month-table [:where(&_thead_th:not(:first-child))]:text-center">
                 {/* Retain table roles in WebKit when the phone view lays out the row as a grid. */}
                 <TableHeader role="rowgroup" className="max-phone:sr-only">
                   <TableRow role="row">
@@ -98,7 +98,7 @@ export function ReturnGrid({ scope, onSelect, selected, runId }: {
                   {(phone ? [year] : periods.years).map((item) =>
                     <TableRow role="row" key={item} className="max-phone:grid max-phone:grid-cols-[repeat(3,minmax(min-content,1fr))] max-phone:gap-1">
                       <TableHead scope="row" role="rowheader" className={hasYearPicker || (phone && kind === "year") ? "sr-only" : "max-phone:col-span-full"}>{item}</TableHead>
-                      {columns(item).map((key) => <TableCell role="cell" key={key} className="mx-month-return max-phone:border-0 max-phone:p-0">{render(key)}</TableCell>)}
+                      {columns(item).map((key) => <TableCell role="cell" key={key} className="mx-month-return [:where(&)]:[padding:9px_4px] [:where(&)]:text-center max-phone:border-0 max-phone:p-0">{render(key)}</TableCell>)}
                     </TableRow>
                   )}
                 </TableBody>

@@ -1,5 +1,6 @@
 "use client";
 
+import { Disclosure } from "@/components/ui/disclosure";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { CloseButton } from "@/components/ui/button";
@@ -284,10 +285,10 @@ export function EvidenceReview({ review, error, pending, retry, selected, curren
           {pair(e.saved, e.current, e.metric === "consensusEps" ? "currency" : "ratio", e.currency, locale)}</span>
       </li>)}
     </ul>
-    <details className="mx-evidence-detail mx-valuation-disclosure mt-[8px] max-w-[640px]">
+    <Disclosure className="mx-evidence-detail mx-valuation-disclosure mt-[8px] max-w-[640px]">
       <summary className={valuationSummaryClass}>{t("明细", "Details")}</summary>
       <Facts className="[&>div]:py-mx-xs [&_dd]:font-normal [&_dt]:flex-none" rows={details.map(([label, value]) => [label, label === t("锁定的假设", "Locked assumptions")
         ? <span className="mx-evidence-locks inline-flex items-center gap-[4px]"><Lock size={16} aria-hidden="true" />{value}</span> : value])} />
-    </details>
+    </Disclosure>
   </section>;
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { metricGridClass, textLinkClass } from "@/ui/workspace-primitives";
 import { ArrowRight, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
@@ -437,7 +438,7 @@ function ReviewPrerequisites({ cfd, onImports }: { cfd: boolean; onImports: () =
         : t("入金、出金与估值历史：运行一次账户与流水更新。", "Deposits, withdrawals and valuation history: run an Accounts & history update.")}</li>
     </ul>
     {cfd ? <Button type="button" variant="link" className="px-0" onClick={onImports}>{t("导入 CFD 历史", "Import CFD history")}</Button>
-      : <Link className="mx-text-link" href="/settings?tab=accounts">{t("设置账户连接", "Set up account connections")}</Link>}
+      : <Link className={textLinkClass} href="/settings?tab=accounts">{t("设置账户连接", "Set up account connections")}</Link>}
   </Panel>;
 }
 
@@ -495,7 +496,7 @@ function AccountAnalysis({ data, code }: { data: DashboardLens; code: AccountCod
         <Card as="section" className="mx-review-lead" aria-label={t("复盘结论", "Review summary")}>
           {/* A wider amount takes its own row before it can overlap another metric. */}
           <div className={cn(
-            "mx-metric-grid mx-metric-lead phone-viewport:flex phone-viewport:flex-wrap",
+            metricGridClass + " mx-metric-lead phone-viewport:flex phone-viewport:flex-wrap",
             "phone-viewport:[&>.mx-metric]:flex-[1_1_40%]",
             "phone-viewport:[&>.mx-metric_.mx-metric-label]:wrap-anywhere phone-viewport:[&>.mx-metric_.mx-number]:whitespace-nowrap",
           )}>
