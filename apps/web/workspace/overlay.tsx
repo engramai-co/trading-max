@@ -1,8 +1,10 @@
 "use client";
 
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
-import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import { Dialog, DialogClose, DialogContent, DialogOverlay, DialogPortal, DialogSurface, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogClose, AlertDialogContent, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { DrawerSwipeHandle, drawerBackdropClass, drawerContentClass, drawerPopupClass, drawerTitleClass, drawerViewportClass, useDrawerViewport } from "@/components/ui/drawer-shell";
 import { Sheet, SheetClose, SheetContent, SheetOverlay, SheetPortal, SheetSurface, SheetTitle } from "@/components/ui/sheet";
 import { CloseButton } from "@/components/ui/button";
 import { useLocale } from "@/components/locale-provider";
@@ -79,29 +81,51 @@ export function preloadWorkspaceDrawer() {
 }
 
 export function WorkspaceDrawer({ open, onClose, finalFocus, ...props }: OverlayProps) {
-  const [module, setModule] = useState(() => drawerModule);
+  const [drawer, setDrawer] = useState(() => drawerModule && { module: drawerModule, resumeOpen: false });
+  const [contentReady, setContentReady] = useState(false);
+  const shellEntered = useRef(false);
   const handingOff = useRef(false);
-  // The dialog already contains the reading while the drawer downloads. A
-  // failed download can leave that dialog in place and retry on a later open.
+  const upgrade = useCallback((module: DrawerModule) => {
+    if (!shellEntered.current) return;
+    handingOff.current = true;
+    setDrawer({ module, resumeOpen: true });
+  }, []);
+
   useLayoutEffect(() => {
-    if (!open || module) return;
+    if (!open || drawer) return;
     let active = true;
     void loadDrawer().then((loaded) => {
       if (!active) return;
-      handingOff.current = true;
-      setModule(loaded);
-    }, () => {});
-    return () => { active = false; };
-  }, [module, open]);
+      setContentReady(true);
+      upgrade(loaded);
+    }, () => {
+      // The reading is already local, so it can remain available without swipe.
+      if (active) setContentReady(true);
+    });
+    return () => {
+      active = false;
+      shellEntered.current = false;
+    };
+  }, [drawer, open, upgrade]);
 
-  if (module) {
-    const Drawer = module.default;
-    return <Drawer {...props} open={open} onClose={onClose} finalFocus={finalFocus} />;
+  if (drawer) {
+    const Drawer = drawer.module.default;
+    return <Drawer {...props} open={open} onClose={onClose} finalFocus={finalFocus} resumeOpen={drawer.resumeOpen}
+      onOpenChangeComplete={() => {
+        if (drawer.resumeOpen) setDrawer({ ...drawer, resumeOpen: false });
+      }}
+    />;
   }
 
-  return <WorkspaceDialog {...props} className={undefined} open={open}
+  // Finish the shared entry before swapping primitives, so it only plays once.
+  return <PendingDrawer {...props} open={open} pending={!contentReady}
+    onEntered={() => {
+      shellEntered.current = true;
+      if (drawerModule) upgrade(drawerModule);
+    }}
     onClose={() => {
-      handingOff.current = false;
+      shellEntered.current = false;
+      setContentReady(false);
       onClose();
     }}
     finalFocus={interaction => {
@@ -110,6 +134,35 @@ export function WorkspaceDrawer({ open, onClose, finalFocus, ...props }: Overlay
       return typeof finalFocus === "object" ? finalFocus.current : finalFocus ?? true;
     }}
   />;
+}
+
+function PendingDrawerTitle({ className, ...props }: DialogPrimitive.Title.Props) {
+  return <DialogPrimitive.Title data-slot="drawer-title" className={cn(drawerTitleClass, className)} {...props} />;
+}
+
+function PendingDrawer({ pending, onEntered, bodyClassName, modal = true, ...props }: OverlayProps & {
+  pending: boolean;
+  onEntered: () => void;
+}) {
+  const resize = useDrawerViewport();
+  const { state, surface, heading, dismissOutside } = useOverlaySurface({
+    ...props, modal, bodyClassName: cn(bodyClassName, pending && "invisible"),
+  }, PendingDrawerTitle, DialogClose);
+  return <Dialog {...state} modal={modal} disablePointerDismissal={dismissOutside} onOpenChangeComplete={nextOpen => {
+    if (nextOpen) onEntered();
+    else state.onOpenChangeComplete(false);
+  }}>
+    <DialogPortal data-slot="drawer-portal">
+      {modal && <DialogOverlay data-slot="drawer-overlay" className={drawerBackdropClass} />}
+      <div ref={resize} data-slot="drawer-viewport" data-modal={modal} className={drawerViewportClass}>
+        <DialogSurface {...surface} data-slot="drawer-popup" data-swipe-axis="y"
+          data-drawer-pending={pending ? "" : undefined} className={cn(drawerPopupClass, surface.className)}>
+          <DrawerSwipeHandle />
+          <div data-slot="drawer-content" className={drawerContentClass}>{heading}</div>
+        </DialogSurface>
+      </div>
+    </DialogPortal>
+  </Dialog>;
 }
 
 /** Keep one sheet subtree while its role changes between a dock and a modal. */

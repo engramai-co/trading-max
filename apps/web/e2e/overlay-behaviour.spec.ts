@@ -426,12 +426,73 @@ test.describe("workspace overlays", () => {
     await expect(link).toHaveAttribute("target", "_blank");
   });
 
+  const drawerSwipeChunk = "--drawer-swipe-strength";
+
+  test.describe("cold phone Help", () => {
+    test.use({ hasTouch: true });
+
+    for (const reducedMotion of ["no-preference", "reduce"] as const) {
+      test(`a cold tap keeps the drawer in place through entry (${reducedMotion})`, async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.emulateMedia({ reducedMotion });
+        await page.goto("/");
+        await page.evaluate(() => document.fonts.ready);
+        const trigger = page.getByRole("button", { name: "Period net P&L explained" }).first();
+        const help = page.getByRole("dialog", { name: "Period net P&L", exact: true });
+        const monitor = await page.evaluateHandle(() => {
+          const samples: Array<{ top: number; height: number; offset: number; opacity: number } | null> = [];
+          function sample() {
+            const panel = document.querySelector<HTMLElement>('.tm-overlay-surface[role="dialog"]:not([hidden])');
+            if (panel) {
+              const { top, height } = panel.getBoundingClientRect();
+              const { transform, opacity } = getComputedStyle(panel);
+              const offset = new DOMMatrixReadOnly(transform === "none" ? undefined : transform).m42;
+              samples.push({ top, height, offset, opacity: Number(opacity) });
+            } else if (samples.length) {
+              samples.push(null);
+            }
+            frame = requestAnimationFrame(sample);
+          }
+          let frame = requestAnimationFrame(sample);
+          return () => {
+            cancelAnimationFrame(frame);
+            return samples;
+          };
+        });
+
+        await trigger.tap();
+        await expect(help).toHaveAttribute("data-swipe-direction", "down");
+        await expect(help).toHaveCSS("opacity", "1");
+        await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        const frames = await monitor.evaluate(stop => stop());
+        await monitor.dispose();
+        expect(frames.length).toBeGreaterThan(2);
+        const settled = frames.at(-1)!;
+        expect(settled.opacity).toBe(1);
+        expect(Math.abs(settled.offset)).toBeLessThanOrEqual(1);
+        let preceding = null;
+        for (const frame of frames) {
+          expect(frame, "the panel must remain mounted through entry").not.toBeNull();
+          if (!frame) continue;
+          expect(Math.abs(frame.height - settled.height), "height").toBeLessThanOrEqual(1);
+          expect(Math.abs(frame.top - frame.offset - settled.top), "top before the entry transform").toBeLessThanOrEqual(1);
+          if (reducedMotion === "reduce") expect(Math.abs(frame.top - settled.top)).toBeLessThanOrEqual(1);
+          if (preceding) {
+            expect(frame.top, "the drawer must not slide down again").toBeLessThanOrEqual(preceding.top + 1);
+            expect(frame.opacity, "the drawer must not fade out again").toBeGreaterThanOrEqual(preceding.opacity - 0.02);
+          }
+          preceding = frame;
+        }
+      });
+    }
+  });
+
   test("phone Help keeps the reading and page when the drawer chunk fails", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     let blocked = 0;
     await page.route("**/_next/static/chunks/*.js", async route => {
       const response = await route.fetch();
-      if (!(await response.text()).includes("--drawer-swipe-movement-y")) return route.fulfill({ response });
+      if (!(await response.text()).includes(drawerSwipeChunk)) return route.fulfill({ response });
       blocked += 1;
       await route.abort();
     });
@@ -441,8 +502,8 @@ test.describe("workspace overlays", () => {
     // Let the production loader's network retry fail before checking the dialog.
     await expect.poll(() => blocked).toBeGreaterThanOrEqual(2);
     const help = page.getByRole("dialog", { name: "Period net P&L", exact: true });
-    await expect(help).toHaveAttribute("data-slot", "dialog-content");
-    await expect(help).toContainText("It is an amount, not a return");
+    await expect(help).toHaveAttribute("data-slot", "drawer-popup");
+    await expect(help.getByText(/It is an amount, not a return/)).toBeVisible();
     await help.getByRole("button", { name: "Close explanation" }).click();
     await expect(help).toHaveCount(0);
     await expect(trigger).toBeFocused();
@@ -458,7 +519,7 @@ test.describe("workspace overlays", () => {
       let requested = false;
       await page.route("**/_next/static/chunks/*.js", async route => {
         const response = await route.fetch();
-        if (!(await response.text()).includes("--drawer-swipe-movement-y")) return route.fulfill({ response });
+        if (!(await response.text()).includes(drawerSwipeChunk)) return route.fulfill({ response });
         requested = true;
         await held.promise;
         await route.fulfill({ response });
@@ -470,7 +531,9 @@ test.describe("workspace overlays", () => {
       try {
         await trigger.click();
         await expect.poll(() => requested).toBe(true);
-        await expect(help).toHaveAttribute("data-slot", "dialog-content");
+        await expect(help).toHaveAttribute("data-slot", "drawer-popup");
+        await expect(help).toHaveAttribute("data-drawer-pending", "");
+        await expect(help.getByText(/It is an amount, not a return/)).toBeHidden();
         await expect(trigger).toHaveAttribute("aria-expanded", "true");
         if (dismiss) {
           await page.keyboard.press("Escape");
@@ -487,8 +550,8 @@ test.describe("workspace overlays", () => {
         await expect(help).toHaveCount(0);
         await expect(trigger).toHaveAttribute("aria-expanded", "false");
       } else {
-        await expect(help).toHaveAttribute("data-slot", "drawer-popup");
-        await expect(help).toContainText("It is an amount, not a return");
+        await expect(help).toHaveAttribute("data-swipe-direction", "down");
+        await expect(help.getByText(/It is an amount, not a return/)).toBeVisible();
         await expect(help.locator('[data-slot="drawer-swipe-handle"]')).toBeVisible();
         await expect(help.getByRole("button", { name: "Close explanation" })).toBeFocused();
         const appearance = () => help.evaluate(element => {
@@ -507,7 +570,7 @@ test.describe("workspace overlays", () => {
         await expect(help).toHaveCount(0);
         await expect(trigger).toBeFocused();
         await trigger.click();
-        await expect(help).toHaveAttribute("data-slot", "drawer-popup");
+        await expect(help).toHaveAttribute("data-swipe-direction", "down");
         await expect(help).toHaveCSS("opacity", "1");
         expect(await appearance()).toEqual(fromHeldChunk);
       }
@@ -521,7 +584,7 @@ test.describe("workspace overlays", () => {
     const trigger = page.getByRole("button", { name: "Period net P&L explained" }).first();
     await trigger.tap();
     const drawer = page.getByRole("dialog", { name: "Period net P&L" });
-    await expect(drawer).toBeVisible();
+    await expect(drawer).toHaveAttribute("data-swipe-direction", "down");
     const handle = drawer.locator('[data-slot="drawer-swipe-handle"]');
     await expect(handle).toBeVisible();
     const dragFraction = await handle.evaluate(async (target) => {
@@ -563,7 +626,7 @@ test.describe("workspace overlays", () => {
     await page.getByRole("button", { name: "Period net P&L explained" }).first().tap();
     const drawer = page.getByRole("dialog", { name: "Period net P&L" });
     const viewportEl = page.locator('[data-slot="drawer-viewport"]');
-    await expect(drawer).toBeVisible();
+    await expect(drawer).toHaveAttribute("data-swipe-direction", "down");
     await expect.poll(() => viewportEl.evaluate((el) => el.style.getPropertyValue("--tm-drawer-available"))).toBe("844px");
 
     await page.setViewportSize({ width: 390, height: 520 });
