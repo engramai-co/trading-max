@@ -10,7 +10,7 @@ export const tableReadingClass = [
   "[:where(&)]:[inline-size:100%] [:where(&_:is(th,td))]:align-middle [:where(&_:is(th,td))]:[border-block-end:1px_solid_var(--border)]",
   "[:where(&_th,&_td:not(.mx-month-table_.mx-month-return))]:[padding-inline:var(--tm-table-cell-inline)]",
   "[:where(&_th,&_td:not(.mx-month-table_.mx-month-return))]:[padding-block:var(--spacing-px-12)]",
-  "[:where(&)_:where(td:not(.mx-month-table_.mx-month-return),th:not(.mx-month-table_thead_th:not(:first-child)))]:text-start",
+  "[:where(&_td:not(.mx-month-table_.mx-month-return),&_th:not(.mx-month-table_thead_th:not(:first-child)))]:[text-align:var(--tm-table-cell-align,start)]",
   "[:where(&_thead_th)]:text-muted-foreground [:where(&_thead_th)]:whitespace-nowrap [:where(&_:is(thead,tbody)_th)]:font-medium",
   "[:where(&_thead_th)]:text-[length:var(--mx-text-label,0.75rem)]",
   "phone-viewport:[.mx-page_&.mx-table_thead_th]:text-(length:--mx-text-label) phone-viewport:[.mx-page_&.mx-table_thead_th]:font-medium",

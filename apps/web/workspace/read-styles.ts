@@ -13,7 +13,7 @@ export const prerequisiteListClass = "mx-review-prerequisites m-0 mb-px-12 ps-[1
 
 export const detailsClass = [
   "mx-details [:where(&)]:text-[12px] [:where(&)]:leading-[1.7]",
-  "[:where(&>summary)]:px-0 [@media_not_all_and_(pointer:coarse)]:[:where(&>summary)]:py-px-14 [:where(&>summary)]:text-(color:--mx-brand) [:where(&>summary)]:font-semibold",
+  "[:where(&>summary)]:px-0 [@media_not_all_and_(pointer:coarse)]:[:where(&>summary)]:py-px-14",
   "phone-viewport:[:where(.mx-page_&)]:text-(length:--mx-text-body) phone-viewport:[:where(.mx-page_&)]:font-normal phone-viewport:[:where(.mx-page_&)]:leading-[1.5]",
 ].join(" ");
 
