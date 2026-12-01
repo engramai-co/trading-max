@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowRight, type LucideIcon } from "lucide-react";
 import { Button, CloseButton } from "@/components/ui/button";
 import { CommandGroup, CommandInput, CommandList, CommandOption } from "@/components/ui/command";
@@ -87,6 +87,11 @@ export function CommandPalette({
   const t = useCopy();
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
+  const focusInput = useCallback((node: HTMLInputElement | null) => {
+    input.current = node;
+    // The dialog's deferred initial focus can miss input immediately after the shortcut.
+    if (open) node?.focus({ preventScroll: true });
+  }, [open]);
   // undefined follows the implicit result. null keeps selection empty after
   // an explicitly selected result disappears during an asynchronous update.
   const [selection, setSelection] = useState<string | null>();
@@ -121,7 +126,7 @@ export function CommandPalette({
     if (group) group.push(item);
     else grouped.set(item.group, [item]);
   }
-  function selectWithKeyboard(event: KeyboardEvent<HTMLDivElement>) {
+  function selectWithKeyboard(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.defaultPrevented || isImeComposing(event)) return;
     const { key } = event;
     const inputFocused = event.target === input.current;
@@ -140,9 +145,9 @@ export function CommandPalette({
       return;
     }
     const step = forward ? 1 : -1;
-    const index = selected ? items.indexOf(selected) : forward ? -1 : 0;
-    const next = (index + step + items.length) % items.length;
-    setSelection(items[next].href);
+    const index = selected ? items.indexOf(selected) : -1;
+    const next = items[index + step];
+    if (next) setSelection(next.href);
   }
   const reading = searchHint ?? noResults ?? (matchCount === undefined || matchCount === 0 ? undefined
     : matchCount + (matchCount === 1 ? t(" 项结果", " result") : t(" 项结果", " results")));
@@ -176,7 +181,7 @@ export function CommandPalette({
         <div data-slot="command-search" className="flex-none [margin-inline-end:calc(var(--command-size)+8px)]" role="search" aria-label={searchLabel}>
           <CommandInput
             {...searchInputHints}
-            ref={input}
+            ref={focusInput}
             name="q"
             value={query}
             aria-label={searchLabel}

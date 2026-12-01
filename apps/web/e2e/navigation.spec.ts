@@ -153,8 +153,6 @@ test.describe("workspace navigation refinements", () => {
     await page.keyboard.press("ArrowUp");
     await expect(page.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("ArrowUp");
-    await expect(page.getByRole("option").last()).toHaveAttribute("aria-selected", "true");
-    await page.keyboard.press("ArrowDown");
     await expect(page.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
     // Measure contrast only after the dialog's entry fade has finished.
     await expect(page.getByRole("dialog")).toHaveCSS("opacity", "1");
@@ -233,11 +231,15 @@ test.describe("workspace navigation refinements", () => {
       await expect(holdings).toBeVisible();
       await expect(finder).toBeVisible();
       await expect(input).not.toHaveAttribute("aria-activedescendant");
+      await input.press("ArrowUp");
+      await expect(input).not.toHaveAttribute("aria-activedescendant");
       await input.press("Enter");
       await expect(input).toBeFocused({ timeout: 2_000 });
       await expect(page).toHaveURL(/\/$/);
       await input.press("ArrowDown");
       await expect(holdings).toHaveAttribute("aria-selected", "true");
+      await input.press("ArrowDown");
+      await expect(finder).toHaveAttribute("aria-selected", "true");
       await input.press("ArrowDown");
       await expect(finder).toHaveAttribute("aria-selected", "true");
 
