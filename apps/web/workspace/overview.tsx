@@ -62,11 +62,8 @@ import { ReadingBoundary, useReadingBoundary } from "@/ui/charts/reading";
 import { usePublicationFailure, useUnavailablePublicationRetry } from "@/ui/publication-provider";
 import { useCurrentDay } from "./current-day";
 import { DemoAsOf, useDemonstration } from "./demonstration";
-import {
-  fetchLocalWorkspaceStatus,
-  LOCAL_ONBOARDING_QUERY_KEY,
-  LocalOnboarding,
-} from "./local-onboarding";
+import { fetchLocalWorkspaceStatus, LOCAL_ONBOARDING_QUERY_KEY } from "./local-onboarding-query";
+import { LocalOnboarding } from "./local-onboarding";
 import { OverviewHoldings } from "./overview-holdings";
 import { hasOverviewAccountData, useOverviewLayout, useSaveOverviewLayout } from "./overview-layout";
 import { overviewLedgerRows, overviewScopedHoldings } from "./overview-holdings-data";
