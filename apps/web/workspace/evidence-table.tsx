@@ -1,6 +1,6 @@
 "use client";
 
-import { compactTableClass, tableVariantsClass, wideTableClass } from "@/components/ui/table-styles";
+import { compactRecordsClass, tableVariantsClass, wideTableClass } from "@/components/ui/table-styles";
 import { Pagination } from "@/components/ui/pagination";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
@@ -81,7 +81,7 @@ export function EvidenceTable<T>({
       label={label}
       caption={caption}
       showCaption={showCount && pages > 1}
-      className={cn("mx-table", chart && "mx-chart-records-table", className)}
+      className={cn("mx-table", chart && "mx-chart-records-table [&_:is(th,td)]:p-px-12 [&_:is(th,td)]:whitespace-nowrap", className)}
       containerProps={{ className: cn("mx-table-wrap", hasCompactRecords && "tm-table-wide") }}
     >
       <TableHeader>
@@ -109,7 +109,7 @@ export function EvidenceTable<T>({
         ))}
       </TableBody>
     </Table>
-    {hasCompactRecords && <div className={"mx-compact-records " + compactTableClass} aria-label={label} role="region">
+    {hasCompactRecords && <div className={compactRecordsClass} aria-label={label} role="region">
       {compactDetailsLabel && pagination("mb-3")}
       {pageRows.map((row, index) => {
         const key = rowId(row, index);

@@ -1,5 +1,6 @@
 "use client";
 
+import { chartDataClass } from "./read-styles";
 import { useLocale } from "@/components/locale-provider";
 import { formatDate, formatReadingTime, type ReadingGranularity } from "@/ui/formatters";
 import { useChartColours, type ChartColours } from "@/ui/charts/palette";
@@ -241,7 +242,7 @@ export function HistoryChart({
           }),
         })}
       />
-      <details className="mx-chart-data">
+      <details className={chartDataClass}>
         <summary>{t("查看精确数据", "View exact values")}</summary>
         <EvidenceTable
           label={label}

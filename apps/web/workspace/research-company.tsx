@@ -1,5 +1,6 @@
 "use client";
 
+import { chartDataClass, toolbarClass, researchFilterClass } from "./read-styles";
 import { researchSparkCellClass, researchTechnicalDisclosureClass, researchUnitClass } from "./research-styles";
 
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -281,7 +282,7 @@ export function TechnicalView({ data, embedded = false }: { data: ResearchLensSn
         </Notice>
       )}
       {tech.adrResearch && (
-        <details className="mx-chart-data">
+        <details className={chartDataClass}>
           <summary>
             {t("存托凭证数据口径", "Depositary receipt context")}
           </summary>
@@ -495,7 +496,7 @@ export function FinancialStatements({
         "Newest periods first. YoY matches the same fiscal quarter or year; non-positive or missing baselines stay unavailable. TTM sums four quarters; balance-sheet items use the ending value.",
       )}
     >
-      <div className="mx-toolbar" style={{ marginBottom: 24 }}>
+      <div className={toolbarClass} style={{ marginBottom: 24 }}>
         <Segments
           label={t("报表类型", "Statement type")}
           value={statement}
@@ -538,9 +539,9 @@ export function FinancialStatements({
           />
         )}
       </div>
-      <div className="mx-toolbar mx-statement-filter mb-5">
+      <div className={toolbarClass + " mx-statement-filter mb-5"}>
         <SearchInput
-          className="mx-research-filter phone-viewport:w-full"
+          className={researchFilterClass + " phone-viewport:w-full"}
           aria-label={t("查找报表科目", "Find a statement line")}
           placeholder={t("查找科目…", "Find a line item…")}
           value={lineFilter}

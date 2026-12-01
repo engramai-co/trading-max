@@ -1,5 +1,6 @@
 "use client";
 
+import { chartDataClass } from "./read-styles";
 import { ArrowUpRight } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -630,7 +631,7 @@ export function Phases({ data, focusPhase }: { data: Json; focusPhase?: string }
                   ],
                 ]}
               />
-              <ReviewDisclosure label={t("贡献与拖累", "Contributors and detractors")} className="mx-chart-data">
+              <ReviewDisclosure label={t("贡献与拖累", "Contributors and detractors")} className={chartDataClass}>
                 <EvidenceTable
                   label={t("阶段收益来源", "Phase contribution")}
                   rows={[

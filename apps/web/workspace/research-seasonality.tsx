@@ -1,5 +1,6 @@
 "use client";
 
+import { chartDataClass, toolbarClass } from "./read-styles";
 import { financialTableClass, researchUnitClass } from "./research-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import type { ResearchLensSnapshot } from "@/lib/types";
@@ -259,7 +260,7 @@ export function Seasonality({ data, revision, printing }: {
             />
           </div>
         )}
-        <div className="mx-toolbar">
+        <div className={toolbarClass}>
           <span className={researchUnitClass}>
             {matrix.length
               ? sampleMonths.length
@@ -438,7 +439,7 @@ export function Seasonality({ data, revision, printing }: {
               }),
             })}
           />
-          <div className="mx-chart-data">
+          <div className={chartDataClass}>
             <ChartRecords>
               <ChartRecordsTrigger label={recordsLabel} />
               <ChartRecordsPanel bordered={false}>

@@ -1,5 +1,6 @@
 "use client";
 
+import { dataBodyClass, freshnessGroupClass, prerequisiteListClass } from "./read-styles";
 import { ArrowRight, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
@@ -256,7 +257,7 @@ export function ReviewWorkspace() {
       title={t("投资复盘", "Investment review")}
       nav={<ScopeSwitch value={scope} onChange={(value) => update({ account: value === "all" ? null : value, decision: null, reviewOrdinal: null, snapshotId: null, habit:null, reviewWindow:null })} />}
       actions={
-        <span className="mx-freshness-group">
+        <span className={freshnessGroupClass}>
           {available && (
             <HorizonSwitch
               horizon={horizon}
@@ -293,7 +294,8 @@ export function ReviewWorkspace() {
         )
       ) : (
         <div className={cn(
-          "mx-data-body grid grid-cols-[minmax(0,1fr)] gap-[22px] max-phone:gap-[var(--mx-space-section)] [&>*]:m-0",
+          dataBodyClass,
+          "grid grid-cols-[minmax(0,1fr)] gap-[22px] max-phone:gap-[var(--mx-space-section)] [&>*]:m-0",
           "[--mx-habits-head-height:66px] phone-viewport:[--mx-habits-head-height:max(70px,calc(2lh+30px))] phone:pointer-coarse:[--mx-habits-head-height:70px]",
           reviewHabits,
         )}>
@@ -428,7 +430,7 @@ function AccountMoney({ data }: { data: DashboardLens }) {
 function ReviewPrerequisites({ cfd, onImports }: { cfd: boolean; onImports: () => void }) {
   const t = useCopy();
   return <Panel title={t("开始复盘所需的记录", "History needed for review")}>
-    <ul className="mx-review-prerequisites list-disc">
+    <ul className={prerequisiteListClass}>
       <li>{cfd
         ? t("CFD 已平仓交易及费用：导出券商的详细历史 CSV。", "Closed CFD trades and fees: export the broker’s detailed history CSV.")
         : t("成交历史：在设置中连接账户，授予只读交易历史权限。", "Fills: connect the account in Settings with read-only history access.")}</li>
@@ -565,7 +567,7 @@ function AccountAnalysis({ data, code }: { data: DashboardLens; code: AccountCod
             {cfd && <CfdCashEvidence review={review} />}
             <Panel title={t("资金与记录", "Money and records")}>
               <div className={cn(
-                "mx-grid-two gap-x-[48px] gap-y-0 phone-viewport:gap-(--mx-space-section)",
+                "mx-grid-two grid grid-cols-2 tablet-viewport:grid-cols-1 gap-x-[48px] gap-y-0 phone-viewport:gap-(--mx-space-section)",
                 "[&>.mx-facts>div:last-child]:[border-bottom:1px_solid_var(--mx-border)]",
                 "tablet-viewport:[&>.mx-facts:last-child>div:last-child]:[border:0]",
                 "tablet:[&>.mx-facts>div:last-child]:[border:0]",

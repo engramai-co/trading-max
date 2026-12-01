@@ -1,5 +1,6 @@
 "use client";
 
+import { toolbarClass } from "./read-styles";
 import { cn } from "@/lib/utils";
 
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -448,7 +449,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
         }
       >
         {relationship}
-        <div className="mx-toolbar" ref={snapshotControls}>
+        <div className={toolbarClass} ref={snapshotControls}>
           <Segments
             label={t("期权快照", "Chain snapshot")}
             value={historical ? "history" : "current"}
@@ -539,7 +540,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
               ]}
             />
             {(mode === "chain" || mode === "iv") && (
-              <div className="mx-toolbar" style={{ marginTop: 20 }}>
+              <div className={toolbarClass} style={{ marginTop: 20 }}>
                 <Checkbox
                   label={t("仅有效双边报价", "Valid two-sided quotes")}
                   checked={liquid}
@@ -566,7 +567,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
             )}
             {mode === "chain" && (
               <>
-                <div className="mx-toolbar" style={{ margin: "20px 0" }}>
+                <div className={toolbarClass} style={{ margin: "20px 0" }}>
                   <MultiPicker
                     removeLabel={(option) => t("移除列 ", "Remove column ") + option.label}
                     aria-label={t("期权链列", "Option chain columns")}

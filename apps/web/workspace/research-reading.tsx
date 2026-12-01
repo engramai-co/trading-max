@@ -343,7 +343,7 @@ export function DeferredPlot({ initiallyEager = false, includeInPrint = false, p
   return (
     <div ref={box} data-print-chart={includeInPrint || undefined}
       data-print-sizing={includeInPrint && printing || undefined}
-      className={includeInPrint ? "data-print-sizing:[max-inline-size:160mm]" : undefined} style={{ minHeight: props.height ?? 300 }}>
+      className={includeInPrint ? "data-print-sizing:[max-inline-size:160mm] print:[&_.mx-plot]:break-inside-avoid print:[&_:is([data-tm-chart-ready]>div,canvas)]:[max-inline-size:100%] print:[&_canvas]:[block-size:auto]!" : undefined} style={{ minHeight: props.height ?? 300 }}>
       {(visible || printing) && <Plot {...props} controller={includeInPrint ? controller : props.controller} />}
     </div>
   );

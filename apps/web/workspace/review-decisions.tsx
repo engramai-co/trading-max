@@ -1,5 +1,6 @@
 "use client";
 
+import { chartDataClass, threeMetricGridClass } from "./read-styles";
 import { quoteValue } from "./financial-values";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -837,7 +838,7 @@ const decisionTable = [
   "[&_td]:whitespace-nowrap [&_tbody_th]:whitespace-nowrap",
   "phone-viewport:[&_.mx-table_td]:py-(--mx-space-items)",
 ].join(" ");
-const decisionTableMetrics = "mx-metric-grid mx-metric-grid-three mb-[22px] phone-viewport:mb-(--mx-space-heading)";
+const decisionTableMetrics = "mx-metric-grid mb-[22px] phone-viewport:mb-(--mx-space-heading) " + threeMetricGridClass;
 
 export function RoundTrips({ data }: { data: AccountDecisions }) {
   const t = useCopy();
@@ -875,7 +876,7 @@ export function RoundTrips({ data }: { data: AccountDecisions }) {
       </div>
       <EvidenceTable label={t("结果最大的日内往返", "Largest round trips")} rows={largest} columns={columns} />
       {rows.length > largest.length && (
-        <details className="mx-chart-data">
+        <details className={chartDataClass}>
           <summary>{locale === "zh" ? `全部 ${rows.length} 次` : `All ${rows.length} round trips`}</summary>
           <EvidenceTable label={t("日内往返记录", "Same-day round trips")} rows={rows} pageSize={20} showCount={false} columns={columns} />
         </details>
@@ -924,7 +925,7 @@ export function BestCloses({ rows }: { rows: ClosedTrade[] }) {
       </div>
       <EvidenceTable label={t("少赚最多的已结束交易", "Closed trades that left the most behind")} rows={largest} columns={columns} />
       {rows.length > largest.length && (
-        <details className="mx-chart-data">
+        <details className={chartDataClass}>
           <summary>{locale === "zh" ? `全部 ${rows.length} 笔` : `All ${rows.length} closed trades`}</summary>
           <EvidenceTable label={t("已结束交易与持有期最高收盘对照", "Closed trades against the best close while held")} rows={rows} pageSize={20} showCount={false} columns={columns} />
         </details>

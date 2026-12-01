@@ -86,7 +86,7 @@ export function SectorDetail({ group, board, sessions, kind, openSubgroup, focus
   const share = board.exposureBasisGbp ? group.exposureGbp / board.exposureBasisGbp : null;
   const { up, flat, down } = group.breadth;
   return (
-    <Card as="section" className="mx-sector-detail flex flex-col gap-[18px] motion-safe:animate-[mx-sector-in_180ms_var(--mx-ease)_both] max-[767px]:gap-3" aria-label={name}>
+    <Card as="section" className="mx-sector-detail flex flex-col gap-[18px] motion-safe:animate-sector-entrance max-[767px]:gap-3" aria-label={name}>
       <header className="mx-sector-detail-head flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 wrap-anywhere">
         <h2 ref={heading} tabIndex={-1} className="m-0 text-[15px] font-semibold">{name}</h2>
         <strong className={"mx-sector-detail-change text-[1.75rem] leading-[1.2] font-semibold tracking-[-0.02em] max-[767px]:text-2xl mx-" + tone}>{indexFacts && group.change == null ? t("无报价", "No quote") : formatDeltaPercent(group.change, locale, 2)}</strong>

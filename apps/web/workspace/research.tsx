@@ -1,5 +1,6 @@
 "use client";
 
+import { dataBodyClass } from "./read-styles";
 import { hasOpenDialog, WorkspaceAlertDialog, WorkspaceDialog, WorkspaceSheet } from "./overlay";
 import dynamic from "next/dynamic";
 import { useEarningsBrief, PositionReading } from "./assistant/research-entry";
@@ -731,7 +732,7 @@ function SecurityResearchWorkspace() {
                     ? <PricePreview ticker={ticker} query={prices} pending />
                     : pendingLens
                 ) : (
-                <div className="mx-data-body mx-research-read grid gap-[inherit]" aria-busy={switching || undefined}>
+                <div className={dataBodyClass + " mx-research-read grid gap-[inherit]"} aria-busy={switching || undefined}>
                 {tab === "overview" && !prices.isPlaceholderData && (prices.data?.publishedSeriesId || prices.data?.observedSeriesId) && <PositionReading
                   security={{ticker: prices.data.ticker, published_series_id: (prices.data.publishedSeriesId || prices.data.observedSeriesId)!}} snapshotId={prices.data.snapshotId ?? shell.data?.status.runId ?? undefined} />}
                 {tab === "overview" && shown && (!isFund || selected.status !== "pending") && (runtime.status === "failed"

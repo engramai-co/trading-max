@@ -1,5 +1,6 @@
 "use client";
 
+import { chartDataClass, textLinkButtonClass } from "./read-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceDialog } from "./overlay";
 import { FieldError } from "@/components/ui/field";
@@ -692,7 +693,7 @@ function ModelEditor({
   }
   const reReview = staleDraft && <div className={draftStatusClass} role="alert">
     {t("估值口径或父模型已改变。", "The valuation basis or parent model changed.")}{" "}
-    <button type="button" className="mx-text-link" onClick={reloadForReview}>
+    <button type="button" className={textLinkButtonClass} onClick={reloadForReview}>
       {t("重新载入并重审", "Reload for review")}
     </button>
   </div>;
@@ -1140,7 +1141,7 @@ function ModelEditor({
               }
             />
           </div>
-          <details className="mx-chart-data mx-valuation-disclosure [&_.mx-facts>div]:py-[8px]">
+          <details className={chartDataClass + " mx-valuation-disclosure [&_.mx-facts>div]:py-[8px]"}>
             <summary className={valuationSummaryClass}>{t("基数与资本结构", "Basis & capital structure")}</summary>
             <Facts
               rows={[

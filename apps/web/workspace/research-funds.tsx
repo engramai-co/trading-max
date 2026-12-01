@@ -1,5 +1,6 @@
 "use client";
 
+import { detailsClass } from "./read-styles";
 import type { components } from "@/lib/api-schema";
 import type { ResearchLensSnapshot } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -223,7 +224,7 @@ function FundOverview({ fund, data }: { fund: Fund; data: ResearchLensSnapshot }
         [t("交易报价币种", "Listing quote currency"), matchingListing?.quoteCurrency ?? (data.context?.quote.currency || absent(t))],
         [t("份额成立日期", "Share-class launch date"), fund.inception ?? absent(t)],
       ]} />
-      {Boolean(metrics.longBusinessSummary) && <details className="mx-details">
+      {Boolean(metrics.longBusinessSummary) && <details className={detailsClass}>
         <summary>{t("投资目标", "Investment objective")}</summary>
         <p>{str(metrics.longBusinessSummary)}</p>
       </details>}
@@ -285,7 +286,7 @@ function FundTracking({ fund }: { fund: Fund }) {
       ]} />
       <PremiumDiscountSeries data={fund.premiumDiscount} />
       <DailyTrackingSeries data={fund.dailyTracking} hedgeUnconfirmed={hedgeUnconfirmed} />
-      {fund.profile?.indexRules && <details className="mx-details"><summary>{t("指数规则", "Index rules")}</summary><p>{fund.profile.indexRules}</p></details>}
+      {fund.profile?.indexRules && <details className={detailsClass}><summary>{t("指数规则", "Index rules")}</summary><p>{fund.profile.indexRules}</p></details>}
       {annual.length ? <EvidenceTable
         label={t("年度净值与指数总回报", "Annual NAV and benchmark total returns")}
         rows={annual.toSorted((a, b) => b.year - a.year)}
@@ -352,14 +353,14 @@ function FundHoldings({ fund, onExplore }: { fund: Fund; onExplore: (ticker: str
         ]} /> : <Empty title={fund.holdingsState === "data-failed"
           ? t("持仓数据读取失败", "Holdings data failed")
           : t("暂无持仓披露", "No holdings disclosure")} />}
-        {allocations.map(({ label, values, evidence }) => <details className="mx-details" key={label}>
+        {allocations.map(({ label, values, evidence }) => <details className={detailsClass} key={label}>
           <summary>{label}</summary>
           {Object.keys(values ?? {}).length ? <>
             <Help label={label}><p>{fieldEvidence(label, "", evidence, t, when)}</p></Help>
             <Facts rows={Object.entries(values ?? {}).sort((a, b) => b[1] - a[1]).map(([key, n]) => [key, weight(n)])} />
           </> : <p>{absent(t)}</p>}
         </details>)}
-        <details className="mx-details">
+        <details className={detailsClass}>
           <summary>{t("重叠明细", "Overlap breakdown")}</summary>
           {fund.matches?.length ? <EvidenceTable label={t("共同持仓的直接及穿透权重", "Direct and look-through weights in shared holdings")}
             rows={fund.matches}
@@ -457,7 +458,7 @@ function FundPeers({ data, separate }: { data: ResearchLensSnapshot; separate: b
         ? <FundReading {...overlapDisplay({ overlap: row.overlap }, t, when)} />
         : "—" },
     ]} />
-    <details className="mx-details">
+    <details className={detailsClass}>
       <summary>{t("本基金分位", "This fund’s percentiles")}</summary>
       <Facts rows={Object.entries(metrics).map(([key, label]) => {
         const rank = comparison.ranks?.[key];

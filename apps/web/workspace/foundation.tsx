@@ -1,5 +1,6 @@
 "use client";
 
+import { companyLogoClass, loadingShapeClass } from "./read-styles";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { hasOpenDialog, OverlayPopupContainer, WorkspaceDrawer } from "./overlay";
@@ -610,14 +611,24 @@ export function LoadingStatus({ label }: { label: string }) {
   useEffect(() => scheduleLoadingStatus(() => setVisible(true)), []);
   return (
     <div className="mx-loading-status absolute inset-0 z-1 grid place-items-center text-muted-foreground text-[.8125rem] pointer-events-none [.mx-research-page>&]:top-[244px] [.mx-research-page>&]:bottom-auto [.mx-research-page>&]:h-[115px]">
-      <span className="mx-loading-message invisible animate-[tm-reveal-read-placeholder_0s_800ms_forwards] px-mx-sm py-1 rounded-[4px] bg-card" aria-hidden="true">{label}</span>
+      <span className="mx-loading-message invisible animate-read-message px-mx-sm py-1 rounded-[4px] bg-card" aria-hidden="true">{label}</span>
       <span className="sr-only" role="status">{visible ? label : ""}</span>
     </div>
   );
 }
 
-export const loadingShapeClass = "mx-loading-shape rounded-(--radius-tooltip) [.mx-plot-loading_&]:h-full";
+export { loadingShapeClass } from "./read-styles";
 const tablePlaceholderClass = "[background:linear-gradient(var(--mx-placeholder)_0_0)_0_8px/100%_80px_no-repeat,repeating-linear-gradient(to_bottom,transparent_0_41px,var(--mx-placeholder)_41px_42px)_0_108px/100%_70%_no-repeat]";
+const loadingMinimum = {
+  generic: undefined,
+  compact: "[:where(&)]:min-h-[100px]",
+  chart: undefined,
+  summary: "[:where(&)]:min-h-[114px]",
+  review: "[:where(&)]:min-h-[330px]",
+  holdings: "[:where(&)]:min-h-[280px]",
+  research: "[:where(&)]:min-h-[348px]",
+  sectors: undefined,
+};
 const loadingBackground = {
   generic: "",
   compact: "",
@@ -641,7 +652,9 @@ export function Pending({ compact = false, shape, label, height, quiet = false, 
   const t = useCopy();
   const variant = shape ?? (compact ? "compact" : "generic");
   return (
-    <div className={cn(`mx-loading mx-loading-${variant} [.mx-plot-loading_&]:h-full`, className)}
+    <div className={cn(`mx-loading mx-loading-${variant}`,
+      "relative [.mx-plot-loading_&]:h-full [.mx-plot-loading_&]:min-h-0",
+      loadingMinimum[variant] ?? "[:where(&)]:min-h-[244px]", className)}
       style={{ minHeight: height }}>
       <Skeleton className={cn(loadingShapeClass, loadingBackground[variant])} />
       {!quiet && <LoadingStatus label={label ?? t("正在读取数据…", "Loading data…")} />}
@@ -1029,7 +1042,7 @@ export function companyLogoSrc(ticker: string, isin?: string | null) {
 }
 function SecurityMark({ ticker, isin }: { ticker: string; isin?: string | null }) {
   return (
-    <Avatar appearance="logo" className="mx-monogram mx-company-logo" aria-hidden="true">
+    <Avatar appearance="logo" className={"mx-monogram " + companyLogoClass} aria-hidden="true">
       <AvatarImage
         className="rounded-none object-contain data-[error]:hidden data-[loading]:invisible"
         src={companyLogoSrc(ticker, isin)}

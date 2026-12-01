@@ -1,5 +1,6 @@
 "use client";
 
+import { freshnessGroupClass } from "./read-styles";
 import { ChevronDown } from "lucide-react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useComputedColorScheme } from "@/components/color-scheme-provider";
@@ -243,7 +244,7 @@ function SectorPanel({ market, title, picker, online, sharedRecovery }: {
       title={picker}
       helpLabel={title}
       help={board ? <SectorSources source={board.source} /> : undefined}
-      action={<span className="mx-freshness-group">{clock}{query.isRefetchError && <UpdateFailure updatedAt={query.dataUpdatedAt} retry={retry} />}</span>}
+      action={<span className={freshnessGroupClass}>{clock}{query.isRefetchError && <UpdateFailure updatedAt={query.dataUpdatedAt} retry={retry} />}</span>}
     >
       <ReadStatus failure={query.isError && !offline ? unavailable : undefined} ready={query.isSuccess && !offline}
         recovered={t("板块行情已恢复。", "Sector quotes are available again.")} />
@@ -331,7 +332,7 @@ function GlobalPanel({ title, picker, online, sharedRecovery }: {
         "占比按 iShares MSCI ACWI 的持仓计算；涨跌取各市场主要股指的当日行情。",
         "Shares come from iShares MSCI ACWI holdings; moves are each market’s main index today.",
       ) : undefined}
-      action={<span className="mx-freshness-group">
+      action={<span className={freshnessGroupClass}>
         {answer && mapped && <AcwiTotal move={answer.acwiMove} />}
         {answer && <GlobalStamp answer={answer} />}
         {query.isRefetchError && <UpdateFailure updatedAt={query.dataUpdatedAt} retry={retry} />}</span>}

@@ -1,6 +1,7 @@
 "use client";
 
-import { tableModeProbeClass, tableVariantsClass } from "@/components/ui/table-styles";
+import { companyLogoClass, textLinkButtonClass, toolbarClass } from "./read-styles";
+import { compactHoldingsClass, tableModeProbeClass, tableVariantsClass, wrappingTableLinkClass } from "@/components/ui/table-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceSheet } from "./overlay";
 import { SearchInput } from "@/components/ui/search-input";
@@ -98,7 +99,7 @@ function CompanyInstrument({ ticker, name }: { ticker: string; name: string }) {
   const showLogo = useContext(CompanyLogos);
   return (
     <div className="mx-instrument mx-instrument-small">
-      <span className="mx-monogram mx-company-logo mx-exposure-logo relative isolate" aria-hidden="true">
+      <span className={"mx-monogram mx-exposure-logo relative isolate " + companyLogoClass} aria-hidden="true">
         {/* The existing logo endpoint serves a plain lazy image for each record. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {showLogo && <img key={ticker} className="invisible absolute inset-0 data-[loaded]:visible" src={companyLogoSrc(ticker)} alt="" loading="lazy" decoding="async"
@@ -479,7 +480,7 @@ const CompanyRecords = memo(function CompanyRecords({
     return <KeepCompanyFocus records={records}>
       <div ref={records as React.Ref<HTMLDivElement>}
         data-company-records={count} data-company-expanded={grouped || undefined} data-company-batches={pending ? "pending" : undefined}
-        className="mx-mobile-holdings mx-holdings-active flex print:flex-col">{visibleRows}</div>
+        className={compactHoldingsClass + " mx-holdings-active flex"}>{visibleRows}</div>
     </KeepCompanyFocus>;
   }
   return (
@@ -567,7 +568,7 @@ function CompanyToolbar({
   // Desktop: filters on the left, the view switch on the right, one row.
   if (!phone)
     return (
-      <div className="mx-toolbar" style={{ margin: "20px 0" }}>
+      <div className={toolbarClass} style={{ margin: "20px 0" }}>
         <div className="mx-exposure-filters flex flex-wrap items-center gap-mx-sm [&_.tm-picker]:w-[160px]">
           {search}
           {filters}
@@ -1250,9 +1251,9 @@ function Exposure({
               label={t("完整配置明细", "Complete allocation details")}
               rows={allocations}
               rowKey={categoryKey}
-              className="tm-allocation-table"
+              className="tm-allocation-table phone-viewport:[&_:is(th,td)]:[--tm-table-cell-inline:var(--spacing-px-8)]"
               columns={[
-                { label: t("分类", "Category"), value: row => ready ? <button type="button" className="mx-text-link" data-cited-allocation={params?.has("evidence") && (dimension === "country" ? place(categoryKey(row)) === place(params.get("category") ?? "") : categoryKey(row) === params.get("category")) || undefined} onClick={() => inspect({name:allocationLabel(row),category:categoryKey(row)})}>{allocationLabel(row)}</button> : allocationLabel(row) },
+                { label: t("分类", "Category"), value: row => ready ? <button type="button" className={textLinkButtonClass + " " + wrappingTableLinkClass} data-cited-allocation={params?.has("evidence") && (dimension === "country" ? place(categoryKey(row)) === place(params.get("category") ?? "") : categoryKey(row) === params.get("category")) || undefined} onClick={() => inspect({name:allocationLabel(row),category:categoryKey(row)})}>{allocationLabel(row)}</button> : allocationLabel(row) },
                 {
                   label: t("金额 · GBP", "Value · GBP"),
                   value: (r) => currency(r.valueGbp),
@@ -1320,7 +1321,7 @@ function Exposure({
             />
             {!finePointer && <MarketQuoteBasis ticker={selected.ticker} />}
             {chart !== "pie" && (phone && ready ?
-              <button type="button" data-autofocus className="mx-text-link"
+              <button type="button" data-autofocus className={textLinkButtonClass}
                 onClick={() => inspectPosition(selected, selection.snapshotId)}>
                 ✦ {t("敞口","Exposure")}
               </button> : role)}

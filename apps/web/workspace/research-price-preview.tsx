@@ -1,5 +1,6 @@
 "use client";
 
+import { priceCaveatClass } from "./read-styles";
 import { useResearchChartWindow } from "./assistant/context";
 import Link from "./link";
 import { useBreakpoint } from "@/lib/hooks";
@@ -60,7 +61,7 @@ export function PricePreview({ ticker, query, summary, pending = false }: {
             <Empty title={t("暂无价格数据", "Price history unavailable")} />
           ) : (
             <>
-              {!candles && <p className="mx-price-caveat text-[12px] text-warning" role="status">{t("暂无 OHLC，仅显示收盘价", "OHLC unavailable; closing prices shown")}</p>}
+              {!candles && <p className={priceCaveatClass} role="status">{t("暂无 OHLC，仅显示收盘价", "OHLC unavailable; closing prices shown")}</p>}
               <Plot
                 research
                 height={height}

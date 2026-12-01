@@ -80,7 +80,7 @@ export default function CitedResearch() {
   return <Page title={t("研究","Research")}><Panel title={title + " · " + ticker}>
     {result.isFetching ? <Pending shape="chart" quiet/> : !shown
       ? <p role="status" data-cited-research="">{t("引用的研究记录已不可用。","Cited research observation unavailable.")}</p>
-      : company ? <p data-cited-research="" data-profile-sentence={position} className="mx-profile-sentence" lang="en">{companySentence}</p>
+      : company ? <p data-cited-research="" data-profile-sentence={position} className="mx-profile-sentence [scroll-margin-top:70px] rounded-[2px] [&:is(:focus,[data-assistant-evidence])]:[outline:none] [&:is(:focus,[data-assistant-evidence])]:bg-selection [&:is(:focus,[data-assistant-evidence])]:box-decoration-clone" lang="en">{companySentence}</p>
       : text ? <p data-cited-research="">{text} · {urlSource ? <a href={urlSource} rel="noreferrer" target="_blank">{str(story.publisher)}<span className="sr-only">{t("（在新标签页中打开）"," (opens in a new tab)")}</span></a> : sourceLabel(figure?.evidence ?? ref,t)}</p>
       : data.lines?.map((line,i)=><p data-cited-research={i === 0 || undefined} key={i}>{t(line.zh,line.en)} · {sourceLabel(line.evidence,t)}</p>)}
   </Panel></Page>;

@@ -1,5 +1,6 @@
 "use client";
 
+import { chartDataClass } from "./read-styles";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ChevronDown, Table2 } from "lucide-react";
@@ -40,7 +41,7 @@ export function ChartRecordsTrigger({ label, placement = "row" }: {
 /** Mount data on first use and retain pagination if the reader collapses it. */
 export function ChartRecordsPanel({ children, bordered = true }: { children: ReactNode; bordered?: boolean }) {
   const opened = useContext(OpenedRecords);
-  return <CollapsibleContent keepMounted data-chart-records-panel className={bordered ? "mx-chart-data min-w-0" : "min-w-0"}>
+  return <CollapsibleContent keepMounted data-chart-records-panel className={bordered ? chartDataClass + " min-w-0" : "min-w-0"}>
     {opened && children}
   </CollapsibleContent>;
 }

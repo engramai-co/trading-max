@@ -1,5 +1,6 @@
 "use client";
 
+import { textLinkButtonClass } from "./read-styles";
 import type { NumberedMoment } from "./assistant/moment-controls";
 import { Fragment, useId, useState } from "react";
 import type { ResearchPriceSeries } from "@/lib/types";
@@ -125,7 +126,7 @@ export function PriceEventTrack({ days, openEarnings, moments, technical = false
             <span>{eventLabel(event.kind)}</span>
             <time dateTime={event.date}>{formatCalendarDate(event.date, locale)}</time>
             {event.value != null && <strong>{event.kind === "dividend" ? quoteValue(event.value, event.currency, { style: "code", digits: 4 }) : number(event.value, 4)}</strong>}
-            {event.kind === "earnings" && openEarnings && <button type="button" className="mx-text-link" onClick={() => openEarnings(event)}>
+            {event.kind === "earnings" && openEarnings && <button type="button" className={textLinkButtonClass} onClick={() => openEarnings(event)}>
               {t("实际与预期", "Actual vs. estimate")}
             </button>}
           </li>)}

@@ -10,6 +10,7 @@ import { quoteUnit, quoteValue } from "./financial-values";
 import { useComputedColorScheme } from "@/components/color-scheme-provider";
 import { useLocale } from "@/components/locale-provider";
 import { Button } from "@/components/ui/button";
+import { wrappingTableLinkClass } from "@/components/ui/table-styles";
 import { researchShellKey } from "@/lib/dashboard-query";
 import type { ResearchShell } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -393,7 +394,7 @@ function IndexMembers({ index, basket }: { index: IndexIdentity; basket?: IndexC
         {rows.length > 0 && <Heatmap rows={raw} />}
         <EvidenceTable label={t("成分权重", "Constituent weights")} rows={rows} rowKey={(row) => row.ticker + ":" + (row.isin ?? "")} className="tm-constituent-table" compactRecords
           sort={{ column: sort === "name" ? 0 : sort === "move" ? 2 : 1, direction: sort === "name" ? "ascending" : "descending" }} columns={[
-          { label: t("名称", "Name"), value: (row) => <Link className="mx-text-link" href={`/research?ticker=${encodeURIComponent(row.ticker)}`}>
+          { label: t("名称", "Name"), value: (row, { compact }) => <Link className={cn("mx-text-link", !compact && wrappingTableLinkClass)} href={`/research?ticker=${encodeURIComponent(row.ticker)}`}>
             {row.ticker}{row.ticker !== row.name ? " · " + row.name : ""}
           </Link> },
           { label: t("权重", "Weight"), numeric: true, value: (row) => formatPercent(row.weight, locale, 2) },

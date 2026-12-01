@@ -1,5 +1,6 @@
 "use client";
 
+import { chartDataClass } from "./read-styles";
 import { financialTableClass, researchSourceListClass, researchUnitClass } from "./research-styles";
 import { Table, TableHeader, TableBody, TableFooter, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { useCallback, useLayoutEffect, useRef } from "react";
@@ -249,7 +250,7 @@ export function ValuationWorksheet({
             </TableRow>)}
           </TableBody>
         </Table>
-        <details className="mx-chart-data mx-valuation-disclosure">
+        <details className={chartDataClass + " mx-valuation-disclosure"}>
           <summary className={valuationSummaryClass}>{t("输入与来源", "Inputs & sources")}</summary>
           <dl className="mx-evidence-inputs my-[1em] grid grid-cols-[1fr_1fr] gap-[12px] text-[13px]">
             {residual ? <>

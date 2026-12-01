@@ -1,5 +1,6 @@
 "use client";
 
+import { chartDataClass } from "./read-styles";
 import { behaviorObservation, reviewLabel, systemReason } from "./review-copy";
 import { useState, type ReactNode } from "react";
 import { Bars, HistoryChart } from "./charts";
@@ -54,7 +55,7 @@ export function SystemNotes({ values }: { values: string[] }) {
   if (!messages.length) return null;
   return <Notice>
     {messages.map((message) => <p key={message}>{message}</p>)}
-    <details className="mx-chart-data">
+    <details className={chartDataClass}>
       <summary>{t("诊断详情", "Diagnostic details")}</summary>
       {values.map((value, i) => <p key={i}>{value}</p>)}
     </details>

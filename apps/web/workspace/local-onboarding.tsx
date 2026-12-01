@@ -145,7 +145,12 @@ export function LocalOnboarding({ showAccountLink = false, pending = <Pending />
         </p>
         {total > 0
           ? <Progress value={completed} max={total} aria-label={progressLabel} />
-          : <progress className="tm-sync-progress appearance-none @container block overflow-hidden w-full h-[8px] border-0 rounded-(--radius-control) bg-muted forced-colors:[border:1px_solid_CanvasText]" aria-label={progressLabel} />}
+          : <progress className="tm-sync-progress appearance-none @container block overflow-hidden w-full h-[8px] border-0 rounded-(--radius-control) bg-muted forced-colors:[border:1px_solid_CanvasText]
+            [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:rounded-[inherit] [&::-webkit-progress-value]:bg-primary
+            [&::-moz-progress-bar]:rounded-[inherit] [&::-moz-progress-bar]:bg-primary
+            [&:indeterminate::-webkit-progress-value]:animate-sync-indeterminate [&:indeterminate::-moz-progress-bar]:animate-sync-indeterminate
+            motion-reduce:[&:indeterminate::-webkit-progress-value]:[animation-duration:10s]
+            motion-reduce:[&:indeterminate::-moz-progress-bar]:[animation-duration:10s]" aria-label={progressLabel} />}
         {active && <p className="mt-mx-sm text-xs leading-[1.4] text-muted-foreground">{t("可离开此页面；请保持 App 打开和网络连接。", "You can leave this page; keep the App open and connected.")}</p>}
       </div>}
       {hasSyncAlert && <div id={syncStatusId} className="flex flex-col gap-mx-md">

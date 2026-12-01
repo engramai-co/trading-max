@@ -1,5 +1,6 @@
 "use client";
 
+import { detailsClass, threeMetricGridClass, toolbarClass } from "./read-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { FilePicker } from "@/components/ui/file-picker";
 import { TextField, useRequiredFields } from "@/components/ui/form-field";
@@ -351,7 +352,7 @@ export function CfdImports({
           ) : (
             data && (
               <div className="flex flex-col gap-mx-lg">
-                <div className="mx-toolbar">
+                <div className={toolbarClass}>
                   {data.isStale && !retired && (
                     <Tag tone="warn">{t("记录需要更新", "History needs updating")}</Tag>
                   )}
@@ -368,7 +369,7 @@ export function CfdImports({
                   />
                 </div>
                 {!retired && (
-                  <div className="mx-metric-grid mx-metric-grid-three">
+                  <div className={"mx-metric-grid " + threeMetricGridClass}>
                     {counts.map(([label, value]) => (
                       <Metric key={label} label={label} value={value} />
                     ))}
@@ -472,7 +473,7 @@ export function CfdImports({
                     )}
                   </Notice>
                 )}
-                <details className="mx-details">
+                <details className={detailsClass}>
                   <summary>{t("查看导入记录与覆盖范围", "Import history & coverage")}</summary>
                   <Facts
                     rows={[

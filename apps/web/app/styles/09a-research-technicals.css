@@ -1,6 +1,0 @@
-/* Seasonality switches from a screen grid to a paginated reading in print. */
-@media print {
-  #research-seasonality > .mx-panel + .mx-panel {
-    margin-block-start: 16px;
-  }
-}

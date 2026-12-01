@@ -1,5 +1,6 @@
 "use client";
 
+import { detailsClass } from "./read-styles";
 import { ChartColumnIncreasing, ChevronRight, RotateCw } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
@@ -185,6 +186,9 @@ export function IndexStrip({ market, open, selected, marketName, globalClock }: 
           return group.length > 0 && <section key={kind} className="mx-index-group [margin-block:6px_12px]">
             <h3 className="mx-[2px] mt-0 mb-[5px] text-[0.75rem] text-muted-foreground">{kind === "proxy" ? t("ETF 市价代理", "ETF price proxies") : t("官方指数", "Official indices")}</h3>
             <div className={cn(
+              "[@supports_not_(scrollbar-color:auto)]:[&::-webkit-scrollbar]:size-[12px]",
+              "[@supports_not_(scrollbar-color:auto)]:[&::-webkit-scrollbar-thumb]:bg-(--scrollbar-thumb) [@supports_not_(scrollbar-color:auto)]:[&::-webkit-scrollbar-thumb]:rounded-[6px]",
+              "[@supports_not_(scrollbar-color:auto)]:[&::-webkit-scrollbar-track]:bg-(--scrollbar-track)",
               "mx-index-cards grid auto-cols-[minmax(140px,min(260px,calc((100%-40px)/5)))] grid-flow-col gap-mx-sm overflow-x-auto p-[2px] scroll-auto",
               "[scrollbar-width:auto] [scrollbar-color:var(--scrollbar-thumb)_var(--scrollbar-track)]",
               "phone-viewport:grid-flow-row phone-viewport:grid-cols-2 phone-viewport:gap-(--mx-space-group) phone-viewport:overflow-visible",
@@ -718,11 +722,11 @@ function IndexContextPanels({ id, phone }: { id: string; phone: boolean }) {
           <ContributionList title={t("正贡献", "Top contributors")} items={basket.leaders} />
           <ContributionList title={t("负贡献", "Top detractors")} items={basket.laggards} />
         </div></>}
-        <details className="mx-details"><summary>{basket.estimatedMove != null
+        <details className={detailsClass}><summary>{basket.estimatedMove != null
           ? t("板块权重与贡献", "Sector weights and contribution") : t("板块权重", "Sector weights")}</summary>
           <ContributionList items={basket.sectors} showWeight showContribution={basket.estimatedMove != null} />
         </details>
-        <details className="mx-details"><summary>{t("前十大成分", "Top ten constituents")}</summary>
+        <details className={detailsClass}><summary>{t("前十大成分", "Top ten constituents")}</summary>
           <ContributionList items={basket.topHoldings} showWeight showContribution={basket.estimatedMove != null} />
         </details>
       </Card>}

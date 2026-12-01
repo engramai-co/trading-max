@@ -1,5 +1,6 @@
 "use client";
 
+import { detailsClass, textLinkButtonClass, toolbarClass } from "./read-styles";
 import { WorkspaceAlertDialog, WorkspaceDialog, WorkspaceSheet } from "./overlay";
 import { CredentialField, useRequiredFields } from "@/components/ui/form-field";
 import { useBuildNavigationGuard } from "@/ui/publication-provider";
@@ -583,7 +584,7 @@ function ConnectionCard({
   const testLabel = t("上次测试", "Last tested");
   return (
     <div className={settingsConnectionCardClass}>
-      <div className="mx-toolbar">
+      <div className={toolbarClass}>
         <h3 className={settingsConnectionTitleClass}>{title}</h3>
         <Tag
           tone={integration?.lastTestStatus === "failed" && !connected ? "warn" : "neutral"}
@@ -1074,7 +1075,7 @@ function ModelRouting({
     return (
       <button
         type="button"
-        className="mx-text-link self-start min-h-10 border-0 bg-transparent p-0 focus-visible:outline-offset-2 pointer-coarse:min-h-11"
+        className={textLinkButtonClass + " self-start min-h-10 border-0 bg-transparent p-0 focus-visible:outline-offset-2 pointer-coarse:min-h-11"}
         onClick={(event) => onConnectProvider(provider, event.currentTarget)}
       >
         {t("连接 ", "Connect ") + (provider.provider === "openai-codex" ? "OpenAI" : provider.label)}
@@ -1153,7 +1154,7 @@ function ModelRouting({
             />
             {defaultRouteUnavailable && reconnect(defaultRoute)}
           </div>
-          <details className="mx-details">
+          <details className={detailsClass}>
             <summary>{t("代码识别单独设置", "Override ticker matching model")}</summary>
             <div className={settingsFormGridClass}>
               {lenses.map((lens) => (

@@ -1,5 +1,6 @@
 "use client";
 
+import { chartDataClass } from "./read-styles";
 import { financialReadingClass, financialTableClass, researchSourceListClass, researchSparkCellClass, researchUnitClass } from "./research-styles";
 
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -467,7 +468,7 @@ export function FinancialWorkbench({
                     colour: historyColours[i],
                   }))}
                 />
-                <details className="mx-chart-data">
+                <details className={chartDataClass}>
                 <summary>{t("各期数值", "Values by period")}</summary>
                 <Table containerProps={{ className: "mx-table-scroll" }} label={t("图表数据", "Chart data")} className={financialTableClass}>
                   <TableHeader>

@@ -8,6 +8,9 @@ export const assistantHeadingClass = [
 ].join(" ");
 export const assistantSparkClass = "mx-assistant-spark text-muted-foreground";
 export const assistantTranscriptClass = [
+  "[@supports_not_(scrollbar-color:auto)]:[&::-webkit-scrollbar]:w-[8px]",
+  "[@supports_not_(scrollbar-color:auto)]:[&::-webkit-scrollbar-thumb]:bg-(--scrollbar-thumb) [@supports_not_(scrollbar-color:auto)]:[&::-webkit-scrollbar-thumb]:rounded-(--radius-control)",
+  "[@supports_not_(scrollbar-color:auto)]:[&::-webkit-scrollbar-track]:bg-(--scrollbar-track)",
   "mx-assistant-transcript min-h-0 flex-1 overflow-auto overscroll-contain wrap-anywhere",
   "pt-[11px] pr-[17px] pb-5 pl-(--assistant-inline) [overflow-anchor:none]",
   "[scrollbar-width:thin] [scrollbar-color:var(--scrollbar-thumb)_var(--scrollbar-track)] focus-visible:-outline-offset-2! [&_p]:m-0",

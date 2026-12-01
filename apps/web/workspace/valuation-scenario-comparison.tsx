@@ -118,7 +118,9 @@ export function ValuationScenarioComparison({ preview, selected, onSelect, befor
             className="grid min-w-0 justify-stretch gap-[7px] rounded-[var(--radius-panel)] border-border bg-card p-3.5
               text-start text-xs font-normal leading-[inherit] whitespace-normal tabular-nums
               data-[hover]:bg-accent aria-pressed:border-link aria-pressed:bg-selection aria-pressed:data-[hover]:bg-selection
-              max-[480px]:px-1.5 max-[480px]:py-2.5"
+              max-[480px]:px-1.5 max-[480px]:py-2.5
+              forced-colors:aria-pressed:[&:not(:focus-visible)]:[outline:2px_solid_Highlight]
+              forced-colors:aria-pressed:[&:not(:focus-visible)]:-outline-offset-2"
             aria-pressed={selected === key} data-hover={hovered === key || undefined}
             onClick={() => onSelect(key)}
             onPointerEnter={() => light(key)} onPointerLeave={() => light(null)}

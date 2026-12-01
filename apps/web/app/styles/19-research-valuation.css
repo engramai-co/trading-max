@@ -1,7 +1,0 @@
-/* Keep the outline in the same cascade layer as the original forced-color rule. */
-@media (forced-colors: active) {
-  .mx-scenario-cards button[aria-pressed="true"]:not(:focus-visible) {
-    outline: 2px solid Highlight;
-    outline-offset: -2px;
-  }
-}

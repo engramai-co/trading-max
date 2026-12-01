@@ -1,5 +1,6 @@
 "use client";
 
+import { textLinkButtonClass } from "./read-styles";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useLocale } from "@/components/locale-provider";
 import type { ResearchLensSnapshot } from "@/lib/types";
@@ -86,7 +87,7 @@ function RevenueReading({ result, retry, refreshing }: { result: Preview } & Ref
         {(showRetry || attempt === "complete") &&
           <span className="mx-reverse-status block data-settled:not-focus-within:invisible" role={showRetry ? "alert" : undefined} data-settled={!showRetry || undefined}>
             {t("未能按最新价格重算", "Not revalued at the latest price")}{" "}
-            <button ref={button} type="button" className="mx-text-link" aria-disabled={refreshing || attempt === "pending" || !retry}
+            <button ref={button} type="button" className={textLinkButtonClass} aria-disabled={refreshing || attempt === "pending" || !retry}
               onClick={async () => {
                 if (!retry || refreshing || attempt === "pending") return;
                 setAttempt("pending");

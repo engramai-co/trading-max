@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 
 export const researchPageClass = cn(
-  "mx-research-page",
+  "mx-research-page relative",
   "[&>.mx-page-heading]:items-center [&>.mx-page-heading]:pb-0 [&>.mx-page-heading_h1]:text-[28px]",
   "phone-viewport:[&>.mx-page-heading]:flex-col phone-viewport:[&>.mx-page-heading]:items-start phone-viewport:[&>.mx-page-heading]:gap-[var(--mx-space-heading)] phone-viewport:[&>.mx-page-heading_h1]:text-[25px]",
   "[&_.mx-page-actions]:flex-auto phone-viewport:[&_.mx-page-actions]:self-stretch",

@@ -46,6 +46,9 @@ function DropdownMenuContent({
           className={cn(floatingSurfaceClass, "tm-dropdown-menu min-w-32 p-mx-xs rounded-(--radius-menu)",
             "[&_[data-slot=dropdown-menu-item]]:min-h-[36px] [&_[data-slot=dropdown-menu-item]]:wrap-anywhere",
             "pointer-coarse:[&_[data-slot=dropdown-menu-item]]:min-h-[44px]",
+            "[:where(&_[data-highlighted]:not([aria-current]))]:bg-accent [:where(&_[data-highlighted]:not([aria-current]))]:text-accent-foreground",
+            "[:where(&:not(.mx-more-menu)_[aria-current])]:bg-sidebar-accent [:where(&:not(.mx-more-menu)_[aria-current])]:text-sidebar-accent-foreground",
+            "[:where(&_[data-slot=dropdown-menu-item])]:focus-visible:[outline:2px_solid_var(--ring)] [:where(&_[data-slot=dropdown-menu-item])]:focus-visible:outline-offset-2",
             className,
           )}
           {...props}

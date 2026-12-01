@@ -400,7 +400,7 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
             const style = globalHeatStyle(move);
             const regionTone = reading?.notOpen || move == null ? undefined : changeTone(move);
             return <a key={market} href={presentationLink(pathname, url(market)).href}
-              className="mx-global-region tm-world-region"
+              className={"mx-global-region " + worldRegionClass}
               tabIndex={0}
               data-market={market}
               data-tone={regionTone}
@@ -431,17 +431,17 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
                   (popover.current?.querySelector<HTMLElement>("button, a") ?? detailLink.current)?.focus();
                 }
               }}>
-              {market !== "hk" && <path className={cn("mx-global-shape tm-world-shape", disableMapShapeTouch)} d={MARKET_PATHS[market]} fillRule="evenodd" />}
-              {point && <circle className={cn("mx-global-pin tm-world-pin", disableMapShapeTouch)} cx={point[0]} cy={point[1]} r={market === "hk" ? 4.5 : 3.4} />}
+              {market !== "hk" && <path className={cn("mx-global-shape", worldShapeClass, disableMapShapeTouch)} d={MARKET_PATHS[market]} fillRule="evenodd" />}
+              {point && <circle className={cn("mx-global-pin", worldPinClass, disableMapShapeTouch)} cx={point[0]} cy={point[1]} r={market === "hk" ? 4.5 : 3.4} />}
               <MapLabel market={market} label={name(market)} position={label} point={point} />
               <MapLabel position={compact ? compactLabel : phone} point={point ?? label} phone hitSize={phoneHit} />
             </a>;
           })}
           {/* Paint phone names above every geography shape while the links own the hit targets. */}
-          <g className="tm-world-region tm-world-label-phone pointer-events-none" aria-hidden="true">
+          <g className={cn(worldRegionClass, worldPhoneLabelClass, "pointer-events-none")} aria-hidden="true">
             {(Object.entries(MAP) as [MapMarket, Label][]).map(([market, { phone, compact: compactLabel }]) => {
               const [x, y] = compact ? compactLabel : phone;
-              return <text key={market} data-label-market={market} x={x} y={y}
+              return <text className={worldLabelClass} key={market} data-label-market={market} x={x} y={y}
                 textAnchor="middle" dominantBaseline="central">{name(market)}</text>;
             })}
           </g>
@@ -545,6 +545,36 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
   );
 }
 
+const worldRegionClass = "tm-world-region [--mx-world-mix:var(--mx-world-heat-light)] dark:[--mx-world-mix:var(--mx-world-heat-dark)] [outline:none]";
+const worldStrokeClass = [
+  "stroke-transparent [stroke-linejoin:round] [stroke-width:0.65px] [vector-effect:non-scaling-stroke]",
+  "[transition:stroke_var(--motion-base)] motion-reduce:[transition:none]",
+  "[.tm-world-region:not([data-neutral],[data-linked],:focus-visible)_&]:stroke-(--mx-world-hue)",
+  "supports-[stroke:color-mix(in_oklab,red,blue)]:[.tm-world-region:not([data-neutral],[data-linked],:focus-visible)_&]:stroke-[color-mix(in_oklab,var(--mx-world-hue)_68%,var(--world-land))]",
+  "[.tm-world-region:is([data-linked],:focus-visible)_&]:stroke-ring [.tm-world-region:is([data-linked],:focus-visible)_&]:[stroke-width:1.5px]",
+  "forced-colors:[.tm-world-region:focus-visible_&]:stroke-[Highlight] forced-colors:[.tm-world-region:focus-visible_&]:[stroke-width:2px]",
+].join(" ");
+const worldShapeClass = [
+  "tm-world-shape fill-world-land",
+  "[.tm-world-region[data-tone=up]:not([data-neutral])_&]:fill-(--heat-gain-fallback)",
+  "[.tm-world-region[data-tone=down]:not([data-neutral])_&]:fill-(--heat-loss-fallback)",
+  "supports-[fill:color-mix(in_oklab,red,blue)]:[.tm-world-region:is([data-tone=up],[data-tone=down]):not([data-neutral])_&]:fill-[color-mix(in_oklab,var(--mx-world-hue)_var(--mx-world-mix),var(--heat-base))]",
+  worldStrokeClass,
+].join(" ");
+const worldPinClass = "tm-world-pin fill-(--mx-world-hue) " + worldStrokeClass;
+const worldLeaderClass = [
+  "tm-world-leader fill-none stroke-muted-foreground [stroke-width:0.8px] [vector-effect:non-scaling-stroke]",
+  "[.tm-world-region[data-market=jp][data-linked]_&]:stroke-ring",
+].join(" ");
+const worldHitClass = [
+  "tm-world-hit fill-transparent stroke-transparent [vector-effect:non-scaling-stroke]",
+  "[.tm-world-region:focus-visible_&]:stroke-ring [.tm-world-region:focus-visible_&]:[stroke-width:1.5px]",
+  "[.tm-world-region[data-market=jp][data-linked]_&]:stroke-ring [.tm-world-region[data-market=jp][data-linked]_&]:[stroke-width:1.5px]",
+  "forced-colors:[.tm-world-region:focus-visible_&]:stroke-[Highlight] forced-colors:[.tm-world-region:focus-visible_&]:[stroke-width:2px]",
+].join(" ");
+const worldLabelClass = "fill-foreground [paint-order:stroke] stroke-card [stroke-opacity:0.7] [stroke-width:2px] [stroke-linejoin:round] text-[18px] font-[650] pointer-events-none phone-viewport:text-[25px]";
+const worldPhoneLabelClass = "tm-world-label-phone hidden phone-viewport:block";
+
 function MapLabel({ market, label, position: [x, y], point, phone, hitSize = 100 }: {
   market?: MapMarket;
   label?: string;
@@ -557,12 +587,12 @@ function MapLabel({ market, label, position: [x, y], point, phone, hitSize = 100
   const height = phone ? hitSize : 34;
   return (
     <g
-      className={phone ? "mx-global-label-phone tm-world-label-phone" : "mx-global-label-desktop tm-world-label-desktop"}
+      className={phone ? "mx-global-label-phone " + worldPhoneLabelClass : "mx-global-label-desktop tm-world-label-desktop phone-viewport:hidden"}
       aria-hidden="true"
     >
-      {point && <path className={cn("mx-global-leader tm-world-leader", disableMapShapeTouch)} d={`M${point.join(",")} L${x},${y}`} />}
-      <rect className={cn("mx-global-hit tm-world-hit", phone && "phone-viewport:pointer-coarse:[pointer-events:all]")} x={x - width / 2} y={y - height / 2} width={width} height={height} rx="4" />
-      {label && <text data-label-market={market} x={x} y={y} textAnchor="middle" dominantBaseline="central">{label}</text>}
+      {point && <path className={cn("mx-global-leader", worldLeaderClass, disableMapShapeTouch)} d={`M${point.join(",")} L${x},${y}`} />}
+      <rect className={cn("mx-global-hit", worldHitClass, phone && "phone-viewport:pointer-coarse:[pointer-events:all]")} x={x - width / 2} y={y - height / 2} width={width} height={height} rx="4" />
+      {label && <text className={worldLabelClass} data-label-market={market} x={x} y={y} textAnchor="middle" dominantBaseline="central">{label}</text>}
     </g>
   );
 }

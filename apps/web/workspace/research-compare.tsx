@@ -1,5 +1,6 @@
 "use client";
 
+import { toolbarClass } from "./read-styles";
 import { financialTableClass } from "./research-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceDialog } from "./overlay";
@@ -250,7 +251,7 @@ export function ResearchComparison({
         className="mx-research-compare-dialog"
         width="min(1200px, 96vw)"
       >
-        <div className="mx-toolbar">
+        <div className={toolbarClass}>
           <SearchMultiPicker
             revealLabels
             canRemove={(option) => option.value !== ticker}
