@@ -157,9 +157,18 @@ class ReadingService:
         permitted: Callable[[], bool] = lambda: True,
         reserve: Callable[[], bool] = lambda: True,
     ) -> AsyncIterator[ReadingEvent]:
-        status = await self.assistant.status()
-        if not status["ready"]:
-            yield ReadingEvent(type="error", code=status.get("code") or "assistant_unavailable")
+        readiness_key = "quick_ready" if role.tier == "quick" and not scheduled else "ready"
+
+        async def unavailable_code() -> str | None:
+            status = await self.assistant.status()
+            if status.get(readiness_key, status["ready"]):
+                return None
+            return status.get("code") or (
+                "provider_not_configured" if status["ready"] else "assistant_unavailable"
+            )
+
+        if code := await unavailable_code():
+            yield ReadingEvent(type="error", code=code)
             return
         try:
             tools = role.reader(deps, context)
@@ -237,11 +246,14 @@ class ReadingService:
             if not permitted():
                 yield ReadingEvent(type="error", code="assistant_disabled")
                 return
-            bind = self.assistant.bind_background_model if scheduled else self.assistant.bind_model
-            if bind is None:
-                yield ReadingEvent(type="error", code="assistant_disabled")
-                return
-            bound = await bind()
+            if scheduled:
+                bind = self.assistant.bind_background_model
+                if bind is None:
+                    yield ReadingEvent(type="error", code="assistant_disabled")
+                    return
+                bound = await bind()
+            else:
+                bound = await self.assistant.bind_model(role.tier)
             if not permitted() or not reserve():
                 yield ReadingEvent(type="error", code="assistant_disabled")
                 return
@@ -296,7 +308,7 @@ class ReadingService:
                 as_of=as_of,
                 lines=lines,
             )
-            if not permitted() or not (await self.assistant.status())["ready"]:
+            if not permitted() or await unavailable_code():
                 yield ReadingEvent(type="error", code="assistant_unavailable")
                 return
             with self.database.transaction(immediate=True) as db:

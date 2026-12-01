@@ -31,6 +31,7 @@ import { useLocale } from "@/components/locale-provider";
 import type { ResearchShell } from "@/lib/types";
 import { BrandMark } from "@/ui/brand-mark";
 import { api } from "@/workspace/data";
+import { OverlayPopupContainer } from "./overlay";
 import { useEvidenceHighlight } from "./assistant/highlight";
 import { AssistantEntry, AssistantPanel } from "./assistant/shell";
 import { useAssistant } from "./assistant/context";
@@ -70,7 +71,7 @@ const sidebar = [
 
 const topbar = [
   "mx-topbar sticky inset-bs-0 z-(--z-sticky) flex [min-block-size:var(--shell-topbar-height)] items-center justify-between gap-[14px]",
-  "[border-bottom:1px_solid_transparent] bg-background px-(--shell-page-gutter) [transition:border-color_var(--motion-fast)]",
+  "[border-bottom:1px_solid_transparent] bg-background px-(--shell-page-gutter) motion-safe:[transition:border-color_var(--motion-fast)]",
   "in-[html[data-scrolled]]:border-b-border",
   "dock-viewport:gap-[8px] dock-viewport:pt-(--shell-safe-top) dock-viewport:pl-[max(8px,var(--shell-safe-left))] dock-viewport:pr-[max(8px,var(--shell-safe-right))]",
   "landscape-dock:inset-bs-[calc(var(--shell-sticky-height)-var(--shell-topbar-height))]",
@@ -78,7 +79,7 @@ const topbar = [
 ].join(" ");
 
 const topbarTitle = [
-  "block truncate font-semibold opacity-0 [transform:translateY(4px)] motion-safe:[transition:opacity_var(--motion-base),transform_var(--motion-base)] motion-reduce:[transition:opacity_var(--motion-base)]",
+  "block truncate font-semibold opacity-0 [transform:translateY(4px)] motion-safe:[transition:opacity_var(--motion-base),transform_var(--motion-base)] motion-reduce:[transition:opacity_var(--motion-exit)]",
   "in-[html[data-scrolled]]:opacity-100 in-[html[data-scrolled]]:[transform:none] motion-reduce:[transform:none]",
 ].join(" ");
 
@@ -98,7 +99,7 @@ const main = [
 ].join(" ");
 
 const mobileDock = [
-  "mx-mobile-dock hidden dock-viewport:fixed dock-viewport:inset-x-0 dock-viewport:bottom-0 dock-viewport:z-(--z-nav) dock-viewport:flex",
+  "mx-mobile-dock hidden dock-viewport:fixed dock-viewport:inset-x-0 dock-viewport:bottom-0 dock-viewport:z-(--z-nav) dock-viewport:flex dock-viewport:max-w-dvw",
   "dock-viewport:[border-top:1px_solid_var(--border)]",
   "dock-viewport:bg-background dock-viewport:supports-[background:color-mix(in_srgb,black,white)]:bg-[color-mix(in_srgb,var(--background)_86%,transparent)]",
   "dock-viewport:[-webkit-backdrop-filter:blur(16px)] dock-viewport:[backdrop-filter:blur(16px)]",
@@ -139,6 +140,20 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
   const [history, setHistory] = useState<{ scope: string | null; visit: string; items: SearchResult[] }>({ scope: null, visit: "", items: [] });
   const topbarRef = useRef<HTMLElement>(null);
   const dockRef = useRef<HTMLElement>(null);
+  const popupContainer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const dock = dockRef.current;
+    if (!dock) return;
+    const root = document.documentElement;
+    const update = () => root.style.setProperty("--shell-measured-dock-height", dock.offsetHeight + "px");
+    const observer = new ResizeObserver(update);
+    observer.observe(dock, { box: "border-box" });
+    update();
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--shell-measured-dock-height");
+    };
+  }, []);
   const focusFrame = useRef(0);
   useEffect(() => () => cancelAnimationFrame(focusFrame.current), []);
   const mainRef = useRef<HTMLElement>(null);
@@ -475,7 +490,7 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
       >
         <Contrast size={20} aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className={"mx-appearance-menu w-[190px] " + menuContent}>{appearanceItems}</DropdownMenuContent>
+      <DropdownMenuContent portalContainer={popupContainer} align="end" className={"mx-appearance-menu w-[190px] " + menuContent}>{appearanceItems}</DropdownMenuContent>
     </DropdownMenu>
   );
   // Phones reach the six main pages from the dock. This one menu holds only
@@ -488,7 +503,7 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
       >
         <Ellipsis size={20} aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className={"mx-more-menu w-[220px] " + menuContent}>
+      <DropdownMenuContent portalContainer={popupContainer} align="end" className={"mx-more-menu w-[220px] " + menuContent}>
         {navigation.filter((n) => n.group === 2).map((n) => (
           <DropdownMenuItem
             key={n.href}
@@ -616,7 +631,8 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
           </div>
         </header>
         <main className={main} ref={mainRef} id="main-content" tabIndex={-1} onFocus={revealPageFocus}>
-          {children}
+          <OverlayPopupContainer.Provider value={popupContainer}>{children}</OverlayPopupContainer.Provider>
+          <div ref={popupContainer} />
         </main>
       </div>
       <AssistantPanel overlay={compactAssistant} page={active?.href.slice(1) || "overview"} scopeLabel={active?.label ?? t("工作区", "Workspace")} searchOpen={searchOpen} />
@@ -636,7 +652,7 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
               aria-current={active?.href === n.href ? "page" : undefined}
             >
               <NavigationIcon icon={n.icon} />
-              <span>{n.mobileLabel}</span>
+              <span className="min-w-0 max-w-full wrap-anywhere">{n.mobileLabel}</span>
             </Link>
           ))}
         </NavigationGroup>

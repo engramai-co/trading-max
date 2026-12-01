@@ -71,8 +71,36 @@ test("disabled entry explains consent and links to Settings", async ({ page }, i
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
 });
+test("an unavailable complex model keeps the sidebar closed to chat while quick readiness stays positive", async ({ page, isMobile }) => {
+  await fixtures(page);
+  await page.route("**/api/backend/assistant/status", (route) => route.fulfill({
+    json: { ready: false, code: "provider_not_configured", quickReady: true, model: "quick-model", quickModel: "quick-model", complexModel: null },
+  }));
+  await page.goto("/");
+  const entry = page.locator("[data-assistant-trigger]");
+  if (isMobile) await entry.tap();
+  else await entry.click();
+  const panel = page.locator("#mx-assistant-panel");
+  await expect(panel.getByRole("link")).toHaveAttribute("href", "/settings?tab=assistant");
+  await expect(page.locator(".mx-digest")).toHaveCount(0);
+  await expect(panel.locator(".mx-assistant-composer")).toBeHidden();
+  await expect(panel).not.toContainText("quick-model");
+});
+
+test("the Overview brief has a heading above its four subsection headings", async ({ page }) => {
+  await fixtures(page);
+  await page.goto("/");
+  const digest = page.locator(".mx-digest");
+  await expect(digest.getByRole("heading", { level: 2, name: "日报" })).toBeAttached();
+  await digest.locator(".mx-digest-toggle").press("Enter");
+  await expect(digest.getByRole("heading", { level: 3 })).toHaveText(["市场", "你的组合", "事件", "接下来"]);
+});
+
 test("explicit follow-up keeps its scope, conversation and draft", async ({ page }, info) => {
   await fixtures(page);
+  await page.route("**/api/backend/assistant/status", (route) => route.fulfill({
+    json: { ready: true, model: "quick-model", quickModel: "quick-model", complexModel: "complex-model" },
+  }));
   await page.goto("/");
   const digest = page.locator(".mx-digest");
   await digest.locator(".mx-digest-toggle").click();
@@ -87,6 +115,7 @@ test("explicit follow-up keeps its scope, conversation and draft", async ({ page
   const input = page.locator(".mx-assistant-composer textarea");
   await expect(input).toHaveValue(wording);
   await expect(input).toBeFocused();
+  await expect(page.locator(".mx-assistant-current-model")).toHaveText("complex-model");
   const sends: string[] = [];
   page.on("request", r => {
     if (new URL(r.url()).pathname.endsWith("/assistant/chat")) sends.push(r.url());
@@ -315,9 +344,12 @@ test("stopping a second weekly turn after navigating keeps the reading context f
     release();
   }
 });
-test("an open Overview discovers a scheduled reading without starting a model run", async ({page}) => {
+test("an open Overview discovers a scheduled complex reading without a quick model or a model run", async ({page}) => {
   await page.clock.install();
   await fixtures(page);
+  await page.route("**/api/backend/assistant/status", (route) => route.fulfill({
+    json: { ready: true, quickReady: false, complexModel: "complex-model" },
+  }));
   let reads = 0;
   await page.route("**/api/backend/assistant/roles/daily/reading", route => {
     expect(route.request().postDataJSON()).toMatchObject({latest:true,cachedOnly:true});

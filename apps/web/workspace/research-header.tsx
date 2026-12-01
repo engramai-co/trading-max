@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { formatCalendarDate, formatDateTime } from "@/ui/formatters";
 import { currency, percent, tone } from "@/workspace/data";
 import { quoteValue } from "./financial-values";
+import { minus } from "./reading-figures";
 import { companyLogoSrc, Panel, Tag, UpdateFailure, useCopy } from "./foundation";
 import { DemoAsOf, useDemonstration } from "./demonstration";
 import Link from "./link";
@@ -153,7 +154,7 @@ export function SecurityHeader({
     basis.price, basis.currency, { unknownLabel: t("币种未提供", "Currency unavailable") },
   );
   const change = basis.changePct == null ? undefined : percent(basis.changePct, true, 2) +
-    (basis.change == null ? "" : " (" + quoteValue(basis.change, basis.currency) + ")");
+    (basis.change == null ? "" : " (" + minus(quoteValue(basis.change, basis.currency)) + ")");
   const holdingScroll = useScrollableReading<HTMLSpanElement>(t("持仓金额", "Holding value"), holding);
   const amountScroll = useScrollableReading<HTMLSpanElement>(t("价格", "Price"), amount);
   const changeScroll = useScrollableReading<HTMLElement>(t("价格变动", "Price change"), change);

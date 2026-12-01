@@ -81,7 +81,7 @@ const OverviewBrief = dynamic(() => import("./assistant/overview").then(module =
 const briefReservation = "mx-overview-brief [&:not(:has(.mx-digest))]:[display:var(--mx-overview-brief-display,none)] [&:not(:has(.mx-digest:not([data-waiting])))]:[min-block-size:var(--mx-overview-brief-size,0px)]";
 const estimatePlaceholder = "mx-overview-estimate-placeholder [display:var(--mx-overview-estimate-placeholder,none)] [inline-size:7rem] [block-size:16px] my-[calc((var(--mx-action-size)-16px)/2)] rounded-(--radius-control) bg-(--mx-placeholder)";
 const attributionPlaceholder = "mx-overview-attribution-placeholder [display:var(--mx-overview-attribution-placeholder,none)] [inline-size:11rem] [block-size:12px] my-[4px] rounded-(--radius-tooltip) bg-(--mx-placeholder)";
-const overviewLead = "mx-overview-lead hidden phone-viewport:[--mx-overview-lead-font:clamp(30px,10vw,40px)] phone-viewport:[align-content:start] phone-viewport:gap-(--mx-space-tight) phone-viewport:mb-(--mx-space-items)";
+const overviewLead = "mx-overview-lead hidden phone-viewport:[--mx-overview-lead-font:min(clamp(1.875rem,calc(2.5rem+10vw-40px),2.5rem),20vw)] phone-viewport:[align-content:start] phone-viewport:gap-(--mx-space-tight) phone-viewport:mb-(--mx-space-items)";
 const historyDetails = "mx-overview-history-details flex flex-col phone-viewport:hidden";
 // The boot script supplies saved geometry before React restores the matching cache entry.
 const layoutBootstrap = cn(
@@ -169,7 +169,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
   const t = useCopy();
   const queryClient = useQueryClient();
   const { locale } = useLocale();
-  const { ready: assistantReady, pending: assistantPending } = useAssistant();
+  const { chatReady: assistantReady, pending: assistantPending } = useAssistant();
   const { data: profile } = useWorkspaceProfile();
   // A late profile can rename options while the reader is switching accounts.
   const [accountWidthLabels] = useState(() => ({
@@ -580,7 +580,7 @@ function OverviewLead({ selection, data, failed, retained, dayAttribution, windo
       : periodSpan(points.length ? points : history.endDay ? [{ date: history.endDay }] : [], locale, timeZone) || t("今日", "Today");
   return (
     <div className={cn(overviewLead, "phone-viewport:grid")}>
-      <div className="mx-overview-lead-head phone-viewport:flex phone-viewport:items-baseline phone-viewport:justify-between phone-viewport:gap-(--mx-space-items)">
+      <div className="mx-overview-lead-head phone-viewport:flex phone-viewport:flex-wrap phone-viewport:items-baseline phone-viewport:justify-between phone-viewport:gap-(--mx-space-items)">
         <span className="mx-overview-lead-label phone-viewport:text-[length:var(--mx-text-label)] phone-viewport:font-medium phone-viewport:text-muted-foreground phone-viewport:tabular-nums">{retained
           ? (range === "1D" ? label + " · " : "") + t("当前显示 ", "Showing ") + rangeName(range, t("全部", "All"))
           : label}</span>
@@ -593,7 +593,7 @@ function OverviewLead({ selection, data, failed, retained, dayAttribution, windo
         <PeriodAmount value={money.pnl} lead />
         {money.pnl != null && (
           <span
-            className={"mx-" + tone(money.pnl) + " phone-viewport:text-[length:var(--mx-text-title)]"}
+            className={"mx-" + tone(money.pnl) + " whitespace-nowrap phone-viewport:text-[length:var(--mx-text-title)]"}
           >
             {percent(money.pnlPercents.at(-1), true, 2)}
           </span>

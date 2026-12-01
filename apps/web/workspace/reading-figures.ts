@@ -1,4 +1,5 @@
-import { MINUS } from "./reading-format";
+/** The typographic minus used by readings and axes. */
+export const MINUS = "\u2212";
 
 /** Readings and axes use the minus sign (U+2212); this swaps the hyphen-minus older formatters write. */
 export function minus(text: string) {

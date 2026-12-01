@@ -31,7 +31,7 @@ function useReviewReading(request: ReadingRequest, digest = false) {
   const [lines, setLines] = useState<Reading["lines"]>([]);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => {
-    if (!attempt || cached.isPending || cached.data) return;
+    if (!cached.isEnabled || !attempt || cached.isPending || cached.data) return;
     const run = new AbortController();
     controller.current = run;
     void fetchReading(
@@ -56,12 +56,13 @@ function useReviewReading(request: ReadingRequest, digest = false) {
         }
       });
     return () => run.abort();
-  }, [attempt, cached.isPending, cached.data, cachedRequest, client, request]);
+  }, [attempt, cached.isEnabled, cached.isPending, cached.data, cachedRequest, client, request]);
   return {
     reading: cached.data,
     lines,
-    state:
-      state === "idle" && attempt > 0 && !cached.data
+    state: !cached.isEnabled
+      ? "error"
+      : state === "idle" && attempt > 0 && !cached.data
         ? "running"
         : cached.isError && state === "idle"
           ? "error"

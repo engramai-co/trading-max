@@ -4,6 +4,26 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.0] - 2026-12-01
+
+### Changed
+
+- MaxAI uses two models. Quick readings on each page use a fast model; chats, daily and weekly briefs, earnings briefs, review and habits readings and valuation drafts use a stronger one, at least the provider's top tier. Choose both under Settings › MaxAI.
+- With a local or OpenRouter connection, you can add a second model from Settings and use it for complex tasks.
+
+### Fixed
+
+- At 200% text, the phone navigation labels, ETF tracking, the account Review summary, Settings actions and the Research section switcher fit the screen without sideways scrolling. Help and MaxAI reading drawers clear the phone navigation.
+- Signed amounts and percentages no longer break across lines, and negative readings use a true minus sign.
+- Phone readings follow the text size you choose in your browser or system settings.
+- Research key moments read their date and number in the visible order to screen readers. The Overview brief has a proper heading structure, and menus and pickers sit inside the page's main region.
+- With reduced motion, the sticky page title no longer fades.
+- In the desktop App's light appearance, keyboard focus outlines on the connection and Settings windows are easier to see. This reaches the App with its next release.
+
+### Security
+
+- Updated the development tooling dependency cross-spawn to 7.1.2 for a Windows command-injection advisory.
+
 ## [1.96.0] - 2026-11-30
 
 ### Changed

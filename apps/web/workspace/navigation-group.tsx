@@ -36,7 +36,7 @@ export const mobileDockLink = buttonVariants({
     "mx-mobile-dock-link",
     navigationLink,
     "[&[aria-current]]:font-semibold!",
-    "dock-viewport:flex-col dock-viewport:gap-[4px]! dock-viewport:min-h-[56px]! dock-viewport:px-0! dock-viewport:py-[5px]! dock-viewport:text-[0.75rem]! dock-viewport:leading-[1rem]! dock-viewport:touch-manipulation",
+    "dock-viewport:min-w-0 dock-viewport:flex-col dock-viewport:whitespace-normal dock-viewport:text-center dock-viewport:gap-[4px]! dock-viewport:min-h-[56px]! dock-viewport:px-0! dock-viewport:py-[5px]! dock-viewport:text-[0.75rem]! dock-viewport:leading-[1rem]! dock-viewport:touch-manipulation",
     "landscape-dock:gap-[2px]! landscape-dock:min-h-[44px]! landscape-dock:[padding-block:0]!",
   ].join(" "),
 });
@@ -114,7 +114,7 @@ export function NavigationGroup({ activeHref, children, dock = false }: { active
     return () => observer.disconnect();
   }, [activeHref]);
   return <div className={dock
-      ? "mx-nav-group group/nav relative flow-root dock-viewport:grid dock-viewport:flex-[1] dock-viewport:grid-cols-6 dock-viewport:gap-[4px] narrow-english-dock:gap-0"
+      ? "mx-nav-group group/nav relative flow-root dock-viewport:grid dock-viewport:min-w-0 dock-viewport:flex-[1] dock-viewport:grid-cols-[repeat(auto-fit,minmax(min(100%,2.875rem),1fr))] dock-viewport:gap-[4px] narrow-english-dock:gap-0"
       : "mx-nav-group group/nav relative flow-root"} ref={group}
     onClickCapture={(event) => {
       const link = (event.target as HTMLElement).closest("a");

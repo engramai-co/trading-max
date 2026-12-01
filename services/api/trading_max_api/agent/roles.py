@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai import RunContext
 from pydantic_ai.usage import RunUsage
 
+from ..llm_routing import AssistantTier
 from ..models import ApiModel, JobRecord
 from .deps import AssistantDeps, AssistantSnapshotReader, ToolBindings, bind_arguments
 
@@ -159,6 +160,7 @@ class PageRole:
     context_schema: type[RoleContext]
     prompt: str
     facts: Callable[[RoleTools, Any], list[ReadingLine]]
+    tier: AssistantTier = field(default="complex", kw_only=True)
     scheduled: Callable[[JobRecord], list[BriefTarget]] | None = None
     weekly_fold: bool = False
     # Event-driven digests can inspect a pinned publication, enumerate affected

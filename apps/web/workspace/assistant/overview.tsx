@@ -46,6 +46,7 @@ export function OverviewBrief({ snapshot, scope = "total" }: { snapshot: string;
   return <DigestRow storageKey="overview"
     className="rounded-(--radius-panel) border-panel-edge bg-card [box-shadow:var(--shadow-panel)]"
     toggleClassName="rounded-(--radius-control) [min-block-size:var(--mx-action-size)] focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2"
+    heading={<h2 className="sr-only">{title}</h2>}
     pending={query.isPending && query.fetchStatus !== "paused"} header={<div className="inline-flex items-center rounded-full border border-transparent bg-muted p-[3px]" role="group" aria-label={t("简报周期", "Brief period")}>
     {(["daily", "weekly"] as const).map(v => <Button key={v} variant="ghost"
       className="min-h-8 min-w-10 px-2.5 py-0 text-xs text-muted-foreground before:absolute before:inset-x-0 before:-inset-y-1 hover:text-foreground aria-pressed:bg-[var(--segment-indicator)] aria-pressed:text-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:before:hidden"
@@ -53,8 +54,8 @@ export function OverviewBrief({ snapshot, scope = "total" }: { snapshot: string;
       {v === "daily" ? t("日报", "Daily") : t("周报", "Weekly")}</Button>)}</div>}
     summary={portfolio && readerText(portfolio, locale, timeZone)}
     headline={<span>{overviewBriefHeadline({ scope, objectLabel: card.object, asOfLabel: asOf ? t("截至 ", "As of ") + asOf : null })}</span>}>
-    {reading ? <><div className="mx-digest-grid mt-2 grid grid-cols-4 gap-4 py-[15px] [border-top:1px_solid_var(--border)] [&_h4]:m-0 [&_h4]:text-[13px]/[inherit] [&_h4]:font-semibold [&>div+div]:ps-3.5 [&>div+div]:[border-inline-start:1px_solid_var(--border)] phone-viewport:grid-cols-1 phone-viewport:[&>div+div]:p-0 phone-viewport:[&>div+div]:[border:0]">
-      {Object.entries(sections).map(([section, label]) => <div key={section}><h4>{t(label[0], label[1])}</h4>
+    {reading ? <><div className="mx-digest-grid mt-2 grid grid-cols-4 gap-4 py-[15px] [border-top:1px_solid_var(--border)] [&_h3]:m-0 [&_h3]:text-[13px]/[inherit] [&_h3]:font-semibold [&>div+div]:ps-3.5 [&>div+div]:[border-inline-start:1px_solid_var(--border)] phone-viewport:grid-cols-1 phone-viewport:[&>div+div]:p-0 phone-viewport:[&>div+div]:[border:0]">
+      {Object.entries(sections).map(([section, label]) => <div key={section}><h3>{t(label[0], label[1])}</h3>
         {reading.lines.filter(line => line.section === section).map((line,i) => <ObservationLine key={i} line={line} />)}
       </div>)}</div><FollowUps card={card} /></> : <div className={briefEmptyClass} role="status">
       <p>{generate.isPending ? t("正在读取账户、基准与日历…", "Reading accounts, benchmarks and calendars…") :

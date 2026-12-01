@@ -259,7 +259,7 @@ function FundTracking({ fund }: { fund: Fund }) {
   return (
     <Panel title={t("指数与跟踪", "Index & tracking")} action={sourceLink(fund.sourceUrl, t("发行商原文", "Issuer source"))}
       help={annual.length > 0 ? <p>{annualBasis(fund)}</p> : undefined}>
-      <Facts rows={[
+      <Facts className="phone-viewport:[&_dd]:min-w-0 phone-viewport:[&_a.mx-text-link]:whitespace-normal" rows={[
         [t("跟踪指数", "Tracked index"), fund.benchmark
           ? <Link className="mx-text-link" href={researchIndexHref(fund.benchmark)}>{fund.indexName}</Link>
           : fund.indexName ?? absent(t)],

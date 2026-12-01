@@ -16,8 +16,18 @@ from services.api.trading_max_api.agent.background import BriefWriter
 from services.api.trading_max_api.agent.deps import AssistantDepsFactory
 from services.api.trading_max_api.agent.overview_roles import OverviewContext, overview_schedule
 from services.api.trading_max_api.agent.readings import DAILY_BRIEF_LIMIT, ReadingService
-from services.api.trading_max_api.agent.roles import RoleTools, role_registry
-from services.api.trading_max_api.agent.service import AssistantService, BoundModel
+from services.api.trading_max_api.agent.roles import (
+    ReadingEvidence,
+    ReadingLine,
+    RoleContext,
+    RoleTools,
+    role_registry,
+)
+from services.api.trading_max_api.agent.service import (
+    AssistantService,
+    AssistantUnavailable,
+    BoundModel,
+)
 from services.api.trading_max_api.agent.tools import Scoped, portfolio_overview
 from services.api.trading_max_api.artifacts import ArtifactStore
 from services.api.trading_max_api.models import JobRecord
@@ -32,8 +42,8 @@ def sample(tmp_path):
     calls = []
     ready = [True]
 
-    async def bind():
-        calls.append(True)
+    async def bind(tier="complex"):
+        calls.append(tier)
         return BoundModel(TestModel(custom_output_args={"indices": [1, 0, 2, 3]}), {})
 
     async def status():
@@ -81,7 +91,7 @@ def test_role_endpoint_pins_versions_links_and_refuses_scope_expansion(tmp_path)
     assert all(row["evidence"]["evidenceId"].startswith("ev_") for row in result["lines"])
     assert events({"cachedOnly": True, "latest": True}) == [{"type": "empty"}]
     assert events({"cachedOnly": True, "snapshotId": deps.snapshot_id}) == [first[-1]]
-    assert len(calls) == 1
+    assert calls == ["complex"]
     assert client.post(route, json={"context": {"account": "outside"}}).status_code == 422
     assert client.post(route, json={"snapshotId": "../x"}).status_code == 422
     ready[0] = False
@@ -120,7 +130,7 @@ def test_background_daily_weekly_slots_versions_and_budget(tmp_path):
     allowed[0] = True
     asyncio.run(writer.tick())
     asyncio.run(writer.tick())
-    assert len(calls) == 2
+    assert calls == ["complex", "complex"]
     assert service.cached(role_registry()["weekly"], OverviewContext(), None)
     role = role_registry()["daily"]
     assert (
@@ -156,7 +166,7 @@ def test_role_errors_and_cancellation_leave_no_cached_partial(tmp_path):
         token = CancellationToken()
         token.cancel()
 
-        async def revoked():
+        async def revoked(tier):
             return BoundModel(TestModel(custom_output_args={"indices": [1, 0, 2, 3]}), {}, token)
 
         service.assistant.bind_model = revoked
@@ -175,7 +185,7 @@ def test_weekly_fold_uses_friday_publication_without_a_saturday_refresh(tmp_path
     writer = BriefWriter(service, lambda: True, lambda: [friday], lambda: saturday)
     asyncio.run(writer.tick())
     asyncio.run(writer.tick())
-    assert len(calls) == 1
+    assert calls == ["complex"]
     assert service.cached(role_registry()["weekly"], OverviewContext(), None)
     assert not service.cached(role_registry()["daily"], OverviewContext(), None)
 
@@ -200,7 +210,7 @@ def test_background_opt_out_while_model_is_binding(tmp_path):
     allowed = [True]
     model = TestModel(custom_output_args={"indices": [1, 0, 2, 3]})
 
-    async def bind():
+    async def bind(tier="complex"):
         allowed[0] = False
         return BoundModel(model, {})
 
@@ -472,3 +482,91 @@ def test_reading_refuses_a_pruned_previously_cached_publication(tmp_path, monkey
     monkeypatch.setenv("TRADING_MAX_SNAPSHOT_KEEP_MONTHLY", "0")
     assert deps.snapshot_id in external_store.prune_snapshots(keep_recent=1)
     assert client.post(path, json=body).status_code == 404
+
+
+def test_each_reading_binds_its_tier_and_scheduled_readings_use_the_background_binder(tmp_path):
+    service, deps, calls, _ = sample(tmp_path)
+    expected = {
+        "daily": "complex",
+        "weekly": "complex",
+        "decision": "complex",
+        "habits": "complex",
+        "earnings-brief": "complex",
+        "exposure": "quick",
+        "attribution": "quick",
+        "diagnosis": "quick",
+        "market-sector": "quick",
+        "market-map": "quick",
+        "key-moment": "quick",
+        "your-position": "quick",
+        "company-summary": "quick",
+    }
+
+    async def bind(tier):
+        calls.append(tier)
+        raise AssistantUnavailable("synthetic-refusal", 409)
+
+    async def bind_background():
+        await bind("background")
+
+    service.assistant.bind_model = bind
+    service.assistant.bind_background_model = bind_background
+    roles = role_registry()
+    assert roles.keys() == expected.keys()
+    fact = ReadingLine(
+        en="Synthetic observation",
+        zh="模拟观察",
+        evidence=ReadingEvidence(source="broker", tool="synthetic", evidence_id="synthetic"),
+    )
+
+    async def exercise():
+        for role_id, tier in expected.items():
+            role = replace(
+                roles[role_id],
+                context_schema=RoleContext,
+                tool_bindings=None,
+                data_version=None,
+                record_anchor=None,
+                facts=lambda *_: [fact, fact],
+            )
+            for scheduled in (False, True) if role.is_digest else (False,):
+                events = [
+                    e async for e in service.events(role, RoleContext(), deps, scheduled=scheduled)
+                ]
+                assert (events[-1].type, events[-1].code) == ("error", "synthetic-refusal")
+                assert calls.pop() == ("background" if scheduled else tier)
+
+    asyncio.run(exercise())
+
+
+def test_quick_reading_completes_when_chat_is_unavailable(tmp_path):
+    service, deps, calls, _ = sample(tmp_path)
+
+    async def status():
+        return {"ready": False, "quick_ready": True, "code": "provider_not_configured"}
+
+    service.assistant.check_ready = status
+    role = role_registry()["weekly"]
+    context = OverviewContext()
+
+    async def exercise():
+        refused = [event async for event in service.events(role, context, deps)]
+        assert [(event.type, event.code) for event in refused] == [
+            ("error", "provider_not_configured")
+        ]
+        quick = [
+            event async for event in service.events(replace(role, tier="quick"), context, deps)
+        ]
+        assert quick[-1].type == "result"
+        scheduled = [
+            event
+            async for event in service.events(
+                replace(role, tier="quick"), context, deps, scheduled=True
+            )
+        ]
+        assert [(event.type, event.code) for event in scheduled] == [
+            ("error", "provider_not_configured")
+        ]
+
+    asyncio.run(exercise())
+    assert calls == ["quick"]

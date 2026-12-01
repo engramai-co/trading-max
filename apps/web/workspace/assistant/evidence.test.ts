@@ -128,7 +128,7 @@ it.each(["list_holdings", "position_detail"])("%s dates a quote only from the po
 it("uses a submetric's window and refuses unavailable or ambiguous results", () => {
   const output = {data:{window_start:"2026-01-01",window_end:"2026-03-31",twr:{status:"ok",fraction:-0.125,start:"2026-03-02",end:"2026-03-30"}}};
   const message = fieldReply("period_performance", output, "/data/twr/fraction");
-  expect(verifiedLines(message)[0].text).toBe("Time-weighted return -12.50% · 2026-03-02 – 2026-03-30");
+  expect(verifiedLines(message)[0].text).toBe("Time-weighted return −12.50% · 2026-03-02 – 2026-03-30");
   expect(verifiedLines(fieldReply("period_performance",{...output,status:"unavailable"},"/data/twr/fraction"))).toEqual([]);
   expect(verifiedLines(fieldReply("period_performance",{status:"unavailable"},"/status"))[0].text).toBe("Data unavailable");
   const conflict = fieldReply("period_performance",{data:{twr:{status:"ok",fraction:0.7}}},"/data/twr/fraction");
@@ -171,7 +171,7 @@ describe("page readings in the sidebar", () => {
     ["selected_money","/data/pnl",["ISA","80.00","Cash-flow-adjusted net P&L"]],
     ["exposure_benchmark","/data/weight",["MSCI ACWI (SSAC)","61.00%","2026-02-02"]],
     ["market_sector","/data/contribution",["Information Technology","MSCI World","0.30 pp","2026-02-03"]],
-    ["global_map","/data/markets/0/move",["US","-1.00%","2026-02-03"]],
+    ["global_map","/data/markets/0/move",["US","−1.00%","2026-02-03"]],
     ["selected_daily","/data/window_benchmarks/VOO",["VOO","GBP","adjusted prices"]],
     ["selected_exposure","/data/current/weight_fraction",["United States","100.00%","2026-02-03"]],
     ["selected_fx","/data/fx_effect_gbp",["ISA","Held-share currency effect","34.00"]],
@@ -179,7 +179,7 @@ describe("page readings in the sidebar", () => {
     ["update_issue","/data/failed_stages/0/en",["Failed stage","Fundamentals"]],
     ["update_issue","/data/attempts",["Recorded attempts","2"]],
     ["update_issue","/data/finished_at",["Update ended","17:00"]],
-    ["daily_returns","/data/worst_day/return_fraction",["Lowest observed daily return","-7.27%","2026-02-02","2026-02-03"]],
+    ["daily_returns","/data/worst_day/return_fraction",["Lowest observed daily return","−7.27%","2026-02-02","2026-02-03"]],
     ["daily_returns","/data/window_benchmarks/VOO",["VOO","GBP","adjusted prices","+8.00%"]],
   ] as const)("renders the captured %s field %s", (tool, pointer, fragments) => {
     const output = {...pageOutputs[tool], evidence_id:"ev_local"};

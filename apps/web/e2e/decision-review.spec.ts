@@ -937,7 +937,7 @@ test.describe("the review across accounts", () => {
     await expect(rows.nth(0)).toHaveAttribute("href", "/review?account=A");
     await expect(rows.nth(1)).toHaveAttribute("href", "/review?account=B");
     await expect(rows.nth(0)).toHaveAccessibleName(/^Invest 买入后 赚 £60 卖出后 少赚 £40 日内往返 赚 £12 TWR \+8\.4%$/);
-    await expect(rows.nth(1)).toHaveAccessibleName(/^Stocks\sISA 买入后 赚 £90 卖出后 少赚 £25 日内往返 — TWR -1\.2%$/);
+    await expect(rows.nth(1)).toHaveAccessibleName(/^Stocks\sISA 买入后 赚 £90 卖出后 少赚 £25 日内往返 — TWR −1\.2%$/);
     if (isMobile) expect((await rows.nth(1).boundingBox())?.height).toBeGreaterThanOrEqual(44);
     await rows.nth(1).click();
     await expect(page).toHaveURL((url) => url.pathname + url.search === "/review?account=B");
@@ -1302,7 +1302,7 @@ test("the recent record shows what fills moved, what was left alone and each acc
   // What moved with nothing done, a weight that drifted and cash that sat, each in its account.
   const quiet = entry(page, "2026-10-16");
   const moved = quiet.filter({ hasText: "没操作" });
-  await expect(moved.getByRole("link", { name: "SYNB -6.8%" })).toHaveAttribute("href", "/research?ticker=SYNB&view=technical");
+  await expect(moved.getByRole("link", { name: "SYNB −6.8%" })).toHaveAttribute("href", "/research?ticker=SYNB&view=technical");
   await expect(quiet.filter({ hasText: "占比漂移 SYNB" })).toContainText("20.0% → 26.0%");
   await expect(quiet.filter({ hasText: "现金偏多" })).toContainText("高点 24.0%");
   await expect(quiet.filter({ hasText: "现金偏多" })).toContainText("13 个交易日 · Invest");
@@ -1885,9 +1885,9 @@ test.describe("review assistant", () => {
         });
       });
     }
-  test("opens the selected sale inside the cost ranking", async ({ page }, info) => {
+  test("opens the selected sale inside the cost ranking when only the complex model is ready", async ({ page }, info) => {
     await serve(page, () => ({ benchmark: 0.03, events: true, isa: true, observations: true }));
-    await page.route("**/api/backend/assistant/status", (route) => route.fulfill({ json: { ready: true } }));
+    await page.route("**/api/backend/assistant/status", (route) => route.fulfill({ json: { ready: true, quickReady: false, complexModel: "complex-model" } }));
     await page.route("**/api/backend/assistant/roles/*/reading", (route) => {
       const request = route.request().postDataJSON();
       const evidence = {
@@ -1927,7 +1927,9 @@ test.describe("review assistant", () => {
     const row = panel(page, "代价最大").getByRole("button", { name: /SYNK/ });
     const request = page.waitForRequest((r) => r.url().includes("/roles/decision/reading"));
     await row.click();
-    expect((await request).postDataJSON().context).toMatchObject({
+    const cached = (await request).postDataJSON();
+    expect(cached.cachedOnly).toBe(true);
+    expect(cached.context).toMatchObject({
       scope: "isa",
       page_scope: "broker_total",
       horizon: "20_sessions",

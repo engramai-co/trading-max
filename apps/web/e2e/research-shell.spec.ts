@@ -198,7 +198,7 @@ test.describe("research shell", () => {
     await expect(quote).toContainText("1,000,000,000");
     await expect(position).toBeVisible();
     const change = header.locator(".mx-security-change");
-    await expect(change).toContainText(/-.*%.*\(-US\$1,000,000,000/);
+    await expect(change).toContainText(/−.*%.*\(−US\$1,000,000,000/);
     expect(await header.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await header.getByRole("button", { name: name + ", open research list" }).focus();

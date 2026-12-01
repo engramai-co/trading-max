@@ -22,7 +22,7 @@ export function useEarningsBrief(ticker: string, lens: string, snapshotId: strin
   const assistant = useAssistant();
   const profile = useWorkspaceProfile();
   const phone = useBreakpoint("phone");
-  const enabled = Boolean(eligible && assistant.ready && snapshotId);
+  const enabled = Boolean(eligible && assistant.chatReady && snapshotId);
   const query = useQuery({
     queryKey: ["assistant-reading", "research-cached-earnings", ticker, snapshotId], enabled, retry: false, staleTime: 60_000,
     refetchInterval: enabled ? 30_000 : false, refetchIntervalInBackground: false,

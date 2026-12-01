@@ -1201,6 +1201,7 @@ function ModelRouting({
           <div className="flex flex-wrap items-center gap-mx-md">
             <Button
               type="submit"
+              className="max-w-full whitespace-normal [&>span]:min-w-0"
               loading={mutation.isPending}
               loadingLabel={t("保存中…", "Saving…")}
             >

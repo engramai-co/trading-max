@@ -182,7 +182,8 @@ def test_decision_uses_dated_lead_and_hindsight_label_through_test_model(tmp_pat
     )
     facts = role.facts(role.reader(deps, context), context)
 
-    async def bind():
+    async def bind(tier):
+        assert tier == "complex"
         return BoundModel(TestModel(custom_output_args={"indices": list(range(len(facts)))}), {})
 
     service.assistant.bind_model = bind

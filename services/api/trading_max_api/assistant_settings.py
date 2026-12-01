@@ -25,8 +25,31 @@ def parse_assistant_route(value: str | None) -> LLMRoute:
         ) from None
 
 
+def resolve_complex_assistant_route(quick: LLMRoute, override: str | None) -> LLMRoute:
+    spec = provider_spec(quick.provider)
+    eligible = spec.complex_models
+    if override is not None:
+        route = parse_assistant_route(override)
+        if route.provider != quick.provider or (
+            not spec.freeform_models and route.model not in eligible
+        ):
+            raise AssistantSettingsError(
+                "provider_route_invalid",
+                "select an eligible complex model from the same assistant provider",
+            )
+        return route
+    # The first eligible curated model is the floor. A quick model above it
+    # retains its capability for complex runs, including when no override is saved.
+    if not eligible or quick.model in eligible:
+        return quick
+    return LLMRoute(quick.provider, eligible[0])
+
+
 def validate_assistant_integration(
-    route: LLMRoute, integration: IntegrationSummary | None
+    route: LLMRoute,
+    integration: IntegrationSummary | None,
+    *,
+    allow_unregistered_model: bool = False,
 ) -> tuple[IntegrationSummary, str]:
     """Resolve a tested integration to its trusted destination."""
     spec = provider_spec(route.provider)
@@ -36,7 +59,12 @@ def validate_assistant_integration(
         or not integration.enabled
         or (
             spec.freeform_models
-            and (integration.model != route.model or integration.last_test_status != "succeeded")
+            and (
+                integration.last_test_status != "succeeded"
+                or (
+                    not allow_unregistered_model and route.model not in integration.assistant_models
+                )
+            )
         )
     ):
         raise AssistantSettingsError(

@@ -66,13 +66,13 @@ export function IndexMarketData({ integration }: { integration?: IntegrationSumm
   const keyMissingMsg = t("请输入 API 密钥。", "Enter the API key.");
   const error = <Notice tone="bad">{t("无法更新 EODHD 连接，请稍后重试。", "Could not update the EODHD connection. Try again.")}</Notice>;
   return <Panel title={t("指数日线", "Daily index history")}>
-    <div className={settingsRowClass}>
+    <div className={settingsRowClass + " flex-wrap"}>
       {configured ? <Switch className={`font-semibold ${settingsSwitchOffsetClass}`} label={indexData.name} labelPosition="left"
         saving={commit.isPending && (commit.variables === "enable" || commit.variables === "disable")}
         disabled={busy} checked={Boolean(integration?.enabled)}
         onCheckedChange={(checked) => submit(checked ? "enable" : "disable")} />
         : <h3 className={settingsRowHeadingClass}>{indexData.name}</h3>}
-      <div className="flex flex-wrap items-center gap-mx-xs">
+      <div className="flex min-w-0 flex-wrap items-center gap-mx-xs [&>button]:max-w-full [&>button]:whitespace-normal">
         <Button type="button" data-autofocus variant="secondary" disabled={busy} onClick={() => open("keys")}>
           {configured ? t("更新密钥", "Update key") : t("连接 EODHD", "Connect EODHD")}
         </Button>

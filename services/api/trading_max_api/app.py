@@ -65,6 +65,7 @@ from .history_reader import HistoryReader
 from .index_depth import IndexDepth
 from .indices import IndexService
 from .intraday_scheduler import IntradayScheduler
+from .llm_routing import AssistantTier
 from .logging_setup import configure_logging
 from .market_data_runtime import market_price_source_factory, reconstruction_loader_factory
 from .models import ResearchOverview, SnapshotManifest
@@ -147,13 +148,14 @@ def create_app(
         stop=shutdown_event,
     )
 
-    async def bind_assistant_model(*, background: bool = False) -> BoundModel:
+    async def bind_assistant_model(tier: AssistantTier, *, background: bool = False) -> BoundModel:
         try:
             connection = await asyncio.to_thread(
                 resolve_assistant_connection,
                 settings,
                 preferences,
                 credentials,
+                tier=tier,
                 background=background,
                 stop=shutdown_event,
             )
@@ -172,15 +174,28 @@ def create_app(
                 settings,
                 preferences,
                 credentials,
+                for_readiness=True,
                 stop=shutdown_event,
             )
         except ProviderRuntimeError as exc:
-            return {"ready": False, "code": exc.code, "provider": None, "model": None}
+            return {
+                "ready": False,
+                "quick_ready": False,
+                "code": exc.code,
+                "provider": None,
+                "model": None,
+                "quick_model": None,
+                "complex_model": None,
+            }
+        chat_ready = connection.complex_model is not None
         return {
-            "ready": True,
-            "code": None,
+            "ready": chat_ready,
+            "quick_ready": connection.quick_model is not None,
+            "code": None if chat_ready else "provider_not_configured",
             "provider": connection.provider,
-            "model": connection.model,
+            "model": connection.quick_model,  # Compatibility for existing clients.
+            "quick_model": connection.quick_model,
+            "complex_model": connection.complex_model,
         }
 
     assistant_database = SqliteDatabase(
@@ -190,7 +205,7 @@ def create_app(
         agent=build_assistant_agent([build_assistant_toolset()]),
         store=SqliteConversationStore(assistant_database),
         bind_model=bind_assistant_model,
-        bind_background_model=partial(bind_assistant_model, background=True),
+        bind_background_model=partial(bind_assistant_model, "complex", background=True),
         deps_for_run=AssistantDepsFactory(
             store=store,
             bind_price_series=research.bind_price_series,

@@ -381,6 +381,7 @@ EXPOSURE = PageRole(
     ExposureContext,
     "Select one verified observation per section. Preserve the dates, coverage and distinct portfolio and benchmark bases.",
     exposure_facts,
+    tier="quick",
     data_version=exposure_version,
     tool_bindings=bind_selection("selected_exposure", "exposure_benchmark"),
 )

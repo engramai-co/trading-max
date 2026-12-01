@@ -18,8 +18,13 @@ from trading_max.infrastructure import SqliteDatabase
 
 from services.api.trading_max_api.agent.probe import check_assistant_connection
 from services.api.trading_max_api.agent.runtime import build_assistant_agent
+from services.api.trading_max_api.agent.service import AssistantUnavailable
 from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.assistant_settings import ASSISTANT_CONSENT_REVISION
+from services.api.trading_max_api.assistant_settings import (
+    ASSISTANT_CONSENT_REVISION,
+    AssistantSettingsError,
+    resolve_complex_assistant_route,
+)
 from services.api.trading_max_api.config import Settings
 from services.api.trading_max_api.credentials import (
     CredentialStoreError,
@@ -270,7 +275,12 @@ def test_resolver_has_no_environment_fallback_and_reports_missing_or_unavailable
         assert resolved.route_id == "openai/gpt-5.6-luna"
         assert resolved.base_url == provider_spec("openai").base_url
         assert resolved.api_key == "synthetic-secret"
-        assert resolved.reasoning == "high"
+        assert resolved.reasoning is None
+        complex_connection = resolve_assistant_connection(
+            settings, repository, credentials, tier="complex"
+        )
+        assert complex_connection.model == "gpt-5.6-sol"
+        assert complex_connection.reasoning == "high"
         assert resolved.preferences_revision == preferences.revision
         assert resolved.provider_revision == 1
         assert resolved.consent_revision == _CONSENT
@@ -1100,3 +1110,401 @@ def test_background_binding_and_dispatch_require_current_background_consent(assi
     for check in [bound.before_request, bind]:
         with pytest.raises(ProviderRuntimeError, match="assistant_disabled"):
             check()
+
+
+@pytest.mark.parametrize(
+    ("provider", "quick", "complex_model"),
+    [
+        ("openai", "gpt-5.6-luna", "gpt-5.6-sol"),
+        ("openai-codex", "gpt-5.6-luna", "gpt-5.6-sol"),
+        ("anthropic", "claude-haiku-4-5-20251001", "claude-sonnet-5"),
+        ("google", "gemini-3.8-flash", "gemini-3.1-pro-preview"),
+        ("opencode", "deepseek-v4-flash", "deepseek-v4-pro"),
+        ("deepseek", "deepseek-v4-flash", "deepseek-v4-pro"),
+        ("openrouter", "synthetic/model", "synthetic/model"),
+        ("ollama", "synthetic-model", "synthetic-model"),
+        ("lmstudio", "synthetic-model", "synthetic-model"),
+    ],
+)
+def test_tier_defaults(provider, quick, complex_model):
+    spec = provider_spec(provider)
+    route = parse_route(f"{provider}/{quick}", workload="assistant")
+    assert resolve_complex_assistant_route(route, None).model == complex_model
+    if spec.freeform_models:
+        assert spec.default_model is None and spec.complex_models == ()
+        assert (
+            resolve_complex_assistant_route(route, f"{provider}/second-model").model
+            == "second-model"
+        )
+    else:
+        assert spec.default_model == quick and quick in spec.models
+        assert spec.complex_models[0] == complex_model and complex_model in spec.models
+        with pytest.raises(AssistantSettingsError, match="eligible complex model"):
+            resolve_complex_assistant_route(route, route.route_id)
+
+
+@pytest.mark.parametrize(
+    ("quick", "override", "effective"),
+    [
+        ("anthropic/claude-fable-5-1", None, "claude-fable-5-1"),
+        ("anthropic/claude-fable-5-1", "anthropic/claude-sonnet-5", "claude-sonnet-5"),
+        ("anthropic/claude-haiku-4-5-20251001", "anthropic/claude-fable-5-1", "claude-fable-5-1"),
+        ("openai/gpt-5.6-terra", None, "gpt-5.6-sol"),
+        ("openai/gpt-5.6-sol", None, "gpt-5.6-sol"),
+        ("openai/gpt-5.4", None, "gpt-5.6-sol"),
+        ("deepseek/deepseek-chat", None, "deepseek-v4-pro"),
+    ],
+)
+def test_complex_model_uses_the_explicit_choice_or_the_highest_default(quick, override, effective):
+    route = parse_route(quick, workload="assistant")
+    assert resolve_complex_assistant_route(route, override).model == effective
+
+
+def test_tier_status_preferences_and_saved_tool_tests_share_consent(assistant_client, monkeypatch):
+    client, attempts, credentials = assistant_client
+    repo = client.app.state.settings_repository
+    quick = "claude-haiku-4-5-20251001"
+    complex_model = "claude-fable-5-1"
+    _register(repo, "anthropic", quick)
+    _register(repo, "openai", "gpt-5.6-luna")
+    credentials.put("anthropic:default", "synthetic-secret")
+    initial = _enable(repo, f"anthropic/{quick}")
+
+    def save(**body):
+        return client.put(_PREFERENCES, headers=_AUTH, json=body)
+
+    assert save(complexRoute="openai/gpt-5.6-sol").status_code == 422
+    assert save(complexRoute=f"anthropic/{quick}").status_code == 422
+    assert (
+        save(route="openai/gpt-5.6-luna").json()["detail"]["code"] == "assistant_consent_required"
+    )
+    saved = save(complexRoute=f"anthropic/{complex_model}", expectedRevision=initial.revision)
+    saved.raise_for_status()
+    prefs = saved.json()
+    provider = next(
+        provider for provider in prefs["providers"] if provider["provider"] == "anthropic"
+    )
+    assert provider["complexModels"] == ["claude-sonnet-5", complex_model]
+    assert prefs["complexRoute"] == f"anthropic/{complex_model}"
+    assert prefs["acceptedDestination"] == initial.accepted_destination
+    assert prefs["acceptedAt"] == initial.model_dump(mode="json", by_alias=True)["acceptedAt"]
+    assert client.get("/v1/assistant/status").json() == {
+        "ready": True,
+        "quickReady": True,
+        "code": None,
+        "provider": "anthropic",
+        "model": quick,
+        "quickModel": quick,
+        "complexModel": complex_model,
+    }
+    monkeypatch.setattr(
+        "services.api.trading_max_api.app.build_model", lambda connection: connection.model
+    )
+    service = client.app.state.assistant
+    quick_binding = asyncio.run(service.bind_model("quick"))
+    assert quick_binding.model == quick and "thinking" not in quick_binding.settings
+    for binding in (service.bind_model("complex"), service.bind_background_model()):
+        complex_binding = asyncio.run(binding)
+        assert (
+            complex_binding.model == complex_model
+            and complex_binding.settings["thinking"] == "high"
+        )
+
+    probe = f"{_provider_path('anthropic')}/test?saved=true"
+    for model in (quick, complex_model):
+        assert client.post(probe, headers=_AUTH, json={"model": model}).is_success
+    assert client.post(probe, headers=_AUTH, json={"model": "claude-sonnet-5"}).status_code == 403
+    assert [(attempt.model, attempt.base_url) for attempt in attempts] == [
+        (model, initial.accepted_destination) for model in (quick, complex_model)
+    ]
+    save(complexRoute=None).raise_for_status()
+    assert client.get("/v1/assistant/status").json()["complexModel"] == "claude-sonnet-5"
+    save(complexRoute=f"anthropic/{complex_model}").raise_for_status()
+    switched = save(route="openai/gpt-5.6-luna", enabled=False)
+    assert switched.json()["complexRoute"] is None
+    assert switched.json()["acceptedDestination"] is None
+
+
+def test_second_freeform_model_must_be_tested_on_the_same_connection(assistant_client):
+    client, _, _ = assistant_client
+    repo = client.app.state.settings_repository
+    provider = "ollama"
+    quick, complex_model = "local/quick", "local/complex"
+    url = provider_spec(provider).base_url
+    path = _provider_path(provider)
+
+    def register(model, destination=url):
+        candidate = {"model": model, "baseUrl": destination}
+        tested = client.post(f"{path}/test", headers=_AUTH, json=candidate)
+        tested.raise_for_status()
+        return client.put(
+            path,
+            headers=_AUTH,
+            json={
+                **candidate,
+                "validationToken": tested.json()["validationToken"],
+            },
+        )
+
+    register(quick).raise_for_status()
+    enabled = _enable(repo, f"{provider}/{quick}")
+    status = "/v1/assistant/status"
+    assert client.get(status).json()["complexModel"] == quick
+    update = {"complexRoute": f"{provider}/{complex_model}"}
+    assert client.put(_PREFERENCES, headers=_AUTH, json=update).status_code == 422
+    second = register(complex_model)
+    assert second.json()["assistantModels"] == [complex_model, quick]
+    saved = client.put(_PREFERENCES, headers=_AUTH, json=update)
+    assert saved.json()["acceptedDestination"] == enabled.accepted_destination
+    assert client.get(status).json()["complexModel"] == complex_model
+    register(quick, "http://127.0.0.1:8456/v1").raise_for_status()
+    assert not client.get(status).json()["ready"]
+    assert repo.get_integration(provider).assistant_models == [quick]
+    assert repo.get_assistant_preferences().accepted_destination is None
+
+
+def test_reconnected_freeform_provider_keeps_the_unavailable_complex_override(assistant_client):
+    client, _, credentials = assistant_client
+    repo = client.app.state.settings_repository
+    provider = "openrouter"
+    destination = provider_spec(provider).base_url
+    _register(repo, provider, "local/quick")
+    _register(repo, provider, "local/complex")
+    initial = _enable(repo, f"{provider}/local/quick")
+    repo.save_assistant_preferences(
+        AssistantPreferencesUpdate(complex_route=f"{provider}/local/complex")
+    )
+
+    replacement_key = "synthetic-other"
+    credentials.put(f"{provider}:default", replacement_key)
+    repo.save_integration(
+        provider=provider,
+        profile=None,
+        model="local/reconnected",
+        enabled=True,
+        base_url=destination,
+        credential_fingerprint=secret_fingerprint(replacement_key),
+        test_status="succeeded",
+    )
+    status = "/v1/assistant/status"
+    assert not client.get(status).json()["ready"]
+    recovered = client.put(
+        _PREFERENCES, headers=_AUTH, json={"route": f"{provider}/local/reconnected"}
+    )
+    recovered.raise_for_status()
+    assert recovered.json()["complexRoute"] == f"{provider}/local/complex"
+    assert recovered.json()["acceptedDestination"] == initial.accepted_destination
+    ready = client.get(status).json()
+    # App 1.68.0 gates its composer using only these two status fields.
+    assert {key: ready[key] for key in ("ready", "code")} == {
+        "ready": False,
+        "code": "provider_not_configured",
+    }
+    assert ready["quickReady"] and ready["quickModel"] == "local/reconnected"
+    assert ready["complexModel"] is None
+    service = client.app.state.assistant
+    refused = client.post(
+        "/v1/assistant/chat",
+        headers=_AUTH,
+        json={"id": "test-chat", "messages": [], "trigger": "submit-message"},
+    )
+    assert (
+        refused.status_code == 409 and refused.json()["detail"]["code"] == "provider_not_configured"
+    )
+    with pytest.raises(AssistantUnavailable) as background:
+        asyncio.run(service.bind_background_model())
+    assert background.value.code == "provider_not_configured"
+
+    reset = client.put(_PREFERENCES, headers=_AUTH, json={"complexRoute": None})
+    reset.raise_for_status()
+    assert reset.json()["complexRoute"] is None
+    assert client.get(status).json()["complexModel"] == "local/reconnected"
+
+
+def test_app_1_68_settings_reconstruct_the_active_tested_quick_model(assistant_client):
+    client, attempts, _ = assistant_client
+    repo = client.app.state.settings_repository
+    _register(repo, "ollama", "local/quick", key=False)
+    _register(repo, "ollama", "local/complex", key=False)
+    _enable(repo, "ollama/local/quick")
+    updated = client.put(_PREFERENCES, headers=_AUTH, json={"complexRoute": "ollama/local/complex"})
+    updated.raise_for_status()
+    # App 1.68.0 reconstructs the freeform choice from integration.model,
+    # while the runtime retains both IDs against the tested connection.
+    for payload in (updated.json(), client.get(_PREFERENCES).json()):
+        integration = next(item for item in payload["integrations"] if item["provider"] == "ollama")
+        assert {
+            key: integration[key]
+            for key in (
+                "provider",
+                "configured",
+                "enabled",
+                "needsSecret",
+                "lastTestStatus",
+                "model",
+                "baseUrl",
+            )
+        } == {
+            "provider": "ollama",
+            "configured": True,
+            "enabled": True,
+            "needsSecret": False,
+            "lastTestStatus": "succeeded",
+            "model": "local/quick",
+            "baseUrl": payload["acceptedDestination"],
+        }
+        assert f"{integration['provider']}/{integration['model']}" == payload["route"]
+        assert integration["assistantModels"] == ["local/complex", "local/quick"]
+    probe = f"{_provider_path('ollama')}/test?saved=true"
+    client.post(probe, headers=_AUTH, json={"model": integration["model"]}).raise_for_status()
+    assert [attempt.model for attempt in attempts] == ["local/quick"]
+
+
+@pytest.mark.parametrize(
+    ("provider", "key", "destination"),
+    [
+        ("ollama", None, "http://127.0.0.1:8456/v1"),
+        ("lmstudio", "synthetic-secret", "https://localhost:8443/custom/v1"),
+        ("openrouter", "synthetic-secret", "https://openrouter.ai/api/v1"),
+    ],
+)
+def test_register_tested_model_on_the_existing_consented_connection(
+    assistant_client, provider, key, destination
+):
+    client, attempts, credentials = assistant_client
+    repo = client.app.state.settings_repository
+    route = f"{provider}/local/quick"
+    _register(repo, provider, "local/quick", key=key is not None, base_url=destination)
+    if key is not None:
+        credentials.put(f"{provider}:default", key)
+    path = f"{_provider_path(provider)}/models"
+    body = {"model": "local/new", "expectedRevision": repo.get_assistant_preferences().revision}
+    assert client.post(path, json=body).status_code == 401
+    assert client.post(path, headers=_AUTH, json=body).status_code == 403
+
+    prefs = repo.save_assistant_preferences(
+        AssistantPreferencesUpdate(
+            enabled=False,
+            route=route,
+            accepted_consent_revision=_CONSENT,
+            expected_consent_destination=destination,
+        )
+    )
+    body["expectedRevision"] = prefs.revision
+    assert (
+        client.post(
+            path, headers=_AUTH, json={**body, "baseUrl": "https://example.invalid"}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            path, headers=_AUTH, json={**body, "expectedRevision": prefs.revision - 1}
+        ).status_code
+        == 403
+    )
+    wrong_provider = "lmstudio" if provider != "lmstudio" else "ollama"
+    assert (
+        client.post(
+            f"{_provider_path(wrong_provider)}/models", headers=_AUTH, json=body
+        ).status_code
+        == 403
+    )
+    assert not attempts
+
+    response = client.post(path, headers=_AUTH, json=body)
+    response.raise_for_status()
+    saved = response.json()
+    integration = next(item for item in saved["integrations"] if item["provider"] == provider)
+    assert integration["assistantModels"] == ["local/quick", "local/new"]
+    assert integration["model"] == "local/quick"
+    assert saved["route"] == route and saved["complexRoute"] is None and not saved["enabled"]
+    assert saved["acceptedDestination"] == destination
+    assert saved["revision"] == prefs.revision + 1
+    assert [(item.model, item.base_url, item.api_key) for item in attempts] == [
+        ("local/new", destination, key)
+    ]
+    assert credentials.get(f"{provider}:default") == key
+
+
+def test_candidate_registration_requires_a_successful_probe_and_current_connection(
+    assistant_client, monkeypatch
+):
+    client, _, _ = assistant_client
+    repo = client.app.state.settings_repository
+    _register(repo, "ollama", "local/quick", key=False)
+    prefs = _enable(repo, "ollama/local/quick")
+    body = {"model": "local/new", "expectedRevision": prefs.revision}
+    path = f"{_provider_path('ollama')}/models"
+
+    async def unsupported(_connection):
+        raise ProviderRuntimeError("assistant_tools_unsupported", "synthetic failure")
+
+    target = "services.api.trading_max_api.routes.settings.check_assistant_connection"
+    monkeypatch.setattr(target, unsupported)
+    assert (
+        client.post(path, headers=_AUTH, json=body).json()["detail"]["code"]
+        == "assistant_tools_unsupported"
+    )
+    assert repo.get_integration("ollama").assistant_models == ["local/quick"]
+
+    async def reconnect(_connection):
+        _register(repo, "ollama", "local/quick", key=False, base_url="http://127.0.0.1:8456/v1")
+
+    monkeypatch.setattr(target, reconnect)
+    rejected = client.post(path, headers=_AUTH, json=body)
+    assert (
+        rejected.status_code == 403
+        and rejected.json()["detail"]["code"] == "assistant_settings_changed"
+    )
+    assert repo.get_integration("ollama").assistant_models == ["local/quick"]
+
+
+def test_chat_remains_ready_when_only_the_complex_model_is_available(assistant_client):
+    client, attempts, credentials = assistant_client
+    repo = client.app.state.settings_repository
+    provider = "openrouter"
+    quick, complex_model = "local/quick", "local/complex"
+    _register(repo, provider, quick)
+    _register(repo, provider, complex_model)
+    _enable(repo, f"{provider}/{quick}")
+    repo.save_assistant_preferences(
+        AssistantPreferencesUpdate(complex_route=f"{provider}/{complex_model}")
+    )
+
+    replacement_key = "synthetic-other"
+    credentials.put(f"{provider}:default", replacement_key)
+    repo.save_integration(
+        provider=provider,
+        profile=None,
+        model=complex_model,
+        enabled=True,
+        base_url=provider_spec(provider).base_url,
+        credential_fingerprint=secret_fingerprint(replacement_key),
+        test_status="succeeded",
+    )
+    assert client.get("/v1/assistant/status").json() == {
+        "ready": True,
+        "quickReady": False,
+        "code": None,
+        "provider": provider,
+        "model": None,
+        "quickModel": None,
+        "complexModel": complex_model,
+    }
+    probe = f"{_provider_path(provider)}/test?saved=true"
+    client.post(probe, headers=_AUTH, json={"model": complex_model}).raise_for_status()
+    assert client.post(probe, headers=_AUTH, json={"model": quick}).status_code == 422
+    assert [attempt.model for attempt in attempts] == [complex_model]
+
+    client.put(_PREFERENCES, headers=_AUTH, json={"enabled": False}).raise_for_status()
+    client.put(_PREFERENCES, headers=_AUTH, json={"enabled": True}).raise_for_status()
+    assert client.put(
+        _PREFERENCES, headers=_AUTH, json={"complexRoute": f"{provider}/{complex_model}"}
+    ).is_success
+    assert (
+        client.put(
+            _PREFERENCES, headers=_AUTH, json={"route": f"{provider}/local/untested"}
+        ).status_code
+        == 422
+    )

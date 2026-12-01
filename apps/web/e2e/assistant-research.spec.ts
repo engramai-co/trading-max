@@ -69,6 +69,39 @@ test.beforeEach(async ({page,isMobile}) => {
   if (isMobile) await page.setViewportSize({width:390,height:844});
 });
 
+for (const language of ["en", "zh"] as const) {
+  test(`Key moment accessible name begins with the date and number (${language})`, async ({ page }) => {
+    await page.addInitScript(value => localStorage.setItem("trading_max-locale", value), language);
+    await fixtures(page);
+    await page.goto("/research?ticker=SYNT&view=technical");
+    const marker = page.locator(".mx-track-moment");
+    await expect(marker).toHaveCount(1);
+    const date = await marker.locator("time").innerText();
+    const number = await marker.locator(".mx-moment-number").innerText();
+    const context = language === "en" ? "Key moment" : "关键时刻";
+    await expect(marker).toHaveAccessibleName(`${date} ${number} · ${context}`);
+    const scan = await new AxeBuilder({ page }).include(".mx-track-moment").withRules(["label-content-name-mismatch"]).analyze();
+    expect(scan.violations).toEqual([]);
+  });
+}
+
+test.describe("phone reading sheet at 200% text", () => {
+  test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("Key moment reading drawer clears the enlarged dock", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await fixtures(page);
+    await page.goto("/research?ticker=SYNT&view=technical");
+    await page.addStyleTag({ content: ":root { font-size: 200% !important }" });
+    await page.locator(".mx-track-moment").press("Enter");
+    const drawer = page.locator(".mx-reading-sheet");
+    await expect(drawer).toBeVisible();
+    const dockTop = await page.locator(".mx-mobile-dock").evaluate(el => el.getBoundingClientRect().top);
+    await expect.poll(() => drawer.evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(dockTop + 1);
+  });
+});
+
 test("ordinary Research turns keep the default ticker and visible price window", async ({page}) => {
   await fixtures(page);
   const stored: unknown[] = [];

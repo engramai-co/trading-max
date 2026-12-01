@@ -216,7 +216,7 @@ async def valuation_draft(ticker: str, body: DraftInput, request: Request):
                 )
 
                 check_preferences()
-                bound = await app_service(request, "assistant").bind_model()
+                bound = await app_service(request, "assistant").bind_model("complex")
                 check_preferences()
                 async with bound.model:
                     selection = await runner.run(

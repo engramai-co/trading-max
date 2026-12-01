@@ -141,7 +141,7 @@ def setup(tmp_path):
     )
     bindings = []
 
-    async def bind():
+    async def bind(tier="complex"):
         bindings.append(1)
         return BoundModel(TestModel(custom_output_args={"indices": [0, 1]}), {})
 

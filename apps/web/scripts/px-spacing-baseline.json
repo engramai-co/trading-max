@@ -28,7 +28,7 @@
   "components/ui/table.tsx": 1,
   "components/ui/toast.tsx": 3,
   "workspace/allocation-composition.tsx": 2,
-  "workspace/assistant/cards.tsx": 3,
+  "workspace/assistant/cards.tsx": 2,
   "workspace/assistant/citation.tsx": 3,
   "workspace/assistant/key-moments.tsx": 1,
   "workspace/assistant/overview.tsx": 2,

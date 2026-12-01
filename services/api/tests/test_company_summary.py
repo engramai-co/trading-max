@@ -62,7 +62,8 @@ def workspace(tmp_path, *outputs, ready=True):
     factory = AssistantDepsFactory(store, bind_price_series=ledger.bind_price_series)
     calls = []
 
-    async def bind():
+    async def bind(tier):
+        assert tier == "quick"
         calls.append(1)
         return BoundModel(TestModel(custom_output_args=outputs[len(calls) - 1]), {})
 
@@ -70,9 +71,7 @@ def workspace(tmp_path, *outputs, ready=True):
         return {"ready": True} if ready else {"ready": False, "code": "assistant_disabled"}
 
     service = ReadingService(
-        AssistantService(
-            None, None, bind, factory.for_run, check_ready=status, bind_background_model=bind
-        ),
+        AssistantService(None, None, bind, factory.for_run, check_ready=status),
         SqliteDatabase(tmp_path / "test.db"),
     )
 

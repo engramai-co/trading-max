@@ -42,15 +42,23 @@ export async function fetchReading(request: ReadingRequest, signal: AbortSignal,
     await reader.cancel().catch(() => undefined);
   }
 }
+const quickRoles = new Set([
+  "market-map", "market-sector", "exposure", "attribution",
+  "diagnosis", "your-position", "key-moment", "company-summary",
+]);
+
 export function useRoleReading(request: ReadingRequest, enabled: boolean, onLines?: (lines: Reading["lines"]) => void) {
   const assistant = useAssistant();
-  return useQuery({
+  const active = enabled && (quickRoles.has(request.role) ? assistant.ready : assistant.chatReady);
+  const query = useQuery({
     queryKey: ["assistant-reading", request],
     queryFn: ({ signal }) => fetchReading(request, signal, undefined, onLines),
-    enabled: assistant.ready && enabled, refetchInterval: query => request.cachedOnly && (request.latest || request.role === "habits" && !query.state.data) ? 30_000 : false,
+    enabled: active, refetchInterval: query => request.cachedOnly && (request.latest || request.role === "habits" && !query.state.data) ? 30_000 : false,
     refetchIntervalInBackground: false,
     // A saved reading can outlive the publication that supports its citation.
     refetchOnMount: request.snapshotId ? "always" : true,
     staleTime: request.latest ? 60_000 : Infinity, retry: false,
   });
+  // A disabled query with no cache has TanStack's pending status but no work.
+  return { ...query, isPending: active && query.isPending };
 }

@@ -508,6 +508,7 @@ RESEARCH_ROLES = (
         PriceContext,
         PROMPT,
         price_facts,
+        tier="quick",
         tool_bindings=position_bindings,
     ),
     MomentRole(
@@ -517,6 +518,7 @@ RESEARCH_ROLES = (
         MomentContext,
         PROMPT,
         moment_facts,
+        tier="quick",
         tool_bindings=moment_bindings,
     ),
     PublishedResearchRole(
@@ -537,6 +539,7 @@ RESEARCH_ROLES = (
         SecurityContext,
         SUMMARY_PROMPT,
         profile_facts,
+        tier="quick",
         tool_bindings=profile_bindings,
         data_version=profile_version,
         allow_single_observation=True,

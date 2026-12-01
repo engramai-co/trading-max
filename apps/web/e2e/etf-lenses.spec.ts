@@ -225,7 +225,7 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
   });
 
 
-  test("a stale tracking figure shows its caveat and retains the evidence help", async ({ page, isMobile }) => {
+  test("a stale tracking figure shows its caveat and retains the evidence help", async ({ page }) => {
     await synthetic(page);
     await page.route("**/api/backend/dashboard/etfs?**", route => route.fulfill({ json: {
       runId, funds: [{ ...reading, tracking: { ...reading.tracking, state: "stale" } }],
@@ -242,7 +242,8 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
     await basis.getByRole("button", { name: "关闭说明" }).click();
     await expect(source).toBeFocused();
     await page.evaluate(() => { document.documentElement.style.fontSize = "125%"; });
-    await expect(tracking.locator(".mx-ledger-tracking-status")).toHaveCSS("font-size", isMobile ? "12px" : "15px");
+    // Phone labels follow the chosen root size, like desktop.
+    await expect(tracking.locator(".mx-ledger-tracking-status")).toHaveCSS("font-size", "15px");
   });
 
   test("changing the account clears a pending reading from the previous view", async ({ page }) => {
@@ -366,7 +367,7 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/research?ticker=EQQQ.L");
     const price = page.locator(".mx-security-price");
-    await expect(price.locator(".mx-security-change")).toHaveText("-4.00% (-£25.00)");
+    await expect(price.locator(".mx-security-change")).toHaveText("−4.00% (−£25.00)");
     const close = price.locator(".mx-quote-as-of");
     await expect(close).toHaveText("11月11日收盘");
     await expect(close.locator(".mx-tag-warn")).toHaveCount(0);

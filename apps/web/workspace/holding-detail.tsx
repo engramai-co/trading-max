@@ -97,7 +97,7 @@ export function HoldingDetail({ holding, account, positionAsOf, runId, today, no
   const weightLabel = t("组合占比", "Portfolio weight");
   const dilutedCostLabel = holding.isFund ? t("摊薄成本 / 份", "Diluted cost / unit") : t("摊薄成本 / 股", "Diluted cost / share");
   return (
-    <div className={"mx-position-detail grid gap-mx-lg tabular-nums [&_.mx-instrument_strong]:text-[15px] [&_.mx-instrument-listing]:text-[0.75rem] [&_.mx-instrument-listing]:font-medium [&_.mx-instrument-listing]:text-muted-foreground phone-viewport:[&_.mx-facts>div]:py-3 " + holdingDetailNameClass}>
+    <div className={"mx-position-detail grid gap-mx-lg tabular-nums [&_.mx-number-value]:whitespace-nowrap [&_.mx-instrument_strong]:text-[15px] [&_.mx-instrument-listing]:text-[0.75rem] [&_.mx-instrument-listing]:font-medium [&_.mx-instrument-listing]:text-muted-foreground phone-viewport:[&_.mx-facts>div]:py-3 " + holdingDetailNameClass}>
       <Instrument
         ticker={holding.ticker}
         name={holding.name}
@@ -105,7 +105,7 @@ export function HoldingDetail({ holding, account, positionAsOf, runId, today, no
         listing={listing}
         detail={<span className="mx-position-account mt-1 block text-[0.75rem] font-medium text-muted-foreground">{account}</span>}
       />
-      <div className="mx-position-summary grid grid-cols-[repeat(auto-fit,minmax(min(100%,145px),1fr))] gap-x-5 gap-y-3 tabular-nums [&_.mx-number]:wrap-anywhere">
+      <div className="mx-position-summary grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(145px,9.0625rem)),1fr))] gap-x-5 gap-y-3 tabular-nums">
         <Metric label={t("券商快照报价", "Broker snapshot price")} value={quote.price}
           note={positionAsOf ? <time dateTime={positionAsOf}>{formatDateTime(positionAsOf, locale, timeZone, now)}</time> : t("时间未提供", "Time unavailable")} />
         <Metric label={t("买入总成本", "Total purchase cost")} value={currency(holding.costGbp, "GBP", 2)} />
@@ -117,8 +117,8 @@ export function HoldingDetail({ holding, account, positionAsOf, runId, today, no
         <Metric label={t("当前市值", "Current market value")} value={currency(holding.currentValueGbp, "GBP", 2)} />
         <dl className={[
           "mx-position-moves m-0 grid gap-1",
-          "[&>div]:flex [&>div]:items-baseline [&>div]:justify-between [&>div]:gap-2",
-          "[&_dt]:text-[12px] [&_dt]:text-muted-foreground [&_dd]:m-0 [&_dd]:wrap-anywhere [&_dd]:text-right",
+          "[&>div]:flex [&>div]:flex-wrap [&>div]:items-baseline [&>div]:justify-between [&>div]:gap-2",
+          "[&_dt]:text-[12px] [&_dt]:text-muted-foreground [&_dd]:m-0 [&_dd]:ms-auto [&_dd]:text-right [&_dd_strong]:whitespace-nowrap [&_dd_small]:whitespace-nowrap",
           "[&_strong]:text-[24px] [&_strong]:leading-[1.4] [&_strong]:font-[550] [&_small]:text-[12px]",
           "phone-viewport:[&_strong]:text-[20px] phone-viewport:[&_strong]:leading-[1.25] phone-viewport:[&_strong]:font-semibold",
         ].join(" ")}>

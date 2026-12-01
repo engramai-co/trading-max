@@ -50,3 +50,24 @@ def test_openapi_snapshot_contains_public_contract_surface() -> None:
         "RiskMetrics",
     ):
         assert schema_name in schemas
+
+
+def test_openapi_describes_both_assistant_tiers() -> None:
+    contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
+    schemas = contract["components"]["schemas"]
+    for schema in ("AssistantPreferencesUpdate", "AssistantSettingsResponse"):
+        assert "complexRoute" in schemas[schema]["properties"]
+        assert "complexRoute" not in schemas[schema].get("required", [])
+    assert "complexModels" in schemas["AssistantProviderDescriptor"]["properties"]
+    assert "assistantModels" in schemas["IntegrationSummary"]["properties"]
+    assert {"model", "quickModel", "complexModel", "quickReady"} <= schemas["AssistantStatus"][
+        "properties"
+    ].keys()
+
+    endpoint = contract["paths"]["/v1/settings/llm/providers/{provider}/assistant/models"]["post"]
+    assert endpoint["requestBody"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/AssistantModelRegistration"
+    }
+    candidate = schemas["AssistantModelRegistration"]
+    assert set(candidate["properties"]) == {"model", "expectedRevision"}
+    assert candidate["additionalProperties"] is False

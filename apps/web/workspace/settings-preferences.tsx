@@ -193,7 +193,7 @@ export function AutomationPreferences({ active }: { active: boolean }) {
               />
             </div>
           ))}
-          <Link className="mx-text-link" href="/health">
+          <Link className="mx-text-link whitespace-normal" href="/health">
             {t("查看运行时间与更新记录", "See the schedule and update history")}
           </Link>
           <div className="text-xs leading-[1.9] text-muted-foreground" role="status">

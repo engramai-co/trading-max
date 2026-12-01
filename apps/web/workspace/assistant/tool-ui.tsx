@@ -64,7 +64,7 @@ function ToolStep({toolCallId, toolName, args, result, status, isError, timing, 
 
 function ToolConfirmation({title, respond}: {title: string; respond: ToolCallMessagePartProps["respondToApproval"]}) {
   const t = useCopy();
-  const {ready, pending: checking} = useAssistant();
+  const {chatReady: ready, pending: checking} = useAssistant();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   async function answer(approved: boolean) {

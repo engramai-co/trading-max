@@ -68,8 +68,11 @@ export const scenarios: Scenario[] = [
     first: viewport(".mx-sectors-bar"),
     toolbar: [viewport(".mx-sectors-bar")],
     placeholder: [signal(".mx-sectors-page .mx-loading-generic")],
-    figure: [viewport(".mx-sector-detail-change", "[0-9]%"), viewport(".mx-sectors-clock", "As of .*" + date)],
-    charts: [signal(".mx-sector-map .mx-sector-block"), signal(".mx-sector-detail .mx-sector-spark-line")],
+    figure: [viewport(".mx-global-move", "[0-9]%"), viewport(".mx-sectors-clock time", date)],
+    charts: [
+      signal('.mx-global-map [data-market="us"][data-tone="up"] .tm-world-shape'),
+      signal('.mx-global-rows [data-market="us"] .mx-global-bar[data-tone="up"] > i'),
+    ],
   },
   {
     name: "Research", url: "/research?ticker=" + ticker + "&view=overview", rail: "/research",
@@ -84,7 +87,7 @@ export const scenarios: Scenario[] = [
     first: viewport("main .mx-page-heading h1", "^(Investment review|投资复盘)$"),
     toolbar: [viewport("main .mx-page-heading h1", "^(Investment review|投资复盘)$")],
     placeholder: [signal(".mx-loading-review")],
-    figure: [viewport(".mx-account-card .mx-number", "£[0-9]"), viewport(".mx-page-heading .mx-freshness", date)],
+    figure: [viewport(".mx-review-verdicts .mx-number", "£[0-9]"), viewport(".mx-page-heading .mx-freshness", date)],
     charts: [],
   },
   {

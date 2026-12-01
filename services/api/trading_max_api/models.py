@@ -714,6 +714,7 @@ class IntegrationSummary(ApiModel):
     last_test_at: datetime | None = None
     last_test_status: Literal["succeeded", "failed", "untested"] = "untested"
     last_error_code: str | None = None
+    assistant_models: list[str] = Field(default_factory=list)
     revision: int = 1
     updated_at: datetime
 
@@ -737,6 +738,7 @@ class AssistantPreferences(ApiModel):
 
     enabled: bool
     route: str | None
+    complex_route: str | None = None
     reasoning: AssistantReasoning | None
     background_briefs_enabled: bool
     share_valuation_assumptions: bool
@@ -750,6 +752,7 @@ class AssistantPreferences(ApiModel):
 class AssistantPreferencesUpdate(ApiModel):
     enabled: bool | None = None
     route: str | None = Field(default=None, max_length=_MAX_ASSISTANT_ROUTE_LENGTH)
+    complex_route: str | None = Field(default=None, max_length=_MAX_ASSISTANT_ROUTE_LENGTH)
     reasoning: AssistantReasoning | None = None
     background_briefs_enabled: bool | None = None
     share_valuation_assumptions: bool | None = None
@@ -764,6 +767,7 @@ class AssistantProviderDescriptor(ApiModel):
     base_url: str
     models: list[str]
     default_model: str | None
+    complex_models: list[str] = Field(default_factory=list)
     auth_method: ProviderAuth
     freeform_models: bool
     local: bool
@@ -773,6 +777,13 @@ class AssistantSettingsResponse(AssistantPreferences):
     consent_revision: int
     providers: list[AssistantProviderDescriptor]
     integrations: list[IntegrationSummary]
+
+
+class AssistantModelRegistration(ApiModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model: str = Field(min_length=1, max_length=MAX_MODEL_ID_LENGTH)
+    expected_revision: int = Field(ge=1, strict=True)
 
 
 class AssistantIntegrationCandidate(ApiModel):

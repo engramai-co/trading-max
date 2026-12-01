@@ -14,7 +14,7 @@ export function connectedAssistantModels(settings: AssistantSettings) {
     if (!connection?.configured || !connection.enabled || connection.needsSecret) return [];
     if (provider.freeformModels && connection.lastTestStatus !== "succeeded") return [];
 
-    const models = new Set(provider.freeformModels ? [] : provider.models);
+    const models = new Set(provider.freeformModels ? connection.assistantModels : provider.models);
     if (connection.model) models.add(connection.model);
     // A saved curated route can predate today's picker.
     const prefix = provider.provider + "/";
@@ -29,4 +29,26 @@ export function connectedAssistantModels(settings: AssistantSettings) {
       model,
     }));
   });
+}
+
+type ModelOption = ReturnType<typeof connectedAssistantModels>[number];
+
+export function complexAssistantModels(settings: AssistantSettings, models: ModelOption[], quick?: ModelOption) {
+  const connection = quick ?? consentedFreeformConnection(settings, models);
+  const provider = settings.providers.find((item) => item.provider === connection?.provider);
+  if (!provider || !connection) return { options: [], defaultModel: undefined };
+  const eligible = provider.complexModels ?? [];
+  const options = models.filter((model) => model.provider === connection.provider && model.destination === connection.destination &&
+    (provider.freeformModels || eligible.includes(model.model)));
+  const defaultModel = !quick || provider.freeformModels || eligible.length === 0 || eligible.includes(quick.model)
+    ? quick
+    : options.find((model) => model.model === eligible[0]);
+  return { options, defaultModel };
+}
+
+export function consentedFreeformConnection(settings: AssistantSettings, models: ModelOption[]) {
+  if (!settings.route || settings.acceptedConsentRevision !== settings.consentRevision) return undefined;
+  const provider = settings.providers.find((item) => settings.route?.startsWith(item.provider + "/"));
+  if (!provider?.freeformModels) return undefined;
+  return models.find((model) => model.provider === provider.provider && model.destination === settings.acceptedDestination);
 }

@@ -103,9 +103,11 @@ export function PriceEventTrack({ days, openEarnings, moments, technical = false
             <strong>{label}{entry.count > 1 ? ` +${entry.count - 1}` : ""}</strong>
           </MarkerButton>}
           {moment && <MarkerButton type="button" {...markerStyle} className={(markerStyle.className ?? "") + " mx-track-moment"} aria-expanded={moments?.current?.date === stamp}
-            aria-label={t("关键时刻", "Key moment") + " " + moment.number + " · " + date}
-            onClick={e => moments?.open(stamp, e.currentTarget)}><time dateTime={stamp}>{date}</time>
-            <span className="mx-moment-number">{moment.number}</span></MarkerButton>}</Fragment>;
+            onClick={e => moments?.open(stamp, e.currentTarget)}>
+            <time dateTime={stamp}>{date}</time>{" "}
+            <span className="mx-moment-number">{moment.number}</span>
+            <span className="sr-only">{" · "}{t("关键时刻", "Key moment")}</span>
+          </MarkerButton>}</Fragment>;
         })}
       </div>
       <div id={id} hidden={!day}>

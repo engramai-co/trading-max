@@ -63,7 +63,7 @@ def desk(tmp_path):
     state.settings_repository = SimpleNamespace(get_automation_preferences=lambda: switch)
     bound = []
 
-    async def bind():
+    async def bind(_tier):
         bound.append(True)
         raise AssertionError("a notice never contacts a model")
 
