@@ -2,7 +2,7 @@
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { hasOpenDialog, OverlayPopupContainer, WorkspaceDrawer } from "./overlay";
+import { hasOpenDialog, OverlayPopupContainer, preloadWorkspaceDrawer, WorkspaceDrawer } from "./overlay";
 import { MEDIA_QUERIES } from "@/lib/breakpoints";
 import { useBreakpoint } from "@/lib/hooks";
 import {
@@ -245,6 +245,7 @@ export function Help({
 }) {
   const t = useCopy();
   const [open, setOpen] = useState(false);
+  const [drawerActivated, setDrawerActivated] = useState(false);
   const sheet = useBreakpoint("phone");
   const trigger = useRef<HTMLButtonElement>(null);
   const close = useRef<HTMLButtonElement>(null);
@@ -266,7 +267,13 @@ export function Help({
       aria-label={triggerLabel ?? (tag ? undefined : explanation)}
       aria-haspopup="dialog"
       aria-expanded={open}
-      onClick={sheet ? () => setOpen(value => !value) : undefined}
+      onPointerDown={sheet ? preloadWorkspaceDrawer : undefined}
+      onTouchStart={sheet ? preloadWorkspaceDrawer : undefined}
+      onFocus={sheet ? preloadWorkspaceDrawer : undefined}
+      onClick={sheet ? () => {
+        setDrawerActivated(true);
+        setOpen(value => !value);
+      } : undefined}
     >
       {triggerContent ?? (tag ? <>{tag}<span className="sr-only"> {explanation}</span></> : <CircleQuestionMark size={16} aria-hidden="true" />)}
     </button>
@@ -278,11 +285,11 @@ export function Help({
 
   if (sheet) return <>
     {button}
-    <WorkspaceDrawer open={open} onClose={() => setOpen(false)} title={label} finalFocus={trigger}
+    {(open || drawerActivated) && <WorkspaceDrawer open={open} onClose={() => setOpen(false)} title={label} finalFocus={trigger}
       closeLabel={t("关闭说明", "Close explanation")}
       className="mx-help-sheet bottom-[max(var(--tm-keyboard-inset,0px),var(--shell-dock-clearance,0px))] max-h-[min(60dvh,var(--tm-drawer-available,100dvh))]" headerClassName="mx-help-sheet-header py-0 ps-4 pe-mx-xs" bodyClassName="mx-help-sheet-body flex flex-col overflow-hidden">
       {reading}
-    </WorkspaceDrawer>
+    </WorkspaceDrawer>}
   </>;
   return <Popover open={open} onOpenChange={setOpen} modal="trap-focus">
     <PopoverTrigger render={button} />

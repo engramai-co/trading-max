@@ -1,10 +1,9 @@
 "use client";
 
-import { createContext, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createContext, lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogClose, AlertDialogContent, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Sheet, SheetClose, SheetContent, SheetOverlay, SheetPortal, SheetSurface, SheetTitle } from "@/components/ui/sheet";
-import { Drawer, DrawerClose, DrawerContent, DrawerTitle } from "@/components/ui/drawer";
 import { CloseButton } from "@/components/ui/button";
 import { useLocale } from "@/components/locale-provider";
 import { cn } from "@/lib/utils";
@@ -13,7 +12,7 @@ import { isImeComposing } from "./shortcut-platform";
 type PopupProps = React.ComponentProps<typeof DialogContent>;
 type DismissEvent = { event: Event; cancel: () => void };
 
-type OverlayProps = {
+export type OverlayProps = {
   open: boolean;
   onClose: () => void;
   title: ReactNode;
@@ -58,8 +57,20 @@ export function WorkspaceSheet(props: OverlayProps) {
   return <Overlay {...props} kind="sheet" />;
 }
 
+function loadDrawer() {
+  return import("./overlay-drawer");
+}
+
+const LazyDrawer = lazy(loadDrawer);
+
+export function preloadWorkspaceDrawer() {
+  void loadDrawer().catch(() => {
+    // Opening the drawer lets the normal component error boundary handle a failed load.
+  });
+}
+
 export function WorkspaceDrawer(props: OverlayProps) {
-  return <Overlay {...props} kind="drawer" />;
+  return <Suspense fallback={null}><LazyDrawer {...props} /></Suspense>;
 }
 
 /** Keep one sheet subtree while its role changes between a dock and a modal. */
@@ -145,11 +156,11 @@ export function WorkspacePersistentSheet({
   </Sheet>;
 }
 
-function Overlay({
-  kind, open, onClose, title, children, width, className, headerClassName, bodyClassName,
+export function useOverlaySurface({
+  open, onClose, title, children, width, className, headerClassName, bodyClassName,
   closeClassName, headerActions, closeLabel, closeRef, hideClose, preventDismiss, preventOutsideDismiss,
-  onClosed, initialFocus, finalFocus, fullscreen, modal = true,
-}: OverlayProps & { kind: "dialog" | "alert" | "sheet" | "drawer" }) {
+  onClosed, initialFocus, finalFocus, modal = true,
+}: OverlayProps, Title: typeof DialogTitle, Close: typeof DialogClose) {
   const { locale } = useLocale();
   const popup = useRef<HTMLDivElement>(null);
   const change = (nextOpen: boolean, details: DismissEvent) => {
@@ -174,8 +185,6 @@ function Overlay({
     ref: popup, className, initialFocus: focus, finalFocus, "aria-modal": modal || undefined,
     style: width === undefined ? undefined : { "--tm-overlay-width": typeof width === "number" ? `${width}px` : width } as CSSProperties,
   };
-  const Title = { dialog: DialogTitle, alert: AlertDialogTitle, sheet: SheetTitle, drawer: DrawerTitle }[kind];
-  const Close = { dialog: DialogClose, alert: AlertDialogClose, sheet: SheetClose, drawer: DrawerClose }[kind];
   const heading = <>
     <div data-slot="dialog-header" className={cn(
       "tm-overlay-header flex flex-none items-center justify-between min-w-0 gap-2",
@@ -194,11 +203,14 @@ function Overlay({
       <OverlayPopupContainer.Provider value={popup}>{children}</OverlayPopupContainer.Provider>
     </div>
   </>;
+  return { state, surface, heading, dismissOutside };
+}
+
+function Overlay({ kind, fullscreen, modal = true, ...props }: OverlayProps & { kind: "dialog" | "alert" | "sheet" }) {
+  const Title = { dialog: DialogTitle, alert: AlertDialogTitle, sheet: SheetTitle }[kind];
+  const Close = { dialog: DialogClose, alert: AlertDialogClose, sheet: SheetClose }[kind];
+  const { state, surface, heading, dismissOutside } = useOverlaySurface({ ...props, modal }, Title, Close);
   switch (kind) {
-    case "drawer":
-      return <Drawer {...state} showSwipeHandle disablePointerDismissal={dismissOutside}>
-        <DrawerContent {...surface}>{heading}</DrawerContent>
-      </Drawer>;
     case "sheet":
       return <Sheet {...state} modal={modal} disablePointerDismissal={dismissOutside}>
         <SheetContent {...surface} showBackdrop={modal} showCloseButton={false}>{heading}</SheetContent>
