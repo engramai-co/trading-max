@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogClose, AlertDialogContent, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Sheet, SheetClose, SheetContent, SheetOverlay, SheetPortal, SheetSurface, SheetTitle } from "@/components/ui/sheet";
@@ -57,20 +57,46 @@ export function WorkspaceSheet(props: OverlayProps) {
   return <Overlay {...props} kind="sheet" />;
 }
 
-function loadDrawer() {
-  return import("./overlay-drawer");
-}
+type DrawerModule = typeof import("./overlay-drawer");
+let drawerModule: DrawerModule | undefined;
+let drawerRequest: Promise<DrawerModule> | undefined;
 
-const LazyDrawer = lazy(loadDrawer);
+function loadDrawer() {
+  drawerRequest ??= import("./overlay-drawer").then((module) => {
+    drawerModule = module;
+    return module;
+  }, (error: unknown) => {
+    drawerRequest = undefined;
+    throw error;
+  });
+  return drawerRequest;
+}
 
 export function preloadWorkspaceDrawer() {
   void loadDrawer().catch(() => {
-    // Opening the drawer lets the normal component error boundary handle a failed load.
+    // A failed preload can be retried when the drawer is opened.
   });
 }
 
 export function WorkspaceDrawer(props: OverlayProps) {
-  return <Suspense fallback={null}><LazyDrawer {...props} /></Suspense>;
+  const [module, setModule] = useState(() => drawerModule);
+  const [loadError, setLoadError] = useState<unknown>();
+  // A resolved intent preload lets this render immediately on activation.
+  // Waiting in Suspense for the first render delays the drawer's entrance.
+  useLayoutEffect(() => {
+    if (module) return;
+    let active = true;
+    void loadDrawer().then((loaded) => {
+      if (active) setModule(loaded);
+    }, (error: unknown) => {
+      if (active) setLoadError(() => error);
+    });
+    return () => { active = false; };
+  }, [module]);
+  if (loadError) throw loadError;
+  if (!module) return null;
+  const Drawer = module.default;
+  return <Drawer {...props} />;
 }
 
 /** Keep one sheet subtree while its role changes between a dock and a modal. */
