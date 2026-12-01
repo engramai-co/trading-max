@@ -128,7 +128,7 @@ test.describe("look-through companies", () => {
     await expect(page).toHaveURL(/holdings\?view=lookthrough$/);
   });
 
-  test("the phone filter count keeps its label size across root font sizes", async ({ page, isMobile }) => {
+  test("the phone filter count follows the root font size at label scale", async ({ page, isMobile }) => {
     test.skip(!isMobile, "The phone filter control");
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page);
@@ -138,10 +138,10 @@ test.describe("look-through companies", () => {
     await page.getByRole("option", { name: "United States", exact: true }).click();
     const count = filters.locator(".mx-exposure-filter-count");
     await expect(count).toHaveText("1");
-    for (const size of [12, 20]) {
+    for (const [size, font, line] of [[12, "9px", "13.5px"], [20, "15px", "22.5px"]] as const) {
       await page.evaluate(size => { document.documentElement.style.fontSize = size + "px"; }, size);
-      await expect(count).toHaveCSS("font-size", "12px");
-      await expect(count).toHaveCSS("line-height", "18px");
+      await expect(count).toHaveCSS("font-size", font);
+      await expect(count).toHaveCSS("line-height", line);
     }
   });
 
