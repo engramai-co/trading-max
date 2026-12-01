@@ -122,7 +122,8 @@ export function scheduleWorkspaceDrawerPreload() {
   return () => window.clearTimeout(id);
 }
 
-export function WorkspaceDrawer({ onPendingCancel, onLoadSettled, ...props }: OverlayProps & {
+export function WorkspaceDrawer({ animateInitialOpen = false, onPendingCancel, onLoadSettled, ...props }: OverlayProps & {
+  animateInitialOpen?: boolean;
   onPendingCancel?: () => void;
   onLoadSettled?: (loaded: boolean) => void;
 }) {
@@ -135,15 +136,15 @@ export function WorkspaceDrawer({ onPendingCancel, onLoadSettled, ...props }: Ov
   }, [loaded, props.open]);
   useLayoutEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Commit the real drawer closed so Base UI can animate it open before the next paint.
-    if (loaded) setCanOpen(true);
-  }, [loaded]);
+    if (animateInitialOpen && loaded) setCanOpen(true);
+  }, [animateInitialOpen, loaded]);
   useLayoutEffect(() => {
     if (props.open && loaded !== undefined) onLoadSettled?.(loaded !== null);
   }, [loaded, onLoadSettled, props.open]);
 
   if (loaded === undefined) return null;
   const Surface = loaded?.default ?? WorkspaceDialog;
-  return <Surface {...props} open={props.open && (canOpen || loaded === null)}
+  return <Surface {...props} open={props.open && (!animateInitialOpen || canOpen || loaded === null)}
     className={loaded ? props.className : undefined} />;
 }
 

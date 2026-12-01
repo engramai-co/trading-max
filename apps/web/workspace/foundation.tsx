@@ -323,7 +323,7 @@ export function Help({
     return <>
       {button}
       {(open || drawerResult !== undefined) && <Surface open={open} onClose={() => setOpen(false)} title={label} finalFocus={trigger}
-        {...(failed ? {} : { onLoadSettled: recordDrawerResult })}
+        {...(failed ? {} : { animateInitialOpen: true, onLoadSettled: recordDrawerResult })}
         closeLabel={t("关闭说明", "Close explanation")}
         className={failed ? undefined : "mx-help-sheet bottom-[max(var(--tm-keyboard-inset,0px),var(--shell-dock-clearance,0px))] max-h-[min(60dvh,var(--tm-drawer-available,100dvh))]"}
         headerClassName="mx-help-sheet-header py-0 ps-4 pe-mx-xs" bodyClassName="mx-help-sheet-body flex flex-col overflow-hidden">
