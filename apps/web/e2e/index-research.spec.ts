@@ -196,6 +196,39 @@ test("a fund benchmark opens an index with private exposure, constituents and ch
   await exercise(page, baseURL!, info.project.name);
 });
 
+test("an exiting Research list leaves focus with immediately opened actions", async ({ page, baseURL, isMobile }) => {
+  await indexFixture(page, baseURL!, "en");
+  await page.goto(`/research?type=index&index=${index.id}`);
+  await page.getByRole("button", { name: "Add to research list", exact: true }).click();
+  const actions = page.getByRole("button", { name: "More actions", exact: true });
+  await expect(actions).toBeVisible();
+  const box = (await actions.boundingBox())!;
+  const activatedDuringExit = await actions.evaluateHandle(button => {
+    let duringExit = false;
+    button.addEventListener("pointerdown", () => {
+      duringExit = Boolean(document.querySelector('[data-slot="sheet-content"][data-ending-style]'));
+    }, { once: true });
+    return () => duringExit;
+  });
+  const listTrigger = page.getByRole("button", { name: index.name + ", open research list" });
+  const list = page.getByRole("dialog", { name: "Research list", exact: true });
+  await listTrigger.click();
+  await expect(list).toHaveCSS("opacity", "1");
+  await page.keyboard.press("Escape");
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  if (isMobile) await page.touchscreen.tap(x, y);
+  else await page.mouse.click(x, y);
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  expect(await activatedDuringExit.evaluate(read => read())).toBe(true);
+  await activatedDuringExit.dispose();
+  await expect(page.locator('[data-slot="sheet-content"]')).toHaveCount(0);
+  await expect(listTrigger).not.toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", { name: "Remove from research list" })).toBeFocused();
+});
+
 test("index overview keeps the full-size technical score on phones", async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await indexFixture(page, baseURL!, "en");
