@@ -146,8 +146,8 @@ export function LocalOnboarding({ showAccountLink = false, pending = <Pending />
         {total > 0
           ? <Progress value={completed} max={total} aria-label={progressLabel} />
           : <progress className="tm-sync-progress appearance-none @container block overflow-hidden w-full h-[8px] border-0 rounded-(--radius-control) bg-muted forced-colors:[border:1px_solid_CanvasText]
-            [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:rounded-[inherit] [&::-webkit-progress-value]:bg-primary
-            [&::-moz-progress-bar]:rounded-[inherit] [&::-moz-progress-bar]:bg-primary
+            [&::-webkit-progress-bar]:[background:transparent] [&::-webkit-progress-value]:rounded-[inherit] [&::-webkit-progress-value]:[background:var(--primary)]
+            [&::-moz-progress-bar]:rounded-[inherit] [&::-moz-progress-bar]:[background:var(--primary)]
             [&:indeterminate::-webkit-progress-value]:animate-sync-indeterminate [&:indeterminate::-moz-progress-bar]:animate-sync-indeterminate
             motion-reduce:[&:indeterminate::-webkit-progress-value]:[animation-duration:10s]
             motion-reduce:[&:indeterminate::-moz-progress-bar]:[animation-duration:10s]" aria-label={progressLabel} />}

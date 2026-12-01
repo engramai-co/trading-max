@@ -26,7 +26,7 @@ export const tableReadingClass = [
 ].join(" ");
 
 const pinnedFirstCell = [
-  "[:where(&[data-pin-first]_:is(thead>tr>th:first-child:not([colspan]),tbody>tr>th:first-child[scope=row],tfoot>tr>th:first-child[scope=row]:not([colspan])))]:[position:sticky]",
+  "[@media_not_print]:[:where(&[data-pin-first]_:is(thead>tr>th:first-child:not([colspan]),tbody>tr>th:first-child[scope=row],tfoot>tr>th:first-child[scope=row]:not([colspan])))]:sticky",
   "[:where(&[data-pin-first]_:is(thead>tr>th:first-child:not([colspan]),tbody>tr>th:first-child[scope=row],tfoot>tr>th:first-child[scope=row]:not([colspan])))]:start-0",
   "[:where(&[data-pin-first]_:is(thead>tr>th:first-child:not([colspan]),tbody>tr>th:first-child[scope=row],tfoot>tr>th:first-child[scope=row]:not([colspan])))]:z-1",
   "[:where(&[data-pin-first]_:is(thead>tr>th:first-child:not([colspan]),tbody>tr>th:first-child[scope=row],tfoot>tr>th:first-child[scope=row]:not([colspan])))]:bg-[var(--tm-table-row,var(--card))]",

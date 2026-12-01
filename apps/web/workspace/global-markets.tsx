@@ -545,19 +545,22 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
   );
 }
 
-const worldRegionClass = "tm-world-region [--mx-world-mix:var(--mx-world-heat-light)] dark:[--mx-world-mix:var(--mx-world-heat-dark)] [outline:none]";
+const worldRegionClass = [
+  "tm-world-region [--mx-world-mix:var(--mx-world-heat-light)] dark:[--mx-world-mix:var(--mx-world-heat-dark)] [outline:none]",
+  "forced-colors:focus-visible:[--tm-world-ring:Highlight] forced-colors:focus-visible:[--tm-world-ring-width:2px]",
+].join(" ");
 const worldStrokeClass = [
   "stroke-transparent [stroke-linejoin:round] [stroke-width:0.65px] [vector-effect:non-scaling-stroke]",
   "[transition:stroke_var(--motion-base)] motion-reduce:[transition:none]",
-  "[.tm-world-region:not([data-neutral],[data-linked],:focus-visible)_&]:stroke-(--mx-world-hue)",
+  "[@supports_not_(stroke:color-mix(in_oklab,red,blue))]:[.tm-world-region:not([data-neutral],[data-linked],:focus-visible)_&]:stroke-(--mx-world-hue)",
   "supports-[stroke:color-mix(in_oklab,red,blue)]:[.tm-world-region:not([data-neutral],[data-linked],:focus-visible)_&]:stroke-[color-mix(in_oklab,var(--mx-world-hue)_68%,var(--world-land))]",
-  "[.tm-world-region:is([data-linked],:focus-visible)_&]:stroke-ring [.tm-world-region:is([data-linked],:focus-visible)_&]:[stroke-width:1.5px]",
-  "forced-colors:[.tm-world-region:focus-visible_&]:stroke-[Highlight] forced-colors:[.tm-world-region:focus-visible_&]:[stroke-width:2px]",
+  "[.tm-world-region:is([data-linked],:focus-visible)_&]:[stroke:var(--tm-world-ring,var(--ring))]",
+  "[.tm-world-region:is([data-linked],:focus-visible)_&]:[stroke-width:var(--tm-world-ring-width,1.5px)]",
 ].join(" ");
 const worldShapeClass = [
   "tm-world-shape fill-world-land",
-  "[.tm-world-region[data-tone=up]:not([data-neutral])_&]:fill-(--heat-gain-fallback)",
-  "[.tm-world-region[data-tone=down]:not([data-neutral])_&]:fill-(--heat-loss-fallback)",
+  "[@supports_not_(fill:color-mix(in_oklab,red,blue))]:[.tm-world-region[data-tone=up]:not([data-neutral])_&]:fill-(--heat-gain-fallback)",
+  "[@supports_not_(fill:color-mix(in_oklab,red,blue))]:[.tm-world-region[data-tone=down]:not([data-neutral])_&]:fill-(--heat-loss-fallback)",
   "supports-[fill:color-mix(in_oklab,red,blue)]:[.tm-world-region:is([data-tone=up],[data-tone=down]):not([data-neutral])_&]:fill-[color-mix(in_oklab,var(--mx-world-hue)_var(--mx-world-mix),var(--heat-base))]",
   worldStrokeClass,
 ].join(" ");
@@ -568,9 +571,8 @@ const worldLeaderClass = [
 ].join(" ");
 const worldHitClass = [
   "tm-world-hit fill-transparent stroke-transparent [vector-effect:non-scaling-stroke]",
-  "[.tm-world-region:focus-visible_&]:stroke-ring [.tm-world-region:focus-visible_&]:[stroke-width:1.5px]",
+  "[.tm-world-region:focus-visible_&]:[stroke:var(--tm-world-ring,var(--ring))] [.tm-world-region:focus-visible_&]:[stroke-width:var(--tm-world-ring-width,1.5px)]",
   "[.tm-world-region[data-market=jp][data-linked]_&]:stroke-ring [.tm-world-region[data-market=jp][data-linked]_&]:[stroke-width:1.5px]",
-  "forced-colors:[.tm-world-region:focus-visible_&]:stroke-[Highlight] forced-colors:[.tm-world-region:focus-visible_&]:[stroke-width:2px]",
 ].join(" ");
 const worldLabelClass = "fill-foreground [paint-order:stroke] stroke-card [stroke-opacity:0.7] [stroke-width:2px] [stroke-linejoin:round] text-[18px] font-[650] pointer-events-none phone-viewport:text-[25px]";
 const worldPhoneLabelClass = "tm-world-label-phone hidden phone-viewport:block";
