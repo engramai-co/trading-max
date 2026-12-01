@@ -426,6 +426,94 @@ test.describe("workspace overlays", () => {
     await expect(link).toHaveAttribute("target", "_blank");
   });
 
+  test("phone Help keeps the reading and page when the drawer chunk fails", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    let blocked = 0;
+    await page.route("**/_next/static/chunks/*.js", async route => {
+      const response = await route.fetch();
+      if (!(await response.text()).includes("--drawer-swipe-movement-y")) return route.fulfill({ response });
+      blocked += 1;
+      await route.abort();
+    });
+    await page.goto("/");
+    const trigger = page.getByRole("button", { name: "Period net P&L explained" }).first();
+    await trigger.click();
+    // Let the production loader's network retry fail before checking the dialog.
+    await expect.poll(() => blocked).toBeGreaterThanOrEqual(2);
+    const help = page.getByRole("dialog", { name: "Period net P&L", exact: true });
+    await expect(help).toHaveAttribute("data-slot", "dialog-content");
+    await expect(help).toContainText("It is an amount, not a return");
+    await help.getByRole("button", { name: "Close explanation" }).click();
+    await expect(help).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await expect(page.locator(".mx-overview-portfolio")).toBeVisible();
+    await expect(page.getByText("This page could not be displayed")).toHaveCount(0);
+  });
+
+  for (const dismiss of [true, false]) {
+    test(`phone Help ${dismiss ? "can dismiss" : "finishes opening"} while the drawer chunk is held`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const held = Promise.withResolvers<void>();
+      const released = Promise.withResolvers<void>();
+      let requested = false;
+      await page.route("**/_next/static/chunks/*.js", async route => {
+        const response = await route.fetch();
+        if (!(await response.text()).includes("--drawer-swipe-movement-y")) return route.fulfill({ response });
+        requested = true;
+        await held.promise;
+        await route.fulfill({ response });
+        released.resolve();
+      });
+      await page.goto("/");
+      const trigger = page.locator('button[aria-label="Period net P&L explained"]').first();
+      const help = page.getByRole("dialog", { name: "Period net P&L", exact: true });
+      try {
+        await trigger.click();
+        await expect.poll(() => requested).toBe(true);
+        await expect(help).toHaveAttribute("data-slot", "dialog-content");
+        await expect(trigger).toHaveAttribute("aria-expanded", "true");
+        if (dismiss) {
+          await page.keyboard.press("Escape");
+          await expect(help).toHaveCount(0);
+          await expect(trigger).toHaveAttribute("aria-expanded", "false");
+          await expect(trigger).toBeFocused();
+        }
+      } finally {
+        held.resolve();
+      }
+      await released.promise;
+      if (dismiss) {
+        await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        await expect(help).toHaveCount(0);
+        await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      } else {
+        await expect(help).toHaveAttribute("data-slot", "drawer-popup");
+        await expect(help).toContainText("It is an amount, not a return");
+        await expect(help.locator('[data-slot="drawer-swipe-handle"]')).toBeVisible();
+        await expect(help.getByRole("button", { name: "Close explanation" })).toBeFocused();
+        const appearance = () => help.evaluate(element => {
+          const bounds = element.getBoundingClientRect();
+          const style = getComputedStyle(element);
+          return {
+            bounds: bounds.toJSON(),
+            background: style.backgroundColor,
+            radius: style.borderRadius,
+            text: element.textContent,
+          };
+        });
+        await expect(help).toHaveCSS("opacity", "1");
+        const fromHeldChunk = await appearance();
+        await page.keyboard.press("Escape");
+        await expect(help).toHaveCount(0);
+        await expect(trigger).toBeFocused();
+        await trigger.click();
+        await expect(help).toHaveAttribute("data-slot", "drawer-popup");
+        await expect(help).toHaveCSS("opacity", "1");
+        expect(await appearance()).toEqual(fromHeldChunk);
+      }
+    });
+  }
+
   test("phone drawer supports swipe-to-dismiss", async ({ page, isMobile }) => {
     test.skip(!isMobile, "Phone bottom drawer gesture.");
     await page.setViewportSize({ width: 390, height: 844 });

@@ -78,25 +78,38 @@ export function preloadWorkspaceDrawer() {
   });
 }
 
-export function WorkspaceDrawer(props: OverlayProps) {
+export function WorkspaceDrawer({ open, onClose, finalFocus, ...props }: OverlayProps) {
   const [module, setModule] = useState(() => drawerModule);
-  const [loadError, setLoadError] = useState<unknown>();
-  // A resolved intent preload lets this render immediately on activation.
-  // Waiting in Suspense for the first render delays the drawer's entrance.
+  const handingOff = useRef(false);
+  // The dialog already contains the reading while the drawer downloads. A
+  // failed download can leave that dialog in place and retry on a later open.
   useLayoutEffect(() => {
-    if (module) return;
+    if (!open || module) return;
     let active = true;
     void loadDrawer().then((loaded) => {
-      if (active) setModule(loaded);
-    }, (error: unknown) => {
-      if (active) setLoadError(() => error);
-    });
+      if (!active) return;
+      handingOff.current = true;
+      setModule(loaded);
+    }, () => {});
     return () => { active = false; };
-  }, [module]);
-  if (loadError) throw loadError;
-  if (!module) return null;
-  const Drawer = module.default;
-  return <Drawer {...props} />;
+  }, [module, open]);
+
+  if (module) {
+    const Drawer = module.default;
+    return <Drawer {...props} open={open} onClose={onClose} finalFocus={finalFocus} />;
+  }
+
+  return <WorkspaceDialog {...props} className={undefined} open={open}
+    onClose={() => {
+      handingOff.current = false;
+      onClose();
+    }}
+    finalFocus={interaction => {
+      if (handingOff.current) return false;
+      if (typeof finalFocus === "function") return finalFocus(interaction);
+      return typeof finalFocus === "object" ? finalFocus.current : finalFocus ?? true;
+    }}
+  />;
 }
 
 /** Keep one sheet subtree while its role changes between a dock and a modal. */
