@@ -242,7 +242,7 @@ export function HistoryChart({
           }),
         })}
       />
-      <Disclosure className="mx-chart-data">
+      <Disclosure variant="chart-data">
         <summary>{t("查看精确数据", "View exact values")}</summary>
         <EvidenceTable
           label={label}

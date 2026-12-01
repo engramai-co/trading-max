@@ -110,11 +110,11 @@ function TechnicalDiagnosis({ data }: { data: ResearchLensSnapshot }) {
           </span>
         </div>)}</div>
       </section>;
-    })}<Disclosure className="mx-details mx-tech-disclosure mt-1"><summary className={researchTechnicalDisclosureClass + " py-2.5"}>{t("评分合计", "Score accounting")}</summary>
+    })}<Disclosure variant="details" className="mx-tech-disclosure mt-1"><summary className={researchTechnicalDisclosureClass + " py-2.5"}>{t("评分合计", "Score accounting")}</summary>
       <p>{t("中性起点", "Neutral base")} {breakdown.baseScore} + {t("分项净影响", "Net effect")} {breakdown.rawScore - breakdown.baseScore} = {breakdown.rawScore}</p>
       {breakdown.clampAdjustment !== 0 && <p>{t("0–100 边界调整", "0–100 boundary adjustment")} {breakdown.clampAdjustment > 0 ? "+" : ""}{breakdown.clampAdjustment} → {breakdown.score}</p>}
     </Disclosure></div> : <Empty title={tech.scoreExplanationState === "mismatch" ? t("评分依据暂不可核对", "Score inputs cannot be reconciled") : t("评分依据尚未就绪", "Score inputs unavailable")} />}
-    <Disclosure className="mx-details mx-tech-disclosure mt-1"><summary className={researchTechnicalDisclosureClass + " py-2.5"}>{t("原始指标", "Original readings")}</summary><TechnicalView data={data} embedded /></Disclosure>
+    <Disclosure variant="details" className="mx-tech-disclosure mt-1"><summary className={researchTechnicalDisclosureClass + " py-2.5"}>{t("原始指标", "Original readings")}</summary><TechnicalView data={data} embedded /></Disclosure>
   </Panel>;
 }
 
@@ -186,7 +186,7 @@ export function SeasonalitySection({ ticker, revision, preview, summaryReady, su
     };
   }, [canPrint, near]);
 
-  return <div id="research-seasonality" className="print:block print:data-print-unavailable:hidden" ref={box} data-print-unavailable={near && !!lens.data && !canPrint || undefined}>
+  return <div id="research-seasonality" className="print:block print:data-print-unavailable:hidden print:[&>.mx-panel+.mx-panel]:[margin-block-start:var(--spacing-mx-md)]" ref={box} data-print-unavailable={near && !!lens.data && !canPrint || undefined}>
     <QueryReadStatus key={ticker} label={t("月度季节性", "Monthly seasonality")} failed={near && lens.isError && !lens.data} ready={near && !!lens.data} error={lens.error} />
     {(near || (printing && canPrint)) && lens.data ? <Seasonality data={lens.data} revision={revision} printing={printing} />
       : <Panel title={t("月度季节性", "Monthly seasonality")}>

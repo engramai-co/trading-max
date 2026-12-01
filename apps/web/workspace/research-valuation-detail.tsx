@@ -250,7 +250,7 @@ export function ValuationWorksheet({
             </TableRow>)}
           </TableBody>
         </Table>
-        <Disclosure className="mx-chart-data mx-valuation-disclosure">
+        <Disclosure variant="chart-data" className="mx-valuation-disclosure">
           <summary className={valuationSummaryClass}>{t("输入与来源", "Inputs & sources")}</summary>
           <dl className="mx-evidence-inputs my-[1em] grid grid-cols-[1fr_1fr] gap-[12px] text-[13px]">
             {residual ? <>

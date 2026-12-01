@@ -46,6 +46,8 @@ export const statusDotClass = "mx-status-dot [:where(&)]:size-[5px] [:where(&)]:
 
 export const textLinkClass = [
   "mx-text-link [:where(&)]:inline-flex [:where(&)]:items-center [:where(&)]:gap-[7px] [:where(&)]:text-(color:--mx-brand) [:where(&)]:text-[0.75rem] [:where(&)]:font-semibold [:where(&)]:no-underline",
+  "[:where(&:is(button))]:py-px-8 [:where(&:is(button))]:px-0 [:where(&:is(button))]:min-h-[40px] [:where(&:is(button))]:[border:0] [:where(&:is(button))]:[background:transparent] [:where(&:is(button))]:text-left",
+  "phone-viewport:[:is(.mx-reading-sheet,.mx-digest,.mx-map-reading)_&:is(button):not(.mx-reading-source)]:min-h-[44px]",
   "[:where(&:not(button))]:min-h-[32px] pointer-coarse:[:where(&:not(button))]:min-h-[44px]",
   "[:where(&:not(.mx-compact-records_*,.tm-constituent-table_th:first-child_*,.tm-allocation-table_:is(th,td):first-child_*))]:whitespace-nowrap",
   "[:where(&[data-slot=text-link]:not(:is(td,th)_*))]:[min-block-size:var(--mx-action-size)]",
@@ -53,7 +55,7 @@ export const textLinkClass = [
 ].join(" ");
 
 export const toolbarClass = [
-  "mx-toolbar [:where(&)]:flex [:where(&)]:justify-between [:where(&)]:items-center [:where(&)]:gap-[14px] [:where(&)]:flex-wrap",
+  "mx-toolbar [:where(&)]:flex [:where(&)]:justify-between [:where(&)]:items-center [:where(&)]:gap-[14px] [:where(&)]:flex-wrap [:where(&>*)]:max-w-full",
   "phone-viewport:[:where(&)]:items-stretch",
   "phone-viewport:[:where(.mx-page_&)]:[gap:var(--mx-space-group)_var(--mx-space-items)]",
 ].join(" ");

@@ -2,6 +2,7 @@
 
 import { gridClass, metricGridClass, textLinkClass, toolbarClass } from "@/ui/workspace-primitives";
 import { Disclosure } from "@/components/ui/disclosure";
+import { researchFilterClass } from "./read-styles";
 import { documentFeedClass, financialReadingClass, financialTableClass, researchUnitClass } from "./research-styles";
 
 import { Button } from "@/components/ui/button";
@@ -587,7 +588,7 @@ export function DividendHistory({ data, eager }: { data: ResearchLensSnapshot; e
       ) : (
         <Empty title={t("尚无完整年度记录", "No complete-year records yet")} />
       )}
-      <Disclosure className="mx-chart-data">
+      <Disclosure variant="chart-data">
         <summary onClick={() => setAll(true)}>
           {t("除息记录", "Ex-dividend records")}
         </summary>
@@ -669,7 +670,7 @@ export function ResearchDocuments({
       action={
         <div className="flex flex-wrap items-center gap-mx-xs">
           <SearchInput
-          className="mx-research-filter"
+          className={researchFilterClass}
             aria-label={t("查找研究材料", "Find research materials")}
             placeholder={t(
               "标题、财期或文件编号",

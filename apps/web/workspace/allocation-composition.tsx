@@ -155,7 +155,7 @@ export function AllocationComposition({ rows, companies = false, remainder, init
           <CenteredCopy>{t("点击扇区或分类查看详情，也可用左右方向键切换。", "Select a slice or category for details. Arrow keys also switch categories.")}</CenteredCopy>
         </p>}
       </div>
-      <div className="mx-allocation-details min-w-0 pt-4 [@media(max-width:1050px)]:pt-0">
+      <div className="mx-allocation-details min-w-0 pt-4 [@media(max-width:1050px)]:pt-0 [&_h3]:my-0 [&_h3]:mt-mx-xs [&_h3]:mb-px-20 [&_h3]:wrap-anywhere [&_h3]:text-[20px] [&_p]:m-0">
         <section id={detailId} aria-label={t("所选分类详情", "Selected category details")} aria-live="polite" aria-atomic="true">
           <p className={formHelpClass}>{t("所选分类", "Selected category")}</p>
           <h3>{active.fullName || active.name}</h3>

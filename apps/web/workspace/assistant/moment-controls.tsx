@@ -1,4 +1,5 @@
 "use client";
+import { priceCaveatClass } from "../read-styles";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useMemo, useRef, useState, type ComponentProps } from "react";
 import type { components } from "@/lib/api-schema";
@@ -48,7 +49,7 @@ export function useKeyMoments(security: PriceObject | null, start: string, end: 
   const notice = publication?.quality?.issues?.includes("listing_calendar_unavailable")
     ? t("带时间的报道无法匹配此上市地的交易日。", "Timed headlines could not be matched to this listing’s trading sessions.")
     : publication?.status === "unavailable" ? t("此上市地暂无可核实的关键时刻。", "Key moments are unavailable for this listing.") : null;
-  const coverage = notice ? <p className="mx-price-caveat" role="status">{notice}</p> : null;
+  const coverage = notice ? <p className={priceCaveatClass} role="status">{notice}</p> : null;
   return { items, current, open, close, window, snapshotId, key, coverage };
 }
 

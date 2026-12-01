@@ -1,5 +1,7 @@
 "use client";
 
+import { chartDataClass } from "@/components/ui/disclosure";
+import { analystRatingBarClass, analystRatingClass, researchFilterClass } from "./read-styles";
 import { cn } from "@/lib/utils";
 import { documentFeedClass } from "./research-styles";
 
@@ -206,7 +208,7 @@ function EpsTimeline({ data }: { data: ResearchLensSnapshot }) {
       /> : <div className="mx-chart-readout grid min-w-0 gap-1 pt-2 pb-1 text-xs tabular-nums"><div className="mx-chart-readout-values flex min-h-[1.5em] flex-wrap items-baseline gap-x-3 gap-y-[3px] text-muted-foreground [&_span:first-child]:text-foreground">
         {readingText(readEps(rows[0]), locale).split("\n").map((line, i) => <span key={i}>{line}</span>)}
       </div></div>}
-      <ChartRecords render={<div className="mx-chart-data" />}>
+      <ChartRecords render={<div className={chartDataClass} />}>
         <ChartRecordsTrigger label={t("季度读数", "Quarterly readings")} />
         <ChartRecordsPanel bordered={false}>
           <EvidenceTable
@@ -378,7 +380,7 @@ function EstimateRevisions({ data }: { data: ResearchLensSnapshot }) {
           ],
         })}
       />
-      <ChartRecords render={<div className="mx-chart-data" />}>
+      <ChartRecords render={<div className={chartDataClass} />}>
         <ChartRecordsTrigger label={t("修订读数与口径", "Readings and basis")} />
         <ChartRecordsPanel bordered={false}>
           <EvidenceTable
@@ -430,7 +432,7 @@ function RatingHistory({ data }: { data: ResearchLensSnapshot }) {
     return months + (months === 1 ? t(" 个月前", " month ago") : t(" 个月前", " months ago"));
   };
   if (!recommendations.length) return null;
-  return <ChartRecords render={<div className="mx-chart-data mx-rating-history m-0" />}>
+  return <ChartRecords render={<div className={chartDataClass + " mx-rating-history m-0 " + analystRatingClass} />}>
         <ChartRecordsTrigger label={t("评级分布历史", "Historical rating distribution")} />
         <ChartRecordsPanel bordered={false}>
           <ul className="m-0 mt-[8px] grid max-w-[640px] list-none grid-cols-[max-content_minmax(0,1fr)_max-content] gap-x-[12px] gap-y-mx-sm p-0" aria-label={t("各类评级的分析师数量", "Analyst counts by rating category")}>
@@ -444,7 +446,7 @@ function RatingHistory({ data }: { data: ResearchLensSnapshot }) {
                 "supports-[grid-template-columns:subgrid]:grid-cols-subgrid",
               )}>
                 <span>{period(row.period)}</span>
-                <span className="mx-rating-history-bar flex h-[8px] gap-[2px] rounded-[4px]" role="img" aria-label={spoken}>
+                <span className={"mx-rating-history-bar flex h-[8px] gap-[2px] rounded-[4px] " + analystRatingBarClass} role="img" aria-label={spoken}>
                   {counts.map((count, i) => count > 0 &&
                     <span key={ratingKeys[i]} className="min-w-[2px]" style={{ flexGrow: count, background: `var(--mx-rating-${i})` }} />)}
                 </span>
@@ -455,7 +457,7 @@ function RatingHistory({ data }: { data: ResearchLensSnapshot }) {
           <ul className="m-0 mt-[12px] flex list-none flex-wrap gap-x-[14px] gap-y-[4px] p-0 text-[12px] text-muted-foreground" aria-hidden="true">
             {labels.map((label, i) => <li key={label} className="inline-flex items-center gap-[5px]"><span className="size-[8px] rounded-[2px]" style={{ background: `var(--mx-rating-${i})` }} />{label}</li>)}
           </ul>
-          <ChartRecords render={<div className="mx-chart-data" />}>
+          <ChartRecords render={<div className={chartDataClass} />}>
             <ChartRecordsTrigger label={t("评级数量", "Rating counts")} />
             <ChartRecordsPanel bordered={false}>
               <EvidenceTable
@@ -497,7 +499,7 @@ function InstitutionalActions({ data }: { data: ResearchLensSnapshot }) {
         action={
           <div className="flex flex-wrap items-center gap-mx-xs">
             <SearchInput
-              className="mx-research-filter"
+              className={researchFilterClass}
               placeholder={t("筛选机构", "Filter firm")}
               aria-label={t("筛选机构", "Filter firm")}
               value={firm}

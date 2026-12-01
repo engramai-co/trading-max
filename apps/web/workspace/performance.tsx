@@ -1,6 +1,7 @@
 "use client";
 
 import { chartMetricsClass, gridClass, metricGridClass, periodControlClass, toolbarClass } from "@/ui/workspace-primitives";
+import { dataBodyClass, freshnessGroupClass } from "./read-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -380,7 +381,7 @@ export function PerformanceContent({
                     : requestedScope,
             })
           }>
-      <div className={toolbarClass + " mx-analytics-toolbar"}>
+      <div className={toolbarClass + " mx-analytics-toolbar @container/mx-analytics-tools"}>
         <Tabs
           label={t("绩效分析方式", "Performance perspective")}
           value={view}
@@ -390,7 +391,7 @@ export function PerformanceContent({
             { value: "risk", label: t("风险诊断", "Risk profile"), ref: riskTab },
           ]}
         />
-        <span className="mx-freshness-group">
+        <span className={freshnessGroupClass + " ml-auto [@container_mx-analytics-tools_(max-width:22.5rem)]:has-[>.mx-freshness]:basis-full [@container_mx-analytics-tools_(max-width:22.5rem)]:has-[>.mx-freshness]:justify-end"}>
           {(!data || runtime.status === "loading") && waiting ? <WaitingAsOf label={waitingLabel} /> : <Freshness date={shown?.history?.brokerAsOf ?? data?.brokerAsOf} />}
           {view !== "money" && inlineFailure && <UpdateFailure {...inlineFailure} />}
         </span>
@@ -419,7 +420,7 @@ export function PerformanceContent({
           )}
         </Notice>
       ) : view === "risk" ? (
-        <div className="mx-data-body mx-performance-risk grid gap-[inherit]" data-citation-ready={Boolean(shown && !waiting) || undefined} aria-busy={waiting || undefined}>
+        <div className={dataBodyClass + " mx-performance-risk grid gap-[inherit]"} data-citation-ready={Boolean(shown && !waiting) || undefined} aria-busy={waiting || undefined}>
           <RiskDashboard onBrush={brush} rangeTrigger={bindRiskRangeTrigger} inspection={inspection} data={runtime.status === "ready" ? data : undefined} scope={scope}
             unavailable={unavailable} retry={usesAnalytics ? summary.refetch : undefined} />
         </div>
@@ -489,7 +490,7 @@ export function PerformanceContent({
             </div>
             {unavailable ? <div className="mx-performance-unavailable grid min-h-[260px] content-center"><InlineRetry {...unavailable} /></div>
               : !shown || runtime.status === "loading" ? <PerformancePending money={view === "money"} />
-              : <div className="mx-data-body" aria-busy={waiting || undefined}>
+              : <div className={dataBodyClass} aria-busy={waiting || undefined}>
             {rangeMismatch && <p className="mx-prior-range mt-0 mx-0 mb-2 text-[var(--mx-muted)] text-[12px]">
               {t("当前显示 ", "Showing ")}{rangeName(actualRange, t("全部", "all"))}
             </p>}
@@ -613,7 +614,7 @@ export function PerformanceContent({
             </div>}
           </Panel>
           {view === "returns" && shown && runtime.status === "ready" && (
-            <div className="mx-data-body" aria-busy={waiting || undefined}><ReturnGrid runId={pinnedLens} scope={scope} selected={customRange} onSelect={(period, trigger) => {
+            <div className={dataBodyClass} aria-busy={waiting || undefined}><ReturnGrid runId={pinnedLens} scope={scope} selected={customRange} onSelect={(period, trigger) => {
               update({ returnFrom: period.start, returnTo: period.end });
               periodTrigger.current = trigger;
               const toolbar = chartToolbar.current;

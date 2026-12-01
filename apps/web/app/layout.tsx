@@ -74,7 +74,7 @@ export default async function RootLayout({
         }} />
         <ColorSchemeScript defaultColorScheme={DEFAULT_COLOR_SCHEME} overviewScope={scope} />
       </head>
-      <body>
+      <body className="[:where(&_[data-assistant-evidence])]:[outline:2px_solid_var(--ring)] [:where(&_[data-assistant-evidence])]:outline-offset-3 [:where(&_[data-assistant-evidence])]:[scroll-margin-top:70px]">
         <TradingMaxProvider key={scope} scope={scope} desktopCache={desktopCache}>
           <LocaleProvider>
             <SettingsDraftProvider>

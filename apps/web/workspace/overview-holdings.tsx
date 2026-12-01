@@ -1,6 +1,7 @@
 "use client";
 
 import { instrumentClass, instrumentNameClass, monogramClass } from "@/ui/workspace-primitives";
+import { freshnessGroupClass } from "./read-styles";
 import { compactTableClass } from "@/components/ui/table-styles";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -48,8 +49,32 @@ const ledgerChart = cn(
   "mx-ledger-chart grid [place-items:start_center] self-stretch mr-[28px] pt-mx-sm pr-mx-xl pl-[4px] [border-right:1px_solid_var(--border)]",
   "compact-viewport:mr-[20px] compact-viewport:pr-[22px]",
   "tablet-viewport:mr-0 tablet-viewport:mb-[20px] tablet-viewport:pt-0 tablet-viewport:pr-0 tablet-viewport:pl-0 tablet-viewport:[border-right:0] phone-viewport:mb-(--mx-space-items)",
+  "[html[data-mx-boot-ledger=empty]_[data-layout-bootstrap]_&]:hidden",
 );
 const ledgerDonut = "mx-ledger-donut sticky top-[88px] aspect-square w-[224px] compact-viewport:w-[184px] tablet-viewport:relative tablet-viewport:top-auto";
+
+// Preserve the ledger reservation before the first holdings read settles.
+const ledgerPending = [
+  "mx-ledger-pending relative [--mx-ledger-rows:5] [--mx-ledger-groups:1]",
+  "[[data-layout-bootstrap]_&]:[--mx-ledger-fallback-rows-size:var(--mx-boot-ledger-rows-size)]",
+  "[[data-layout-bootstrap]_&]:[--mx-ledger-fallback-row-step:var(--mx-boot-ledger-row-step)]",
+  "[html[data-mx-boot-ledger]_[data-layout-bootstrap]_&]:[--mx-ledger-rows:var(--mx-boot-ledger-rows)]",
+  "[html[data-mx-boot-ledger]_[data-layout-bootstrap]_&]:[--mx-ledger-groups:var(--mx-boot-ledger-groups)]",
+  "[html[data-mx-boot-ledger]_[data-layout-bootstrap]_&]:h-[var(--mx-boot-ledger-height,auto)]",
+  "[html[data-mx-boot-ledger=empty]_[data-layout-bootstrap]_&]:block",
+  "[:is(&[data-measured],html[data-mx-boot-ledger-measured]_[data-layout-bootstrap]_&)]:grid-rows-[minmax(0,1fr)]",
+  "tablet-viewport:[:is(&[data-measured],html[data-mx-boot-ledger-measured]_[data-layout-bootstrap]_&)]:grid-rows-[auto_minmax(0,1fr)]",
+].join(" ");
+const ledgerRowsPlaceholder = [
+  "mx-ledger-rows-placeholder self-stretch [--mx-ledger-placeholder-width:14rem]",
+  "[--mx-ledger-row-step:var(--mx-ledger-fallback-row-step,46px)]",
+  "[min-block-size:var(--mx-ledger-fallback-rows-size,calc(var(--mx-ledger-rows,0)*var(--mx-ledger-row-step)+var(--mx-ledger-groups,0)*30px))]",
+  "[background:linear-gradient(var(--mx-placeholder)_0_0)_0_0/min(100%,var(--mx-ledger-placeholder-width))_16px_no-repeat,repeating-linear-gradient(to_bottom,transparent_0_calc(var(--mx-ledger-row-step)-1px),var(--mx-placeholder)_calc(var(--mx-ledger-row-step)-1px)_var(--mx-ledger-row-step))]",
+  "phone-viewport:[--mx-ledger-placeholder-width:10rem]",
+  "phone-viewport:[--mx-ledger-row-step:var(--mx-ledger-fallback-row-step,calc(2*var(--mx-space-items)+max(2.4rem,1.5*var(--mx-text-body))+var(--mx-space-tight)+1.5*var(--mx-text-body)+1px))]",
+  "[:is(.mx-ledger-pending[data-measured],html[data-mx-boot-ledger-measured]_[data-layout-bootstrap]_.mx-ledger-pending)>&]:[min-block-size:0]",
+  "[html[data-mx-boot-ledger=empty]_[data-layout-bootstrap]_.mx-ledger-pending_&]:h-full",
+].join(" ");
 
 // The hidden sizing sample uses the same tracks, cells and row geometry as the ledger.
 const ledgerTable = cn(
@@ -64,7 +89,7 @@ const ledgerHead = cn(
   "mx-ledger-head [&_th]:pt-0 [&_th]:pb-mx-sm [&_th]:[border-bottom:1px_solid_var(--border)] [&_th]:text-[12px] [&_th]:font-medium [&_th]:text-muted-foreground",
   "[&_th:first-child]:font-semibold [&_th:first-child]:text-foreground",
 );
-const ledgerRow = "mx-ledger-row cursor-pointer [border-bottom:1px_solid_var(--border)] [transition:background-color_150ms_var(--mx-ease)] last:[border-bottom:0] data-focus:bg-muted hover:bg-muted motion-reduce:[transition:none]";
+const ledgerRow = "mx-ledger-row cursor-pointer [border-bottom:1px_solid_var(--border)] [transition:background-color_150ms_var(--mx-ease)] last:[border-bottom:0] data-focus:bg-muted hover:bg-muted data-focus:[--tm-table-row:var(--mx-soft)] hover:[--tm-table-row:var(--mx-soft)] motion-reduce:[transition:none]";
 const ledgerFocus = "focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2";
 const ledgerLink = cn(
   "mx-ledger-link flex min-w-0 items-center gap-[12px] rounded-(--radius-heat-tile) text-inherit no-underline",
@@ -245,7 +270,7 @@ export function OverviewHoldings({
       help={locale === "zh"
         ? `占比按已投资市值计算，不含现金。最多标记 ${SIGNAL_LIMIT} 只持仓；每只显示所有触及阈值的读数。红色：浮亏 ≥ ${percent(-THRESHOLD.loss, false, 0)}。黄色：技术评分 ≤ ${THRESHOLD.score}、RSI ≥ ${THRESHOLD.rsiHigh} 或 ≤ ${THRESHOLD.rsiLow}、模型空间 ≤ ${percent(THRESHOLD.upside, true, 0)}。基金的一年跟踪差可比且在有效期内，≤ ${signedPoints(THRESHOLD.trackingPp)} 个百分点时标记。“未更新”标记表示跟踪差已过期或日期未验证。`
         : `Weights exclude cash. Up to ${SIGNAL_LIMIT} holdings are flagged. Each shows every reading that crossed a threshold. Red: a loss of ${percent(-THRESHOLD.loss, false, 0)} or more against cost. Amber: technical score ≤ ${THRESHOLD.score}, RSI ≥ ${THRESHOLD.rsiHigh} or ≤ ${THRESHOLD.rsiLow}, model upside ≤ ${percent(THRESHOLD.upside, true, 0)}. Amber also marks a fresh, comparable 1-year fund tracking difference ≤ ${signedPoints(THRESHOLD.trackingPp)} pp. The Stale badge marks tracking figures with stale or unverified dates.`}
-      action={<div className="mx-freshness-group">
+      action={<div className={freshnessGroupClass}>
         {(state === "ready" || state === "empty") && refreshFailure && <UpdateFailure {...refreshFailure} />}
         <TextLink href="/holdings?view=lookthrough" className={state === "pending" ? "invisible" : undefined}>{t("穿透", "Look-through")}</TextLink>
       </div>}
@@ -369,12 +394,12 @@ function LedgerPlaceholder({ rows, savedHeight, savedWidth }: { rows?: LedgerRow
   }, [stocks, funds, dateTagged, savedHeight, savedWidth, locale]);
   const count = rows && rows.stocks + rows.funds;
   const groups = rows && Number(rows.stocks > 0) + Number(rows.funds > 0);
-  if (count === 0) return <Skeleton className="mx-ledger-rows-placeholder" style={{ height }} />;
-  return <div ref={placeholder} className={cn(ledgerLayout, "mx-ledger-pending [html[data-mx-boot-ledger=empty]_[data-layout-bootstrap]_&]:block")} aria-hidden="true" data-measured={height !== undefined || undefined}
+  if (count === 0) return <Skeleton className={ledgerRowsPlaceholder} style={{ height }} />;
+  return <div ref={placeholder} className={cn(ledgerLayout, ledgerPending)} aria-hidden="true" data-measured={height !== undefined || undefined}
     style={{ height, "--mx-ledger-rows": count, "--mx-ledger-groups": groups } as CSSProperties}>
-    <div className={cn(ledgerChart, "[html[data-mx-boot-ledger=empty]_[data-layout-bootstrap]_&]:hidden")}><Skeleton className={cn(ledgerDonut, "mx-ledger-donut-placeholder")} /></div>
-    <Skeleton className="mx-ledger-rows-placeholder" />
-    {(height === undefined || !!dateTagged) && <div ref={probe} className="mx-ledger-probe">
+    <div className={ledgerChart}><Skeleton className={cn(ledgerDonut, "mx-ledger-donut-placeholder rounded-[50%] bg-[radial-gradient(circle_closest-side,transparent_62%,var(--mx-placeholder)_63%)]")} /></div>
+    <Skeleton className={ledgerRowsPlaceholder} />
+    {(height === undefined || !!dateTagged) && <div ref={probe} className="mx-ledger-probe invisible pointer-events-none absolute inset-x-0 top-0 bottom-auto col-[-2/-1] row-start-1 [block-size:0] overflow-hidden">
       <LedgerSizingSample />
       <span data-ledger-probe-ready="" hidden />
     </div>}

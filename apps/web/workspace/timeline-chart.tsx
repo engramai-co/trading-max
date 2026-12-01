@@ -203,7 +203,7 @@ export function TimelineChart({
           ))}
         </div>
       )}
-      {showHistoryEvidence && (recordSource ? <HistoryRecords key={recordSource.range + ":" + recordSource.scope} selection={recordSource} retained={retainedRecords} label={label} /> : <Disclosure className="mx-chart-data">
+      {showHistoryEvidence && (recordSource ? <HistoryRecords key={recordSource.range + ":" + recordSource.scope} selection={recordSource} retained={retainedRecords} label={label} /> : <Disclosure variant="chart-data">
         <summary>{intraday || observations?.some((point) => point.intraday) ? t("查看精确记录", "View exact observations") : t("查看同日精确数据", "View aligned exact values")}</summary>
         <EvidenceTable
           label={label}

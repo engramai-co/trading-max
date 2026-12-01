@@ -1,5 +1,6 @@
 "use client";
 
+import { chartDataClass } from "@/components/ui/disclosure";
 import { toolbarClass } from "@/ui/workspace-primitives";
 import { financialTableClass, researchUnitClass } from "./research-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -439,7 +440,7 @@ export function Seasonality({ data, revision, printing }: {
               }),
             })}
           />
-          <div className="mx-chart-data">
+          <div className={chartDataClass}>
             <ChartRecords>
               <ChartRecordsTrigger label={recordsLabel} />
               <ChartRecordsPanel bordered={false}>

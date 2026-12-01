@@ -1,7 +1,8 @@
 "use client";
 
 import { metricGridClass, toolbarClass } from "@/ui/workspace-primitives";
-import { compactTableClass, tableModeProbeClass, tableVariantsClass } from "@/components/ui/table-styles";
+import { compactTableClass, tableModeProbeClass, tableVariantsClass, compactHoldingsClass } from "@/components/ui/table-styles";
+import { freshnessGroupClass } from "./read-styles";
 import { Card } from "@/components/ui/card";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceSheet } from "./overlay";
@@ -242,7 +243,7 @@ function Positions() {
                   { value: "B", label: accountName(profile, "B") },
                 ]}
               />
-              <span className="mx-freshness-group">
+              <span className={freshnessGroupClass}>
                 <Freshness date={summary?.asOf ?? query.data?.brokerAsOf} />
                 {failure && <UpdateFailure {...failure} />}
               </span>
@@ -475,7 +476,7 @@ function Positions() {
                       </TableRow>
                     ))}
                   </TableBody>
-                </Table> : <div className={"mx-mobile-holdings mx-holdings-active [&.mx-holdings-active]:flex print:flex-col " + compactTableClass}>
+                </Table> : <div className={compactHoldingsClass + " mx-holdings-active [&.mx-holdings-active]:flex " + compactTableClass}>
                   {visibleRows.map((h) => (
                     <button
                       type="button"

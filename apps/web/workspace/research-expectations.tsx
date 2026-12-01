@@ -1,4 +1,6 @@
 "use client";
+import { chartDataClass } from "@/components/ui/disclosure";
+import { analystRatingBarClass, analystRatingClass } from "./read-styles";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -230,7 +232,7 @@ export function AnalystExpectations({
             ? t("历史价格币种不同", "Historical currency differs")
             : null;
   return (
-    <Panel className="mx-expectations @container">
+    <Panel className={"mx-expectations @container " + analystRatingClass}>
       <div className="grid grid-cols-[220px_minmax(0,1fr)] gap-[26px] [@container_(max-width:640px)]:grid-cols-1 [@container_(max-width:640px)]:gap-[22px]">
         <section
           className={cn(
@@ -284,7 +286,7 @@ export function AnalystExpectations({
                 "[@container_(max-width:640px)]:grid-cols-[72px_minmax(14px,1fr)_15px] [@container_(max-width:640px)]:gap-[5px]",
               )}>
                 <span>{ratingLabels[index]}</span>
-                <span className="mx-rating-track h-[5px] rounded-[3px] bg-muted" aria-hidden="true">
+                <span className={"mx-rating-track h-[5px] rounded-[3px] bg-muted " + analystRatingBarClass} aria-hidden="true">
                   <span
                     className="block h-full rounded-[inherit]"
                     style={{
@@ -509,7 +511,7 @@ export function AnalystExpectations({
               {spotLabel || t("价格日期未提供", "Price date unavailable")}
             </span>
           </div>
-          <ChartRecords render={<div className="mx-chart-data" />}>
+          <ChartRecords render={<div className={chartDataClass} />}>
             <ChartRecordsTrigger label={t("目标价明细", "Price target details")} />
             <ChartRecordsPanel bordered={false}>
               <Table

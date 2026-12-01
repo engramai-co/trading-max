@@ -2,6 +2,7 @@
 
 import { metricGridClass, rowLinkClass, rowValueClass, textLinkClass } from "@/ui/workspace-primitives";
 import { Disclosure } from "@/components/ui/disclosure";
+import { threeMetricGridClass } from "./read-styles";
 import { quoteValue } from "./financial-values";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -839,7 +840,7 @@ const decisionTable = [
   "[&_td]:whitespace-nowrap [&_tbody_th]:whitespace-nowrap",
   "phone-viewport:[&_.mx-table_td]:py-(--mx-space-items)",
 ].join(" ");
-const decisionTableMetrics = metricGridClass + " mx-metric-grid-three mb-[22px] phone-viewport:mb-(--mx-space-heading)";
+const decisionTableMetrics = metricGridClass + " " + threeMetricGridClass + " mb-[22px] phone-viewport:mb-(--mx-space-heading)";
 
 export function RoundTrips({ data }: { data: AccountDecisions }) {
   const t = useCopy();
@@ -877,7 +878,7 @@ export function RoundTrips({ data }: { data: AccountDecisions }) {
       </div>
       <EvidenceTable label={t("结果最大的日内往返", "Largest round trips")} rows={largest} columns={columns} />
       {rows.length > largest.length && (
-        <Disclosure className="mx-chart-data">
+        <Disclosure variant="chart-data">
           <summary>{locale === "zh" ? `全部 ${rows.length} 次` : `All ${rows.length} round trips`}</summary>
           <EvidenceTable label={t("日内往返记录", "Same-day round trips")} rows={rows} pageSize={20} showCount={false} columns={columns} />
         </Disclosure>
@@ -926,7 +927,7 @@ export function BestCloses({ rows }: { rows: ClosedTrade[] }) {
       </div>
       <EvidenceTable label={t("少赚最多的已结束交易", "Closed trades that left the most behind")} rows={largest} columns={columns} />
       {rows.length > largest.length && (
-        <Disclosure className="mx-chart-data">
+        <Disclosure variant="chart-data">
           <summary>{locale === "zh" ? `全部 ${rows.length} 笔` : `All ${rows.length} closed trades`}</summary>
           <EvidenceTable label={t("已结束交易与持有期最高收盘对照", "Closed trades against the best close while held")} rows={rows} pageSize={20} showCount={false} columns={columns} />
         </Disclosure>

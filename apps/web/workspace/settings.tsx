@@ -1155,7 +1155,7 @@ function ModelRouting({
             />
             {defaultRouteUnavailable && reconnect(defaultRoute)}
           </div>
-          <Disclosure className="mx-details">
+          <Disclosure variant="details">
             <summary>{t("代码识别单独设置", "Override ticker matching model")}</summary>
             <div className={settingsFormGridClass}>
               {lenses.map((lens) => (

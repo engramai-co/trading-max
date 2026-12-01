@@ -2,6 +2,7 @@
 
 import { toolbarClass } from "@/ui/workspace-primitives";
 import { Disclosure } from "@/components/ui/disclosure";
+import { researchFilterClass } from "./read-styles";
 import { researchSparkCellClass, researchTechnicalDisclosureClass, researchUnitClass } from "./research-styles";
 
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -283,7 +284,7 @@ export function TechnicalView({ data, embedded = false }: { data: ResearchLensSn
         </Notice>
       )}
       {tech.adrResearch && (
-        <Disclosure className="mx-chart-data">
+        <Disclosure variant="chart-data">
           <summary>
             {t("存托凭证数据口径", "Depositary receipt context")}
           </summary>
@@ -542,7 +543,7 @@ export function FinancialStatements({
       </div>
       <div className={toolbarClass + " mx-statement-filter mb-5"}>
         <SearchInput
-          className="mx-research-filter phone-viewport:w-full"
+          className={researchFilterClass + " phone-viewport:w-full"}
           aria-label={t("查找报表科目", "Find a statement line")}
           placeholder={t("查找科目…", "Find a line item…")}
           value={lineFilter}

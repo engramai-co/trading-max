@@ -2,6 +2,7 @@
 
 import { metricGridClass, textLinkClass, toolbarClass } from "@/ui/workspace-primitives";
 import { Disclosure } from "@/components/ui/disclosure";
+import { threeMetricGridClass } from "./read-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { FilePicker } from "@/components/ui/file-picker";
 import { TextField, useRequiredFields } from "@/components/ui/form-field";
@@ -370,7 +371,7 @@ export function CfdImports({
                   />
                 </div>
                 {!retired && (
-                  <div className={metricGridClass + " mx-metric-grid-three"}>
+                  <div className={metricGridClass + " " + threeMetricGridClass}>
                     {counts.map(([label, value]) => (
                       <Metric key={label} label={label} value={value} />
                     ))}
@@ -474,7 +475,7 @@ export function CfdImports({
                     )}
                   </Notice>
                 )}
-                <Disclosure className="mx-details">
+                <Disclosure variant="details">
                   <summary>{t("查看导入记录与覆盖范围", "Import history & coverage")}</summary>
                   <Facts
                     rows={[

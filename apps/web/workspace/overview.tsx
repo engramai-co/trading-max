@@ -17,6 +17,7 @@
  */
 
 import { metricGridClass, periodControlClass } from "@/ui/workspace-primitives";
+import { dataBodyClass, freshnessGroupClass, loadingShapeClass } from "./read-styles";
 import { ArrowRight, ChartLine } from "lucide-react";
 import Link from "./link";
 import { Fragment, useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -339,7 +340,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
               onChange={(v) => update({ scope: v === "total" ? null : v })}
             />
             {(!initialError || summaryFailure) && (
-              <span className="mx-freshness-group [max-inline-size:60cqi] [@media(max-width:400px)]:[.mx-summary-top:lang(en)>&]:[justify-self:start] [@media(max-width:400px)]:[.mx-summary-top:lang(en)>&]:[max-inline-size:100%]">
+              <span className={freshnessGroupClass + " [max-inline-size:60cqi] [@media(max-width:400px)]:[.mx-summary-top:lang(en)>&]:[justify-self:start] [@media(max-width:400px)]:[.mx-summary-top:lang(en)>&]:[max-inline-size:100%]"}>
                 {initialWaiting ? offline ? <span className={waitingAsOfClass}>{offlineLabel}</span>
                     : <WaitingAsOf label={t("正在读取账户价值…", "Loading account value…")} />
                   : initialError ? null
@@ -436,7 +437,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
         ? <div className={briefReservation}><OverviewBrief snapshot={data.runId} scope={scope} /></div>
         : briefWaiting &&
           <div className={briefReservation} aria-hidden="true">
-            <Skeleton className="mx-loading-shape [min-block-size:inherit] rounded-(--radius-tooltip)" />
+            <Skeleton className={loadingShapeClass + " [min-block-size:inherit]"} />
           </div>}
     </div></ReadingBoundary.Provider>
   );
@@ -473,7 +474,7 @@ function Attention({ items }: { items: AttentionItem[] }) {
     return zh ? `账户数据 ${hours} 小时未更新` : `No account update for ${hours} ${hours === 1 ? "hour" : "hours"}`;
   };
   return (
-    <nav className="mx-attention mt-mx-lg flex flex-wrap items-center gap-[8px] phone-viewport:mt-(--mx-space-group) phone-viewport:pointer-coarse:mt-[12px] [@media(max-width:700px)]:mx-[-4px] [@media(max-width:700px)]:[margin-block-end:-8px] [@media(max-width:700px)]:flex-nowrap [@media(max-width:700px)]:[scroll-snap-type:x_proximity] [@media(max-width:700px)]:overflow-x-auto [@media(max-width:700px)]:p-[4px] [@media(max-width:700px)]:scroll-px-[4px] [@media(max-width:700px)]:[scrollbar-width:thin] [@media(max-width:700px)]:[scrollbar-color:var(--scrollbar-thumb)_var(--scrollbar-track)]" aria-label={t("需要关注", "Needs attention")}>
+    <nav className="mx-attention mt-mx-lg flex flex-wrap items-center gap-[8px] phone-viewport:mt-(--mx-space-group) phone-viewport:pointer-coarse:mt-[12px] [@media(max-width:700px)]:mx-[-4px] [@media(max-width:700px)]:[margin-block-end:-8px] [@media(max-width:700px)]:flex-nowrap [@media(max-width:700px)]:[scroll-snap-type:x_proximity] [@media(max-width:700px)]:overflow-x-auto [@media(max-width:700px)]:p-[4px] [@media(max-width:700px)]:scroll-px-[4px] [@media(max-width:700px)]:[&::-webkit-scrollbar]:[block-size:4px] [@media(max-width:700px)]:[&::-webkit-scrollbar-thumb]:rounded-(--radius-control) [@media(max-width:700px)]:[&::-webkit-scrollbar-thumb]:bg-(--scrollbar-thumb) [@media(max-width:700px)]:[scrollbar-width:thin] [@media(max-width:700px)]:[scrollbar-color:var(--scrollbar-thumb)_var(--scrollbar-track)]" aria-label={t("需要关注", "Needs attention")}>
       {items.map((item) =>
         item.kind === "refresh" ? (
           <Link key="refresh" href="/health" data-slot="button" className={attentionButton}>
@@ -554,7 +555,7 @@ function OverviewLead({ selection, data, failed, retained, dayAttribution, windo
     return failed ? null : (
       <div className={cn(overviewLead, summaryReservation, "mx-overview-lead-pending phone-viewport:block")} aria-hidden="true">
         <Skeleton className={cn(
-          "mx-loading-shape rounded-(--radius-tooltip) phone-viewport:[min-block-size:calc(var(--mx-action-size)+1.12*var(--mx-overview-lead-font)+var(--mx-space-tight))]",
+          loadingShapeClass + " phone-viewport:[min-block-size:calc(var(--mx-action-size)+1.12*var(--mx-overview-lead-font)+var(--mx-space-tight))]",
           "phone-viewport:[background:linear-gradient(var(--mx-placeholder)_0_0)_0_2px/14%_12px_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_0_24px/52%_38px_no-repeat]",
         )} />
         <Skeleton className={estimatePlaceholder} />
@@ -712,7 +713,7 @@ function OverviewHistory({
           <InlineRetry label={unavailable} retry={retry} />
         </div>
       ) : (
-        <div className="mx-data-body" aria-busy={waiting && !failed || undefined}>
+        <div className={dataBodyClass + " flex flex-col"} aria-busy={waiting && !failed || undefined}>
           {range !== requestedRange && <p className="mx-prior-range mt-0 mx-0 mb-2 text-[var(--mx-muted)] text-[12px]">
             {t("当前显示 ", "Showing ")}{rangeName(range, t("全部", "all"))}
           </p>}

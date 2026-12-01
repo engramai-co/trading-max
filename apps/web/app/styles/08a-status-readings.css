@@ -1,8 +1,0 @@
-/* Shared by Review and Data status. */
-.mx-review-prerequisites {
-  margin: 0 0 12px;
-  padding-inline-start: 1.2em;
-}
-.mx-review-prerequisites li + li {
-  margin-block-start: 6px;
-}

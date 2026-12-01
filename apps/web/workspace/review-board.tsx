@@ -2,6 +2,7 @@
 
 import { gridClass, metricGridClass, rowLinkClass, rowValueClass } from "@/ui/workspace-primitives";
 import { Disclosure } from "@/components/ui/disclosure";
+import { threeMetricGridClass } from "./read-styles";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -307,7 +308,7 @@ export function ReviewLead({ rows, horizon, days, combinedScope, trips, children
         {combinedScope && <>{combinedScope} · </>}
         {t("买卖相对不交易", "Buys and sells vs no trade")} · {windowLabel}
       </p>
-      <div role="group" aria-labelledby={basisId} className={metricGridClass + " mx-metric-grid-three mx-review-verdicts\n        [&_.mx-number]:[font-size:30px] [&_.mx-number]:tracking-[-0.02em] phone-viewport:[&_.mx-number]:text-(length:--mx-text-metric)"}>
+      <div role="group" aria-labelledby={basisId} className={metricGridClass + " " + threeMetricGridClass + " mx-review-verdicts\n        [&_.mx-number]:[font-size:30px] [&_.mx-number]:tracking-[-0.02em] phone-viewport:[&_.mx-number]:text-(length:--mx-text-metric)"}>
         <Verdict label={t("买入后", "Buys")} side="buy" summary={sideVerdict(rows, "buy", horizon)} />
         <Verdict label={t("卖出后", "Sells")} side="sell" summary={sideVerdict(rows, "sell", horizon)} />
         {trips.count > 0 && (

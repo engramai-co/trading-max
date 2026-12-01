@@ -469,7 +469,7 @@ export function FinancialWorkbench({
                     colour: historyColours[i],
                   }))}
                 />
-                <Disclosure className="mx-chart-data">
+                <Disclosure variant="chart-data">
                 <summary>{t("各期数值", "Values by period")}</summary>
                 <Table containerProps={{ className: "mx-table-scroll" }} label={t("图表数据", "Chart data")} className={financialTableClass}>
                   <TableHeader>

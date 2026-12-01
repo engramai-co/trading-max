@@ -56,7 +56,7 @@ export function SystemNotes({ values }: { values: string[] }) {
   if (!messages.length) return null;
   return <Notice>
     {messages.map((message) => <p key={message}>{message}</p>)}
-    <Disclosure className="mx-chart-data">
+    <Disclosure variant="chart-data">
       <summary>{t("诊断详情", "Diagnostic details")}</summary>
       {values.map((value, i) => <p key={i}>{value}</p>)}
     </Disclosure>

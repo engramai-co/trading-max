@@ -1,6 +1,7 @@
 "use client";
 
 import { textLinkClass } from "@/ui/workspace-primitives";
+import { companyLogoClass } from "./read-styles";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { ResearchLensSnapshot, ResearchShell } from "@/lib/types";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -168,7 +169,7 @@ export function SecurityHeader({
           <Avatar
             key={ticker + (selected.fundIsin ?? "")}
             aria-hidden="true"
-            className="mx-company-logo size-12 shrink-0 rounded-[var(--radius-tooltip)] after:hidden"
+            className={companyLogoClass + " size-12 shrink-0 rounded-[var(--radius-tooltip)] after:hidden"}
           >
             <AvatarImage src={companyLogoSrc(ticker, selected.fundIsin)} alt="" className="rounded-none object-contain" />
             <AvatarFallback className="rounded-[inherit] font-semibold">{ticker.slice(0, 2)}</AvatarFallback>

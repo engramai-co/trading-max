@@ -149,7 +149,7 @@ export function SecurityFinder({
               />
             </InputGroup>
           </form>
-          <CloseButton className="mx-search-close dock-viewport:size-[44px] phone-viewport:min-w-[44px] phone-viewport:min-h-[44px]" iconSize={18} aria-label={t("关闭", "Close")} onClick={onClose} />
+          <CloseButton className="mx-search-close focus-visible:[outline:2px_solid_var(--ring)]! focus-visible:outline-offset-2! forced-colors:focus-visible:outline-[Highlight]! dock-viewport:size-[44px] phone-viewport:min-w-[44px] phone-viewport:min-h-[44px]" iconSize={18} aria-label={t("关闭", "Close")} onClick={onClose} />
         </div>
         <div className="sr-only" role="status">
           {resultCount > 0 ? resultCount + (resultCount === 1 ? t(" 条结果", " result") : t(" 条结果", " results")) : ""}

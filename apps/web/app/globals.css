@@ -12,24 +12,8 @@
 @import "./styles/01-foundation.css" layer(surfaces);
 @import "./styles/02-page.css" layer(surfaces);
 @import "./styles/03-components.css" layer(surfaces);
-@import "./styles/03-table.css" layer(surfaces);
 @import "./styles/05-settings-jobs-command.css" layer(surfaces);
-@import "./styles/07-connections-health.css" layer(surfaces);
-@import "./styles/08-detail-review-exposure.css" layer(surfaces);
-@import "./styles/08a-status-readings.css" layer(surfaces);
-@import "./styles/09-research.css" layer(surfaces);
-@import "./styles/09a-research-technicals.css" layer(surfaces);
-@import "./styles/10-research-tasks.css" layer(surfaces);
 @import "./styles/12-phone-rhythm.css" layer(surfaces);
-@import "./styles/13-markets-layout.css" layer(surfaces);
-@import "./styles/14a-overview-layout.css" layer(surfaces);
-@import "./styles/18-overlay.css" layer(surfaces);
-@import "./styles/19-assistant.css" layer(surfaces);
-@import "./styles/19-research-reading.css" layer(surfaces);
-@import "./styles/19-research-valuation.css" layer(surfaces);
-@import "./styles/20-fields.css" layer(surfaces);
-@import "./styles/23-workspace-shell.css" layer(surfaces);
-@import "./styles/24-read-states.css" layer(surfaces);
 
 /* Generate utilities from application code only. */
 @source "../{app,components,lib,ui,workspace}/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}";

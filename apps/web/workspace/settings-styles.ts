@@ -47,14 +47,15 @@ export const settingsDangerZoneClass =
   "mt-4 border-t border-border pt-6";
 
 export const settingsRetryLinkClass = [
-  textLinkClass + " border-0 bg-transparent p-0 text-[color-mix(in_srgb,var(--link)_78%,var(--foreground))]",
+  textLinkClass,
+  "border-0 bg-transparent p-0 text-[color-mix(in_srgb,var(--link)_78%,var(--foreground))]",
   "-my-2.5 pointer-coarse:min-h-11 pointer-coarse:-my-3",
 ].join(" ");
 
 export const settingsImportDropClass = [
   "mx-import-drop grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-[18px] gap-y-3 rounded-[var(--radius-heat-tile)]",
   "border border-dashed border-border bg-background p-[22px]",
-  "[&>.tm-file-picker]:col-start-2",
+  "[&>.tm-file-picker]:col-start-2 [&>.mx-form-help]:min-w-0 [&>.mx-form-help]:wrap-anywhere",
   "max-[767px]:grid-cols-1 max-[767px]:p-[18px] max-[767px]:[&>.tm-file-picker]:col-start-1",
 ].join(" ");
 

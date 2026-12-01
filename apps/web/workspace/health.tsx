@@ -2,6 +2,7 @@
 
 import { metricGridClass, toolbarClass } from "@/ui/workspace-primitives";
 import { Disclosure } from "@/components/ui/disclosure";
+import { prerequisiteListClass, threeMetricGridClass } from "./read-styles";
 import { WorkspaceSheet } from "./overlay";
 import {
   Activity,
@@ -279,7 +280,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
       )}
       <Disclosure className={statusDisclosureClass}>
         <HealthSummary>{t("更新范围说明", "What each schedule updates")}</HealthSummary>
-        <ul className="mx-review-prerequisites list-disc">
+        <ul className={prerequisiteListClass}>
           <li>{t("账户状态与日内采样：在活动时段刷新余额、持仓并保存日内观测点。", "Account state and intraday sampling: refresh balances and positions and record intraday readings during the active window.")}</li>
           <li>{t("绩效：使用已核对的账户历史计算收益、回撤和风险。", "Performance: calculate returns, drawdowns and risk from reconciled account history.")}</li>
           <li>{t("研究、板块与每日对账：更新研究资料，在交易时段采集板块行情，并每日核对账户流水。", "Research, sectors and daily reconciliation: update research, collect sector quotes during market hours and reconcile account transactions daily.")}</li>
@@ -573,7 +574,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
               )
             }
           >
-            {!desktop && (queued > 0 || running > 0) && <div className={metricGridClass + " mx-metric-grid-three"}>
+            {!desktop && (queued > 0 || running > 0) && <div className={metricGridClass + " " + threeMetricGridClass}>
               <Metric
                 label={t("等待执行", "In queue")}
                 value={number(queued, 0)}

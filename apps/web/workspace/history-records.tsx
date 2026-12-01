@@ -25,7 +25,7 @@ export function HistoryRecords({ selection, label, retained = false }: { selecti
     staleTime: retained ? 0 : Infinity, gcTime: 60_000, retry: 1,
   });
   const data = query.data;
-  return <Disclosure className="mx-chart-data" onToggle={(event) => setOpen(event.currentTarget.open)}>
+  return <Disclosure variant="chart-data" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>{t("查看精确记录", "View exact observations")}</summary>
     {open && <QueryReadStatus key={selection.runId + selection.range + selection.scope + page} label={label} failed={query.isError} ready={!!data && !query.isError} error={query.error} />}
       {open && ((query.isPending || (retained && query.isFetching)) ? <Pending compact /> : query.isError ? <QueryError retry={query.refetch} /> : data && <>

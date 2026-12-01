@@ -1,7 +1,8 @@
 "use client";
 
 import { companyInstrumentScopeClass, proseClass, textLinkClass, toolbarClass } from "@/ui/workspace-primitives";
-import { tableModeProbeClass, tableVariantsClass } from "@/components/ui/table-styles";
+import { tableModeProbeClass, tableVariantsClass, compactHoldingsClass, wrappingTableLinkClass } from "@/components/ui/table-styles";
+import { companyLogoClass } from "./read-styles";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceSheet } from "./overlay";
 import { SearchInput } from "@/components/ui/search-input";
@@ -99,7 +100,7 @@ function CompanyInstrument({ ticker, name }: { ticker: string; name: string }) {
   const showLogo = useContext(CompanyLogos);
   return (
     <div className="mx-instrument mx-instrument-small">
-      <span className="mx-monogram mx-company-logo mx-exposure-logo relative isolate" aria-hidden="true">
+      <span className={"mx-monogram mx-exposure-logo relative isolate " + companyLogoClass} aria-hidden="true">
         {/* The existing logo endpoint serves a plain lazy image for each record. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {showLogo && <img key={ticker} className="invisible absolute inset-0 data-[loaded]:visible" src={companyLogoSrc(ticker)} alt="" loading="lazy" decoding="async"
@@ -480,7 +481,7 @@ const CompanyRecords = memo(function CompanyRecords({
     return <KeepCompanyFocus records={records}>
       <div ref={records as React.Ref<HTMLDivElement>}
         data-company-records={count} data-company-expanded={grouped || undefined} data-company-batches={pending ? "pending" : undefined}
-        className={companyInstrumentScopeClass + " mx-mobile-holdings mx-holdings-active flex print:flex-col"}>{visibleRows}</div>
+        className={companyInstrumentScopeClass + " " + compactHoldingsClass + " mx-holdings-active flex"}>{visibleRows}</div>
     </KeepCompanyFocus>;
   }
   return (
@@ -1252,9 +1253,9 @@ function Exposure({
               label={t("完整配置明细", "Complete allocation details")}
               rows={allocations}
               rowKey={categoryKey}
-              className="tm-allocation-table"
+              className="tm-allocation-table phone-viewport:[&_:is(th,td)]:[--tm-table-cell-inline:var(--spacing-px-8)]"
               columns={[
-                { label: t("分类", "Category"), value: row => ready ? <button type="button" className={textLinkClass} data-cited-allocation={params?.has("evidence") && (dimension === "country" ? place(categoryKey(row)) === place(params.get("category") ?? "") : categoryKey(row) === params.get("category")) || undefined} onClick={() => inspect({name:allocationLabel(row),category:categoryKey(row)})}>{allocationLabel(row)}</button> : allocationLabel(row) },
+                { label: t("分类", "Category"), value: row => ready ? <button type="button" className={textLinkClass + " " + wrappingTableLinkClass} data-cited-allocation={params?.has("evidence") && (dimension === "country" ? place(categoryKey(row)) === place(params.get("category") ?? "") : categoryKey(row) === params.get("category")) || undefined} onClick={() => inspect({name:allocationLabel(row),category:categoryKey(row)})}>{allocationLabel(row)}</button> : allocationLabel(row) },
                 {
                   label: t("金额 · GBP", "Value · GBP"),
                   value: (r) => currency(r.valueGbp),

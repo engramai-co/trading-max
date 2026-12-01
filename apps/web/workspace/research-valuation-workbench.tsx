@@ -1142,7 +1142,7 @@ function ModelEditor({
               }
             />
           </div>
-          <Disclosure className="mx-chart-data mx-valuation-disclosure [&_.mx-facts>div]:py-[8px]">
+          <Disclosure variant="chart-data" className="mx-valuation-disclosure [&_.mx-facts>div]:py-[8px]">
             <summary className={valuationSummaryClass}>{t("基数与资本结构", "Basis & capital structure")}</summary>
             <Facts
               rows={[
