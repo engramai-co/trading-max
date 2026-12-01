@@ -140,6 +140,35 @@ Safari 16.4 supports. Anything newer needs feature detection with a working
 fallback or a polyfill through one shared helper, with no new dependency for
 a single feature. Check emitted bundles against that floor.
 
+Before editing HTML, CSS or client-side JavaScript, follow the installed Modern
+Web Guidance skill's search invocation and retrieve the matching guides.
+Apply the Safari 16.4 fallbacks. Reserve `legacy-scan` for a requested
+codebase-wide modernization.
+
+### Frontend migration pitfalls
+
+- Keep Preflight in the base layer and authored surface rules below component
+  utilities. Use `:where()` for shared defaults whose callers set their own
+  styles. When moving a rule, check which declarations win after the move.
+- Preserve the low-specificity native-control defaults that account for
+  Preflight. Check native date fields, heading sizes and inline icon alignment
+  when changing the reset or moving a component.
+- Handle reduced motion in each component. Keep the loading feedback that
+  signals active work, including the first-sync progress indicator.
+- Preserve iOS text sizing and check enlarged text in the home-screen app.
+  The full-screen MaxAI conversation follows the visual viewport and covers
+  the dock. Verify that the composer stays usable with the keyboard open in
+  portrait and landscape.
+- Keep help and MaxAI reading drawers clear of both the dock and the keyboard.
+- Keep the WebKit scrollbar fallback for Safari 16.4. Keep WebKit and Firefox
+  progress pseudo-elements in separate rules so an unrecognised selector
+  cannot discard the other engine's rule.
+- Reuse the `app-chrome` variant for layouts under the App title bar. Verify
+  the App and the browser independently when changing shell spacing or actions.
+- Capture reference and candidate screenshots close together from the same
+  seeded preview. Match the browser, viewport, locale and appearance before
+  interpreting pixel differences.
+
 ## Web release pitfalls
 
 - CI does not run Playwright. Run the end-to-end suite before a release pull
