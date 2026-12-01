@@ -20,6 +20,10 @@ All notable public Trading Max releases are recorded here.
 - With reduced motion, the sticky page title no longer fades.
 - In the desktop App's light appearance, keyboard focus outlines on the connection and Settings windows are easier to see. This reaches the App with its next release.
 
+### Security
+
+- Updated the development tooling dependency cross-spawn to 7.1.2 for a Windows command-injection advisory.
+
 ## [1.96.0] - 2026-11-30
 
 ### Changed
