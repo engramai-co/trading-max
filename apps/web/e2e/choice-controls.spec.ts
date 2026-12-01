@@ -191,11 +191,15 @@ test("sliding indicators animate through mid-flight reselections and snap in red
     const items = [...list.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
     const indicator = list.querySelector<HTMLElement>(":scope > .mx-indicator")!;
     const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    const select = (tab: HTMLButtonElement) => new Promise<Animation[]>((resolve) => {
+    const select = (tab: HTMLButtonElement) => new Promise<Animation[]>((resolve, reject) => {
       const observer = new MutationObserver(() => {
         if (tab.getAttribute("aria-selected") !== "true") return;
         observer.disconnect();
         const animations = indicator.getAnimations();
+        if (animations.some(animation => animation.playState !== "running")) {
+          reject(new Error("The selection indicator must be running before it is paused"));
+          return;
+        }
         animations.forEach(animation => animation.pause());
         resolve(animations);
       });

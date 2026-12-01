@@ -167,10 +167,10 @@ test.describe("dashboard readings", () => {
       const measured = track.style.getPropertyValue("--mx-segment-label");
       return measured === Math.max(...labels.map(element => element.scrollWidth)) + "px";
     })).toBe(true);
-    const { labelBox, switchBox } = await label.evaluate(element => ({
+    const { labelBox, switchBox } = await label.evaluate((element, track) => ({
       labelBox: element.getBoundingClientRect().toJSON() as DOMRect,
-      switchBox: element.nextElementSibling!.getBoundingClientRect().toJSON() as DOMRect,
-    }));
+      switchBox: track.getBoundingClientRect().toJSON() as DOMRect,
+    }), await switcher.elementHandle());
     expect(switchBox.x).toBeGreaterThanOrEqual(labelBox.right);
     expect(Math.abs(labelBox.y + labelBox.height / 2 - switchBox.y - switchBox.height / 2)).toBeLessThan(1);
     expect(Math.abs(switchBox.height - 44)).toBeLessThan(1);
