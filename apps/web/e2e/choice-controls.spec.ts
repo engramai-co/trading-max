@@ -185,60 +185,75 @@ test("sliding indicators animate through mid-flight reselections and snap in red
   await open(page, "/settings?tab=accounts");
   const tabs = page.getByRole("tablist", { name: "Settings sections" });
   await expect(tabs.locator("> .mx-indicator")).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
 
   const result = await tabs.evaluate(async (list) => {
     const items = [...list.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
     const indicator = list.querySelector<HTMLElement>(":scope > .mx-indicator")!;
     const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const select = (tab: HTMLButtonElement) => new Promise<Animation[]>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (tab.getAttribute("aria-selected") !== "true") return;
+        observer.disconnect();
+        const animations = indicator.getAnimations();
+        animations.forEach(animation => animation.pause());
+        resolve(animations);
+      });
+      observer.observe(tab, { attributes: true, attributeFilter: ["aria-selected"] });
+      tab.click();
+    });
 
-    // Wait two frames so initial placement and ResizeObserver have settled.
+    // Let the initial ResizeObserver notification run before the first selection.
+    await nextFrame();
+    const initial = indicator.getBoundingClientRect();
+    const first = await select(items[4]);
+    if (first.length !== 1 || !(first[0].effect instanceof KeyframeEffect)) {
+      throw new Error(`Expected one initial indicator animation, found ${first.length}`);
+    }
+    // Seek the real animation to a fixed point in its flight. Waiting a frame alone can
+    // sample time zero or a completed animation, depending on the browser's frame timing.
+    first[0].currentTime = Number(first[0].effect.getComputedTiming().duration) / 4;
     await nextFrame();
     await nextFrame();
-    const initialLeft = indicator.getBoundingClientRect().left;
+    const firstSurvivedResize = indicator.getAnimations().includes(first[0]);
+    const midflight = indicator.getBoundingClientRect();
 
-    // First selection: the first-frame ResizeObserver must not cancel the 180ms slide.
-    items[4].click();
-    await nextFrame();
-    const firstAnims = indicator.getAnimations();
-    const firstRunning = firstAnims.some((animation) => animation.playState === "running");
-    const firstKeyframes = firstAnims[0]?.effect instanceof KeyframeEffect ? firstAnims[0].effect.getKeyframes() : [];
+    const second = await select(items[3]);
+    if (second.length !== 1) {
+      throw new Error(`Expected one reselected indicator animation, found ${second.length}`);
+    }
+    second[0].currentTime = 0;
+    const resumed = indicator.getBoundingClientRect();
+    second[0].play();
+    await second[0].finished;
 
-    // Second selection during the active slide: continues smoothly to the new target.
-    items[3].click();
-    await nextFrame();
-    const secondAnims = indicator.getAnimations();
-    const secondRunning = secondAnims.some((animation) => animation.playState === "running");
-    const secondKeyframes = secondAnims[0]?.effect instanceof KeyframeEffect ? secondAnims[0].effect.getKeyframes() : [];
-
-    await Promise.all(secondAnims.map((animation) => animation.finished.catch(() => undefined)));
     const settled = indicator.getBoundingClientRect();
     const target = items[3].getBoundingClientRect();
     return {
-      initialLeft,
-      firstCount: firstAnims.length,
-      firstRunning,
-      firstFrom: firstKeyframes[0]?.transform,
-      secondCount: secondAnims.length,
-      secondRunning,
-      secondFrom: secondKeyframes[0]?.transform,
-      secondTo: secondKeyframes.at(-1)?.transform,
+      firstSurvivedResize,
+      travelled: Math.hypot(midflight.left - initial.left, midflight.top - initial.top),
+      continued: Math.hypot(resumed.left - midflight.left, resumed.top - midflight.top),
+      continuedWidth: Math.abs(resumed.width - midflight.width),
+      remaining: Math.hypot(settled.left - resumed.left, settled.top - resumed.top),
       leftDiff: Math.abs(settled.left - target.left),
+      topDiff: Math.abs(settled.top - target.top),
       widthDiff: Math.abs(settled.width - target.width),
     };
   });
 
-  expect(result.firstCount).toBe(1);
-  expect(result.firstRunning).toBe(true);
-  expect(result.secondCount).toBe(1);
-  expect(result.secondRunning).toBe(true);
-  expect(result.secondFrom).not.toBe(result.firstFrom);
-  expect(result.secondFrom).not.toBe(result.secondTo);
+  expect(result.firstSurvivedResize).toBe(true);
+  expect(result.travelled).toBeGreaterThan(1);
+  expect(result.continued).toBeLessThan(1);
+  expect(result.continuedWidth).toBeLessThan(1);
+  expect(result.remaining).toBeGreaterThan(1);
   expect(result.leftDiff).toBeLessThan(1);
+  expect(result.topDiff).toBeLessThan(1);
   expect(result.widthDiff).toBeLessThan(1);
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   const accounts = tabs.getByRole("tab", { name: "Accounts & data", exact: true });
   await accounts.click();
+  await expect(accounts).toHaveAttribute("aria-selected", "true");
   const reduced = await tabs.evaluate((list) => {
     const indicator = list.querySelector<HTMLElement>(":scope > .mx-indicator")!;
     const active = list.querySelector<HTMLElement>('[aria-selected="true"]')!;

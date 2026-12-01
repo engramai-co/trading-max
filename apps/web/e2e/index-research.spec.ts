@@ -127,9 +127,13 @@ async function exercise(page: Page, baseURL: string, name: string) {
   // An index joins the research list the way a stock or fund does, and is listed there.
   await page.getByRole("button", { name: "加入研究清单", exact: true }).click();
   await expect(page.getByRole("button", { name: "加入研究清单", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: index.nameZh + "，打开研究清单" }).click();
-  await expect(page.getByRole("dialog").getByRole("link", { name: new RegExp(index.nameZh) })).toBeVisible();
+  const listTrigger = page.getByRole("button", { name: index.nameZh + "，打开研究清单" });
+  const list = page.getByRole("dialog", { name: "研究清单" });
+  await listTrigger.click();
+  await expect(list.getByRole("link", { name: new RegExp(index.nameZh) })).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(listTrigger).toBeFocused();
   await page.getByRole("button", { name: "更多操作" }).click();
   await expect(page.getByRole("menuitem", { name: "从研究清单移除" })).toBeEnabled();
   await page.keyboard.press("Escape");
