@@ -140,10 +140,9 @@ Safari 16.4 supports. Anything newer needs feature detection with a working
 fallback or a polyfill through one shared helper, with no new dependency for
 a single feature. Check emitted bundles against that floor.
 
-Before editing HTML, CSS or client-side JavaScript, use Modern Web Guidance.
-Run `npx -y modern-web-guidance@latest search "<2–5 word query>"`, then
-`npx -y modern-web-guidance@latest retrieve "<guide-id>"` for the matching
-guidance. Apply the Safari 16.4 fallbacks. Reserve `legacy-scan` for a requested
+Before editing HTML, CSS or client-side JavaScript, follow the installed Modern
+Web Guidance skill's search invocation and retrieve the matching guides.
+Apply the Safari 16.4 fallbacks. Reserve `legacy-scan` for a requested
 codebase-wide modernization.
 
 ### Frontend migration pitfalls
@@ -156,10 +155,11 @@ codebase-wide modernization.
   when changing the reset or moving a component.
 - Handle reduced motion in each component. Keep the loading feedback that
   signals active work, including the first-sync progress indicator.
-- Preserve iOS text sizing and the shared visual viewport handling. Check the
-  installed home-screen app with enlarged text and with the keyboard open in
-  portrait and landscape. MaxAI and the help drawers must clear the keyboard
-  and the dock.
+- Preserve iOS text sizing and check enlarged text in the home-screen app.
+  The full-screen MaxAI conversation follows the visual viewport and covers
+  the dock. Verify that the composer stays usable with the keyboard open in
+  portrait and landscape.
+- Keep help and MaxAI reading drawers clear of both the dock and the keyboard.
 - Keep the WebKit scrollbar fallback for Safari 16.4. Keep WebKit and Firefox
   progress pseudo-elements in separate rules so an unrecognised selector
   cannot discard the other engine's rule.
