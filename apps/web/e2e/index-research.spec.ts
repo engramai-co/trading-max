@@ -198,6 +198,7 @@ test("a fund benchmark opens an index with private exposure, constituents and ch
 
 test("an exiting Research list leaves focus with immediately opened actions", async ({ page, baseURL, isMobile }) => {
   await indexFixture(page, baseURL!, "en");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto(`/research?type=index&index=${index.id}`);
   await page.getByRole("button", { name: "Add to research list", exact: true }).click();
   const actions = page.getByRole("button", { name: "More actions", exact: true });
@@ -214,15 +215,39 @@ test("an exiting Research list leaves focus with immediately opened actions", as
   const list = page.getByRole("dialog", { name: "Research list", exact: true });
   await listTrigger.click();
   await expect(list).toHaveCSS("opacity", "1");
-  await page.keyboard.press("Escape");
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  if (isMobile) await page.touchscreen.tap(x, y);
-  else await page.mouse.click(x, y);
+  const exit = await list.evaluateHandle(sheet => {
+    let animations: Animation[] = [];
+    const observer = new MutationObserver(() => {
+      if (!sheet.hasAttribute("data-ending-style")) return;
+      observer.disconnect();
+      // Keep the sheet in its real exit state while the driver sends pointer input.
+      animations = sheet.getAnimations();
+      animations.forEach(animation => animation.pause());
+    });
+    observer.observe(sheet, { attributes: true, attributeFilter: ["data-ending-style"] });
+    return {
+      paused: () => animations.length > 0 && animations.every(animation => animation.playState === "paused"),
+      resume: () => {
+        observer.disconnect();
+        animations.forEach(animation => animation.play());
+      },
+    };
+  });
+  try {
+    await page.keyboard.press("Escape");
+    await expect.poll(() => exit.evaluate(control => control.paused())).toBe(true);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    if (isMobile) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+    expect(await activatedDuringExit.evaluate(read => read())).toBe(true);
+  } finally {
+    await exit.evaluate(control => control.resume());
+    await exit.dispose();
+    await activatedDuringExit.dispose();
+  }
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
-  expect(await activatedDuringExit.evaluate(read => read())).toBe(true);
-  await activatedDuringExit.dispose();
   await expect(page.locator('[data-slot="sheet-content"]')).toHaveCount(0);
   await expect(listTrigger).not.toBeFocused();
   await page.keyboard.press("ArrowDown");
