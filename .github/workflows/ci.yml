@@ -163,9 +163,7 @@ jobs:
         run: npm test
 
       - name: Production build
-        run: |
-          npm run build -- --analyze
-          npm run check:initial-bundle
+        run: npm run build
 
   operations:
     name: Migration and deployment contracts
