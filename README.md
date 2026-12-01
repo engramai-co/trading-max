@@ -56,7 +56,7 @@
 </p>
 <p align="center">
   <img src="docs/assets/research-technicals.png" alt="AMD price and technicals: a year of daily candles with your buys marked beneath, and its technical score" width="49%">
-  <img src="docs/assets/research-valuation.png" alt="Microsoft valuation with five-year bear, base and bull scenarios against the quoted price, plus editable cash flow assumptions" width="49%">
+  <img src="docs/assets/research-valuation.png" alt="Microsoft selected in the Research list beside five-year bear, base and bull valuations, the quoted price and cash flow assumptions" width="49%">
 </p>
 
 <p align="center"><sub>Screenshots use a hypothetical portfolio. Market and company data come from real providers and show dated examples, not live quotes.</sub></p>
