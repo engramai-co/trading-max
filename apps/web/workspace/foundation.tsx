@@ -575,7 +575,7 @@ export function Notice({
       role={tone === "bad" ? "alert" : tone === "good" ? "status" : "note"}
     >
       <Icon aria-hidden="true" size={18} />
-      <div>{children}</div>
+      <div className="[min-inline-size:0] wrap-anywhere">{children}</div>
     </Alert>
   );
 }

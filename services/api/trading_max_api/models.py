@@ -227,6 +227,12 @@ class HealthResponse(ApiModel):
     artifact_age_seconds: float | None = None
 
 
+class BackupFreshness(ApiModel):
+    status: Literal["fresh", "stale", "running", "unknown"]
+    age_seconds: float | None = None
+    last_error: str | None = None
+
+
 class ReadinessResponse(ApiModel):
     status: Literal["ready", "degraded", "not_ready"]
     service: str = "trading_max-api"
@@ -234,6 +240,7 @@ class ReadinessResponse(ApiModel):
     bootstrap_error: str | None = None
     worker: dict[str, Any] | None = None
     queue: dict[str, Any] = Field(default_factory=dict)
+    backup_freshness: BackupFreshness | None = None
 
 
 class JobList(ApiModel):

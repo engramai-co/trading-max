@@ -17,17 +17,37 @@ import sys
 import tempfile
 import time
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 from .backup import DATABASE_NAME, _included_files
-from .backup_repository import _safe_relative, _stamp, atomic_json, exclusive_lock
+from .backup_repository import (
+    _persistent_stamp,
+    _safe_relative,
+    _stamp,
+    atomic_json,
+    exclusive_lock,
+)
 from .infrastructure import SnapshotStore
 from .infrastructure.durable_files import atomic_bytes, sync_directory
 
 FORMAT = "trading-max-checkpoint-v1"
 SQLITE = b"SQLite format 3\x00"
+
+
+class CheckpointSourceError(RuntimeError):
+    """The live source must be retried independently of previously captured points."""
+
+
+@contextmanager
+def _read_live_state():
+    try:
+        yield
+    except (InterruptedError, TimeoutError):
+        raise
+    except OSError as exc:
+        raise CheckpointSourceError(str(exc)) from exc
 
 
 def copy_independent(source: Path, target: Path) -> None:
@@ -54,26 +74,69 @@ def copy_independent(source: Path, target: Path) -> None:
     target.chmod(0o600)
 
 
+def _sqlite_content_error(exc: sqlite3.Error) -> bool:
+    return (getattr(exc, "sqlite_errorcode", 0) & 0xFF) in {
+        sqlite3.SQLITE_CORRUPT,
+        sqlite3.SQLITE_NOTADB,
+    }
+
+
+def _source_database_is_corrupt(reader: sqlite3.Connection) -> bool:
+    # Only inspect the live reader on the exceptional path. Backup and
+    # destination verification can also report errors from the repository.
+    try:
+        return reader.execute("PRAGMA quick_check").fetchall() != [("ok",)]
+    except sqlite3.Error as exc:
+        return _sqlite_content_error(exc)
+
+
 def copy_database(source: Path, target: Path, progress=None) -> None:
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if source.is_symlink() or not source.is_file():
-        raise ValueError("invalid checkpoint database")
-    with (
-        closing(sqlite3.connect(source.as_uri() + "?mode=rw", uri=True)) as reader,
-        closing(sqlite3.connect(target)) as writer,
-    ):
-        reader.execute("PRAGMA query_only=ON")
-        reader.backup(
-            writer,
-            pages=512,
-            progress=(lambda *_: progress({"phase": "checkpoint-database"})) if progress else None,
-        )
-        # A self-contained image must not need source WAL sidecars on recovery.
-        writer.execute("PRAGMA journal_mode=DELETE")
-        if writer.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-            raise ValueError("checkpoint database integrity failed")
-        if writer.execute("PRAGMA foreign_key_check").fetchall():
-            raise ValueError("checkpoint database foreign key check failed")
+    with _read_live_state():
+        if source.is_symlink():
+            raise ValueError("invalid checkpoint database")
+        if not source.is_file():
+            raise CheckpointSourceError("live checkpoint database disappeared")
+        try:
+            reader = sqlite3.connect(source.as_uri() + "?mode=rw", uri=True)
+        except sqlite3.Error as exc:
+            raise CheckpointSourceError("live checkpoint database unavailable") from exc
+    with closing(reader), closing(sqlite3.connect(target)) as writer:
+        try:
+            reader.execute("PRAGMA query_only=ON")
+        except sqlite3.DatabaseError as exc:
+            if not _sqlite_content_error(exc):
+                raise
+            raise CheckpointSourceError(f"live checkpoint database is corrupt: {exc}") from exc
+
+        callback_error = None
+
+        def report(*_):
+            nonlocal callback_error
+            try:
+                progress({"phase": "checkpoint-database"})
+            except sqlite3.DatabaseError as exc:
+                callback_error = exc
+                raise
+
+        try:
+            reader.backup(writer, pages=512, progress=report if progress else None)
+            # A self-contained image must not need source WAL sidecars on recovery.
+            writer.execute("PRAGMA journal_mode=DELETE")
+            if writer.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                if _source_database_is_corrupt(reader):
+                    raise CheckpointSourceError("live checkpoint database is corrupt")
+                raise ValueError("checkpoint database integrity failed")
+            if writer.execute("PRAGMA foreign_key_check").fetchall():
+                raise ValueError("checkpoint database foreign key check failed")
+        except sqlite3.DatabaseError as exc:
+            if (
+                exc is callback_error
+                or not _sqlite_content_error(exc)
+                or not _source_database_is_corrupt(reader)
+            ):
+                raise
+            raise CheckpointSourceError(f"live checkpoint database is corrupt: {exc}") from exc
     target.chmod(0o600)
 
 
@@ -101,9 +164,10 @@ def checkpoint(repository, state: Path, *, label="manual", wait_seconds=0) -> di
 
 
 def _capture(repository, state: Path, *, label: str) -> dict:
-    state = state.expanduser().resolve(strict=True)
-    if not (state / DATABASE_NAME).is_file():
-        raise FileNotFoundError("checkpoint requires an initialized state database")
+    with _read_live_state():
+        state = state.expanduser().resolve(strict=True)
+        if not (state / DATABASE_NAME).is_file():
+            raise FileNotFoundError("checkpoint requires an initialized state database")
     if repository.root == state or repository.root.is_relative_to(state):
         raise ValueError("checkpoint must be outside live state")
     parent = repository.root / "checkpoints"
@@ -131,34 +195,45 @@ def _capture(repository, state: Path, *, label: str) -> dict:
         tree = stage / "state"
         tree.mkdir(mode=0o700)
         pointer = state / "latest.json"
-        if pointer.is_file():
+        with _read_live_state():
             if pointer.is_symlink():
                 raise ValueError("latest pointer must not be a symlink")
-            atomic_bytes(tree / "latest.json", pointer.read_bytes())
+            pointer_bytes = pointer.read_bytes() if pointer.is_file() else None
+        if pointer_bytes is not None:
+            atomic_bytes(tree / "latest.json", pointer_bytes)
             files["latest.json"] = {"sourceStamp": None, "sqlite": False}
         # The index must precede inventory: all packs already referenced by the
         # saved locator will then be present, even during append-only publication.
         for name in (DATABASE_NAME, "artifacts/object-packs/index.sqlite3"):
             source = state / name
-            if source.is_file():
+            with _read_live_state():
+                present = source.is_file()
+            if present:
                 copy_database(source, tree / name, repository.progress)
                 files[name] = {"sourceStamp": None, "sqlite": True}
-        sources = list(_included_files(state))
+            elif name == DATABASE_NAME:
+                raise CheckpointSourceError("live checkpoint database disappeared")
+        with _read_live_state():
+            sources = list(_included_files(state))
         for number, source in enumerate(sources, 1):
             name = source.relative_to(state).as_posix()
             if name in files or name.startswith("research-cache/disclosures/"):
                 continue
             _safe_relative(name)
-            before = _stamp(source)
+            with _read_live_state():
+                before = _stamp(source)
+                with source.open("rb") as stream:
+                    database = stream.read(16) == SQLITE
             target = tree / name
-            with source.open("rb") as stream:
-                database = stream.read(16) == SQLITE
             if database:
                 copy_database(source, target, repository.progress)
             else:
                 copy_independent(source, target)
-                if before != _stamp(source):
-                    raise RuntimeError("source changed during checkpoint; retry preserved state")
+                with _read_live_state():
+                    if before != _stamp(source):
+                        raise CheckpointSourceError(
+                            "source changed during checkpoint; retry preserved state"
+                        )
             files[name] = {"sourceStamp": None if database else before, "sqlite": database}
             if number % 128 == 0:
                 repository._progress("checkpoint-copy", files=number, totalFiles=len(sources))
@@ -172,11 +247,11 @@ def _capture(repository, state: Path, *, label: str) -> dict:
                         raise ValueError("checkpoint locator references a missing pack")
         run_id = check_snapshot(tree)
         for name, entry in files.items():
-            path = tree / name
+            info = (tree / name).stat()
             entry.update(
-                size=path.stat().st_size,
-                mode=path.stat().st_mode & 0o700,
-                checkpointStamp=_stamp(path),
+                size=info.st_size,
+                mode=info.st_mode & 0o700,
+                checkpointStamp=[info.st_dev, *_persistent_stamp(info)],
             )
         # Flush the cloned/copy tree before publishing the durable queue item.
         if hasattr(os, "sync"):

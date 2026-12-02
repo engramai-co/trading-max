@@ -1,4 +1,4 @@
-import type { HealthDetails, RefreshJob, RefreshState } from "@/lib/types";
+import type { BackupFreshness, HealthDetails, RefreshJob, RefreshState } from "@/lib/types";
 
 export type HealthTone =
   | "setup"
@@ -168,6 +168,18 @@ export function formatAge(
   return formatInterval(seconds, locale);
 }
 
+export function backupFailureMessage(
+  failure: BackupFreshness,
+  locale: HealthLocale,
+): string {
+  const age = formatAge(failure.ageSeconds, locale);
+  const summary = locale === "zh"
+    ? `备份已过期。最近的恢复点距今 ${age}。`
+    : `Backup is overdue. The latest recovery point is ${age} old.`;
+  if (!failure.lastError) return summary;
+  return `${summary} ${locale === "zh" ? "最近一次错误：" : "Last error: "}${failure.lastError}`;
+}
+
 export function shortRunId(value: string | null | undefined): string {
   if (!value) return "—";
   return value.length > 16 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value;
@@ -209,6 +221,8 @@ export function deriveHealthDecision(
 ) {
   const health = details?.health;
   const readiness = details?.readiness;
+  const backup = readiness?.backupFreshness;
+  const backupFailure = !readOnly && backup?.status === "stale" ? backup : null;
   const queue = health?.queue ?? readiness?.queue;
   const worker = health?.worker ?? readiness?.worker;
   const queued = queue?.queued ?? 0;
@@ -241,7 +255,7 @@ export function deriveHealthDecision(
     (setup || firstSync || (readiness?.status === "ready" && latestRunId !== null));
   const tone: HealthTone = !details ? "unknown"
     : backendUnavailable && !health && !readiness && !details.refresh ? "unavailable"
-    : !serviceHealthy || errors.length || failures.length || eventFailures.length ? "degraded"
+    : !serviceHealthy || errors.length || failures.length || eventFailures.length || backupFailure ? "degraded"
     : setup ? "setup"
     : activeFullJob || queued > 0 || running > 0 ? "running"
     : "ready";
@@ -262,11 +276,12 @@ export function deriveHealthDecision(
     eventFailures.map((event) => [
       event.kind, event.failedSources, event.failures?.map((failure) => failure.source).sort(),
     ]),
+    backupFailure && [backupFailure.status, backupFailure.lastError],
     [...new Set(errors.map((error) => error.scope))].sort(), scheduleUnavailable, jobsUnavailable,
   ]);
   return {
     latestRunId, failures, tone, snapshot, stale, snapshotTime, queued, running, worker,
-    apiReachable, readinessIssue, bootstrapIssue, serviceHealthy, serviceIssue, serviceErrors, eventFailures,
+    apiReachable, readinessIssue, bootstrapIssue, serviceHealthy, serviceIssue, serviceErrors, eventFailures, backupFailure,
     scheduleUnavailable, jobsUnavailable, lastSuccess: queue?.last_success_at, semanticKey,
   };
 }

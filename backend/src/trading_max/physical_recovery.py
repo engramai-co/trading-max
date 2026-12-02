@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import sqlite3
+import stat
 import tempfile
 import time
 from contextlib import closing
@@ -21,8 +22,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .backup import DATABASE_NAME
-from .backup_repository import _DIGEST, _safe_relative, _stamp, atomic_json, exclusive_lock
-from .infrastructure import ContentAddressedArtifactStore, compressed_json
+from .backup_repository import (
+    _BACKUP_ID,
+    _DIGEST,
+    _normalize_stamp,
+    _persistent_stamp,
+    _safe_relative,
+    atomic_json,
+    exclusive_lock,
+)
+from .infrastructure import ContentAddressedArtifactStore, SnapshotIntegrityError, compressed_json
 from .infrastructure.durable_files import sync_directory
 from .infrastructure.object_packs import decode as decode_pack
 from .infrastructure.verified_chunks import ChunkPathCache
@@ -128,9 +137,26 @@ def validate_tree(tree: Path, files: dict, progress=None) -> dict:
                     artifact(path.name, path.read_bytes())
             elif name.startswith("snapshots/") and name.endswith("/manifest.json"):
                 manifest = json.loads(compressed_json.decode(path.read_bytes()))
-                for ref in manifest["artifacts"]:
-                    snapshot_refs.add(ref["artifact_id"])
-                    snapshot_refs.update(ref.get("dependency_artifact_ids", []))
+                refs = manifest.get("artifacts") if isinstance(manifest, dict) else None
+                if not isinstance(refs, list):
+                    raise ValueError(f"invalid historical snapshot manifest: {name}")
+                for ref in refs:
+                    artifact_id = ref.get("artifact_id") if isinstance(ref, dict) else None
+                    dependencies = (
+                        ref.get("dependency_artifact_ids", []) if isinstance(ref, dict) else None
+                    )
+                    if (
+                        not isinstance(artifact_id, str)
+                        or not _DIGEST.fullmatch(artifact_id)
+                        or not isinstance(dependencies, list)
+                        or any(
+                            not isinstance(value, str) or not _DIGEST.fullmatch(value)
+                            for value in dependencies
+                        )
+                    ):
+                        raise ValueError(f"invalid historical snapshot artifact reference: {name}")
+                    snapshot_refs.add(artifact_id)
+                    snapshot_refs.update(dependencies)
             if progress and number % 128 == 0:
                 progress(
                     {
@@ -198,150 +224,531 @@ def validate_tree(tree: Path, files: dict, progress=None) -> dict:
         store.packs.close()
 
 
-def archive_checkpoint(repository, checkpoint_id: str) -> dict:
-    repository.manifest_path(checkpoint_id)  # Validate before using it as a directory.
+CHECKPOINT_RECEIPT = "checkpoint.json"
+REJECTED_RECEIPT = "checkpoint.rejected.json"
+CONFLICT_RECEIPT = "checkpoint.manifest-conflict.json"
+CONFLICT_REASON = "checkpoint receipt or state conflicts with the published manifest"
+CHECKPOINT_ISSUE = "checkpoint.issue.json"
+
+
+class CheckpointIntegrityError(ValueError):
+    """An unpublished checkpoint has a deterministic integrity failure."""
+
+
+class CheckpointReceiptError(RuntimeError):
+    """An individual queue item could not be reconciled with the repository."""
+
+
+def _utc_instant(value: str) -> datetime:
+    instant = datetime.fromisoformat(value)
+    if instant.utcoffset() is None:
+        raise ValueError("checkpoint date requires a timezone")
+    return instant.astimezone(UTC)
+
+
+def _valid_result(result: object, checkpoint_id: str, created_at: str) -> bool:
+    if not isinstance(result, dict):
+        return False
+    try:
+        _utc_instant(result["verifiedAt"])
+        return (
+            result["id"] == checkpoint_id
+            and _utc_instant(result["createdAt"]) == _utc_instant(created_at)
+            and Path(result["manifest"]).name == f"{checkpoint_id}.json"
+            and result["archiveStatus"] == "verified"
+            and type(result["files"]) is int
+            and result["files"] > 0
+            and type(result["logicalBytes"]) is int
+            and result["logicalBytes"] >= 0
+            and (result["snapshotRunId"] is None or isinstance(result["snapshotRunId"], str))
+        )
+    except (KeyError, OverflowError, TypeError, ValueError):
+        return False
+
+
+def read_checkpoint_metadata(path: Path, checkpoint_id: str) -> dict:
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError("checkpoint receipt must be a regular file")
+        metadata = json.loads(path.read_bytes())
+        _utc_instant(metadata["createdAt"])
+        if (
+            metadata.get("format") != FORMAT
+            or metadata.get("id") != checkpoint_id
+            or type(metadata.get("archived", False)) is not bool
+            or not isinstance(metadata["sourceState"], str)
+            or (
+                not metadata.get("archived")
+                and (
+                    not isinstance(metadata["files"], dict)
+                    or DATABASE_NAME not in metadata["files"]
+                    or not isinstance(metadata.get("label"), str)
+                    or not {"snapshotRunId", "checkpointSeconds"} <= metadata.keys()
+                )
+            )
+        ):
+            raise ValueError("invalid checkpoint metadata")
+    except (
+        FileNotFoundError,
+        NotADirectoryError,
+        KeyError,
+        OverflowError,
+        RecursionError,
+        TypeError,
+        ValueError,
+    ) as exc:
+        raise CheckpointIntegrityError("invalid or missing checkpoint receipt") from exc
+    except OSError as exc:
+        raise CheckpointReceiptError(f"checkpoint receipt unavailable: {exc}") from exc
+    return metadata
+
+
+def checkpoint_issue(directory: Path) -> dict | None:
+    path = directory / CHECKPOINT_ISSUE
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError("checkpoint issue must be a regular file")
+        issue = json.loads(path.read_bytes())
+        if issue["kind"] not in {"rejected", "damaged-receipt", "manifest-conflict"}:
+            raise ValueError("unknown checkpoint issue")
+        if not isinstance(issue["reason"], str):
+            raise ValueError("invalid checkpoint issue reason")
+        _utc_instant(issue["recordedAt"])
+        return issue
+    except FileNotFoundError:
+        return None
+    except (OSError, KeyError, OverflowError, RecursionError, TypeError, ValueError) as exc:
+        raise CheckpointReceiptError(f"checkpoint issue unavailable: {exc}") from exc
+
+
+def _move_receipt(directory: Path, kind: str) -> None:
+    receipt = directory / CHECKPOINT_RECEIPT
+    try:
+        receipt.lstat()
+    except FileNotFoundError:
+        return
+    preserved = directory / f"checkpoint.{kind}.json"
+    if preserved.exists() or preserved.is_symlink():
+        raise CheckpointReceiptError("checkpoint has an additional receipt; preserved both")
+    receipt.rename(preserved)
+    sync_directory(directory)
+
+
+def _record_issue(
+    directory: Path, kind: str, reason: str, on_issue, *, recorded_at: str | None = None
+) -> dict:
+    issue = checkpoint_issue(directory)
+    move_first = kind in {"rejected", "manifest-conflict"}
+    if move_first:
+        # Older scanners only see checkpoint.json. Its removal is the first
+        # durable step, even if the diagnostic record never gets written.
+        _move_receipt(directory, kind)
+    if issue is None or issue["kind"] != kind:
+        issue = {
+            "kind": kind,
+            "reason": reason,
+            "recordedAt": recorded_at or datetime.now(UTC).isoformat(),
+        }
+        atomic_json(directory / CHECKPOINT_ISSUE, issue)
+    if not move_first:
+        _move_receipt(directory, kind)
+    if on_issue:
+        on_issue(issue)
+    return issue
+
+
+def _recover_rejection(repository, directory: Path, receipt: Path) -> str:
+    """Recheck the original receipt and tree without writing archival objects."""
+    try:
+        metadata = read_checkpoint_metadata(receipt, directory.name)
+        if metadata.get("archived"):
+            raise CheckpointIntegrityError("archived checkpoint receipt has no published manifest")
+        tree = directory / "state"
+        if tree.is_symlink() or not tree.is_dir():
+            raise CheckpointIntegrityError("checkpoint state is missing or a symlink")
+        checked = set()
+        for name, entry in metadata["files"].items():
+            _check_file(tree, name, entry, checked)
+        verified = _validate_checkpoint_tree(tree, metadata["files"], repository.progress)
+        if verified["snapshotRunId"] != metadata["snapshotRunId"]:
+            raise CheckpointIntegrityError("checkpoint snapshot identity changed")
+    except CheckpointIntegrityError as exc:
+        return str(exc)
+    return "checkpoint was isolated before its rejection reason was recorded"
+
+
+def _published_checkpoint(repository, checkpoint_id: str) -> dict | None:
+    try:
+        path = repository.manifest_path(checkpoint_id)
+        try:
+            if not stat.S_ISREG(path.lstat().st_mode):
+                raise ValueError("published checkpoint manifest must be a regular file")
+        except FileNotFoundError:
+            return None
+        manifest = repository.read_manifest(checkpoint_id)
+        _utc_instant(manifest["createdAt"])
+        if (
+            manifest["id"] != checkpoint_id
+            or manifest["schemaVersion"] != 1
+            or manifest["artifactEncoding"] != "sealed"
+            or not isinstance(manifest["sourceState"], str)
+            or not isinstance(manifest["label"], str)
+            or not isinstance(manifest["files"], dict)
+            or DATABASE_NAME not in manifest["files"]
+            or not isinstance(manifest["verification"], dict)
+        ):
+            raise ValueError("published manifest is not a matching checkpoint")
+        _utc_instant(manifest["verification"]["verifiedAt"])
+        return manifest
+    except (OSError, KeyError, OverflowError, RecursionError, TypeError, ValueError) as exc:
+        raise CheckpointReceiptError(f"published checkpoint manifest unavailable: {exc}") from exc
+
+
+def _reconcile_published(
+    repository, directory, manifest, metadata, receipt_error, on_verified, on_issue
+):
+    checkpoint_id = manifest["id"]
+    tree = directory / "state"
+    # The manifest was published only after full verification. Check its
+    # independent byte pool again before trusting any surviving receipt.
+    verified = repository._verify(manifest)
+    published = manifest["verification"]
+    if any(
+        verified[key] != published.get(key) for key in ("files", "logicalBytes", "snapshotRunId")
+    ):
+        raise CheckpointReceiptError("published checkpoint does not match its verification record")
+    issue = checkpoint_issue(directory)
+    result = {
+        "id": checkpoint_id,
+        "createdAt": manifest["createdAt"],
+        "manifest": str(repository.manifest_path(checkpoint_id)),
+        **verified,
+        "verifiedAt": published["verifiedAt"],
+        "archiveStatus": "verified",
+    }
+    conflict = issue is not None and issue["kind"] == "manifest-conflict"
+    if metadata is not None:
+        conflict = (
+            _utc_instant(metadata["createdAt"]) != _utc_instant(manifest["createdAt"])
+            or metadata["sourceState"] != manifest["sourceState"]
+        )
+        if metadata.get("archived"):
+            previous = metadata.get("result")
+            if not _valid_result(previous, checkpoint_id, metadata["createdAt"]):
+                receipt_error = "invalid archived checkpoint result"
+            elif any(
+                previous[key] != result[key]
+                for key in ("files", "logicalBytes", "snapshotRunId", "verifiedAt")
+            ):
+                conflict = True
+            else:
+                result = {**previous, **result}
+        else:
+            conflict = conflict or (
+                metadata["label"] != manifest["label"]
+                or metadata["snapshotRunId"] != verified["snapshotRunId"]
+                or metadata["files"].keys() != manifest["files"].keys()
+            )
+            if not conflict:
+                try:
+                    if tree.is_symlink() or not tree.is_dir():
+                        raise CheckpointIntegrityError("published checkpoint staging is missing")
+                    checked = set()
+                    for name, entry in metadata["files"].items():
+                        source = _check_file(tree, name, entry, checked)
+                        archived = manifest["files"][name]
+                        if any(
+                            entry[key] != archived.get(key) for key in ("mode", "size", "sqlite")
+                        ) or (digest_file(source) != archived["sha256"]):
+                            raise CheckpointIntegrityError(
+                                "checkpoint bytes differ from the published manifest"
+                            )
+                except CheckpointIntegrityError:
+                    conflict = True
+            result["checkpointSeconds"] = metadata["checkpointSeconds"]
+    if conflict:
+        _record_issue(directory, "manifest-conflict", CONFLICT_REASON, on_issue)
+        raise CheckpointReceiptError(CONFLICT_REASON)
+    if not receipt_error and not issue:
+        _write_archive_receipt(directory, manifest, result)
+    if on_verified:
+        on_verified(result)
+    if receipt_error or issue:
+        _record_issue(directory, "damaged-receipt", receipt_error or issue["reason"], on_issue)
+    # A repaired receipt does not give permission to delete unconfirmed state.
+    if not receipt_error and not issue and tree.exists():
+        shutil.rmtree(tree)
+    return result
+
+
+def _write_archive_receipt(directory: Path, manifest: dict, result: dict) -> None:
+    atomic_json(
+        directory / CHECKPOINT_RECEIPT,
+        {
+            "format": FORMAT,
+            "id": manifest["id"],
+            "archived": True,
+            "sourceState": manifest["sourceState"],
+            "createdAt": manifest["createdAt"],
+            "result": result,
+        },
+    )
+
+
+def _check_file(tree: Path, name: str, entry: dict, checked_directories: set[Path]) -> Path:
+    try:
+        relative = _safe_relative(name)
+        directory = tree
+        for component in relative.parts[:-1]:
+            directory = directory / component
+            if directory not in checked_directories:
+                if directory.is_symlink():
+                    raise ValueError("checkpoint directory is a symlink")
+                checked_directories.add(directory)
+        source = tree / relative
+        info = source.lstat()
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or not isinstance(entry, dict)
+            or info.st_size != entry["size"]
+            or type(entry["mode"]) is not int
+            or type(entry["sqlite"]) is not bool
+            or "sourceStamp" not in entry
+            or _persistent_stamp(info) != _normalize_stamp(entry["checkpointStamp"])
+        ):
+            raise ValueError("changed checkpoint file")
+    except (FileNotFoundError, NotADirectoryError, ValueError, KeyError, TypeError) as exc:
+        raise CheckpointIntegrityError(f"checkpoint changed before archival: {name}") from exc
+    return source
+
+
+def _cached_digest(previous, stamp):
+    if not previous or stamp is None:
+        return None
+    try:
+        stored = _normalize_stamp(json.loads(previous[0]))
+    except (ValueError, TypeError):
+        return None
+    return previous[1] if stored == stamp else None
+
+
+def archive_checkpoint(repository, checkpoint_id: str, *, on_verified=None, on_issue=None) -> dict:
+    if not _BACKUP_ID.fullmatch(checkpoint_id):
+        raise ValueError("invalid backup id")
     with exclusive_lock(repository.lock):
         directory = repository.root / "checkpoints" / checkpoint_id
-        metadata_path = directory / "checkpoint.json"
-        if directory.is_symlink() or metadata_path.is_symlink():
-            raise ValueError("checkpoint must not be a symlink")
-        metadata = json.loads(metadata_path.read_bytes())
-        if metadata.get("format") != FORMAT or metadata.get("id") != checkpoint_id:
-            raise ValueError("invalid checkpoint metadata")
-        if metadata.get("archived"):
-            # Repeated task delivery is harmless; the result still names the
-            # published recovery point, never a queued/partial one.
-            repository.read_manifest(checkpoint_id)
-            tree = directory / "state"
-            if tree.exists():
-                shutil.rmtree(tree)
-            return metadata["result"]
-        tree = directory / "state"
-        started = time.monotonic()
-        compressed = compression_enabled(repository)
-        from .recovery_pack_sharing import enabled as sharing_enabled
-        from .recovery_pack_sharing import structured_file
-
-        sharing = sharing_enabled(repository)
-        files = {}
-        reused = written = 0
-        journal = repository.root / "physical-journal.sqlite3"
-        if journal.is_symlink():
-            raise ValueError("recovery journal must not be a symlink")
-        with closing(sqlite3.connect(journal)) as db:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("PRAGMA synchronous=FULL")
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, stamp TEXT, digest TEXT NOT NULL) WITHOUT ROWID"
+        if directory.parent.is_symlink():
+            raise ValueError("backup queue must not be a symlink")
+        if directory.is_symlink() or not directory.is_dir():
+            raise CheckpointReceiptError("checkpoint path is not a regular directory")
+        conflict = directory / CONFLICT_RECEIPT
+        if conflict.exists() or conflict.is_symlink():
+            # The moved receipt commits the conflict even if the worker died
+            # before recording the diagnostic. Keep both versions as evidence.
+            moved_at = datetime.fromtimestamp(directory.stat().st_mtime, UTC).isoformat()
+            _record_issue(
+                directory, "manifest-conflict", CONFLICT_REASON, on_issue, recorded_at=moved_at
             )
-            try:
-                for number, (name, source_entry) in enumerate(metadata["files"].items(), 1):
-                    source = tree / _safe_relative(name)
-                    if source.is_symlink() or _stamp(source) != source_entry["checkpointStamp"]:
-                        raise ValueError("checkpoint changed before archival")
-                    key = metadata["sourceState"] + "/" + name
-                    stamp = json.dumps(source_entry["sourceStamp"])
-                    previous = db.execute(
-                        "SELECT stamp,digest FROM files WHERE path=?", (key,)
-                    ).fetchone()
-                    cached = previous and source_entry["sourceStamp"] and previous[0] == stamp
-                    digest = previous[1] if cached else digest_file(source)
-                    target = raw_path(repository, digest)
-                    if target.is_file() or (compressed and repository.has_blob(digest)):
-                        reused += 1
-                    elif compressed and not (sharing and structured_file(name)):
-                        from .sealed_compression import store_gzip
-
-                        written += store_gzip(repository, source, digest)
-                    else:
-                        target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-                        temporary = target.with_name(".pending-" + digest)
-                        temporary.unlink(missing_ok=True)
-                        try:
-                            copy_independent(source, temporary)
-                            if digest_file(temporary) != digest:
-                                raise ValueError("recovery copy checksum mismatch")
-                            with temporary.open("rb") as handle:
-                                os.fsync(handle.fileno())
-                            temporary.chmod(0o600)
-                            temporary.replace(target)
-                            sync_directory(target.parent)
-                        finally:
-                            temporary.unlink(missing_ok=True)
-                        written += source_entry["size"]
-                    files[name] = {
-                        "sha256": digest,
-                        "size": source_entry["size"],
-                        "mode": source_entry["mode"],
-                        "sqlite": source_entry["sqlite"],
-                    }
-                    db.execute("INSERT OR REPLACE INTO files VALUES (?,?,?)", (key, stamp, digest))
-                    if number % 128 == 0:
-                        db.commit()  # Survives a budget limit, SIGTERM or failed verification.
-                        repository._progress(
-                            "archiving-physical",
-                            files=number,
-                            totalFiles=len(metadata["files"]),
-                            reusedFiles=reused,
-                            writtenBytes=written,
-                        )
-            finally:
-                db.commit()
-        # Verify independent repository bytes, including reused objects, on
-        # every publication. An acceleration journal never vouches for integrity.
-        session = repository.verification_session
-        before = session.fingerprint(repository, files) if session else None
-        with repository.packs.scan_reads(), repository.packed_store.packs.scan_reads():
-            verify_objects(repository, files, compare=tree)
-        verified = validate_tree(tree, files, repository.progress)
-        if verified["snapshotRunId"] != metadata["snapshotRunId"]:
-            raise ValueError("checkpoint snapshot identity changed")
-        verification = {
-            "files": len(files),
-            "logicalBytes": sum(e["size"] for e in files.values()),
-            "verifiedAt": datetime.now(UTC).isoformat(),
-            **verified,
-        }
-        manifest = {
-            "schemaVersion": 1,
-            "artifactEncoding": "sealed",
-            "id": checkpoint_id,
-            "createdAt": metadata["createdAt"],
-            "sourceState": metadata["sourceState"],
-            "label": metadata["label"],
-            "files": files,
-            "verification": verification,
-        }
-        if session:
-            session.remember(repository, manifest, verification, before)
-        repository._publish_manifest(checkpoint_id, manifest)
-        result = {
-            "id": checkpoint_id,
-            "createdAt": metadata["createdAt"],
-            "manifest": str(repository.manifest_path(checkpoint_id)),
-            **verification,
-            "checkpointSeconds": metadata["checkpointSeconds"],
-            "archiveSeconds": round(time.monotonic() - started, 3),
-            "reusedFiles": reused,
-            "writtenBytes": written,
-            "archiveStatus": "verified",
-        }
-        # Publish success before discarding the independent staging tree. If
-        # interrupted here the next invocation can safely complete the cleanup.
-        atomic_json(
-            metadata_path,
-            {
-                "format": FORMAT,
-                "id": checkpoint_id,
-                "archived": True,
-                "sourceState": metadata["sourceState"],
-                "createdAt": metadata["createdAt"],
-                "result": result,
-            },
-        )
-        shutil.rmtree(tree)
-        repository._progress("backup-published", **result)
+            raise CheckpointReceiptError(CONFLICT_REASON)
+        manifest = _published_checkpoint(repository, checkpoint_id)
+        metadata = None
+        receipt_error = None
+        try:
+            metadata = read_checkpoint_metadata(directory / CHECKPOINT_RECEIPT, checkpoint_id)
+        except CheckpointIntegrityError as exc:
+            receipt_error = str(exc)
+        if manifest is not None:
+            return _reconcile_published(
+                repository, directory, manifest, metadata, receipt_error, on_verified, on_issue
+            )
+        issue = checkpoint_issue(directory)
+        if issue and issue["kind"] != "rejected":
+            raise CheckpointReceiptError("previously published checkpoint manifest is unavailable")
+        preserved = directory / REJECTED_RECEIPT
+        if not issue and (preserved.exists() or preserved.is_symlink()):
+            moved_at = datetime.fromtimestamp(directory.stat().st_mtime, UTC).isoformat()
+            reason = _recover_rejection(repository, directory, preserved)
+            _record_issue(directory, "rejected", reason, on_issue, recorded_at=moved_at)
+            raise CheckpointIntegrityError(reason)
+        try:
+            if issue:
+                raise CheckpointIntegrityError(issue["reason"])
+            if receipt_error:
+                raise CheckpointIntegrityError(receipt_error)
+            if metadata.get("archived"):
+                raise CheckpointIntegrityError(
+                    "archived checkpoint receipt has no published manifest"
+                )
+            result = _archive_unpublished(repository, directory, metadata, on_verified)
+        except CheckpointIntegrityError as exc:
+            if on_issue:
+                _record_issue(directory, "rejected", str(exc), on_issue)
+            raise
         return result
+
+
+def _validate_checkpoint_tree(tree: Path, files: dict, progress) -> dict:
+    callback_error = None
+
+    def report(details):
+        nonlocal callback_error
+        try:
+            progress(details)
+        except Exception as exc:
+            callback_error = exc
+            raise
+
+    try:
+        return validate_tree(tree, files, report if progress else None)
+    except (
+        ValueError,
+        KeyError,
+        EOFError,
+        gzip.BadGzipFile,
+        SnapshotIntegrityError,
+        sqlite3.DatabaseError,
+    ) as exc:
+        if exc is callback_error:
+            raise
+        cause = exc
+        while cause is not None:
+            if isinstance(cause, OSError) and not isinstance(cause, gzip.BadGzipFile):
+                raise
+            if isinstance(cause, sqlite3.DatabaseError) and (
+                getattr(cause, "sqlite_errorcode", 0) & 0xFF
+            ) not in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}:
+                raise
+            cause = cause.__cause__
+        raise CheckpointIntegrityError(f"checkpoint failed verification: {exc}") from exc
+
+
+def _archive_unpublished(repository, directory: Path, metadata: dict, on_verified) -> dict:
+    checkpoint_id = directory.name
+    tree = directory / "state"
+    if tree.is_symlink() or not tree.is_dir():
+        raise CheckpointIntegrityError("checkpoint state is missing or a symlink")
+    started = time.monotonic()
+    compressed = compression_enabled(repository)
+    from .recovery_pack_sharing import enabled as sharing_enabled
+    from .recovery_pack_sharing import structured_file
+
+    sharing = sharing_enabled(repository)
+    files = {}
+    checked_directories: set[Path] = set()
+    reused = written = 0
+    journal = repository.root / "physical-journal.sqlite3"
+    if journal.is_symlink():
+        raise ValueError("recovery journal must not be a symlink")
+    with closing(sqlite3.connect(journal)) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, stamp TEXT, digest TEXT NOT NULL) WITHOUT ROWID"
+        )
+        try:
+            for number, (name, source_entry) in enumerate(metadata["files"].items(), 1):
+                source = _check_file(tree, name, source_entry, checked_directories)
+                key = metadata["sourceState"] + "/" + name
+                stamp = _normalize_stamp(source_entry["sourceStamp"])
+                previous = db.execute(
+                    "SELECT stamp,digest FROM files WHERE path=?", (key,)
+                ).fetchone()
+                digest = _cached_digest(previous, stamp) or digest_file(source)
+                target = raw_path(repository, digest)
+                if target.is_file() or (compressed and repository.has_blob(digest)):
+                    reused += 1
+                elif compressed and not (sharing and structured_file(name)):
+                    from .sealed_compression import store_gzip
+
+                    written += store_gzip(repository, source, digest)
+                else:
+                    target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+                    temporary = target.with_name(".pending-" + digest)
+                    temporary.unlink(missing_ok=True)
+                    try:
+                        copy_independent(source, temporary)
+                        if digest_file(temporary) != digest:
+                            raise ValueError("recovery copy checksum mismatch")
+                        with temporary.open("rb") as handle:
+                            os.fsync(handle.fileno())
+                        temporary.chmod(0o600)
+                        temporary.replace(target)
+                        sync_directory(target.parent)
+                    finally:
+                        temporary.unlink(missing_ok=True)
+                    written += source_entry["size"]
+                files[name] = {
+                    "sha256": digest,
+                    "size": source_entry["size"],
+                    "mode": source_entry["mode"],
+                    "sqlite": source_entry["sqlite"],
+                }
+                db.execute(
+                    "INSERT OR REPLACE INTO files VALUES (?,?,?)",
+                    (
+                        key,
+                        json.dumps(source_entry["sourceStamp"] if stamp is not None else None),
+                        digest,
+                    ),
+                )
+                if number % 128 == 0:
+                    db.commit()  # Survives a budget limit, SIGTERM or failed verification.
+                    repository._progress(
+                        "archiving-physical",
+                        files=number,
+                        totalFiles=len(metadata["files"]),
+                        reusedFiles=reused,
+                        writtenBytes=written,
+                    )
+        finally:
+            db.commit()
+    # Verify independent repository bytes, including reused objects, on
+    # every publication. An acceleration journal never vouches for integrity.
+    session = repository.verification_session
+    before = session.fingerprint(repository, files) if session else None
+    with repository.packs.scan_reads(), repository.packed_store.packs.scan_reads():
+        verify_objects(repository, files, compare=tree)
+    verified = _validate_checkpoint_tree(tree, files, repository.progress)
+    if verified["snapshotRunId"] != metadata["snapshotRunId"]:
+        raise CheckpointIntegrityError("checkpoint snapshot identity changed")
+    verification = {
+        "files": len(files),
+        "logicalBytes": sum(e["size"] for e in files.values()),
+        "verifiedAt": datetime.now(UTC).isoformat(),
+        **verified,
+    }
+    manifest = {
+        "schemaVersion": 1,
+        "artifactEncoding": "sealed",
+        "id": checkpoint_id,
+        "createdAt": metadata["createdAt"],
+        "sourceState": metadata["sourceState"],
+        "label": metadata["label"],
+        "files": files,
+        "verification": verification,
+    }
+    if session:
+        session.remember(repository, manifest, verification, before)
+    repository._publish_manifest(checkpoint_id, manifest)
+    result = {
+        "id": checkpoint_id,
+        "createdAt": metadata["createdAt"],
+        "manifest": str(repository.manifest_path(checkpoint_id)),
+        **verification,
+        "checkpointSeconds": metadata["checkpointSeconds"],
+        "archiveSeconds": round(time.monotonic() - started, 3),
+        "reusedFiles": reused,
+        "writtenBytes": written,
+        "archiveStatus": "verified",
+    }
+    # Publish success before discarding the independent staging tree. If
+    # interrupted here the next invocation can safely complete the cleanup.
+    _write_archive_receipt(directory, manifest, result)
+    if on_verified:
+        on_verified(result)
+    shutil.rmtree(tree)
+    repository._progress("backup-published", **result)
+    return result
 
 
 def _verification_order(repository, files: dict) -> list[tuple[str, dict]]:

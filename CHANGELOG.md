@@ -4,6 +4,17 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.2] - 2026-12-02
+
+### Fixed
+
+- Background backups keep working after the Mac restarts. A restart can change the disk's device number, and backups then stopped at the same recovery point and retried it indefinitely. Files are now compared without the device number.
+- A backlog of recovery points is archived newest first, so a current recovery point appears after one run. A damaged recovery point is set aside with its reason and kept for inspection, and the rest of the queue continues.
+
+### Added
+
+- Data status reports a backup failure when the newest recovery point is more than 24 hours old, with its age and the last error. The readiness response includes the same backup freshness. Its overall status and HTTP code do not change.
+
 ## [1.97.1] - 2026-12-01
 
 ### Fixed

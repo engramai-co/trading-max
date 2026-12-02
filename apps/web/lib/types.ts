@@ -238,7 +238,10 @@ export type HealthResponse = {
   artifactAgeSeconds: number | null;
 };
 
+export type BackupFreshness = ApiSchemas["BackupFreshness"];
+
 export type ReadinessResponse = {
+  backupFreshness?: BackupFreshness | null;
   status: "ready" | "degraded" | "not_ready";
   service: string;
   latestRunId: string | null;

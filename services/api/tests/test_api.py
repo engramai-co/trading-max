@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -17,6 +18,7 @@ from services.api.trading_max_api.credentials import InMemoryCredentialStore
 from services.api.trading_max_api.models import SecuritySearchResult
 from services.api.trading_max_api.provider_runtime import ProviderRuntimeError
 from services.api.trading_max_api.research import ResearchLedger
+from services.api.trading_max_api.routes.system import backup_freshness
 from services.api.trading_max_api.typed_analysis import TypedAnalysisManager
 from services.api.trading_max_api.watchlist import WatchlistStore
 
@@ -530,6 +532,33 @@ def test_research_price_series_is_scoped_and_bounded(
     assert [(marker.date, marker.kind) for marker in result.trade_markers] == [("2026-08-04", "B")]
 
 
+def test_backup_freshness_age_and_running_boundaries(tmp_path):
+    now = datetime(2026, 12, 2, 15, tzinfo=UTC)
+    path = tmp_path / "background-status.json"
+    assert backup_freshness(tmp_path, now).status == "unknown"
+    for age, state, started, expected in [
+        (timedelta(hours=24), "succeeded", timedelta(minutes=1), "fresh"),
+        (timedelta(hours=24, seconds=1), "failed", timedelta(minutes=1), "stale"),
+        (timedelta(days=2), "running", timedelta(minutes=59), "running"),
+        (timedelta(days=2), "running", timedelta(hours=1), "stale"),
+    ]:
+        path.write_text(
+            json.dumps(
+                {
+                    "status": state,
+                    "lastBackup": {"createdAt": (now - age).isoformat()},
+                    "lastSuccessAt": (now - timedelta(minutes=1)).isoformat(),
+                    "startedAt": (now - started).isoformat(),
+                    "error": "synthetic backup error",
+                }
+            )
+        )
+        result = backup_freshness(tmp_path, now)
+        assert result.status == expected
+        assert result.age_seconds == age.total_seconds()
+        assert result.last_error == "synthetic backup error"
+
+
 def test_unconfigured_llm_does_not_block_data_plane_readiness(
     research_root: Path,
     tmp_path: Path,
@@ -551,11 +580,24 @@ def test_unconfigured_llm_does_not_block_data_plane_readiness(
 
     monkeypatch.setattr(TypedAnalysisManager, "latest", missing_analysis)
     monkeypatch.setattr(TypedAnalysisManager, "submit", unavailable_analysis)
+    repository = tmp_path / "backup"
+    repository.mkdir()
+    now = datetime.now(UTC)
+    (repository / "background-status.json").write_text(
+        json.dumps(
+            {
+                "status": "failed",
+                "lastBackup": {"createdAt": (now - timedelta(days=2)).isoformat()},
+                "error": "synthetic backup error",
+            }
+        )
+    )
     app = create_app(
         Settings(
             data_root=tmp_path / "runtime",
             api_token="secret",
             embedded_worker=True,
+            backup_repository=repository,
         ),
         credential_store=InMemoryCredentialStore(),
     )
@@ -565,6 +607,46 @@ def test_unconfigured_llm_does_not_block_data_plane_readiness(
         assert ready.status_code == 200
         assert ready.json()["status"] == "ready"
         assert ready.json()["bootstrapError"] is None
+        freshness = ready.json()["backupFreshness"]
+        assert freshness["status"] == "stale"
+        assert freshness["ageSeconds"] >= 2 * 86_400
+        assert freshness["lastError"] == "synthetic backup error"
+        state_path = repository / "background-status.json"
+
+        def check_optional_problem(expected):
+            response = client.get("/ready")
+            assert response.status_code == 200
+            body = response.json()
+            for field in ("status", "service", "latestRunId", "bootstrapError"):
+                assert body[field] == ready.json()[field]
+            assert body["worker"]["healthy"] is True
+            assert body["queue"] == ready.json()["queue"]
+            assert body["backupFreshness"]["status"] == expected
+            return body["backupFreshness"]
+
+        status = json.loads(state_path.read_bytes())
+        status["error"] = "synthetic path/\ud800"
+        state_path.write_text(json.dumps(status))
+        assert check_optional_problem("stale")["lastError"] == "synthetic path/?"
+
+        for invalid in (b"{invalid", b" " * (1024 * 1024 + 1) + b"{}", b"[" * 10_000):
+            state_path.write_bytes(invalid)
+            check_optional_problem("unknown")
+
+        original_open = os.open
+
+        def unreadable(path, *args, **kwargs):
+            if path == state_path:
+                raise PermissionError("synthetic unreadable background status")
+            return original_open(path, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "open", unreadable)
+            check_optional_problem("unknown")
+        state_path.unlink()
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(state_path)
+            check_optional_problem("unknown")
 
 
 def test_api_recovers_after_worker_publishes_first_snapshot(

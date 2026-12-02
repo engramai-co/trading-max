@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from trading_max.backup_repository import BackupRepository, exclusive_lock
@@ -142,6 +143,28 @@ def test_one_cleanup_batch_can_retire_multiple_shared_runtime_aliases(tmp_path, 
     assert all(not release.exists() for release in releases[:2])
     assert all((release / ".node-runtime/node").read_bytes() == content for release in releases[2:])
     assert pool.read_bytes() == content
+
+
+def test_cleanup_fingerprint_is_stable_when_device_changes(tmp_path, monkeypatch):
+    path = tmp_path / "artifact"
+    path.write_text("synthetic")
+    current = inventory(path)
+    lstat = Path.lstat
+
+    def remounted(target):
+        original = lstat(target)
+        if target != path:
+            return original
+        metadata = {
+            name: getattr(original, name) for name in dir(original) if name.startswith("st_")
+        }
+        metadata["st_dev"] += 1
+        return SimpleNamespace(**metadata)
+
+    monkeypatch.setattr(Path, "lstat", remounted)
+    remounted = inventory(path)
+    assert remounted["portableFingerprint"] == current["portableFingerprint"]
+    assert remounted["fingerprint"] != current["fingerprint"]
 
 
 def test_shared_runtime_content_changes_are_detected_even_with_restored_mtime(tmp_path):

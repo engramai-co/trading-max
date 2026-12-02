@@ -20,6 +20,7 @@ import { useLocale } from "@/components/locale-provider";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
+  backupFailureMessage,
   deriveHealthDecision,
   durationBetween,
   flowVerificationText,
@@ -183,7 +184,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
   const {
     latestRunId, failures, tone, snapshot, stale, queued, running, worker, apiReachable,
     bootstrapIssue, readinessIssue, serviceIssue, serviceErrors, scheduleUnavailable, showStaleHeadline,
-    jobsUnavailable, lastSuccess, snapshotTime, title, subtitle,
+    jobsUnavailable, lastSuccess, snapshotTime, title, subtitle, backupWarning,
   } = statusView;
   const listedJob = data?.jobs.find((j) => j.jobId === selected) ??
     data?.latestTerminalJobs?.find((j) => j.jobId === selected) ??
@@ -426,6 +427,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
               </Tag>
             )}
           </Card>
+          {backupWarning && <Notice tone="warn">{backupWarning}</Notice>}
           {!readOnly && failures.length > 0 && <Notice tone="warn">
             <div className={toolbarClass}>
               <span>
@@ -925,9 +927,10 @@ function summarizeHealthView(
 ) {
   const { readOnly, locale, t, scopeLabel } = options;
   const decision = deriveHealthDecision(data, options);
-  const { tone, snapshot, stale, serviceHealthy, failures, eventFailures, scheduleUnavailable, jobsUnavailable, serviceErrors } = decision;
+  const { tone, snapshot, stale, serviceHealthy, failures, eventFailures, backupFailure, scheduleUnavailable, jobsUnavailable, serviceErrors } = decision;
+  const backupWarning = backupFailure ? backupFailureMessage(backupFailure, locale) : null;
   const staleAge = formatAge(data?.health?.artifactAgeSeconds, locale);
-  const showStaleHeadline = stale && serviceHealthy && !failures.length && !eventFailures.length && tone !== "running";
+  const showStaleHeadline = stale && serviceHealthy && !failures.length && !eventFailures.length && !backupFailure && tone !== "running";
   const title = readOnly && tone === "ready" ? t("演示快照", "Demo snapshot")
     : tone === "setup" ? t("等待首次同步", "Awaiting first sync")
     : tone === "running" ? t("正在更新你的数据", "Your data is updating")
@@ -958,13 +961,14 @@ function summarizeHealthView(
     const sources = event.failures?.map((failure) => failure.source).sort().join(", ");
     liveParts.push([eventSourceLabel(event.kind, t), sourceFailureLabel(event.failedSources, t), sources].filter(Boolean).join(" · "));
   }
+  if (backupWarning) liveParts.push(backupWarning);
   if (scheduleUnavailable) liveParts.push(t("暂时无法读取更新计划。", "Scheduled updates are temporarily unavailable."));
   if (jobsUnavailable) liveParts.push(t("暂时无法读取更新记录。", "Update history is temporarily unavailable."));
   if (serviceErrors.length > 0) liveParts.push(t("暂时无法读取服务状态。", "Service status is temporarily unavailable."));
   if (error) {
     const timeout = isReadTimeout(error);
     return {
-      ...decision, title, subtitle, showStaleHeadline,
+      ...decision, title, subtitle, showStaleHeadline, backupWarning,
       semanticKey: timeout ? "error:timeout" : "error:unavailable",
       liveMessage: timeout
         ? t("数据请求超时", "Data request timed out")
@@ -973,5 +977,5 @@ function summarizeHealthView(
   }
   const liveMessage = locale === "zh" ? liveParts.join(" ")
     : liveParts.map((part) => part.replace(/\.$/, "")).join(". ");
-  return { ...decision, title, subtitle, showStaleHeadline, liveMessage };
+  return { ...decision, title, subtitle, showStaleHeadline, backupWarning, liveMessage };
 }

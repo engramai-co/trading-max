@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { activityState } from "@/workspace/desktop-status";
 
 import {
+  backupFailureMessage,
   deriveHealthDecision,
   durationBetween,
   formatDuration,
@@ -182,6 +183,32 @@ describe("health status model", () => {
 
   it("reports a healthy backend as ready", () => {
     expect(tone(details())).toBe("ready");
+  });
+
+  it.each([
+    ["fresh", 3600, "ready"],
+    ["stale", 172800, "degraded"],
+    ["running", 172800, "ready"],
+  ] as const)("shows backup failure only with %s freshness", (status, ageSeconds, expectedTone) => {
+    const data = details();
+    const decision = deriveHealthDecision({
+      ...data,
+      readiness: {
+        ...data.readiness!,
+        backupFreshness: { status, ageSeconds, lastError: "synthetic backup error" },
+      },
+    });
+    expect(decision.tone).toBe(expectedTone);
+    if (status === "stale") {
+      expect(backupFailureMessage(decision.backupFailure!, "en")).toBe(
+        "Backup is overdue. The latest recovery point is 2d old. Last error: synthetic backup error",
+      );
+      expect(backupFailureMessage(decision.backupFailure!, "zh")).toBe(
+        "备份已过期。最近的恢复点距今 2 天。 最近一次错误：synthetic backup error",
+      );
+    } else {
+      expect(decision.backupFailure).toBeNull();
+    }
   });
 
   it("reports an active full account job as running", () => {

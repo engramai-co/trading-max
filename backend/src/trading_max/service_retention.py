@@ -49,6 +49,7 @@ def inventory(path: Path) -> dict:
     if path.is_symlink():
         raise ValueError("cleanup target must not be a symlink")
     digest = hashlib.sha256()
+    portable = hashlib.sha256()
     size = files = 0
     seen = set()
     paths = [path]
@@ -70,29 +71,31 @@ def inventory(path: Path) -> dict:
             # can retire multiple aliases without weakening tamper detection.
             with item.open("rb") as stream:
                 content_digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        digest.update(
-            json.dumps(
-                [
-                    str(item.relative_to(path)),
-                    info.st_dev,
-                    info.st_ino,
-                    info.st_mode,
-                    info.st_size,
-                    info.st_mtime_ns,
-                    None if shared_immutable else info.st_ctime_ns,
-                    info.st_uid,
-                    info.st_gid,
-                    content_digest,
-                    str(item.readlink()) if item.is_symlink() else None,
-                ]
-            ).encode()
-        )
+        name = str(item.relative_to(path))
+        metadata = [
+            info.st_ino,
+            info.st_mode,
+            info.st_size,
+            info.st_mtime_ns,
+            None if shared_immutable else info.st_ctime_ns,
+            info.st_uid,
+            info.st_gid,
+            content_digest,
+            str(item.readlink()) if item.is_symlink() else None,
+        ]
+        digest.update(json.dumps([name, info.st_dev, *metadata]).encode())
+        portable.update(json.dumps([name, *metadata]).encode())
         identity = (info.st_dev, info.st_ino)
         if stat.S_ISREG(info.st_mode) and identity not in seen:
             size += info.st_size
             files += 1
             seen.add(identity)
-    return {"fingerprint": digest.hexdigest(), "bytes": size, "files": files}
+    return {
+        "fingerprint": digest.hexdigest(),
+        "portableFingerprint": portable.hexdigest(),
+        "bytes": size,
+        "files": files,
+    }
 
 
 def retained_dates(
@@ -599,7 +602,8 @@ class ServiceRetention:
             if item["path"] in selected_paths:
                 raise ValueError("duplicate cleanup target")
             actual = inventory(self.service / item["path"])
-            if any(actual[key] != item[key] for key in actual):
+            fingerprint = "portableFingerprint" if "portableFingerprint" in item else "fingerprint"
+            if any(actual[key] != item[key] for key in (fingerprint, "bytes", "files")):
                 raise ValueError("cleanup target changed; generate a new plan")
             selected.append(item)
             selected_paths.add(item["path"])
@@ -655,7 +659,10 @@ class ServiceRetention:
         parents = set()
         for record in journal["items"]:
             source = self.service / record["path"]
-            if inventory(source)["fingerprint"] != record["fingerprint"]:
+            fingerprint = (
+                "portableFingerprint" if "portableFingerprint" in record else "fingerprint"
+            )
+            if inventory(source)[fingerprint] != record[fingerprint]:
                 raise ValueError("cleanup target changed immediately before removal")
             source.rename(record["quarantine"])
             parents.add(source.parent)

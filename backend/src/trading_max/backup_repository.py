@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import tarfile
 import tempfile
 import time
@@ -72,6 +73,27 @@ def atomic_json(path: Path, value: dict) -> None:
     atomic_bytes(path, json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
 
 
+def read_background_status(root: Path, *, max_bytes: int | None = None) -> dict:
+    path = root / "background-status.json"
+    if path.is_symlink():
+        raise ValueError("backup status must not be a symlink")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_BINARY", 0)
+    try:
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ValueError("backup status must be a regular file")
+            raw = stream.read() if max_bytes is None else stream.read(max_bytes + 1)
+    except FileNotFoundError:
+        return {}
+    if max_bytes is not None and len(raw) > max_bytes:
+        raise ValueError("backup status exceeds the read limit")
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise ValueError("invalid backup status")
+    return value
+
+
 def _safe_relative(value: str) -> Path:
     path = PurePosixPath(value)
     if not value or path.is_absolute() or ".." in path.parts or "\\" in value or ":" in value:
@@ -89,7 +111,21 @@ def _safe_relative(value: str) -> Path:
 
 def _stamp(path: Path) -> list[int]:
     info = path.stat()
-    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+    return [info.st_dev, *_persistent_stamp(info)]
+
+
+def _persistent_stamp(info: os.stat_result) -> list[int]:
+    # Device numbers can change when the same volume is mounted again.
+    return [info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
+def _normalize_stamp(value, expected_length: int = 4):
+    """Accept the legacy device prefix and keep any format-specific suffix."""
+    if not isinstance(value, list):
+        return None
+    if len(value) == expected_length + 1:
+        return value[1:]
+    return value if len(value) == expected_length else None
 
 
 class BackupRepository:
@@ -511,6 +547,7 @@ class BackupRepository:
                             list(source_artifacts.packs.location("artifact/" + source.name)),
                         ]
                     )
+                portable_stamp = stamp[1:]
                 cache_key = str(source)
                 cached = catalog.get(cache_key)
                 logical_artifact = (
@@ -548,6 +585,13 @@ class BackupRepository:
                                 ]
                             )
                         stamp.append(hashlib.sha256(json.dumps(closure).encode()).hexdigest())
+                        portable_closure = [
+                            [logical, physical, file_stamp[1:], location]
+                            for logical, physical, file_stamp, location in closure
+                        ]
+                        portable_stamp.append(
+                            hashlib.sha256(json.dumps(portable_closure).encode()).hexdigest()
+                        )
                 immutable = (
                     relative.startswith("artifacts/sha256/")
                     and bool(re.fullmatch(r"[0-9a-f]{64}(\.meta\.json)?", source.name))
@@ -558,7 +602,13 @@ class BackupRepository:
                 if (
                     immutable
                     and cached
-                    and cached.get("stamp") == stamp
+                    and (
+                        cached.get("portableStamp") == portable_stamp
+                        if "portableStamp" in cached
+                        else cached.get("stamp") == stamp
+                        or _normalize_stamp(cached.get("stamp"), len(portable_stamp))
+                        == portable_stamp
+                    )
                     and cached.get("artifactEncoding", "physical") == encoding
                     and self.has_blob(cached["file"]["sha256"])
                 ):
@@ -573,6 +623,7 @@ class BackupRepository:
                 if immutable:
                     next_catalog[cache_key] = {
                         "stamp": stamp,
+                        "portableStamp": portable_stamp,
                         "file": entry,
                         "artifactEncoding": encoding,
                     }
