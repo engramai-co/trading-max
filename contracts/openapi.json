@@ -2920,6 +2920,47 @@
         "title": "AutomationSettingsUpdate",
         "type": "object"
       },
+      "BackupFreshness": {
+        "properties": {
+          "ageSeconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ageseconds"
+          },
+          "lastError": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lasterror"
+          },
+          "status": {
+            "enum": [
+              "fresh",
+              "stale",
+              "running",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "BackupFreshness",
+        "type": "object"
+      },
       "BaselineSelection": {
         "additionalProperties": false,
         "properties": {
@@ -19725,6 +19766,16 @@
       },
       "ReadinessResponse": {
         "properties": {
+          "backupFreshness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BackupFreshness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "bootstrapError": {
             "anyOf": [
               {
@@ -30373,7 +30424,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.97.1"
+    "version": "1.97.2"
   },
   "openapi": "3.1.0",
   "paths": {

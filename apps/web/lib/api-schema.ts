@@ -2779,6 +2779,18 @@ export interface components {
             /** Researchenabled */
             researchEnabled?: boolean | null;
         };
+        /** BackupFreshness */
+        BackupFreshness: {
+            /** Ageseconds */
+            ageSeconds?: number | null;
+            /** Lasterror */
+            lastError?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "fresh" | "stale" | "running" | "unknown";
+        };
         /** BaselineSelection */
         BaselineSelection: {
             /** Modelid */
@@ -7838,6 +7850,7 @@ export interface components {
         };
         /** ReadinessResponse */
         ReadinessResponse: {
+            backupFreshness?: components["schemas"]["BackupFreshness"] | null;
             /** Bootstraperror */
             bootstrapError?: string | null;
             /** Latestrunid */

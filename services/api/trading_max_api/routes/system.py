@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -17,6 +18,7 @@ from trading_max.analytics.review_evidence import (
     ReviewRules,
 )
 from trading_max.application.decision_stages import REVIEW_EVIDENCE_KEY
+from trading_max.backup_repository import read_background_status
 from trading_max.infrastructure import SnapshotIntegrityError
 from trading_max.research.calendars.refresh import MACRO_KEY, MACRO_STATUS_KEY
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
@@ -50,7 +52,7 @@ from ..dashboard_models import (
 from ..etf_snapshot import read_etf_detail, read_etf_portfolio
 from ..history_projection import HistoryRange, HistoryScope, project_intraday, scope_points
 from ..history_reader import HistorySnapshot, daily_nav
-from ..models import HealthResponse, ReadinessResponse, SnapshotManifest
+from ..models import BackupFreshness, HealthResponse, ReadinessResponse, SnapshotManifest
 from ..projections.broker import positions_observed_at
 from ..projections.day_change import within_trading_days
 from ..projections.values import number_value
@@ -379,6 +381,51 @@ def health(request: Request) -> HealthResponse:
     )
 
 
+def _elapsed(now: datetime, value: object) -> timedelta | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        instant = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return now - instant if instant.utcoffset() is not None else None
+
+
+def backup_freshness(root: Path | None, now: datetime) -> BackupFreshness | None:
+    if root is None:
+        return None
+    try:
+        status = read_background_status(root, max_bytes=1024 * 1024)
+        last_backup = status.get("lastBackup")
+        created_at = last_backup.get("createdAt") if isinstance(last_backup, dict) else None
+        age = _elapsed(now, created_at or status.get("lastSuccessAt"))
+        run_age = _elapsed(now, status.get("startedAt"))
+    except (OSError, ValueError, RecursionError, OverflowError):
+        return BackupFreshness(status="unknown")
+    running = (
+        status.get("status") == "running"
+        and run_age is not None
+        and timedelta(0) <= run_age < timedelta(hours=1)
+    )
+    freshness = (
+        "running"
+        if running
+        else "unknown"
+        if age is None
+        else "stale"
+        if age > timedelta(hours=24)
+        else "fresh"
+    )
+    error = status.get("lastError") or status.get("error")
+    return BackupFreshness(
+        status=freshness,
+        age_seconds=max(0, age.total_seconds()) if age is not None else None,
+        last_error=error[:500].encode("utf-8", errors="replace").decode("utf-8")
+        if isinstance(error, str)
+        else None,
+    )
+
+
 @router.get("/ready", response_model=ReadinessResponse)
 def readiness(request: Request) -> ReadinessResponse:
     store = app_service(request, "store")
@@ -395,6 +442,9 @@ def readiness(request: Request) -> ReadinessResponse:
         bootstrap_error=bootstrap_error,
         worker=worker_health,
         queue=queue_health,
+        backup_freshness=backup_freshness(
+            getattr(app_service(request, "settings"), "backup_repository", None), datetime.now(UTC)
+        ),
     )
 
 
