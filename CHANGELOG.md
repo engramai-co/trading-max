@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.12] - 2026-12-03
+
+### Added
+
+- Data status shows the version, commit and build time of the web app, the API and each worker, with each worker's lease, heartbeat age per lane and the oldest queued job per lane. A mixed deployment is flagged once the differing components have been running for more than 30 seconds. Components that do not report a value show it as not reported.
+- The health response includes the same build identities. Readiness and HTTP status codes are unchanged.
+
 ## [1.97.11] - 2026-12-03
 
 ### Fixed

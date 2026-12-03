@@ -1,4 +1,269 @@
-import type { BackupFreshness, HealthDetails, RefreshJob, RefreshState } from "@/lib/types";
+import type {
+  BackupFreshness,
+  HealthDetails,
+  HealthWorker,
+  RefreshJob,
+  RefreshState,
+  RuntimeComponentStatus,
+  SqliteRuntimeStatus,
+} from "@/lib/types";
+
+export const DEPLOY_VERSION_GRACE_SECONDS = 30;
+const DEPLOY_CLOCK_SKEW_TOLERANCE_MS = 5_000;
+
+export type DeploymentVersionStatus = "matched" | "settling" | "mismatch" | "unknown";
+
+export type DeploymentComponentRecord = {
+  kind: "web" | "api" | "worker";
+  id: string;
+  pid?: number | null;
+  live: boolean;
+  version: string | null;
+  gitCommit: string | null;
+  buildTime: string | null;
+  startedAt: string | null;
+  status: string | null;
+  healthy: boolean | null;
+  leaseSeconds: number | null;
+  sqlite: SqliteRuntimeStatus | null;
+};
+
+export type DeploymentVersionSummary = {
+  status: DeploymentVersionStatus;
+  mismatch: boolean;
+  settling: boolean;
+  components: DeploymentComponentRecord[];
+  identifiableCount: number;
+  missingMetadataIds: string[];
+  graceRemainingSeconds: number | null;
+};
+
+function cleanMeta(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function normalizeVersionValue(value: string): string {
+  return value.trim().replace(/^v(?=\d)/i, "");
+}
+
+function normalizeCommitValue(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function workersList(details: HealthDetails | null | undefined): HealthWorker[] {
+  const workers = details?.health?.workers;
+  if (Array.isArray(workers) && workers.length > 0) return workers;
+  const fallback = details?.health?.worker ?? details?.readiness?.worker;
+  return fallback ? [fallback] : [];
+}
+
+function isWorkerLive(worker: HealthWorker): boolean {
+  if (worker.status === "stopped" || worker.status === "stopping") return false;
+  const mainLane = worker.lanes?.find((lane) => lane.lane === "main");
+  if (mainLane) {
+    if (mainLane.status === "stopped" || mainLane.status === "stopping") return false;
+    if (!mainLane.healthy) return false;
+    // Guard synthetic fixtures where worker.healthy was set false without updating lanes.
+    if (worker.healthy === false && worker.live_healthy !== false) return false;
+    return true;
+  }
+  if (worker.lanes && worker.lanes.length > 0) {
+    return false;
+  }
+  if (worker.healthy) return true;
+  return (
+    worker.live_healthy === false &&
+    (worker.status === "starting" || worker.status === "idle" || worker.status === "running") &&
+    worker.age_seconds != null &&
+    worker.age_seconds <= 120
+  );
+}
+
+function componentsDiffer(
+  left: DeploymentComponentRecord,
+  right: DeploymentComponentRecord,
+): boolean {
+  if (
+    left.version !== null &&
+    right.version !== null &&
+    normalizeVersionValue(left.version) !== normalizeVersionValue(right.version)
+  ) {
+    return true;
+  }
+  if (
+    left.gitCommit !== null &&
+    right.gitCommit !== null &&
+    normalizeCommitValue(left.gitCommit) !== normalizeCommitValue(right.gitCommit)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function componentFromRuntime(
+  kind: "web" | "api",
+  id: string,
+  runtime: RuntimeComponentStatus | null | undefined,
+  sqlite: SqliteRuntimeStatus | null = null,
+  includeEmpty = false,
+): DeploymentComponentRecord | null {
+  if (!runtime && !sqlite && !includeEmpty) return null;
+  return {
+    kind,
+    id,
+    live: true,
+    version: cleanMeta(runtime?.version),
+    gitCommit: cleanMeta(runtime?.gitCommit),
+    buildTime: cleanMeta(runtime?.buildTime),
+    startedAt: cleanMeta(runtime?.startedAt),
+    status: "active",
+    healthy: true,
+    leaseSeconds: null,
+    sqlite,
+  };
+}
+
+export function evaluateDeploymentVersions(
+  details: HealthDetails | null | undefined,
+): DeploymentVersionSummary {
+  const health = details?.health;
+  const readiness = details?.readiness;
+  const webRuntime = details?.web ?? health?.web ?? null;
+  const apiRuntime = health?.api ?? null;
+  const apiSqlite = health?.sqlite ?? readiness?.sqlite ?? null;
+  const apiAnswered = Boolean(health || readiness);
+  const components: DeploymentComponentRecord[] = [];
+
+  const webRecord = componentFromRuntime("web", "web", webRuntime);
+  if (webRecord) components.push(webRecord);
+
+  const apiRecord = componentFromRuntime("api", "api", apiRuntime, apiSqlite, apiAnswered);
+  if (apiRecord) components.push(apiRecord);
+
+  for (const worker of workersList(details)) {
+    components.push({
+      kind: "worker",
+      id: worker.worker_id || "worker",
+      pid: worker.pid ?? null,
+      live: isWorkerLive(worker),
+      version: cleanMeta(worker.version),
+      gitCommit: cleanMeta(worker.git_commit),
+      buildTime: cleanMeta(worker.build_time),
+      startedAt: cleanMeta(worker.started_at),
+      status: worker.status ?? null,
+      healthy: worker.healthy,
+      leaseSeconds: worker.lease_seconds ?? null,
+      sqlite: worker.sqlite ?? null,
+    });
+  }
+
+  const activeComponents = components.filter((item) => item.live);
+  const identifiable = activeComponents.filter(
+    (item) => item.version !== null || item.gitCommit !== null,
+  );
+  const missingMetadataIds = activeComponents
+    .filter((item) => item.version === null && item.gitCommit === null)
+    .map((item) => item.id);
+
+  // 1. Confirmed conflicts across live components always take precedence, with
+  // the 30-second grace bound specifically to the pairs that differ.
+  const differingPairs: Array<[DeploymentComponentRecord, DeploymentComponentRecord]> = [];
+  for (let i = 0; i < identifiable.length; i += 1) {
+    for (let j = i + 1; j < identifiable.length; j += 1) {
+      if (componentsDiffer(identifiable[i], identifiable[j])) {
+        differingPairs.push([identifiable[i], identifiable[j]]);
+      }
+    }
+  }
+
+  if (differingPairs.length > 0) {
+    const checkedMs = Date.parse(details?.checkedAt ?? "");
+    const referenceNowMs = Number.isFinite(checkedMs) ? checkedMs : Date.now();
+    const remainingSeconds: number[] = [];
+
+    for (const [left, right] of differingPairs) {
+      const pairStartedMs = [
+        Date.parse(left.startedAt ?? ""),
+        Date.parse(right.startedAt ?? ""),
+      ].filter(Number.isFinite);
+      if (pairStartedMs.length === 0) {
+        return {
+          status: "mismatch",
+          mismatch: true,
+          settling: false,
+          components,
+          identifiableCount: identifiable.length,
+          missingMetadataIds,
+          graceRemainingSeconds: 0,
+        };
+      }
+      const newestStartedMs = Math.max(...pairStartedMs);
+      const elapsedMs = referenceNowMs - newestStartedMs;
+      const withinGrace =
+        elapsedMs >= -DEPLOY_CLOCK_SKEW_TOLERANCE_MS &&
+        elapsedMs <= DEPLOY_VERSION_GRACE_SECONDS * 1000;
+      if (!withinGrace) {
+        return {
+          status: "mismatch",
+          mismatch: true,
+          settling: false,
+          components,
+          identifiableCount: identifiable.length,
+          missingMetadataIds,
+          graceRemainingSeconds: 0,
+        };
+      }
+      const clampedElapsedSeconds = Math.max(0, elapsedMs / 1000);
+      remainingSeconds.push(
+        Math.max(1, Math.ceil(DEPLOY_VERSION_GRACE_SECONDS - clampedElapsedSeconds)),
+      );
+    }
+
+    return {
+      status: "settling",
+      mismatch: false,
+      settling: true,
+      components,
+      identifiableCount: identifiable.length,
+      missingMetadataIds,
+      graceRemainingSeconds: Math.min(...remainingSeconds),
+    };
+  }
+
+  // 2. Without confirmed conflicts, only report matched when web and api are
+  // present, >= 2 active components exist, and every active component reports
+  // comparable version+commit.
+  const allComparable =
+    webRecord !== null &&
+    apiRecord !== null &&
+    activeComponents.length >= 2 &&
+    missingMetadataIds.length === 0 &&
+    activeComponents.every((item) => item.version !== null && item.gitCommit !== null);
+
+  if (!allComparable) {
+    return {
+      status: "unknown",
+      mismatch: false,
+      settling: false,
+      components,
+      identifiableCount: identifiable.length,
+      missingMetadataIds,
+      graceRemainingSeconds: null,
+    };
+  }
+
+  return {
+    status: "matched",
+    mismatch: false,
+    settling: false,
+    components,
+    identifiableCount: identifiable.length,
+    missingMetadataIds,
+    graceRemainingSeconds: null,
+  };
+}
 
 export type HealthTone =
   | "setup"
@@ -274,9 +539,11 @@ export function deriveHealthDecision(
   ) ? bootstrapError : null;
   const serviceHealthy = apiReachable && worker?.healthy === true && !bootstrapIssue &&
     (setup || firstSync || (readiness?.status === "ready" && latestRunId !== null));
+  const versions = evaluateDeploymentVersions(details);
+  const versionMismatch = versions.mismatch;
   const tone: HealthTone = !details ? "unknown"
     : backendUnavailable && !health && !readiness && !details.refresh ? "unavailable"
-    : !serviceHealthy || errors.length || failures.length || eventFailures.length || backupFailure ? "degraded"
+    : !serviceHealthy || errors.length || failures.length || eventFailures.length || backupFailure || versionMismatch ? "degraded"
     : setup ? "setup"
     : activeFullJob || queued > 0 || running > 0 ? "running"
     : "ready";
@@ -293,6 +560,7 @@ export function deriveHealthDecision(
   const serviceIssue = !serviceHealthy || serviceErrors.length > 0;
   const semanticKey = details && JSON.stringify([
     tone, snapshot, stale, apiReachable, readinessIssue, worker?.healthy, Boolean(bootstrapIssue),
+    versionMismatch,
     failures.map((job) => job.scope + ":" + job.status).sort(),
     eventFailures.map((event) => [
       event.kind, event.failedSources, event.failures?.map((failure) => failure.source).sort(),
@@ -303,6 +571,7 @@ export function deriveHealthDecision(
   return {
     latestRunId, failures, tone, snapshot, stale, snapshotTime, queued, running, worker,
     apiReachable, readinessIssue, bootstrapIssue, serviceHealthy, serviceIssue, serviceErrors, eventFailures, backupFailure,
+    versions, versionMismatch,
     scheduleUnavailable, jobsUnavailable, lastSuccess: queue?.last_success_at, semanticKey,
   };
 }

@@ -1,0 +1,111 @@
+import { lstatSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
+describe("web runtime telemetry publisher", () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("publishes running web metadata and marks stopped only for matching pid/startedAt", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "tm-web-runtime-"));
+    tempDirs.push(root);
+
+    vi.resetModules();
+    vi.doMock("./web-build", () => ({
+      webBuildId: "build-uuid-123",
+      webBuildVersion: "1.97.10",
+      webBuildCommit: "1111222233334444555566667777888899990000",
+      webBuildTime: "2026-12-03T07:00:00Z",
+      webBuildHeader: "x-trading-max-web-build",
+    }));
+    vi.stubEnv("TRADING_MAX_DATA_ROOT", root);
+
+    const { startWebRuntimeTelemetry } = await import("./web-runtime-server");
+    const signalSpy = vi.spyOn(process, "once");
+
+    startWebRuntimeTelemetry();
+
+    const filePath = path.join(root, "runtime", "web-runtime.json");
+    const payload = JSON.parse(readFileSync(filePath, "utf8")) as Record<string, unknown>;
+    expect(payload.schema).toBe(1);
+    expect(payload.status).toBe("running");
+    expect(payload.pid).toBe(process.pid);
+    expect(payload.version).toBe("1.97.10");
+    expect(payload.git_commit).toBe("1111222233334444555566667777888899990000");
+    expect(payload.build_time).toBe("2026-12-03T07:00:00Z");
+    expect(payload.build_id).toBe("build-uuid-123");
+
+    const sigtermHandler = signalSpy.mock.calls.find(([event]) => event === "SIGTERM")?.[1] as
+      | (() => void)
+      | undefined;
+    expect(typeof sigtermHandler).toBe("function");
+
+    // If a newer web process replaced web-runtime.json, our exit handler must not overwrite it.
+    writeFileSync(
+      filePath,
+      JSON.stringify({ ...payload, pid: process.pid + 100, started_at: "2099-01-01T00:00:00Z" }),
+      "utf8",
+    );
+    sigtermHandler?.();
+    const preserved = JSON.parse(readFileSync(filePath, "utf8")) as Record<string, unknown>;
+    expect(preserved.status).toBe("running");
+    expect(preserved.pid).toBe(process.pid + 100);
+    signalSpy.mockRestore();
+
+    // When the file still belongs to us, a clean stop marks it stopped.
+    vi.resetModules();
+    vi.doMock("./web-build", () => ({
+      webBuildId: "build-uuid-123",
+      webBuildVersion: "1.97.10",
+      webBuildCommit: "1111222233334444555566667777888899990000",
+      webBuildTime: "2026-12-03T07:00:00Z",
+      webBuildHeader: "x-trading-max-web-build",
+    }));
+    const { startWebRuntimeTelemetry: startAgain } = await import("./web-runtime-server");
+    const signalSpy2 = vi.spyOn(process, "once");
+    startAgain();
+    const sigtermHandler2 = signalSpy2.mock.calls.find(([event]) => event === "SIGTERM")?.[1] as
+      | (() => void)
+      | undefined;
+    sigtermHandler2?.();
+    const stoppedPayload = JSON.parse(readFileSync(filePath, "utf8")) as Record<string, unknown>;
+    expect(stoppedPayload.status).toBe("stopped");
+    signalSpy2.mockRestore();
+  });
+
+  it("refuses symlink runtime targets", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "tm-web-symlink-"));
+    tempDirs.push(root);
+    const outside = path.join(root, "outside.json");
+    writeFileSync(outside, '{"untouched":true}', "utf8");
+    const runtimeDir = path.join(root, "runtime");
+    mkdirSync(runtimeDir, { recursive: true });
+    symlinkSync(outside, path.join(runtimeDir, "web-runtime.json"));
+
+    vi.resetModules();
+    vi.doMock("./web-build", () => ({
+      webBuildId: "build-uuid-123",
+      webBuildVersion: "1.97.10",
+      webBuildCommit: "1111222233334444555566667777888899990000",
+      webBuildTime: "2026-12-03T07:00:00Z",
+      webBuildHeader: "x-trading-max-web-build",
+    }));
+    vi.stubEnv("TRADING_MAX_DATA_ROOT", root);
+
+    const { startWebRuntimeTelemetry } = await import("./web-runtime-server");
+    startWebRuntimeTelemetry();
+
+    expect(lstatSync(path.join(runtimeDir, "web-runtime.json")).isSymbolicLink()).toBe(true);
+    expect(readFileSync(outside, "utf8")).toBe('{"untouched":true}');
+  });
+});

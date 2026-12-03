@@ -227,6 +227,43 @@ class SqliteRuntimeStatus(ApiModel):
     ]
 
 
+class RuntimeComponentStatus(ApiModel):
+    """Build and process identity for a running service component."""
+
+    version: str | None = None
+    git_commit: str | None = None
+    build_time: str | None = None
+    started_at: datetime | None = None
+    build_id: str | None = None
+
+
+class WorkerLaneHealth(BaseModel):
+    """Heartbeat and lease telemetry for a single worker execution lane."""
+
+    model_config = ConfigDict(extra="allow")
+
+    lane: str
+    worker_id: str
+    status: str | None = None
+    healthy: bool
+    started_at: datetime | None = None
+    last_seen_at: datetime | None = None
+    age_seconds: float | None = None
+    current_job_id: str | None = None
+    lease_seconds: int | None = None
+    triggers: list[str] | None = None
+
+
+class QueueLaneHealth(ApiModel):
+    """Queued and running counts plus oldest queued age per worker lane."""
+
+    lane: str
+    queued: int = 0
+    running: int = 0
+    oldest_queued_at: datetime | None = None
+    oldest_queued_age_seconds: float | None = None
+
+
 class WorkerHealth(BaseModel):
     """Read-only heartbeat status for the embedded or external worker."""
 
@@ -245,6 +282,11 @@ class WorkerHealth(BaseModel):
     live_status: str | None = None
     live_healthy: bool | None = None
     sqlite: SqliteRuntimeStatus | None = None
+    version: str | None = None
+    git_commit: str | None = None
+    build_time: str | None = None
+    lease_seconds: int | None = None
+    lanes: list[WorkerLaneHealth] = Field(default_factory=list)
 
 
 class HealthResponse(ApiModel):
@@ -256,7 +298,11 @@ class HealthResponse(ApiModel):
     active_job_id: str | None = None
     write_auth_enabled: bool
     queue: dict[str, Any] = Field(default_factory=dict)
+    queue_lanes: list[QueueLaneHealth] = Field(default_factory=list)
     worker: WorkerHealth | None = None
+    workers: list[WorkerHealth] = Field(default_factory=list)
+    api: RuntimeComponentStatus | None = None
+    web: RuntimeComponentStatus | None = None
     artifact_age_seconds: float | None = None
     sqlite: SqliteRuntimeStatus | None = None
 

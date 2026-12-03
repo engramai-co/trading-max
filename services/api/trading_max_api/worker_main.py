@@ -7,7 +7,7 @@ import os
 import signal
 import threading
 
-from trading_max.infrastructure import get_sqlite_runtime_info
+from trading_max.infrastructure import get_runtime_build_info, get_sqlite_runtime_info
 
 from .artifacts import ArtifactStore
 from .broker_runtime import broker_profiles_loader
@@ -38,6 +38,16 @@ def _run_typed_worker(settings: Settings) -> None:
             "sqlite_status": sqlite_info.status,
             "sqlite_allowed": sqlite_info.allowed,
             "sqlite_reason": sqlite_info.reason,
+        },
+    )
+    runtime_build = get_runtime_build_info()
+    LOGGER.info(
+        "worker runtime build",
+        extra={
+            "app_version": runtime_build.version,
+            "git_commit": runtime_build.git_commit,
+            "build_time": runtime_build.build_time,
+            "lease_seconds": settings.worker_lease_seconds,
         },
     )
     store = ArtifactStore(settings.data_root)

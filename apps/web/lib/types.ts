@@ -211,6 +211,15 @@ export type HealthQueue = {
   last_success_at: string | null;
 };
 
+/** Build and process identity for a running service component. */
+export type RuntimeComponentStatus = ApiSchemas["RuntimeComponentStatus"];
+
+/** Heartbeat and lease telemetry for a single worker execution lane. */
+export type WorkerLaneHealth = ApiSchemas["WorkerLaneHealth"];
+
+/** Queued/running counts and oldest queued age per worker lane. */
+export type QueueLaneHealth = ApiSchemas["QueueLaneHealth"];
+
 /** Read-only heartbeat information for the embedded or external worker. */
 export type HealthWorker = {
   worker_id: string;
@@ -227,6 +236,11 @@ export type HealthWorker = {
   live_healthy?: boolean | null;
   /** Absent from services that predate SQLite runtime reporting. */
   sqlite?: SqliteRuntimeStatus | null;
+  version?: string | null;
+  git_commit?: string | null;
+  build_time?: string | null;
+  lease_seconds?: number | null;
+  lanes?: WorkerLaneHealth[];
 };
 
 export type SqliteRuntimeStatus = ApiSchemas["SqliteRuntimeStatus"];
@@ -240,7 +254,11 @@ export type HealthResponse = {
   activeJobId: string | null;
   writeAuthEnabled: boolean;
   queue: HealthQueue;
+  queueLanes?: QueueLaneHealth[];
   worker: HealthWorker | null;
+  workers?: HealthWorker[];
+  api?: RuntimeComponentStatus | null;
+  web?: RuntimeComponentStatus | null;
   artifactAgeSeconds: number | null;
   sqlite?: SqliteRuntimeStatus | null;
 };
@@ -288,6 +306,7 @@ export type HealthDetails = {
   latestTerminalJobs?: RefreshJob[];
   /** Seven days of finished updates; null when the service does not report them. */
   outcomes?: JobOutcomes | null;
+  web?: RuntimeComponentStatus | null;
   errors: HealthProbeError[];
 };
 

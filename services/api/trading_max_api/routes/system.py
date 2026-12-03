@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import os
+import socket
 import sqlite3
+import stat
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -24,7 +28,11 @@ from trading_max.backup_repository import (
     parse_bounded_utc,
     read_background_status,
 )
-from trading_max.infrastructure import SnapshotIntegrityError, get_sqlite_runtime_info
+from trading_max.infrastructure import (
+    SnapshotIntegrityError,
+    get_runtime_build_info,
+    get_sqlite_runtime_info,
+)
 from trading_max.physical_recovery import latest_verified_manifest
 from trading_max.research.calendars.refresh import MACRO_KEY, MACRO_STATUS_KEY
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
@@ -62,6 +70,7 @@ from ..models import (
     BackupFreshness,
     HealthResponse,
     ReadinessResponse,
+    RuntimeComponentStatus,
     SnapshotManifest,
     SqliteRuntimeStatus,
 )
@@ -74,6 +83,12 @@ router = APIRouter()
 
 _EMPTY_STORE_BOOTSTRAP_ERROR = "FileNotFoundError: no typed snapshot has been published"
 _PORTFOLIO_TIME_ZONE = ZoneInfo("Europe/London")
+_WEB_RUNTIME_FILENAME = "web-runtime.json"
+_MAX_WEB_RUNTIME_BYTES = 64 * 1024
+_WEB_HEARTBEAT_MAX_AGE_SECONDS = 120
+_WEB_HEARTBEAT_MAX_FUTURE_SKEW_SECONDS = 5
+_MAX_WEB_FIELD_CHARS = 128
+_MAX_WEB_PID = 2**31 - 1
 
 
 def researched_holdings(holdings) -> set[str]:
@@ -377,6 +392,111 @@ def _sqlite_runtime_status() -> SqliteRuntimeStatus:
     )
 
 
+def _api_runtime_status(request: Request) -> RuntimeComponentStatus:
+    build_info = getattr(request.app.state, "build_info", None)
+    if build_info is None:
+        build_info = get_runtime_build_info()
+    started_at = getattr(request.app.state, "started_at", None)
+    return RuntimeComponentStatus(
+        version=build_info.version,
+        git_commit=build_info.git_commit,
+        build_time=build_info.build_time,
+        started_at=started_at,
+    )
+
+
+def _clean_runtime_field(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    return stripped[:_MAX_WEB_FIELD_CHARS] if stripped else None
+
+
+def _parse_web_utc(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+        if parsed.utcoffset() is None:
+            return None
+        return parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _process_alive(pid: int) -> bool:
+    if pid <= 0 or pid > _MAX_WEB_PID:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except (OSError, OverflowError):
+        return False
+    return True
+
+
+def _web_runtime_status(request: Request) -> RuntimeComponentStatus | None:
+    settings = app_service(request, "settings")
+    data_root = getattr(settings, "data_root", None)
+    if not isinstance(data_root, Path):
+        return None
+    path = data_root / "runtime" / _WEB_RUNTIME_FILENAME
+    try:
+        if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+            return None
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        flags |= getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            file_stat = os.fstat(stream.fileno())
+            if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_size > _MAX_WEB_RUNTIME_BYTES:
+                return None
+            raw = stream.read(_MAX_WEB_RUNTIME_BYTES + 1)
+        if len(raw) > _MAX_WEB_RUNTIME_BYTES:
+            return None
+        payload = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError, TypeError, RecursionError):
+        return None
+    if not isinstance(payload, dict) or payload.get("schema") != 1:
+        return None
+    if payload.get("status") != "running":
+        return None
+    pid = payload.get("pid")
+    if type(pid) is not int or pid <= 0 or pid > _MAX_WEB_PID:
+        return None
+    host = _clean_runtime_field(payload.get("host"))
+    if host is not None and host == socket.gethostname() and not _process_alive(pid):
+        return None
+    last_seen = _parse_web_utc(payload.get("last_seen_at"))
+    if last_seen is None:
+        return None
+    raw_age_seconds = (datetime.now(UTC) - last_seen).total_seconds()
+    if (
+        raw_age_seconds < -_WEB_HEARTBEAT_MAX_FUTURE_SKEW_SECONDS
+        or raw_age_seconds > _WEB_HEARTBEAT_MAX_AGE_SECONDS
+    ):
+        return None
+    raw_started = payload.get("started_at")
+    started_at = _parse_web_utc(raw_started)
+    if raw_started is not None and started_at is None:
+        return None
+    version = _clean_runtime_field(payload.get("version"))
+    git_commit = _clean_runtime_field(payload.get("git_commit"))
+    build_time = _clean_runtime_field(payload.get("build_time"))
+    build_id = _clean_runtime_field(payload.get("build_id"))
+    if not any((version, git_commit, build_time, build_id)):
+        return None
+    return RuntimeComponentStatus(
+        version=version,
+        git_commit=git_commit,
+        build_time=build_time,
+        started_at=started_at,
+        build_id=build_id,
+    )
+
+
 @router.get("/health", response_model=HealthResponse)
 def health(request: Request) -> HealthResponse:
     store = app_service(request, "store")
@@ -385,7 +505,20 @@ def health(request: Request) -> HealthResponse:
     latest = store.latest_manifest()
     bootstrap_error = _effective_bootstrap_error(request, latest)
     queue_health = jobs.queue_health() if hasattr(jobs, "queue_health") else {}
-    worker_health = jobs.worker_health() if hasattr(jobs, "worker_health") else None
+    raw_queue_lanes = jobs.queue_lane_health() if hasattr(jobs, "queue_lane_health") else []
+    queue_lanes = raw_queue_lanes if isinstance(raw_queue_lanes, list) else []
+    raw_workers = jobs.workers_health() if hasattr(jobs, "workers_health") else None
+    workers_health = raw_workers if isinstance(raw_workers, list) else []
+    if "worker_health" in getattr(jobs, "__dict__", {}):
+        worker_health = jobs.worker_health()
+        if not workers_health and isinstance(worker_health, dict):
+            workers_health = [worker_health]
+    elif isinstance(raw_workers, list):
+        worker_health = workers_health[0] if workers_health else None
+    else:
+        worker_health = jobs.worker_health() if hasattr(jobs, "worker_health") else None
+        if isinstance(worker_health, dict):
+            workers_health = [worker_health]
     artifact_age = (
         max(0.0, (datetime.now(UTC) - latest.created_at).total_seconds())
         if latest is not None
@@ -398,7 +531,11 @@ def health(request: Request) -> HealthResponse:
         active_job_id=jobs.active_job_id,
         write_auth_enabled=settings.api_token is not None,
         queue=queue_health,
+        queue_lanes=queue_lanes,
         worker=worker_health,
+        workers=workers_health,
+        api=_api_runtime_status(request),
+        web=_web_runtime_status(request),
         artifact_age_seconds=artifact_age,
         event_refreshes=_event_health(store, latest),
         sqlite=_sqlite_runtime_status(),

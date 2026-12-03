@@ -52,6 +52,7 @@ import { PageInspection } from "./assistant/inspection-entry";
 import { useSearchParams } from "next/navigation";
 import { DemoAsOf } from "./demonstration";
 import { collapseRoutineRuns } from "./job-history";
+import { HealthRuntimePanel } from "./health-runtime";
 import { JobOutcomeSummary } from "./job-outcomes";
 import { SelectPicker } from "./picker";
 
@@ -184,7 +185,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
   const {
     latestRunId, failures, tone, snapshot, stale, queued, running, worker, apiReachable,
     bootstrapIssue, readinessIssue, serviceIssue, serviceErrors, scheduleUnavailable, showStaleHeadline,
-    jobsUnavailable, lastSuccess, snapshotTime, title, subtitle, backupWarning,
+    jobsUnavailable, lastSuccess, snapshotTime, title, subtitle, backupWarning, versions, versionMismatch,
   } = statusView;
   const listedJob = data?.jobs.find((j) => j.jobId === selected) ??
     data?.latestTerminalJobs?.find((j) => j.jobId === selected) ??
@@ -428,6 +429,11 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
             )}
           </Card>
           {backupWarning && <Notice tone="warn">{backupWarning}</Notice>}
+          {versionMismatch && (
+            <Notice tone="warn">
+              {t("运行组件版本不一致", "Running component versions differ")}
+            </Notice>
+          )}
           {!readOnly && failures.length > 0 && <Notice tone="warn">
             <div className={toolbarClass}>
               <span>
@@ -666,6 +672,9 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
               />
             )}
           </Panel>
+          {(versions.components.length > 0 || data.health || data.readiness) && (
+            <HealthRuntimePanel details={data} versions={versions} />
+          )}
         </>
       )}
       <WorkspaceSheet
@@ -927,10 +936,13 @@ function summarizeHealthView(
 ) {
   const { readOnly, locale, t, scopeLabel } = options;
   const decision = deriveHealthDecision(data, options);
-  const { tone, snapshot, stale, serviceHealthy, failures, eventFailures, backupFailure, scheduleUnavailable, jobsUnavailable, serviceErrors } = decision;
+  const {
+    tone, snapshot, stale, serviceHealthy, failures, eventFailures, backupFailure,
+    versionMismatch, scheduleUnavailable, jobsUnavailable, serviceErrors,
+  } = decision;
   const backupWarning = backupFailure ? backupFailureMessage(backupFailure, locale) : null;
   const staleAge = formatAge(data?.health?.artifactAgeSeconds, locale);
-  const showStaleHeadline = stale && serviceHealthy && !failures.length && !eventFailures.length && !backupFailure && tone !== "running";
+  const showStaleHeadline = stale && serviceHealthy && !failures.length && !eventFailures.length && !backupFailure && !versionMismatch && tone !== "running";
   const title = readOnly && tone === "ready" ? t("演示快照", "Demo snapshot")
     : tone === "setup" ? t("等待首次同步", "Awaiting first sync")
     : tone === "running" ? t("正在更新你的数据", "Your data is updating")
@@ -962,6 +974,7 @@ function summarizeHealthView(
     liveParts.push([eventSourceLabel(event.kind, t), sourceFailureLabel(event.failedSources, t), sources].filter(Boolean).join(" · "));
   }
   if (backupWarning) liveParts.push(backupWarning);
+  if (versionMismatch) liveParts.push(t("运行组件版本不一致。", "Running component versions differ."));
   if (scheduleUnavailable) liveParts.push(t("暂时无法读取更新计划。", "Scheduled updates are temporarily unavailable."));
   if (jobsUnavailable) liveParts.push(t("暂时无法读取更新记录。", "Update history is temporarily unavailable."));
   if (serviceErrors.length > 0) liveParts.push(t("暂时无法读取服务状态。", "Service status is temporarily unavailable."));
