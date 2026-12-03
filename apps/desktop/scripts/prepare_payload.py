@@ -19,6 +19,10 @@ from verify_distribution import MINIMUM_MACOS
 ROOT = Path(__file__).resolve().parents[3]
 DESKTOP = ROOT / "apps/desktop"
 
+# Audited _pi lockfile: @google/genai@2.21.0 (no-op preinstall echo) and
+# protobufjs@7.6.6 (stderr version-scheme warning postinstall) need no install scripts.
+PI_NPM_REBUILD_ALLOWLIST: tuple[str, ...] = ()
+
 
 def run(*args, cwd=ROOT, env=None):
     subprocess.run([str(arg) for arg in args], cwd=cwd, env=env, check=True)
@@ -45,6 +49,33 @@ def install_python_dependencies(python: Path, site: Path, requirements: Path) ->
         requirements,
         env={**os.environ, "MACOSX_DEPLOYMENT_TARGET": MINIMUM_MACOS},
     )
+
+
+def install_pi_dependencies(npm: Path, device_login: Path) -> None:
+    """Install _pi OAuth runtime dependencies with scripts disabled and explicit allowlist."""
+    run(
+        npm,
+        "ci",
+        "--omit=dev",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        cwd=device_login,
+    )
+    if PI_NPM_REBUILD_ALLOWLIST:
+        sys.stdout.write(
+            "npm install policy [_pi]: rebuilding allowlisted packages: "
+            + ", ".join(PI_NPM_REBUILD_ALLOWLIST)
+            + "\n"
+        )
+        sys.stdout.flush()
+        run(npm, "rebuild", "--foreground-scripts", *PI_NPM_REBUILD_ALLOWLIST, cwd=device_login)
+    else:
+        sys.stdout.write(
+            "npm install policy [_pi]: --omit=dev --ignore-scripts; "
+            "rebuild allowlist: none (empty allowlist)\n"
+        )
+        sys.stdout.flush()
 
 
 def configure_desktop_web(web: Path) -> None:
@@ -141,15 +172,7 @@ def main():
         )
     # Model inference ships in the Python runtime. Node only handles device login.
     device_login = payload / "code/backend/src/trading_max/synthesis/_pi"
-    run(
-        args.node.with_name("npm"),
-        "ci",
-        "--omit=dev",
-        "--ignore-scripts",
-        "--no-audit",
-        "--no-fund",
-        cwd=device_login,
-    )
+    install_pi_dependencies(args.node.with_name("npm"), device_login)
     shutil.copy2(ROOT / "services/__init__.py", payload / "code/services/__init__.py")
     shutil.copy2(ROOT / "services/api/__init__.py", payload / "code/services/api/__init__.py")
     shutil.copy2(ROOT / "VERSION", payload / "code/VERSION")

@@ -41,7 +41,7 @@ git clone https://github.com/engramai-co/trading-max.git
 cd trading-max
 uv sync --all-packages --group dev --frozen
 npm run oauth:install
-npm --prefix apps/web ci --no-audit --no-fund
+npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
 uv run pytest services/api/tests backend/tests
 npm --prefix apps/web run build
 ```
@@ -81,7 +81,7 @@ From the root of a clean worktree without local `.env` files, build the web app
 and run the opt-in Chromium benchmark:
 
 ```bash
-npm --prefix apps/web ci
+npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
 (cd apps/web && npx playwright install chromium)
 PORTFOLIO_BACKEND_URL=http://127.0.0.1:9 npm --prefix apps/web run build
 (cd apps/web && BENCH_LOADING_LABEL=before npx playwright test --config tests/loading/playwright.config.ts)
@@ -155,7 +155,7 @@ npm run test:llm
 uv run ruff check backend services/api tools deploy/macos/*.py deploy/local/install-macos-service.py
 uv run ruff format --check backend services/api tools deploy/macos/*.py deploy/local/install-macos-service.py
 uv run pytest services/api/tests backend/tests
-npm --prefix apps/web ci --no-audit --no-fund
+npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
 npm --prefix apps/web run check:api-types
 npm --prefix apps/web run check:architecture
 npm --prefix apps/web run typecheck

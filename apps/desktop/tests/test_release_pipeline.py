@@ -1,12 +1,14 @@
 """Interrupted release jobs reuse receipts; no production services or signing keys."""
 
 import base64
+import io
 import json
+import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 import prepare_sparkle as sdk
@@ -134,6 +136,163 @@ class PipelineTests(unittest.TestCase):
         self.archive.write_bytes(b"not the tested artifact")
         with self.assertRaises(ValueError):
             pipeline.validate_acceptance(record, self.archive, "1.12.0")
+
+    def test_build_commands_use_ignore_scripts_and_explicit_allowlists(self):
+        commands = pipeline.build_commands("/synthetic/python", "/synthetic/node")
+        ci_commands = [cmd for cmd in commands if "ci" in cmd]
+        self.assertEqual(
+            ci_commands,
+            [
+                [
+                    "npm",
+                    "--prefix",
+                    "apps/web",
+                    "ci",
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                ],
+                [
+                    "npm",
+                    "--prefix",
+                    "apps/desktop",
+                    "ci",
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                ],
+            ],
+        )
+        self.assertFalse(any("rebuild" in cmd for cmd in commands))
+        root_package = json.loads((pipeline.ROOT / "package.json").read_text())
+        self.assertIn("--ignore-scripts", root_package["scripts"]["oauth:install"])
+
+        with patch.object(pipeline, "WEB_NPM_REBUILD_ALLOWLIST", ("unrs-resolver",)):
+            rebuilt = [
+                cmd
+                for cmd in pipeline.build_commands("/synthetic/python", "/synthetic/node")
+                if "rebuild" in cmd
+            ]
+        self.assertEqual(
+            rebuilt,
+            [["npm", "--prefix", "apps/web", "rebuild", "--foreground-scripts", "unrs-resolver"]],
+        )
+
+    def test_release_build_logs_npm_install_policy(self):
+        self.release.state["config"] = {
+            **self.config,
+            "python_home": "/synthetic/python",
+            "node": "/synthetic/node",
+        }
+        fake_process = MagicMock(pid=12345)
+        fake_process.wait.return_value = 0
+        with (
+            patch.object(pipeline, "prepare"),
+            patch.object(pipeline.subprocess, "Popen", return_value=fake_process),
+            patch.object(pipeline, "read_json", wraps=pipeline.read_json) as read_json,
+            patch.object(pipeline, "app_fingerprint", return_value="synthetic-fp"),
+            patch("sys.stdout", new_callable=io.StringIO) as stdout,
+        ):
+            read_json.side_effect = [
+                {"productName": "Trading Max"},
+                {
+                    "source_revision": self.release.state["source_commit"],
+                    "product_version": self.release.version,
+                },
+            ]
+            self.release.build()
+        output = stdout.getvalue()
+        self.assertIn("npm install policy [apps/web]: --ignore-scripts", output)
+        self.assertIn("npm install policy [apps/desktop]: --ignore-scripts", output)
+        self.assertIn("rebuild allowlist: none", output)
+
+        persisted = json.loads(self.release.state_path.read_text())
+        commands = persisted["commands"]
+        npm_policies = {
+            entry["name"]: entry["install_policy"]
+            for entry in commands
+            if "install_policy" in entry
+        }
+        self.assertEqual(
+            npm_policies,
+            {
+                "build-1": {
+                    "directory": "backend/src/trading_max/synthesis/_pi",
+                    "ignore_scripts": True,
+                    "rebuild_allowlist": [],
+                },
+                "build-2": {
+                    "directory": "apps/web",
+                    "ignore_scripts": True,
+                    "rebuild_allowlist": [],
+                },
+                "build-4": {
+                    "directory": "apps/desktop",
+                    "ignore_scripts": True,
+                    "rebuild_allowlist": [],
+                },
+            },
+        )
+        non_install = [entry for entry in commands if entry["name"] not in npm_policies]
+        self.assertTrue(non_install)
+        for entry in non_install:
+            self.assertNotIn("install_policy", entry)
+            self.assertNotIn("args", entry)
+
+    def test_release_command_records_allowlisted_rebuild_policy_in_state(self):
+        fake_process = MagicMock(pid=12345)
+        fake_process.wait.return_value = 0
+        with (
+            patch.object(pipeline, "WEB_NPM_REBUILD_ALLOWLIST", ("unrs-resolver",)),
+            patch.object(pipeline.subprocess, "Popen", return_value=fake_process),
+        ):
+            self.release.command(
+                "build-2",
+                [
+                    "npm",
+                    "--prefix",
+                    "apps/web",
+                    "ci",
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                ],
+            )
+            self.release.command(
+                "build-3",
+                ["npm", "--prefix", "apps/web", "rebuild", "--foreground-scripts", "unrs-resolver"],
+            )
+            self.release.command("sign", ["uv", "run", "--frozen", "python", "package_macos.py"])
+        commands = json.loads(self.release.state_path.read_text())["commands"]
+        self.assertEqual(
+            commands[0]["install_policy"],
+            {
+                "directory": "apps/web",
+                "ignore_scripts": True,
+                "rebuild_allowlist": ["unrs-resolver"],
+            },
+        )
+        self.assertEqual(
+            commands[1]["install_policy"],
+            {
+                "directory": "apps/web",
+                "ignore_scripts": False,
+                "rebuild_allowlist": ["unrs-resolver"],
+            },
+        )
+        self.assertNotIn("install_policy", commands[2])
+
+    def test_documented_pre_signing_npm_installs_ignore_scripts(self):
+        for relative in ("apps/desktop/README.md", "CONTRIBUTING.md"):
+            lines = (pipeline.ROOT / relative).read_text().splitlines()
+            ci_lines = [
+                line.strip()
+                for line in lines
+                if re.search(r"\bnpm\b", line) and re.search(r"\bci\b", line)
+            ]
+            self.assertTrue(ci_lines, f"expected npm ci commands in {relative}")
+            for line in ci_lines:
+                self.assertIn("--ignore-scripts", line, f"{relative}: {line}")
 
 
 class FeedTests(unittest.TestCase):

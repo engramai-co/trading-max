@@ -475,3 +475,74 @@ def test_deployment_request_is_removed_after_lock_failure(tmp_path, monkeypatch)
         with pytest.raises(SystemExit), manager.deployment_lock(tmp_path):
             pytest.fail("must not enter while locked")
     assert not list(tmp_path.glob(".deployment-request-*.json"))
+
+
+def test_web_npm_install_disables_scripts_and_logs_empty_allowlist(tmp_path, caplog):
+    calls: list[tuple[tuple[object, ...], Path | None]] = []
+
+    def fake_run(*args, cwd=None):
+        calls.append((args, cwd))
+
+    with caplog.at_level("INFO"):
+        manager.install_web_dependencies(fake_run, tmp_path)
+
+    assert calls == [(("npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"), tmp_path)]
+    assert "npm ci --ignore-scripts" in caplog.text
+    assert "npm rebuild allowlist is empty" in caplog.text
+
+
+def test_allowlisted_packages_rebuild_explicitly_and_log_visibly(tmp_path, caplog):
+    calls: list[tuple[tuple[object, ...], Path | None]] = []
+
+    def fake_run(*args, cwd=None):
+        calls.append((args, cwd))
+
+    with caplog.at_level("INFO"):
+        manager.rebuild_allowlisted_packages(
+            fake_run, tmp_path, ("fsevents", "unrs-resolver"), label="apps/web"
+        )
+
+    assert calls == [
+        (("npm", "rebuild", "--foreground-scripts", "fsevents", "unrs-resolver"), tmp_path)
+    ]
+    assert "rebuilding allowlisted npm packages: fsevents, unrs-resolver" in caplog.text
+
+
+def test_deployment_build_uses_ignore_scripts_and_skips_unlisted_rebuilds(
+    tmp_path, monkeypatch, caplog
+):
+    host = SimulatedHost(tmp_path)
+    (host.active / "apps/web/.next").mkdir(parents=True)
+    (host.active / "apps/web/.next/BUILD_ID").write_text("old-build")
+    calls: list[tuple[tuple[object, ...], Path | None]] = []
+
+    def fake_run(*args, cwd=None, capture=False, **_kwargs):
+        calls.append((args, cwd))
+        if args == ("git", "status", "--porcelain"):
+            return SimpleNamespace(stdout="")
+        if args[:3] == ("git", "remote", "get-url"):
+            return SimpleNamespace(stdout="https://example.invalid/repo.git\n")
+        if args == ("npm", "run", "build"):
+            (host.candidate / "apps/web/.next").mkdir(parents=True, exist_ok=True)
+            (host.candidate / "apps/web/.next/BUILD_ID").write_text("new-build")
+        return SimpleNamespace(stdout="")
+
+    monkeypatch.setattr(host, "run", fake_run)
+    monkeypatch.setattr(
+        manager, "pin_node_runtime", lambda release, *_args, **_kwargs: release / ".node/node"
+    )
+    monkeypatch.setattr(manager, "trim_build_dependencies", lambda _release: None)
+
+    with caplog.at_level("INFO"):
+        manager.Deployment.build(host)
+
+    npm_calls = [args for args, _ in calls if args[0] == "npm"]
+    assert npm_calls == [
+        ("npm", "run", "oauth:install"),
+        ("npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"),
+        ("npm", "run", "build"),
+    ]
+    assert "npm ci --ignore-scripts" in caplog.text
+    assert "npm rebuild allowlist is empty" in caplog.text
+    root_package = json.loads((SCRIPT.parents[2] / "package.json").read_text())
+    assert "--ignore-scripts" in root_package["scripts"]["oauth:install"]
