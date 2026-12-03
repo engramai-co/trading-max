@@ -40,6 +40,83 @@ from .infrastructure.verified_chunks import ChunkPathCache, VerifiedChunkCache
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _BACKUP_ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{12}")
 _BLOCK = 1024 * 1024
+MIN_BACKUP_UTC = datetime(1970, 1, 1, tzinfo=UTC)
+MAX_BACKUP_UTC = datetime(2999, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)
+_MAX_TIMESTAMP_LENGTH = 64
+VERIFICATION_RECORD_SCHEMA_VERSION = 1
+VERIFICATIONS_DIR = "verifications"
+_VERIFICATION_RECORD_MAX_BYTES = 16 * 1024
+_MANIFEST_MAX_BYTES = 256 * 1024 * 1024
+
+
+def parse_bounded_utc(value: object) -> datetime:
+    """Parse an ISO-8601 timestamp with timezone into bounded UTC, or raise ValueError."""
+    if not isinstance(value, str) or not value or len(value) > _MAX_TIMESTAMP_LENGTH:
+        raise ValueError("invalid backup timestamp")
+    try:
+        instant = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("invalid backup timestamp") from exc
+    if instant.utcoffset() is None:
+        raise ValueError("backup timestamp requires a timezone")
+    try:
+        utc = instant.astimezone(UTC)
+    except OverflowError as exc:
+        raise ValueError("backup timestamp out of range") from exc
+    if not MIN_BACKUP_UTC <= utc <= MAX_BACKUP_UTC:
+        raise ValueError("backup timestamp out of range")
+    return utc
+
+
+def parse_backup_id_utc(backup_id: object) -> datetime:
+    """Parse the UTC second prefix of a backup identifier with bounds, or raise ValueError."""
+    if not isinstance(backup_id, str) or not _BACKUP_ID.fullmatch(backup_id):
+        raise ValueError("invalid backup id")
+    try:
+        instant = datetime.strptime(backup_id[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+    except ValueError as exc:
+        raise ValueError("invalid backup id timestamp") from exc
+    if not MIN_BACKUP_UTC <= instant <= MAX_BACKUP_UTC:
+        raise ValueError("backup id timestamp out of range")
+    return instant
+
+
+def decode_manifest_bytes(
+    raw: bytes,
+    backup_id: str,
+    catalog_getter: Callable[[], ManifestCatalog],
+    *,
+    max_bytes: int | None = None,
+) -> bytes:
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise ValueError("invalid backup manifest")
+    if value.get("$format") == CATALOG_FORMAT:
+        if value.get("id") != backup_id:
+            raise ValueError("backup catalog identity mismatch")
+        return catalog_getter().decode(value, max_bytes=max_bytes)
+    return raw
+
+
+def read_manifest_payload(
+    raw: bytes,
+    backup_id: str,
+    catalog_getter: Callable[[], ManifestCatalog],
+    *,
+    max_bytes: int | None = None,
+) -> dict:
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise ValueError("invalid backup manifest")
+    if value.get("$format") == CATALOG_FORMAT:
+        if value.get("id") != backup_id:
+            raise ValueError("backup catalog identity mismatch")
+        decoded = catalog_getter().decode(value, max_bytes=max_bytes)
+        manifest = json.loads(decoded)
+        if not isinstance(manifest, dict):
+            raise ValueError("invalid backup manifest")
+        return manifest
+    return value
 
 
 @contextmanager
@@ -67,6 +144,108 @@ def exclusive_lock(path: Path, *, create_parent: bool = True):
         except OSError as exc:
             raise RuntimeError("another maintenance operation holds the lock") from exc
         yield
+
+
+def read_verification_record(root: Path, backup_id: str) -> dict | None:
+    """Read a publish-time verification record without following symlinks."""
+    try:
+        parse_backup_id_utc(backup_id)
+        directory = root / VERIFICATIONS_DIR
+        if directory.is_symlink() or not stat.S_ISDIR(directory.lstat().st_mode):
+            return None
+        path = directory / (backup_id + ".json")
+        if path.is_symlink():
+            return None
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        flags |= getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > _VERIFICATION_RECORD_MAX_BYTES:
+                return None
+            raw = stream.read(_VERIFICATION_RECORD_MAX_BYTES + 1)
+        if len(raw) > _VERIFICATION_RECORD_MAX_BYTES:
+            return None
+        record = json.loads(raw)
+        if not isinstance(record, dict):
+            return None
+        schema_version = record.get("schemaVersion")
+        manifest_sha256 = record.get("manifestSha256")
+        manifest_bytes = record.get("manifestBytes")
+        if (
+            type(schema_version) is not int
+            or schema_version != VERIFICATION_RECORD_SCHEMA_VERSION
+            or record.get("id") != backup_id
+            or not isinstance(manifest_sha256, str)
+            or not _DIGEST.fullmatch(manifest_sha256)
+            or type(manifest_bytes) is not int
+            or not 0 < manifest_bytes <= _MANIFEST_MAX_BYTES
+        ):
+            return None
+        created_at = parse_bounded_utc(record["createdAt"])
+        verified_at = parse_bounded_utc(record["verifiedAt"])
+        return {
+            "id": backup_id,
+            "createdAt": record["createdAt"],
+            "verifiedAt": record["verifiedAt"],
+            "createdAtInstant": created_at,
+            "verifiedAtInstant": verified_at,
+            "manifestSha256": manifest_sha256,
+            "manifestBytes": manifest_bytes,
+        }
+    except (OSError, KeyError, OverflowError, RecursionError, TypeError, ValueError):
+        return None
+
+
+def manifest_matches_verification(
+    manifest_path: Path, record: dict, *, manifest_bytes: bytes | None = None
+) -> bool:
+    """Confirm the manifest file on disk matches its publish-time SHA-256 and size."""
+    expected_bytes = record["manifestBytes"]
+    expected_sha256 = record["manifestSha256"]
+    if manifest_bytes is not None:
+        return (
+            len(manifest_bytes) == expected_bytes
+            and hashlib.sha256(manifest_bytes).hexdigest() == expected_sha256
+        )
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_BINARY", 0)
+    try:
+        if manifest_path.is_symlink():
+            return False
+        with os.fdopen(os.open(manifest_path, flags), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size != expected_bytes:
+                return False
+            hasher = hashlib.sha256()
+            total = 0
+            while chunk := stream.read(_BLOCK):
+                total += len(chunk)
+                if total > expected_bytes:
+                    return False
+                hasher.update(chunk)
+        return total == expected_bytes and hasher.hexdigest() == expected_sha256
+    except OSError:
+        return False
+
+
+def read_verified_manifest_record(
+    root: Path, backup_id: str, *, manifest_bytes: bytes | None = None
+) -> dict | None:
+    """Return the verification record iff the manifest bytes match its recorded SHA-256."""
+    record = read_verification_record(root, backup_id)
+    if record is None:
+        return None
+    snapshots = root / "snapshots"
+    if manifest_bytes is None:
+        try:
+            if snapshots.is_symlink() or not stat.S_ISDIR(snapshots.lstat().st_mode):
+                return None
+        except OSError:
+            return None
+    manifest_path = snapshots / (backup_id + ".json")
+    if not manifest_matches_verification(manifest_path, record, manifest_bytes=manifest_bytes):
+        return None
+    return record
 
 
 def atomic_json(path: Path, value: dict) -> None:
@@ -184,15 +363,11 @@ class BackupRepository:
 
     def manifest_bytes(self, backup_id: str) -> bytes:
         raw = self.manifest_path(backup_id).read_bytes()
-        value = json.loads(raw)
-        if value.get("$format") == CATALOG_FORMAT:
-            if value.get("id") != backup_id:
-                raise ValueError("backup catalog identity mismatch")
-            return self.manifest_catalog.decode(value)
-        return raw
+        return decode_manifest_bytes(raw, backup_id, lambda: self.manifest_catalog)
 
     def read_manifest(self, backup_id: str) -> dict:
-        return json.loads(self.manifest_bytes(backup_id))
+        raw = self.manifest_path(backup_id).read_bytes()
+        return read_manifest_payload(raw, backup_id, lambda: self.manifest_catalog)
 
     def blob_files(
         self,
@@ -273,14 +448,52 @@ class BackupRepository:
             raise ValueError("backup manifests must not be symlinks")
         return path
 
+    def verification_path(self, backup_id: str) -> Path:
+        parse_backup_id_utc(backup_id)
+        root = self.root / VERIFICATIONS_DIR
+        path = root / (backup_id + ".json")
+        if root.is_symlink() or path.is_symlink():
+            raise ValueError("backup verification records must not be symlinks")
+        return path
+
+    def _write_verification_record(
+        self, backup_id: str, manifest: dict, manifest_bytes: bytes
+    ) -> dict:
+        verification = manifest.get("verification")
+        if not isinstance(verification, dict):
+            raise ValueError("verified backup manifest requires verification metadata")
+        created_at = manifest["createdAt"]
+        verified_at = verification["verifiedAt"]
+        parse_backup_id_utc(backup_id)
+        parse_bounded_utc(created_at)
+        parse_bounded_utc(verified_at)
+        if not 0 < len(manifest_bytes) <= _MANIFEST_MAX_BYTES:
+            raise ValueError("published backup manifest exceeds size bounds")
+        record = {
+            "schemaVersion": VERIFICATION_RECORD_SCHEMA_VERSION,
+            "id": backup_id,
+            "createdAt": created_at,
+            "verifiedAt": verified_at,
+            "manifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
+            "manifestBytes": len(manifest_bytes),
+        }
+        atomic_json(self.verification_path(backup_id), record)
+        return record
+
     def _publish_manifest(self, backup_id: str, manifest: dict) -> None:
         from .pack_maintenance import enabled
 
         if enabled(self.root):
             raw = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
-            atomic_json(self.manifest_path(backup_id), self.manifest_catalog.encode(raw, backup_id))
+            published = json.dumps(
+                self.manifest_catalog.encode(raw, backup_id),
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
         else:
-            atomic_json(self.manifest_path(backup_id), manifest)
+            published = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+        atomic_bytes(self.manifest_path(backup_id), published)
+        self._write_verification_record(backup_id, manifest, published)
 
     def _store_stream(self, stream, scratch: Path, *, mode: int = 0o600) -> dict:
         digest = hashlib.sha256()

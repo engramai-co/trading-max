@@ -63,7 +63,7 @@ def main() -> int:
     if not 0 < args.max_seconds < float("inf"):
         parser.error("--max-seconds must be finite and positive")
     deadline = time.monotonic() + args.max_seconds
-    last_report = 0.0
+    last_report = float("-inf")
     last_phase = None
 
     def progress(details: dict) -> None:
@@ -90,7 +90,8 @@ def main() -> int:
             last_phase = details["phase"]
         # Check between files and maintenance stages, never interrupt an atomic
         # publication or a journaled removal halfway through its write.
-        if time.monotonic() > deadline:
+        # Background runs own an adaptive budget inside run_background().
+        if args.command != "background" and time.monotonic() > deadline:
             raise TimeoutError("backup time budget exceeded; inspect progress before retrying")
 
     repository = BackupRepository(args.repository, progress=progress)
@@ -135,6 +136,7 @@ def main() -> int:
             force=args.force,
             maintain=maintain,
             wait_for_deployment=20,
+            max_seconds=args.max_seconds,
         )
     elif args.command == "create":
         maintenance = ServiceRetention(args.retain_for_service) if args.retain_for_service else None

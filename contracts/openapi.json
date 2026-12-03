@@ -2948,6 +2948,7 @@
             "enum": [
               "fresh",
               "stale",
+              "stalled",
               "running",
               "unknown"
             ],
@@ -30424,7 +30425,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.97.5"
+    "version": "1.97.6"
   },
   "openapi": "3.1.0",
   "paths": {

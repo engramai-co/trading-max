@@ -18,8 +18,14 @@ from trading_max.analytics.review_evidence import (
     ReviewRules,
 )
 from trading_max.application.decision_stages import REVIEW_EVIDENCE_KEY
-from trading_max.backup_repository import read_background_status
+from trading_max.background_backup import backup_stalled
+from trading_max.backup_repository import (
+    parse_backup_id_utc,
+    parse_bounded_utc,
+    read_background_status,
+)
 from trading_max.infrastructure import SnapshotIntegrityError
+from trading_max.physical_recovery import latest_verified_manifest
 from trading_max.research.calendars.refresh import MACRO_KEY, MACRO_STATUS_KEY
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
 
@@ -381,14 +387,13 @@ def health(request: Request) -> HealthResponse:
     )
 
 
+def _optional_utc(value: object) -> datetime | None:
+    return None if value is None else parse_bounded_utc(value)
+
+
 def _elapsed(now: datetime, value: object) -> timedelta | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        instant = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return now - instant if instant.utcoffset() is not None else None
+    instant = _optional_utc(value)
+    return now - instant if instant is not None else None
 
 
 def backup_freshness(root: Path | None, now: datetime) -> BackupFreshness | None:
@@ -397,33 +402,67 @@ def backup_freshness(root: Path | None, now: datetime) -> BackupFreshness | None
     try:
         status = read_background_status(root, max_bytes=1024 * 1024)
         last_backup = status.get("lastBackup")
-        created_at = last_backup.get("createdAt") if isinstance(last_backup, dict) else None
-        age = _elapsed(now, created_at or status.get("lastSuccessAt"))
+        if last_backup is not None and not isinstance(last_backup, dict):
+            return BackupFreshness(status="unknown")
+        if status.get("lastBackupId") is not None:
+            parse_backup_id_utc(status["lastBackupId"])
+        if last_backup is not None and last_backup.get("id") is not None:
+            parse_backup_id_utc(last_backup["id"])
+        created_at = (
+            _optional_utc(last_backup.get("createdAt")) if last_backup is not None else None
+        )
+        if last_backup is not None:
+            _optional_utc(last_backup.get("verifiedAt"))
+        last_success_at = _optional_utc(status.get("lastSuccessAt"))
+        status_reference_time = created_at if created_at is not None else last_success_at
+        status_age = now - status_reference_time if status_reference_time is not None else None
         run_age = _elapsed(now, status.get("startedAt"))
-    except (OSError, ValueError, RecursionError, OverflowError):
+        streak = status.get("timeBudgetRuns")
+        if isinstance(streak, dict):
+            if streak.get("sinceBackupId") is not None:
+                parse_backup_id_utc(streak["sinceBackupId"])
+            if streak.get("statusBackupId") is not None:
+                parse_backup_id_utc(streak["statusBackupId"])
+            _optional_utc(streak.get("sinceCreatedAt"))
+            _optional_utc(streak.get("lastEndedAt"))
+        # Readiness must not run full recovery verification: a recovery point counts
+        # as verified only when a publish-time verification record matches the
+        # manifest SHA-256 on disk now. Records from 1.97.2 that lack such a hash
+        # are handled conservatively: they never clear "stalled" or certify "fresh",
+        # while an already-overdue (>24h) legacy timestamp still reports "stale".
+        verified_latest = latest_verified_manifest(root)
+        verified_age = now - verified_latest[1] if verified_latest is not None else None
+        stalled = backup_stalled(root, status, latest_verified=verified_latest)
+        running = (
+            status.get("status") == "running"
+            and run_age is not None
+            and timedelta(0) <= run_age < timedelta(hours=1)
+        )
+        if stalled:
+            freshness = "stalled"
+            age = verified_age if verified_age is not None else status_age
+        elif running:
+            freshness = "running"
+            age = verified_age if verified_age is not None else status_age
+        elif verified_age is not None:
+            age = verified_age
+            freshness = "stale" if verified_age > timedelta(hours=24) else "fresh"
+        elif status_age is not None and status_age > timedelta(hours=24):
+            age = status_age
+            freshness = "stale"
+        else:
+            age = None
+            freshness = "unknown"
+        error = status.get("lastError") or status.get("error")
+        return BackupFreshness(
+            status=freshness,
+            age_seconds=max(0, age.total_seconds()) if age is not None else None,
+            last_error=error[:500].encode("utf-8", errors="replace").decode("utf-8")
+            if isinstance(error, str)
+            else None,
+        )
+    except Exception:
         return BackupFreshness(status="unknown")
-    running = (
-        status.get("status") == "running"
-        and run_age is not None
-        and timedelta(0) <= run_age < timedelta(hours=1)
-    )
-    freshness = (
-        "running"
-        if running
-        else "unknown"
-        if age is None
-        else "stale"
-        if age > timedelta(hours=24)
-        else "fresh"
-    )
-    error = status.get("lastError") or status.get("error")
-    return BackupFreshness(
-        status=freshness,
-        age_seconds=max(0, age.total_seconds()) if age is not None else None,
-        last_error=error[:500].encode("utf-8", errors="replace").decode("utf-8")
-        if isinstance(error, str)
-        else None,
-    )
 
 
 @router.get("/ready", response_model=ReadinessResponse)

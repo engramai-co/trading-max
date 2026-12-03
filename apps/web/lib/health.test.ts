@@ -188,7 +188,9 @@ describe("health status model", () => {
   it.each([
     ["fresh", 3600, "ready"],
     ["stale", 172800, "degraded"],
+    ["stalled", 3600, "degraded"],
     ["running", 172800, "ready"],
+    ["unknown", null, "ready"],
   ] as const)("shows backup failure only with %s freshness", (status, ageSeconds, expectedTone) => {
     const data = details();
     const decision = deriveHealthDecision({
@@ -206,9 +208,108 @@ describe("health status model", () => {
       expect(backupFailureMessage(decision.backupFailure!, "zh")).toBe(
         "备份已过期。最近的恢复点距今 2 天。 最近一次错误：synthetic backup error",
       );
+    } else if (status === "stalled") {
+      expect(backupFailureMessage(decision.backupFailure!, "en")).toBe(
+        "Backup stalled on its time budget. The latest recovery point is 1h old. Last error: synthetic backup error",
+      );
+      expect(backupFailureMessage(decision.backupFailure!, "zh")).toBe(
+        "备份连续超时未完成。最近的恢复点距今 1 小时。 最近一次错误：synthetic backup error",
+      );
     } else {
       expect(decision.backupFailure).toBeNull();
     }
+  });
+
+  it("formats stalled backup without prior recovery point and changes semanticKey on transitions", () => {
+    const base = details();
+    const freshDecision = deriveHealthDecision({
+      ...base,
+      readiness: { ...base.readiness!, backupFreshness: { status: "fresh", ageSeconds: 3600, lastError: null } },
+    });
+    const stalledNoAge = deriveHealthDecision({
+      ...base,
+      readiness: {
+        ...base.readiness!,
+        backupFreshness: { status: "stalled", ageSeconds: null, lastError: "synthetic budget error" },
+      },
+    });
+    expect(stalledNoAge.tone).toBe("degraded");
+    expect(stalledNoAge.semanticKey).not.toBe(freshDecision.semanticKey);
+    expect(backupFailureMessage(stalledNoAge.backupFailure!, "en")).toBe(
+      "Backup stalled on its time budget. No recovery point has been published. Last error: synthetic budget error",
+    );
+    expect(backupFailureMessage(stalledNoAge.backupFailure!, "zh")).toBe(
+      "备份连续超时未完成。尚未发布恢复点。 最近一次错误：synthetic budget error",
+    );
+    expect(
+      deriveHealthDecision(
+        {
+          ...base,
+          readiness: {
+            ...base.readiness!,
+            backupFreshness: { status: "stalled", ageSeconds: 3600, lastError: "synthetic budget error" },
+          },
+        },
+        { readOnly: true },
+      ).backupFailure,
+    ).toBeNull();
+
+    // Redundant standard budget errors are omitted on stalled alerts (no semicolons),
+    // while stale alerts and non-standard underlying errors remain visible.
+    for (const standard of [
+      "backup time budget exceeded",
+      "backup time budget exceeded; inspect progress before retrying",
+    ]) {
+      expect(
+        backupFailureMessage({ status: "stalled", ageSeconds: 3600, lastError: standard }, "en"),
+      ).toBe("Backup stalled on its time budget. The latest recovery point is 1h old.");
+      expect(
+        backupFailureMessage({ status: "stalled", ageSeconds: 3600, lastError: standard }, "zh"),
+      ).toBe("备份连续超时未完成。最近的恢复点距今 1 小时。");
+      expect(
+        backupFailureMessage({ status: "stalled", ageSeconds: null, lastError: standard }, "zh"),
+      ).toBe("备份连续超时未完成。尚未发布恢复点。");
+    }
+    expect(
+      backupFailureMessage(
+        { status: "stale", ageSeconds: 172800, lastError: "backup time budget exceeded" },
+        "en",
+      ),
+    ).toBe("Backup is overdue. The latest recovery point is 2d old. Last error: backup time budget exceeded");
+
+    // Once stalled, subsequent damaged-manifest retries keep the page degraded and surface
+    // the new error even with a fresh prior recovery point until verified archival clears it.
+    const budgetStalled = deriveHealthDecision({
+      ...base,
+      readiness: {
+        ...base.readiness!,
+        backupFreshness: { status: "stalled", ageSeconds: 3600, lastError: "backup time budget exceeded" },
+      },
+    });
+    const manifestRetryError = "published checkpoint manifest unavailable: 'createdAt'";
+    const damagedManifestRetry = deriveHealthDecision({
+      ...base,
+      readiness: {
+        ...base.readiness!,
+        backupFreshness: { status: "stalled", ageSeconds: 3600, lastError: manifestRetryError },
+      },
+    });
+    expect(damagedManifestRetry.tone).toBe("degraded");
+    expect(damagedManifestRetry.backupFailure).toEqual({
+      status: "stalled",
+      ageSeconds: 3600,
+      lastError: manifestRetryError,
+    });
+    expect(damagedManifestRetry.semanticKey).not.toBe(budgetStalled.semanticKey);
+    expect(damagedManifestRetry.semanticKey).not.toBe(freshDecision.semanticKey);
+    expect(backupFailureMessage(damagedManifestRetry.backupFailure!, "en")).toBe(
+      `Backup stalled on its time budget. The latest recovery point is 1h old. Last error: ${manifestRetryError}`,
+    );
+    expect(backupFailureMessage(damagedManifestRetry.backupFailure!, "zh")).toBe(
+      `备份连续超时未完成。最近的恢复点距今 1 小时。 最近一次错误：${manifestRetryError}`,
+    );
+    expect(freshDecision.tone).toBe("ready");
+    expect(freshDecision.backupFailure).toBeNull();
   });
 
   it("reports an active full account job as running", () => {

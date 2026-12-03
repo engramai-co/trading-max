@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import gzip
 import hashlib
 import io
@@ -17,7 +18,7 @@ from pathlib import Path
 import pytest
 from trading_max import physical_recovery as physical
 from trading_max import recovery_checkpoint as checkpoints
-from trading_max.background_backup import pending, run_background
+from trading_max.background_backup import backup_stalled, pending, run_background
 from trading_max.backup_repository import BackupRepository, exclusive_lock
 from trading_max.infrastructure import ContentAddressedArtifactStore, SnapshotStore
 from trading_max.pack_maintenance import pack_state
@@ -1320,3 +1321,1375 @@ def test_restart_removes_only_owned_unpublished_checkpoint_staging(tmp_path):
     checkpoints.checkpoint(repo, state)
     assert not abandoned.exists()
     assert (unknown / "keep").exists()
+
+
+def test_background_adaptive_budget_scales_after_deferral_and_completes_with_fake_clock(
+    tmp_path, monkeypatch
+):
+    from trading_max import background_backup
+
+    state = tmp_path / "state"
+    example(state, extra=260)
+    repo = BackupRepository(tmp_path / "repository")
+    captured = checkpoints.checkpoint(repo, state)
+    clock = [100.0]
+    monkeypatch.setattr(background_backup.time, "monotonic", lambda: clock[0])
+
+    def advance_run1(details):
+        if details["phase"] == "verifying-physical-bytes":
+            clock[0] += 1801.0
+
+    repo.progress = advance_run1
+    first = run_background(repo, state, max_seconds=1800)
+    assert first["status"] == "deferred"
+    assert first["reason"] == "time-budget"
+    assert first["budgetSeconds"] == 1800.0
+    assert first["budgetDeferral"]["checkpointId"] == captured["id"]
+    assert first["budgetDeferral"]["count"] == 1
+    assert first["budgetDeferral"]["budgetSeconds"] == 1800.0
+    assert first["budgetDeferral"]["phase"] == "verifying-physical-bytes"
+    assert not repo.manifest_path(captured["id"]).exists()
+
+    clock[0] = 5000.0
+    ticked = False
+
+    def advance_run2(details):
+        nonlocal ticked
+        if not ticked and details["phase"] == "verifying-physical-bytes":
+            ticked = True
+            # Exceeds the 1800s default budget, fits inside the 3600s adaptive budget.
+            clock[0] += 2400.0
+
+    repo.progress = advance_run2
+    second = run_background(repo, state, max_seconds=1800)
+    assert second["status"] == "succeeded"
+    assert second["budgetSeconds"] == 3600.0
+    assert second["budgetDeferral"] is None
+    assert second["lastBackupId"] == captured["id"]
+    assert second["lastBackup"]["reusedFiles"] >= 256
+    assert repo.verify(captured["id"])["snapshotRunId"] == captured["snapshotRunId"]
+
+
+def test_two_consecutive_budget_deferrals_track_stall_and_cap_budget_with_fake_clock(
+    tmp_path, monkeypatch
+):
+    from trading_max import background_backup
+
+    state = tmp_path / "state"
+    example(state, extra=260)
+    repo = BackupRepository(tmp_path / "repository")
+    initial = run_background(repo, state, max_seconds=1800)
+    assert initial["status"] == "succeeded"
+
+    captured = checkpoints.checkpoint(repo, state)
+    clock = [0.0]
+    monkeypatch.setattr(background_backup.time, "monotonic", lambda: clock[0])
+
+    expected_budgets = [1800.0, 3600.0, 7200.0, 10_800.0]
+    for count, expected_budget in enumerate(expected_budgets, 1):
+        clock[0] = float(count * 50_000)
+
+        def exceed_budget(details, limit=expected_budget):
+            if details["phase"] == "verifying-physical-bytes":
+                clock[0] += limit + 1.0
+
+        repo.progress = exceed_budget
+        deferred = run_background(repo, state, max_seconds=1800)
+        assert deferred["status"] == "deferred"
+        assert deferred["reason"] == "time-budget"
+        assert deferred["budgetSeconds"] == expected_budget
+        assert deferred["budgetDeferral"]["checkpointId"] == captured["id"]
+        assert deferred["budgetDeferral"]["count"] == count
+        assert deferred["budgetDeferral"]["budgetSeconds"] == expected_budget
+
+    clock[0] = 300_000.0
+    ticked = False
+
+    def finish_within_cap(details):
+        nonlocal ticked
+        if not ticked and details["phase"] == "verifying-physical-bytes":
+            ticked = True
+            clock[0] += 9000.0
+
+    repo.progress = finish_within_cap
+    recovered = run_background(repo, state, max_seconds=1800)
+    assert recovered["status"] == "succeeded"
+    assert recovered["budgetSeconds"] == 10_800.0
+    assert recovered["budgetDeferral"] is None
+    assert recovered["lastBackupId"] == captured["id"]
+
+
+def test_deployment_yield_wins_over_expired_budget_and_preserves_deferral_state(
+    tmp_path, monkeypatch
+):
+    from trading_max import background_backup
+
+    state = tmp_path / "state"
+    example(state, extra=260)
+    service = tmp_path / "service"
+    service.mkdir()
+    repo = BackupRepository(service / "backups/repository")
+    captured = checkpoints.checkpoint(repo, state)
+    clock = [10.0]
+    monkeypatch.setattr(background_backup.time, "monotonic", lambda: clock[0])
+
+    def exceed_first(details):
+        if details["phase"] == "archiving-physical":
+            clock[0] += 1801.0
+
+    repo.progress = exceed_first
+    first = run_background(repo, state, service=service, max_seconds=1800)
+    assert first["status"] == "deferred"
+    assert first["reason"] == "time-budget"
+    assert first["budgetDeferral"]["count"] == 1
+
+    # A deployment lock before run start preserves the budget deferral count.
+    with exclusive_lock(service / ".deployment.lock"):
+        busy = run_background(repo, state, service=service, max_seconds=1800)
+    assert busy["status"] == "deferred"
+    assert busy["reason"] == "deployment-active"
+    assert busy["budgetDeferral"]["count"] == 1
+
+    # Even if the clock exceeds the budget on the same tick a deployment is
+    # requested, deployment yield must win and must not count as a second budget stall.
+    request = service / ".deployment-request-test.json"
+    clock[0] = 5000.0
+    requested = False
+
+    def request_and_expire(details):
+        nonlocal requested
+        if not requested and details["phase"] == "archiving-physical":
+            requested = True
+            request.write_text(json.dumps({"pid": os.getpid()}))
+            clock[0] += 4000.0
+
+    repo.progress = request_and_expire
+    yielded = run_background(repo, state, service=service, max_seconds=1800)
+    assert yielded["status"] == "deferred"
+    assert yielded["reason"] == "interrupted"
+    assert "deployment" in yielded["error"]
+    assert yielded["budgetDeferral"]["checkpointId"] == captured["id"]
+    assert yielded["budgetDeferral"]["count"] == 1
+
+    request.unlink()
+    clock[0] = 20_000.0
+    ticked = False
+
+    def complete_with_adaptive_budget(details):
+        nonlocal ticked
+        if not ticked and details["phase"] == "verifying-physical-bytes":
+            ticked = True
+            clock[0] += 2400.0
+
+    repo.progress = complete_with_adaptive_budget
+    finished = run_background(repo, state, service=service, max_seconds=1800)
+    assert finished["status"] == "succeeded"
+    assert finished["budgetSeconds"] == 3600.0
+    assert finished["budgetDeferral"] is None
+    assert finished["lastBackupId"] == captured["id"]
+
+
+def test_timeout_after_publication_does_not_record_budget_deferral(tmp_path, monkeypatch):
+    from trading_max import background_backup
+
+    state = tmp_path / "state"
+    example(state)
+    repo = BackupRepository(tmp_path / "repository")
+    captured = checkpoints.checkpoint(repo, state)
+    clock = [0.0]
+    monkeypatch.setattr(background_backup.time, "monotonic", lambda: clock[0])
+
+    def timeout_on_published(details):
+        if details["phase"] == "backup-published":
+            clock[0] += 1801.0
+
+    repo.progress = timeout_on_published
+    result = run_background(repo, state, max_seconds=1800)
+    assert result["status"] == "deferred"
+    assert result["reason"] == "time-budget"
+    assert result["error"] == "backup time budget exceeded"
+    assert ";" not in result["error"]
+    assert result["lastBackupId"] == captured["id"]
+    assert result.get("budgetDeferral") is None
+    assert result.get("timeBudgetRuns") is None
+    assert not backup_stalled(repo.root, result)
+
+
+def test_manual_archival_clears_stale_budget_deferral_on_next_idle_run(tmp_path, monkeypatch):
+    from trading_max import background_backup
+
+    state = tmp_path / "state"
+    example(state, extra=260)
+    repo = BackupRepository(tmp_path / "repository")
+    assert run_background(repo, state)["status"] == "succeeded"
+    captured = checkpoints.checkpoint(repo, state)
+    clock = [0.0]
+    monkeypatch.setattr(background_backup.time, "monotonic", lambda: clock[0])
+
+    for step in range(2):
+        clock[0] = float(step * 10_000)
+
+        def timeout(details):
+            if details["phase"] == "archiving-physical":
+                clock[0] += 5000.0
+
+        repo.progress = timeout
+        deferred = run_background(repo, state, max_seconds=1800)
+        assert deferred["budgetDeferral"]["count"] == step + 1
+        assert deferred["timeBudgetRuns"]["count"] == step + 1
+
+    assert backup_stalled(repo.root, deferred)
+    repo.progress = None
+    assert physical.archive_checkpoint(repo, captured["id"])["archiveStatus"] == "verified"
+    assert not backup_stalled(repo.root, deferred)
+    idle = run_background(repo, state, max_seconds=1800)
+    assert idle["status"] == "idle"
+    assert idle["budgetDeferral"] is None
+    assert idle["timeBudgetRuns"] is None
+    persisted = json.loads((repo.root / "background-status.json").read_bytes())
+    assert persisted["budgetDeferral"] is None
+    assert persisted["timeBudgetRuns"] is None
+
+
+def test_two_run_resume_at_scale_with_adaptive_budget(tmp_path, monkeypatch):
+    from trading_max import background_backup
+
+    state = tmp_path / "state"
+    run_id, artifact_id = example(state, extra=2500)
+    expected_artifact = SnapshotStore(state).artifacts.content_bytes(artifact_id)
+    repo = BackupRepository(tmp_path / "repository")
+    captured = checkpoints.checkpoint(repo, state)
+    assert captured["files"] > 2500
+
+    clock = [0.0]
+    monkeypatch.setattr(background_backup.time, "monotonic", lambda: clock[0])
+    seen_phases_run1 = []
+
+    def run1_clock(details):
+        phase = details["phase"]
+        if not seen_phases_run1 or seen_phases_run1[-1] != phase:
+            seen_phases_run1.append(phase)
+        if phase == "verifying-physical-bytes" and details.get("files", 0) >= 256:
+            clock[0] += 1801.0
+
+    repo.progress = run1_clock
+    first = run_background(repo, state, max_seconds=1800)
+    assert first["status"] == "deferred"
+    assert first["reason"] == "time-budget"
+    assert first["budgetSeconds"] == 1800.0
+    assert first["budgetDeferral"]["checkpointId"] == captured["id"]
+    assert first["budgetDeferral"]["count"] == 1
+    assert "archiving-physical" in seen_phases_run1
+    assert "verifying-physical-bytes" in seen_phases_run1
+    assert not repo.manifest_path(captured["id"]).exists()
+
+    clock[0] = 5000.0
+    seen_phases_run2 = []
+    advanced = False
+
+    def run2_clock(details):
+        nonlocal advanced
+        phase = details["phase"]
+        if not seen_phases_run2 or seen_phases_run2[-1] != phase:
+            seen_phases_run2.append(phase)
+        if not advanced and phase == "verifying-physical-bytes":
+            advanced = True
+            clock[0] += 2100.0
+
+    repo.progress = run2_clock
+    second = run_background(repo, state, max_seconds=1800)
+    assert second["status"] == "succeeded"
+    assert second["budgetSeconds"] == 3600.0
+    assert second["budgetDeferral"] is None
+    assert second["lastBackupId"] == captured["id"]
+    assert second["lastBackup"]["writtenBytes"] == 0
+    assert second["lastBackup"]["reusedFiles"] == captured["files"]
+    assert {
+        "archiving-physical",
+        "checking-recovery-proof",
+        "ordering-recovery-reads",
+        "verifying-physical-bytes",
+        "verifying-physical-closure",
+        "backup-published",
+    }.issubset(seen_phases_run2)
+
+    shutil.rmtree(state)
+    assert repo.verify(captured["id"])["snapshotRunId"] == run_id
+    restored = tmp_path / "restored"
+    repo.restore(captured["id"], restored)
+    assert SnapshotStore(restored).artifacts.content_bytes(artifact_id) == expected_artifact
+    assert (restored / "fixture-2499.txt").read_text() == "synthetic-2499"
+
+
+def test_rollback_to_1_97_2_reads_adaptive_status_and_archives_checkpoint(tmp_path, monkeypatch):
+    from trading_max import background_backup
+
+    git = shutil.which("git")
+    source_root = Path(__file__).resolve().parents[3]
+    if not git or not (source_root / ".git").exists():
+        pytest.skip("rollback integration requires a Git checkout")
+    revision = subprocess.run(  # noqa: S603 - Fixed local revision check.
+        [git, "cat-file", "-e", "31248e27^{commit}"],
+        cwd=source_root,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    if revision.returncode:
+        pytest.skip("rollback integration requires the 1.97.2 revision in local history")
+    archive_bytes = subprocess.run(  # noqa: S603 - Archives fixed 1.97.2 revision from checkout.
+        [git, "archive", "31248e27", "backend/src", "services/api"],
+        cwd=source_root,
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    baseline = tmp_path / "v1_97_2"
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes.stdout)) as archive:
+        archive.extractall(baseline, filter="data")
+
+    state = tmp_path / "state"
+    example(state, extra=260)
+    repo = BackupRepository(tmp_path / "repository")
+    assert run_background(repo, state)["status"] == "succeeded"
+    captured = checkpoints.checkpoint(repo, state)
+    clock = [0.0]
+    monkeypatch.setattr(background_backup.time, "monotonic", lambda: clock[0])
+
+    for step in range(2):
+        clock[0] = float(step * 10_000)
+
+        def expire(details):
+            if details["phase"] == "archiving-physical":
+                clock[0] += 5000.0
+
+        repo.progress = expire
+        deferred = run_background(repo, state, max_seconds=1800)
+        assert deferred["budgetDeferral"]["count"] == step + 1
+
+    # Run the real 1.97.2 API backup_freshness reader and 1.97.2 background archiver.
+    probe = subprocess.run(  # noqa: S603 - Runs fixed rollback probe against synthetic repo.
+        [
+            sys.executable,
+            "-c",
+            """
+import json
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from services.api.trading_max_api.routes.system import backup_freshness
+from trading_max import background_backup
+from trading_max.backup_repository import BackupRepository
+
+repo_root, state_root, baseline_root = map(Path, sys.argv[1:])
+assert Path(background_backup.__file__).is_relative_to(baseline_root)
+assert Path(backup_freshness.__code__.co_filename).is_relative_to(baseline_root)
+freshness = backup_freshness(repo_root, datetime.now(UTC))
+repo = BackupRepository(repo_root)
+queued = background_backup.pending(repo)
+result = background_backup.run_background(repo, state_root)
+print(json.dumps({
+    "freshnessStatus": freshness.status,
+    "queued": queued,
+    "resultStatus": result["status"],
+    "lastBackupId": result["lastBackupId"],
+}))
+""",
+            str(repo.root),
+            str(state),
+            str(baseline),
+        ],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": f"{baseline}:{baseline / 'backend/src'}"},
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=60,
+    )
+    observed = json.loads(probe.stdout)
+    assert observed["freshnessStatus"] == "fresh"
+    assert observed["queued"] == [captured["id"]]
+    assert observed["resultStatus"] == "succeeded"
+    assert observed["lastBackupId"] == captured["id"]
+    assert repo.verify(captured["id"])["snapshotRunId"] == captured["snapshotRunId"]
+
+    # 1.97.2 preserves unknown keys (timeBudgetRuns) while updating lastBackupId, and does not
+    # write publish-time verification records. The stale pre-rollback streak is superseded, while
+    # the unhashed 1.97.2 manifest is conservatively excluded from latest_verified_manifest.
+    after_rollback = json.loads((repo.root / "background-status.json").read_bytes())
+    assert after_rollback["timeBudgetRuns"]["count"] == 2
+    assert after_rollback["lastBackupId"] == captured["id"]
+    assert not repo.verification_path(captured["id"]).exists()
+    latest = physical.latest_verified_manifest(repo.root)
+    assert latest is not None and latest[0] != captured["id"]
+    assert not backup_stalled(repo.root, after_rollback)
+
+    later = checkpoints.checkpoint(repo, state)
+    clock[0] = 50_000.0
+
+    def expire_once(details):
+        if details["phase"] == "archiving-physical":
+            clock[0] += 5000.0
+
+    repo.progress = expire_once
+    after_upgrade = run_background(repo, state, max_seconds=1800)
+    assert after_upgrade["status"] == "deferred"
+    assert after_upgrade["reason"] == "time-budget"
+    assert after_upgrade["budgetDeferral"]["checkpointId"] == later["id"]
+    assert after_upgrade["timeBudgetRuns"]["count"] == 1
+    assert after_upgrade["timeBudgetRuns"]["sinceBackupId"] == captured["id"]
+    assert not backup_stalled(repo.root, after_upgrade)
+
+
+def test_reconcile_published_yields_to_deployment_request_and_budget_during_file_scan(
+    tmp_path, monkeypatch
+):
+    from trading_max import background_backup
+
+    state = tmp_path / "state"
+    example(state, extra=270)
+    service = tmp_path / "service"
+    service.mkdir()
+    repo = BackupRepository(service / "backups/repository")
+    captured = checkpoints.checkpoint(repo, state)
+    assert captured["files"] >= 277
+    receipt = Path(captured["checkpoint"])
+    staging = receipt.parent / "state"
+    write = physical.atomic_json
+
+    def interrupt_before_receipt(path, data):
+        if path == receipt:
+            raise InterruptedError("synthetic interruption after manifest publication")
+        return write(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(physical, "atomic_json", interrupt_before_receipt)
+        interrupted = run_background(repo, state, service=service, max_seconds=1800)
+    assert interrupted["status"] == "deferred"
+    assert repo.manifest_path(captured["id"]).is_file()
+    assert not json.loads(receipt.read_bytes()).get("archived")
+    assert staging.is_dir()
+
+    # Record one prior budget deferral during published-manifest verification so we
+    # also confirm that yielding to deployment during reconciliation does not increment it.
+    clock = [100.0]
+    monkeypatch.setattr(background_backup.time, "monotonic", lambda: clock[0])
+
+    def exceed_during_verify(details):
+        if details["phase"] == "verifying-physical-bytes":
+            clock[0] += 1801.0
+
+    repo.progress = exceed_during_verify
+    first = run_background(repo, state, service=service, max_seconds=1800)
+    assert first["status"] == "deferred"
+    assert first["reason"] == "time-budget"
+    assert first["budgetSeconds"] == 1800.0
+    assert first["budgetDeferral"]["count"] == 1
+    assert first["timeBudgetRuns"]["count"] == 1
+    assert not backup_stalled(repo.root, first)
+
+    # During per-file reconciliation of the staged tree, create a live deployment
+    # request on the first staged file and advance the synthetic clock 1 s per file.
+    clock[0] = 5000.0
+    repo.progress = None
+    request = service / ".deployment-request-reconcile.json"
+    original_digest = physical.digest_file
+    staged_reads = 0
+
+    def digest_with_deployment_request(path):
+        nonlocal staged_reads
+        if path.is_relative_to(staging):
+            staged_reads += 1
+            if staged_reads == 1:
+                request.write_text(json.dumps({"pid": os.getpid()}))
+            clock[0] += 1.0
+        return original_digest(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(physical, "digest_file", digest_with_deployment_request)
+        yielded = run_background(repo, state, service=service, max_seconds=1800)
+    assert yielded["status"] == "deferred"
+    assert yielded["reason"] == "interrupted"
+    assert "deployment" in yielded["error"]
+    assert 1 <= staged_reads < 10
+    assert yielded["budgetDeferral"]["checkpointId"] == captured["id"]
+    assert yielded["budgetDeferral"]["count"] == 1
+    assert yielded["timeBudgetRuns"]["count"] == 1
+    assert not backup_stalled(repo.root, yielded)
+    assert not json.loads(receipt.read_bytes()).get("archived")
+    assert staging.is_dir()
+    with exclusive_lock(repo.lock):
+        pass
+
+    # After the deployment finishes, exceeding the time budget during per-file
+    # reconciliation defers cleanly with time-budget and still releases the lock.
+    request.unlink()
+    clock[0] = 20_000.0
+    budget_reads = 0
+
+    def digest_with_budget_expiry(path):
+        nonlocal budget_reads
+        if path.is_relative_to(staging):
+            budget_reads += 1
+            if budget_reads == 1:
+                clock[0] += 3601.0
+        return original_digest(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(physical, "digest_file", digest_with_budget_expiry)
+        timed_out = run_background(repo, state, service=service, max_seconds=1800)
+    assert timed_out["status"] == "deferred"
+    assert timed_out["reason"] == "time-budget"
+    assert timed_out["budgetSeconds"] == 3600.0
+    assert timed_out["budgetDeferral"]["count"] == 2
+    assert timed_out["timeBudgetRuns"]["count"] == 2
+    assert timed_out["budgetDeferral"]["phase"] == "reconciling-published-checkpoint"
+    assert backup_stalled(repo.root, timed_out)
+    assert 1 <= budget_reads < 10
+    with exclusive_lock(repo.lock):
+        pass
+
+    # Without interference, reconciliation completes and publishes the terminal receipt.
+    clock[0] = 40_000.0
+    finished = run_background(repo, state, service=service, max_seconds=1800)
+    assert finished["status"] == "succeeded"
+    assert finished["budgetSeconds"] == 7200.0
+    assert finished["budgetDeferral"] is None
+    assert finished["timeBudgetRuns"] is None
+    assert not backup_stalled(repo.root, finished)
+    assert finished["lastBackupId"] == captured["id"]
+    assert physical.has_verified_terminal_receipt(repo.root, captured["id"])
+    assert not staging.exists()
+
+
+def test_os_etimedout_during_archival_does_not_trigger_budget_scaling_or_stall(
+    tmp_path, monkeypatch
+):
+    from trading_max import background_backup
+
+    state = tmp_path / "state"
+    example(state, extra=260)
+    repo = BackupRepository(tmp_path / "repository")
+    assert run_background(repo, state, max_seconds=1800)["status"] == "succeeded"
+    captured = checkpoints.checkpoint(repo, state)
+    staging = Path(captured["checkpoint"]).parent / "state"
+    clock = [100.0]
+    monkeypatch.setattr(background_backup.time, "monotonic", lambda: clock[0])
+
+    original_digest = physical.digest_file
+
+    def raise_etimedout(path):
+        if path.is_relative_to(staging):
+            clock[0] += 0.002
+            raise TimeoutError(errno.ETIMEDOUT, os.strerror(errno.ETIMEDOUT))
+        return original_digest(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(physical, "digest_file", raise_etimedout)
+        first = run_background(repo, state, max_seconds=1800)
+        clock[0] += 10.0
+        second = run_background(repo, state, max_seconds=1800)
+
+    for outcome in (first, second):
+        assert outcome["status"] == "deferred"
+        assert outcome["reason"] == "timeout"
+        assert outcome["reason"] != "time-budget"
+        assert outcome["budgetSeconds"] == 1800.0
+        assert outcome.get("budgetDeferral") is None
+        assert outcome.get("timeBudgetRuns") is None
+        assert not backup_stalled(repo.root, outcome)
+        assert os.strerror(errno.ETIMEDOUT) in outcome["error"]
+        assert outcome["lastError"] == outcome["error"]
+    assert pending(repo) == [captured["id"]]
+
+    # Once the underlying I/O timeout clears, archival finishes at the base budget.
+    clock[0] += 10.0
+    recovered = run_background(repo, state, max_seconds=1800)
+    assert recovered["status"] == "succeeded"
+    assert recovered["budgetSeconds"] == 1800.0
+    assert recovered["lastBackupId"] == captured["id"]
+    assert recovered.get("budgetDeferral") is None
+    assert recovered.get("timeBudgetRuns") is None
+
+
+def test_interleaved_archival_failure_breaks_consecutive_stall_while_preserving_budget_scale(
+    tmp_path, monkeypatch
+):
+    from trading_max import background_backup
+
+    state = tmp_path / "state"
+    example(state, extra=260)
+    service = tmp_path / "service"
+    service.mkdir()
+    repo = BackupRepository(service / "backups/repository")
+    assert run_background(repo, state, service=service, max_seconds=1800)["status"] == "succeeded"
+    captured = checkpoints.checkpoint(repo, state)
+    staging = Path(captured["checkpoint"]).parent / "state"
+    clock = [10.0]
+    monkeypatch.setattr(background_backup.time, "monotonic", lambda: clock[0])
+
+    # Run 1: real budget exhaustion at 1800 s -> timeBudgetRuns=1, budgetDeferral=1.
+    def exceed_budget(limit):
+        def callback(details):
+            if details["phase"] == "verifying-physical-bytes":
+                clock[0] += limit + 1.0
+
+        return callback
+
+    repo.progress = exceed_budget(1800.0)
+    run1 = run_background(repo, state, service=service, max_seconds=1800)
+    assert run1["status"] == "deferred"
+    assert run1["reason"] == "time-budget"
+    assert run1["error"] == "backup time budget exceeded"
+    assert ";" not in run1["error"]
+    assert run1["budgetSeconds"] == 1800.0
+    assert run1["budgetDeferral"]["count"] == 1
+    assert run1["timeBudgetRuns"]["count"] == 1
+    assert not backup_stalled(repo.root, run1)
+
+    # Run 2: hard archival failure (EIO -> status=failed) resets the consecutive
+    # time-budget streak while keeping per-checkpoint budget scaling intact.
+    clock[0] = 5000.0
+    repo.progress = None
+    original_digest = physical.digest_file
+
+    def raise_eio(path):
+        if path.is_relative_to(staging):
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+        return original_digest(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(physical, "digest_file", raise_eio)
+        with pytest.raises(OSError) as exc_info:
+            run_background(repo, state, service=service, max_seconds=1800)
+    assert exc_info.value.errno == errno.EIO
+    after_eio = json.loads((repo.root / "background-status.json").read_bytes())
+    assert after_eio["status"] == "failed"
+    assert after_eio["budgetSeconds"] == 3600.0
+    assert after_eio["budgetDeferral"]["checkpointId"] == captured["id"]
+    assert after_eio["budgetDeferral"]["count"] == 1
+    assert after_eio["timeBudgetRuns"] is None
+    assert not backup_stalled(repo.root, after_eio)
+
+    # Run 3: real budget exhaustion at 3600 s -> NOT consecutive with Run 1.
+    clock[0] = 15_000.0
+    repo.progress = exceed_budget(3600.0)
+    run3 = run_background(repo, state, service=service, max_seconds=1800)
+    assert run3["status"] == "deferred"
+    assert run3["reason"] == "time-budget"
+    assert run3["budgetSeconds"] == 3600.0
+    assert run3["budgetDeferral"]["count"] == 2
+    assert run3["timeBudgetRuns"]["count"] == 1
+    assert not backup_stalled(repo.root, run3)
+
+    # Deferrals for any other reason (I/O timeout, deployment yield, signal) neither count nor reset.
+    clock[0] = 25_000.0
+    repo.progress = None
+
+    def raise_etimedout(path):
+        if path.is_relative_to(staging):
+            clock[0] += 0.002
+            raise TimeoutError(errno.ETIMEDOUT, os.strerror(errno.ETIMEDOUT))
+        return original_digest(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(physical, "digest_file", raise_etimedout)
+        io_timeout = run_background(repo, state, service=service, max_seconds=1800)
+    assert io_timeout["status"] == "deferred"
+    assert io_timeout["reason"] == "timeout"
+    assert io_timeout["budgetSeconds"] == 7200.0
+    assert io_timeout["budgetDeferral"]["count"] == 2
+    assert io_timeout["timeBudgetRuns"]["count"] == 1
+    assert not backup_stalled(repo.root, io_timeout)
+
+    with exclusive_lock(service / ".deployment.lock"):
+        busy = run_background(repo, state, service=service, max_seconds=1800)
+    assert busy["status"] == "deferred"
+    assert busy["reason"] == "deployment-active"
+    assert busy["budgetDeferral"]["count"] == 2
+    assert busy["timeBudgetRuns"]["count"] == 1
+
+    def sigterm_during_verify(details):
+        if details["phase"] == "verifying-physical-bytes":
+            raise InterruptedError("background backup interrupted; durable progress retained")
+
+    clock[0] = 50_000.0
+    repo.progress = sigterm_during_verify
+    signaled = run_background(repo, state, service=service, max_seconds=1800)
+    assert signaled["status"] == "deferred"
+    assert signaled["reason"] == "interrupted"
+    assert signaled["budgetDeferral"]["count"] == 2
+    assert signaled["timeBudgetRuns"]["count"] == 1
+    assert not backup_stalled(repo.root, signaled)
+
+    # Run 4: consecutive budget exhaustion at 7200 s -> count=2 (stalled).
+    clock[0] = 60_000.0
+    repo.progress = exceed_budget(7200.0)
+    run4 = run_background(repo, state, service=service, max_seconds=1800)
+    assert run4["status"] == "deferred"
+    assert run4["reason"] == "time-budget"
+    assert run4["budgetSeconds"] == 7200.0
+    assert run4["budgetDeferral"]["count"] == 3
+    assert run4["timeBudgetRuns"]["count"] == 2
+    assert backup_stalled(repo.root, run4)
+
+    # Damaged-manifest retry is a non-budget deferral: neither counts nor resets.
+    corrupt_manifest = repo.manifest_path(captured["id"])
+    corrupt_manifest.write_text("{}")
+    clock[0] = 70_000.0
+    repo.progress = None
+    damaged_retry = run_background(repo, state, service=service, max_seconds=1800)
+    assert damaged_retry["status"] == "deferred"
+    assert captured["id"] in damaged_retry["retryingCheckpoints"]
+    assert damaged_retry["budgetDeferral"]["count"] == 3
+    assert damaged_retry["timeBudgetRuns"]["count"] == 2
+    assert backup_stalled(repo.root, damaged_retry)
+    assert "published checkpoint manifest unavailable" in damaged_retry["lastError"]
+
+    corrupt_manifest.unlink()
+    clock[0] = 80_000.0
+    repo.progress = exceed_budget(10_800.0)
+    post_repair_timeout = run_background(repo, state, service=service, max_seconds=1800)
+    assert post_repair_timeout["status"] == "deferred"
+    assert post_repair_timeout["reason"] == "time-budget"
+    assert post_repair_timeout["budgetSeconds"] == 10_800.0
+    assert post_repair_timeout["budgetDeferral"]["count"] == 4
+    assert post_repair_timeout["timeBudgetRuns"]["count"] == 3
+    assert backup_stalled(repo.root, post_repair_timeout)
+
+    # Succeeds within the 10800 s cap and clears both budgetDeferral and timeBudgetRuns.
+    clock[0] = 95_000.0
+    ticked = False
+
+    def complete_within_cap(details):
+        nonlocal ticked
+        if not ticked and details["phase"] == "verifying-physical-bytes":
+            ticked = True
+            clock[0] += 8000.0
+
+    repo.progress = complete_within_cap
+    recovered = run_background(repo, state, service=service, max_seconds=1800)
+    assert recovered["status"] == "succeeded"
+    assert recovered["budgetSeconds"] == 10_800.0
+    assert recovered["budgetDeferral"] is None
+    assert recovered["timeBudgetRuns"] is None
+    assert not backup_stalled(repo.root, recovered)
+    assert recovered["lastBackupId"] == captured["id"]
+
+    # Explicit isolation of a stalled checkpoint ends status=failed and clears both fields.
+    isolated_cp = checkpoints.checkpoint(repo, state)
+    for step, limit in enumerate((1800.0, 3600.0), 1):
+        clock[0] = float(120_000 + step * 20_000)
+        repo.progress = exceed_budget(limit)
+        stalled_run = run_background(repo, state, service=service, max_seconds=1800)
+        assert backup_stalled(repo.root, stalled_run) is (step >= 2)
+    repo.progress = None
+    (Path(isolated_cp["checkpoint"]).parent / "state" / "fixture-0.txt").write_text("tampered")
+    clock[0] = 200_000.0
+    isolated = run_background(repo, state, service=service, max_seconds=1800)
+    assert isolated["status"] == "failed"
+    assert isolated_cp["id"] in isolated["rejectedCheckpoints"]
+    assert isolated["budgetDeferral"] is None
+    assert isolated["timeBudgetRuns"] is None
+    assert not backup_stalled(repo.root, isolated)
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "same_checkpoint_twice",
+        "different_checkpoints_two_timeouts",
+        "different_checkpoints_second_timeout_preserves_stall",
+        "different_checkpoints_newer_succeeds_clears_stall",
+        "different_checkpoints_older_archived_keeps_stall",
+        "damaged_manifest_retries",
+        "direct_manual_archive_checkpoint",
+        "direct_manual_create_physical",
+        "direct_manual_create_logical",
+        "direct_manual_create_sealed",
+        "direct_manual_create_catalog_packed",
+        "direct_manual_deployment_checkpoint",
+        "direct_manual_publish_between_timeouts",
+        "deployment_yield_signal_and_io_in_between",
+        "rollback_1_97_2_status_files",
+    ],
+)
+def test_backup_stalled_durable_disk_scenarios(tmp_path, monkeypatch, scenario):
+    from trading_max import background_backup
+    from trading_max import pack_maintenance as packs
+
+    state = tmp_path / "state"
+    example(state, extra=260)
+    service = tmp_path / "service"
+    service.mkdir()
+    repo = BackupRepository(service / "backups/repository")
+    if scenario == "direct_manual_create_catalog_packed":
+        packs.enable(repo.root)
+
+    clock = [100.0]
+    monkeypatch.setattr(background_backup.time, "monotonic", lambda: clock[0])
+
+    def exceed_budget(limit: float):
+        def callback(details):
+            if details["phase"] == "verifying-physical-bytes":
+                clock[0] += limit + 1.0
+
+        return callback
+
+    def run_timeout(limit: float) -> dict:
+        clock[0] += 20_000.0
+        repo.progress = exceed_budget(limit)
+        result = run_background(repo, state, service=service, max_seconds=1800)
+        assert result["status"] == "deferred"
+        assert result["reason"] == "time-budget"
+        assert result["budgetSeconds"] == limit
+        return result
+
+    older_cp = None
+    if scenario == "different_checkpoints_older_archived_keeps_stall":
+        older_cp = checkpoints.checkpoint(repo, state, label="older-before-success")
+        # Publish baseline R0 directly so older_cp remains unarchived and strictly older than R0.
+        baseline_cp = checkpoints.checkpoint(repo, state, label="baseline")
+        repo.progress = None
+        baseline_result = physical.archive_checkpoint(repo, baseline_cp["id"])
+        status_file = repo.root / "background-status.json"
+        status_file.write_text(
+            json.dumps(
+                {
+                    "status": "succeeded",
+                    "lastBackupId": baseline_result["id"],
+                    "lastBackup": baseline_result,
+                    "lastSuccessAt": baseline_result["verifiedAt"],
+                }
+            )
+        )
+    else:
+        baseline = run_background(repo, state, service=service, max_seconds=1800)
+        assert baseline["status"] == "succeeded"
+
+    if scenario == "same_checkpoint_twice":
+        checkpoints.checkpoint(repo, state)
+        r1 = run_timeout(1800.0)
+        assert not backup_stalled(repo.root, r1)
+        r2 = run_timeout(3600.0)
+        assert backup_stalled(repo.root, r2)
+        repo.progress = None
+        recovered = run_background(repo, state, service=service, max_seconds=1800)
+        assert recovered["status"] == "succeeded"
+        assert not backup_stalled(repo.root, recovered)
+        return
+
+    if scenario == "different_checkpoints_two_timeouts":
+        checkpoints.checkpoint(repo, state, label="cp-a")
+        r1 = run_timeout(1800.0)
+        assert not backup_stalled(repo.root, r1)
+        checkpoints.checkpoint(repo, state, label="deployment")
+        r2 = run_timeout(1800.0)
+        assert r2["timeBudgetRuns"]["count"] == 2
+        assert backup_stalled(repo.root, r2)
+        return
+
+    if scenario == "different_checkpoints_second_timeout_preserves_stall":
+        cp_a = checkpoints.checkpoint(repo, state, label="cp-a")
+        assert not backup_stalled(repo.root, run_timeout(1800.0))
+        assert backup_stalled(repo.root, run_timeout(3600.0))
+        repo.manifest_path(cp_a["id"]).write_text("{}")
+        repo.progress = None
+        for _ in range(2):
+            retrying = run_background(repo, state, service=service, max_seconds=1800)
+            assert cp_a["id"] in retrying["retryingCheckpoints"]
+            assert backup_stalled(repo.root, retrying)
+        cp_b = checkpoints.checkpoint(repo, state, label="deployment")
+        assert backup_stalled(repo.root, retrying)
+        b_timeout = run_timeout(1800.0)
+        assert b_timeout["budgetDeferral"]["checkpointId"] == cp_b["id"]
+        assert b_timeout["budgetDeferral"]["count"] == 1
+        assert b_timeout["timeBudgetRuns"]["count"] == 3
+        assert backup_stalled(repo.root, b_timeout)
+        return
+
+    if scenario == "different_checkpoints_newer_succeeds_clears_stall":
+        cp_a = checkpoints.checkpoint(repo, state, label="cp-a")
+        assert not backup_stalled(repo.root, run_timeout(1800.0))
+        assert backup_stalled(repo.root, run_timeout(3600.0))
+        repo.manifest_path(cp_a["id"]).write_text("{}")
+        cp_b = checkpoints.checkpoint(repo, state, label="deployment")
+        repo.progress = None
+        mixed = run_background(repo, state, service=service, max_seconds=1800)
+        assert mixed["status"] == "deferred"
+        assert mixed["lastBackupId"] == cp_b["id"]
+        assert cp_a["id"] in mixed["retryingCheckpoints"]
+        assert mixed["timeBudgetRuns"] is None
+        assert not backup_stalled(repo.root, mixed)
+        assert repo.verify(cp_b["id"])["snapshotRunId"] == cp_b["snapshotRunId"]
+        return
+
+    if scenario == "different_checkpoints_older_archived_keeps_stall":
+        assert older_cp is not None
+        checkpoints.checkpoint(repo, state, label="cp-a")
+        assert not backup_stalled(repo.root, run_timeout(1800.0))
+        stalled = run_timeout(3600.0)
+        assert backup_stalled(repo.root, stalled)
+        repo.progress = None
+        assert physical.archive_checkpoint(repo, older_cp["id"])["archiveStatus"] == "verified"
+        assert backup_stalled(repo.root, stalled)
+        return
+
+    if scenario == "damaged_manifest_retries":
+        cp_a = checkpoints.checkpoint(repo, state, label="cp-a")
+        assert not backup_stalled(repo.root, run_timeout(1800.0))
+        stalled = run_timeout(3600.0)
+        assert backup_stalled(repo.root, stalled)
+        manifest_path = repo.manifest_path(cp_a["id"])
+        manifest_path.write_text("{}")
+        assert backup_stalled(repo.root, stalled)
+        repo.progress = None
+        for _ in range(2):
+            retrying = run_background(repo, state, service=service, max_seconds=1800)
+            assert retrying["status"] == "deferred"
+            assert cp_a["id"] in retrying["retryingCheckpoints"]
+            assert retrying["timeBudgetRuns"]["count"] == 2
+            assert backup_stalled(repo.root, retrying)
+        manifest_path.unlink()
+        assert backup_stalled(repo.root, retrying)
+        assert physical.archive_checkpoint(repo, cp_a["id"])["archiveStatus"] == "verified"
+        assert not backup_stalled(repo.root, retrying)
+        return
+
+    if scenario in {
+        "direct_manual_archive_checkpoint",
+        "direct_manual_create_physical",
+        "direct_manual_create_logical",
+        "direct_manual_create_sealed",
+        "direct_manual_create_catalog_packed",
+        "direct_manual_deployment_checkpoint",
+    }:
+        cp_a = checkpoints.checkpoint(repo, state, label="cp-a")
+        assert not backup_stalled(repo.root, run_timeout(1800.0))
+        stalled = run_timeout(3600.0)
+        assert backup_stalled(repo.root, stalled)
+        repo.progress = None
+        if scenario == "direct_manual_archive_checkpoint":
+            assert physical.archive_checkpoint(repo, cp_a["id"])["archiveStatus"] == "verified"
+        elif scenario == "direct_manual_create_physical":
+            repo.create(state, artifact_encoding="physical")
+        elif scenario == "direct_manual_create_logical":
+            repo.create(state, artifact_encoding="logical")
+        elif scenario in {"direct_manual_create_sealed", "direct_manual_create_catalog_packed"}:
+            created = repo.create(state, artifact_encoding="sealed")
+            if scenario == "direct_manual_create_catalog_packed":
+                raw = json.loads(repo.manifest_path(created["id"]).read_bytes())
+                assert raw["$format"] == "trading-max-backup-catalog-v1"
+        else:
+            deploy_cp = checkpoints.checkpoint(repo, state, label="deployment")
+            assert backup_stalled(repo.root, stalled)
+            assert physical.archive_checkpoint(repo, deploy_cp["id"])["archiveStatus"] == "verified"
+        assert not backup_stalled(repo.root, stalled)
+        return
+
+    if scenario == "direct_manual_publish_between_timeouts":
+        checkpoints.checkpoint(repo, state, label="cp-a")
+        assert not backup_stalled(repo.root, run_timeout(1800.0))
+        repo.progress = None
+        manual = repo.create(state, artifact_encoding="physical")
+        checkpoints.checkpoint(repo, state, label="cp-b")
+        r2 = run_timeout(1800.0)
+        assert r2["timeBudgetRuns"]["count"] == 1
+        assert r2["timeBudgetRuns"]["sinceBackupId"] == manual["id"]
+        assert not backup_stalled(repo.root, r2)
+        r3 = run_timeout(3600.0)
+        assert r3["timeBudgetRuns"]["count"] == 2
+        assert backup_stalled(repo.root, r3)
+        return
+
+    if scenario == "deployment_yield_signal_and_io_in_between":
+        cp_a = checkpoints.checkpoint(repo, state, label="cp-a")
+        staging = Path(cp_a["checkpoint"]).parent / "state"
+        assert not backup_stalled(repo.root, run_timeout(1800.0))
+
+        with exclusive_lock(service / ".deployment.lock"):
+            busy = run_background(repo, state, service=service, max_seconds=1800)
+        assert busy["reason"] == "deployment-active"
+        assert busy["timeBudgetRuns"]["count"] == 1
+        assert not backup_stalled(repo.root, busy)
+
+        request = service / ".deployment-request-yield.json"
+        request.write_text(json.dumps({"pid": os.getpid()}))
+        repo.progress = None
+        dep_yield = run_background(repo, state, service=service, max_seconds=1800)
+        request.unlink()
+        assert dep_yield["reason"] == "interrupted"
+        assert dep_yield["timeBudgetRuns"]["count"] == 1
+        assert not backup_stalled(repo.root, dep_yield)
+
+        def raise_sigterm(details):
+            if details["phase"] == "verifying-physical-bytes":
+                raise InterruptedError("sigterm yield")
+
+        repo.progress = raise_sigterm
+        sig_yield = run_background(repo, state, service=service, max_seconds=1800)
+        assert sig_yield["reason"] == "interrupted"
+        assert sig_yield["timeBudgetRuns"]["count"] == 1
+
+        def raise_sigint(details):
+            if details["phase"] == "verifying-physical-bytes":
+                raise KeyboardInterrupt("sigint yield")
+
+        repo.progress = raise_sigint
+        with pytest.raises(KeyboardInterrupt):
+            run_background(repo, state, service=service, max_seconds=1800)
+        after_sigint = json.loads((repo.root / "background-status.json").read_bytes())
+        assert after_sigint["status"] == "deferred"
+        assert after_sigint["reason"] == "interrupted"
+        assert after_sigint["timeBudgetRuns"]["count"] == 1
+
+        original_digest = physical.digest_file
+
+        def raise_etimedout(path):
+            if path.is_relative_to(staging):
+                raise TimeoutError(errno.ETIMEDOUT, os.strerror(errno.ETIMEDOUT))
+            return original_digest(path)
+
+        repo.progress = None
+        with monkeypatch.context() as patch:
+            patch.setattr(physical, "digest_file", raise_etimedout)
+            io_yield = run_background(repo, state, service=service, max_seconds=1800)
+        assert io_yield["reason"] == "timeout"
+        assert io_yield["timeBudgetRuns"]["count"] == 1
+        assert not backup_stalled(repo.root, io_yield)
+
+        stalled = run_timeout(3600.0)
+        assert stalled["timeBudgetRuns"]["count"] == 2
+        assert backup_stalled(repo.root, stalled)
+
+        with exclusive_lock(service / ".deployment.lock"):
+            still_stalled = run_background(repo, state, service=service, max_seconds=1800)
+        assert backup_stalled(repo.root, still_stalled)
+        return
+
+    assert scenario == "rollback_1_97_2_status_files"
+    cp_a = checkpoints.checkpoint(repo, state, label="cp-a")
+    assert not backup_stalled(repo.root, run_timeout(1800.0))
+    stalled = run_timeout(3600.0)
+    assert backup_stalled(repo.root, stalled)
+
+    # Pure 1.97.2 status file (no timeBudgetRuns) never reports stalled.
+    pure_1972 = {
+        "status": "deferred",
+        "phase": "resume-pending",
+        "lastBackupId": stalled["lastBackupId"],
+        "lastBackup": stalled["lastBackup"],
+        "lastSuccessAt": stalled["lastSuccessAt"],
+        "error": "backup time budget exceeded; inspect progress before retrying",
+        "lastError": "backup time budget exceeded; inspect progress before retrying",
+    }
+    assert not backup_stalled(repo.root, pure_1972)
+
+    # 1.97.2 rollback success updates lastBackupId/lastBackup without clearing timeBudgetRuns.
+    newer_id = "20261203T235959Z-fedcba987654"
+    rollback_succeeded = {
+        **stalled,
+        "status": "succeeded",
+        "lastBackupId": newer_id,
+        "lastBackup": {
+            "id": newer_id,
+            "createdAt": "2026-12-03T23:59:59+00:00",
+            "verifiedAt": "2026-12-03T23:59:59+00:00",
+        },
+        "lastSuccessAt": "2026-12-03T23:59:59+00:00",
+    }
+    assert not backup_stalled(repo.root, rollback_succeeded)
+
+    # 1.97.2 rollback failure leaves stale timeBudgetRuns behind; status=failed clears it.
+    rollback_failed = {**stalled, "status": "failed", "error": "OSError: synthetic"}
+    assert not backup_stalled(repo.root, rollback_failed)
+
+    # 1.97.2 rollback deferral keeps the same lastBackupId with no newer manifest -> still stalled.
+    rollback_deferred = {
+        **stalled,
+        "status": "deferred",
+        "reason": None,
+        "error": "backup yielded to deployment; checkpoint retained",
+    }
+    assert backup_stalled(repo.root, rollback_deferred)
+
+
+def test_large_plain_manifest_bounded_verification(tmp_path):
+    backup_id = "20261203T140000Z-abcdef012345"
+    since = datetime(2026, 12, 3, 12, 0, 0, tzinfo=UTC)
+    snapshots = tmp_path / "snapshots"
+    snapshots.mkdir()
+    entry = {"mode": 384, "sha256": "0" * 64, "size": 12, "sqlite": False}
+    files = {"trading_max.db": {**entry, "sqlite": True}}
+    # > 2 MiB plain canonical manifest exercises the bounded head+tail header parser.
+    for index in range(25_000):
+        files[f"artifacts/json-chunks/ab/chunk-{index:05d}.gz"] = entry
+    manifest = {
+        "schemaVersion": 1,
+        "artifactEncoding": "sealed",
+        "id": backup_id,
+        "createdAt": "2026-12-03T14:00:00+00:00",
+        "sourceState": "/synthetic/state",
+        "label": "manual",
+        "files": files,
+        "verification": {
+            "files": len(files),
+            "logicalBytes": 12 * len(files),
+            "snapshotRunId": "run-large",
+            "verifiedAt": "2026-12-03T14:15:00+00:00",
+        },
+    }
+    manifest_path = snapshots / f"{backup_id}.json"
+    raw = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+    assert len(raw) > 2 * 1024 * 1024
+    manifest_path.write_bytes(raw)
+
+    status = {
+        "status": "deferred",
+        "reason": "time-budget",
+        "lastBackup": {"createdAt": since.isoformat()},
+        "timeBudgetRuns": {
+            "count": 2,
+            "sinceBackupId": None,
+            "sinceCreatedAt": since.isoformat(),
+            "lastEndedAt": "2026-12-03T13:30:00+00:00",
+        },
+    }
+    # Without a durable publish-time verification record, even a valid manifest keeps stalled.
+    assert backup_stalled(tmp_path, status)
+
+    verifications = tmp_path / "verifications"
+    verifications.mkdir()
+    (verifications / f"{backup_id}.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "id": backup_id,
+                "createdAt": manifest["createdAt"],
+                "verifiedAt": manifest["verification"]["verifiedAt"],
+                "manifestSha256": hashlib.sha256(raw).hexdigest(),
+                "manifestBytes": len(raw),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+    assert not backup_stalled(tmp_path, status)
+
+    # Flipping a single hex digit in one file digest keeps valid JSON and identical byte length,
+    # yet fails the publish-time manifest SHA-256 check and keeps stalled.
+    flipped_digest = raw.replace(
+        b'"sha256":"' + b"0" * 64 + b'"', b'"sha256":"1' + b"0" * 63 + b'"', 1
+    )
+    assert len(flipped_digest) == len(raw) and flipped_digest != raw
+    manifest_path.write_bytes(flipped_digest)
+    assert backup_stalled(tmp_path, status)
+
+    # Corrupting a single byte in the middle of the > 2 MiB plain manifest must fail closed.
+    mid = len(raw) // 2
+    corrupt_mid = bytearray(raw)
+    corrupt_mid[mid] = 0x00
+    manifest_path.write_bytes(bytes(corrupt_mid))
+    with pytest.raises(json.JSONDecodeError):
+        json.loads(manifest_path.read_bytes())
+    assert backup_stalled(tmp_path, status)
+
+    # Valid JSON in the middle that breaks manifest entry invariants must also fail closed.
+    bad_size = raw.replace(b'"size":12', b'"size":13', 1)
+    assert len(bad_size) == len(raw)
+    manifest_path.write_bytes(bad_size)
+    assert backup_stalled(tmp_path, status)
+
+    # Truncating the tail of the large manifest must fail closed and keep stalled.
+    manifest_path.write_bytes(raw[:-20])
+    assert backup_stalled(tmp_path, status)
+
+    # Restoring the exact verified manifest bytes clears stalled again.
+    manifest_path.write_bytes(raw)
+    assert not backup_stalled(tmp_path, status)
+
+
+def test_damaged_catalog_and_large_plain_manifests_do_not_clear_stalled(tmp_path, monkeypatch):
+    from trading_max import background_backup
+    from trading_max import pack_maintenance as packs
+
+    clock = [100.0]
+    monkeypatch.setattr(background_backup.time, "monotonic", lambda: clock[0])
+
+    def stall_repo(repo: BackupRepository, state: Path, service: Path) -> dict:
+        baseline = run_background(repo, state, service=service, max_seconds=1800)
+        assert baseline["status"] == "succeeded"
+        checkpoints.checkpoint(repo, state, label="cp-stall")
+        stalled = None
+        for limit in (1800.0, 3600.0):
+            clock[0] += 20_000.0
+
+            def exceed(details, budget=limit):
+                if details["phase"] == "verifying-physical-bytes":
+                    clock[0] += budget + 1.0
+
+            repo.progress = exceed
+            stalled = run_background(repo, state, service=service, max_seconds=1800)
+            assert stalled["status"] == "deferred"
+            assert stalled["reason"] == "time-budget"
+        repo.progress = None
+        assert stalled is not None
+        assert backup_stalled(repo.root, stalled)
+        return stalled
+
+    # 1. Catalog-packed repository: flipping one char in descriptor sha256 must keep stalled.
+    state_cat = tmp_path / "state-cat"
+    example(state_cat, extra=260)
+    service_cat = tmp_path / "service-cat"
+    service_cat.mkdir()
+    repo_cat = BackupRepository(service_cat / "backups/repository")
+    packs.enable(repo_cat.root)
+    stalled_cat = stall_repo(repo_cat, state_cat, service_cat)
+    original_cat_status = (repo_cat.root / "background-status.json").read_bytes()
+
+    created_cat = repo_cat.create(state_cat, artifact_encoding="sealed")
+    cat_path = repo_cat.manifest_path(created_cat["id"])
+    descriptor = json.loads(cat_path.read_bytes())
+    assert descriptor["$format"] == "trading-max-backup-catalog-v1"
+    assert repo_cat.verify(created_cat["id"])["files"] == created_cat["files"]
+    assert not backup_stalled(repo_cat.root, stalled_cat)
+
+    bad_sha = ("0" if descriptor["sha256"][0] != "0" else "1") + descriptor["sha256"][1:]
+    cat_path.write_text(json.dumps({**descriptor, "sha256": bad_sha}))
+    with pytest.raises(ValueError, match="backup manifest catalog checksum mismatch"):
+        repo_cat.read_manifest(created_cat["id"])
+    with pytest.raises(ValueError, match="backup manifest catalog checksum mismatch"):
+        repo_cat.verify(created_cat["id"])
+    assert (repo_cat.root / "background-status.json").read_bytes() == original_cat_status
+    assert backup_stalled(repo_cat.root, stalled_cat)
+
+    cat_path.write_text(json.dumps({**descriptor, "bytes": descriptor["bytes"] - 1}))
+    with pytest.raises(ValueError, match="backup manifest catalog checksum mismatch"):
+        repo_cat.read_manifest(created_cat["id"])
+    assert backup_stalled(repo_cat.root, stalled_cat)
+
+    # 2. Large (> 2 MiB) plain manifest from create(physical): corrupting one mid-file byte
+    # must fail the official reader and keep stalled.
+    state_large = tmp_path / "state-large"
+    example(state_large, extra=260)
+    service_large = tmp_path / "service-large"
+    service_large.mkdir()
+    repo_large = BackupRepository(service_large / "backups/repository")
+    stalled_large = stall_repo(repo_large, state_large, service_large)
+    original_large_status = (repo_large.root / "background-status.json").read_bytes()
+
+    nested = state_large / "deep" / ("segment-" + "a" * 60) / ("segment-" + "b" * 60)
+    nested.mkdir(parents=True)
+    for index in range(9_000):
+        (nested / f"synthetic-fixture-entry-{index:05d}.txt").write_text("x")
+    created_large = repo_large.create(state_large, artifact_encoding="physical")
+    large_path = repo_large.manifest_path(created_large["id"])
+    large_raw = large_path.read_bytes()
+    assert len(large_raw) > 2 * 1024 * 1024
+    assert repo_large.verify(created_large["id"])["files"] == created_large["files"]
+    assert not backup_stalled(repo_large.root, stalled_large)
+
+    corrupted = bytearray(large_raw)
+    corrupted[len(corrupted) // 2] = 0x00
+    large_path.write_bytes(bytes(corrupted))
+    with pytest.raises(json.JSONDecodeError):
+        repo_large.read_manifest(created_large["id"])
+    with pytest.raises(json.JSONDecodeError):
+        repo_large.verify(created_large["id"])
+    assert (repo_large.root / "background-status.json").read_bytes() == original_large_status
+    assert backup_stalled(repo_large.root, stalled_large)
+
+    # Flipping one hex character in a single file digest keeps valid JSON and identical totals,
+    # yet fails official repo.verify() and keeps stalled until the original bytes are restored.
+    parsed_large = json.loads(large_raw)
+    target_name = next(name for name in parsed_large["files"] if name.startswith("deep/"))
+    original_sha = parsed_large["files"][target_name]["sha256"]
+    flipped_sha = ("0" if original_sha[0] != "0" else "1") + original_sha[1:]
+    flipped_raw = large_raw.replace(original_sha.encode("ascii"), flipped_sha.encode("ascii"), 1)
+    assert len(flipped_raw) == len(large_raw) and flipped_raw != large_raw
+    large_path.write_bytes(flipped_raw)
+    with pytest.raises(FileNotFoundError):
+        repo_large.verify(created_large["id"])
+    assert (repo_large.root / "background-status.json").read_bytes() == original_large_status
+    assert backup_stalled(repo_large.root, stalled_large)
+
+    large_path.write_bytes(large_raw)
+    assert repo_large.verify(created_large["id"])["files"] == created_large["files"]
+    assert not backup_stalled(repo_large.root, stalled_large)
+
+
+def test_bounded_backup_timestamps_never_overflow_in_scanner_or_stalled(tmp_path):
+    from datetime import timezone
+
+    from trading_max.backup_repository import parse_backup_id_utc, parse_bounded_utc
+    from trading_max.physical_recovery import latest_verified_manifest
+
+    assert parse_bounded_utc("1970-01-01T00:00:00+00:00") == datetime(1970, 1, 1, tzinfo=UTC)
+    assert parse_bounded_utc("2999-12-31T23:59:59+00:00") == datetime(
+        2999, 12, 31, 23, 59, 59, tzinfo=UTC
+    )
+    assert parse_backup_id_utc("19700101T000000Z-abcdef012345") == datetime(1970, 1, 1, tzinfo=UTC)
+
+    for bad_ts in (
+        "0001-01-01T00:00:00+00:00",
+        "0001-01-01T00:00:00.000001+00:00",
+        "0001-01-01T00:00:00+01:00",
+        "9999-12-31T23:59:59+00:00",
+        "9999-12-31T23:59:59-01:00",
+        "1969-12-31T23:59:59+00:00",
+        "3000-01-01T00:00:00+00:00",
+        "2026-12-03T12:00:00",
+        "not-a-date",
+        "",
+        123,
+    ):
+        with pytest.raises(ValueError):
+            parse_bounded_utc(bad_ts)
+
+    for bad_id in (
+        "00010101T000000Z-aaaa00000001",
+        "00000101T000000Z-aaaa00000002",
+        "99991231T235959Z-aaaa00000003",
+        "20269999T999999Z-aaaa00000004",
+        "../escape",
+    ):
+        with pytest.raises(ValueError):
+            parse_backup_id_utc(bad_id)
+
+    snapshots = tmp_path / "snapshots"
+    snapshots.mkdir()
+    for bad_name in (
+        "00010101T000000Z-aaaa00000001.json",
+        "00000101T000000Z-aaaa00000002.json",
+        "99991231T235959Z-aaaa00000003.json",
+        "20269999T999999Z-aaaa00000004.json",
+    ):
+        (snapshots / bad_name).write_text("{}")
+
+    assert latest_verified_manifest(tmp_path, since=datetime.min.replace(tzinfo=UTC)) is None
+    assert (
+        latest_verified_manifest(
+            tmp_path, since=datetime(1, 1, 1, 0, 0, tzinfo=timezone(timedelta(hours=1)))
+        )
+        is None
+    )
+    assert latest_verified_manifest(tmp_path, since=datetime.max.replace(tzinfo=UTC)) is None
+    assert (
+        latest_verified_manifest(tmp_path, since=datetime.fromisoformat("2026-12-03T12:00:00"))
+        is None
+    )
+    assert latest_verified_manifest(tmp_path) is None
+
+    for extreme in (
+        "0001-01-01T00:00:00+00:00",
+        "0001-01-01T00:00:00+01:00",
+        "9999-12-31T23:59:59+00:00",
+        "9999-12-31T23:59:59-01:00",
+    ):
+        assert not backup_stalled(
+            tmp_path,
+            {
+                "status": "deferred",
+                "timeBudgetRuns": {"count": 2, "sinceCreatedAt": extreme},
+            },
+        )

@@ -8,7 +8,14 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .backup_repository import _BACKUP_ID, atomic_json, exclusive_lock, read_background_status
+from .backup_repository import (
+    _BACKUP_ID,
+    atomic_json,
+    exclusive_lock,
+    parse_backup_id_utc,
+    parse_bounded_utc,
+    read_background_status,
+)
 from .physical_recovery import (
     CHECKPOINT_RECEIPT,
     CheckpointIntegrityError,
@@ -17,6 +24,7 @@ from .physical_recovery import (
     _valid_result,
     archive_checkpoint,
     checkpoint_issue,
+    latest_verified_manifest,
     read_checkpoint_metadata,
 )
 from .recovery_checkpoint import CheckpointSourceError, checkpoint
@@ -114,6 +122,170 @@ def maintenance_pending(result) -> bool:
     )
 
 
+DEFAULT_BACKGROUND_BUDGET_SECONDS = 1800.0
+MAX_ADAPTIVE_BUDGET_SECONDS = 10_800.0
+TIME_BUDGET_ERROR = "backup time budget exceeded"
+
+
+class BackupTimeBudgetExceeded(TimeoutError):
+    """Raised when the background progress callback detects an exhausted time budget."""
+
+
+def adaptive_budget_seconds(
+    base_seconds: float,
+    consecutive_deferrals: int,
+    *,
+    max_seconds: float = MAX_ADAPTIVE_BUDGET_SECONDS,
+) -> float:
+    if isinstance(base_seconds, bool) or not 0 < base_seconds < float("inf"):
+        raise ValueError("backup time budget must be finite and positive")
+    if isinstance(max_seconds, bool) or not 0 < max_seconds < float("inf"):
+        raise ValueError("maximum backup time budget must be finite and positive")
+    cap = max(float(base_seconds), float(max_seconds))
+    if consecutive_deferrals <= 0:
+        return float(base_seconds)
+    return min(float(base_seconds) * (2 ** min(consecutive_deferrals, 10)), cap)
+
+
+def _valid_budget_deferral(value: object) -> dict | None:
+    if not isinstance(value, dict):
+        return None
+    checkpoint_id = value.get("checkpointId")
+    count = value.get("count")
+    if (
+        not isinstance(checkpoint_id, str)
+        or not _BACKUP_ID.fullmatch(checkpoint_id)
+        or type(count) is not int
+        or count < 1
+    ):
+        return None
+    return {"checkpointId": checkpoint_id, "count": count}
+
+
+def _parse_utc(value: object) -> datetime | None:
+    try:
+        return parse_bounded_utc(value)
+    except ValueError:
+        return None
+
+
+def _valid_backup_id(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parse_backup_id_utc(value)
+    except ValueError:
+        return None
+    return value
+
+
+def _status_last_success(status: dict) -> tuple[str | None, datetime | None, datetime | None]:
+    last_backup = status.get("lastBackup")
+    if not isinstance(last_backup, dict):
+        last_backup = {}
+    raw_id = last_backup.get("id") or status.get("lastBackupId")
+    backup_id = _valid_backup_id(raw_id)
+    created_at = _parse_utc(last_backup.get("createdAt")) or _parse_utc(status.get("lastSuccessAt"))
+    verified_at = _parse_utc(last_backup.get("verifiedAt")) or _parse_utc(
+        status.get("lastSuccessAt")
+    )
+    return backup_id, created_at, verified_at
+
+
+def _effective_last_success(
+    root: Path, status: dict
+) -> tuple[str | None, str | None, datetime | None]:
+    status_id, status_created, _ = _status_last_success(status)
+    newer = latest_verified_manifest(root, since=status_created, exclude_id=status_id)
+    if newer is not None:
+        return status_id, newer[0], newer[1]
+    return status_id, status_id, status_created
+
+
+def _active_time_budget_runs(status: dict) -> dict | None:
+    """Return the validated consecutive time-budget streak since status's last success."""
+    if not isinstance(status, dict) or status.get("status") == "failed":
+        return None
+    raw = status.get("timeBudgetRuns")
+    if not isinstance(raw, dict):
+        return None
+    count = raw.get("count")
+    if type(count) is not int or count < 1:
+        return None
+    since_id_raw = raw.get("sinceBackupId")
+    since_id = None if since_id_raw is None else _valid_backup_id(since_id_raw)
+    if since_id_raw is not None and since_id is None:
+        return None
+    since_created_raw = raw.get("sinceCreatedAt")
+    since_created = None if since_created_raw is None else _parse_utc(since_created_raw)
+    if since_created_raw is not None and since_created is None:
+        return None
+    if since_id is not None and since_created is None:
+        return None
+    status_id_raw = raw.get("statusBackupId", since_id)
+    status_id = None if status_id_raw is None else _valid_backup_id(status_id_raw)
+    if status_id_raw is not None and status_id is None:
+        return None
+    last_ended_raw = raw.get("lastEndedAt")
+    last_ended = None if last_ended_raw is None else _parse_utc(last_ended_raw)
+    if last_ended_raw is not None and last_ended is None:
+        return None
+    current_id, current_created, current_verified = _status_last_success(status)
+    if current_id != status_id:
+        return None
+    if current_created is not None and (since_created is None or current_created > since_created):
+        return None
+    if current_verified is not None and last_ended is not None and current_verified > last_ended:
+        return None
+    return {
+        "count": count,
+        "statusBackupId": status_id,
+        "sinceBackupId": since_id,
+        "sinceCreatedAt": since_created,
+        "lastEndedAt": last_ended,
+    }
+
+
+_UNSET = object()
+
+
+def backup_stalled(
+    root: Path,
+    status: dict,
+    *,
+    latest_verified: tuple[str, datetime] | object | None = _UNSET,
+) -> bool:
+    """True iff >=2 consecutive background runs since the last successful recovery
+    point ended on the time budget and no newer verified manifest exists on disk.
+
+    A recovery point counts as verified only when its publish-time verification
+    record matches the manifest SHA-256 on disk now. Legacy 1.97.2 manifests
+    without a verification record never clear stalled here.
+    """
+    streak = _active_time_budget_runs(status)
+    if streak is None or streak["count"] < 2:
+        return False
+    if latest_verified is not _UNSET:
+        if latest_verified is None:
+            return True
+        best_id, best_created = latest_verified
+        since_created = streak["sinceCreatedAt"]
+        since_id = streak["sinceBackupId"]
+        if since_created is not None and best_created <= since_created:
+            return True
+        if best_id != since_id:
+            return False
+    return (
+        latest_verified_manifest(
+            root,
+            since=streak["sinceCreatedAt"],
+            exclude_id=streak["sinceBackupId"],
+            first_match=True,
+        )
+        is None
+    )
+
+
 def run_background(
     repository,
     state: Path,
@@ -122,21 +294,33 @@ def run_background(
     force=False,
     maintain=None,
     wait_for_deployment=0,
+    max_seconds: float | None = None,
+    max_budget_seconds: float = MAX_ADAPTIVE_BUDGET_SECONDS,
 ) -> dict:
+    if max_seconds is not None and (
+        isinstance(max_seconds, bool) or not 0 < max_seconds < float("inf")
+    ):
+        raise ValueError("backup time budget must be finite and positive")
+    if isinstance(max_budget_seconds, bool) or not 0 < max_budget_seconds < float("inf"):
+        raise ValueError("maximum backup time budget must be finite and positive")
     status_path = repository.root / "background-status.json"
     started = time.monotonic()
     parent_progress = repository.progress
     parent_session = repository.verification_session
-    last_progress = 0.0
+    last_progress = started
     last_phase = None
+    current_phase = None
     in_maintenance = False
+    deadline: float | None = None
 
     def save(state_name, **values):
         status.update(status=state_name, updatedAt=datetime.now(UTC).isoformat(), **values)
         atomic_json(status_path, status)
 
     def progress(details):
-        nonlocal last_progress, last_phase
+        nonlocal last_progress, last_phase, current_phase
+        phase = details["phase"]
+        current_phase = phase
         # A deployment only waits for a bounded file operation, never the full
         # archival job. Completed objects/journal survive this cooperative yield.
         if service and (
@@ -145,14 +329,21 @@ def run_background(
             raise InterruptedError("backup yielded to deployment; checkpoint retained")
         if parent_progress:
             parent_progress(details)
-        if details["phase"] != last_phase or time.monotonic() - last_progress > 5:
+        now = time.monotonic()
+        if phase != last_phase or now - last_progress > 5:
             save(
                 "running",
                 progress=details,
-                seconds=round(time.monotonic() - started, 3),
+                seconds=round(now - started, 3),
             )
-            last_progress = time.monotonic()
-            last_phase = details["phase"]
+            last_progress = now
+            last_phase = phase
+        if deadline is not None and now > deadline:
+            if service and (
+                deployment_requested(service) or (not in_maintenance and deployment_active(service))
+            ):
+                raise InterruptedError("backup yielded to deployment; checkpoint retained")
+            raise BackupTimeBudgetExceeded(TIME_BUDGET_ERROR)
 
     with exclusive_lock(repository.root / ".background.lock"):
         status = read_background_status(repository.root)
@@ -161,6 +352,11 @@ def run_background(
             status.setdefault("lastError", status["error"])
         rejected = status.setdefault("rejectedCheckpoints", {})
         issues = status.setdefault("checkpointIssues", {})
+        prior_streak = _active_time_budget_runs(status)
+        cleared_stale_deferral = False
+        if status.get("timeBudgetRuns") is not None and prior_streak is None:
+            status["timeBudgetRuns"] = None
+            cleared_stale_deferral = True
         wait_until = time.monotonic() + wait_for_deployment
         while service and deployment_active(service) and time.monotonic() < wait_until:
             time.sleep(0.25)
@@ -168,6 +364,28 @@ def run_background(
             save("deferred", reason="deployment-active")
             return status
         queued = _queued_checkpoints(repository, status)
+        queued_ids = {backup_id for _, backup_id, _ in queued}
+        prior_deferral = _valid_budget_deferral(status.get("budgetDeferral"))
+        if prior_deferral is not None and prior_deferral["checkpointId"] not in queued_ids:
+            prior_deferral = None
+            status["budgetDeferral"] = None
+            cleared_stale_deferral = True
+        elif status.get("budgetDeferral") is not None and prior_deferral is None:
+            status["budgetDeferral"] = None
+            cleared_stale_deferral = True
+        if (
+            prior_streak is not None
+            and latest_verified_manifest(
+                repository.root,
+                since=prior_streak["sinceCreatedAt"],
+                exclude_id=prior_streak["sinceBackupId"],
+                first_match=True,
+            )
+            is not None
+        ):
+            prior_streak = None
+            status["timeBudgetRuns"] = None
+            cleared_stale_deferral = True
         last_backup = status.get("lastBackup")
         last = (last_backup or {}).get("createdAt") or status.get("lastSuccessAt")
         cutoff = datetime.now(UTC) - timedelta(hours=24)
@@ -181,12 +399,38 @@ def run_background(
             and maintain
         )
         if not queued and not force and not due and not maintenance_only:
+            if cleared_stale_deferral:
+                atomic_json(status_path, status)
             return {**status, "status": "idle", "reason": "recovery-point-current"}
+        started = time.monotonic()
+        last_progress = started
+        fresh_candidate = any(readable and date > cutoff for date, _, readable in queued)
+        will_capture = (not queued and not maintenance_only) or (
+            due and queued and not fresh_candidate
+        )
+        initial_deferrals = (
+            prior_deferral["count"]
+            if (
+                not will_capture
+                and queued
+                and prior_deferral is not None
+                and prior_deferral["checkpointId"] == queued[0][1]
+            )
+            else 0
+        )
+        budget_seconds = (
+            adaptive_budget_seconds(max_seconds, initial_deferrals, max_seconds=max_budget_seconds)
+            if max_seconds is not None
+            else None
+        )
+        deadline = started + budget_seconds if budget_seconds is not None else None
         repository.progress = progress
         repository.verification_session = VerificationSession()
         save(
             "running",
             startedAt=datetime.now(UTC).isoformat(),
+            checkpointId=None,
+            budgetSeconds=budget_seconds,
             error=None,
             reason=None,
             seconds=0,
@@ -199,27 +443,37 @@ def run_background(
             pending=len(queued),
         )
         verified = False
+        active_checkpoint_id: str | None = None
+        active_checkpoint_verified = False
 
         def record_verified(result):
-            nonlocal last_backup, verified
+            nonlocal last_backup, verified, active_checkpoint_verified, prior_deferral, prior_streak
             verified = True
+            if result["id"] == active_checkpoint_id:
+                active_checkpoint_verified = True
+            updates = {}
+            if prior_deferral is not None and prior_deferral["checkpointId"] == result["id"]:
+                prior_deferral = None
+                updates["budgetDeferral"] = None
             if not last_backup or datetime.fromisoformat(
                 result["createdAt"]
             ) > datetime.fromisoformat(last_backup["createdAt"]):
                 last_backup = result
-                save(
-                    "running",
+                prior_streak = None
+                updates.update(
                     lastSuccessAt=result["verifiedAt"],
                     lastBackupId=result["id"],
                     lastBackup=result,
+                    timeBudgetRuns=None,
                 )
+            if updates:
+                save("running", **updates)
 
         try:
             # An entirely stale backlog cannot restore freshness. Capture once, then
             # resume it through the same queue if the job yields during archival.
-            fresh_candidate = any(readable and date > cutoff for date, _, readable in queued)
             backup_ids = [backup_id for _, backup_id, _ in queued]
-            if (not queued and not maintenance_only) or (due and queued and not fresh_candidate):
+            if will_capture:
                 try:
                     fresh = checkpoint(repository, state, label="nightly")
                 except CheckpointSourceError as exc:
@@ -232,16 +486,40 @@ def run_background(
             retrying = status["retryingCheckpoints"]
             rejection_reason = None
             for backup_id in backup_ids:
-                save("running", checkpointId=backup_id, phase="archiving")
+                active_checkpoint_id = backup_id
+                active_checkpoint_verified = False
+                current_phase = "archiving"
+                if (
+                    max_seconds is not None
+                    and prior_deferral is not None
+                    and backup_id == prior_deferral["checkpointId"]
+                ):
+                    needed = adaptive_budget_seconds(
+                        max_seconds, prior_deferral["count"], max_seconds=max_budget_seconds
+                    )
+                    if budget_seconds is None or needed > budget_seconds:
+                        budget_seconds = needed
+                        deadline = started + budget_seconds
+                save(
+                    "running",
+                    checkpointId=backup_id,
+                    phase="archiving",
+                    budgetSeconds=budget_seconds,
+                )
 
                 def record_issue(issue, backup_id=backup_id):
+                    nonlocal prior_deferral
                     reason = issue["reason"]
+                    updates = {"lastError": reason}
                     if issue["kind"] == "rejected":
                         rejected[backup_id] = {"reason": reason, "rejectedAt": issue["recordedAt"]}
                     else:
                         rejected.pop(backup_id, None)
                         issues[backup_id] = issue
-                    save("running", lastError=reason)
+                    if prior_deferral is not None and prior_deferral["checkpointId"] == backup_id:
+                        prior_deferral = None
+                        updates["budgetDeferral"] = None
+                    save("running", **updates)
 
                 try:
                     archive_checkpoint(
@@ -255,11 +533,14 @@ def run_background(
                     rejection_reason = str(exc)
                     save("running", lastError=rejection_reason)
                 save("running", pending=status["pending"] - 1)
+            active_checkpoint_id = None
+            active_checkpoint_verified = False
             # A successful recovery point remains successful if optional bounded
             # storage maintenance fails. Its error is recorded separately.
             if maintain and (verified or maintenance_only):
                 in_maintenance = True
-                save("running", phase="maintenance", maintenancePending=True)
+                current_phase = "maintenance"
+                save("running", checkpointId=None, phase="maintenance", maintenancePending=True)
                 try:
                     status["maintenance"] = maintain(last_backup)
                     status["maintenanceError"] = None
@@ -270,18 +551,90 @@ def run_background(
                     status["maintenanceError"] = type(exc).__name__ + ": " + str(exc)
             succeeded = verified or maintenance_only
             final_status = "deferred" if retrying else "succeeded" if succeeded else "failed"
+            remaining = _queued_checkpoints(repository, status)
+            remaining_ids = {backup_id for _, backup_id, _ in remaining}
+            if prior_deferral is not None and prior_deferral["checkpointId"] not in remaining_ids:
+                prior_deferral = None
+                status["budgetDeferral"] = None
+            if final_status == "failed":
+                prior_streak = None
+                status["timeBudgetRuns"] = None
             save(
                 final_status,
                 error=rejection_reason if retrying or not succeeded else None,
                 phase="maintenance-pending" if status.get("maintenancePending") else "complete",
                 seconds=round(time.monotonic() - started, 3),
-                pending=len(_queued_checkpoints(repository, status)),
+                pending=len(remaining),
             )
             return status
-        except (InterruptedError, TimeoutError) as exc:
+        except InterruptedError as exc:
             save(
                 "deferred",
                 phase="resume-pending",
+                reason="interrupted",
+                error=str(exc),
+                lastError=str(exc),
+                seconds=round(time.monotonic() - started, 3),
+            )
+            return status
+        except KeyboardInterrupt as exc:
+            error = str(exc) or type(exc).__name__
+            save(
+                "deferred",
+                phase="resume-pending",
+                reason="interrupted",
+                error=error,
+                lastError=error,
+                seconds=round(time.monotonic() - started, 3),
+            )
+            raise
+        except BackupTimeBudgetExceeded as exc:
+            deferral_update = {}
+            now_iso = datetime.now(UTC).isoformat()
+            if active_checkpoint_id is not None and not active_checkpoint_verified:
+                same_checkpoint = (
+                    prior_deferral is not None
+                    and prior_deferral["checkpointId"] == active_checkpoint_id
+                )
+                deferral_update["budgetDeferral"] = {
+                    "checkpointId": active_checkpoint_id,
+                    "count": prior_deferral["count"] + 1 if same_checkpoint else 1,
+                    "deferredAt": now_iso,
+                    "budgetSeconds": budget_seconds,
+                    "phase": current_phase or last_phase or status.get("phase"),
+                }
+            if not in_maintenance and not active_checkpoint_verified:
+                status_id, since_id, since_created = _effective_last_success(
+                    repository.root, status
+                )
+                same_anchor = (
+                    prior_streak is not None
+                    and prior_streak["statusBackupId"] == status_id
+                    and prior_streak["sinceBackupId"] == since_id
+                    and prior_streak["sinceCreatedAt"] == since_created
+                )
+                deferral_update["timeBudgetRuns"] = {
+                    "count": prior_streak["count"] + 1 if same_anchor else 1,
+                    "statusBackupId": status_id,
+                    "sinceBackupId": since_id,
+                    "sinceCreatedAt": since_created.isoformat() if since_created else None,
+                    "lastEndedAt": now_iso,
+                }
+            save(
+                "deferred",
+                phase="resume-pending",
+                reason="time-budget",
+                error=str(exc),
+                lastError=str(exc),
+                seconds=round(time.monotonic() - started, 3),
+                **deferral_update,
+            )
+            return status
+        except TimeoutError as exc:
+            save(
+                "deferred",
+                phase="resume-pending",
+                reason="timeout",
                 error=str(exc),
                 lastError=str(exc),
                 seconds=round(time.monotonic() - started, 3),
@@ -289,11 +642,13 @@ def run_background(
             return status
         except BaseException as exc:
             error = type(exc).__name__ + ": " + str(exc)
+            updates = {"timeBudgetRuns": None} if isinstance(exc, Exception) else {}
             save(
                 "failed",
                 error=error,
                 lastError=error,
                 seconds=round(time.monotonic() - started, 3),
+                **updates,
             )
             raise
         finally:
