@@ -207,11 +207,15 @@ const MobileHoldingCard = memo(function MobileHoldingCard({
 });
 
 // Leave room for input and the browser's remaining style/paint work.
-const BATCH_BUDGET_MS = 6;
-const MAX_TABLE_BATCH_ROWS = 16;
+const BATCH_BUDGET_MS = 4;
+const MAX_TABLE_BATCH_ROWS = 12;
 const MAX_CARD_BATCH_ROWS = 48;
 const ROW_GROUP_SIZE = 64;
 const LARGE_COMPANY_LIST = 200;
+
+function nextBatchSize(added: number, elapsed: number, limit: number) {
+  return Math.max(1, Math.min(limit, added * 2, Math.floor(added * BATCH_BUDGET_MS / Math.max(elapsed, 1))));
+}
 
 function scheduleCompanyWork(work: () => void) {
   let cancelled = false;
@@ -403,6 +407,7 @@ const CompanyRecords = memo(function CompanyRecords({
   const [columnWidths, setColumnWidths] = useState<string>();
   const measureColumns = useRef<HTMLTableSectionElement>(null);
   const batchSize = useRef(2);
+  const retireBatch = useRef(phone ? 16 : 4);
   const mountedCount = expanded && !printing ? Math.min(items.length, progress.count) : items.length;
   const count = retired ? Math.min(mountedCount, retiringCount) : mountedCount;
   const keepEmptyGroups = !phone && (!retired || retiringCount === Infinity);
@@ -452,10 +457,9 @@ const CompanyRecords = memo(function CompanyRecords({
       const start = performance.now();
       const added = Math.min(batchSize.current, items.length - count);
       flushSync(() => setProgress({ count: count + added, key: batchKey }));
-      const elapsed = Math.max(performance.now() - start, 1);
+      const elapsed = performance.now() - start;
       const batchLimit = phone ? MAX_CARD_BATCH_ROWS : MAX_TABLE_BATCH_ROWS;
-      batchSize.current = Math.max(1, Math.min(batchLimit, added * 2,
-        Math.floor(added * BATCH_BUDGET_MS / elapsed)));
+      batchSize.current = nextBatchSize(added, elapsed, batchLimit);
     };
     cancel = scheduleCompanyWork(append);
     return () => cancel();
@@ -467,8 +471,11 @@ const CompanyRecords = memo(function CompanyRecords({
     // even when several result sets were superseded in quick succession.
     return scheduleCompanyWork(() => {
       const limit = phone ? MAX_CARD_BATCH_ROWS : MAX_TABLE_BATCH_ROWS;
-      if (count <= limit) release(id);
-      else flushSync(() => setRetiringCount(count - limit));
+      const step = Math.min(retireBatch.current, count);
+      const start = performance.now();
+      if (count <= step) release(id);
+      else flushSync(() => setRetiringCount(count - step));
+      retireBatch.current = nextBatchSize(step, performance.now() - start, limit);
     });
   }, [retired, count, id, phone, release]);
 

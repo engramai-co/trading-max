@@ -38,5 +38,5 @@ export function useEarningsBrief(ticker: string, lens: string, snapshotId: strin
   if (data?.reading) return <data.EarningsBrief ticker={ticker} lens={lens} reading={data.reading} minHeight={reserved}/>;
   const reserve = eligible && initial?.ticker === ticker && initial.earningsBriefEligible &&
     !assistant.suspended && (enabled || assistant.pending && profile.data?.assistantEnabled);
-  return reserve ? <div aria-hidden="true" style={{minHeight:reserved}}/> : null;
+  return reserve ? <div aria-hidden="true" data-earnings-brief={data ? "empty" : enabled && query.isError ? "error" : "pending"} style={{minHeight:reserved}}/> : null;
 }

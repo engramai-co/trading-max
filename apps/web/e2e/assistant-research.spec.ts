@@ -544,6 +544,12 @@ for (const lens of ["analyst","technical"]) {
 }
 
 test("a later earnings publication preserves the ratings position", async ({page}) => {
+  const failedReads: string[] = [];
+  page.on("requestfailed", request => {
+    if (request.url().endsWith("/earnings-brief/reading")) {
+      failedReads.push(request.failure()?.errorText ?? "failed");
+    }
+  });
   const emptyResponse = page.waitForResponse(response => response.url().endsWith("/earnings-brief/reading"));
   let empty = true;
   await page.clock.install();
@@ -553,7 +559,7 @@ test("a later earnings publication preserves the ratings position", async ({page
   await page.goto("/research?ticker=SYNT&view=analyst");
   const ratings = page.locator("#research-ratings");
   await expect(ratings).toBeVisible();
-  await (await emptyResponse).finished();
+  await expect(page.locator('[data-earnings-brief="empty"]')).toBeAttached();
   const before = await ratings.boundingBox();
   empty = false;
   await expect.poll(async () => {
@@ -561,6 +567,8 @@ test("a later earnings publication preserves the ratings position", async ({page
     return page.locator(".mx-earnings-brief").isVisible();
   }).toBe(true);
   expect((await ratings.boundingBox())?.y).toBe(before?.y);
+  await (await emptyResponse).finished();
+  expect(failedReads).toEqual([]);
 });
 
 test("each crowded daily marker is reachable at its candle", async ({page,isMobile}) => {
