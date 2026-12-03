@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
@@ -600,7 +600,9 @@ describe("tailscale status derivation and run-web.sh integration", () => {
     });
   });
 
-  it("enforces complete discovery and fails open on Starting, missing CLI, or incomplete status (with and without aliases) in deploy/macos/run-web.sh", () => {
+  // run-web.sh is a macOS zsh launcher. CI runs on Linux without zsh, where the
+  // status parsing above still covers the policy.
+  it.skipIf(!existsSync("/bin/zsh"))("enforces complete discovery and fails open on Starting, missing CLI, or incomplete status (with and without aliases) in deploy/macos/run-web.sh", () => {
     const root = mkdtempSync(path.join(tmpdir(), "tm-run-web-"));
     tempRoots.push(root);
     const serviceRelease = path.join(root, "service", "releases", "r1");
