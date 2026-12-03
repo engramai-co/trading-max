@@ -44,8 +44,14 @@ export function useCopy() {
   return useCallback((zh: string, en: string) => (locale === "zh" ? zh : en), [locale]);
 }
 // Continue from the indicator's rendered position when the selection changes mid-flight.
-function useSelectionIndicator(host: RefObject<HTMLDivElement | null>, selector: string, selection: string) {
+function useSelectionIndicator(
+  host: RefObject<HTMLDivElement | null>,
+  selector: string,
+  selection: string,
+  relayoutKey = "",
+) {
   const targetRef = useRef<IndicatorTarget | null>(null);
+  const selectionRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     const list = host.current;
     const indicator = list?.querySelector<HTMLElement>(":scope > .mx-indicator");
@@ -53,8 +59,8 @@ function useSelectionIndicator(host: RefObject<HTMLDivElement | null>, selector:
     const active = list.querySelector<HTMLElement>(selector);
     const place = (animate: boolean) => {
       const visible = Boolean(active?.getClientRects().length);
-      list.toggleAttribute("data-indicated", visible);
       if (!active || !visible) {
+        if (list.hasAttribute("data-indicated")) list.removeAttribute("data-indicated");
         targetRef.current = null;
         indicator.getAnimations().forEach((animation) => animation.cancel());
         return;
@@ -69,8 +75,12 @@ function useSelectionIndicator(host: RefObject<HTMLDivElement | null>, selector:
         width: exact ? rect.width : active.offsetWidth,
         height: exact ? rect.height : active.offsetHeight,
       };
-      if (sameIndicatorTarget(targetRef.current, next)) return;
+      if (sameIndicatorTarget(targetRef.current, next)) {
+        if (!list.hasAttribute("data-indicated")) list.setAttribute("data-indicated", "");
+        return;
+      }
       const from = indicator.getBoundingClientRect();
+      if (!list.hasAttribute("data-indicated")) list.setAttribute("data-indicated", "");
       indicator.getAnimations().forEach((animation) => animation.cancel());
       const transform = "translate(" + next.x + "px, " + next.y + "px)";
       indicator.style.width = next.width + "px";
@@ -84,12 +94,17 @@ function useSelectionIndicator(host: RefObject<HTMLDivElement | null>, selector:
         { duration: 180, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
       );
     };
-    place(targetRef.current !== null);
+    const selectionChanged = selectionRef.current !== selection;
+    selectionRef.current = selection;
+    // Label-only changes wait for ResizeObserver so background transitions avoid forced styles.
+    if (selectionChanged || typeof ResizeObserver !== "function") {
+      place(selectionChanged && targetRef.current !== null);
+    }
     const observer = new ResizeObserver(() => place(false));
     observer.observe(list);
     if (active) observer.observe(active);
     return () => observer.disconnect();
-  }, [host, selector, selection]);
+  }, [host, selector, selection, relayoutKey]);
 }
 /**
  * Touch layouts tile segments in equal cells as wide as the longest label
@@ -104,14 +119,15 @@ function useSegmentCells(host: RefObject<HTMLDivElement | null>, labels: string)
     if (!firstButton) return;
     const measure = () => {
       const widest = Math.max(...spans.map((span) => span.scrollWidth));
+      const listWidth = list.clientWidth;
       const track = getComputedStyle(list);
       const button = getComputedStyle(firstButton);
       const padding = parseFloat(track.paddingLeft) + parseFloat(track.paddingRight)
         + parseFloat(button.paddingLeft) + parseFloat(button.paddingRight);
       list.style.setProperty("--mx-segment-label", widest + "px");
-      list.toggleAttribute("data-overlong-label", widest > list.clientWidth - padding + 1);
+      list.toggleAttribute("data-overlong-label", widest > listWidth - padding + 1);
     };
-    measure();
+    if (typeof ResizeObserver !== "function") measure();
     // Fonts and window changes can affect the label or the space it may use.
     const observer = new ResizeObserver(measure);
     observer.observe(list);
@@ -868,7 +884,7 @@ export function Segments<T extends string>({
   const visibleOptions = compact ? options.filter((option) => option.compact) : options;
   const labels = visibleOptions.map((option) => option.label).join("\u0000");
   useSegmentCells(listRef, labels);
-  useSelectionIndicator(listRef, radio ? '[aria-checked="true"]' : '[aria-pressed="true"]', value + labels);
+  useSelectionIndicator(listRef, radio ? '[aria-checked="true"]' : '[aria-pressed="true"]', value, labels);
   // A modifier keeps typing, speech input and screen-reader keys from switching
   // the view by accident (WCAG 2.1.4), and leaves fields and dialogs alone.
   const pick = useEffectEvent((event: KeyboardEvent) => {
@@ -1015,10 +1031,11 @@ export function Tabs<T extends string>({
   activation?: "automatic" | "manual";
 }) {
   const listRef = useRef<HTMLDivElement>(null);
+  const revealedValue = useRef<T | null>(null);
   const [focusedWithin, setFocusedWithin] = useState(false);
   const reselect = useContext(ReselectTab);
   const labels = options.map((option) => option.label).join("\u0000");
-  useSelectionIndicator(listRef, '[aria-selected="true"]', value + labels);
+  useSelectionIndicator(listRef, '[aria-selected="true"]', value, labels);
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!list) return;
@@ -1027,7 +1044,9 @@ export function Tabs<T extends string>({
       const focused = list.contains(document.activeElement) && document.activeElement instanceof HTMLElement ? document.activeElement : selected;
       if (focused) revealTab(list, focused);
     };
-    reveal();
+    const selectionChanged = revealedValue.current !== value;
+    revealedValue.current = value;
+    if (selectionChanged || typeof ResizeObserver !== "function") reveal();
     const observer = new ResizeObserver(reveal);
     observer.observe(list);
     return () => observer.disconnect();

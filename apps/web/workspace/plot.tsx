@@ -129,8 +129,26 @@ export function Plot({
   }, [chartPortal, expanded]);
   // Pointer position inside a missing interval, where the cursor follows the pointer.
   const pointerX = useRef<number | null>(null);
+  const hoverPoint = useRef<{ x: number; y: number } | null>(null);
+  const latestPointer = useRef<{ x: number; y: number } | null>(null);
   const frame = useRef(0);
+  const cancelHoverFrame = () => {
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
+  };
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  useEffect(() => {
+    if (!readout) return;
+    const record = (event: globalThis.PointerEvent) => {
+      latestPointer.current = { x: event.clientX, y: event.clientY };
+    };
+    window.addEventListener("pointerdown", record, { capture: true, passive: true });
+    window.addEventListener("pointermove", record, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", record, { capture: true });
+      window.removeEventListener("pointermove", record, { capture: true });
+    };
+  }, [readout]);
   // Escape hides a hover reading until the pointer leaves the plot.
   const suppressed = useRef(false);
   const touchStart = useRef<{ x: number; y: number; scrub: boolean } | null>(null);
@@ -284,6 +302,10 @@ export function Plot({
     return position == null ? null : { position, x, grid };
   };
   const choose = (point: number | null, remember = false) => {
+    if (remember) {
+      cancelHoverFrame();
+      hoverPoint.current = latestPointer.current;
+    }
     setPicked(point);
     setGapSpan(null);
     if (remember) onSelectionChange?.(point);
@@ -308,6 +330,7 @@ export function Plot({
     pendingAnnouncement.current = null;
   };
   const dismiss = () => {
+    cancelHoverFrame();
     choose(null, true);
     pointerX.current = null;
     control.current?.setOption({ tooltip: { alwaysShowContent: false } });
@@ -558,9 +581,12 @@ export function Plot({
             return;
           }
           if (gestures.move(event) || !readout || pinned || event.buttons || suppressed.current) return;
+          if (hoverPoint.current && Math.abs(hoverPoint.current.x - event.clientX) < 1 && Math.abs(hoverPoint.current.y - event.clientY) < 1) return;
+          hoverPoint.current = { x: event.clientX, y: event.clientY };
           const hit = pickAt(event);
-          cancelAnimationFrame(frame.current);
+          cancelHoverFrame();
           frame.current = requestAnimationFrame(() => {
+            frame.current = 0;
             if (!hit) choose(null);
             else {
               setPane(hit.grid);
@@ -570,7 +596,8 @@ export function Plot({
           });
         }}
         onPointerLeave={() => {
-          cancelAnimationFrame(frame.current);
+          cancelHoverFrame();
+          hoverPoint.current = null;
           suppressed.current = false;
           if (readout && !pinned) choose(null);
         }}
@@ -657,6 +684,7 @@ export function Plot({
               event.preventDefault();
               event.stopPropagation();
             }
+            if (!pinned) suppressed.current = true;
             dismiss();
             return;
           }

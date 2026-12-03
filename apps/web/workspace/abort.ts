@@ -1,4 +1,4 @@
-function abortReason(signal: AbortSignal) {
+export function abortReason(signal: AbortSignal) {
   return "reason" in signal && signal.reason !== undefined
     ? signal.reason
     : new DOMException("The operation was aborted.", "AbortError");

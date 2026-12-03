@@ -61,7 +61,7 @@ test("shortcut keycaps retain a four-pixel radius with large text", async ({ pag
 });
 
 async function stylesAtFractionalPhoneWidth(target: Locator, properties: string[]) {
-  return target.evaluate((element, names) => {
+  return target.evaluate(async (element, names) => {
     // The test browsers round iframe viewports to whole pixels. Double pixel-based media
     // widths and the fixture viewport to evaluate the same 767.5px boundary in CSS.
     const frame = document.createElement("iframe");
@@ -79,6 +79,12 @@ async function stylesAtFractionalPhoneWidth(target: Locator, properties: string[
       ));
       fixture.head.append(style);
       fixture.body.append(element.cloneNode(true));
+      // WebKit can report innerWidth as 0 until parent/frame layout settles on an initial animation frame.
+      for (let attempt = 0; attempt < 20 && viewport.innerWidth !== 1535; attempt += 1) {
+        frame.getBoundingClientRect();
+        if (viewport.innerWidth === 1535) break;
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      }
       if (viewport.innerWidth !== 1535) throw new Error(`Unexpected fixture width ${viewport.innerWidth}`);
       const computed = viewport.getComputedStyle(fixture.body.firstElementChild!);
       return names.map(name => computed.getPropertyValue(name));

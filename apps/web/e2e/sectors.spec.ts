@@ -750,7 +750,10 @@ test.describe("market index layer", () => {
     await mockIndices(page, { global: { ...chinaGlobal, acwiMove: 0 } });
     await page.goto("/");
     const card = page.locator(".mx-overview-sectors");
-    const picker = card.getByRole("button", { name: /选择市场|Choose market/ });
+    const picker = card.getByRole("button", { name: /选择市场，当前：(?!板块$)|Choose market, now: (?!Sectors$)/ });
+    await picker.waitFor();
+    await page.waitForLoadState("networkidle");
+    await page.evaluate(() => document.fonts.ready);
     const global = page.getByRole("menuitem", { name: /^(全球|Global)$/ });
     if (mobile) await picker.tap();
     else {

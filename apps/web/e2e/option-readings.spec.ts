@@ -309,6 +309,8 @@ test.describe("option and rating charts read through the reading card", () => {
     await expect(fee).toHaveValue("1234567890123455");
     await fee.press("ArrowUp");
     await expect(fee).toHaveValue("1234567890123456");
+    // Flush NumericFormat's 0ms caret-patch timer so fill()'s select-all isn't collapsed before insertText.
+    await fee.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
     await fee.fill("0");
     await fee.press("ArrowUp");
     await expect(fee).toHaveValue("1");

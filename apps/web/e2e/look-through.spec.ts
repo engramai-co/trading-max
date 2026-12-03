@@ -413,6 +413,8 @@ test.describe("look-through 5,100 companies", () => {
     await expect(rowLocator.first()).toContainText("L0250");
 
     await collapse.click();
+    // Move the pointer clear of the table so expanding 100 rows cannot trigger SecurityPeek hover under it.
+    await page.mouse.move(0, 0);
     await expect(search).toHaveValue("L0250");
     await search.fill("");
     await expect(pager).toBeVisible();
@@ -420,6 +422,12 @@ test.describe("look-through 5,100 companies", () => {
     // Clearing the search remounts the footer, which fades in even with reduced motion.
     await expect(footer).toHaveCSS("opacity", "1");
     await expect(page.locator("[data-company-retired]")).toHaveCount(0, { timeout: 20_000 });
+    await expect(page.locator('[data-slot="hover-card-content"]')).toHaveCount(0);
+    await page.evaluate(() => Promise.all(
+      document.getAnimations()
+        .filter(animation => animation.effect?.getTiming().iterations !== Infinity)
+        .map(animation => animation.finished.catch(() => undefined)),
+    ));
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });

@@ -1312,6 +1312,7 @@ test("the recent record shows what fills moved, what was left alone and each acc
   await expect(page.getByText(/连续至少 10 个交易日达到 12%/)).toBeVisible();
   await expect(page.getByText(/最近 90 天，每个账户最多 8 笔成交/)).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
   // The rest of the record opens in place.
   await expect(entry(page, "2026-09-01")).toBeHidden();
   await journal.locator("summary").filter({ hasText: "更多记录" }).click();

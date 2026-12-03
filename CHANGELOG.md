@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.11] - 2026-12-03
+
+### Fixed
+
+- MaxAI readings and briefs appear as soon as the result arrives. A connection that drops after the result was received no longer turns it into an error.
+- Smoother interaction on large tables and the MaxAI reading card: fewer forced style recalculations while typing and selecting, and unmounting the 5,100-company look-through table no longer blocks the page.
+
 ## [1.97.10] - 2026-12-03
 
 ### Added

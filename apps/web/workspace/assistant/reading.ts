@@ -3,10 +3,71 @@
 import type { components } from "@/lib/api-schema";
 import { useQuery } from "@tanstack/react-query";
 import type { Reading } from "./evidence";
+import { abortReason } from "../abort";
 import { useAssistant } from "./context";
+
+function drainReadingStream(
+  reader: ReadableStreamDefaultReader<string>,
+  signal: AbortSignal,
+  parseChunk: (chunk: string) => boolean,
+  onEndedBeforeTerminal: () => void,
+  onErrorBeforeTerminal: (error: unknown) => void,
+) {
+  let settled = false;
+  let ended = false;
+  let cancelPromise: Promise<unknown> | undefined;
+
+  const cancelReader = (reason?: unknown) => {
+    cancelPromise ??= reader.cancel(reason).catch(() => undefined);
+    return cancelPromise;
+  };
+
+  const onAbort = () => {
+    const reason = abortReason(signal);
+    if (!settled) {
+      settled = true;
+      onErrorBeforeTerminal(reason);
+    }
+    void cancelReader(reason);
+  };
+
+  signal.addEventListener("abort", onAbort, { once: true });
+
+  void (async () => {
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          ended = true;
+          if (!settled) {
+            settled = true;
+            if (signal.aborted) onErrorBeforeTerminal(abortReason(signal));
+            else onEndedBeforeTerminal();
+          }
+          return;
+        }
+        if (settled) continue;
+        if (parseChunk(value)) {
+          settled = true;
+        }
+      }
+    } catch (error) {
+      if (!settled) {
+        settled = true;
+        onErrorBeforeTerminal(signal.aborted ? abortReason(signal) : error);
+      }
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      if (cancelPromise) await cancelPromise;
+      else if (!ended) await cancelReader();
+      reader.releaseLock();
+    }
+  })();
+}
 
 export type ReadingRequest = { role: string; context: Record<string, unknown>; snapshotId?: string; cachedOnly?: boolean; latest?: boolean };
 export async function fetchReading(request: ReadingRequest, signal: AbortSignal, onReading?: () => void, onLines?: (lines: Reading["lines"]) => void): Promise<Reading | null> {
+  if (signal.aborted) throw abortReason(signal);
   const { role, ...body } = request;
   const response = await fetch("/api/backend/assistant/roles/" + encodeURIComponent(role) + "/reading", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal, cache: "no-store",
@@ -19,28 +80,45 @@ export async function fetchReading(request: ReadingRequest, signal: AbortSignal,
     throw new Error(known.includes(code) ? code : "assistant_unavailable");
   }
   if (!response.body) throw new Error("assistant_unavailable");
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) throw new Error("assistant_interrupted");
-      buffer += value;
-      let end = buffer.indexOf("\n");
-      while (end >= 0) {
-        const event: components["schemas"]["ReadingEvent"] = JSON.parse(buffer.slice(0, end));
-        buffer = buffer.slice(end + 1);
-        if (event.type === "result" && event.reading) return event.reading;
-        if (event.type === "empty") return null;
-        if (event.type === "error") throw new Error(event.code ?? "assistant_unavailable");
-        if (event.type === "reading") onReading?.();
-        if (event.type === "lines" && event.lines) onLines?.(event.lines);
-        end = buffer.indexOf("\n");
-      }
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
+  if (signal.aborted) {
+    const reason = abortReason(signal);
+    await response.body.cancel(reason).catch(() => undefined);
+    throw reason;
   }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  return await new Promise<Reading | null>((resolve, reject) => {
+    let buffer = "";
+    drainReadingStream(
+      reader,
+      signal,
+      (chunk) => {
+        buffer += chunk;
+        let end = buffer.indexOf("\n");
+        while (end >= 0) {
+          const event: components["schemas"]["ReadingEvent"] = JSON.parse(buffer.slice(0, end));
+          buffer = buffer.slice(end + 1);
+          if (event.type === "result" && event.reading) {
+            resolve(event.reading);
+            return true;
+          }
+          if (event.type === "empty") {
+            resolve(null);
+            return true;
+          }
+          if (event.type === "error") {
+            reject(new Error(event.code ?? "assistant_unavailable"));
+            return true;
+          }
+          if (event.type === "reading") onReading?.();
+          if (event.type === "lines" && event.lines) onLines?.(event.lines);
+          end = buffer.indexOf("\n");
+        }
+        return false;
+      },
+      () => reject(new Error("assistant_interrupted")),
+      (error) => reject(error),
+    );
+  });
 }
 const quickRoles = new Set([
   "market-map", "market-sector", "exposure", "attribution",
