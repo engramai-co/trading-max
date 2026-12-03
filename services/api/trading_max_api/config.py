@@ -11,7 +11,6 @@ from zoneinfo import ZoneInfo
 from trading_max.analytics.intraday import DEFAULT_INTRADAY_RETENTION_DAYS
 
 APP_ROOT = Path(__file__).resolve().parents[3]
-# Covers the API's own interactive docs when it listens on 3412, and older local setups.
 DEFAULT_ALLOWED_ORIGINS = (
     "http://127.0.0.1:3412",
     "http://localhost:3412",

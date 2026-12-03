@@ -6,6 +6,13 @@ The generated OpenAPI document is the exhaustive Trading Max HTTP contract:
 - local interactive documentation: `http://127.0.0.1:8421/docs`;
 - local OpenAPI JSON: `http://127.0.0.1:8421/openapi.json`.
 
+In production mode the API rejects a request whose `Origin` is not allowed.
+`TRADING_MAX_ALLOWED_ORIGINS` sets the list. When it is unset or empty, the
+default allows `http://127.0.0.1:3412` and `http://localhost:3412`, so the
+interactive documentation keeps working when the API listens on port 3412 and
+older local setups keep their access. The web app calls the API from its own
+server and does not depend on this list.
+
 Do not maintain a second handwritten endpoint inventory. Backend response
 models generate the contract, and `openapi-typescript` generates the frontend
 schema. CI rejects drift on either side.
