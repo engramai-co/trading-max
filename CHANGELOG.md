@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.7] - 2026-12-03
+
+### Security
+
+- The web service rejects requests addressed to an unknown host name with 403, so a page on another site cannot use DNS rebinding to read or change the Hub through a browser. Every address already in use keeps working: the Hub's tailnet name with or without a port, its tailnet IP addresses with any port, and localhost. Extra names can be added with `TRADING_MAX_ALLOWED_HOSTS`.
+- The list of allowed tailnet names is read from Tailscale when the web service starts. If Tailscale is not running or reports an incomplete identity, the service logs a warning and accepts every host, so a restart never locks a phone out.
+
 ## [1.97.6] - 2026-12-03
 
 ### Fixed

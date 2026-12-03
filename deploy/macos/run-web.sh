@@ -18,12 +18,40 @@ fi
 # absent.
 export PORTFOLIO_BACKEND_URL="${PORTFOLIO_BACKEND_URL:-http://127.0.0.1:8421}"
 export PORTFOLIO_BACKEND_TOKEN="${PORTFOLIO_BACKEND_TOKEN:-${TRADING_MAX_API_TOKEN:-}}"
+export TRADING_MAX_DEPLOYMENT_MODE="${TRADING_MAX_DEPLOYMENT_MODE:-personal_tailnet}"
 
 cd "$SERVICE_ROOT/app"
 export HOSTNAME="127.0.0.1"
 export PORT="3413"
+
 if [[ -x "$SERVICE_ROOT/app/.node-runtime/node" ]]; then
-  exec "$SERVICE_ROOT/app/.node-runtime/node" apps/web/.next/standalone/server.js
+  NODE_BIN="$SERVICE_ROOT/app/.node-runtime/node"
+else
+  # Compatibility for a host provisioned before releases retained their runtime.
+  NODE_BIN="$(command -v node || true)"
 fi
-# Compatibility for a host provisioned before releases retained their runtime.
-exec /usr/bin/env node apps/web/.next/standalone/server.js
+if [[ -z "$NODE_BIN" ]]; then
+  echo "Node.js executable not found" >&2
+  exit 1
+fi
+
+unset TRADING_MAX_TAILNET_HOSTS TRADING_MAX_TAILNET_DISCOVERY_ERROR
+if discovery_output="$("$NODE_BIN" "$SERVICE_ROOT/app/deploy/macos/resolve-tailnet-hosts.mjs" 2>/dev/null)"; then
+  tailnet_hosts="${discovery_output%%$'\n'*}"
+  if [[ "$discovery_output" == *$'\n'* ]]; then
+    tailnet_error="${discovery_output#*$'\n'}"
+  else
+    tailnet_error=""
+  fi
+  if [[ -n "$tailnet_error" ]]; then
+    export TRADING_MAX_TAILNET_DISCOVERY_ERROR="$tailnet_error"
+  elif [[ -n "$tailnet_hosts" ]]; then
+    export TRADING_MAX_TAILNET_HOSTS="$tailnet_hosts"
+  else
+    export TRADING_MAX_TAILNET_DISCOVERY_ERROR="tailnet discovery returned no hosts"
+  fi
+else
+  export TRADING_MAX_TAILNET_DISCOVERY_ERROR="tailnet discovery helper failed"
+fi
+
+exec "$NODE_BIN" apps/web/.next/standalone/server.js
