@@ -2,6 +2,9 @@
 
 Decision accepted: 2026-09-19. Implementation status reviewed: 2026-09-21.
 
+Superseded in part on 2026-12-03: release 1.97.16 removed the backup repository,
+background recovery and storage cleanup described under recovery and retention.
+
 The sections below preserve the design constraints. The core changes now ship
 in 1.5.x–1.7.x; storage activation remains operator-managed. This record is not
 a list of pending migrations. Use the current procedures linked below.
@@ -12,9 +15,9 @@ a list of pending migrations. Use the current procedures linked below.
 |---|---|
 | Transfer only the selected view | [Interface lenses and pinned history](interface-lenses.md), including separate chart and exact-record requests |
 | Reuse history without changing values | [History formats and derived query index](history-storage.md) |
-| Consolidate immutable files and backup manifests | [Object packs and recovery catalogs](immutable-object-packs.md); activation follows reader and restore checks |
-| Independent recovery and bounded cleanup | [Storage maintenance](../operations/storage-maintenance.md), including plan/apply, unique-history retention and nightly limits |
-| Account for the complete installation | [Capacity policy](../operations/storage-maintenance.md#daily-installation-budget), including retained runtimes, recovery, logs and growth alerts |
+| Consolidate immutable files and backup manifests | [Object packs](immutable-object-packs.md) stay readable. Writing new packs and recovery catalogs was removed in 1.97.16 |
+| Independent recovery and bounded cleanup | Removed in 1.97.16 |
+| Account for the complete installation | [Installation budget](../operations/storage-maintenance.md#installation-budget), including retained runtimes, logs and growth alerts |
 
 A smaller payload is a transfer-size improvement. It does not alone establish a
 browser latency improvement; use the same client, route, network and cold/warm
@@ -47,7 +50,7 @@ are excluded. Existing tar archives remain readable and are kept during rollout.
 Publish a backup only after verifying its files, SQLite integrity and snapshot
 references. A failed write or verification must not remove any previous backup.
 
-[Background recovery](background-recovery.md) separates the short pre-migration
+Background recovery separated the short pre-migration
 checkpoint from archival after deployment health checks. Its incremental journal
 survives interruption, and the managed backup preserves existing physical chunks
 instead of repeatedly expanding all historical envelopes.

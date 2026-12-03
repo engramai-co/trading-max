@@ -12,11 +12,10 @@ The selected external state root may contain:
 - watchlists, research inputs, valuation assumptions, and alerts;
 - immutable research and analysis artifacts;
 - job state, health state, and application logs;
-- a local SQLite database and backup archives.
+- a local SQLite database.
 
 Credentials are stored separately by the operating-system credential manager.
-They are not included in Trading Max backups and are not returned to the
-browser.
+They are not returned to the browser.
 
 ## Data sent to providers
 
@@ -49,16 +48,18 @@ terms are acceptable for their data.
 ## Retention, export, and deletion
 
 Immutable snapshots and analysis artifacts are retained in the external state
-root until the user removes them. Backup retention is configurable; the
-packaged macOS service keeps the newest 14 archives by default.
+root until the user removes them. Trading Max keeps no backup copies.
 
-To export data, stop Trading Max and create a verified backup with
-`trading-max backup`. To delete all local product data, stop every Trading Max
-process, preserve any required export, remove the external state root and
-backup directory, and delete the relevant Trading Max entries from the native
-credential manager.
+To delete all local product data, stop every Trading Max process, preserve any
+copy you need, remove the external state root, and delete the relevant Trading
+Max entries from the native credential manager. The desktop App also keeps
+upgrade recovery data, including data from a failed first start, in
+`workspace-recovery` inside its Application Support folder. Remove that folder
+too. Releases before 1.97.16 may
+also have left a `backups` directory beside the service and a `~/Backups/Trading Max`
+directory. Remove those as well.
 
-Uninstalling the macOS LaunchAgents deliberately preserves state and backups.
+Uninstalling the macOS LaunchAgents deliberately preserves state.
 
 ## Logs and support
 

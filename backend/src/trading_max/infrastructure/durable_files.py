@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -41,3 +43,34 @@ def atomic_bytes(path: Path, content: bytes) -> None:
         sync_directory(path.parent)
     finally:
         Path(temporary).unlink(missing_ok=True)
+
+
+def atomic_json(path: Path, value: dict) -> None:
+    atomic_bytes(path, json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
+
+
+@contextmanager
+def exclusive_lock(path: Path, *, create_parent: bool = True):
+    """Fail instead of racing another operation holding the same lock."""
+    if create_parent:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        raise ValueError("lock path must not be a symlink")
+    with path.open("a+b") as handle:
+        path.chmod(0o600)
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                handle.write(b"\0")
+                handle.flush()
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError("another operation holds the lock") from exc
+        yield

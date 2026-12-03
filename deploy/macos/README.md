@@ -4,12 +4,15 @@
 > unattended macOS host. New users and coding agents should use
 > `uv run --package trading-max-backend trading-max onboard` and `deploy/local` instead.
 
-Trading Max runs as four user LaunchAgents:
+Trading Max runs as three user LaunchAgents:
 
 - `com.engram.trading-max-api` on `127.0.0.1:8421`
 - `com.engram.trading-max-web` on `127.0.0.1:3413`
 - `com.engram.trading-max-worker` for durable refresh jobs
-- `com.engram.trading-max-backup` for daily recovery and 15-minute pending-work retries
+
+Releases up to 1.97.15 also installed `com.engram.trading-max-backup`. Trading
+Max no longer creates backups, and each deployment unloads that agent and
+deletes its plist.
 
 The web process talks to the API server-side. If an operator adds a private
 reverse proxy, it must expose only the web process so API credentials never
@@ -119,7 +122,7 @@ disk I/O:
     archives each, `INFO` and above by default via `TRADING_MAX_LOG_LEVEL`).
 - **LaunchAgent stdout/stderr logs** (`~/Library/Logs/Trading Max`):
   - `api.log`, `api.error.log`, `web.log`, `web.error.log`, `worker.log`,
-    `worker.error.log`, `backup.log`, `backup.error.log`.
+    `worker.error.log`.
   - API and worker stderr handlers emit `WARNING` and above from the application
     by default (`TRADING_MAX_STDERR_LOG_LEVEL`), and always emit `ERROR` and
     `CRITICAL` records (including exception tracebacks) from any logger
@@ -128,12 +131,6 @@ disk I/O:
     are suppressed from stderr by default while remaining in the structured
     JSONL logs (`TRADING_MAX_STDERR_PROVIDER_LOGS=true` re-enables them on
     stderr).
-  - Background backup progress is written to `backups/repository/background-status.json`;
-    `/ready` exposes the `backupFreshness` status summary (freshness state, age,
-    and latest error summary) derived from that file. Routine progress lines
-    stay out of `backup.error.log` by default
-    (`TRADING_MAX_BACKUP_STDERR_PROGRESS=true` or `--progress-stderr` re-enables
-    stderr progress when debugging).
 - **Deploy-time rename-only log rotation**:
   - Before `stop()`, `release-manager.py` reads and validates the exact absolute
     `StandardOutPath` and `StandardErrorPath` entries recorded in the
@@ -184,7 +181,7 @@ disk I/O:
     leftover data-holding temporary file into `.1`..`.N` while keeping
     stop-window work bounded by the fixed plan size regardless of unrelated
     files. No file reading, compression, or truncation runs.
-  - Renaming is lossless even if an existing writer (such as a running backup)
+  - Renaming is lossless even if an existing writer
     still holds the file open: that writer continues appending into the
     renamed `name.1` inode without data loss, while `launchd` opens the
     recreated `name` inode when starting services at `start()`. Any rotation
@@ -242,27 +239,17 @@ and the web app in a new `releases/<sha>-<unique-id>` directory. The active
 `app` directory is untouched during dependency installation and compilation.
 A host lock rejects concurrent deployments. After a successful build:
 
-1. Capture an independent pre-migration checkpoint while the current application
-   stays available, including SQLite WAL and the pinned current snapshot. Queue
-   full archival separately. Capture the existing service definitions
+1. Capture the existing service definitions
    and bootstrap env in `state/secrets/deployment-backups`.
-2. Stop the existing services, including scheduled backup, and wait for their
+2. Stop the existing services and the legacy backup agent, and wait for their
    processes to exit. Rotate oversized LaunchAgent logs by rename, then capture
-   the non-secret model configuration for rollback. Backup compression no
-   longer extends this downtime.
+   the non-secret model configuration for rollback.
 3. Retain the complete previous release and atomically point `app` at the new
    directory. The first upgrade converts the original directory to this layout.
 4. Normalize bootstrap configuration, apply additive migrations, start the
    existing services, and check readiness, worker and dynamic web routes.
-5. Kick the existing low-priority backup LaunchAgent, without waiting for history
-   archival. It resumes queued checkpoints, verifies all physical bytes and
-   dependencies, then publishes complete recovery points. Its durable status
-   distinguishes queued checkpoints from verified backups; see
-   [background recovery](../../docs/architecture/background-recovery.md).
 
-Background maintenance yields to deployment requests at safe file boundaries.
-The host lock wait is bounded to 30 seconds, and an unsuccessful background
-launch leaves a durable queue item for the next 15-minute retry.
+The host lock wait is bounded to 30 seconds.
 
 A failure after cutover starts restores the retained application, its installed
 Python dependencies, web build, env, service definitions and prior integration
@@ -279,8 +266,7 @@ pre-upgrade `GPT-5.6` columns unchanged; however, **after explicitly selecting a
 Settings.** If both the quick and the complex tier were saved as `6.x`, change
 both tiers in the same Settings save; changing one tier at a time is rejected
 with 422 by `1.97.10`. Release acceptance must verify backward compatibility before
-upgrading. General state restore is a separate operation; see
-[backup/restore](../../docs/archive/onboarding/local-installation.md#backup-and-recovery).
+upgrading. Trading Max keeps no backup to restore state from.
 
 Deployment records are mode `0600` in `service-root/deployments`. After an
 uncatchable interruption, recover with the retained controller and the exact
@@ -297,4 +283,4 @@ it never configures network exposure. Keep retained runtimes and private
 configuration backups until acceptance and the rollback retention period end.
 No release-directory deletion runs during deployment. See
 [storage maintenance](../../docs/operations/storage-maintenance.md) for the
-separate, bounded cleanup procedure and recovery-copy retention policy.
+installation census.

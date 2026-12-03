@@ -40,7 +40,10 @@ from urllib.request import urlopen
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-SERVICES = ("api", "web", "worker", "backup")
+SERVICES = ("api", "web", "worker")
+# Releases up to 1.97.15 also installed a backup agent. Backups were removed in
+# 1.97.16, so every deployment unloads that agent and deletes its plist.
+LEGACY_BACKUP_SERVICE = "backup"
 LOGGER = logging.getLogger(__name__)
 LLM_PROVIDERS = ("deepseek", "opencode", "openai", "openai-codex", "anthropic", "google")
 DEPLOYMENT_LOCK_TIMEOUT = 30
@@ -51,8 +54,6 @@ KNOWN_LAUNCHD_LOGS = (
     "web.error.log",
     "worker.log",
     "worker.error.log",
-    "backup.log",
-    "backup.error.log",
 )
 DEFAULT_LOG_ROTATE_BYTES = 16 * 1024 * 1024
 DEFAULT_LOG_ROTATE_KEEP = 3
@@ -2283,7 +2284,6 @@ class Deployment:
         self.phase = "preparing"
         self.cutover_started = False
         self.started_services: list[str] = []
-        self.backup_manifest: str | None = None
         self.sqlite_runtime: dict[str, object] | None = None
         self.build_info: dict[str, object] | None = None
         self._rotation_plan: tuple[tuple[PlannedLogTarget, ...], int, int] | None = None
@@ -2322,9 +2322,6 @@ class Deployment:
                         "state": str(self.state),
                         "privateBackup": str(self.private),
                         "loadedServices": self.started_services,
-                        "backupManifest": getattr(self, "backup_manifest", None),
-                        "backupCheckpoint": getattr(self, "backup_checkpoint", None),
-                        "backgroundBackup": getattr(self, "background_backup", None),
                         "sqlite": getattr(self, "sqlite_runtime", None),
                         "build": getattr(self, "build_info", None),
                     },
@@ -2529,8 +2526,9 @@ class Deployment:
 
     def stop(self) -> None:
         # Unloading KeepAlive jobs prevents an old worker from restarting in
-        # the middle of the pointer change. The backup job also shares state.
-        for service in reversed(SERVICES):
+        # the middle of the pointer change. The legacy backup agent wrote to the
+        # state root, so it stops first and its plist is removed for good.
+        for service in (LEGACY_BACKUP_SERVICE, *reversed(SERVICES)):
             domain = f"gui/{self.uid}/com.engram.trading-max-{service}"
             status = self.run("launchctl", "print", domain, capture=True, check=False)
             if status.returncode == 0:
@@ -2545,42 +2543,18 @@ class Deployment:
                         time.sleep(1)
                     else:
                         raise RuntimeError(f"service did not stop: {service}")
+        legacy_plist = self.agents / f"com.engram.trading-max-{LEGACY_BACKUP_SERVICE}.plist"
+        try:
+            legacy = legacy_plist.lstat()
+        except FileNotFoundError:
+            return
+        if stat.S_ISREG(legacy.st_mode) and legacy.st_uid == self.uid:
+            legacy_plist.unlink()
+        else:
+            LOGGER.warning("left the legacy backup agent in place: %s", legacy_plist)
 
     def capture_models(self) -> None:
         capture_llm_settings(self.state / "trading_max.db", self.private / "previous-models.json")
-
-    def backup(self) -> None:
-        result = self.run(
-            self.candidate / ".venv/bin/python",
-            self.candidate / "tools/manage_backups.py",
-            "--repository",
-            self.service / "backups/repository",
-            "checkpoint",
-            "--state-root",
-            self.state,
-            "--label",
-            self.transaction,
-            capture=True,
-            live_stderr=True,
-        )
-        created = json.loads(result.stdout)
-        if not created.get("snapshotRunId"):
-            raise RuntimeError("deployment backup has no verified published snapshot")
-        self.backup_manifest = created["manifest"]
-        self.backup_checkpoint = created["checkpoint"]
-        self.background_backup = "queued"
-
-    def queue_backup(self) -> None:
-        """Launchd owns the job after health acceptance; deployment never waits."""
-        domain = f"gui/{self.uid}/com.engram.trading-max-backup"
-        try:
-            result = self.run("launchctl", "kickstart", domain, capture=True, check=False)
-            self.background_backup = "scheduled" if result.returncode == 0 else "queued-for-retry"
-        except OSError:
-            self.background_backup = "queued-for-retry"
-        if self.background_backup == "queued-for-retry":
-            LOGGER.warning("background backup remains queued; launchd retries within 15 minutes")
-        self.save_record("healthy")
 
     def activate(self) -> None:
         if not self.app.is_symlink():
@@ -2722,8 +2696,6 @@ class Deployment:
         try:
             self.save_record("building")
             self.build()
-            self.save_record("preflight-backup")
-            self.backup()
             self.validate_sensitive_paths()
             self.capture_configuration()
             self.tighten_secrets()
@@ -2745,7 +2717,6 @@ class Deployment:
             self.health()
             self.smoke()
             self.save_record("healthy")
-            self.queue_backup()
         except BaseException:
             if self.cutover_started:
                 try:
@@ -2797,6 +2768,10 @@ def main() -> int:
                 parser.error(
                     "this recovery record was retired by retention; use a retained rollback record"
                 )
+            if data["phase"] == "preflight-backup":
+                # Releases before 1.97.16 wrote this phase before stopping any service.
+                LOGGER.info("record stopped before cutover; the previous release is still active")
+                return 0
             if data["phase"] not in {
                 "stopping",
                 "backing-up",
@@ -2831,9 +2806,11 @@ def main() -> int:
             deployment.agents = home / "Library/LaunchAgents"
             deployment.uid = os.getuid()
             deployment._rotation_plan = None
-            deployment.started_services = data["loadedServices"]
-            if not set(deployment.started_services).issubset(SERVICES):
+            loaded = data["loadedServices"]
+            if not set(loaded).issubset({*SERVICES, LEGACY_BACKUP_SERVICE}):
                 parser.error("record contains unknown services")
+            # Records written before 1.97.16 may list the backup agent. It is not restored.
+            deployment.started_services = [service for service in loaded if service in SERVICES]
             deployment.phase = data["phase"]
             deployment.environment = {
                 **os.environ,

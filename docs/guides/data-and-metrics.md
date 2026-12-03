@@ -49,12 +49,10 @@ Broker observations are retained exactly, including when reconstruction is
 missing. Full replays publish per-symbol/feed coverage and failures under
 `account/nav/market_data.json`; source bars live in a separate external cache.
 
-Keys are stored on the server's OS credential manager and excluded from
-backups. A restored server needs credentials re-entered. Other connection
+Keys are stored on the server's OS credential manager. Other connection
 metadata survives migration unchanged. When reverting to a version before
-1.4.6, remove the Alpaca connection using the new Settings page first, or
-restore the verified pre-upgrade backup; older versions cannot read the new
-provider metadata. Data is subject to the user's Alpaca
+1.4.6, remove the Alpaca connection using the new Settings page first. Older
+versions cannot read the new provider metadata. Data is subject to the user's Alpaca
 permissions and [historical overnight access rules](https://docs.alpaca.markets/us/docs/245-trading-for-trading-api).
 
 ## Units and periods

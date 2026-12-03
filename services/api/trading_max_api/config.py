@@ -101,12 +101,10 @@ class Settings:
     opencode_api_key: str | None = None
     deepseek_api_key: str | None = None
     deepseek_base_url: str = "https://api.deepseek.com"
-    backup_repository: Path | None = None
 
     @classmethod
     def from_env(cls) -> Settings:
         refresh_times = _full_refresh_times_from_env()
-        backup_repository = os.environ.get("TRADING_MAX_BACKUP_REPOSITORY")
         origins = tuple(
             value.strip()
             for value in os.environ.get("TRADING_MAX_ALLOWED_ORIGINS", "").split(",")
@@ -114,7 +112,6 @@ class Settings:
         )
         return cls(
             data_root=default_data_root(),
-            backup_repository=Path(backup_repository).expanduser() if backup_repository else None,
             deployment_mode=os.environ.get(
                 "TRADING_MAX_DEPLOYMENT_MODE",
                 "local_workstation",

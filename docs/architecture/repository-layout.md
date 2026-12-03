@@ -24,7 +24,7 @@ outputs, runtime data and operational evidence are separate from source code.
 | `backend/src/trading_max/research/` and `reference/` | Company/market research and security identity | Real account fixtures |
 | `backend/src/trading_max/infrastructure/` | SQLite, immutable artifacts, chunks, packs and snapshots | Financial policy decisions |
 | `backend/src/trading_max/worker/` | Durable pipeline execution | Browser request handling |
-| `backend/src/trading_max/*.py` | Installed CLI, onboarding and operator services such as backup/retention | One-off audit scripts |
+| `backend/src/trading_max/*.py` | Installed CLI, onboarding and operator services such as the storage census | One-off audit scripts |
 | `backend/migrations/` | Ordered business-database migrations | Derived cache migrations masquerading as business state |
 | `tools/` | Repository checks, generators and thin operator entry points | Duplicate implementations of installed services |
 | `deploy/local/` and `deploy/macos/` | Foreground local setup and managed macOS releases | Live application state and secrets |

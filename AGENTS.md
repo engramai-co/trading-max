@@ -178,8 +178,6 @@ codebase-wide modernization.
   summary's failed count; the tail of its output lists failures, not skips.
 - Dispatch the ops deployment only after the Release workflow has published
   the version tag. An earlier dispatch fails without touching production.
-- A running backup holds the deployment lock. The deployment then fails and
-  production keeps the previous release; retry once the backup finishes.
 - A new worktree needs `uv sync --frozen --all-packages`. Desktop Rust checks
   also need `apps/desktop/scripts/prepare_sparkle.py` and an
   `apps/desktop/payload` directory, as in CI.

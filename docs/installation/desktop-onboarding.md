@@ -134,7 +134,7 @@ The canonical repository is [engramai-co/trading-max](https://github.com/engrama
 
 Existing source users can continue with the retained
 [source-installation reference](../archive/onboarding/local-installation.md)
-and its update, backup and recovery sections. `trading-max doctor --check-updates`
+and its update section. Trading Max no longer creates backups. `trading-max doctor --check-updates`
 remains available for source/configuration diagnostics. The former agent skill
 and runbook are [archived](../archive/onboarding/README.md) and no longer selected
 automatically.
@@ -163,24 +163,22 @@ the owner must still compare the real account totals before completing setup.
 
 ## Upgrade recovery
 
-Before a newer App opens an initialised local workspace, it creates a
-verified recovery snapshot under the App data directory's `workspace-recovery`
-folder. These compressed copies share unchanged content; a same-version reopen
-does not make another backup. The folder is outside the workspace, so an upgrade
-cannot recursively back up its own recovery copies.
+Before a newer App opens an initialised local workspace, it copies the workspace
+into the App data directory's `workspace-recovery` folder. A same-version reopen
+makes no copy. The folder is outside the workspace, so an upgrade never copies
+its own recovery data.
 
 The supervisor keeps the runtime lock through capture and startup. It confirms
 the new workspace version only after API/web checks pass and an existing snapshot
-is readable. On pre-commit failure, it stops its children, restores the verified
-baseline and preserves failed-start files separately. Interrupted recovery resumes
+is readable, then deletes the copy. On pre-commit failure, it stops its children,
+restores the copy and preserves failed-start files separately. Interrupted recovery resumes
 on the next open. A failure after successful startup does not rewind newer records.
 The existing recovery screen reports the result; settings and navigation are unchanged.
 
 Credentials stay in Keychain and existing-server profiles stay outside this
-transaction. Capture failure stops before startup. Insufficient recovery space,
-corrupt backup or conflicting files stop restoration without overwriting them.
-Recovery points and failed-start files are currently retained for inspection;
-there is no automatic deletion or unbounded daily full-copy schedule.
+transaction. Capture failure or insufficient space stops before startup. A
+missing copy or conflicting files stop restoration without overwriting them.
+Failed-start files are retained for inspection.
 
 This is local data recovery during an App upgrade. The in-app updater added in
 1.12.0 separately handles signed package verification and binary replacement. See the

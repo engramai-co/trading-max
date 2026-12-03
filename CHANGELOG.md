@@ -4,6 +4,19 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.16] - 2026-12-03
+
+### Removed
+
+- Trading Max no longer creates backups. The background backup job, the recovery repository and its tools, the `trading-max backup` command and the backup item on the data status page are gone. Deployments no longer take a recovery point first, which shortens them by a few minutes.
+- Each deployment unloads the backup LaunchAgent that earlier releases installed and deletes its plist. The local service installer does the same for its own backup agent.
+- Existing object packs and chunked history stay readable. New records are no longer packed.
+
+### Changed
+
+- Before a newer desktop App first opens an older local workspace, it now saves a temporary byte-for-byte copy of the workspace and deletes it once startup succeeds. A failed first start still restores the workspace from that copy after checking every file against the digests taken when it was saved.
+- A local workspace upgrade that an earlier desktop App started and did not finish now stops with a message and leaves the workspace untouched. Finish it with that earlier App.
+
 ## [1.97.15] - 2026-12-03
 
 ### Fixed

@@ -123,7 +123,7 @@ dated look-through after installation of this feature. Each London date
 pins its first available broker composition to the original immutable look-through
 artifact. Later refreshes that day reuse the pin. The latest snapshot carries 35
 calendar days plus the last observed date in each of the past 60 months.
-Historical snapshots and backups keep their own pins. Dated keys reuse the
+Historical snapshots keep their own pins. Dated keys reuse the
 published bytes, preserving the invested-asset denominator, eligible-equity and
 portfolio GICS coverage and each row's classification status. Current and dated
 readings use the same classification coverage.
@@ -215,8 +215,8 @@ default-on preference. Both require enablement and current consent.
 
 The selected provider receives tool results, not raw stores, limited
 to what the question needs. Conversations stay in the workspace database;
-deleting one removes its messages there, though backups taken earlier keep
-their copy. Pydantic AI instrumentation stays off and no vendor tracing is used.
+deleting one removes its messages there. Pydantic AI instrumentation stays off
+and no vendor tracing is used.
 
 ## Evaluation
 

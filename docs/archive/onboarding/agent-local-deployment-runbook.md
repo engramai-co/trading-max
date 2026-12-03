@@ -248,23 +248,10 @@ uv run python deploy/local/install-macos-service.py uninstall
 No systemd unit or Windows Service is shipped. Respect existing authorization;
 ask about login startup only if it has not been granted.
 
-## 9. Backup and handoff
-
-Verify an initial credential-free backup outside the state root:
-
-```bash
-uv run --package trading-max-backend trading-max backup \
-  --destination "/absolute/path/to/backups" \
-  --retain 14
-```
-
-The optional local macOS service schedules backups at 03:15; registration alone
-does not prove the first archive exists. See
-[backup and recovery](local-installation.md#backup-and-recovery).
-Report the verified archive path, never its contents.
+## 9. Handoff
 
 Report version, branch/full commit, canonical/update status, state root, runtime
 model, JSON health/readiness, snapshot ID/data-as-of date, redacted connections,
-schedule settings, backup verification and exact stop/restart actions. If the
+schedule settings and exact stop/restart actions. If the
 user still needs to enter credentials or confirm totals, state that remaining
 step. A web page or a healthy `doctor` result alone is not a completed installation.

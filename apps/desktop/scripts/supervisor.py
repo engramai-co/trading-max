@@ -282,8 +282,8 @@ def supervise(args) -> int:
                 args.workspace_id,
                 progress=lambda details: report_status(
                     "starting",
-                    _text("正在验证升级前的恢复副本…", "Verifying the pre-upgrade recovery copy…"),
-                    backup_phase=details["phase"],
+                    _text("正在保存升级前的副本…", "Saving a pre-upgrade copy…"),
+                    upgrade_phase=details["phase"],
                 ),
             )
             prepared = upgrade.prepare()

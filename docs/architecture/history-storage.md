@@ -1,5 +1,10 @@
 # Immutable history storage and query cache
 
+Status since 1.97.16: Trading Max keeps no backups or recovery copies, and the
+conversion tools named here were removed with them. Readers of every format on
+this page remain, so existing state stays readable. Passages about backups and
+recovery describe the former design.
+
 ## Motivation and contract
 
 Legacy history writes serialize a complete history object for each revision.

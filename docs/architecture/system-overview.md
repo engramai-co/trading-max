@@ -91,14 +91,12 @@ their independent history path.
 API manifest selection verifies the published pointer, manifest digest and typed
 index without reconstructing every referenced payload. Health/readiness therefore
 checks a valid publication and worker state; it is not a full content audit.
-Artifact reads still verify the bytes they consume, and backup/restore performs
-the complete integrity and reference checks. This keeps a new publication from
+Artifact reads still verify the bytes they consume. This keeps a new publication from
 turning a lightweight readiness probe into a historical-data reconstruction.
 
 Optional compressed envelopes, shared chunks and sealed object packs preserve
 original artifact bytes and provenance. Conversion is separately verified and
-requires compatible retained readers. Backups own independent recovery data,
-with bounded retention that protects unique history. Derived query caches can
+requires compatible retained readers. Trading Max keeps no backups. Derived query caches can
 be rebuilt from snapshots. See [history storage](history-storage.md),
 [object packs](immutable-object-packs.md) and the
 [operator procedure](../operations/storage-maintenance.md).
@@ -113,7 +111,7 @@ back valid portfolio or research data.
 
 ## Operations and recovery
 
-Local setup, health/readiness acceptance, backup, restore, and optional macOS
+Local setup, health/readiness acceptance and optional macOS
 service installation are documented separately:
 
 - [Desktop onboarding](../installation/desktop-onboarding.md)

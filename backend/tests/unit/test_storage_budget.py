@@ -65,10 +65,9 @@ def test_daily_capacity_history_is_bounded_and_predicts_growth_without_deleting_
     assert report["status"] in {"warning", "critical", "over-budget"}
 
 
-def test_daily_incremental_history_and_backups_remain_independent_and_lossless(tmp_path):
+def test_daily_incremental_history_stays_compact_and_lossless(tmp_path):
     import sqlite3
 
-    from trading_max.backup_repository import BackupRepository
     from trading_max.infrastructure import ContentAddressedArtifactStore, SnapshotStore
 
     state = tmp_path / "state"
@@ -79,7 +78,6 @@ def test_daily_incremental_history_and_backups_remain_independent_and_lossless(t
         state / "artifacts", history_mode="chunked", storage_mode="chunked"
     )
     snapshots = SnapshotStore(state, artifacts=writer)
-    repository = BackupRepository(tmp_path / "recovery")
     start = datetime(2026, 1, 1, tzinfo=UTC)
     points = [
         {
@@ -98,21 +96,9 @@ def test_daily_incremental_history_and_backups_remain_independent_and_lossless(t
         item = writer.put_json(key="account/nav/valuation_history.json", payload={"points": points})
         snapshots.publish(scope="accounts", source="synthetic-daily", artifacts=[item])
         logical += writer.logical_size(item.ref.artifact_id)
-        saved.append(
-            (
-                repository.create(state, artifact_encoding="logical")["id"],
-                item.ref.artifact_id,
-                len(points),
-            )
-        )
-    for index in (0, -1):
-        backup, artifact_id, count = saved[index]
-        restored = tmp_path / ("restored-" + str(index))
-        repository.restore(backup, restored)
-        recovered = ContentAddressedArtifactStore(restored / "artifacts")
-        assert len(recovered.get_json(artifact_id).payload["points"]) == count
-        assert recovered.content_bytes(artifact_id) == writer.content_bytes(artifact_id)
+        saved.append((item.ref.artifact_id, len(points)))
+    reader = ContentAddressedArtifactStore(state / "artifacts")
+    for artifact_id, count in (saved[0], saved[-1]):
+        assert len(reader.get_json(artifact_id).payload["points"]) == count
     live = usage({"state": state})
-    backup_usage = usage({"recovery": repository.root})
     assert live["fileBytes"] < logical / 2
-    assert backup_usage["fileBytes"] < logical / 2

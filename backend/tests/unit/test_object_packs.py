@@ -9,9 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
 import pytest
-from trading_max.backup_repository import BackupRepository, atomic_json
-from trading_max.infrastructure import ContentAddressedArtifactStore, SnapshotStore
-from trading_max.infrastructure.manifest_catalog import ManifestCatalog, canonical
+from trading_max.infrastructure import ContentAddressedArtifactStore
 from trading_max.infrastructure.object_packs import ObjectPacks, decode, encode
 
 
@@ -193,75 +191,13 @@ def test_packed_artifacts_keep_identity_downloads_and_idempotent_writes(tmp_path
     assert list(store.content_root.glob("*")) == []
 
 
-def test_manifest_catalog_preserves_all_versions_deletions_and_exact_download(tmp_path):
-    packs = ObjectPacks(tmp_path / "pool")
-    catalog = ManifestCatalog(packs)
-    expected = []
-    for n in range(40):
-        files = {f"path/{i}": {"sha256": f"{i:064x}", "size": i, "mode": 384} for i in range(100)}
-        files.pop("path/5", None)
-        files[f"new/{n}"] = {"sha256": "a" * 64, "size": n, "optional": None}
-        raw = canonical({"id": str(n), "files": files, "unknown": ["中文", None]})
-        descriptor = catalog.encode(raw, str(n))
-        expected.append((descriptor, raw))
-    assert len(packs.keys("entry/")) == 139
-    copy = tmp_path / "copy"
-    packs.close()
-    shutil.copytree(packs.root, copy)
-    shutil.rmtree(packs.root)
-    (copy / "index.sqlite3").unlink()
-    recovered = ObjectPacks(copy)
-    recovered.rebuild()
-    for descriptor, raw in expected:
-        assert ManifestCatalog(recovered).decode(descriptor) == raw
-    original = b'{ "files": {}, "unknown": null }\n'
-    special = ManifestCatalog(recovered).encode(original, "unformatted")
-    assert ManifestCatalog(recovered).decode(special) == original
-
-
-def test_fully_packed_independent_backup_restores_without_live_state(tmp_path):
-    state = tmp_path / "state"
-    state.mkdir()
-    with sqlite3.connect(state / "trading_max.db") as db:
-        db.execute("CREATE TABLE fixture (v TEXT)")
-    store = SnapshotStore(state)
-    original = store.artifacts.put_json(key="example.json", payload={"synthetic": [None, 1, "2.0"]})
-    snapshot = store.publish(scope="accounts", source="test", artifacts=[original])
-    raw = store.artifacts.content_bytes(original.ref.artifact_id)
-    pack_artifacts(store.artifacts)
-    repo = BackupRepository(tmp_path / "repository")
-    created = repo.create(state)  # Even a physical request normalizes virtual artifacts.
-    manifest = repo.manifest_bytes(created["id"])
-    records = {}
-    loose = list(repo.blobs.rglob("*.gz"))
-    for path in loose:
-        records["blob/" + path.stem] = gzip.decompress(path.read_bytes())
-    repo.packs.add(records)
-    for path in loose:
-        path.unlink()
-    atomic_json(
-        repo.manifest_path(created["id"]), repo.manifest_catalog.encode(manifest, created["id"])
-    )
-    assert repo.manifest_bytes(created["id"]) == manifest
-    repo.packs.close()
-    shutil.rmtree(state)
-    (repo.root / "object-packs/index.sqlite3").unlink()
-    repo.packs.rebuild()
-    restored = tmp_path / "restored"
-    assert repo.restore(created["id"], restored)["snapshotRunId"] == snapshot.manifest.run_id
-    assert (restored / "artifacts/sha256" / original.ref.artifact_id).read_bytes() == raw
-    assert not (restored / "artifacts/object-packs").exists()
-    assert (
-        hashlib.sha256(repo.manifest_bytes(created["id"])).digest()
-        == hashlib.sha256(manifest).digest()
-    )
-
-
-def test_interrupted_commit_is_recovered_before_catalog_ids_are_reused(tmp_path, monkeypatch):
+def test_interrupted_commit_stays_hidden_until_rebuild_and_never_blocks_new_records(
+    tmp_path, monkeypatch
+):
     from trading_max.infrastructure import object_packs
 
     store = ObjectPacks(tmp_path)
-    store.add({"entry/0000000000000001": canonical(["old", {"size": 1}])})
+    store.add({"entry/0000000000000001": b"old"})
     write = object_packs.atomic_bytes
 
     def interrupt(path, content):
@@ -271,38 +207,13 @@ def test_interrupted_commit_is_recovered_before_catalog_ids_are_reused(tmp_path,
     with monkeypatch.context() as patch:
         patch.setattr(object_packs, "atomic_bytes", interrupt)
         with pytest.raises(OSError):
-            store.add({"entry/0000000000000002": canonical(["interrupted", {"size": 2}])})
+            store.add({"entry/0000000000000002": b"interrupted"})
     assert not store.contains("entry/0000000000000002")
-    catalog = ManifestCatalog(store)
-    raw = canonical({"files": {"third": {"size": 3}}, "id": "third"})
-    descriptor = catalog.encode(raw, "third")
-    assert store.read("entry/0000000000000002") == canonical(["interrupted", {"size": 2}])
-    assert catalog.decode(descriptor) == raw
+    store.add({"entry/0000000000000003": b"third"})
+    assert store.read("entry/0000000000000003") == b"third"
     store.rebuild()
-    assert catalog.decode(descriptor) == raw
-
-
-def test_legacy_tar_backup_captures_consistent_packed_state(tmp_path):
-    import tarfile
-
-    from trading_max.backup import create_backup
-
-    state = tmp_path / "source"
-    state.mkdir()
-    with sqlite3.connect(state / "trading_max.db") as database:
-        database.execute("CREATE TABLE sample (v TEXT)")
-    store = SnapshotStore(state)
-    item = store.artifacts.put_json(key="sample.json", payload={"value": "synthetic"})
-    snapshot = store.publish(scope="accounts", source="test", artifacts=[item])
-    pack_artifacts(store.artifacts)
-    archive = create_backup(state, tmp_path / "archives")
-    store.artifacts.packs.close()
-    shutil.rmtree(state)
-    with tarfile.open(archive) as handle:
-        handle.extractall(tmp_path / "copy", filter="data")
-    assert (
-        SnapshotStore(tmp_path / "copy/state").latest().manifest.run_id == snapshot.manifest.run_id
-    )
+    assert store.read("entry/0000000000000002") == b"interrupted"
+    assert store.read("entry/0000000000000003") == b"third"
 
 
 def test_batch_reads_preserve_request_order_and_detect_bad_locators(tmp_path):
@@ -432,7 +343,6 @@ def test_chunk_concurrent_retirement_but_not_corruption_uses_sealed_bytes(
     tmp_path, monkeypatch, family, batch
 ):
     import gzip
-    import hashlib
 
     from trading_max.infrastructure import verified_chunks
     from trading_max.infrastructure.history_chunks import HistoryChunks

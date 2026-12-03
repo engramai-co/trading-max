@@ -263,10 +263,7 @@ export type HealthResponse = {
   sqlite?: SqliteRuntimeStatus | null;
 };
 
-export type BackupFreshness = ApiSchemas["BackupFreshness"];
-
 export type ReadinessResponse = {
-  backupFreshness?: BackupFreshness | null;
   status: "ready" | "degraded" | "not_ready";
   service: string;
   latestRunId: string | null;

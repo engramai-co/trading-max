@@ -50,11 +50,11 @@ contracts.
   installation instructions retained for existing source deployments.
 - [Advanced macOS upgrades and rollback](../deploy/macos/README.md)
 - [Durable jobs and worker recovery](architecture/durable-job-runtime.md)
-- [Storage maintenance and recovery copies](operations/storage-maintenance.md)
-  — independent backups, bounded cleanup, format activation and capacity alerts.
+- [Storage maintenance](operations/storage-maintenance.md)
+  — query caches, the installation census and shared dependencies.
 - [History storage and query cache](architecture/history-storage.md) and
   [immutable object packs](architecture/immutable-object-packs.md)
-  — physical formats, logical identity and recovery boundaries.
+  — physical formats and logical identity.
 - [Space/time maintenance decision record](architecture/space-time-maintenance.md)
   — implementation map and the constraints behind the current design.
 - [Broker-only development preview](operations/broker-mock-preview.md)
