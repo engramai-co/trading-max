@@ -321,3 +321,36 @@ def test_collect_artifact_ids_streams_deduplicates_and_hides_abandoned_manifests
         ("raw/trading212/invest.json", "2026-01-09"): [raw_ref.artifact_id],
         ("account/invest.json", "2026-01-09"): [no_as_of_ref.artifact_id],
     }
+
+
+def test_collect_artifact_ids_propagates_permission_error_on_unreadable_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import UTC, datetime
+
+    from trading_max.infrastructure import ContentAddressedArtifactStore
+
+    artifacts = ContentAddressedArtifactStore(tmp_path / "artifacts")
+    store = SnapshotStore(tmp_path, artifacts=artifacts)
+    raw_ref = artifacts.put_json(
+        key="raw/trading212/invest.json",
+        payload={"ok": 1},
+        as_of="2026-01-09",
+    ).ref
+    stored = store.publish(
+        scope="accounts",
+        source="run-1",
+        artifacts=[raw_ref],
+        created_at=datetime(2026, 1, 9, 20, 0, tzinfo=UTC),
+    )
+
+    orig_read_bytes = Path.read_bytes
+
+    def blocked_read_bytes(self: Path) -> bytes:
+        if self == stored.path:
+            raise PermissionError("unreadable archive manifest")
+        return orig_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", blocked_read_bytes)
+    with pytest.raises(PermissionError, match="unreadable archive manifest"):
+        store.collect_artifact_ids(dates_by_key={"raw/trading212/invest.json": {"2026-01-09"}})

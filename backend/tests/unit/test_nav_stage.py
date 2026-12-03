@@ -1880,3 +1880,1151 @@ def test_v6_migration_storage_layout_and_duplicate_copies_are_invariant(tmp_path
         assert row_09["SyntheticNAVGBP"] == "113.00000000", layout_name
         assert row_09["BrokerResidualGBP"] == "0.00000000", layout_name
         assert row_09["PerformanceStatus"] == "eligible", layout_name
+
+
+def test_v6_migration_archive_scan_permission_error_keeps_existing_value_and_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import UTC, datetime
+
+    from trading_max.application.stages import StageRegistry, StageResult
+    from trading_max.domain import JobStatus
+    from trading_max.infrastructure import SqliteDatabase, SqliteJobQueue
+    from trading_max.worker import DurableWorker
+
+    v6_header = (
+        "Date,CashGBP,MarketValueGBP,SyntheticNAVGBP,ExternalFlowGBP,"
+        "WeightedExternalFlowGBP,DailyReturn,TWRWealth,Drawdown,"
+        "ValuationSource,ObservedAt,PerformanceStatus\n"
+    )
+    v6_timestamped = (
+        v6_header
+        + "2026-01-06,50.00000000,60.00000000,110.00000000,0.00000000,0.00000000,0.000000000000,1.100000000000,0.000000000000,broker_native,2026-01-06T20:00:00+00:00,eligible\n"
+    ).encode()
+
+    def build_state(name: str, *, include_disk_conflict: bool, archive_total: str):
+        state_root = tmp_path / name
+        exports_dir = state_root / "trading212" / "invest" / "exports"
+        exports_dir.mkdir(parents=True, exist_ok=True)
+        export_path = _sample_ledger(exports_dir / "ledger.csv")
+        (state_root / "trading212" / "invest" / "latest_export.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "profile": "invest",
+                    "csv": {"path": str(export_path.relative_to(state_root / "trading212"))},
+                }
+            ),
+            encoding="utf-8",
+        )
+        if include_disk_conflict:
+            snaps_dir = state_root / "trading212" / "invest" / "snapshots"
+            snaps_dir.mkdir(parents=True, exist_ok=True)
+            (snaps_dir / "snapshot_20260106T200000Z.json").write_text(
+                json.dumps(
+                    {
+                        "fetched_at_utc": "2026-01-06T20:00:00Z",
+                        "account_summary": {
+                            "currency": "GBP",
+                            "totalValue": "110.03",
+                            "cash": {
+                                "availableToTrade": "50.00",
+                                "reservedForOrders": "0",
+                                "inPies": "0",
+                            },
+                            "investments": {"currentValue": "60.00"},
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+        artifacts = ContentAddressedArtifactStore(state_root / "artifacts")
+        snapshots = SnapshotStore(state_root, artifacts=artifacts)
+        arch_ref = artifacts.put_json(
+            key="raw/trading212/invest.json",
+            as_of="2026-01-06",
+            payload={
+                "fetched_at": "2026-01-06T20:00:00Z",
+                "account": {
+                    "total_value": archive_total,
+                    "cash_available": "50.00",
+                    "cash_reserved_for_orders": "0",
+                    "cash_in_pies": "0",
+                    "investments_value": "60.00",
+                },
+            },
+        ).ref
+        snapshots.publish(
+            scope="accounts",
+            source="hist-0",
+            created_at=datetime(2026, 1, 6, 20, 0, tzinfo=UTC),
+            artifacts=[arch_ref],
+        )
+        v6_ref = artifacts.put_bytes(
+            key="account/nav/daily_nav_a.csv",
+            content=v6_timestamped,
+            kind="nav_series",
+            media_type="text/csv",
+            producer_version="nav-v6",
+        ).ref
+        snapshots.publish(
+            scope="accounts",
+            source="v6-seed",
+            created_at=datetime(2026, 1, 9, 21, 0, tzinfo=UTC),
+            artifacts=[v6_ref],
+        )
+        selection_ref = artifacts.put_json(
+            key="account/selection.json",
+            payload={"profiles": ["invest"]},
+        ).ref
+        current_invest = artifacts.put_json(
+            key="account/invest.json",
+            payload={
+                "fetched_at": "2026-01-12T20:00:00Z",
+                "total_value_gbp": "110.03",
+                "cash_gbp": "50.00",
+                "investments_value_gbp": "60.00",
+                "positions": [
+                    {
+                        "ticker": "AAA",
+                        "isin": "US0000000001",
+                        "quantity": 10.0,
+                        "price_currency": "USD",
+                    }
+                ],
+            },
+        ).ref
+        return state_root, artifacts, snapshots, (selection_ref, current_invest)
+
+    # 1. Reviewer counterexample: split same-second conflict (110.03 on disk, 110.00 in archive).
+    # Fault-free baseline output.
+    baseline_root, base_artifacts, base_snapshots, base_refs = build_state(
+        "split-baseline", include_disk_conflict=True, archive_total="110.00"
+    )
+    base_stage = AccountNavStage(
+        base_artifacts, base_snapshots, state_root=baseline_root, history_loader=_range_prices
+    )
+    base_res = base_stage.run(
+        StageContext(
+            job_id="split-baseline",
+            scope="accounts",
+            upstream_artifact_ids=tuple(ref.artifact_id for ref in base_refs),
+        )
+    )
+    base_csv_bytes = base_artifacts.get_bytes(
+        next(
+            ref for ref in base_res.artifacts if ref.key == "account/nav/daily_nav_a.csv"
+        ).artifact_id
+    ).path.read_bytes()
+
+    # Injected single PermissionError on archive scan keeps existing 110.00 v6 snapshot and reports account A.
+    fault_root, fault_artifacts, fault_snapshots, fault_refs = build_state(
+        "split-fault", include_disk_conflict=True, archive_total="110.00"
+    )
+    fault_stage = AccountNavStage(
+        fault_artifacts, fault_snapshots, state_root=fault_root, history_loader=_range_prices
+    )
+    orig_collect = fault_snapshots.collect_artifact_ids
+    scan_calls = 0
+
+    def one_shot_permission_error(*args, **kwargs):
+        nonlocal scan_calls
+        scan_calls += 1
+        if scan_calls == 1:
+            raise PermissionError("archive manifest directory unreadable")
+        return orig_collect(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fault_snapshots, "collect_artifact_ids", one_shot_permission_error)
+        with pytest.raises(StageExecutionError, match=r"account A:") as exc_info:
+            fault_stage.run(
+                StageContext(
+                    job_id="split-fail",
+                    scope="accounts",
+                    upstream_artifact_ids=tuple(ref.artifact_id for ref in fault_refs),
+                )
+            )
+    assert exc_info.value.code == "account.nav_reconstruction_failed"
+    assert scan_calls == 1
+
+    latest_after_fail = fault_snapshots.latest()
+    assert latest_after_fail is not None
+    kept_ref = next(
+        ref
+        for ref in latest_after_fail.manifest.artifacts
+        if ref.key == "account/nav/daily_nav_a.csv"
+    )
+    assert kept_ref.producer_version == "nav-v6"
+    kept_rows = {
+        row["Date"]: row
+        for row in csv.DictReader(
+            io.StringIO(fault_artifacts.get_bytes(kept_ref.artifact_id).path.read_text())
+        )
+    }
+    assert kept_rows["2026-01-06"]["SyntheticNAVGBP"] == "110.00000000"
+
+    # Next run without the fault recovers and matches the fault-free output byte-for-byte.
+    recovered_res = fault_stage.run(
+        StageContext(
+            job_id="split-recover",
+            scope="accounts",
+            upstream_artifact_ids=tuple(ref.artifact_id for ref in fault_refs),
+        )
+    )
+    recovered_csv_bytes = fault_artifacts.get_bytes(
+        next(
+            ref for ref in recovered_res.artifacts if ref.key == "account/nav/daily_nav_a.csv"
+        ).artifact_id
+    ).path.read_bytes()
+    assert recovered_csv_bytes == base_csv_bytes
+    recovered_row = {
+        row["Date"]: row for row in csv.DictReader(io.StringIO(recovered_csv_bytes.decode()))
+    }["2026-01-06"]
+    assert recovered_row["SyntheticNAVGBP"] == "110.00000000"
+    assert recovered_row["BrokerResidualGBP"] == "0.00000000"
+    assert recovered_row["DailyReturn"] == "0.000000000000"
+    assert recovered_row["PerformanceStatus"] == "eligible"
+
+    # 2. Archive-only correction (v6 110.00, archive 110.03): fail-then-recover via DurableWorker
+    # must NOT lock in 110.00 and must match fault-free 110.03 / +0.03 / 0.000272727273 on retry.
+    arch_base_root, arch_base_artifacts, arch_base_snapshots, arch_base_refs = build_state(
+        "arch-baseline", include_disk_conflict=False, archive_total="110.03"
+    )
+    arch_base_res = AccountNavStage(
+        arch_base_artifacts,
+        arch_base_snapshots,
+        state_root=arch_base_root,
+        history_loader=_range_prices,
+    ).run(
+        StageContext(
+            job_id="arch-baseline",
+            scope="accounts",
+            upstream_artifact_ids=tuple(ref.artifact_id for ref in arch_base_refs),
+        )
+    )
+    arch_base_bytes = arch_base_artifacts.get_bytes(
+        next(
+            ref for ref in arch_base_res.artifacts if ref.key == "account/nav/daily_nav_a.csv"
+        ).artifact_id
+    ).path.read_bytes()
+
+    w_root, w_artifacts, w_snapshots, w_refs = build_state(
+        "worker-recover", include_disk_conflict=False, archive_total="110.03"
+    )
+    migrations = Path(__file__).resolve().parents[2] / "migrations"
+    db = SqliteDatabase(tmp_path / "worker-archive-fault.db", migrations_dir=migrations)
+    queue = SqliteJobQueue(db)
+    w_stage = AccountNavStage(
+        w_artifacts, w_snapshots, state_root=w_root, history_loader=_range_prices
+    )
+
+    class _StubSnapshotStage:
+        name = "accounts.snapshot"
+        version = "stub-v1"
+        required_for = frozenset({"accounts"})
+        dependencies = ()
+
+        def run(self, _context: StageContext) -> StageResult:
+            return StageResult(artifacts=w_refs)
+
+    class _StubPublishStage:
+        name = "snapshot.publish"
+        version = "snapshot-v2"
+        required_for = frozenset({"accounts"})
+        dependencies = ("accounts.nav",)
+
+        def publication_visible(self, run_id: str) -> bool:
+            return w_snapshots.was_published(run_id)
+
+        def run(self, context: StageContext) -> StageResult:
+            previous = w_snapshots.latest()
+            by_key = {ref.key: ref for ref in previous.manifest.artifacts} if previous else {}
+            for aid in context.upstream_artifact_ids:
+                ref = w_artifacts.get_ref(aid)
+                by_key[ref.key] = ref
+            published = w_snapshots.publish(
+                scope="accounts",
+                source=f"{context.trigger}:{context.job_id}",
+                artifacts=list(by_key.values()),
+                prepare=context.prepare_publication,
+            )
+            return StageResult(metadata={"snapshot_run_id": published.manifest.run_id})
+
+    orig_w_collect = w_snapshots.collect_artifact_ids
+    w_calls = 0
+
+    def fail_first_worker_scan(*args, **kwargs):
+        nonlocal w_calls
+        w_calls += 1
+        if w_calls == 1:
+            raise PermissionError("archive manifest unreadable")
+        return orig_w_collect(*args, **kwargs)
+
+    registry = StageRegistry([_StubSnapshotStage(), w_stage, _StubPublishStage()])
+    try:
+        job_fail = queue.enqueue(
+            "accounts",
+            trigger="on_demand",
+            stages=[
+                ("accounts.snapshot", "stub-v1"),
+                ("accounts.nav", AccountNavStage.version),
+                ("snapshot.publish", "snapshot-v2"),
+            ],
+        )
+        worker = DurableWorker(queue, registry, worker_id="w-archive-fault")
+        try:
+            with monkeypatch.context() as patch:
+                patch.setattr(w_snapshots, "collect_artifact_ids", fail_first_worker_scan)
+                assert worker.run_once() is True
+            failed_job = queue.get(job_fail.job_id)
+            assert failed_job.status == JobStatus.FAILED
+            assert failed_job.error_code == "account.nav_reconstruction_failed"
+            assert "account A:" in (failed_job.error_message or "")
+            assert w_snapshots.latest() is not None
+            still_v6 = next(
+                ref
+                for ref in w_snapshots.latest().manifest.artifacts
+                if ref.key == "account/nav/daily_nav_a.csv"
+            )
+            assert still_v6.producer_version == "nav-v6"
+
+            job_ok = queue.enqueue(
+                "accounts",
+                trigger="on_demand",
+                stages=[
+                    ("accounts.snapshot", "stub-v1"),
+                    ("accounts.nav", AccountNavStage.version),
+                    ("snapshot.publish", "snapshot-v2"),
+                ],
+            )
+            assert worker.run_once() is True
+            ok_job = queue.get(job_ok.job_id)
+            assert ok_job.status == JobStatus.SUCCEEDED
+        finally:
+            worker.close()
+    finally:
+        db.close()
+
+    published_latest = w_snapshots.latest()
+    assert published_latest is not None
+    published_nav_ref = next(
+        ref
+        for ref in published_latest.manifest.artifacts
+        if ref.key == "account/nav/daily_nav_a.csv"
+    )
+    assert published_nav_ref.producer_version == AccountNavStage.version
+    assert w_artifacts.get_bytes(published_nav_ref.artifact_id).path.read_bytes() == arch_base_bytes
+
+
+def test_v6_migration_archive_scan_leaves_dates_unindexed_isolates_accounts_and_keeps_control_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import UTC, date, datetime
+
+    from trading_max.application.nav_stages import _HistoricalObservationLookup
+
+    state_root = tmp_path / "state"
+    for profile in ("invest", "isa"):
+        exports_dir = state_root / "trading212" / profile / "exports"
+        exports_dir.mkdir(parents=True, exist_ok=True)
+        export_path = _sample_ledger(exports_dir / "ledger.csv")
+        (state_root / "trading212" / profile / "latest_export.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "profile": profile,
+                    "csv": {"path": str(export_path.relative_to(state_root / "trading212"))},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    artifacts = ContentAddressedArtifactStore(state_root / "artifacts")
+    snapshots = SnapshotStore(state_root, artifacts=artifacts)
+    arch_a = artifacts.put_json(
+        key="raw/trading212/invest.json",
+        as_of="2026-01-06",
+        payload={
+            "fetched_at": "2026-01-06T20:00:00Z",
+            "account": {
+                "total_value": "110.00",
+                "cash_available": "50.00",
+                "cash_reserved_for_orders": "0",
+                "cash_in_pies": "0",
+                "investments_value": "60.00",
+            },
+        },
+    ).ref
+    arch_b = artifacts.put_json(
+        key="raw/trading212/isa.json",
+        as_of="2026-01-07",
+        payload={
+            "fetched_at": "2026-01-07T20:00:00Z",
+            "account": {
+                "total_value": "110.03",
+                "cash_available": "50.00",
+                "cash_reserved_for_orders": "0",
+                "cash_in_pies": "0",
+                "investments_value": "60.00",
+            },
+        },
+    ).ref
+    snapshots.publish(
+        scope="accounts",
+        source="hist",
+        created_at=datetime(2026, 1, 7, 20, 0, tzinfo=UTC),
+        artifacts=[arch_a, arch_b],
+    )
+
+    v6_header = (
+        "Date,CashGBP,MarketValueGBP,SyntheticNAVGBP,ExternalFlowGBP,"
+        "WeightedExternalFlowGBP,DailyReturn,TWRWealth,Drawdown,"
+        "ValuationSource,ObservedAt,PerformanceStatus\n"
+    )
+    v6_a = (
+        v6_header
+        + "2026-01-06,50.00000000,60.00000000,110.00000000,0.00000000,0.00000000,0.000000000000,1.100000000000,0.000000000000,broker_native,2026-01-06T20:00:00+00:00,eligible\n"
+    ).encode()
+    v6_b = (
+        v6_header
+        + "2026-01-07,50.00000000,60.00000000,110.00000000,0.00000000,0.00000000,0.000000000000,1.100000000000,0.000000000000,broker_native,2026-01-07T20:00:00+00:00,eligible\n"
+    ).encode()
+    v6_a_ref = artifacts.put_bytes(
+        key="account/nav/daily_nav_a.csv",
+        content=v6_a,
+        kind="nav_series",
+        media_type="text/csv",
+        producer_version="nav-v6",
+    ).ref
+    v6_b_ref = artifacts.put_bytes(
+        key="account/nav/daily_nav_b.csv",
+        content=v6_b,
+        kind="nav_series",
+        media_type="text/csv",
+        producer_version="nav-v6",
+    ).ref
+    snapshots.publish(
+        scope="accounts",
+        source="v6-seed",
+        created_at=datetime(2026, 1, 9, 21, 0, tzinfo=UTC),
+        artifacts=[v6_a_ref, v6_b_ref],
+    )
+
+    # 1. Direct lookup verification: failed scan leaves dates un-indexed; empty scan indexes them.
+    lookup = _HistoricalObservationLookup(
+        artifacts=artifacts,
+        snapshots=snapshots,
+        state_root=state_root,
+        accounts=(("A", "invest"), ("B", "isa")),
+        previous_refs={
+            "account/nav/daily_nav_a.csv": v6_a_ref,
+            "account/nav/daily_nav_b.csv": v6_b_ref,
+        },
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            snapshots,
+            "collect_artifact_ids",
+            lambda **_kw: (_ for _ in ()).throw(PermissionError("blocked")),
+        )
+        with pytest.raises(PermissionError):
+            lookup.prepare_fallback("invest", frozenset({date(2026, 1, 6)}))
+    assert lookup._manifest_index is None
+    assert lookup._indexed_dates_by_key == {}
+
+    # Retry succeeds and marks those dates indexed (so a repeat call does not re-scan).
+    collect_count = 0
+    orig_collect = snapshots.collect_artifact_ids
+
+    def spy_collect(*args, **kwargs):
+        nonlocal collect_count
+        collect_count += 1
+        return orig_collect(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(snapshots, "collect_artifact_ids", spy_collect)
+        lookup.prepare_fallback("invest", frozenset({date(2026, 1, 6)}))
+        lookup.prepare_fallback("invest", frozenset({date(2026, 1, 6)}))
+        # Empty-match scan for a date with no artifacts still marks that date indexed.
+        lookup.prepare_fallback("invest", frozenset({date(2026, 1, 5)}))
+        lookup.prepare_fallback("invest", frozenset({date(2026, 1, 5)}))
+    assert collect_count == 2
+    assert len(lookup.fallback_raw_observations("invest", date(2026, 1, 6), None)) == 1
+    assert lookup.fallback_raw_observations("invest", date(2026, 1, 5), None) == []
+
+    # 2. Multi-account stage isolation: one-shot PermissionError fails only account A,
+    # leaves B's dates un-indexed so B retries, and still blocks atomic publication.
+    account_refs = tuple(
+        artifacts.put_json(
+            key=f"account/{profile}.json",
+            payload={
+                "fetched_at": "2026-01-12T20:00:00Z",
+                "total_value_gbp": "110.03",
+                "cash_gbp": "50.00",
+                "investments_value_gbp": "60.00",
+                "positions": [
+                    {
+                        "ticker": "AAA",
+                        "isin": "US0000000001",
+                        "quantity": 10.0,
+                        "price_currency": "USD",
+                    }
+                ],
+            },
+        ).ref.artifact_id
+        for profile in ("invest", "isa")
+    )
+    stage = AccountNavStage(
+        artifacts, snapshots, state_root=state_root, history_loader=_range_prices
+    )
+    one_shot_calls = 0
+
+    def fail_first_account_only(*args, **kwargs):
+        nonlocal one_shot_calls
+        one_shot_calls += 1
+        if one_shot_calls == 1:
+            raise PermissionError("blocked once")
+        return orig_collect(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(snapshots, "collect_artifact_ids", fail_first_account_only)
+        with pytest.raises(StageExecutionError) as one_failed:
+            stage.run(
+                StageContext(
+                    job_id="one-shot-multi",
+                    scope="accounts",
+                    upstream_artifact_ids=account_refs,
+                )
+            )
+    assert one_shot_calls == 2
+    assert one_failed.value.code == "account.nav_reconstruction_failed"
+    assert "account A:" in str(one_failed.value)
+    assert "account B:" not in str(one_failed.value)
+
+    # Persistent PermissionError reports BOTH affected accounts and preserves v6 snapshot.
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            snapshots,
+            "collect_artifact_ids",
+            lambda **_kw: (_ for _ in ()).throw(PermissionError("archive unreadable")),
+        )
+        with pytest.raises(StageExecutionError, match=r"account A: .*account B: ") as both_failed:
+            stage.run(
+                StageContext(
+                    job_id="persistent-multi",
+                    scope="accounts",
+                    upstream_artifact_ids=account_refs,
+                )
+            )
+    assert both_failed.value.code == "account.nav_reconstruction_failed"
+
+    # Unreadable individual manifest.json or archived artifact file also fails closed and recovers.
+    hist_manifest = next(
+        p
+        for p in (state_root / "snapshots").glob("*/manifest.json")
+        if p.parent.name.startswith("20260107")
+    )
+    orig_read_bytes = Path.read_bytes
+    for blocked_target in (hist_manifest, artifacts.path_for(arch_a.artifact_id)):
+        blocked_once = False
+
+        def block_target_once(self: Path, target=blocked_target) -> bytes:
+            nonlocal blocked_once
+            if not blocked_once and self == target:
+                blocked_once = True
+                raise PermissionError("target unreadable")
+            return orig_read_bytes(self)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "read_bytes", block_target_once)
+            with pytest.raises(StageExecutionError, match=r"account A:") as file_err:
+                stage.run(
+                    StageContext(
+                        job_id=f"file-err-{blocked_target.name}",
+                        scope="accounts",
+                        upstream_artifact_ids=account_refs,
+                    )
+                )
+        assert file_err.value.code == "account.nav_reconstruction_failed"
+        assert blocked_once is True
+
+    # 3. Cancellation and shutdown errors raised during archive scan propagate unchanged.
+    for control_exc in (
+        WorkerShutdown("stop"),
+        PublicationCancelled("cancel"),
+        QueueConflict("lease lost"),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                snapshots,
+                "collect_artifact_ids",
+                lambda _exc=control_exc, **_kw: (_ for _ in ()).throw(_exc),
+            )
+            with pytest.raises(type(control_exc)):
+                stage.run(
+                    StageContext(
+                        job_id="control-scan",
+                        scope="accounts",
+                        upstream_artifact_ids=account_refs,
+                    )
+                )
+
+
+def test_v6_migration_chunked_and_packed_read_failures_preserve_v6_and_recover_after_chmod(
+    tmp_path: Path,
+) -> None:
+    import gzip
+    import os
+    from datetime import UTC, date, datetime
+
+    from trading_max.application.nav_stages import _HistoricalObservationLookup
+    from trading_max.infrastructure import ArtifactIntegrityError
+
+    if os.name == "nt" or os.geteuid() == 0:
+        pytest.skip("requires POSIX non-root file permissions")
+
+    v6_header = (
+        "Date,CashGBP,MarketValueGBP,SyntheticNAVGBP,ExternalFlowGBP,"
+        "WeightedExternalFlowGBP,DailyReturn,TWRWealth,Drawdown,"
+        "ValuationSource,ObservedAt,PerformanceStatus\n"
+    )
+    v6_timestamped = (
+        v6_header
+        + "2026-01-06,50.00000000,60.00000000,110.00000000,0.00000000,0.00000000,0.000000000000,1.100000000000,0.000000000000,broker_native,2026-01-06T20:00:00+00:00,eligible\n"
+    ).encode()
+
+    # >64 KiB synthetic broker positions list forces storage_mode="chunked" to emit real JSON chunks.
+    large_positions = [
+        {"ticker": f"POS{i:04d}", "quantity": "1.0", "note": "synthetic-broker-original"}
+        for i in range(1100)
+    ]
+
+    def publish_stage_outputs(
+        artifacts: ContentAddressedArtifactStore,
+        snapshots: SnapshotStore,
+        result,
+        upstream_refs,
+        *,
+        source: str,
+        created_at: datetime,
+    ) -> None:
+        previous = snapshots.latest()
+        by_key = {ref.key: ref for ref in previous.manifest.artifacts} if previous else {}
+        for ref in upstream_refs:
+            by_key[ref.key] = ref
+        for ref in result.artifacts:
+            by_key[ref.key] = ref
+        snapshots.publish(
+            scope="accounts",
+            source=source,
+            created_at=created_at,
+            artifacts=list(by_key.values()),
+        )
+
+    def current_account_ref(artifacts: ContentAddressedArtifactStore, fetched_at: str):
+        return artifacts.put_json(
+            key="account/invest.json",
+            payload={
+                "fetched_at": fetched_at,
+                "total_value_gbp": "110.03",
+                "cash_gbp": "50.00",
+                "investments_value_gbp": "60.00",
+                "positions": [
+                    {
+                        "ticker": "AAA",
+                        "isin": "US0000000001",
+                        "quantity": 10.0,
+                        "price_currency": "USD",
+                    }
+                ],
+            },
+        ).ref
+
+    def build_chunked_state(
+        name: str,
+        *,
+        include_disk_conflict: bool,
+        archive_total: str,
+        multi_account: bool = False,
+    ):
+        state_root = tmp_path / name
+        profiles = ("invest", "isa") if multi_account else ("invest",)
+        for profile in profiles:
+            exports_dir = state_root / "trading212" / profile / "exports"
+            exports_dir.mkdir(parents=True, exist_ok=True)
+            export_path = _sample_ledger(exports_dir / "ledger.csv")
+            (state_root / "trading212" / profile / "latest_export.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "profile": profile,
+                        "csv": {"path": str(export_path.relative_to(state_root / "trading212"))},
+                    }
+                ),
+                encoding="utf-8",
+            )
+        if include_disk_conflict:
+            snaps_dir = state_root / "trading212" / "invest" / "snapshots"
+            snaps_dir.mkdir(parents=True, exist_ok=True)
+            (snaps_dir / "snapshot_20260106T200000Z.json").write_text(
+                json.dumps(
+                    {
+                        "fetched_at_utc": "2026-01-06T20:00:00Z",
+                        "account_summary": {
+                            "currency": "GBP",
+                            "totalValue": "110.03",
+                            "cash": {
+                                "availableToTrade": "50.00",
+                                "reservedForOrders": "0",
+                                "inPies": "0",
+                            },
+                            "investments": {"currentValue": "60.00"},
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+        artifacts = ContentAddressedArtifactStore(state_root / "artifacts", storage_mode="chunked")
+        snapshots = SnapshotStore(state_root, artifacts=artifacts)
+        arch_invest = artifacts.put_json(
+            key="raw/trading212/invest.json",
+            as_of="2026-01-06",
+            payload={
+                "fetched_at": "2026-01-06T20:00:00Z",
+                "account": {
+                    "total_value": archive_total,
+                    "cash_available": "50.00",
+                    "cash_reserved_for_orders": "0",
+                    "cash_in_pies": "0",
+                    "investments_value": "60.00",
+                },
+                "positions": large_positions,
+            },
+        )
+        descriptor = artifacts.descriptor(arch_invest.ref.artifact_id)
+        assert descriptor is not None and descriptor["$format"] == "trading-max-json-v1"
+        chunk_paths = artifacts.physical_paths(descriptor)
+        assert chunk_paths
+
+        hist_refs = [arch_invest.ref]
+        if multi_account:
+            hist_refs.append(
+                artifacts.put_json(
+                    key="raw/trading212/isa.json",
+                    as_of="2026-01-06",
+                    payload={
+                        "fetched_at": "2026-01-06T20:00:00Z",
+                        "account": {
+                            "total_value": "110.04",
+                            "cash_available": "50.00",
+                            "cash_reserved_for_orders": "0",
+                            "cash_in_pies": "0",
+                            "investments_value": "60.00",
+                        },
+                    },
+                ).ref
+            )
+        snapshots.publish(
+            scope="accounts",
+            source="hist-0",
+            created_at=datetime(2026, 1, 6, 20, 0, tzinfo=UTC),
+            artifacts=hist_refs,
+        )
+        v6_refs = [
+            artifacts.put_bytes(
+                key="account/nav/daily_nav_a.csv",
+                content=v6_timestamped,
+                kind="nav_series",
+                media_type="text/csv",
+                producer_version="nav-v6",
+            ).ref
+        ]
+        if multi_account:
+            v6_refs.append(
+                artifacts.put_bytes(
+                    key="account/nav/daily_nav_b.csv",
+                    content=v6_timestamped,
+                    kind="nav_series",
+                    media_type="text/csv",
+                    producer_version="nav-v6",
+                ).ref
+            )
+        snapshots.publish(
+            scope="accounts",
+            source="v6-seed",
+            created_at=datetime(2026, 1, 9, 21, 0, tzinfo=UTC),
+            artifacts=v6_refs,
+        )
+        selection_ref = artifacts.put_json(
+            key="account/selection.json",
+            payload={"profiles": list(profiles)},
+        ).ref
+        return state_root, artifacts, snapshots, selection_ref, arch_invest.ref, chunk_paths
+
+    def read_outputs(artifacts: ContentAddressedArtifactStore, result) -> tuple[bytes, dict]:
+        nav_ref = next(ref for ref in result.artifacts if ref.key == "account/nav/daily_nav_a.csv")
+        flow_ref = next(
+            ref for ref in result.artifacts if ref.key == "account/nav/cash_flows_a.json"
+        )
+        return (
+            artifacts.get_bytes(nav_ref.artifact_id).path.read_bytes(),
+            artifacts.get_json(flow_ref.artifact_id).payload,
+        )
+
+    # 1. Reviewer chunked counterexamples (chmod 000 on real JSON chunk + 2026-01-22 recovery rebuild):
+    #    (a) split conflict (110.03 disk vs 110.00 chunked archive) -> keeps 110.00 / 0 / 0
+    #    (b) archive-only proof (no disk file vs 110.03 chunked archive) -> recovers 110.03 / +0.03 / 0.000272727273
+    for case_name, include_disk, archive_total, exp_nav, exp_res, exp_ret in (
+        ("chunk-conflict", True, "110.00", "110.00000000", "0.00000000", "0.000000000000"),
+        (
+            "chunk-archive-only",
+            False,
+            "110.03",
+            "110.03000000",
+            "0.03000000",
+            "0.000272727273",
+        ),
+    ):
+        base_root, base_artifacts, base_snapshots, base_sel, _, _ = build_chunked_state(
+            f"{case_name}-base",
+            include_disk_conflict=include_disk,
+            archive_total=archive_total,
+        )
+        base_stage = AccountNavStage(
+            base_artifacts, base_snapshots, state_root=base_root, history_loader=_range_prices
+        )
+        base_curr = current_account_ref(base_artifacts, "2026-01-22T20:00:00Z")
+        base_res = base_stage.run(
+            StageContext(
+                job_id=f"{case_name}-base",
+                scope="accounts",
+                upstream_artifact_ids=(base_sel.artifact_id, base_curr.artifact_id),
+            )
+        )
+        publish_stage_outputs(
+            base_artifacts,
+            base_snapshots,
+            base_res,
+            (base_sel, base_curr),
+            source=f"{case_name}-base",
+            created_at=datetime(2026, 1, 22, 20, 1, tzinfo=UTC),
+        )
+        base_csv, base_flows = read_outputs(base_artifacts, base_res)
+        base_row_06 = {row["Date"]: row for row in csv.DictReader(io.StringIO(base_csv.decode()))}[
+            "2026-01-06"
+        ]
+        assert base_row_06["SyntheticNAVGBP"] == exp_nav
+        assert base_row_06["BrokerResidualGBP"] == exp_res
+        assert base_row_06["DailyReturn"] == exp_ret
+        assert base_row_06["PerformanceStatus"] == "eligible"
+
+        fault_root, fault_artifacts, fault_snapshots, fault_sel, _arch_ref, chunks = (
+            build_chunked_state(
+                f"{case_name}-fault",
+                include_disk_conflict=include_disk,
+                archive_total=archive_total,
+            )
+        )
+        fault_stage = AccountNavStage(
+            fault_artifacts, fault_snapshots, state_root=fault_root, history_loader=_range_prices
+        )
+        curr_0112 = current_account_ref(fault_artifacts, "2026-01-12T20:00:00Z")
+        target_chunk = chunks[0]
+        target_chunk.chmod(0o000)
+        try:
+            with pytest.raises(StageExecutionError, match=r"account A:") as exc_info:
+                fault_stage.run(
+                    StageContext(
+                        job_id=f"{case_name}-fail",
+                        scope="accounts",
+                        upstream_artifact_ids=(fault_sel.artifact_id, curr_0112.artifact_id),
+                    )
+                )
+            assert exc_info.value.code == "account.nav_reconstruction_failed"
+            latest_after_fail = fault_snapshots.latest()
+            assert latest_after_fail is not None
+            kept_ref = next(
+                ref
+                for ref in latest_after_fail.manifest.artifacts
+                if ref.key == "account/nav/daily_nav_a.csv"
+            )
+            assert kept_ref.producer_version == "nav-v6"
+            kept_rows = {
+                row["Date"]: row
+                for row in csv.DictReader(
+                    io.StringIO(fault_artifacts.get_bytes(kept_ref.artifact_id).path.read_text())
+                )
+            }
+            assert kept_rows["2026-01-06"]["SyntheticNAVGBP"] == "110.00000000"
+        finally:
+            target_chunk.chmod(0o644)
+
+        # After restoring chunk permissions, cross-day rebuild on 2026-01-22 matches fault-free byte-for-byte.
+        curr_0122 = current_account_ref(fault_artifacts, "2026-01-22T20:00:00Z")
+        recovered_res = fault_stage.run(
+            StageContext(
+                job_id=f"{case_name}-recover",
+                scope="accounts",
+                upstream_artifact_ids=(fault_sel.artifact_id, curr_0122.artifact_id),
+            )
+        )
+        publish_stage_outputs(
+            fault_artifacts,
+            fault_snapshots,
+            recovered_res,
+            (fault_sel, curr_0122),
+            source=f"{case_name}-recover",
+            created_at=datetime(2026, 1, 22, 20, 1, tzinfo=UTC),
+        )
+        recovered_csv, recovered_flows = read_outputs(fault_artifacts, recovered_res)
+        assert recovered_csv == base_csv
+        assert recovered_flows == base_flows
+
+    # 2. Physical pack read paths (packed chunks + packed artifact envelope + missing pack index).
+    #    (a) Packed chunks: loose json-chunks packed into object-packs and unlinked; chmod 000 on .pack.
+    p_root, p_artifacts, p_snapshots, p_sel, _p_arch_ref, p_chunks = build_chunked_state(
+        "packed-chunks-fault", include_disk_conflict=False, archive_total="110.03"
+    )
+    p_artifacts.packs.add({"json/" + p.stem: gzip.decompress(p.read_bytes()) for p in p_chunks})
+    for p in p_chunks:
+        p.unlink()
+    p_pack = p_artifacts.packs.source("json/" + p_chunks[0].stem)
+    p_stage = AccountNavStage(
+        p_artifacts, p_snapshots, state_root=p_root, history_loader=_range_prices
+    )
+    p_curr = current_account_ref(p_artifacts, "2026-01-22T20:00:00Z")
+    p_pack.chmod(0o000)
+    try:
+        with pytest.raises(StageExecutionError, match=r"account A:") as pack_err:
+            p_stage.run(
+                StageContext(
+                    job_id="packed-chunks-fail",
+                    scope="accounts",
+                    upstream_artifact_ids=(p_sel.artifact_id, p_curr.artifact_id),
+                )
+            )
+        assert pack_err.value.code == "account.nav_reconstruction_failed"
+        assert (
+            next(
+                ref
+                for ref in p_snapshots.latest().manifest.artifacts
+                if ref.key == "account/nav/daily_nav_a.csv"
+            ).producer_version
+            == "nav-v6"
+        )
+    finally:
+        p_pack.chmod(0o600)
+
+    # Also test missing object-packs/index.sqlite3 while sealed pack exists -> fails closed, rebuilds cleanly.
+    p_artifacts.packs.close()
+    saved_index = p_artifacts.packs.index.read_bytes()
+    p_artifacts.packs.index.unlink()
+    try:
+        with pytest.raises(StageExecutionError, match=r"account A:") as idx_err:
+            p_stage.run(
+                StageContext(
+                    job_id="packed-index-missing",
+                    scope="accounts",
+                    upstream_artifact_ids=(p_sel.artifact_id, p_curr.artifact_id),
+                )
+            )
+        assert idx_err.value.code == "account.nav_reconstruction_failed"
+    finally:
+        if not p_artifacts.packs.index.exists():
+            p_artifacts.packs.index.write_bytes(saved_index)
+            p_artifacts.packs.rebuild()
+    p_recovered = p_stage.run(
+        StageContext(
+            job_id="packed-chunks-recover",
+            scope="accounts",
+            upstream_artifact_ids=(p_sel.artifact_id, p_curr.artifact_id),
+        )
+    )
+    p_csv, p_flows = read_outputs(p_artifacts, p_recovered)
+    assert p_csv == base_csv
+    assert p_flows == base_flows
+
+    #    (b) Packed artifact envelope: loose sha256/<aid> packed into object-packs and unlinked; chmod 000 on .pack.
+    e_root, e_artifacts, e_snapshots, e_sel, e_arch_ref, _ = build_chunked_state(
+        "packed-envelope-fault", include_disk_conflict=False, archive_total="110.03"
+    )
+    e_loose = e_artifacts.path_for(e_arch_ref.artifact_id)
+    e_artifacts.packs.add({"artifact/" + e_arch_ref.artifact_id: e_loose.read_bytes()})
+    e_loose.unlink()
+    e_pack = e_artifacts.packs.source("artifact/" + e_arch_ref.artifact_id)
+    e_stage = AccountNavStage(
+        e_artifacts, e_snapshots, state_root=e_root, history_loader=_range_prices
+    )
+    e_curr = current_account_ref(e_artifacts, "2026-01-22T20:00:00Z")
+    e_pack.chmod(0o000)
+    try:
+        with pytest.raises(StageExecutionError, match=r"account A:") as env_err:
+            e_stage.run(
+                StageContext(
+                    job_id="packed-envelope-fail",
+                    scope="accounts",
+                    upstream_artifact_ids=(e_sel.artifact_id, e_curr.artifact_id),
+                )
+            )
+        assert env_err.value.code == "account.nav_reconstruction_failed"
+    finally:
+        e_pack.chmod(0o600)
+    e_recovered = e_stage.run(
+        StageContext(
+            job_id="packed-envelope-recover",
+            scope="accounts",
+            upstream_artifact_ids=(e_sel.artifact_id, e_curr.artifact_id),
+        )
+    )
+    e_csv, e_flows = read_outputs(e_artifacts, e_recovered)
+    assert e_csv == base_csv
+    assert e_flows == base_flows
+
+    # 3. Direct lookup & multi-account & corrupt gzip semantics:
+    #    - chmod 000 on chunk must NOT cache artifact as None in _evidence_cache; retry on same lookup succeeds.
+    #    - multi-account reports only affected account A while blocking atomic publication.
+    #    - corrupt gzip / ENOENT chunk still caches None under existing semantics.
+    m_root, m_artifacts, m_snapshots, m_sel, m_arch_ref, m_chunks = build_chunked_state(
+        "chunk-lookup-multi",
+        include_disk_conflict=True,
+        archive_total="110.00",
+        multi_account=True,
+    )
+    lookup = _HistoricalObservationLookup(
+        artifacts=m_artifacts,
+        snapshots=m_snapshots,
+        state_root=m_root,
+        accounts=(("A", "invest"), ("B", "isa")),
+        previous_refs={
+            ref.key: ref
+            for ref in m_snapshots.latest().manifest.artifacts
+            if ref.key.startswith("account/nav/daily_nav_")
+        },
+    )
+    lookup.prepare_fallback("invest", frozenset({date(2026, 1, 6)}))
+    m_chunk = m_chunks[0]
+    m_chunk.chmod(0o000)
+    try:
+        with pytest.raises(ArtifactIntegrityError):
+            lookup.fallback_raw_observations("invest", date(2026, 1, 6), None)
+        assert m_arch_ref.artifact_id not in lookup._evidence_cache
+
+        # Multi-account stage reports only account A and leaves v6 untouched.
+        m_curr_a = current_account_ref(m_artifacts, "2026-01-12T20:00:00Z")
+        m_curr_b = m_artifacts.put_json(
+            key="account/isa.json",
+            payload={
+                "fetched_at": "2026-01-12T20:00:00Z",
+                "total_value_gbp": "110.04",
+                "cash_gbp": "50.00",
+                "investments_value_gbp": "60.00",
+                "positions": [
+                    {
+                        "ticker": "AAA",
+                        "isin": "US0000000001",
+                        "quantity": 10.0,
+                        "price_currency": "USD",
+                    }
+                ],
+            },
+        ).ref
+        m_stage = AccountNavStage(
+            m_artifacts, m_snapshots, state_root=m_root, history_loader=_range_prices
+        )
+        with pytest.raises(StageExecutionError) as m_err:
+            m_stage.run(
+                StageContext(
+                    job_id="multi-chunk-fail",
+                    scope="accounts",
+                    upstream_artifact_ids=(
+                        m_sel.artifact_id,
+                        m_curr_a.artifact_id,
+                        m_curr_b.artifact_id,
+                    ),
+                )
+            )
+        assert m_err.value.code == "account.nav_reconstruction_failed"
+        assert "account A:" in str(m_err.value)
+        assert "account B:" not in str(m_err.value)
+        assert (
+            next(
+                ref
+                for ref in m_snapshots.latest().manifest.artifacts
+                if ref.key == "account/nav/daily_nav_a.csv"
+            ).producer_version
+            == "nav-v6"
+        )
+    finally:
+        m_chunk.chmod(0o644)
+
+    # Same lookup instance retries and succeeds once chunk permissions return.
+    recovered_obs = lookup.fallback_raw_observations("invest", date(2026, 1, 6), None)
+    assert len(recovered_obs) == 1
+    assert str(recovered_obs[0].total) == "110.00"
+
+    # Corrupt gzip bytes (chunk and compressed_json) and missing chunk (ENOENT) still follow
+    # existing semantics (return None and cache invalid/missing), not storage read error.
+    corrupt_lookup = _HistoricalObservationLookup(
+        artifacts=m_artifacts,
+        snapshots=m_snapshots,
+        state_root=m_root,
+        accounts=(("A", "invest"),),
+        previous_refs={},
+    )
+    corrupt_lookup.prepare_fallback("invest", frozenset({date(2026, 1, 6)}))
+    m_chunk.write_bytes(b"corrupt-gzip-bytes")
+    assert corrupt_lookup.fallback_raw_observations("invest", date(2026, 1, 6), None) == []
+    assert corrupt_lookup._evidence_cache[m_arch_ref.artifact_id] is None
+
+    enoent_lookup = _HistoricalObservationLookup(
+        artifacts=m_artifacts,
+        snapshots=m_snapshots,
+        state_root=m_root,
+        accounts=(("A", "invest"),),
+        previous_refs={},
+    )
+    enoent_lookup.prepare_fallback("invest", frozenset({date(2026, 1, 6)}))
+    m_chunk.unlink()
+    assert enoent_lookup.fallback_raw_observations("invest", date(2026, 1, 6), None) == []
+    assert enoent_lookup._evidence_cache[m_arch_ref.artifact_id] is None
+
+    comp_root = tmp_path / "compressed-corrupt"
+    comp_artifacts = ContentAddressedArtifactStore(
+        comp_root / "artifacts", storage_mode="compressed"
+    )
+    comp_snapshots = SnapshotStore(comp_root, artifacts=comp_artifacts)
+    comp_ref = comp_artifacts.put_json(
+        key="raw/trading212/invest.json",
+        as_of="2026-01-06",
+        payload={
+            "fetched_at": "2026-01-06T20:00:00Z",
+            "account": {
+                "total_value": "110.00",
+                "cash_available": "50.00",
+                "cash_reserved_for_orders": "0",
+                "cash_in_pies": "0",
+                "investments_value": "60.00",
+            },
+            "positions": large_positions,
+        },
+    ).ref
+    comp_snapshots.publish(
+        scope="accounts",
+        source="comp-hist",
+        created_at=datetime(2026, 1, 6, 20, 0, tzinfo=UTC),
+        artifacts=[comp_ref],
+    )
+    comp_path = comp_artifacts.path_for(comp_ref.artifact_id)
+    comp_bytes = bytearray(comp_path.read_bytes())
+    comp_bytes[-6] ^= 0xFF
+    comp_path.write_bytes(bytes(comp_bytes))
+    comp_lookup = _HistoricalObservationLookup(
+        artifacts=comp_artifacts,
+        snapshots=comp_snapshots,
+        state_root=comp_root,
+        accounts=(("A", "invest"),),
+        previous_refs={},
+    )
+    comp_lookup.prepare_fallback("invest", frozenset({date(2026, 1, 6)}))
+    assert comp_lookup.fallback_raw_observations("invest", date(2026, 1, 6), None) == []
+    assert comp_lookup._evidence_cache[comp_ref.artifact_id] is None

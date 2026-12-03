@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.8] - 2026-12-03
+
+### Fixed
+
+- When an archived broker original cannot be read during a history rebuild, the account keeps its published values and the rebuild names the account. The affected days are checked again on the next refresh, so a temporary storage error can no longer change past daily values.
+
 ## [1.97.7] - 2026-12-03
 
 ### Security

@@ -302,3 +302,80 @@ def test_batch_budget_rejects_false_size_before_loading_blocks(tmp_path, monkeyp
         )
     assert not loads
     assert pool.read_many([key, key], max_bytes=len(raw)) == [raw, raw]
+
+
+def test_chunk_read_error_distinguishes_unreadable_storage_from_absence_and_corruption(tmp_path):
+    if os.name == "nt" or os.geteuid() == 0:
+        pytest.skip("requires POSIX non-root file permissions")
+
+    from trading_max.infrastructure.object_packs import PackIndexMissingError
+    from trading_max.infrastructure.verified_chunks import ChunkReadError
+
+    raw = b"synthetic chunk payload" * 10
+    digest = hashlib.sha256(raw).hexdigest()
+    key = "json/" + digest
+    pool = ObjectPacks(tmp_path / "packs")
+    pool.add({key: raw})
+
+    loose = tmp_path / (digest + ".gz")
+    loose.write_bytes(gzip.compress(raw))
+    loose.chmod(0o000)
+    try:
+        with pytest.raises(ChunkReadError) as loose_err:
+            verified_chunks.read_verified(loose, len(raw), digest)
+        assert isinstance(loose_err.value.__cause__, PermissionError)
+        # Unreadable loose chunk must NOT fall back to the pack copy.
+        with pytest.raises(ChunkReadError):
+            verified_chunks.read_packable_chunks(
+                [(loose, len(raw), digest, key)], pool, max_bytes=4096
+            )
+        with pytest.raises(ChunkReadError):
+            verified_chunks.read_packable_chunk(loose, len(raw), digest, pool, key)
+    finally:
+        loose.chmod(0o600)
+
+    # Corrupt gzip or checksum mismatch raises plain ValueError, not ChunkReadError.
+    loose.write_bytes(b"not-valid-gzip")
+    with pytest.raises(ValueError) as bad_gzip_err:
+        verified_chunks.read_verified(loose, len(raw), digest)
+    assert not isinstance(bad_gzip_err.value, ChunkReadError)
+
+    loose.write_bytes(gzip.compress(b"wrong"))
+    with pytest.raises(ValueError, match="checksum"):
+        verified_chunks.read_verified(loose, len(raw), digest)
+
+    # Genuine absence (ENOENT) falls through to pack, and absent pack raises plain ValueError.
+    loose.unlink()
+    assert (
+        verified_chunks.read_packable_chunks(
+            [(loose, len(raw), digest, key)], pool, max_bytes=4096
+        )[key]
+        == raw
+    )
+    missing_key = "json/" + ("0" * 64)
+    with pytest.raises(ValueError) as missing_err:
+        verified_chunks.read_packable_chunks(
+            [(loose, 1, "0" * 64, missing_key)], pool, max_bytes=4096
+        )
+    assert not isinstance(missing_err.value, ChunkReadError)
+    assert isinstance(missing_err.value.__cause__, FileNotFoundError)
+
+    # Unreadable pack file raises ChunkReadError.
+    pack_path = pool.source(key)
+    pack_path.chmod(0o000)
+    try:
+        with pytest.raises(ChunkReadError) as pack_err:
+            verified_chunks.read_packable_chunks(
+                [(loose, len(raw), digest, key)], pool, max_bytes=4096
+            )
+        assert isinstance(pack_err.value.__cause__, PermissionError)
+        with pytest.raises(ChunkReadError):
+            verified_chunks.read_packable_chunk(loose, len(raw), digest, pool, key)
+    finally:
+        pack_path.chmod(0o600)
+
+    # Missing pack index with sealed packs raises PackIndexMissingError (subclass of ValueError).
+    pool.close()
+    pool.index.unlink()
+    with pytest.raises(PackIndexMissingError, match="rebuild"):
+        verified_chunks.read_packable_chunks([(loose, len(raw), digest, key)], pool, max_bytes=4096)

@@ -24,6 +24,11 @@ import zstandard as zstd
 from .durable_files import atomic_bytes, durable_directory, sync_directory
 from .packed_read_cache import PackedReadCache
 
+
+class PackIndexMissingError(ValueError):
+    """Sealed packs exist on disk, so the missing SQLite locator must be rebuilt."""
+
+
 MAGIC = b"TMPACK1\0"
 MAX_BYTES = 64 * 1024 * 1024
 MAX_INDEX = 16 * 1024 * 1024
@@ -179,11 +184,17 @@ class ObjectPacks:
         if any(p.is_symlink() for p in (self.root, self.directory, self.index)):
             raise ValueError("object pack storage must not follow symlinks")
 
+    def _has_sealed_packs(self) -> bool:
+        return self.directory.is_dir() and any(
+            not p.name.startswith(".") and p.name.endswith(".pack")
+            for p in self.directory.iterdir()
+        )
+
     def _reader(self) -> sqlite3.Connection | None:
         self._validate_root()
         if not self.index.exists():
-            if self.directory.exists() and any(self.directory.glob("*.pack")):
-                raise ValueError("object pack index missing; rebuild it before reading")
+            if self._has_sealed_packs():
+                raise PackIndexMissingError("object pack index missing; rebuild it before reading")
             return None
         identity = stamp(self.index)[:2]
         if self._connection is None or identity != self._index_inode:
@@ -361,12 +372,8 @@ class ObjectPacks:
     def add(self, records: Mapping[str, bytes]) -> dict:
         """Commit one bounded batch; callers serialize maintenance against GC."""
         self._validate_root()
-        if (
-            not self.index.exists()
-            and self.directory.exists()
-            and any(self.directory.glob("*.pack"))
-        ):
-            raise ValueError("object pack index missing; rebuild it before writing")
+        if not self.index.exists() and self._has_sealed_packs():
+            raise PackIndexMissingError("object pack index missing; rebuild it before writing")
         durable_directory(self.directory)
         with self._lock, closing(sqlite3.connect(self.index, timeout=30)) as connection:
             self.index.chmod(0o600)

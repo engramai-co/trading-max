@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import csv
+import errno
+import gzip
 import io
 import json
 import re
@@ -60,6 +62,8 @@ from trading_max.infrastructure import (
     SnapshotStore,
 )
 from trading_max.infrastructure.job_queue import QueueConflict
+from trading_max.infrastructure.object_packs import PackIndexMissingError
+from trading_max.infrastructure.verified_chunks import ChunkReadError
 from trading_max.ingestion.brokers.trading212 import (
     Trading212Error,
     Trading212ExportError,
@@ -133,6 +137,30 @@ def _raw_snapshot_keys(profile: str) -> tuple[str, str]:
 
 def _metrics_snapshot_key(profile: str) -> str:
     return f"account/{profile}.json"
+
+
+def _unreadable_os_error(exc: BaseException) -> BaseException | None:
+    """Return an underlying storage read failure, distinguishing absence and format corruption."""
+    seen: set[int] = set()
+    stack: list[BaseException] = [exc]
+    while stack:
+        current = stack.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, (ChunkReadError, PackIndexMissingError)):
+            return current
+        if (
+            isinstance(current, OSError)
+            and not isinstance(current, (FileNotFoundError, gzip.BadGzipFile))
+            and (current.errno is None or current.errno != errno.ENOENT)
+        ):
+            return current
+        if current.__cause__ is not None:
+            stack.append(current.__cause__)
+        elif not current.__suppress_context__ and current.__context__ is not None:
+            stack.append(current.__context__)
+    return None
 
 
 class _ProfileObservationLookup:
@@ -303,10 +331,7 @@ class _HistoricalObservationLookup:
                     _metrics_snapshot_key(other_profile),
                 ):
                     dates_by_key[key] = set(other_dates)
-        try:
-            scanned = self._snapshots.collect_artifact_ids(dates_by_key=dates_by_key)
-        except (OSError, SnapshotIntegrityError):
-            scanned = {}
+        scanned = self._snapshots.collect_artifact_ids(dates_by_key=dates_by_key)
         if self._manifest_index is None:
             self._manifest_index = {}
         for pair, artifact_ids in scanned.items():
@@ -324,13 +349,14 @@ class _HistoricalObservationLookup:
         try:
             payload = self._artifacts.get_json(artifact_id).payload
         except (
+            ArtifactIntegrityError,
             FileNotFoundError,
-            OSError,
             UnicodeError,
             json.JSONDecodeError,
-            ArtifactIntegrityError,
             ValueError,
-        ):
+        ) as exc:
+            if _unreadable_os_error(exc) is not None:
+                raise
             self._evidence_cache[artifact_id] = None
             return None
         evidence = parse_broker_snapshot_evidence(payload) if isinstance(payload, dict) else None
@@ -622,7 +648,7 @@ class AccountNavStage:
                     if in_reconstruction or needs_reconstruction
                     else "account.nav_invalid"
                 )
-                failures.append((failure_code, code, str(exc)))
+                failures.append((failure_code, code, str(exc) or type(exc).__name__))
                 continue
             except (KeyError, TypeError, ValueError) as exc:
                 failure_code = (
@@ -630,7 +656,7 @@ class AccountNavStage:
                     if in_reconstruction
                     else "account.nav_invalid"
                 )
-                failures.append((failure_code, code, str(exc)))
+                failures.append((failure_code, code, str(exc) or type(exc).__name__))
                 continue
             finally:
                 observation_lookup.mark_completed(profile)
