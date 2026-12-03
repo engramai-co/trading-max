@@ -359,12 +359,16 @@ test.describe("portfolio workspace", () => {
     expect(documentNavigations).toEqual([]);
   });
 
-  for (const [locale, title] of [
-    ["en", "Backup is overdue."],
-    ["zh", "备份已过期。"],
+  for (const [locale, status, title] of [
+    ["en", "stale", "Backup is overdue."],
+    ["zh", "stale", "备份已过期。"],
+    ["en", "stalled", "Backup stalled on its time budget."],
+    ["zh", "stalled", "备份连续超时未完成。"],
   ] as const) {
-    test(`data status wraps a long backup path at 375px in ${locale}`, async ({ page }) => {
-      const lastError = `checkpoint changed before archival: artifacts/history-chunks/${"a".repeat(64)}.gz`;
+    test(`data status wraps a long ${status} backup path at 375px in ${locale}`, async ({ page }) => {
+      const lastError = status === "stalled"
+        ? `verification timed out at artifacts/history-chunks/${"a".repeat(64)}.gz`
+        : `checkpoint changed before archival: artifacts/history-chunks/${"a".repeat(64)}.gz`;
       const common = {
         latestRunId: "synthetic-run", bootstrapError: null,
         worker: { healthy: true }, queue: { running: 0, queued: 0 },
@@ -375,7 +379,11 @@ test.describe("portfolio workspace", () => {
         json: {
           checkedAt: "2026-12-02T15:00:00Z",
           health: { ...common, status: "ok", artifactAgeSeconds: 0 },
-          readiness: { ...common, status: "ready", backupFreshness: { status: "stale", ageSeconds: 172800, lastError } },
+          readiness: {
+            ...common,
+            status: "ready",
+            backupFreshness: { status, ageSeconds: status === "stalled" ? 3600 : 172800, lastError },
+          },
           refresh: null, jobs: [], errors: [], outcomes: null,
         },
       }));

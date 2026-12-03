@@ -18,7 +18,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .backup_repository import BackupRepository, atomic_json
+from .backup_repository import BackupRepository, atomic_json, read_verified_manifest_record
 from .infrastructure import ContentAddressedArtifactStore, SnapshotStore, compressed_json
 from .infrastructure.durable_files import atomic_bytes, sync_directory
 from .infrastructure.manifest_catalog import FORMAT as CATALOG_FORMAT
@@ -360,14 +360,25 @@ def compact_manifests(repository: BackupRepository, *, max_files=64) -> dict:
         if json.loads(raw).get("$format") == CATALOG_FORMAT:
             continue
         before = stamp(path)
+        prior_record = read_verified_manifest_record(repository.root, path.stem, manifest_bytes=raw)
         descriptor = repository.manifest_catalog.encode(raw, path.stem)
         if stamp(path) != before:
             raise ValueError("backup manifest changed during cataloging")
-        atomic_json(path, descriptor)
+        published = json.dumps(descriptor, sort_keys=True, separators=(",", ":")).encode()
+        atomic_bytes(path, published)
         os.utime(path, ns=(before[3], before[3]))
         if repository.manifest_bytes(path.stem) != raw:
             atomic_bytes(path, raw)
             raise ValueError("backup manifest readback mismatch")
+        if prior_record is not None:
+            repository._write_verification_record(
+                path.stem,
+                {
+                    "createdAt": prior_record["createdAt"],
+                    "verification": {"verifiedAt": prior_record["verifiedAt"]},
+                },
+                published,
+            )
         count += 1
         original += len(raw)
         after += path.stat().st_size

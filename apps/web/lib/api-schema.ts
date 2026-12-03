@@ -2789,7 +2789,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "fresh" | "stale" | "running" | "unknown";
+            status: "fresh" | "stale" | "stalled" | "running" | "unknown";
         };
         /** BaselineSelection */
         BaselineSelection: {

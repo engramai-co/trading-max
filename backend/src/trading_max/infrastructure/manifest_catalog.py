@@ -72,28 +72,48 @@ class ManifestCatalog:
             raise ValueError("backup manifest catalog failed exact comparison")
         return descriptor
 
-    def decode(self, descriptor: Mapping) -> bytes:
+    def decode(self, descriptor: Mapping, *, max_bytes: int | None = None) -> bytes:
         if descriptor.get("$format") != FORMAT:
             raise ValueError("unsupported backup catalog")
-        record = json.loads(self.packs.read("manifest/" + descriptor["id"]))
+        backup_id = descriptor.get("id")
+        expected_bytes = descriptor.get("bytes")
+        expected_sha = descriptor.get("sha256")
+        if (
+            not isinstance(backup_id, str)
+            or type(expected_bytes) is not int
+            or expected_bytes <= 0
+            or (max_bytes is not None and expected_bytes > max_bytes)
+            or not isinstance(expected_sha, str)
+        ):
+            raise ValueError("invalid backup catalog descriptor")
+        record = json.loads(self.packs.read("manifest/" + backup_id))
+        if not isinstance(record, dict):
+            raise ValueError("invalid backup catalog record")
         if "raw" in record:
-            raw = record["raw"].encode()
+            raw_text = record["raw"]
+            if not isinstance(raw_text, str):
+                raise ValueError("invalid backup catalog raw manifest")
+            raw = raw_text.encode()
         else:
+            header = record.get("header")
+            references = record.get("files")
+            if not isinstance(header, dict) or not isinstance(references, list):
+                raise ValueError("invalid backup catalog structure")
             files = {}
             keys = []
-            for reference in record["files"]:
+            for reference in references:
                 if type(reference) is not int or not 1 <= reference < 2**64:
                     raise ValueError("invalid backup file reference")
                 keys.append(PREFIX + f"{reference:016x}")
-            for content in self.packs.read_many(keys):
-                name, entry = json.loads(content)
-                if name in files:
+            for content in self.packs.read_many(keys, max_bytes=max_bytes):
+                pair = json.loads(content)
+                if not isinstance(pair, list) or len(pair) != 2:
+                    raise ValueError("invalid backup file entry")
+                name, entry = pair
+                if not isinstance(name, str) or name in files:
                     raise ValueError("duplicate backup file reference")
                 files[name] = entry
-            raw = canonical({**record["header"], "files": files})
-        if (
-            len(raw) != descriptor["bytes"]
-            or hashlib.sha256(raw).hexdigest() != descriptor["sha256"]
-        ):
+            raw = canonical({**header, "files": files})
+        if len(raw) != expected_bytes or hashlib.sha256(raw).hexdigest() != expected_sha:
             raise ValueError("backup manifest catalog checksum mismatch")
         return raw

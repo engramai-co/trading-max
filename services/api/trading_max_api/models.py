@@ -228,7 +228,7 @@ class HealthResponse(ApiModel):
 
 
 class BackupFreshness(ApiModel):
-    status: Literal["fresh", "stale", "running", "unknown"]
+    status: Literal["fresh", "stale", "stalled", "running", "unknown"]
     age_seconds: float | None = None
     last_error: str | None = None
 

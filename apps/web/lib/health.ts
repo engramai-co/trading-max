@@ -168,16 +168,36 @@ export function formatAge(
   return formatInterval(seconds, locale);
 }
 
+const STANDARD_BUDGET_ERRORS = new Set([
+  "backup time budget exceeded",
+  "backup time budget exceeded; inspect progress before retrying",
+]);
+
 export function backupFailureMessage(
   failure: BackupFreshness,
   locale: HealthLocale,
 ): string {
+  const hasAge =
+    failure.ageSeconds !== null &&
+    failure.ageSeconds !== undefined &&
+    Number.isFinite(failure.ageSeconds);
   const age = formatAge(failure.ageSeconds, locale);
-  const summary = locale === "zh"
-    ? `备份已过期。最近的恢复点距今 ${age}。`
-    : `Backup is overdue. The latest recovery point is ${age} old.`;
-  if (!failure.lastError) return summary;
-  return `${summary} ${locale === "zh" ? "最近一次错误：" : "Last error: "}${failure.lastError}`;
+  const summary = failure.status === "stalled"
+    ? hasAge
+      ? locale === "zh"
+        ? `备份连续超时未完成。最近的恢复点距今 ${age}。`
+        : `Backup stalled on its time budget. The latest recovery point is ${age} old.`
+      : locale === "zh"
+        ? "备份连续超时未完成。尚未发布恢复点。"
+        : "Backup stalled on its time budget. No recovery point has been published."
+    : locale === "zh"
+      ? `备份已过期。最近的恢复点距今 ${age}。`
+      : `Backup is overdue. The latest recovery point is ${age} old.`;
+  const detail = failure.lastError?.trim();
+  if (!detail || (failure.status === "stalled" && STANDARD_BUDGET_ERRORS.has(detail))) {
+    return summary;
+  }
+  return `${summary} ${locale === "zh" ? "最近一次错误：" : "Last error: "}${detail}`;
 }
 
 export function shortRunId(value: string | null | undefined): string {
@@ -222,7 +242,8 @@ export function deriveHealthDecision(
   const health = details?.health;
   const readiness = details?.readiness;
   const backup = readiness?.backupFreshness;
-  const backupFailure = !readOnly && backup?.status === "stale" ? backup : null;
+  const backupFailure = !readOnly && (backup?.status === "stale" || backup?.status === "stalled")
+    ? backup : null;
   const queue = health?.queue ?? readiness?.queue;
   const worker = health?.worker ?? readiness?.worker;
   const queued = queue?.queued ?? 0;

@@ -4,6 +4,16 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.6] - 2026-12-03
+
+### Fixed
+
+- Large backups finish. When a background backup runs out of time on the same recovery point, the next run gets a longer time budget, up to three hours. It still gives way to deployments and keeps its progress.
+
+### Added
+
+- Data status shows a stalled backup when two background runs in a row run out of time and no newer verified recovery point exists. The warning clears once a newer recovery point is published and its manifest still matches what was verified. The readiness response reports the same state. Its overall status and HTTP code do not change.
+
 ## [1.97.5] - 2026-12-03
 
 ### Fixed

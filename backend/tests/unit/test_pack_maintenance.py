@@ -98,17 +98,35 @@ def test_bounded_batches_and_independent_recovery_after_daily_increments(tmp_pat
 
 
 def test_old_manifest_date_and_bytes_survive_compaction(tmp_path):
+    from trading_max.physical_recovery import latest_verified_manifest
+
     state = initialized_state(tmp_path / "state")
     populate(state, 2)
     repo = BackupRepository(tmp_path / "repository")
     backup = repo.create(state)
     path = Path(backup["manifest"])
     raw, before = path.read_bytes(), path.stat().st_mtime_ns
+    assert latest_verified_manifest(repo.root)[0] == backup["id"]
     assert compact_manifests(repo)["convertedManifests"] == 1
     assert path.stat().st_mtime_ns == before
     assert repo.manifest_bytes(backup["id"]) == raw
+    assert latest_verified_manifest(repo.root)[0] == backup["id"]
     assert compact_manifests(repo)["convertedManifests"] == 0
     repo.verify(backup["id"])
+
+    # Tampering a compacted catalog descriptor invalidates its verification record immediately.
+    compacted = path.read_bytes()
+    path.write_bytes(compacted + b" ")
+    assert latest_verified_manifest(repo.root) is None
+    path.write_bytes(compacted)
+    assert latest_verified_manifest(repo.root)[0] == backup["id"]
+
+    # Compacting a legacy manifest without a verification record must never fabricate one.
+    legacy = repo.create(state)
+    repo.verification_path(legacy["id"]).unlink()
+    assert compact_manifests(repo)["convertedManifests"] == 1
+    assert not repo.verification_path(legacy["id"]).exists()
+    assert latest_verified_manifest(repo.root)[0] == backup["id"]
 
 
 def test_interruption_during_retirement_resumes_from_sealed_bytes(tmp_path, monkeypatch):

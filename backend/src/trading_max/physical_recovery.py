@@ -18,18 +18,26 @@ import stat
 import tempfile
 import time
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .backup import DATABASE_NAME
 from .backup_repository import (
     _BACKUP_ID,
     _DIGEST,
+    MAX_BACKUP_UTC,
+    MIN_BACKUP_UTC,
+    VERIFICATIONS_DIR,
     _normalize_stamp,
     _persistent_stamp,
     _safe_relative,
     atomic_json,
     exclusive_lock,
+    manifest_matches_verification,
+    parse_backup_id_utc,
+    parse_bounded_utc,
+    read_manifest_payload,
+    read_verification_record,
 )
 from .infrastructure import ContentAddressedArtifactStore, SnapshotIntegrityError, compressed_json
 from .infrastructure.durable_files import sync_directory
@@ -240,10 +248,7 @@ class CheckpointReceiptError(RuntimeError):
 
 
 def _utc_instant(value: str) -> datetime:
-    instant = datetime.fromisoformat(value)
-    if instant.utcoffset() is None:
-        raise ValueError("checkpoint date requires a timezone")
-    return instant.astimezone(UTC)
+    return parse_bounded_utc(value)
 
 
 def _valid_result(result: object, checkpoint_id: str, created_at: str) -> bool:
@@ -264,6 +269,168 @@ def _valid_result(result: object, checkpoint_id: str, created_at: str) -> bool:
         )
     except (KeyError, OverflowError, TypeError, ValueError):
         return False
+
+
+def has_verified_terminal_receipt(
+    root: Path, checkpoint_id: str, *, max_bytes: int = 64 * 1024
+) -> bool:
+    """Bounded check for a verified terminal checkpoint receipt with no pending staging."""
+    if not isinstance(checkpoint_id, str) or not _BACKUP_ID.fullmatch(checkpoint_id):
+        return False
+    checkpoints = root / "checkpoints"
+    directory = checkpoints / checkpoint_id
+    try:
+        if (
+            checkpoints.is_symlink()
+            or directory.is_symlink()
+            or not stat.S_ISDIR(directory.lstat().st_mode)
+        ):
+            return False
+        for pending_entry in (directory / CHECKPOINT_ISSUE, directory / "state"):
+            try:
+                pending_entry.lstat()
+            except FileNotFoundError:
+                continue
+            return False
+        receipt = directory / CHECKPOINT_RECEIPT
+        if receipt.is_symlink():
+            return False
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        flags |= getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(receipt, flags), "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return False
+            raw = stream.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            return False
+        metadata = json.loads(raw)
+        if not isinstance(metadata, dict):
+            return False
+        _utc_instant(metadata["createdAt"])
+        return (
+            metadata.get("format") == FORMAT
+            and metadata.get("id") == checkpoint_id
+            and metadata.get("archived") is True
+            and isinstance(metadata.get("sourceState"), str)
+            and _valid_result(metadata.get("result"), checkpoint_id, metadata["createdAt"])
+        )
+    except (OSError, KeyError, OverflowError, RecursionError, TypeError, ValueError):
+        return False
+
+
+_DATETIME_MIN_UTC = datetime.min.replace(tzinfo=UTC)
+
+
+def _minus_one_second(instant: datetime) -> datetime:
+    return (
+        _DATETIME_MIN_UTC
+        if instant <= _DATETIME_MIN_UTC + timedelta(seconds=1)
+        else instant - timedelta(seconds=1)
+    )
+
+
+def _checkpoint_reconciled(root: Path, backup_id: str) -> bool:
+    """Return False when a queued checkpoint directory is still pending reconciliation."""
+    checkpoints = root / "checkpoints"
+    try:
+        if checkpoints.is_symlink():
+            return False
+        directory = checkpoints / backup_id
+        info = directory.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        return False
+    if has_verified_terminal_receipt(root, backup_id):
+        return True
+    try:
+        receipt = directory / CHECKPOINT_RECEIPT
+        if receipt.exists() or receipt.is_symlink():
+            return False
+        issue = checkpoint_issue(directory)
+        return issue is not None and issue.get("kind") == "damaged-receipt"
+    except (CheckpointReceiptError, OSError):
+        return False
+
+
+def latest_verified_manifest(
+    root: Path,
+    *,
+    since: datetime | None = None,
+    exclude_id: str | None = None,
+    first_match: bool = False,
+) -> tuple[str, datetime] | None:
+    """Bounded scan for a recovery point whose manifest matches its publish-time SHA-256.
+
+    Readiness never runs full recovery verification. Legacy 1.97.2 manifests
+    without a durable verification record are conservatively ignored here.
+    """
+    snapshots = root / "snapshots"
+    verifications = root / VERIFICATIONS_DIR
+    try:
+        if (
+            snapshots.is_symlink()
+            or not stat.S_ISDIR(snapshots.lstat().st_mode)
+            or verifications.is_symlink()
+            or not stat.S_ISDIR(verifications.lstat().st_mode)
+        ):
+            return None
+        if since is not None:
+            if since.utcoffset() is None:
+                return None
+            since_utc = since.astimezone(UTC)
+            if not MIN_BACKUP_UTC <= since_utc <= MAX_BACKUP_UTC:
+                return None
+            min_second = _minus_one_second(since_utc.replace(microsecond=0))
+        else:
+            since_utc = None
+            min_second = None
+        candidates: list[tuple[datetime, str]] = []
+        with os.scandir(verifications) as entries:
+            for entry in entries:
+                name = entry.name
+                if not name.endswith(".json"):
+                    continue
+                backup_id = name[:-5]
+                if backup_id == exclude_id or not _BACKUP_ID.fullmatch(backup_id):
+                    continue
+                try:
+                    if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                        continue
+                    id_second = parse_backup_id_utc(backup_id)
+                except (OSError, ValueError):
+                    continue
+                if min_second is not None and id_second < min_second:
+                    continue
+                candidates.append((id_second, backup_id))
+    except (OSError, OverflowError, ValueError):
+        return None
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    best: tuple[str, datetime] | None = None
+    best_second: datetime | None = None
+    for id_second, backup_id in candidates:
+        if best_second is not None and id_second < _minus_one_second(best_second):
+            break
+        record = read_verification_record(root, backup_id)
+        if record is None:
+            continue
+        created_at = record["createdAtInstant"]
+        if since_utc is not None and created_at <= since_utc:
+            continue
+        if not _checkpoint_reconciled(root, backup_id):
+            continue
+        if not manifest_matches_verification(snapshots / (backup_id + ".json"), record):
+            continue
+        if first_match:
+            return backup_id, created_at
+        if best is None or created_at > best[1]:
+            best = (backup_id, created_at)
+            best_second = id_second
+    return best
 
 
 def read_checkpoint_metadata(path: Path, checkpoint_id: str) -> dict:
@@ -377,7 +544,7 @@ def _recover_rejection(repository, directory: Path, receipt: Path) -> str:
     return "checkpoint was isolated before its rejection reason was recorded"
 
 
-def _published_checkpoint(repository, checkpoint_id: str) -> dict | None:
+def _published_checkpoint_with_bytes(repository, checkpoint_id: str) -> tuple[dict, bytes] | None:
     try:
         path = repository.manifest_path(checkpoint_id)
         try:
@@ -385,7 +552,8 @@ def _published_checkpoint(repository, checkpoint_id: str) -> dict | None:
                 raise ValueError("published checkpoint manifest must be a regular file")
         except FileNotFoundError:
             return None
-        manifest = repository.read_manifest(checkpoint_id)
+        raw = path.read_bytes()
+        manifest = read_manifest_payload(raw, checkpoint_id, lambda: repository.manifest_catalog)
         _utc_instant(manifest["createdAt"])
         if (
             manifest["id"] != checkpoint_id
@@ -399,13 +567,26 @@ def _published_checkpoint(repository, checkpoint_id: str) -> dict | None:
         ):
             raise ValueError("published manifest is not a matching checkpoint")
         _utc_instant(manifest["verification"]["verifiedAt"])
-        return manifest
+        return manifest, raw
     except (OSError, KeyError, OverflowError, RecursionError, TypeError, ValueError) as exc:
         raise CheckpointReceiptError(f"published checkpoint manifest unavailable: {exc}") from exc
 
 
+def _published_checkpoint(repository, checkpoint_id: str) -> dict | None:
+    published = _published_checkpoint_with_bytes(repository, checkpoint_id)
+    return None if published is None else published[0]
+
+
 def _reconcile_published(
-    repository, directory, manifest, metadata, receipt_error, on_verified, on_issue
+    repository,
+    directory,
+    manifest,
+    metadata,
+    receipt_error,
+    on_verified,
+    on_issue,
+    *,
+    manifest_bytes: bytes | None = None,
 ):
     checkpoint_id = manifest["id"]
     tree = directory / "state"
@@ -454,7 +635,14 @@ def _reconcile_published(
                     if tree.is_symlink() or not tree.is_dir():
                         raise CheckpointIntegrityError("published checkpoint staging is missing")
                     checked = set()
-                    for name, entry in metadata["files"].items():
+                    total_files = len(metadata["files"])
+                    last_check = time.monotonic()
+                    repository._progress(
+                        "reconciling-published-checkpoint",
+                        files=0,
+                        totalFiles=total_files,
+                    )
+                    for number, (name, entry) in enumerate(metadata["files"].items(), 1):
                         source = _check_file(tree, name, entry, checked)
                         archived = manifest["files"][name]
                         if any(
@@ -463,12 +651,22 @@ def _reconcile_published(
                             raise CheckpointIntegrityError(
                                 "checkpoint bytes differ from the published manifest"
                             )
+                        now = time.monotonic()
+                        if number % 128 == 0 or number == total_files or now - last_check >= 1.0:
+                            last_check = now
+                            repository._progress(
+                                "reconciling-published-checkpoint",
+                                files=number,
+                                totalFiles=total_files,
+                            )
                 except CheckpointIntegrityError:
                     conflict = True
             result["checkpointSeconds"] = metadata["checkpointSeconds"]
     if conflict:
         _record_issue(directory, "manifest-conflict", CONFLICT_REASON, on_issue)
         raise CheckpointReceiptError(CONFLICT_REASON)
+    if manifest_bytes is not None:
+        repository._write_verification_record(checkpoint_id, manifest, manifest_bytes)
     if not receipt_error and not issue:
         _write_archive_receipt(directory, manifest, result)
     if on_verified:
@@ -550,16 +748,24 @@ def archive_checkpoint(repository, checkpoint_id: str, *, on_verified=None, on_i
                 directory, "manifest-conflict", CONFLICT_REASON, on_issue, recorded_at=moved_at
             )
             raise CheckpointReceiptError(CONFLICT_REASON)
-        manifest = _published_checkpoint(repository, checkpoint_id)
+        published = _published_checkpoint_with_bytes(repository, checkpoint_id)
         metadata = None
         receipt_error = None
         try:
             metadata = read_checkpoint_metadata(directory / CHECKPOINT_RECEIPT, checkpoint_id)
         except CheckpointIntegrityError as exc:
             receipt_error = str(exc)
-        if manifest is not None:
+        if published is not None:
+            manifest, manifest_bytes = published
             return _reconcile_published(
-                repository, directory, manifest, metadata, receipt_error, on_verified, on_issue
+                repository,
+                directory,
+                manifest,
+                metadata,
+                receipt_error,
+                on_verified,
+                on_issue,
+                manifest_bytes=manifest_bytes,
             )
         issue = checkpoint_issue(directory)
         if issue and issue["kind"] != "rejected":
