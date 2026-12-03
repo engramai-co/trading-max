@@ -7,8 +7,9 @@ from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+from trading_max.llm_defaults import DEFAULT_OPENAI_MODEL
 
-from .llm_routing import MAX_MODEL_ID_LENGTH, LLMProvider, ProviderAuth
+from .llm_routing import DEFAULT_ROUTE, MAX_MODEL_ID_LENGTH, LLMProvider, ProviderAuth
 
 
 def utc_now() -> datetime:
@@ -893,7 +894,7 @@ class LLMRoutePolicy(ApiModel):
 
 
 class LLMRoutePolicyUpdate(ApiModel):
-    default_route: str = "openai/gpt-5.6-luna"
+    default_route: str = DEFAULT_ROUTE
     overrides: dict[str, str] = Field(default_factory=dict)
     expected_revision: int | None = Field(default=None, ge=1)
 
@@ -910,7 +911,7 @@ class LLMIntegrationRequest(LLMIntegrationCandidate):
 
 
 class OAuthLoginRequest(ApiModel):
-    model: str = "gpt-5.6-luna"
+    model: str = DEFAULT_OPENAI_MODEL
     use_as_default: bool = True
 
 

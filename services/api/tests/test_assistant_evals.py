@@ -337,7 +337,7 @@ def test_cli_requires_explicit_provider_and_model(monkeypatch, capsys):
         pytest.fail("CLI touched the credential store without valid explicit arguments")
 
     monkeypatch.setattr(runner, "default_credential_store", forbidden)
-    for args in ([], ["--provider", "openai"], ["--model", "gpt-5.6-luna"]):
+    for args in ([], ["--provider", "openai"], ["--model", "gpt-6-luna"]):
         with pytest.raises(SystemExit) as error:
             runner.main(args)
         assert error.value.code == 2
@@ -360,7 +360,7 @@ def test_cli_writes_metrics_without_raw_errors_or_credentials(tmp_path, monkeypa
             "--provider",
             "openai",
             "--model",
-            "gpt-5.6-luna",
+            "gpt-6-luna",
             "--cases",
             "invest-overview",
             "--json",
@@ -378,17 +378,17 @@ def test_provider_resolution_only_uses_registered_os_credentials(tmp_path, monke
     monkeypatch.setenv("OPENAI_API_KEY", "synthetic-secret")
     store = InMemoryCredentialStore()
     with pytest.raises(runner.EvalConfigurationError):
-        runner._connection("openai", "gpt-5.6-luna", None, store)
+        runner._connection("openai", "gpt-6-luna", None, store)
     store.put("openai:default", "synthetic-keychain-item")
-    conn = runner._connection("openai", "gpt-5.6-luna", None, store)
+    conn = runner._connection("openai", "gpt-6-luna", None, store)
     assert conn.api_key == "synthetic-keychain-item"
     assert "synthetic-keychain-item" not in repr(conn)
     with pytest.raises(LLMRouteError):
-        runner._connection("openai", "gpt-5.6-luna", "http://localhost:11434", store)
+        runner._connection("openai", "gpt-6-luna", "http://localhost:11434", store)
     local = runner._connection("ollama", "synthetic-model", "http://localhost:11434/v1", store)
     assert local.api_key is None
     store.put("openai-codex:default", "synthetic-oauth-item")
     monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(tmp_path))
-    codex = runner._connection("openai-codex", "gpt-5.6-luna", None, store)
+    codex = runner._connection("openai-codex", "gpt-6-luna", None, store)
     assert codex.api_key is None
     assert codex.codex_credentials is not None

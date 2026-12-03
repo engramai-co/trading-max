@@ -371,11 +371,11 @@ def test_2_77_0_pin_and_mx6_prerequisites():
 
 
 def test_default_models_and_storage_schema_are_unchanged(tmp_path):
-    assert DEFAULT_ROUTE == "openai/gpt-5.6-luna"
-    assert PROVIDER_REGISTRY["openai"].default_model == "gpt-5.6-luna"
-    assert PROVIDER_REGISTRY["openai"].complex_model == "gpt-5.6-sol"
-    assert PROVIDER_REGISTRY["openai-codex"].default_model == "gpt-5.6-luna"
-    assert PROVIDER_REGISTRY["openai-codex"].complex_model == "gpt-5.6-sol"
+    assert DEFAULT_ROUTE == "openai/gpt-6-luna"
+    assert PROVIDER_REGISTRY["openai"].default_model == "gpt-6-luna"
+    assert PROVIDER_REGISTRY["openai"].complex_model == "gpt-6.2-sol"
+    assert PROVIDER_REGISTRY["openai-codex"].default_model == "gpt-6-luna"
+    assert PROVIDER_REGISTRY["openai-codex"].complex_model == "gpt-6.2-sol"
 
     db = SqliteDatabase(tmp_path / "schema.db", migrations_dir=MIGRATIONS)
     with db.read() as conn:
@@ -1201,34 +1201,48 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
             "reasoning",
             {"effort": "low", "context": "all_turns"},
         ),
-        # Default OpenAI & Codex routes: minimal already mapped to low in 2.68.0 (unchanged).
+        # Default OpenAI & Codex routes: GPT-6 / GPT-6.2 map minimal -> low cleanly.
         (
             "openai",
-            "gpt-5.6-luna",
+            "gpt-6-luna",
             "minimal",
             "reasoning",
             {"effort": "low", "context": "all_turns"},
         ),
         (
             "openai",
-            "gpt-5.6-sol",
+            "gpt-6.2-sol",
             "medium",
             "reasoning",
             {"effort": "medium", "context": "all_turns"},
         ),
         (
-            "openai-codex",
-            "gpt-5.6-luna",
+            "openai",
+            "gpt-6.2-astra",
             "minimal",
             "reasoning",
             {"effort": "low", "context": "all_turns"},
         ),
         (
             "openai-codex",
-            "gpt-5.6-sol",
+            "gpt-6-luna",
+            "minimal",
+            "reasoning",
+            {"effort": "low", "context": "all_turns"},
+        ),
+        (
+            "openai-codex",
+            "gpt-6.2-sol",
             "medium",
             "reasoning",
             {"effort": "medium", "context": "all_turns"},
+        ),
+        (
+            "openai-codex",
+            "gpt-6.2-astra",
+            "minimal",
+            "reasoning",
+            {"effort": "low", "context": "all_turns"},
         ),
         # Google legacy flash-lite: unified thinking="minimal" budget changes 128 -> 512.
         (

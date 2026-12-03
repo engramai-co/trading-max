@@ -441,6 +441,7 @@ def _make_model(
             model = OpenRouterModel(model_name, provider=provider)
         elif name == "openai":
             provider = OpenAIProvider(openai_client=sdk)
+            # GPT-6 and GPT-6.2 use Pydantic AI's built-in model profiles so 6.2 never receives effort "none".
             model = _ResponsesModel(
                 model_name,
                 provider=provider,

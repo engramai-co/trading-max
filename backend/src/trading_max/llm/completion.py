@@ -18,6 +18,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.tools import ToolDefinition
 
+from ..llm_defaults import is_gpt_6_2_model
 from .model import ModelConnection, ProviderError, build_model, request_errors
 
 _CHAT_COMPLETIONS = frozenset({"deepseek", "opencode", "openrouter", "ollama", "lmstudio"})
@@ -53,21 +54,24 @@ def _history(provider: str, messages: list[dict], system: str) -> list[ModelMess
                 )
             )
         elif role == "assistant":
+            message_provider = message.get("provider") or provider
             parts = []
             for part in message["content"]:
                 kind = part["type"]
                 if kind == "text":
+                    text_provider = part.get("provider") or message_provider
                     parts.append(
                         TextPart(
                             part["text"],
-                            provider_name=provider,
+                            provider_name=text_provider,
                             provider_details={"thought_signature": part["textSignature"]}
-                            if provider == "google" and part.get("textSignature")
+                            if text_provider == "google" and part.get("textSignature")
                             else None,
                         )
                     )
                 elif kind == "toolCall":
                     call_id, _, item_id = part["id"].partition("|")
+                    tool_provider = part.get("provider") or message_provider
                     # Gemini assigns IDs only when the provider itself sent
                     # them; the generated Pi reference is local bookkeeping.
                     parts.append(
@@ -76,9 +80,9 @@ def _history(provider: str, messages: list[dict], system: str) -> list[ModelMess
                             part["arguments"],
                             call_id,
                             id=item_id or None,
-                            provider_name=provider,
+                            provider_name=tool_provider,
                             provider_details={"thought_signature": part["thoughtSignature"]}
-                            if provider == "google" and part.get("thoughtSignature")
+                            if tool_provider == "google" and part.get("thoughtSignature")
                             else None,
                         )
                     )
@@ -86,12 +90,19 @@ def _history(provider: str, messages: list[dict], system: str) -> list[ModelMess
                     parts.append(
                         ThinkingPart(
                             part["thinking"],
+                            id=part.get("id"),
                             signature=part.get("thinkingSignature"),
-                            provider_name=provider,
+                            provider_name=part.get("provider") or message_provider,
+                            provider_details=part.get("providerDetails"),
                         )
                     )
             history.append(
-                ModelResponse(parts=parts, provider_name=provider, model_name=message.get("model"))
+                ModelResponse(
+                    parts=parts,
+                    provider_name=message_provider,
+                    model_name=message.get("model"),
+                    canonical_system=message.get("canonicalSystem"),
+                )
             )
         elif role == "toolResult":
             call_id, _, _ = message["toolCallId"].partition("|")
@@ -135,7 +146,12 @@ def _options(
     if provider == "openai":
         settings["max_tokens"] = max(16, max_tokens)
         settings["openai_send_reasoning_ids"] = True
-        if model.startswith(("gpt-5", "o")) and "chat" not in model:
+        if is_gpt_6_2_model(model, provider=provider):
+            # GPT-6.2 always reasons and rejects effort "none" and custom temperature.
+            settings["openai_reasoning_effort"] = "low"
+            settings.pop("temperature", None)
+            extra["reasoning"] = {"effort": "low"}
+        elif model.startswith(("gpt-5", "gpt-6", "o")) and "chat" not in model:
             settings["openai_reasoning_effort"] = "none"
             extra["reasoning"] = {"effort": "none"}
         if schema:
@@ -148,12 +164,13 @@ def _options(
                 }
             }
     elif provider == "openai-codex":
+        reasoning_effort = "low" if is_gpt_6_2_model(model, provider=provider) else "none"
         settings = {"openai_text_verbosity": "low"}
         extra = {
             "tool_choice": tool_choice or "auto",
             "parallel_tool_calls": True,
             "include": ["reasoning.encrypted_content"],
-            "reasoning": {"effort": "none"},
+            "reasoning": {"effort": reasoning_effort},
         }
         if tools:
             extra["tools"] = [
@@ -264,9 +281,15 @@ def _completion(
                 tool_part["thoughtSignature"] = signature
             parts.append(tool_part)
         elif isinstance(part, ThinkingPart):
-            thinking = {"type": "thinking", "thinking": part.content}
+            thinking: dict[str, Any] = {"type": "thinking", "thinking": part.content}
+            if part.id:
+                thinking["id"] = part.id
             if part.signature:
                 thinking["thinkingSignature"] = part.signature
+            if part.provider_name:
+                thinking["provider"] = part.provider_name
+            if part.provider_details:
+                thinking["providerDetails"] = part.provider_details
             parts.append(thinking)
     tool_used = response.finish_reason == "tool_call" or any(p["type"] == "toolCall" for p in parts)
     if tool_used and (not tools or tool_choice == "none"):
@@ -279,19 +302,22 @@ def _completion(
         "cacheWrite": usage.cache_write_tokens,
         "totalTokens": usage.total_tokens,
     }
+    message: dict[str, Any] = {
+        "role": "assistant",
+        "content": parts,
+        "provider": provider,
+        "api": _APIS.get(provider, "openai-completions"),
+        "model": connection.model,
+        "usage": mapped_usage,
+        "stopReason": "toolUse" if tool_used else "stop",
+        "timestamp": int(response.timestamp.timestamp() * 1000),
+    }
+    if response.canonical_system:
+        message["canonicalSystem"] = response.canonical_system
     return {
         "text": _text(parts),
         "usage": mapped_usage,
-        "message": {
-            "role": "assistant",
-            "content": parts,
-            "provider": provider,
-            "api": _APIS.get(provider, "openai-completions"),
-            "model": connection.model,
-            "usage": mapped_usage,
-            "stopReason": "toolUse" if tool_used else "stop",
-            "timestamp": int(response.timestamp.timestamp() * 1000),
-        },
+        "message": message,
     }
 
 

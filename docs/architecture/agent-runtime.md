@@ -242,7 +242,7 @@ token refresh uses the app's shared lock. For Ollama or LM Studio, a key is
 optional and `--base-url` may specify a loopback endpoint.
 
 ```bash
-uv run python tools/evaluate_assistant.py --provider openai --model gpt-5.6-luna \
+uv run python tools/evaluate_assistant.py --provider openai --model gpt-6-luna \
   --reasoning low --cases invest-overview,benchmark-voo,stored-injection \
   --json /tmp/trading-max-eval.json
 ```

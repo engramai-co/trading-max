@@ -159,7 +159,10 @@ def run_settings(reasoning: str | None) -> ModelSettings:
 
     settings = ModelSettings(max_tokens=MAX_OUTPUT_TOKENS)
     if reasoning:
-        settings["thinking"] = reasoning  # type: ignore[typeddict-item]
+        if reasoning == "none":
+            settings["thinking"] = False
+        else:
+            settings["thinking"] = reasoning  # type: ignore[typeddict-item]
     return settings
 
 

@@ -85,7 +85,7 @@ test.describe("model connection setup", () => {
     let attempts = 0;
     const session = { sessionId: "synthetic-device-session", state, userCode: "TEST-1234", verificationUrl: "https://auth.openai.com/codex/device", expiresAt: "2099-01-01T00:00:00Z", errorCode: null };
     await page.route("**/api/backend/settings/llm/oauth/openai/start", (route) => {
-      expect(route.request().postDataJSON()).toEqual({ model: "gpt-5.6-luna", useAsDefault: true });
+      expect(route.request().postDataJSON()).toEqual({ model: "gpt-6-luna", useAsDefault: true });
       attempts++;
       state = "pending";
       return route.fulfill({ json: { ...session, sessionId: `synthetic-device-session-${attempts}` } });
@@ -98,7 +98,7 @@ test.describe("model connection setup", () => {
     await page.getByRole("button", { name: /选择提供商|Choose a provider/ }).click();
     await page.getByRole("dialog").getByRole("button", { name: /继续连接|Continue/ }).click();
     const dialog = page.getByRole("dialog", { name: /连接 OpenAI|Connect OpenAI/ });
-    await expect(dialog.getByRole("combobox")).toHaveText("gpt-5.6-luna");
+    await expect(dialog.getByRole("combobox")).toHaveText("gpt-6-luna");
     await expect(dialog.locator('input[type="password"]')).toHaveCount(0);
     const methodPicker = dialog.getByRole("radiogroup", { name: /OpenAI 连接方式|OpenAI connection method/ });
     const chatgpt = methodPicker.getByRole("radio", { name: /^(ChatGPT 登录|ChatGPT sign-in)$/ });
@@ -129,11 +129,11 @@ test.describe("model connection setup", () => {
     await expect(announcement).toHaveText(/授权码已生成|authorisation code is ready/);
     expect(attempts).toBe(2);
     const item = overview.integrations.find((i) => i.provider === "openai-codex")!;
-    Object.assign(item, { configured: true, enabled: true, needsSecret: false, model: "gpt-5.6-luna" });
-    overview.llmRoutePolicy = { ...overview.llmRoutePolicy!, defaultRoute: "openai-codex/gpt-5.6-luna", revision: overview.llmRoutePolicy!.revision + 1 };
+    Object.assign(item, { configured: true, enabled: true, needsSecret: false, model: "gpt-6-luna" });
+    overview.llmRoutePolicy = { ...overview.llmRoutePolicy!, defaultRoute: "openai-codex/gpt-6-luna", revision: overview.llmRoutePolicy!.revision + 1 };
     state = "connected";
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(page.getByRole("combobox", { name: /默认模型|Default model/, exact: true })).toHaveValue("OpenAI · ChatGPT · gpt-5.6-luna");
+    await expect(page.getByRole("combobox", { name: /默认模型|Default model/, exact: true })).toHaveValue("OpenAI · ChatGPT · gpt-6-luna");
   });
 });
 
