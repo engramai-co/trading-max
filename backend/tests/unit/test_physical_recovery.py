@@ -3634,3 +3634,267 @@ def test_checkpoint_keeps_changed_file_error_and_database_disappearance_hard_err
         patch.setattr(checkpoints, "_included_files", swap_with_dangling_symlink)
         with pytest.raises(ValueError, match="symlink"):
             checkpoints.checkpoint(repo, state_sym)
+
+
+def test_background_unexpected_exception_writes_status_record(tmp_path, monkeypatch):
+    from trading_max import background_backup
+
+    # 1. Unexpected exception during archival writes failed status with class + message.
+    state = tmp_path / "state"
+    example(state)
+    repo = BackupRepository(tmp_path / "repository")
+
+    def boom_archive(*args, **kwargs):
+        raise RuntimeError("synthetic archival failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(background_backup, "archive_checkpoint", boom_archive)
+        with pytest.raises(RuntimeError, match="synthetic archival failure"):
+            run_background(repo, state)
+    status = json.loads((repo.root / "background-status.json").read_bytes())
+    assert status["status"] == "failed"
+    assert status["error"] == "RuntimeError: synthetic archival failure"
+    assert status["lastError"] == "RuntimeError: synthetic archival failure"
+
+    # 2. Unexpected exception before the archival loop (e.g., scanning queue) also writes status.
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            background_backup,
+            "_queued_checkpoints",
+            lambda *args, **kwargs: (_ for _ in ()).throw(LookupError("synthetic queue scan bug")),
+        )
+        with pytest.raises(LookupError, match="synthetic queue scan bug"):
+            run_background(repo, state, force=True)
+    pre_loop_status = json.loads((repo.root / "background-status.json").read_bytes())
+    assert pre_loop_status["status"] == "failed"
+    assert pre_loop_status["error"] == "LookupError: synthetic queue scan bug"
+    assert pre_loop_status["lastError"] == "LookupError: synthetic queue scan bug"
+
+    # 3. Unexpected exception inside maintain() writes failed status.
+    with pytest.raises(KeyError, match="synthetic-maintenance-key"):
+        run_background(
+            repo,
+            state,
+            force=True,
+            maintain=lambda _: (_ for _ in ()).throw(KeyError("synthetic-maintenance-key")),
+        )
+    maintain_status = json.loads((repo.root / "background-status.json").read_bytes())
+    assert maintain_status["status"] == "failed"
+    assert "KeyError" in maintain_status["error"]
+    assert "synthetic-maintenance-key" in maintain_status["error"]
+    assert maintain_status["lastError"] == maintain_status["error"]
+
+
+def test_background_status_read_failure_preserves_prior_status_and_write_failure_keeps_exc(
+    tmp_path, monkeypatch
+):
+    from trading_max import background_backup
+
+    state = tmp_path / "state"
+    example(state, extra=140)
+    repo = BackupRepository(tmp_path / "repository")
+    baseline = run_background(repo, state)
+    assert baseline["status"] == "succeeded"
+
+    # Seed budgetDeferral / timeBudgetRuns alongside lastBackup on disk.
+    captured = checkpoints.checkpoint(repo, state)
+    clock = [100.0]
+    monkeypatch.setattr(background_backup.time, "monotonic", lambda: clock[0])
+
+    def exceed_once(details):
+        if details["phase"] == "verifying-physical-bytes":
+            clock[0] += 1801.0
+
+    repo.progress = exceed_once
+    deferred = run_background(repo, state, max_seconds=1800)
+    assert deferred["status"] == "deferred"
+    assert deferred["reason"] == "time-budget"
+    repo.progress = None
+    monkeypatch.undo()
+
+    status_path = repo.root / "background-status.json"
+    prior_bytes = status_path.read_bytes()
+    prior_status = json.loads(prior_bytes)
+    assert prior_status["lastBackupId"] == baseline["lastBackupId"]
+    assert prior_status["budgetDeferral"]["checkpointId"] == captured["id"]
+    assert prior_status["timeBudgetRuns"]["count"] == 1
+
+    # (c) Initialization read failure (EIO, ValueError, TimeoutError) must never overwrite the
+    # persisted status file from an empty dict.
+    for failure in (
+        OSError(errno.EIO, os.strerror(errno.EIO)),
+        ValueError("corrupt status json"),
+        TimeoutError(errno.ETIMEDOUT, os.strerror(errno.ETIMEDOUT)),
+    ):
+        status_out: dict = {}
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                background_backup,
+                "read_background_status",
+                lambda *args, exc=failure, **kwargs: (_ for _ in ()).throw(exc),
+            )
+            with pytest.raises(type(failure)) as exc_info:
+                run_background(repo, state, run_id="init-read-fail-run", status_out=status_out)
+            assert exc_info.value is failure
+        assert status_path.read_bytes() == prior_bytes
+        assert status_out["runId"] == "init-read-fail-run"
+        assert status_out["status"] == "failed"
+
+    # Recovery after transient read fault completes cleanly.
+    recovered = run_background(repo, state)
+    assert recovered["status"] == "succeeded"
+    assert recovered["runId"]
+    assert recovered["runId"] != baseline["runId"]
+    assert recovered["lastBackupId"] == captured["id"]
+
+    # (a) Failure while writing background-status.json must not replace RuntimeError or
+    # KeyboardInterrupt.
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            background_backup,
+            "_queued_checkpoints",
+            lambda *args, **kwargs: (_ for _ in ()).throw(
+                RuntimeError("synthetic queue scan fault")
+            ),
+        )
+        patch.setattr(
+            background_backup,
+            "atomic_json",
+            lambda *args, **kwargs: (_ for _ in ()).throw(
+                OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+            ),
+        )
+        with pytest.raises(RuntimeError, match="synthetic queue scan fault") as rt_exc:
+            run_background(repo, state, force=True)
+    assert any("statusWriteError" in note and "OSError" in note for note in rt_exc.value.__notes__)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            background_backup,
+            "_queued_checkpoints",
+            lambda *args, **kwargs: (_ for _ in ()).throw(KeyboardInterrupt("stop now")),
+        )
+        patch.setattr(
+            background_backup,
+            "atomic_json",
+            lambda *args, **kwargs: (_ for _ in ()).throw(
+                OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+            ),
+        )
+        with pytest.raises(KeyboardInterrupt, match="stop now") as ki_exc:
+            run_background(repo, state, force=True)
+    assert any("statusWriteError" in note and "OSError" in note for note in ki_exc.value.__notes__)
+
+
+def test_background_deferral_write_failure_preserves_deferral_result(tmp_path, monkeypatch):
+    from trading_max import background_backup
+
+    state = tmp_path / "state"
+    example(state, extra=260)
+    service = tmp_path / "service"
+    service.mkdir()
+    repo = BackupRepository(service / "backups/repository")
+    baseline = run_background(repo, state, service=service, max_seconds=1800)
+    assert baseline["status"] == "succeeded"
+
+    status_path = repo.root / "background-status.json"
+    real_atomic_json = background_backup.atomic_json
+
+    def fail_deferred_write(path, value):
+        if path == status_path and value.get("status") == "deferred":
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return real_atomic_json(path, value)
+
+    # 1. deployment-active deferral when writing deferred status hits ENOSPC.
+    prior_bytes = status_path.read_bytes()
+    with (
+        exclusive_lock(service / ".deployment.lock"),
+        monkeypatch.context() as patch,
+    ):
+        patch.setattr(background_backup, "atomic_json", fail_deferred_write)
+        active = run_background(repo, state, service=service, max_seconds=1800)
+    assert active["status"] == "deferred"
+    assert active["reason"] == "deployment-active"
+    assert "OSError" in active["statusWriteError"]
+    assert status_path.read_bytes() == prior_bytes
+
+    # 2. Cooperative deployment yield (InterruptedError) preserves deferred/interrupted.
+    captured = checkpoints.checkpoint(repo, state)
+    request = service / ".deployment-request-enospc.json"
+
+    def yield_on_verify(details):
+        if details["phase"] == "verifying-physical-bytes":
+            request.write_text(json.dumps({"pid": os.getpid()}))
+
+    repo.progress = yield_on_verify
+    with monkeypatch.context() as patch:
+        patch.setattr(background_backup, "atomic_json", fail_deferred_write)
+        yielded = run_background(repo, state, service=service, max_seconds=1800)
+    request.unlink()
+    repo.progress = None
+    assert yielded["status"] == "deferred"
+    assert yielded["reason"] == "interrupted"
+    assert "yielded to deployment" in yielded["error"]
+    assert yielded["lastError"] == yielded["error"]
+    assert "OSError" in yielded["statusWriteError"]
+    assert pending(repo) == [captured["id"]]
+
+    # 3. Upstream I/O TimeoutError preserves deferred/timeout.
+    staging = Path(captured["checkpoint"]).parent / "state"
+    real_digest = physical.digest_file
+
+    def raise_etimedout(path):
+        if path.is_relative_to(staging):
+            raise TimeoutError(errno.ETIMEDOUT, os.strerror(errno.ETIMEDOUT))
+        return real_digest(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(physical, "digest_file", raise_etimedout)
+        patch.setattr(background_backup, "atomic_json", fail_deferred_write)
+        timed_out = run_background(repo, state, service=service, max_seconds=1800)
+    assert timed_out["status"] == "deferred"
+    assert timed_out["reason"] == "timeout"
+    assert os.strerror(errno.ETIMEDOUT) in timed_out["error"]
+    assert timed_out["lastError"] == timed_out["error"]
+    assert "OSError" in timed_out["statusWriteError"]
+    assert pending(repo) == [captured["id"]]
+
+    # 4. Adaptive time-budget exhaustion preserves deferred/time-budget.
+    clock = [100.0]
+    monkeypatch.setattr(background_backup.time, "monotonic", lambda: clock[0])
+
+    def exceed_budget(details):
+        if details["phase"] == "verifying-physical-bytes":
+            clock[0] += 1801.0
+
+    repo.progress = exceed_budget
+    with monkeypatch.context() as patch:
+        patch.setattr(background_backup, "atomic_json", fail_deferred_write)
+        budget_deferred = run_background(repo, state, service=service, max_seconds=1800)
+    repo.progress = None
+    monkeypatch.undo()
+    assert budget_deferred["status"] == "deferred"
+    assert budget_deferred["reason"] == "time-budget"
+    assert budget_deferred["error"] == background_backup.TIME_BUDGET_ERROR
+    assert budget_deferred["lastError"] == background_backup.TIME_BUDGET_ERROR
+    assert budget_deferred["budgetDeferral"]["checkpointId"] == captured["id"]
+    assert budget_deferred["timeBudgetRuns"]["count"] == 1
+    assert "OSError" in budget_deferred["statusWriteError"]
+    assert pending(repo) == [captured["id"]]
+
+    # 5. End-of-loop retryingCheckpoints deferral preserves deferred status.
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            background_backup,
+            "archive_checkpoint",
+            lambda *args, **kwargs: (_ for _ in ()).throw(
+                physical.CheckpointReceiptError("transient receipt read lock")
+            ),
+        )
+        patch.setattr(background_backup, "atomic_json", fail_deferred_write)
+        retrying = run_background(repo, state, service=service, max_seconds=1800)
+    assert retrying["status"] == "deferred"
+    assert captured["id"] in retrying["retryingCheckpoints"]
+    assert "transient receipt read lock" in retrying["error"]
+    assert "OSError" in retrying["statusWriteError"]
+    assert pending(repo) == [captured["id"]]

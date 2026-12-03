@@ -97,6 +97,12 @@ means resumable work remains; `failed` includes its error. `maintenanceError`
 does not erase a successful backup. A managed background run can also be invoked
 with `background --state-root "$STATE_ROOT" --service-root "$SERVICE_ROOT"`;
 `--force` requests a new point. It still resumes any existing queued point first.
+Once `manage_backups.py background` is running, every exit path emits one JSON
+status record with its `runId` to `backup.log` (and keeps any prior success
+record in `background-status.json` on initialization read failure). A Python
+startup failure before the CLI runs leaves no status record, appears in
+`backup.error.log`, and shows as a stale backup on the status page after 24
+hours.
 
 ## Plan, verify, clean in small batches
 
