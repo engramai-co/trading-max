@@ -15,6 +15,37 @@ The web process talks to the API server-side. If an operator adds a private
 reverse proxy, it must expose only the web process so API credentials never
 reach the browser.
 
+## Host allowlist and DNS rebinding protection
+
+At startup, `deploy/macos/run-web.sh` reads the host's own Tailscale DNS name
+and IPv4/IPv6 addresses (`Self.DNSName` and `Self.TailscaleIPs`) from
+`tailscale status --json` and passes them to the Next.js standalone server.
+Requests are accepted only for:
+
+- `localhost`, `127.0.0.1`, and `[::1]` (any port or none);
+- the host's tailnet DNS name (with or without a trailing dot, any port or none);
+- the host's tailnet IPv4 and IPv6 addresses (any port or none);
+- optional extra hosts listed in `TRADING_MAX_ALLOWED_HOSTS` (comma-separated).
+
+Requests with any other `Host`, duplicate `Host`, disallowed absolute-URI
+authority, or `CONNECT` tunnel requests receive HTTP `403` before any page or
+API proxy runs.
+
+Automatic discovery is treated as complete only when `tailscale status --json`
+reports `BackendState: "Running"` and `Self.DNSName`, at least one valid IPv4
+address, and at least one valid IPv6 address in `Self.TailscaleIPs` are all
+present and valid (with no invalid entries).
+
+**Fail-open trade-off:** if automatic discovery fails, Tailscale is not
+`Running` (for example unavailable, stopped, or still starting), or the
+discovered identity is incomplete or invalid (for example DNS only, IPs only,
+or missing IPv4 or IPv6), the web server logs a warning to `web.error.log` and
+disables the Host allowlist check (allowing all hosts) rather than risking
+locking out remote tailnet access. This fail-open rule applies regardless of
+whether `TRADING_MAX_ALLOWED_HOSTS` is configured: `TRADING_MAX_ALLOWED_HOSTS`
+only appends extra aliases when complete Tailnet discovery is active. `CONNECT`
+requests still always receive `403` without creating a tunnel.
+
 The only supported automation boundary is:
 
 ```bash
