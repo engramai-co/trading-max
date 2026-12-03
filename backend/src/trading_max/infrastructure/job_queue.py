@@ -22,6 +22,7 @@ from trading_max.domain.contracts import (
     StageStatus,
 )
 
+from .build_info import RuntimeBuildInfo, get_runtime_build_info
 from .durable_files import atomic_bytes
 from .sqlite import SqliteDatabase
 from .sqlite_version import (
@@ -33,12 +34,16 @@ from .sqlite_version import (
 LOGGER = logging.getLogger(__name__)
 LIVE_LANE_WORKER_VERSION = "durable-worker-lanes-v1"
 _WORKER_SQLITE_FILENAME = "worker-sqlite.json"
+_WORKER_RUNTIME_FILENAME = "worker-runtime.json"
 _MAX_WORKER_SQLITE_BYTES = 64 * 1024
 _WORKER_HEARTBEAT_MAX_AGE_SECONDS = 120
 _MAX_TELEMETRY_VERSION_CHARS = 64
 _MAX_TELEMETRY_SOURCE_ID_CHARS = 512
+_MAX_TELEMETRY_TRIGGERS = 16
+_LANE_ORDER = {"main": 0, "live": 1, "analysis": 2}
+_CANONICAL_LANES = ("main", "live", "analysis")
 _LIVE_WORKER_STATUSES = frozenset({"starting", "idle", "running"})
-_TELEMETRY_ERRORS = (OSError, ValueError, TypeError, RecursionError)
+_TELEMETRY_ERRORS = (OSError, ValueError, TypeError, RecursionError, OverflowError)
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +66,18 @@ def _iso(value: datetime) -> str:
 
 def _parse(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value else None
+
+
+def _parse_telemetry_utc(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+        if parsed.utcoffset() is None:
+            return None
+        return parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
+        return None
 
 
 FailureKind = Literal["rate_limit", "network", "reconciliation"]
@@ -476,11 +493,82 @@ class SqliteJobQueue:
             "last_success_at": _parse(latest["finished_at"] if latest else None),
         }
 
+    def queue_lane_health(self) -> list[dict[str, Any]]:
+        """Return queued/running counts and oldest queued job age per worker lane."""
+
+        now = _now()
+        by_lane: dict[str, dict[str, Any]] = {}
+        with self.database.read() as connection:
+            rows = connection.execute(
+                "SELECT "
+                "CASE "
+                "WHEN trigger IN ('intraday', 'live') THEN 'live' "
+                "WHEN trigger = 'system' THEN 'analysis' "
+                "ELSE 'main' "
+                "END AS lane, "
+                "SUM(CASE WHEN status = 'queued' THEN 1 ELSE 0 END) AS queued_count, "
+                "SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END) AS running_count, "
+                "MIN(CASE WHEN status = 'queued' THEN created_at ELSE NULL END) AS oldest_queued_at "
+                "FROM jobs "
+                "WHERE status IN ('queued', 'running') "
+                "GROUP BY lane"
+            ).fetchall()
+        for row in rows:
+            oldest_at = _parse_telemetry_utc(row["oldest_queued_at"])
+            age_seconds = (
+                max(0.0, (now - oldest_at).total_seconds()) if oldest_at is not None else None
+            )
+            by_lane[row["lane"]] = {
+                "lane": row["lane"],
+                "queued": int(row["queued_count"] or 0),
+                "running": int(row["running_count"] or 0),
+                "oldest_queued_at": oldest_at,
+                "oldest_queued_age_seconds": age_seconds,
+            }
+        return [
+            by_lane.get(
+                lane,
+                {
+                    "lane": lane,
+                    "queued": 0,
+                    "running": 0,
+                    "oldest_queued_at": None,
+                    "oldest_queued_age_seconds": None,
+                },
+            )
+            for lane in _CANONICAL_LANES
+        ]
+
+    @staticmethod
+    def _infer_worker_lane(worker_id: str, triggers: Sequence[str] | None = None) -> str:
+        if worker_id.endswith("-live"):
+            return "live"
+        if worker_id.endswith("-analysis"):
+            return "analysis"
+        if triggers is not None:
+            trigger_set = set(triggers)
+            if trigger_set and trigger_set.issubset({"intraday", "live"}):
+                return "live"
+            if trigger_set == {"system"}:
+                return "analysis"
+        return "main"
+
+    @staticmethod
+    def _base_worker_id(worker_id: str, lane: str) -> str:
+        if lane == "live" and worker_id.endswith("-live"):
+            return worker_id[: -len("-live")]
+        if lane == "analysis" and worker_id.endswith("-analysis"):
+            return worker_id[: -len("-analysis")]
+        return worker_id
+
     def _worker_sqlite_path(self) -> Path:
         return self.database.path.parent / "runtime" / _WORKER_SQLITE_FILENAME
 
+    def _worker_runtime_path(self) -> Path:
+        return self.database.path.parent / "runtime" / _WORKER_RUNTIME_FILENAME
+
     @staticmethod
-    def _read_worker_sqlite_map(path: Path) -> dict[str, dict[str, Any]]:
+    def _read_worker_telemetry_map(path: Path) -> dict[str, dict[str, Any]]:
         try:
             if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
                 return {}
@@ -510,14 +598,43 @@ class SqliteJobQueue:
             if isinstance(worker_id, str) and isinstance(entry, dict)
         }
 
+    @classmethod
+    def _read_worker_sqlite_map(cls, path: Path) -> dict[str, dict[str, Any]]:
+        return cls._read_worker_telemetry_map(path)
+
     @staticmethod
-    def _serialize_worker_sqlite_map(workers: Mapping[str, Mapping[str, Any]]) -> bytes:
+    def _serialize_worker_telemetry_map(workers: Mapping[str, Mapping[str, Any]]) -> bytes:
         return json.dumps(
             {"schema": 1, "workers": workers},
             ensure_ascii=False,
             sort_keys=True,
             separators=(",", ":"),
         ).encode("utf-8")
+
+    @classmethod
+    def _encode_worker_telemetry_map(
+        cls,
+        workers: dict[str, dict[str, Any]],
+        priority_order: Sequence[str],
+        *,
+        max_bytes: int = _MAX_WORKER_SQLITE_BYTES,
+    ) -> bytes:
+        encoded = cls._serialize_worker_telemetry_map(workers)
+        if len(encoded) <= max_bytes:
+            return encoded
+        lo = 0
+        hi = len(priority_order)
+        best = cls._serialize_worker_telemetry_map({})
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            subset = {wid: workers[wid] for wid in priority_order[:mid] if wid in workers}
+            candidate = cls._serialize_worker_telemetry_map(subset)
+            if len(candidate) <= max_bytes:
+                best = candidate
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        return best
 
     @classmethod
     def _encode_worker_sqlite_map(
@@ -527,22 +644,134 @@ class SqliteJobQueue:
         *,
         max_bytes: int = _MAX_WORKER_SQLITE_BYTES,
     ) -> bytes:
-        encoded = cls._serialize_worker_sqlite_map(workers)
-        if len(encoded) <= max_bytes:
-            return encoded
-        lo = 0
-        hi = len(priority_order)
-        best = cls._serialize_worker_sqlite_map({})
-        while lo <= hi:
-            mid = (lo + hi) // 2
-            subset = {wid: workers[wid] for wid in priority_order[:mid] if wid in workers}
-            candidate = cls._serialize_worker_sqlite_map(subset)
-            if len(candidate) <= max_bytes:
-                best = candidate
-                lo = mid + 1
-            else:
-                hi = mid - 1
-        return best
+        return cls._encode_worker_telemetry_map(workers, priority_order, max_bytes=max_bytes)
+
+    @staticmethod
+    def _matches_worker_identity(entry: Any, wid: str, pid: Any, started_at: Any) -> bool:
+        return (
+            isinstance(entry, dict)
+            and entry.get("worker_id") == wid
+            and pid is not None
+            and type(entry.get("pid")) is int
+            and entry.get("pid") == pid
+            and isinstance(started_at, str)
+            and bool(started_at)
+            and entry.get("started_at") == started_at
+        )
+
+    @staticmethod
+    def _validate_sqlite_entry(entry: dict[str, Any]) -> dict[str, Any] | None:
+        version = entry.get("version")
+        source_id = entry.get("source_id")
+        if (
+            not isinstance(version, str)
+            or not isinstance(source_id, str)
+            or len(version) > _MAX_TELEMETRY_VERSION_CHARS
+            or len(source_id) > _MAX_TELEMETRY_SOURCE_ID_CHARS
+        ):
+            return None
+        return {
+            "worker_id": entry["worker_id"],
+            "pid": entry["pid"],
+            "started_at": entry["started_at"],
+            "version": version,
+            "source_id": source_id,
+        }
+
+    @staticmethod
+    def _validate_runtime_entry(entry: dict[str, Any]) -> dict[str, Any] | None:
+        version = entry.get("version")
+        git_commit = entry.get("git_commit")
+        build_time = entry.get("build_time")
+        lane = entry.get("lane")
+        lease_seconds = entry.get("lease_seconds")
+        triggers = entry.get("triggers")
+        if version is not None and (
+            not isinstance(version, str) or len(version) > _MAX_TELEMETRY_VERSION_CHARS
+        ):
+            return None
+        if git_commit is not None and (
+            not isinstance(git_commit, str) or len(git_commit) > _MAX_TELEMETRY_VERSION_CHARS
+        ):
+            return None
+        if build_time is not None and (
+            not isinstance(build_time, str) or len(build_time) > _MAX_TELEMETRY_VERSION_CHARS
+        ):
+            return None
+        if lane is not None and (
+            not isinstance(lane, str) or len(lane) > _MAX_TELEMETRY_VERSION_CHARS
+        ):
+            return None
+        if lease_seconds is not None and (type(lease_seconds) is not int or lease_seconds <= 0):
+            return None
+        cleaned_triggers: list[str] | None = None
+        if triggers is not None:
+            if not isinstance(triggers, list) or len(triggers) > _MAX_TELEMETRY_TRIGGERS:
+                return None
+            if not all(
+                isinstance(item, str) and 0 < len(item) <= _MAX_TELEMETRY_VERSION_CHARS
+                for item in triggers
+            ):
+                return None
+            cleaned_triggers = list(triggers)
+        return {
+            "worker_id": entry["worker_id"],
+            "pid": entry["pid"],
+            "started_at": entry["started_at"],
+            "version": version,
+            "git_commit": git_commit,
+            "build_time": build_time,
+            "lane": lane,
+            "lease_seconds": lease_seconds,
+            "triggers": cleaned_triggers,
+        }
+
+    def _update_worker_telemetry_file(
+        self,
+        *,
+        path: Path,
+        worker_id: str,
+        current_entry: dict[str, Any],
+        kept_rows: Sequence[Any],
+        validator: Any,
+        label: str,
+    ) -> None:
+        try:
+            if path.parent.is_symlink() or path.is_symlink():
+                raise ValueError(f"worker {label} state path must not be a symlink")
+            try:
+                existing = self._read_worker_telemetry_map(path)
+            except _TELEMETRY_ERRORS:
+                existing = {}
+
+            rows_by_id = {row["worker_id"]: row for row in kept_rows}
+            workers: dict[str, dict[str, Any]] = {}
+            for wid, row in rows_by_id.items():
+                if wid == worker_id:
+                    continue
+                entry = existing.get(wid)
+                if not self._matches_worker_identity(entry, wid, row["pid"], row["started_at"]):
+                    continue
+                validated = validator(entry)
+                if validated is not None:
+                    workers[wid] = validated
+
+            workers[worker_id] = current_entry
+            primary_worker_id = next(iter(rows_by_id), None)
+            priority_order: list[str] = []
+            if primary_worker_id and primary_worker_id in workers:
+                priority_order.append(primary_worker_id)
+            if worker_id in workers and worker_id not in priority_order:
+                priority_order.append(worker_id)
+            for wid in rows_by_id:
+                if wid in workers and wid not in priority_order:
+                    priority_order.append(wid)
+
+            encoded = self._encode_worker_telemetry_map(workers, priority_order)
+            atomic_bytes(path, encoded)
+        except _TELEMETRY_ERRORS:
+            # Process telemetry must never stop or block worker startup.
+            LOGGER.warning("failed to record worker %s identity", label, exc_info=True)
 
     def _record_worker_sqlite_state(
         self,
@@ -554,109 +783,109 @@ class SqliteJobQueue:
         live_rows: Sequence[Any],
         reference_time: datetime,
     ) -> None:
-        path = self._worker_sqlite_path()
         try:
-            if path.parent.is_symlink() or path.is_symlink():
-                raise ValueError("worker sqlite state path must not be a symlink")
-            try:
-                existing = self._read_worker_sqlite_map(path)
-            except _TELEMETRY_ERRORS:
-                existing = {}
-
-            active_by_id: dict[str, Any] = {}
+            fresh_rows = []
             for row in live_rows:
                 if row["status"] not in _LIVE_WORKER_STATUSES:
                     continue
-                last_seen = _parse(row["last_seen_at"])
-                if last_seen is None:
+                try:
+                    last_seen = _parse(row["last_seen_at"])
+                    if last_seen is None:
+                        continue
+                    if last_seen.utcoffset() is None:
+                        raise ValueError("worker telemetry timestamp missing timezone")
+                    last_seen = last_seen.astimezone(UTC)
+                    age_seconds = max(0.0, (reference_time - last_seen).total_seconds())
+                except _TELEMETRY_ERRORS:
+                    LOGGER.warning(
+                        "ignoring invalid worker heartbeat timestamp for %s",
+                        row["worker_id"],
+                        exc_info=True,
+                    )
                     continue
-                age_seconds = max(0.0, (reference_time - last_seen).total_seconds())
-                if age_seconds > _WORKER_HEARTBEAT_MAX_AGE_SECONDS:
-                    continue
-                active_by_id[row["worker_id"]] = row
+                if age_seconds <= _WORKER_HEARTBEAT_MAX_AGE_SECONDS:
+                    fresh_rows.append(row)
 
-            workers: dict[str, dict[str, Any]] = {}
-            for wid, row in active_by_id.items():
-                if wid == worker_id:
-                    continue
-                entry = existing.get(wid)
-                if not isinstance(entry, dict):
-                    continue
-                version = entry.get("version")
-                source_id = entry.get("source_id")
-                if (
-                    entry.get("worker_id") != wid
-                    or type(entry.get("pid")) is not int
-                    or entry.get("pid") != row["pid"]
-                    or entry.get("started_at") != row["started_at"]
-                    or not isinstance(version, str)
-                    or not isinstance(source_id, str)
-                    or len(version) > _MAX_TELEMETRY_VERSION_CHARS
-                    or len(source_id) > _MAX_TELEMETRY_SOURCE_ID_CHARS
-                ):
-                    continue
-                workers[wid] = {
-                    "worker_id": wid,
-                    "pid": entry["pid"],
-                    "started_at": entry["started_at"],
-                    "version": version,
-                    "source_id": source_id,
-                }
-
-            workers[worker_id] = {
-                "worker_id": worker_id,
-                "pid": pid,
-                "started_at": started_at,
-                "version": info.version,
-                "source_id": info.source_id,
-            }
-            primary_worker_id = next(iter(active_by_id), None)
-            priority_order: list[str] = []
-            if primary_worker_id and primary_worker_id in workers:
-                priority_order.append(primary_worker_id)
-            if worker_id in workers and worker_id not in priority_order:
-                priority_order.append(worker_id)
-            for wid in active_by_id:
-                if wid in workers and wid not in priority_order:
-                    priority_order.append(wid)
-
-            encoded = self._encode_worker_sqlite_map(workers, priority_order)
-            atomic_bytes(path, encoded)
+            self._update_worker_telemetry_file(
+                path=self._worker_sqlite_path(),
+                worker_id=worker_id,
+                current_entry={
+                    "worker_id": worker_id,
+                    "pid": pid,
+                    "started_at": started_at,
+                    "version": info.version,
+                    "source_id": info.source_id,
+                },
+                kept_rows=fresh_rows,
+                validator=self._validate_sqlite_entry,
+                label="sqlite",
+            )
         except _TELEMETRY_ERRORS:
             # Process telemetry must never stop or block worker startup.
             LOGGER.warning("failed to record worker sqlite identity", exc_info=True)
 
+    def _record_worker_runtime_state(
+        self,
+        *,
+        worker_id: str,
+        pid: int,
+        started_at: str,
+        build_info: RuntimeBuildInfo,
+        lease_seconds: int | None,
+        lane: str,
+        triggers: Sequence[str] | None,
+        live_rows: Sequence[Any],
+    ) -> None:
+        self._update_worker_telemetry_file(
+            path=self._worker_runtime_path(),
+            worker_id=worker_id,
+            current_entry={
+                "worker_id": worker_id,
+                "pid": pid,
+                "started_at": started_at,
+                "version": build_info.version,
+                "git_commit": build_info.git_commit,
+                "build_time": build_info.build_time,
+                "lane": lane,
+                "lease_seconds": lease_seconds,
+                "triggers": list(triggers) if triggers is not None else None,
+            },
+            kept_rows=live_rows,
+            validator=self._validate_runtime_entry,
+            label="runtime",
+        )
+
     def _read_worker_sqlite_status(self, row: Any) -> dict[str, object] | None:
         path = self._worker_sqlite_path()
         try:
-            workers = self._read_worker_sqlite_map(path)
+            workers = self._read_worker_telemetry_map(path)
             entry = workers.get(row["worker_id"])
-            if not isinstance(entry, dict):
-                return None
-            pid = row["pid"]
-            started_at = row["started_at"]
-            if (
-                entry.get("worker_id") != row["worker_id"]
-                or pid is None
-                or type(entry.get("pid")) is not int
-                or entry.get("pid") != pid
-                or not isinstance(started_at, str)
-                or not started_at
-                or entry.get("started_at") != started_at
+            if not self._matches_worker_identity(
+                entry, row["worker_id"], row["pid"], row["started_at"]
             ):
                 return None
-            version = entry.get("version")
-            source_id = entry.get("source_id")
-            if (
-                not isinstance(version, str)
-                or not isinstance(source_id, str)
-                or len(version) > _MAX_TELEMETRY_VERSION_CHARS
-                or len(source_id) > _MAX_TELEMETRY_SOURCE_ID_CHARS
-            ):
+            validated = self._validate_sqlite_entry(entry)
+            if validated is None:
                 return None
-            return evaluate_sqlite_version(version, source_id).to_dict()
+            return evaluate_sqlite_version(validated["version"], validated["source_id"]).to_dict()
         except _TELEMETRY_ERRORS:
             return None
+
+    def _read_worker_runtime_map(self) -> dict[str, dict[str, Any]]:
+        try:
+            return self._read_worker_telemetry_map(self._worker_runtime_path())
+        except _TELEMETRY_ERRORS:
+            return {}
+
+    def _matching_runtime_entry(
+        self, runtime_map: Mapping[str, dict[str, Any]], row: Any
+    ) -> dict[str, Any] | None:
+        entry = runtime_map.get(row["worker_id"])
+        if not self._matches_worker_identity(
+            entry, row["worker_id"], row["pid"], row["started_at"]
+        ):
+            return None
+        return self._validate_runtime_entry(entry)
 
     def register_worker(
         self,
@@ -666,14 +895,20 @@ class SqliteJobQueue:
         pid: int | None = None,
         host: str | None = None,
         sqlite_info: SqliteRuntimeInfo | None = None,
+        lease_seconds: int | None = None,
+        lane: str | None = None,
+        triggers: Sequence[str] | None = None,
+        build_info: RuntimeBuildInfo | None = None,
     ) -> None:
         """Register a worker process without exposing any credentials."""
 
         instant = _now()
         now = _iso(instant)
         info = sqlite_info or get_sqlite_runtime_info()
+        resolved_build_info = build_info or get_runtime_build_info()
         resolved_pid = pid if pid is not None else os.getpid()
         resolved_host = host or socket.gethostname()
+        resolved_lane = lane or self._infer_worker_lane(worker_id, triggers)
         with self.database.transaction(immediate=True) as connection:
             previous = connection.execute(
                 "SELECT started_at FROM worker_heartbeats WHERE worker_id = ?",
@@ -715,6 +950,16 @@ class SqliteJobQueue:
                 live_rows=live_rows,
                 reference_time=instant,
             )
+            self._record_worker_runtime_state(
+                worker_id=worker_id,
+                pid=resolved_pid,
+                started_at=now,
+                build_info=resolved_build_info,
+                lease_seconds=lease_seconds,
+                lane=resolved_lane,
+                triggers=triggers,
+                live_rows=live_rows,
+            )
 
     def heartbeat_worker(
         self,
@@ -742,6 +987,98 @@ class SqliteJobQueue:
             # remain best-effort and must never mask the original error.
             return
 
+    def _build_worker_groups(
+        self,
+        rows: Sequence[Any],
+        *,
+        max_age_seconds: int = _WORKER_HEARTBEAT_MAX_AGE_SECONDS,
+    ) -> list[dict[str, Any]]:
+        if not rows:
+            return []
+        now = _now()
+        runtime_map = self._read_worker_runtime_map()
+
+        def row_age(heartbeat: Any) -> float | None:
+            last_seen = _parse_telemetry_utc(heartbeat["last_seen_at"])
+            return max(0.0, (now - last_seen).total_seconds()) if last_seen is not None else None
+
+        def row_is_healthy(heartbeat: Any) -> bool:
+            if heartbeat is None or heartbeat["status"] not in _LIVE_WORKER_STATUSES:
+                return False
+            seconds = row_age(heartbeat)
+            return seconds is not None and seconds <= max_age_seconds
+
+        grouped: dict[tuple[str, Any, Any], list[tuple[Any, dict[str, Any] | None, str]]] = {}
+        group_order: list[tuple[str, Any, Any]] = []
+        for row in rows:
+            entry = self._matching_runtime_entry(runtime_map, row)
+            lane = (
+                entry["lane"]
+                if entry and entry.get("lane")
+                else self._infer_worker_lane(row["worker_id"])
+            )
+            base_id = self._base_worker_id(row["worker_id"], lane)
+            key = (base_id, row["pid"], row["host"])
+            if key not in grouped:
+                grouped[key] = []
+                group_order.append(key)
+            grouped[key].append((row, entry, lane))
+
+        workers: list[dict[str, Any]] = []
+        for key in group_order:
+            items = grouped[key]
+            items.sort(key=lambda item: (_LANE_ORDER.get(item[2], 99), item[0]["worker_id"]))
+            primary_row, primary_entry, _ = items[0]
+            fallback_entry = primary_entry or next(
+                (entry for _, entry, _ in items if entry is not None),
+                None,
+            )
+            lanes: list[dict[str, Any]] = []
+            for lane_row, lane_entry, lane_name in items:
+                lanes.append(
+                    {
+                        "lane": lane_name,
+                        "worker_id": lane_row["worker_id"],
+                        "status": lane_row["status"],
+                        "healthy": row_is_healthy(lane_row),
+                        "started_at": _parse_telemetry_utc(lane_row["started_at"]),
+                        "last_seen_at": _parse_telemetry_utc(lane_row["last_seen_at"]),
+                        "age_seconds": row_age(lane_row),
+                        "current_job_id": lane_row["current_job_id"],
+                        "lease_seconds": (lane_entry.get("lease_seconds") if lane_entry else None),
+                        "triggers": lane_entry.get("triggers") if lane_entry else None,
+                    }
+                )
+            primary_healthy = row_is_healthy(primary_row)
+            sqlite_status = (
+                self._read_worker_sqlite_status(primary_row) if primary_healthy else None
+            )
+            result: dict[str, Any] = {
+                "worker_id": primary_row["worker_id"],
+                "status": primary_row["status"],
+                "started_at": _parse_telemetry_utc(primary_row["started_at"]),
+                "last_seen_at": _parse_telemetry_utc(primary_row["last_seen_at"]),
+                "current_job_id": primary_row["current_job_id"],
+                "worker_version": primary_row["worker_version"],
+                "pid": primary_row["pid"],
+                "host": primary_row["host"],
+                "age_seconds": row_age(primary_row),
+                "healthy": primary_healthy,
+                "sqlite": sqlite_status,
+                "version": fallback_entry.get("version") if fallback_entry else None,
+                "git_commit": fallback_entry.get("git_commit") if fallback_entry else None,
+                "build_time": fallback_entry.get("build_time") if fallback_entry else None,
+                "lease_seconds": (fallback_entry.get("lease_seconds") if fallback_entry else None),
+                "lanes": lanes,
+            }
+            if primary_row["worker_version"] == LIVE_LANE_WORKER_VERSION:
+                live_lane = next((item for item in lanes if item["lane"] == "live"), None)
+                result["live_status"] = live_lane["status"] if live_lane is not None else "missing"
+                result["live_healthy"] = bool(live_lane["healthy"]) if live_lane else False
+                result["healthy"] = bool(result["healthy"] and result["live_healthy"])
+            workers.append(result)
+        return workers
+
     def worker_health(
         self, *, max_age_seconds: int = _WORKER_HEARTBEAT_MAX_AGE_SECONDS
     ) -> dict[str, Any] | None:
@@ -765,7 +1102,7 @@ class SqliteJobQueue:
         now = _now()
 
         def age(heartbeat: Any) -> float | None:
-            last_seen = _parse(heartbeat["last_seen_at"])
+            last_seen = _parse_telemetry_utc(heartbeat["last_seen_at"])
             return max(0.0, (now - last_seen).total_seconds()) if last_seen is not None else None
 
         def healthy(heartbeat: Any) -> bool:
@@ -779,8 +1116,8 @@ class SqliteJobQueue:
         result = {
             "worker_id": row["worker_id"],
             "status": row["status"],
-            "started_at": _parse(row["started_at"]),
-            "last_seen_at": _parse(row["last_seen_at"]),
+            "started_at": _parse_telemetry_utc(row["started_at"]),
+            "last_seen_at": _parse_telemetry_utc(row["last_seen_at"]),
             "current_job_id": row["current_job_id"],
             "worker_version": row["worker_version"],
             "pid": row["pid"],
@@ -794,6 +1131,39 @@ class SqliteJobQueue:
             result["live_healthy"] = healthy(live)
             result["healthy"] = result["healthy"] and result["live_healthy"]
         return result
+
+    def workers_health(
+        self, *, max_age_seconds: int = _WORKER_HEARTBEAT_MAX_AGE_SECONDS
+    ) -> list[dict[str, Any]]:
+        """Return active worker groups with per-lane heartbeat and build metadata."""
+
+        with self.database.read() as connection:
+            rows = connection.execute(
+                "SELECT * FROM worker_heartbeats "
+                "ORDER BY CASE WHEN status = 'stopped' THEN 1 ELSE 0 END, "
+                "CASE WHEN worker_id LIKE '%-analysis' OR worker_id LIKE '%-live' "
+                "THEN 1 ELSE 0 END, "
+                "last_seen_at DESC, worker_id ASC"
+            ).fetchall()
+        groups = self._build_worker_groups(rows, max_age_seconds=max_age_seconds)
+        if not groups:
+            return []
+
+        def group_sort_key(group: dict[str, Any]) -> tuple[int, int, float, str]:
+            stopped_rank = 1 if group.get("status") == "stopped" else 0
+            last_seen = group.get("last_seen_at")
+            if isinstance(last_seen, datetime):
+                return (
+                    stopped_rank,
+                    0,
+                    -last_seen.timestamp(),
+                    str(group.get("worker_id") or ""),
+                )
+            return (stopped_rank, 1, 0.0, str(group.get("worker_id") or ""))
+
+        groups = sorted(groups, key=group_sort_key)
+        non_stopped = [group for group in groups if group.get("status") != "stopped"]
+        return non_stopped if non_stopped else groups[:1]
 
     def cancel(self, job_id: str, *, reason: str = "cancelled by operator") -> JobRecord:
         """Cancel a queued job or request cancellation at the next stage boundary."""

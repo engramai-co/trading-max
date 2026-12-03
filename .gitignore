@@ -56,6 +56,7 @@ dist/
 build/
 apps/web/.run/
 apps/web/tsconfig.tsbuildinfo
+/.build-info.json
 
 runtime/
 data/

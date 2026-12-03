@@ -1,7 +1,5 @@
 import { privateJsonResponse } from "@/lib/backend-proxy";
-import { loadHealthDetails } from "@/lib/health-server";
-
-import { webBuildId } from "@/lib/web-build";
+import { loadHealthDetails, webComponentRuntimeStatus } from "@/lib/health-server";
 
 export const dynamic = "force-dynamic";
 
@@ -10,5 +8,6 @@ export async function GET(request: Request) {
     signal: request.signal,
     includeOutcomes: request.headers.get("x-health-outcomes") !== "omit",
   });
-  return privateJsonResponse({ ...details, buildId: webBuildId || undefined }, { status: 200 });
+  const buildId = webComponentRuntimeStatus()?.buildId || undefined;
+  return privateJsonResponse({ ...details, buildId }, { status: 200 });
 }

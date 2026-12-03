@@ -5627,6 +5627,7 @@ export interface components {
         HealthResponse: {
             /** Activejobid */
             activeJobId?: string | null;
+            api?: components["schemas"]["RuntimeComponentStatus"] | null;
             /** Artifactageseconds */
             artifactAgeSeconds?: number | null;
             /** Bootstraperror */
@@ -5639,6 +5640,8 @@ export interface components {
             queue?: {
                 [key: string]: unknown;
             };
+            /** Queuelanes */
+            queueLanes?: components["schemas"]["QueueLaneHealth"][];
             /**
              * Service
              * @default trading_max-api
@@ -5650,7 +5653,10 @@ export interface components {
              * @enum {string}
              */
             status: "ok" | "degraded";
+            web?: components["schemas"]["RuntimeComponentStatus"] | null;
             worker?: components["schemas"]["WorkerHealth"] | null;
+            /** Workers */
+            workers?: components["schemas"]["WorkerHealth"][];
             /** Writeauthenabled */
             writeAuthEnabled: boolean;
         };
@@ -7804,6 +7810,28 @@ export interface components {
             /** Reason Code */
             reason_code?: string | null;
         };
+        /**
+         * QueueLaneHealth
+         * @description Queued and running counts plus oldest queued age per worker lane.
+         */
+        QueueLaneHealth: {
+            /** Lane */
+            lane: string;
+            /** Oldestqueuedageseconds */
+            oldestQueuedAgeSeconds?: number | null;
+            /** Oldestqueuedat */
+            oldestQueuedAt?: string | null;
+            /**
+             * Queued
+             * @default 0
+             */
+            queued: number;
+            /**
+             * Running
+             * @default 0
+             */
+            running: number;
+        };
         /** QuoteSnapshot */
         QuoteSnapshot: {
             /** Asof */
@@ -9573,6 +9601,22 @@ export interface components {
             rangedResultGbp?: number | null;
             /** Resultgbp */
             resultGbp?: number | null;
+        };
+        /**
+         * RuntimeComponentStatus
+         * @description Build and process identity for a running service component.
+         */
+        RuntimeComponentStatus: {
+            /** Buildid */
+            buildId?: string | null;
+            /** Buildtime */
+            buildTime?: string | null;
+            /** Gitcommit */
+            gitCommit?: string | null;
+            /** Startedat */
+            startedAt?: string | null;
+            /** Version */
+            version?: string | null;
         };
         /**
          * SavedModelReference
@@ -11465,14 +11509,22 @@ export interface components {
         WorkerHealth: {
             /** Age Seconds */
             age_seconds?: number | null;
+            /** Build Time */
+            build_time?: string | null;
             /** Current Job Id */
             current_job_id?: string | null;
+            /** Git Commit */
+            git_commit?: string | null;
             /** Healthy */
             healthy: boolean;
             /** Host */
             host?: string | null;
+            /** Lanes */
+            lanes?: components["schemas"]["WorkerLaneHealth"][];
             /** Last Seen At */
             last_seen_at?: string | null;
+            /** Lease Seconds */
+            lease_seconds?: number | null;
             /** Live Healthy */
             live_healthy?: boolean | null;
             /** Live Status */
@@ -11484,10 +11536,40 @@ export interface components {
             started_at?: string | null;
             /** Status */
             status?: string | null;
+            /** Version */
+            version?: string | null;
             /** Worker Id */
             worker_id?: string | null;
             /** Worker Version */
             worker_version?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * WorkerLaneHealth
+         * @description Heartbeat and lease telemetry for a single worker execution lane.
+         */
+        WorkerLaneHealth: {
+            /** Age Seconds */
+            age_seconds?: number | null;
+            /** Current Job Id */
+            current_job_id?: string | null;
+            /** Healthy */
+            healthy: boolean;
+            /** Lane */
+            lane: string;
+            /** Last Seen At */
+            last_seen_at?: string | null;
+            /** Lease Seconds */
+            lease_seconds?: number | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Triggers */
+            triggers?: string[] | null;
+            /** Worker Id */
+            worker_id: string;
         } & {
             [key: string]: unknown;
         };

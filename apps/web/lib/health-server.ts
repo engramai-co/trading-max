@@ -1,6 +1,12 @@
 import "server-only";
 
 import { backendFetch, backendUrl } from "@/lib/backend";
+import {
+  webBuildCommit,
+  webBuildId,
+  webBuildTime,
+  webBuildVersion,
+} from "@/lib/web-build";
 import type {
   HealthDetails,
   HealthProbeError,
@@ -8,8 +14,58 @@ import type {
   JobListResponse,
   ReadinessResponse,
   RefreshState,
+  RuntimeComponentStatus,
   JobOutcomes,
 } from "@/lib/types";
+
+const SERVER_STARTED_AT = new Date(
+  Date.now() - Math.max(0, typeof process.uptime === "function" ? process.uptime() : 0) * 1000,
+).toISOString();
+
+function cleanBuildField(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
+export function webComponentRuntimeStatus(): RuntimeComponentStatus | null {
+  const embeddedBuildId = cleanBuildField(webBuildId);
+  const embeddedVersion = cleanBuildField(webBuildVersion);
+  const embeddedCommit = cleanBuildField(webBuildCommit);
+  const embeddedBuildTime = cleanBuildField(webBuildTime);
+  const hasEmbeddedBuild =
+    process.env.NODE_ENV === "production" ||
+    Boolean(embeddedBuildId || embeddedCommit || embeddedBuildTime);
+
+  const version = hasEmbeddedBuild
+    ? embeddedVersion
+    : embeddedVersion ??
+      cleanBuildField(process.env.NEXT_PUBLIC_TRADING_MAX_WEB_VERSION) ??
+      cleanBuildField(process.env.TRADING_MAX_BUILD_VERSION);
+  const gitCommit = hasEmbeddedBuild
+    ? embeddedCommit
+    : embeddedCommit ??
+      cleanBuildField(process.env.NEXT_PUBLIC_TRADING_MAX_WEB_COMMIT) ??
+      cleanBuildField(process.env.TRADING_MAX_BUILD_COMMIT);
+  const buildTime = hasEmbeddedBuild
+    ? embeddedBuildTime
+    : embeddedBuildTime ??
+      cleanBuildField(process.env.NEXT_PUBLIC_TRADING_MAX_WEB_BUILD_TIME) ??
+      cleanBuildField(process.env.TRADING_MAX_BUILD_TIME);
+  const buildId = hasEmbeddedBuild
+    ? embeddedBuildId
+    : embeddedBuildId ?? cleanBuildField(process.env.NEXT_PUBLIC_TRADING_MAX_WEB_BUILD_ID);
+
+  if (!version && !gitCommit && !buildTime && !buildId) {
+    return null;
+  }
+  return {
+    version,
+    gitCommit,
+    buildTime,
+    startedAt: SERVER_STARTED_AT,
+    buildId,
+  };
+}
 
 type Probe<T> =
   | { ok: true; data: T }
@@ -63,12 +119,14 @@ async function probe<T>(
 }
 
 function unavailableDetails(checkedAt: string): HealthDetails {
+  const web = webComponentRuntimeStatus();
   return {
     checkedAt,
     health: null,
     readiness: null,
     refresh: null,
     jobs: [],
+    ...(web ? { web } : {}),
     errors: [{ scope: "backend", status: null, detail: "Portfolio backend is not configured" }],
   };
 }
@@ -98,15 +156,23 @@ export async function loadHealthDetails({
     .filter((result): result is { ok: false; error: HealthProbeError } => !result.ok)
     .map((result) => result.error);
   const jobPayload = jobsResult.ok ? jobsResult.data : undefined;
+  const web = webComponentRuntimeStatus();
+  const healthData = health.ok
+    ? web
+      ? { ...health.data, web }
+      : health.data
+    : null;
+  const resolvedWeb = web ?? healthData?.web;
   return {
     checkedAt,
-    health: health.ok ? health.data : null,
+    health: healthData,
     readiness: readiness.ok ? readiness.data : null,
     refresh: refresh.ok ? refresh.data : null,
     jobs: jobPayload?.jobs ?? [],
     latestTerminalJobs: Array.isArray(jobPayload?.latestTerminalJobs) ? jobPayload.latestTerminalJobs : undefined,
     // A supplementary probe does not affect the aggregate service status.
     outcomes: outcomes && (outcomes.ok ? outcomes.data : null),
+    ...(resolvedWeb ? { web: resolvedWeb } : {}),
     errors,
   };
 }

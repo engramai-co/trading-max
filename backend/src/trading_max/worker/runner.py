@@ -13,6 +13,7 @@ from contextlib import suppress
 from trading_max.application import StageContext, StageRegistry, StageResult
 from trading_max.application.errors import PublicationCancelled, StageExecutionError, WorkerShutdown
 from trading_max.domain.contracts import JobRecord, JobStatus, StageStatus
+from trading_max.infrastructure.build_info import RuntimeBuildInfo, get_runtime_build_info
 from trading_max.infrastructure.job_queue import (
     LIVE_LANE_WORKER_VERSION,
     AccountEvidence,
@@ -61,6 +62,7 @@ class DurableWorker:
         stop_event: threading.Event | None = None,
         account_evidence: Callable[[JobRecord, tuple[str, ...]], dict[str, AccountEvidence]]
         | None = None,
+        build_info: RuntimeBuildInfo | None = None,
     ) -> None:
         self.queue = queue
         self.registry = registry
@@ -79,9 +81,21 @@ class DurableWorker:
             if self.allowed_triggers == MAIN_LANE_TRIGGERS
             else "durable-worker-v1"
         )
+        if self.allowed_triggers == LIVE_LANE_TRIGGERS or self.worker_id.endswith("-live"):
+            lane = "live"
+        elif self.allowed_triggers == ANALYSIS_LANE_TRIGGERS or self.worker_id.endswith(
+            "-analysis"
+        ):
+            lane = "analysis"
+        else:
+            lane = "main"
         self.queue.register_worker(
             self.worker_id,
             worker_version=self.worker_version,
+            lease_seconds=self.lease_seconds,
+            lane=lane,
+            triggers=self.allowed_triggers,
+            build_info=build_info or get_runtime_build_info(),
         )
         self.queue.heartbeat_worker(self.worker_id, status="idle")
 

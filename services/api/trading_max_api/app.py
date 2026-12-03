@@ -22,7 +22,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.requests import Request
 from trading_max import __version__ as trading_max_version
-from trading_max.infrastructure import SqliteDatabase, get_sqlite_runtime_info
+from trading_max.infrastructure import (
+    SqliteDatabase,
+    get_runtime_build_info,
+    get_sqlite_runtime_info,
+)
 from trading_max.infrastructure.eodhd_index_prices import EodhdIndexPrices
 from trading_max.infrastructure.sector_universe import SectorUniverseProvider
 from trading_max.infrastructure.shared_market_prices import SharedMarketPrices
@@ -554,6 +558,15 @@ def create_app(
                 "sqlite_reason": sqlite_info.reason,
             },
         )
+        runtime_build = lifespan_app.state.build_info
+        logger.info(
+            "api runtime build",
+            extra={
+                "app_version": runtime_build.version,
+                "git_commit": runtime_build.git_commit,
+                "build_time": runtime_build.build_time,
+            },
+        )
         bootstrap_worker = None
         try:
             manifest = store.ensure_bootstrap()
@@ -739,6 +752,8 @@ def create_app(
     app.state.cached_research = cached_research
     app.state.cached_research_shell = cached_research_shell
     app.state.cached_research_lens = cached_research_lens
+    app.state.build_info = get_runtime_build_info()
+    app.state.started_at = datetime.now(UTC)
     app.state.bootstrap_error = None
     app.add_middleware(
         CORSMiddleware,

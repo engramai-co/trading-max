@@ -7,6 +7,7 @@ from .artifacts import (
     StoredArtifact,
     StoredBytes,
 )
+from .build_info import RuntimeBuildInfo, get_runtime_build_info
 from .fund_holdings import OfficialFundHoldingsProvider
 from .job_queue import ClaimedJob, SqliteJobQueue
 from .snapshots import SnapshotIntegrityError, SnapshotStore, StoredSnapshot
@@ -32,6 +33,7 @@ __all__ = [
     "ClaimedJob",
     "ContentAddressedArtifactStore",
     "OfficialFundHoldingsProvider",
+    "RuntimeBuildInfo",
     "SnapshotIntegrityError",
     "SnapshotStore",
     "SqliteDatabase",
@@ -44,6 +46,7 @@ __all__ = [
     "StoredSnapshot",
     "check_python_sqlite",
     "evaluate_sqlite_version",
+    "get_runtime_build_info",
     "get_sqlite_runtime_info",
     "parse_sqlite_version",
     "probe_python_sqlite",

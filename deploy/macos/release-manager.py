@@ -26,6 +26,7 @@ import tempfile
 import time
 import uuid
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -331,6 +332,7 @@ class Deployment:
         self.started_services: list[str] = []
         self.backup_manifest: str | None = None
         self.sqlite_runtime: dict[str, object] | None = None
+        self.build_info: dict[str, object] | None = None
 
     def run(
         self,
@@ -370,6 +372,7 @@ class Deployment:
                         "backupCheckpoint": getattr(self, "backup_checkpoint", None),
                         "backgroundBackup": getattr(self, "background_backup", None),
                         "sqlite": getattr(self, "sqlite_runtime", None),
+                        "build": getattr(self, "build_info", None),
                     },
                     indent=2,
                 )
@@ -400,6 +403,7 @@ class Deployment:
         self.run("git", "clone", "--no-hardlinks", "--no-checkout", self.active, self.candidate)
         self.run("git", "remote", "set-url", "origin", origin, cwd=self.candidate)
         self.run("git", "checkout", "--detach", self.target, cwd=self.candidate)
+        self._stamp_build_info()
         node = pin_node_runtime(
             self.candidate,
             node_source(self.active, self.environment.get("TRADING_MAX_NODE_BINARY")),
@@ -438,6 +442,29 @@ class Deployment:
             self.service / "toolchains/package-blobs",
             cwd=self.candidate,
         )
+
+    def _stamp_build_info(self) -> None:
+        version_path = self.candidate / "VERSION"
+        version = version_path.read_text(encoding="utf-8").strip() if version_path.is_file() else ""
+        rev_result = self.run("git", "rev-parse", "HEAD", cwd=self.candidate, capture=True)
+        git_commit = (rev_result.stdout or "").strip() or self.target
+        build_time = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+        payload = {
+            "version": version or None,
+            "git_commit": git_commit or None,
+            "build_time": build_time,
+        }
+        atomic_write(
+            self.candidate / ".build-info.json",
+            (json.dumps(payload, indent=2) + "\n").encode("utf-8"),
+            mode=0o644,
+        )
+        self.build_info = payload
+        if version:
+            self.environment["TRADING_MAX_BUILD_VERSION"] = version
+        if git_commit:
+            self.environment["TRADING_MAX_BUILD_COMMIT"] = git_commit
+        self.environment["TRADING_MAX_BUILD_TIME"] = build_time
 
     def capture_configuration(self) -> None:
         self.private.mkdir(parents=True, mode=0o700)

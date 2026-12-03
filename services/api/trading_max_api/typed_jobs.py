@@ -616,6 +616,9 @@ class TypedJobManager:
     def queue_health(self) -> dict[str, object]:
         return self.queue.queue_health()
 
+    def queue_lane_health(self) -> list[dict[str, object]]:
+        return self.queue.queue_lane_health()
+
     def outcomes(self, since: datetime) -> dict[str, object]:
         return self.queue.outcomes(since)
 
@@ -625,6 +628,9 @@ class TypedJobManager:
 
     def worker_health(self) -> dict[str, object] | None:
         return self.queue.worker_health()
+
+    def workers_health(self) -> list[dict[str, object]]:
+        return self.queue.workers_health()
 
     def _latest_account_metrics(self, profile: str) -> AccountSnapshotMetrics | None:
         """Load the latest broker position snapshot across supported layouts."""

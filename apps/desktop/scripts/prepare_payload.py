@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 from verify_distribution import MINIMUM_MACOS
@@ -187,9 +188,11 @@ def _build_staged_payload(args: argparse.Namespace, staged: Path) -> None:
     run(sys.executable, DESKTOP / "scripts/build_seed.py", seed)
     sqlite_runtime = validate_payload_python_sqlite(staged / "python/bin/python3.12")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    build_time = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
     info = {
         "product_version": (ROOT / "VERSION").read_text().strip(),
         "source_revision": revision,
+        "build_time": build_time,
         "runtime": "Tauri/WKWebView + Node 22 + Python 3.12",
         "data": "isolated synthetic demo or explicitly selected local workspace",
         "node_sha256": hashlib.sha256(args.node.read_bytes()).hexdigest(),

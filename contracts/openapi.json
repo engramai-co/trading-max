@@ -12648,6 +12648,16 @@
             ],
             "title": "Activejobid"
           },
+          "api": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RuntimeComponentStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "artifactAgeSeconds": {
             "anyOf": [
               {
@@ -12693,6 +12703,13 @@
             "title": "Queue",
             "type": "object"
           },
+          "queueLanes": {
+            "items": {
+              "$ref": "#/components/schemas/QueueLaneHealth"
+            },
+            "title": "Queuelanes",
+            "type": "array"
+          },
           "service": {
             "default": "trading_max-api",
             "title": "Service",
@@ -12716,6 +12733,16 @@
             "title": "Status",
             "type": "string"
           },
+          "web": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RuntimeComponentStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "worker": {
             "anyOf": [
               {
@@ -12725,6 +12752,13 @@
                 "type": "null"
               }
             ]
+          },
+          "workers": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerHealth"
+            },
+            "title": "Workers",
+            "type": "array"
           },
           "writeAuthEnabled": {
             "title": "Writeauthenabled",
@@ -19599,6 +19633,53 @@
         "title": "Quality",
         "type": "object"
       },
+      "QueueLaneHealth": {
+        "description": "Queued and running counts plus oldest queued age per worker lane.",
+        "properties": {
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "oldestQueuedAgeSeconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldestqueuedageseconds"
+          },
+          "oldestQueuedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldestqueuedat"
+          },
+          "queued": {
+            "default": 0,
+            "title": "Queued",
+            "type": "integer"
+          },
+          "running": {
+            "default": 0,
+            "title": "Running",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lane"
+        ],
+        "title": "QueueLaneHealth",
+        "type": "object"
+      },
       "QuoteSnapshot": {
         "additionalProperties": false,
         "properties": {
@@ -24724,6 +24805,69 @@
           }
         },
         "title": "RoundTripSummary",
+        "type": "object"
+      },
+      "RuntimeComponentStatus": {
+        "description": "Build and process identity for a running service component.",
+        "properties": {
+          "buildId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buildid"
+          },
+          "buildTime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buildtime"
+          },
+          "gitCommit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gitcommit"
+          },
+          "startedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startedat"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "title": "RuntimeComponentStatus",
         "type": "object"
       },
       "SavedModelReference": {
@@ -30223,6 +30367,17 @@
             ],
             "title": "Age Seconds"
           },
+          "build_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Time"
+          },
           "current_job_id": {
             "anyOf": [
               {
@@ -30233,6 +30388,17 @@
               }
             ],
             "title": "Current Job Id"
+          },
+          "git_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Commit"
           },
           "healthy": {
             "title": "Healthy",
@@ -30249,6 +30415,13 @@
             ],
             "title": "Host"
           },
+          "lanes": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerLaneHealth"
+            },
+            "title": "Lanes",
+            "type": "array"
+          },
           "last_seen_at": {
             "anyOf": [
               {
@@ -30260,6 +30433,17 @@
               }
             ],
             "title": "Last Seen At"
+          },
+          "lease_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lease Seconds"
           },
           "live_healthy": {
             "anyOf": [
@@ -30327,6 +30511,17 @@
             ],
             "title": "Status"
           },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
           "worker_id": {
             "anyOf": [
               {
@@ -30354,6 +30549,113 @@
           "healthy"
         ],
         "title": "WorkerHealth",
+        "type": "object"
+      },
+      "WorkerLaneHealth": {
+        "additionalProperties": true,
+        "description": "Heartbeat and lease telemetry for a single worker execution lane.",
+        "properties": {
+          "age_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Seconds"
+          },
+          "current_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Job Id"
+          },
+          "healthy": {
+            "title": "Healthy",
+            "type": "boolean"
+          },
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "lease_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lease Seconds"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "triggers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Triggers"
+          },
+          "worker_id": {
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lane",
+          "worker_id",
+          "healthy"
+        ],
+        "title": "WorkerLaneHealth",
         "type": "object"
       },
       "WorkspaceConfirmation": {
@@ -30634,7 +30936,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.97.11"
+    "version": "1.97.12"
   },
   "openapi": "3.1.0",
   "paths": {
