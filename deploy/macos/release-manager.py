@@ -530,19 +530,23 @@ def validate_sensitive_paths(state: Path, *, uid: int | None = None) -> None:
         os.close(secrets_fd)
 
 
-def _tighten_dir_fd(dir_fd: int, *, uid: int, label: str = "secrets") -> None:
+def _error_code(exc: BaseException) -> str:
+    """Name an error without echoing paths or file names from a private directory."""
+    if isinstance(exc, OSError) and exc.errno in errno.errorcode:
+        return errno.errorcode[exc.errno]
+    return type(exc).__name__
+
+
+def _tighten_dir_fd(dir_fd: int, *, uid: int, label: str = "private") -> None:
+    # Log fixed text and error codes only: names inside the credential directory are not logged.
+    del label
     try:
         st = os.fstat(dir_fd)
     except OSError as exc:
-        LOGGER.warning("skipping secrets directory %s: %s", label, exc)
+        LOGGER.warning("skipping a private directory: %s", _error_code(exc))
         return
     if st.st_uid != uid:
-        LOGGER.warning(
-            "skipping secrets directory %s: owner mismatch (uid %d != %d)",
-            label,
-            st.st_uid,
-            uid,
-        )
+        LOGGER.warning("skipping a private directory: owner mismatch")
         return
     current_dir_mode = stat.S_IMODE(st.st_mode)
     target_dir_mode = current_dir_mode & 0o700
@@ -550,11 +554,11 @@ def _tighten_dir_fd(dir_fd: int, *, uid: int, label: str = "secrets") -> None:
         try:
             os.fchmod(dir_fd, target_dir_mode)
         except OSError as exc:
-            LOGGER.warning("unable to tighten secrets directory %s: %s", label, exc)
+            LOGGER.warning("unable to tighten a private directory: %s", _error_code(exc))
     try:
         entries = os.listdir(dir_fd)
     except OSError as exc:
-        LOGGER.warning("unable to list secrets directory %s: %s", label, exc)
+        LOGGER.warning("unable to list a private directory: %s", _error_code(exc))
         return
     for name in entries:
         try:
@@ -562,7 +566,7 @@ def _tighten_dir_fd(dir_fd: int, *, uid: int, label: str = "secrets") -> None:
         except FileNotFoundError:
             continue
         except OSError as exc:
-            LOGGER.warning("skipping secrets entry %s: %s", name, exc)
+            LOGGER.warning("skipping a private entry: %s", _error_code(exc))
             continue
         if stat.S_ISLNK(entry_st.st_mode):
             continue
@@ -572,20 +576,15 @@ def _tighten_dir_fd(dir_fd: int, *, uid: int, label: str = "secrets") -> None:
             except FileNotFoundError:
                 continue
             except (OSError, RuntimeError) as exc:
-                LOGGER.warning("skipping secrets subdirectory %s: %s", name, exc)
+                LOGGER.warning("skipping a private subdirectory: %s", _error_code(exc))
                 continue
             try:
-                _tighten_dir_fd(child_fd, uid=uid, label=f"{label}/{name}")
+                _tighten_dir_fd(child_fd, uid=uid)
             finally:
                 os.close(child_fd)
         elif stat.S_ISREG(entry_st.st_mode):
             if entry_st.st_uid != uid:
-                LOGGER.warning(
-                    "skipping secrets file %s: owner mismatch (uid %d != %d)",
-                    name,
-                    entry_st.st_uid,
-                    uid,
-                )
+                LOGGER.warning("skipping a private file: owner mismatch")
                 continue
             current = stat.S_IMODE(entry_st.st_mode)
             target = current & 0o600
@@ -595,7 +594,7 @@ def _tighten_dir_fd(dir_fd: int, *, uid: int, label: str = "secrets") -> None:
                 except FileNotFoundError:
                     continue
                 except OSError as exc:
-                    LOGGER.warning("unable to tighten secrets file %s: %s", name, exc)
+                    LOGGER.warning("unable to tighten a private file: %s", _error_code(exc))
 
 
 def tighten_secrets_permissions(secrets_dir: Path, *, expected_uid: int | None = None) -> None:
@@ -606,13 +605,13 @@ def tighten_secrets_permissions(secrets_dir: Path, *, expected_uid: int | None =
     except FileNotFoundError:
         return
     except (OSError, RuntimeError) as exc:
-        LOGGER.warning("skipping secrets permission tightening for %s: %s", secrets_dir, exc)
+        LOGGER.warning("skipping private directory permission tightening: %s", _error_code(exc))
         return
     try:
-        _tighten_dir_fd(secrets_fd, uid=uid, label=str(secrets_dir))
+        _tighten_dir_fd(secrets_fd, uid=uid)
     except Exception as exc:
         LOGGER.warning(
-            "best-effort secrets permission tightening failed for %s: %s", secrets_dir, exc
+            "best-effort private directory permission tightening failed: %s", _error_code(exc)
         )
     finally:
         os.close(secrets_fd)

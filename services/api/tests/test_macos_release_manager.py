@@ -3740,13 +3740,14 @@ def test_tighten_secrets_permissions_is_best_effort_on_0000_subdirs_and_errors(
         assert stat.S_IMODE(secrets_dir.stat().st_mode) == 0o700
         assert stat.S_IMODE(sibling_env.stat().st_mode) == 0o600
         assert stat.S_IMODE(untraversable.stat().st_mode) == 0o000
-        assert "skipping secrets subdirectory sealed-subdir" in caplog.text
+        assert "skipping a private subdirectory: EACCES" in caplog.text
+        assert "sealed-subdir" not in caplog.text
 
         caplog.clear()
         with caplog.at_level("WARNING"):
             manager.tighten_secrets_permissions(symlinked_root)
         assert stat.S_IMODE(outside.stat().st_mode) == 0o755
-        assert "skipping secrets permission tightening" in caplog.text
+        assert "skipping private directory permission tightening" in caplog.text
     finally:
         untraversable.chmod(0o700)
 
@@ -3934,7 +3935,8 @@ def test_0000_secrets_subdirectory_does_not_fail_deploy_or_rollback_and_runs_bef
         assert stat.S_IMODE(sibling_loose.stat().st_mode) == 0o600
         assert stat.S_IMODE(host.env_file.stat().st_mode) == 0o400
         assert stat.S_IMODE(untraversable.stat().st_mode) == 0o000
-        assert "skipping secrets subdirectory untraversable-subdir" in caplog.text
+        assert "skipping a private subdirectory: EACCES" in caplog.text
+        assert "untraversable-subdir" not in caplog.text
         assert host.events.index("tighten-secrets") < host.events.index("stop")
         assert not (
             host.events.index("stop")
@@ -4055,7 +4057,7 @@ def test_rollback_succeeds_when_secrets_root_fchmod_returns_eperm_and_never_retr
     assert "restore-services" in host.events
     assert json.loads(host.record.read_text())["phase"] == "rolled-back"
     assert stat.S_IMODE(host.env_file.stat().st_mode) == 0o400
-    assert "unable to tighten secrets directory" in caplog.text
+    assert "unable to tighten a private directory: EPERM" in caplog.text
     assert len(root_fchmod_events) == 1
     stop_idx = len(host.events) - 1 - host.events[::-1].index("stop")
     assert all(idx <= stop_idx for idx in root_fchmod_events)
