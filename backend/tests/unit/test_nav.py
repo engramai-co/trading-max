@@ -100,3 +100,77 @@ def test_appending_to_ineligible_history_keeps_performance_suppressed() -> None:
     row = list(csv.DictReader(io.StringIO(result.decode())))[-1]
     assert row["DailyReturn"] == row["TWRWealth"] == row["Drawdown"] == ""
     assert row["PerformanceStatus"] == "unverified_broker_observation_time"
+
+
+def test_append_valuation_preserves_broker_total_and_records_explicit_residual() -> None:
+    text = HEADER + "2026-08-01,10,90,100,0,0,,,\n"
+    result = append_valuation(
+        text,
+        date="2026-08-02",
+        value="110.03",
+        cash="50.00",
+        invested="60.00",
+        validate_components=True,
+    )
+    row = list(csv.DictReader(io.StringIO(result.decode())))[-1]
+    assert row["CashGBP"] == "50.00000000"
+    assert row["MarketValueGBP"] == "60.00000000"
+    assert row["SyntheticNAVGBP"] == "110.03000000"
+    assert row["BrokerResidualGBP"] == "0.03000000"
+
+
+def test_append_valuation_serializes_high_precision_decimals_losslessly() -> None:
+    text = HEADER + "2026-08-01,10,90,100,0,0,,,\n"
+    result = append_valuation(
+        text,
+        date="2026-08-02",
+        value="100.000012",
+        cash="40.050012006",
+        invested="60",
+        observed_at="2026-08-02T20:00:00Z",
+        validate_components=True,
+    )
+    row = list(csv.DictReader(io.StringIO(result.decode())))[-1]
+    assert row["CashGBP"] == "40.050012006"
+    assert row["MarketValueGBP"] == "60.00000000"
+    assert row["SyntheticNAVGBP"] == "100.00001200"
+    assert row["BrokerResidualGBP"] == "-0.050000006"
+
+
+@pytest.mark.parametrize(
+    ("value", "cash", "invested", "accepted"),
+    [
+        ("10.00", "1.05", "8.97", True),
+        ("10.00", "1.0501", "8.97", False),
+        ("100.00", "40.05", "60.00", True),
+        ("100.00", "40.0501", "60.00", False),
+    ],
+)
+def test_append_valuation_component_validation_matches_shared_boundaries(
+    value: str,
+    cash: str,
+    invested: str,
+    accepted: bool,
+) -> None:
+    text = HEADER + "2026-08-01,10,90,100,0,0,,,\n"
+    if accepted:
+        result = append_valuation(
+            text,
+            date="2026-08-02",
+            value=value,
+            cash=cash,
+            invested=invested,
+            validate_components=True,
+        )
+        row = list(csv.DictReader(io.StringIO(result.decode())))[-1]
+        assert float(row["SyntheticNAVGBP"]) == float(value)
+    else:
+        with pytest.raises(ValueError, match="broker valuation components do not reconcile"):
+            append_valuation(
+                text,
+                date="2026-08-02",
+                value=value,
+                cash=cash,
+                invested=invested,
+                validate_components=True,
+            )

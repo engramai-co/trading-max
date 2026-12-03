@@ -251,3 +251,73 @@ def test_abandoned_manifest_is_hidden_from_snapshot_history(tmp_path: Path) -> N
     assert [snapshot.manifest.run_id for snapshot in store.list()] == [previous.manifest.run_id]
     with pytest.raises(FileNotFoundError):
         store.load(abandoned.manifest.run_id)
+
+
+def test_collect_artifact_ids_streams_deduplicates_and_hides_abandoned_manifests(
+    tmp_path: Path,
+) -> None:
+    from datetime import UTC, datetime
+
+    from trading_max.infrastructure import ContentAddressedArtifactStore
+
+    artifacts = ContentAddressedArtifactStore(tmp_path / "artifacts", storage_mode="compressed")
+    store = SnapshotStore(tmp_path, artifacts=artifacts)
+
+    raw_ref = artifacts.put_json(
+        key="raw/trading212/invest.json",
+        payload={"ok": 1},
+        as_of="2026-01-09",
+    ).ref
+    no_as_of_ref = artifacts.put_json(
+        key="account/invest.json",
+        payload={"ok": 2},
+    ).ref
+    unrelated_ref = artifacts.put_json(
+        key="research/other.json",
+        payload={"ok": 3},
+        as_of="2026-01-09",
+    ).ref
+    abandoned_ref = artifacts.put_json(
+        key="raw/trading212/invest.json",
+        payload={"ok": "abandoned"},
+        as_of="2026-01-09",
+    ).ref
+
+    t1 = datetime(2026, 1, 9, 20, 0, tzinfo=UTC)
+    t2 = datetime(2026, 1, 10, 20, 0, tzinfo=UTC)
+    store.publish(
+        scope="accounts",
+        source="run-1",
+        artifacts=[raw_ref, no_as_of_ref, unrelated_ref],
+        created_at=t1,
+    )
+    store.publish(
+        scope="accounts",
+        source="run-2",
+        artifacts=[raw_ref, unrelated_ref],
+        created_at=t2,
+    )
+    pointer = store.latest_path.read_bytes()
+    abandoned = store.publish(
+        scope="accounts",
+        source="abandoned",
+        artifacts=[abandoned_ref],
+        created_at=t2,
+    )
+    abandoned.path.with_name(".pending-publication").touch()
+    store.latest_path.write_bytes(pointer)
+
+    corrupt_dir = store.snapshots_root / "20260111T000000-000000Z-corrupt"
+    corrupt_dir.mkdir(parents=True, exist_ok=True)
+    (corrupt_dir / "manifest.json").write_bytes(b"{not-valid-json")
+
+    collected = store.collect_artifact_ids(
+        dates_by_key={
+            "raw/trading212/invest.json": {"2026-01-09"},
+            "account/invest.json": {"2026-01-09"},
+        }
+    )
+    assert collected == {
+        ("raw/trading212/invest.json", "2026-01-09"): [raw_ref.artifact_id],
+        ("account/invest.json", "2026-01-09"): [no_as_of_ref.artifact_id],
+    }
