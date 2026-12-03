@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.15] - 2026-12-03
+
+### Fixed
+
+- Every background backup run now leaves exactly one status record, including runs that end with an unexpected error, a lock conflict or an interruption, so a failing backup queue can no longer go silent. Each record carries its own run ID and is written as one complete line, so overlapping runs cannot interleave their records.
+- A failure to write the status record no longer hides the run's own result or exit code, and a failure to read the previous status keeps the last successful record.
+
 ## [1.97.14] - 2026-12-03
 
 ### Fixed

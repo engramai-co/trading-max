@@ -127,6 +127,16 @@ maintenance pass remains pending and resumes without capturing another backup.
 Bounded unfinished packing/retention is also retried by the existing 15-minute
 job, without waiting another day or producing another recovery point.
 
+`deploy/macos/backup.sh` `exec`s `tools/manage_backups.py background` directly in
+repository mode. Once Python is running the CLI, every background exit path
+emits one JSON status record with its `runId` to stdout (`backup.log`) and
+persists `background-status.json` under the background lock when initialization
+succeeds (keeping the prior success record intact if reading
+`background-status.json` fails). A Python startup failure before the CLI runs
+leaves no status record in `backup.log` or `background-status.json`; the failure
+appears in `backup.error.log` and surfaces as a stale backup on the status page
+(`/health`) after 24 hours.
+
 A deployment request asks background work to yield at a safe file boundary.
 The deployment lock wait is bounded to 30 seconds. An active deployment defers
 new background work; after health acceptance, a brief startup wait allows the
