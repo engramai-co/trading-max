@@ -13,7 +13,7 @@ import stat
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .backup_repository import atomic_json
+from .infrastructure.durable_files import atomic_json
 
 DEFAULT_BUDGET_BYTES = 5_000_000_000
 DEFAULT_CACHE_BYTES = 64_000_000

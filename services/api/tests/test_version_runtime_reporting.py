@@ -334,7 +334,7 @@ def test_release_manager_build_stamps_ignored_build_info_and_propagates_web_env(
         "time": stamped["build_time"],
     }
 
-    # Verify the root .gitignore excludes .build-info.json so ServiceRetention clean checks pass.
+    # Verify the root .gitignore excludes .build-info.json so release checkouts stay clean.
     repo_root = Path(__file__).resolve().parents[3]
     git_bin = shutil.which("git")
     assert git_bin is not None

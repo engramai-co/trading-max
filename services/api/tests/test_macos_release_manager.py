@@ -207,10 +207,6 @@ class SimulatedHost(manager.Deployment):
         assert not self.running
         self.check("capture-models")
 
-    def backup(self) -> None:
-        assert self.running
-        self.check("backup")
-
     def activate(self) -> None:
         super().activate()
         self.check("activate")
@@ -237,9 +233,6 @@ class SimulatedHost(manager.Deployment):
     def smoke(self) -> None:
         self.check("smoke")
 
-    def queue_backup(self) -> None:
-        self.check("queue-backup")
-
 
 @pytest.mark.parametrize(
     "failure",
@@ -248,7 +241,6 @@ class SimulatedHost(manager.Deployment):
         "capture",
         "stop",
         "capture-models",
-        "backup",
         "activate",
         "configure",
         "migrate",
@@ -267,7 +259,7 @@ def test_failed_upgrade_restores_complete_runtime_without_rebuilding(tmp_path: P
     assert host.events.count("build") == 1
     record = json.loads(host.record.read_text())
     assert record["phase"] == (
-        "failed-before-cutover" if failure in {"build", "capture", "backup"} else "rolled-back"
+        "failed-before-cutover" if failure in {"build", "capture"} else "rolled-back"
     )
     if failure in {"migrate", "start", "health", "smoke"}:
         assert "compatible migration" in (host.state / "trading_max.db").read_text()
@@ -280,12 +272,77 @@ def test_success_retains_old_build_and_recovery_uses_it(tmp_path: Path):
     assert host.app.resolve() == host.candidate
     assert (host.previous / "build").read_text() == "old installed runtime"
     assert json.loads(host.record.read_text())["phase"] == "healthy"
-    assert host.events.index("backup") < host.events.index("stop")
-    assert host.events.index("queue-backup") > host.events.index("smoke")
     host.rollback()
     assert host.app.resolve() == host.previous
     assert host.events.count("build") == 1
     assert "compatible migration" in (host.state / "trading_max.db").read_text()
+
+
+@pytest.mark.parametrize("legacy", ["loaded", "unloaded", "absent", "symlink", "folder"])
+def test_stop_retires_the_legacy_backup_agent(tmp_path: Path, caplog, legacy: str):
+    host = SimulatedHost(tmp_path)
+    plist = host.agents / "com.engram.trading-max-backup.plist"
+    elsewhere = tmp_path / "elsewhere.plist"
+    elsewhere.write_bytes(b"synthetic")
+    if legacy == "symlink":
+        plist.symlink_to(elsewhere)
+    elif legacy == "folder":
+        plist.mkdir()
+    elif legacy != "absent":
+        plist.write_bytes(b"synthetic")
+    calls = []
+
+    def launchctl(*args, **kwargs):
+        calls.append(args)
+        loaded = args[1] == "print" and args[2].endswith("-backup") and legacy == "loaded"
+        return subprocess.CompletedProcess(args, 0 if loaded else 113, stdout="")
+
+    host.run = launchctl
+    with caplog.at_level("WARNING"):
+        manager.Deployment.stop(host)
+    booted = [args[2] for args in calls if args[1] == "bootout"]
+    expected = [f"gui/{host.uid}/com.engram.trading-max-backup"] if legacy == "loaded" else []
+    assert booted == expected
+    kept = legacy in {"symlink", "folder"}
+    assert plist.is_symlink() == (legacy == "symlink")
+    assert plist.exists() == kept
+    assert elsewhere.read_bytes() == b"synthetic"
+    assert ("left the legacy backup agent in place" in caplog.text) == kept
+
+
+@pytest.mark.parametrize("phase", ["backing-up", "preflight-backup"])
+def test_recovering_an_older_record_never_restores_the_backup_agent(tmp_path, monkeypatch, phase):
+    service = tmp_path / "service"
+    (service / "deployments").mkdir(parents=True)
+    state = tmp_path / "state"
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(service / "app"))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state))
+    record = service / "deployments/older.json"
+    record.write_text(
+        json.dumps(
+            {
+                "phase": phase,
+                "target": "a" * 40,
+                "app": str(service / "app"),
+                "candidate": str(service / "releases/new"),
+                "previous": str(service / "releases/old"),
+                "originalActive": str(service / "releases/old"),
+                "state": str(state),
+                "privateBackup": str(state / "secrets/deployment-backups/older"),
+                "loadedServices": ["api", "web", "worker", "backup"],
+                "backupManifest": "synthetic",
+            }
+        )
+    )
+    restored = []
+    monkeypatch.setattr(
+        manager.Deployment, "rollback", lambda self: restored.append(self.started_services)
+    )
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(record)])
+    assert manager.main() == 0
+    # preflight-backup was written before any service stopped, so nothing is rolled back.
+    assert restored == ([] if phase == "preflight-backup" else [["api", "web", "worker"]])
 
 
 def test_pointer_switch_does_not_relocate_previous_symlink_target(tmp_path: Path):
@@ -476,23 +533,6 @@ def test_trim_refuses_incomplete_or_external_runtime_before_removing_anything(tm
         manager.trim_build_dependencies(tmp_path)
     assert (web / "node_modules/build-only/data").is_file()
     assert (web / ".next/cache/compiler").is_file()
-
-
-def test_background_launch_failure_keeps_healthy_release_and_durable_queue(tmp_path):
-    host = SimulatedHost(tmp_path)
-    host.queue_backup = lambda: manager.Deployment.queue_backup(host)
-
-    def failed_launch(*args, **kwargs):
-        assert args[:2] == ("launchctl", "kickstart")
-        raise OSError("synthetic launchd unavailable")
-
-    host.run = failed_launch
-    host.execute()
-    record = json.loads(host.record.read_text())
-    assert record["phase"] == "healthy"
-    assert record["backgroundBackup"] == "queued-for-retry"
-    assert host.app.resolve() == host.candidate
-    assert "restore-services" not in host.events
 
 
 def test_deployment_request_is_removed_after_lock_failure(tmp_path, monkeypatch):
@@ -1190,35 +1230,35 @@ def test_rotate_launchd_logs_keeps_open_writer_stream_lossless_and_fresh_launchd
 ) -> None:
     log_dir = tmp_path / "logs"
     log_dir.mkdir()
-    backup_log = log_dir / "backup.log"
+    web_error_log = log_dir / "web.error.log"
 
-    writer_fd = os.open(backup_log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    writer_fd = os.open(web_error_log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     try:
         os.fchmod(writer_fd, 0o600)
-        before_bytes = b"backup-before-rotate\n" * 20
+        before_bytes = b"web-error-before-rotate\n" * 20
         os.write(writer_fd, before_bytes)
-        original_inode = backup_log.stat().st_ino
+        original_inode = web_error_log.stat().st_ino
 
         summary = manager.rotate_launchd_logs(log_dir, threshold_bytes=100, keep=3)
-        assert summary["rotated"] == ["backup.log"]
-        assert backup_log.exists()
-        assert backup_log.read_bytes() == b""
-        assert stat.S_IMODE(backup_log.stat().st_mode) == 0o600
-        recreated_inode = backup_log.stat().st_ino
+        assert summary["rotated"] == ["web.error.log"]
+        assert web_error_log.exists()
+        assert web_error_log.read_bytes() == b""
+        assert stat.S_IMODE(web_error_log.stat().st_mode) == 0o600
+        recreated_inode = web_error_log.stat().st_ino
         assert recreated_inode != original_inode
 
-        rotated = log_dir / "backup.log.1"
+        rotated = log_dir / "web.error.log.1"
         assert rotated.stat().st_ino == original_inode
         assert stat.S_IMODE(rotated.stat().st_mode) == 0o600
 
-        during_bytes = b"backup-still-open-after-rename\n" * 5
+        during_bytes = b"web-error-still-open-after-rename\n" * 5
         os.write(writer_fd, during_bytes)
     finally:
         os.close(writer_fd)
 
     # Simulate launchd reopening StandardOutPath with O_APPEND and default 0644 umask:
     # the pre-created 0600 placeholder keeps its stricter 0600 mode and new inode.
-    launchd_fd = os.open(backup_log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    launchd_fd = os.open(web_error_log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     try:
         fresh_bytes = b"fresh-launchd-start\n"
         os.write(launchd_fd, fresh_bytes)
@@ -1227,9 +1267,9 @@ def test_rotate_launchd_logs_keeps_open_writer_stream_lossless_and_fresh_launchd
 
     assert rotated.read_bytes() == before_bytes + during_bytes
     assert b"\x00" not in rotated.read_bytes()
-    assert backup_log.read_bytes() == fresh_bytes
-    assert backup_log.stat().st_ino == recreated_inode
-    assert stat.S_IMODE(backup_log.stat().st_mode) == 0o600
+    assert web_error_log.read_bytes() == fresh_bytes
+    assert web_error_log.stat().st_ino == recreated_inode
+    assert stat.S_IMODE(web_error_log.stat().st_mode) == 0o600
 
 
 def test_rotate_launchd_logs_errors_never_fail_deploy_or_block_other_logs(
@@ -1443,16 +1483,6 @@ def test_deploy_rotates_exact_installed_plist_paths_independent_of_jsonl_log_dir
             }
         )
     )
-    (host.agents / "com.engram.trading-max-backup.plist").write_bytes(
-        plistlib.dumps(
-            {
-                "Label": "com.engram.trading-max-backup",
-                "StandardOutPath": str(plist_dir / "../escaped/backup.log"),
-                "StandardErrorPath": "__TRADING_MAX_HOME__/Library/Logs/Trading Max/backup.error.log",
-            }
-        )
-    )
-
     api_payload = b"plist-api-stdout\n" * 30
     (plist_dir / "api.log").write_bytes(api_payload)
     (plist_dir / "api.log").chmod(0o600)
@@ -1510,10 +1540,9 @@ def test_deploy_rotates_exact_installed_plist_paths_independent_of_jsonl_log_dir
     assert not (jsonl_dir / "api.log.1").exists()
     assert "label mismatch" in caplog.text
     assert "must be absolute file" in caplog.text
-    assert "relative traversal segment" in caplog.text
-    assert "unexpanded path" in caplog.text
 
-    # Also verify pre-stop plist validation rejects disallowed suffixes, secrets paths, and symlinked log parents.
+    # Also verify pre-stop plist validation rejects disallowed suffixes, secrets paths,
+    # symlinked log parents, traversal segments and unexpanded paths.
     caplog.clear()
     sym_logs = tmp_path / "sym-parent"
     sym_logs.symlink_to(plist_dir)
@@ -1537,10 +1566,19 @@ def test_deploy_rotates_exact_installed_plist_paths_independent_of_jsonl_log_dir
             }
         )
     )
+    (agents_extra / "com.engram.trading-max-worker.plist").write_bytes(
+        plistlib.dumps(
+            {
+                "Label": "com.engram.trading-max-worker",
+                "StandardOutPath": str(plist_dir / "../escaped/worker.log"),
+                "StandardErrorPath": "__TRADING_MAX_HOME__/Library/Logs/Trading Max/worker.error.log",
+            }
+        )
+    )
     with caplog.at_level("WARNING"):
         resolved_extra = manager.resolve_installed_plist_log_paths(
             agents_extra,
-            services=("api", "web"),
+            services=("api", "web", "worker"),
             uid=os.getuid(),
             state_dir=host.state,
         )
@@ -1548,6 +1586,8 @@ def test_deploy_rotates_exact_installed_plist_paths_independent_of_jsonl_log_dir
     assert "enters secrets directory" in caplog.text
     assert "unsupported log filename" in caplog.text
     assert "symlinked log directory" in caplog.text
+    assert "relative traversal segment" in caplog.text
+    assert "unexpanded path" in caplog.text
 
 
 def test_rotate_launchd_logs_checks_all_numbered_slots_before_touching_any_generation(
@@ -1592,10 +1632,10 @@ def test_rotate_launchd_logs_checks_all_numbered_slots_before_touching_any_gener
     (log_dir / "api.error.log.2").write_bytes(b"err-slot-2\n")
 
     # Sibling healthy log still rotates normally (preserving 0o640 even under 0o022 umask).
-    backup_log = log_dir / "backup.log"
-    backup_bytes = b"healthy-backup\n" * 30
-    backup_log.write_bytes(backup_bytes)
-    backup_log.chmod(0o640)
+    worker_error_log = log_dir / "worker.error.log"
+    worker_error_bytes = b"healthy-worker-error\n" * 30
+    worker_error_log.write_bytes(worker_error_bytes)
+    worker_error_log.chmod(0o640)
 
     real_stat = os.stat
     foreign_uid = os.geteuid() + 1
@@ -1617,7 +1657,7 @@ def test_rotate_launchd_logs_checks_all_numbered_slots_before_touching_any_gener
     finally:
         os.umask(prev_umask)
 
-    assert summary["rotated"] == ["backup.log"]
+    assert summary["rotated"] == ["worker.error.log"]
     assert "api.log: slot .3 symlink" in summary["skipped"]
     assert "api.error.log: slot .1 symlink" in summary["skipped"]
     assert "web.log: slot .2 fifo" in summary["skipped"]
@@ -1641,10 +1681,10 @@ def test_rotate_launchd_logs_checks_all_numbered_slots_before_touching_any_gener
     assert worker_slot_2.read_bytes() == b"foreign-slot-2\n"
     assert (log_dir / "worker.log.3").read_bytes() == b"worker-slot-3\n"
 
-    assert backup_log.read_bytes() == b""
-    assert stat.S_IMODE(backup_log.stat().st_mode) == 0o640
-    assert (log_dir / "backup.log.1").read_bytes() == backup_bytes
-    assert stat.S_IMODE((log_dir / "backup.log.1").stat().st_mode) == 0o640
+    assert worker_error_log.read_bytes() == b""
+    assert stat.S_IMODE(worker_error_log.stat().st_mode) == 0o640
+    assert (log_dir / "worker.error.log.1").read_bytes() == worker_error_bytes
+    assert stat.S_IMODE((log_dir / "worker.error.log.1").stat().st_mode) == 0o640
     assert "non-regular archive slot" in caplog.text
     assert "owner mismatch" in caplog.text
 
@@ -2149,7 +2189,7 @@ def test_plist_and_rotation_reject_active_path_colliding_with_numbered_slot(
         other = log_dir / f"service.log{slot_suffix}"
         other.write_bytes(b"current-stderr\n")
 
-        unrelated = log_dir / "backup.log"
+        unrelated = log_dir / "worker.log"
         unrelated_bytes = b"unrelated-healthy\n" * 30
         unrelated.write_bytes(unrelated_bytes)
 
@@ -2157,8 +2197,6 @@ def test_plist_and_rotation_reject_active_path_colliding_with_numbered_slot(
             label = f"com.engram.trading-max-{svc}"
             if svc == "api":
                 out_path, err_path = active, other
-            elif svc == "backup":
-                out_path, err_path = unrelated, log_dir / "backup.error.log"
             else:
                 out_path, err_path = log_dir / f"{svc}.log", log_dir / f"{svc}.error.log"
             (agents / f"{label}.plist").write_bytes(
@@ -2199,7 +2237,7 @@ def test_plist_and_rotation_reject_active_path_colliding_with_numbered_slot(
         assert any("slot collision" in item for item in summary["skipped"])
         assert active.read_bytes() == active_bytes
         assert other.read_bytes() == b"current-stderr\nstderr-continues\n"
-        assert (log_dir / "backup.log.1").read_bytes() == unrelated_bytes
+        assert (log_dir / "worker.log.1").read_bytes() == unrelated_bytes
 
     # 2. Cross-service collision (api -> shared.log, worker -> shared.log.2) and APFS case alias.
     cross_dir = tmp_path / "cross-service"
@@ -2425,7 +2463,7 @@ def test_plist_validation_rejects_secrets_apfs_case_aliases_and_symlink_ancestor
     )
 
 
-def test_worst_case_8_dirs_10_generations_constant_dir_fd_ops_and_no_post_stop_plist_read(
+def test_worst_case_6_dirs_10_generations_constant_dir_fd_ops_and_no_post_stop_plist_read(
     tmp_path: Path, monkeypatch
 ) -> None:
     from contextlib import ExitStack
@@ -2491,18 +2529,18 @@ def test_worst_case_8_dirs_10_generations_constant_dir_fd_ops_and_no_post_stop_p
         counts = {op: spies[op].call_count for op in ops}
         swap_count = swap_spy.call_count
 
-    # 8 dir opens + 8 replacement creates = 16 open/fstat/close;
-    # 8 active stats + 8 deterministic temp recovery checks + 8*10 slot stats = 96 stat;
-    # 8 unlinks; 8*(9 slot shifts + 1 staged -> .1) = 80 renames + 8 atomic swaps;
+    # 6 dir opens + 6 replacement creates = 12 open/fstat/close;
+    # 6 active stats + 6 deterministic temp recovery checks + 6*10 slot stats = 72 stat;
+    # 6 unlinks; 6*(9 slot shifts + 1 staged -> .1) = 60 renames + 6 atomic swaps;
     # 0 lstats, 0 listdir, 0 scandir.
     assert counts["listdir"] == 0
     assert counts["scandir"] == 0
     assert counts["lstat"] == 0
-    assert counts["stat"] == 96
-    assert counts["unlink"] == 8
-    assert counts["rename"] == 80
-    assert swap_count == 8
-    assert counts["open"] == counts["fstat"] == counts["close"] == 16
+    assert counts["stat"] == 72
+    assert counts["unlink"] == 6
+    assert counts["rename"] == 60
+    assert swap_count == 6
+    assert counts["open"] == counts["fstat"] == counts["close"] == 12
     assert all(stat.S_IMODE(p.stat().st_mode) == 0o640 and p.stat().st_size == 0 for p in log_paths)
 
 
@@ -2850,7 +2888,7 @@ def test_cutover_collects_slot_inodes_for_whole_plan_and_rejects_both_sides_on_l
     host.log_dir.mkdir()
     stdout_log = host.log_dir / "api.log"
     stderr_log = host.log_dir / "api.error.log"
-    unrelated_log = host.log_dir / "backup.log"
+    unrelated_log = host.log_dir / "web.log"
     stdout_bytes = b"original stdout stream\n" * 20
     stderr_bytes = b"original stderr stream\n" * 20
     unrelated_bytes = b"unrelated healthy log\n" * 20
@@ -2891,7 +2929,7 @@ def test_cutover_collects_slot_inodes_for_whole_plan_and_rejects_both_sides_on_l
     assert (host.log_dir / "api.error.log.1").read_bytes() == b"stderr-gen-1\n"
     assert not (host.log_dir / "api.error.log.2").exists()
     assert unrelated_log.read_bytes() == b""
-    assert (host.log_dir / "backup.log.1").read_bytes() == unrelated_bytes
+    assert (host.log_dir / "web.log.1").read_bytes() == unrelated_bytes
     assert "shares inode with active log" in caplog.text
 
     # 2. Cross-directory late hardlink between preflight and direct cutover rejects both sides.
@@ -2937,13 +2975,13 @@ def test_cutover_collects_slot_inodes_for_whole_plan_and_rejects_both_sides_on_l
     dir_mode.mkdir()
     api_d = dir_mode / "api.log"
     worker_d = dir_mode / "worker.log"
-    backup_d = dir_mode / "backup.log"
+    web_error_d = dir_mode / "web.error.log"
     api_d.write_bytes(b"api-d\n" * 20)
     worker_d.write_bytes(b"worker-d\n" * 20)
-    backup_d.write_bytes(b"backup-d\n" * 20)
+    web_error_d.write_bytes(b"web-error-d\n" * 20)
     os.link(worker_d, dir_mode / "api.log.2")
     summary_dir = manager.rotate_launchd_logs(dir_mode, threshold_bytes=16, keep=3)
-    assert summary_dir["rotated"] == ["backup.log"]
+    assert summary_dir["rotated"] == ["web.error.log"]
     assert sorted(summary_dir["skipped"]) == [
         "api.log: slot inode collision",
         "worker.log: slot inode collision",
@@ -2951,7 +2989,7 @@ def test_cutover_collects_slot_inodes_for_whole_plan_and_rejects_both_sides_on_l
     assert api_d.read_bytes() == b"api-d\n" * 20
     assert worker_d.read_bytes() == b"worker-d\n" * 20
     assert not (dir_mode / "worker.log.1").exists()
-    assert (dir_mode / "backup.log.1").read_bytes() == b"backup-d\n" * 20
+    assert (dir_mode / "web.error.log.1").read_bytes() == b"web-error-d\n" * 20
 
 
 def test_sigterm_sigint_and_interruption_after_swap_preserve_log_and_converge(

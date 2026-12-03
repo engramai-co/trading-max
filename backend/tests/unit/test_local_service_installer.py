@@ -44,23 +44,6 @@ def test_service_plist_is_loopback_state_aware_and_restartable(tmp_path: Path) -
     assert payload["KeepAlive"] == {"SuccessfulExit": False}
 
 
-def test_backup_plist_is_scheduled_without_keepalive(tmp_path: Path) -> None:
-    installer = _installer()
-    program = tmp_path / "checkout" / "deploy" / "local" / "run-backup.sh"
-    payload = installer._plist(  # noqa: SLF001 - contract test for installer output
-        label="com.engram.trading-max.local.backup",
-        program=program,
-        state_root=tmp_path / "state",
-        log_root=tmp_path / "logs",
-        environment={"TRADING_MAX_BACKUP_ROOT": str(tmp_path / "backups")},
-        calendar={"Hour": 3, "Minute": 15},
-    )
-
-    assert payload["StartCalendarInterval"] == {"Hour": 3, "Minute": 15}
-    assert "KeepAlive" not in payload
-    assert "RunAtLoad" not in payload
-
-
 @pytest.mark.parametrize("linked_worktree", [False, True])
 def test_installer_accepts_checkout_and_retains_selected_node(
     tmp_path: Path, monkeypatch, linked_worktree: bool
@@ -101,6 +84,10 @@ def test_installer_accepts_checkout_and_retains_selected_node(
     monkeypatch.setenv("TRADING_MAX_NODE_BINARY", str(node))
     home = tmp_path / "home"
     monkeypatch.setattr(Path, "home", lambda: home)
+    agents = home / "Library/LaunchAgents"
+    agents.mkdir(parents=True)
+    legacy = agents / f"{installer.LABEL_PREFIX}.backup.plist"
+    legacy.write_bytes(b"synthetic legacy agent")
     run = installer._run
     launches = []
 
@@ -111,14 +98,15 @@ def test_installer_accepts_checkout_and_retains_selected_node(
         return run(*arguments, check=check)
 
     monkeypatch.setattr(installer, "_run", run_without_launchd)
-    installer.install(checkout, state, tmp_path / "backups")
+    installer.install(checkout, state)
 
-    agents = home / "Library/LaunchAgents"
-    for name in ("api", "worker", "web", "backup"):
+    for name in ("api", "worker", "web"):
         payload = plistlib.loads((agents / f"{installer.LABEL_PREFIX}.{name}.plist").read_bytes())
         assert payload["EnvironmentVariables"]["TRADING_MAX_NODE_BINARY"] == str(node)
         assert payload["WorkingDirectory"] == str(checkout)
-    assert len([command for command in launches if command[1] == "bootstrap"]) == 4
+    assert len([command for command in launches if command[1] == "bootstrap"]) == 3
+    assert not legacy.exists()
+    assert any(command[1] == "bootout" and command[2].endswith(".backup") for command in launches)
 
 
 def test_installer_rejects_directory_inside_checkout_before_writing_services(
@@ -132,5 +120,5 @@ def test_installer_rejects_directory_inside_checkout_before_writing_services(
     nested.mkdir()
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     with pytest.raises(ValueError, match="not a Git checkout"):
-        installer.install(nested, tmp_path / "state", tmp_path / "backups")
+        installer.install(nested, tmp_path / "state")
     assert not (tmp_path / "home").exists()

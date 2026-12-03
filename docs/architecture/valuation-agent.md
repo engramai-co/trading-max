@@ -95,8 +95,8 @@ When a newer basis arrives, re-review carries manual edits onto the new
 inputs. Drafts never select an overview baseline.
 
 Previously saved models remain readable. Manual versions keep their existing
-journal format. A reviewed version adds an audit record, so preserve the
-workspace backup from before the first reviewed save for a downgrade.
+journal format. A reviewed version adds an audit record, so a downgrade needs a
+copy of the workspace taken before the first reviewed save.
 
 ## Reviewing new evidence
 
@@ -148,8 +148,8 @@ saving rejects a record that proposes one. A draft from an editor opened
 from a saved version is a maintenance run. It starts from the saved
 assumptions when Settings allows them to be shared, otherwise from the
 sector templates, and proposes only the fields the model selects. Its
-record carries the prompt version `valuation-maintenance-v1`. Preserve the
-workspace backup from before the first save with locks for a downgrade.
+record carries the prompt version `valuation-maintenance-v1`. A downgrade needs a
+copy of the workspace taken before the first save with locks.
 
 ## Notices of new evidence
 

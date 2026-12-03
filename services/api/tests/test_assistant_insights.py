@@ -1536,7 +1536,6 @@ def test_dated_gics_reports_holdings_classification_and_row_status(
 def test_exposure_storage_coalesces_repeated_publications_and_preserves_pins(tmp_path):
     import sqlite3
 
-    from trading_max.backup_repository import BackupRepository
     from trading_max.storage_budget import usage
 
     store = ArtifactStore(tmp_path / "state")
@@ -1544,7 +1543,6 @@ def test_exposure_storage_coalesces_repeated_publications_and_preserves_pins(tmp
     artifacts = store.immutable_artifacts
     refs = {}
     first = None
-    backup = BackupRepository(tmp_path / "backup")
     country = [
         {"country": f"Country {i}", "valueGbp": i, "allocationPct": i / 10000} for i in range(150)
     ]
@@ -1583,7 +1581,6 @@ def test_exposure_storage_coalesces_repeated_publications_and_preserves_pins(tmp
             )
             if first is None:
                 first = snapshot.manifest.run_id
-                receipt = backup.create(store.data_root)
     assert len(set(early_ids)) == 1
     assert len(refs) == 37
     assert usage({"artifacts": artifacts.root})["allocatedBytes"] == source_bytes
@@ -1593,12 +1590,6 @@ def test_exposure_storage_coalesces_repeated_publications_and_preserves_pins(tmp
         "2026-01-01T08"
     )
     assert PREFIX + "2026-01-01.json" not in refs
-    restored_root = tmp_path / "restored"
-    assert backup.restore(receipt["id"], restored_root)["snapshotRunId"] == first
-    restored = ArtifactStore(restored_root)
-    assert restored.read_json(first, PREFIX + "2026-01-01.json") == store.read_json(
-        first, PREFIX + "2026-01-01.json"
-    )
 
 
 def daily_csv_result(bound, text):

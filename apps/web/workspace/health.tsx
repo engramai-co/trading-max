@@ -20,7 +20,6 @@ import { useLocale } from "@/components/locale-provider";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
-  backupFailureMessage,
   deriveHealthDecision,
   durationBetween,
   flowVerificationText,
@@ -185,7 +184,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
   const {
     latestRunId, failures, tone, snapshot, stale, queued, running, worker, apiReachable,
     bootstrapIssue, readinessIssue, serviceIssue, serviceErrors, scheduleUnavailable, showStaleHeadline,
-    jobsUnavailable, lastSuccess, snapshotTime, title, subtitle, backupWarning, versions, versionMismatch,
+    jobsUnavailable, lastSuccess, snapshotTime, title, subtitle, versions, versionMismatch,
   } = statusView;
   const listedJob = data?.jobs.find((j) => j.jobId === selected) ??
     data?.latestTerminalJobs?.find((j) => j.jobId === selected) ??
@@ -428,7 +427,6 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
               </Tag>
             )}
           </Card>
-          {backupWarning && <Notice tone="warn">{backupWarning}</Notice>}
           {versionMismatch && (
             <Notice tone="warn">
               {t("运行组件版本不一致", "Running component versions differ")}
@@ -937,12 +935,11 @@ function summarizeHealthView(
   const { readOnly, locale, t, scopeLabel } = options;
   const decision = deriveHealthDecision(data, options);
   const {
-    tone, snapshot, stale, serviceHealthy, failures, eventFailures, backupFailure,
+    tone, snapshot, stale, serviceHealthy, failures, eventFailures,
     versionMismatch, scheduleUnavailable, jobsUnavailable, serviceErrors,
   } = decision;
-  const backupWarning = backupFailure ? backupFailureMessage(backupFailure, locale) : null;
   const staleAge = formatAge(data?.health?.artifactAgeSeconds, locale);
-  const showStaleHeadline = stale && serviceHealthy && !failures.length && !eventFailures.length && !backupFailure && !versionMismatch && tone !== "running";
+  const showStaleHeadline = stale && serviceHealthy && !failures.length && !eventFailures.length && !versionMismatch && tone !== "running";
   const title = readOnly && tone === "ready" ? t("演示快照", "Demo snapshot")
     : tone === "setup" ? t("等待首次同步", "Awaiting first sync")
     : tone === "running" ? t("正在更新你的数据", "Your data is updating")
@@ -973,7 +970,6 @@ function summarizeHealthView(
     const sources = event.failures?.map((failure) => failure.source).sort().join(", ");
     liveParts.push([eventSourceLabel(event.kind, t), sourceFailureLabel(event.failedSources, t), sources].filter(Boolean).join(" · "));
   }
-  if (backupWarning) liveParts.push(backupWarning);
   if (versionMismatch) liveParts.push(t("运行组件版本不一致。", "Running component versions differ."));
   if (scheduleUnavailable) liveParts.push(t("暂时无法读取更新计划。", "Scheduled updates are temporarily unavailable."));
   if (jobsUnavailable) liveParts.push(t("暂时无法读取更新记录。", "Update history is temporarily unavailable."));
@@ -981,7 +977,7 @@ function summarizeHealthView(
   if (error) {
     const timeout = isReadTimeout(error);
     return {
-      ...decision, title, subtitle, showStaleHeadline, backupWarning,
+      ...decision, title, subtitle, showStaleHeadline,
       semanticKey: timeout ? "error:timeout" : "error:unavailable",
       liveMessage: timeout
         ? t("数据请求超时", "Data request timed out")
@@ -990,5 +986,5 @@ function summarizeHealthView(
   }
   const liveMessage = locale === "zh" ? liveParts.join(" ")
     : liveParts.map((part) => part.replace(/\.$/, "")).join(". ");
-  return { ...decision, title, subtitle, showStaleHeadline, backupWarning, liveMessage };
+  return { ...decision, title, subtitle, showStaleHeadline, liveMessage };
 }

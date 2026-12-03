@@ -84,7 +84,7 @@ remote-page native capability is added here.
 
 The prior source/agent documentation and auto-discovered skill move to the
 [onboarding archive](../archive/onboarding/README.md). Existing CLI behavior,
-source deployments, backup and recovery support remain intact. Current entry
+source deployments remain intact. Current entry
 points describe the desktop preview's actual capabilities and link existing
 source users to the retained references.
 

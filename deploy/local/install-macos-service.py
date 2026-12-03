@@ -12,6 +12,8 @@ import subprocess
 from pathlib import Path
 
 LABEL_PREFIX = "com.engram.trading-max.local"
+# Installers up to 1.97.15 also added a nightly backup agent. Backups were removed.
+LEGACY_SERVICES = ("backup",)
 
 
 def _plist(
@@ -22,7 +24,6 @@ def _plist(
     log_root: Path,
     environment: dict[str, str],
     keep_alive: bool = False,
-    calendar: dict[str, int] | None = None,
 ) -> dict[str, object]:
     payload: dict[str, object] = {
         "Label": label,
@@ -40,8 +41,6 @@ def _plist(
         payload["RunAtLoad"] = True
         payload["KeepAlive"] = {"SuccessfulExit": False}
         payload["ThrottleInterval"] = 10
-    if calendar:
-        payload["StartCalendarInterval"] = calendar
     return payload
 
 
@@ -54,10 +53,17 @@ def _run(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[str
     )
 
 
-def install(app_root: Path, state_root: Path, backup_root: Path) -> None:
+def _remove_agent(agents: Path, name: str) -> None:
+    label = f"{LABEL_PREFIX}.{name}"
+    target = f"gui/{os.getuid()}/{label}"
+    if _run("/bin/launchctl", "print", target, check=False).returncode == 0:
+        _run("/bin/launchctl", "bootout", target)
+    (agents / f"{label}.plist").unlink(missing_ok=True)
+
+
+def install(app_root: Path, state_root: Path) -> None:
     app_root = app_root.expanduser().resolve()
     state_root = state_root.expanduser().resolve()
-    backup_root = backup_root.expanduser().resolve()
     checkout = _run("git", "-C", str(app_root), "rev-parse", "--show-toplevel", check=False)
     if checkout.returncode or Path(checkout.stdout.strip()).resolve() != app_root:
         raise ValueError(f"not a Git checkout: {app_root}")
@@ -80,7 +86,6 @@ def install(app_root: Path, state_root: Path, backup_root: Path) -> None:
     log_root = Path.home() / "Library" / "Logs" / "Trading Max"
     agents.mkdir(parents=True, exist_ok=True)
     log_root.mkdir(parents=True, exist_ok=True)
-    backup_root.mkdir(parents=True, exist_ok=True)
     environment = {
         "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
         "TRADING_MAX_NODE_BINARY": str(node),
@@ -110,19 +115,9 @@ def install(app_root: Path, state_root: Path, backup_root: Path) -> None:
             environment=environment,
             keep_alive=True,
         ),
-        "backup": _plist(
-            label=f"{LABEL_PREFIX}.backup",
-            program=app_root / "deploy/local/run-backup.sh",
-            state_root=state_root,
-            log_root=log_root,
-            environment={
-                **environment,
-                "TRADING_MAX_BACKUP_ROOT": str(backup_root),
-                "TRADING_MAX_BACKUP_RETAIN": "14",
-            },
-            calendar={"Hour": 3, "Minute": 15},
-        ),
     }
+    for name in LEGACY_SERVICES:
+        _remove_agent(agents, name)
     domain = f"gui/{os.getuid()}"
     for name, payload in definitions.items():
         path = agents / f"{LABEL_PREFIX}.{name}.plist"
@@ -132,17 +127,13 @@ def install(app_root: Path, state_root: Path, backup_root: Path) -> None:
             plistlib.dump(payload, stream, sort_keys=True)
         path.chmod(0o600)
         _run("/bin/launchctl", "bootstrap", domain, str(path))
-        if name != "backup":
-            _run("/bin/launchctl", "kickstart", "-k", target)
+        _run("/bin/launchctl", "kickstart", "-k", target)
 
 
 def uninstall() -> None:
     agents = Path.home() / "Library" / "LaunchAgents"
-    domain = f"gui/{os.getuid()}"
-    for name in ("api", "worker", "web", "backup"):
-        label = f"{LABEL_PREFIX}.{name}"
-        _run("/bin/launchctl", "bootout", f"{domain}/{label}", check=False)
-        (agents / f"{label}.plist").unlink(missing_ok=True)
+    for name in ("api", "worker", "web", *LEGACY_SERVICES):
+        _remove_agent(agents, name)
 
 
 def main() -> int:
@@ -154,18 +145,13 @@ def main() -> int:
         type=Path,
         default=Path.home() / "Library/Application Support/Trading Max",
     )
-    parser.add_argument(
-        "--backup-root",
-        type=Path,
-        default=Path.home() / "Backups/Trading Max",
-    )
     args = parser.parse_args()
     if args.command == "install":
-        install(args.app_root, args.state_root, args.backup_root)
+        install(args.app_root, args.state_root)
         print("Trading Max local services installed")
     else:
         uninstall()
-        print("Trading Max local services removed; state and backups were preserved")
+        print("Trading Max local services removed. State was preserved")
     return 0
 
 

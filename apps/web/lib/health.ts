@@ -1,5 +1,4 @@
 import type {
-  BackupFreshness,
   HealthDetails,
   HealthWorker,
   RefreshJob,
@@ -433,38 +432,6 @@ export function formatAge(
   return formatInterval(seconds, locale);
 }
 
-const STANDARD_BUDGET_ERRORS = new Set([
-  "backup time budget exceeded",
-  "backup time budget exceeded; inspect progress before retrying",
-]);
-
-export function backupFailureMessage(
-  failure: BackupFreshness,
-  locale: HealthLocale,
-): string {
-  const hasAge =
-    failure.ageSeconds !== null &&
-    failure.ageSeconds !== undefined &&
-    Number.isFinite(failure.ageSeconds);
-  const age = formatAge(failure.ageSeconds, locale);
-  const summary = failure.status === "stalled"
-    ? hasAge
-      ? locale === "zh"
-        ? `备份连续超时未完成。最近的恢复点距今 ${age}。`
-        : `Backup stalled on its time budget. The latest recovery point is ${age} old.`
-      : locale === "zh"
-        ? "备份连续超时未完成。尚未发布恢复点。"
-        : "Backup stalled on its time budget. No recovery point has been published."
-    : locale === "zh"
-      ? `备份已过期。最近的恢复点距今 ${age}。`
-      : `Backup is overdue. The latest recovery point is ${age} old.`;
-  const detail = failure.lastError?.trim();
-  if (!detail || (failure.status === "stalled" && STANDARD_BUDGET_ERRORS.has(detail))) {
-    return summary;
-  }
-  return `${summary} ${locale === "zh" ? "最近一次错误：" : "Last error: "}${detail}`;
-}
-
 export function shortRunId(value: string | null | undefined): string {
   if (!value) return "—";
   return value.length > 16 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value;
@@ -506,9 +473,6 @@ export function deriveHealthDecision(
 ) {
   const health = details?.health;
   const readiness = details?.readiness;
-  const backup = readiness?.backupFreshness;
-  const backupFailure = !readOnly && (backup?.status === "stale" || backup?.status === "stalled")
-    ? backup : null;
   const queue = health?.queue ?? readiness?.queue;
   const worker = health?.worker ?? readiness?.worker;
   const queued = queue?.queued ?? 0;
@@ -543,7 +507,7 @@ export function deriveHealthDecision(
   const versionMismatch = versions.mismatch;
   const tone: HealthTone = !details ? "unknown"
     : backendUnavailable && !health && !readiness && !details.refresh ? "unavailable"
-    : !serviceHealthy || errors.length || failures.length || eventFailures.length || backupFailure || versionMismatch ? "degraded"
+    : !serviceHealthy || errors.length || failures.length || eventFailures.length || versionMismatch ? "degraded"
     : setup ? "setup"
     : activeFullJob || queued > 0 || running > 0 ? "running"
     : "ready";
@@ -565,12 +529,11 @@ export function deriveHealthDecision(
     eventFailures.map((event) => [
       event.kind, event.failedSources, event.failures?.map((failure) => failure.source).sort(),
     ]),
-    backupFailure && [backupFailure.status, backupFailure.lastError],
     [...new Set(errors.map((error) => error.scope))].sort(), scheduleUnavailable, jobsUnavailable,
   ]);
   return {
     latestRunId, failures, tone, snapshot, stale, snapshotTime, queued, running, worker,
-    apiReachable, readinessIssue, bootstrapIssue, serviceHealthy, serviceIssue, serviceErrors, eventFailures, backupFailure,
+    apiReachable, readinessIssue, bootstrapIssue, serviceHealthy, serviceIssue, serviceErrors, eventFailures,
     versions, versionMismatch,
     scheduleUnavailable, jobsUnavailable, lastSuccess: queue?.last_success_at, semanticKey,
   };

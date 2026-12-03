@@ -15,7 +15,7 @@ macOS service profile.
 The local onboarding command never invokes `deploy/macos` or opens a LAN or
 public listener.
 Conversely, the advanced profile assumes the host, native credential store,
-LaunchAgents, backups, and external state root were provisioned deliberately;
+LaunchAgents and external state root were provisioned deliberately;
 it is not the recommended first installation path.
 
 `deploy/macos/deploy.sh` is CI-provider neutral. It accepts only a full commit

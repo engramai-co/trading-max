@@ -199,7 +199,7 @@ staged path list before every commit.
 Commit messages should be concise, imperative, and scoped to one outcome, for
 example `fix: preserve bootstrap settings on repeat setup`.
 
-Pull requests should explain compatibility, migration, privacy, backup, and
+Pull requests should explain compatibility, migration, privacy, and
 rollback implications where relevant. Maintainers aim to provide a first
 response within 14 days.
 

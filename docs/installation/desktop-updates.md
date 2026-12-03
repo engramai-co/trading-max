@@ -234,12 +234,12 @@ offered an older package. Failed checks do not disable portfolio use. The offlin
 - **Before replacing the App:** an interrupted download, cancelled update or
   signature failure leaves the installed application in place. Retry from App
   Settings or use the official DMG. Do not bypass verification warnings.
-- **First local startup of a newer version:** the existing upgrade guard creates
-  a verified recovery point before starting the services against an existing
-  database. Startup/migration failure stops owned processes and restores the
-  previous workspace generation. Failed-start files are retained separately.
+- **First local startup of a newer version:** the existing upgrade guard copies
+  the workspace before starting the services against an existing database.
+  Startup/migration failure stops owned processes and restores the copy.
+  Failed-start files are retained separately. A successful start deletes the copy.
 - **Interrupted recovery:** reopening the same workspace resumes its recovery
-  journal before compatibility inspection. Insufficient space, corrupt backup,
+  journal before compatibility inspection. A missing copy,
   changed workspace identity or a conflicting active process prevents destructive
   moves and produces an error. Preserve both the workspace and recovery directory.
 - **After a successful upgrade:** later records are not automatically rewound.
@@ -253,20 +253,22 @@ For the selected local workspace, **Help & recovery → Show recovery data in Fi
 opens its existing recovery directory. It does not create, restore or delete data.
 The directory is under the App's Application Support folder at
 `workspace-recovery/<workspace UUID>`; `transaction.json` records the latest
-upgrade state, `repository` holds recovery objects, and a failed attempt can leave
-`<transaction UUID>/failed-start`. These are private financial records, not files
+upgrade state, `<transaction UUID>/pre-upgrade` holds the copy during an upgrade,
+and a failed attempt can leave `<transaction UUID>/failed-start`. Releases before
+1.97.16 also left a `repository` folder of older recovery copies. These are
+private financial records, not files
 to upload to a public issue. The current recovery path requires the workspace and
 recovery directory to be on the same filesystem volume.
 
 ## Uninstall and retain data
 
 Quit the App and move its `.app` bundle to Trash. This stops only its owned local
-services. It leaves the user-selected workspace, App preferences, recovery points
+services. It leaves the user-selected workspace, App preferences, recovery data
 and Keychain credentials intact. A remote server continues independently.
 
 Reinstalling the same application identity can reopen these workspaces. Complete
-data erasure is separate from uninstall: after verifying a recoverable backup,
-remove only the workspaces and recovery copies you intentionally no longer need.
+data erasure is separate from uninstall. Remove only the workspaces and recovery
+data you intentionally no longer need.
 Manage account credentials from the workspace's connection settings or Keychain
 Access (`com.engram.trading-max.workspace.<UUID>`). Removing only the application
 does not revoke broker API keys. Generic application cleaners can remove recovery

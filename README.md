@@ -92,7 +92,7 @@ deploy/local/start.sh
 Then open <http://127.0.0.1:3413>. `onboard` installs the locked dependencies,
 keeps your data outside the checkout, builds the web app and can connect
 Trading 212. The [source guide](docs/archive/onboarding/local-installation.md)
-covers background services, updates and backups.
+covers background services and updates.
 
 ## Your data stays yours
 

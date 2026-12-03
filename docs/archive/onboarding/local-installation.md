@@ -221,14 +221,15 @@ checkout at a stable path while login services reference it. The installer must
 retain the selected Node/npm runtime for launchd; validate service startup rather
 than relying only on an interactive version-manager shell.
 
-This installs four `com.engram.trading-max.local.*` per-user LaunchAgents:
+This installs three `com.engram.trading-max.local.*` per-user LaunchAgents:
 
 - API, worker, and web restart after an unexpected exit and start after login;
-- a nightly 03:15 backup uses SQLite's online backup API;
-- logs are written to `~/Library/Logs/Trading Max`;
-- backup archives are written to `~/Backups/Trading Max`.
+- logs are written to `~/Library/Logs/Trading Max`.
 
-Remove only the services, preserving state and backups:
+Installers up to 1.97.15 also added a nightly backup agent. Installing again
+removes it.
+
+Remove only the services, preserving state:
 
 ```bash
 uv run python deploy/local/install-macos-service.py uninstall
@@ -346,7 +347,7 @@ through their owning service manager before rebuilding.
 1. Run `doctor --check-updates`, record the current revision, and preserve local
    changes. An explicitly pinned release may legitimately differ from main.
 2. Stop the foreground launcher with `Ctrl-C`. Keep the same state-root export.
-3. Create and verify a [backup](#backup-and-recovery) outside the state root.
+3. Copy the state root somewhere safe if you want a way back.
 4. Verify which remote points to `engramai-co/trading-max` (`origin` or `upstream`).
    On a clean main-based installation:
 
@@ -372,27 +373,13 @@ applies packaged migrations, and rebuilds locked dependencies. Building the
 web app alone is not a complete application update. Never delete the state root
 or rotate credentials to resolve source drift. Local updates do not provide the
 advanced macOS deployer's automatic rollback; retain the source revision and
-verified backup until acceptance.
+your copy of the state root until acceptance.
 
 ## Backup and recovery
 
-Create a consistent, credential-free backup on any supported workstation:
-
-```bash
-uv run --package trading-max-backend trading-max backup \
-  --destination "/absolute/path/to/backups" \
-  --retain 14
-```
-
-The command uses SQLite's online backup API, excludes secrets and logs, verifies
-the archive, and retains the newest requested number. Keep an off-host copy.
-The optional macOS service above schedules this command nightly.
-Archives exclude bootstrap tokens and provider secrets; restoring on another
-installation requires its own bootstrap and re-entered credentials in Settings.
-
-Restore remains deliberately operator-gated. Follow
-[`tools/restore_backup.py`](../../../tools/restore_backup.py) only after stopping
-all Trading Max processes and creating a separate safety backup.
+Trading Max no longer creates backups. Releases up to 1.97.15 provided a
+`trading-max backup` command and a nightly backup agent. Archives they wrote stay
+in `~/Backups/Trading Max` until you remove them.
 
 ## Troubleshooting
 

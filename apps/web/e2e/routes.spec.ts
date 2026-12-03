@@ -359,43 +359,6 @@ test.describe("portfolio workspace", () => {
     expect(documentNavigations).toEqual([]);
   });
 
-  for (const [locale, status, title] of [
-    ["en", "stale", "Backup is overdue."],
-    ["zh", "stale", "备份已过期。"],
-    ["en", "stalled", "Backup stalled on its time budget."],
-    ["zh", "stalled", "备份连续超时未完成。"],
-  ] as const) {
-    test(`data status wraps a long ${status} backup path at 375px in ${locale}`, async ({ page }) => {
-      const lastError = status === "stalled"
-        ? `verification timed out at artifacts/history-chunks/${"a".repeat(64)}.gz`
-        : `checkpoint changed before archival: artifacts/history-chunks/${"a".repeat(64)}.gz`;
-      const common = {
-        latestRunId: "synthetic-run", bootstrapError: null,
-        worker: { healthy: true }, queue: { running: 0, queued: 0 },
-      };
-      await page.setViewportSize({ width: 375, height: 812 });
-      await page.addInitScript((language) => localStorage.setItem("trading_max-locale", language), locale);
-      await page.route("**/api/backend/health/details", (route) => route.fulfill({
-        json: {
-          checkedAt: "2026-12-02T15:00:00Z",
-          health: { ...common, status: "ok", artifactAgeSeconds: 0 },
-          readiness: {
-            ...common,
-            status: "ready",
-            backupFreshness: { status, ageSeconds: status === "stalled" ? 3600 : 172800, lastError },
-          },
-          refresh: null, jobs: [], errors: [], outcomes: null,
-        },
-      }));
-      await page.goto("/health");
-      const notice = page.getByRole("main").getByRole("note").filter({ hasText: title });
-      await expect(notice).toBeVisible();
-      await expect(notice).toContainText(lastError);
-      expect(await notice.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-    });
-  }
-
   test("Holdings announces a failed read and announces its recovery once", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     let unavailable = true;

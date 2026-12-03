@@ -14,7 +14,6 @@ import tempfile
 from pathlib import Path
 
 from . import __version__
-from .backup import create_backup
 from .credentials import DEFAULT_CREDENTIAL_SERVICE
 from .infrastructure import SqliteDatabase
 from .llm_defaults import DEFAULT_OPENAI_MODEL
@@ -434,13 +433,6 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="compare the local revision with canonical protected main without modifying it",
     )
-    backup_parser = subparsers.add_parser(
-        "backup",
-        help="create a consistent credential-free local backup",
-    )
-    backup_parser.add_argument("--state-root", type=Path)
-    backup_parser.add_argument("--destination", type=Path, required=True)
-    backup_parser.add_argument("--retain", type=int, default=14)
     onboard_parser = subparsers.add_parser(
         "onboard",
         aliases=["init"],
@@ -502,14 +494,6 @@ def main(argv: list[str] | None = None) -> int:
         except OnboardingError as exc:
             print(f"onboarding failed: {exc}", file=sys.stderr)
             return 1
-    if args.command == "backup":
-        archive = create_backup(
-            state_root,
-            args.destination,
-            retain=args.retain,
-        )
-        print(f"backup created: {archive}")
-        return 0
     return doctor(
         state_root,
         app_root=args.app_root,

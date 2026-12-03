@@ -77,6 +77,6 @@ plaintext secret fallback. Do not reset existing state to repair a failed job.
 
 Report version and full source revision, canonical/update status, external state
 root, foreground/service process model, health and JSON readiness, snapshot date,
-redacted provider and schedule status, backup verification, and exact stop/restart
+redacted provider and schedule status, and exact stop/restart
 actions. If waiting on credential entry or broker-total confirmation, report
 that concrete remaining step instead of calling the installation complete.

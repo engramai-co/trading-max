@@ -2,6 +2,11 @@
 
 Tracking: [storage architecture issue #68](https://github.com/engramai-co/trading-max/issues/68).
 
+Status since 1.97.16: Trading Max keeps no backups or recovery copies, and the
+conversion tools named here were removed with them. Readers of every format on
+this page remain, so existing state stays readable. Passages about backups and
+recovery describe the former design.
+
 This is a reader-first, optional physical storage layer. Installing its reader
 release does not convert existing state or change default writers. Existing
 loose gzip chunks, compressed envelopes and original recovery manifests remain
@@ -44,7 +49,7 @@ All content belongs independently to the backup repository; there are no links
 to mutable production files. Restoring packed logical artifacts materializes
 standalone original envelopes, allowing older application readers to inspect a
 recovery without the new storage format. This remains the optional logical
-compatibility path. Managed backups use [physical background recovery](background-recovery.md):
+compatibility path. Managed backups used physical background recovery:
 pin an online SQLite locator snapshot before inventorying sealed files, retain
 independent bytes, and verify the complete closure before publication. They never
 copy a live SQLite database without its committed WAL pages.
