@@ -1,6 +1,6 @@
 [project]
 name = "trading-max-backend"
-version = "1.97.2"
+version = "1.97.3"
 description = "Installable domain, application, and worker package for Trading Max Portfolio"
 license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"
@@ -13,7 +13,7 @@ dependencies = [
     "openpyxl>=3.1,<4",
     "pandas>=2.2",
     "pydantic>=2.11,<3",
-    "pydantic-ai-slim[anthropic,google,openai]==2.68.0",
+    "pydantic-ai-slim[anthropic,google,openai]==2.77.0",
     "pypdf>=6.15,<7",
     "xlrd>=2.0,<3",
     "yfinance>=0.2.54",

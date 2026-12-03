@@ -1,6 +1,6 @@
 # Native model transport and ChatGPT device login
 
-Pydantic AI 2.68.0 handles all model requests. Its native models and provider
+Pydantic AI 2.77.0 handles all model requests. Its native models and provider
 SDKs use OpenAI Responses, ChatGPT Codex Responses, Anthropic Messages, Gemini
 streaming GenerateContent, and Chat Completions for DeepSeek, OpenCode,
 OpenRouter, Ollama and LM Studio. The same Python factory is used by
@@ -82,5 +82,20 @@ native SDK uses the standard placeholder signature when none is supplied.
 For GPT-5.6 the old SDK emitted `prompt_cache_options: {mode: "explicit"}`
 even with `cacheRetention: "none"`. Python omits this hint in accordance with
 the cache policy. Neither path sends retention or a session/cache key in the
-captured requests. The new code preserves the request deadline and attempt
-limit; exact retry timestamps and SDK retry-header parsing are not a contract.
+captured requests. Under `anthropic>=2` (default API version `2026-10-21`), Anthropic rejects
+`temperature`, so Pydantic AI 2.77.0 drops it with a warning when that header
+is active while preserving `temperature` on supported models when
+`anthropic-version: 2023-06-01` is configured. On the synthesis path
+(`thinking=False`), Pydantic AI 2.77.0 sends `thinkingBudget: 128` rather than
+`0` for `gemini-2.5-flash` because Google's Gemini API reroutes that legacy
+model to `gemini-3.5-flash-lite`, which rejects `0`; `gemini-2.5-flash-lite`
+keeps `0` on synthesis. On the assistant path with saved reasoning settings,
+Pydantic AI 2.77.0 adds `thinking.display: "summarized"` (summary display only;
+reasoning budgets and adaptive effort levels are unchanged) for both
+budget-thinking Claude models (`claude-haiku-4-5*`) and adaptive-thinking
+Claude models (`claude-sonnet-5`, `claude-sonnet-4-6`, `claude-opus-4-6`,
+`claude-fable-5-1`), clamps `minimal` to `low` on legacy OpenAI `gpt-5.4` and
+`gpt-5.4-mini`, and raises `minimal` thinking budget from `128` to `512` on
+legacy `gemini-2.5-flash-lite`. The new code preserves the request
+deadline and attempt limit; exact retry timestamps and SDK retry-header parsing
+are not a contract.

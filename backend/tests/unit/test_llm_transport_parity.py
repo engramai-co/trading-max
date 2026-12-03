@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import warnings
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -20,6 +22,7 @@ from trading_max.llm import (
     check_connection,
 )
 from trading_max.llm import model as factory
+from trading_max.llm.completion import request_completion
 from trading_max.synthesis.providers.model import ModelProvider
 
 _FIXTURES = json.loads(
@@ -80,7 +83,7 @@ def _keys(value):
     return set()
 
 
-def _normal_body(provider: str, body: dict, *, historical: bool) -> dict:
+def _normal_body(provider: str, body: dict, *, historical: bool, model: str | None = None) -> dict:
     """Normalize the documented equivalents and preserve every other wire field."""
     if historical and "prompt_cache_options" in body:
         # Pi still sent an explicit cache *mode* for GPT-5.6 even with
@@ -94,6 +97,12 @@ def _normal_body(provider: str, body: dict, *, historical: bool) -> dict:
                 assert len(item["content"]) == 1 and item["content"][0]["type"] == "input_text"
                 item["content"] = item["content"][0]["text"]
     elif provider == "anthropic":
+        if historical:
+            # Pi 0.86.1 used Anthropic API 2023-06-01; anthropic>=2 defaults to 2026-10-21,
+            # which rejects temperature/top_p/top_k on every model.
+            body.pop("temperature", None)
+        else:
+            assert "temperature" not in body
         if isinstance(body.get("system"), list):
             assert len(body["system"]) == 1 and body["system"][0]["type"] == "text"
             body["system"] = body["system"][0]["text"]
@@ -129,6 +138,11 @@ def _normal_body(provider: str, body: dict, *, historical: bool) -> dict:
                 if alias in thinking:
                     assert wire not in thinking
                     thinking[wire] = thinking.pop(alias)
+            if not historical and model == "gemini-2.5-flash":
+                # From 2026-12-01 Google reroutes gemini-2.5-flash to gemini-3.5-flash-lite,
+                # which rejects thinkingBudget=0; Pydantic AI 2.77 sends 128 instead.
+                assert thinking["thinkingBudget"] == 128
+                thinking["thinkingBudget"] = 0
         for group in body.get("tools", []):
             for declaration in group["functionDeclarations"]:
                 if "parameters_json_schema" in declaration:
@@ -219,6 +233,7 @@ def test_pi_wire_and_response_parity(monkeypatch, fixture):
             )
         return _mock_stream(current)
 
+    monkeypatch.delenv("ANTHROPIC_CUSTOM_HEADERS", raising=False)
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "ambient-synthetic-token")
     monkeypatch.setenv("OPENAI_API_KEY", "ambient-synthetic-key")
     monkeypatch.setenv("GEMINI_API_KEY", "ambient-synthetic-key")
@@ -226,49 +241,63 @@ def test_pi_wire_and_response_parity(monkeypatch, fixture):
     connection = _connection(name, fixture["model"], fixture["baseUrl"])
     facade = _facade(connection)
     messages = None
-    if label == "tool_result":
-        current = next(
-            item
-            for item in _FIXTURES
-            if (item["provider"], item["model"], item["label"])
-            == (name, fixture["model"], "tool_required")
+    sampling_warning = (
+        pytest.warns(
+            UserWarning,
+            match=r"Sampling parameters \['temperature'\] are rejected by Anthropic API version '2026-10-21'",
         )
-        assistant = _request(facade, current)["message"]
-        pattern = fixture["context"]["messages"]
-        messages = [pattern[0], assistant, pattern[2]]
-        assert messages[2]["toolCallId"] == assistant["content"][0]["id"]
-        seen.clear()
-        current = fixture
-    expected = fixture["result"]
-    if "error" in expected:
-        with pytest.raises(ProviderError) as failure:
-            _request(facade, fixture)
-        assert failure.value.code == expected["error"]
-        assert failure.value.__suppress_context__
-        assert "sensitive upstream text" not in str(failure.value)
-    elif label == "test":
-        assert anyio.run(check_connection, connection) is None
-    else:
-        result = _request(facade, fixture, messages=messages)
-        assert result["message"]["model"] == fixture["model"]
-        assert {
-            "text": result["text"],
-            "usage": result["usage"],
-            "stop": result["message"]["stopReason"],
-            "parts": result["message"]["content"],
-        } == expected
-        if label == "json":
-            assert facade.json(
-                system=fixture["context"]["systemPrompt"], user="Synthetic company"
-            ) == {"ok": True}
-            assert seen.pop() == seen[0]
+        if name == "anthropic" and not fixture["model"].startswith("claude-fable-5")
+        else nullcontext()
+    )
+    with sampling_warning:
+        if label == "tool_result":
+            current = next(
+                item
+                for item in _FIXTURES
+                if (item["provider"], item["model"], item["label"])
+                == (name, fixture["model"], "tool_required")
+            )
+            assistant = _request(facade, current)["message"]
+            pattern = fixture["context"]["messages"]
+            messages = [pattern[0], assistant, pattern[2]]
+            assert messages[2]["toolCallId"] == assistant["content"][0]["id"]
+            seen.clear()
+            current = fixture
+        expected = fixture["result"]
+        if "error" in expected:
+            with pytest.raises(ProviderError) as failure:
+                _request(facade, fixture)
+            assert failure.value.code == expected["error"]
+            assert failure.value.__suppress_context__
+            assert "sensitive upstream text" not in str(failure.value)
+        elif label == "test":
+            assert anyio.run(check_connection, connection) is None
+        else:
+            result = _request(facade, fixture, messages=messages)
+            assert result["message"]["model"] == fixture["model"]
+            assert {
+                "text": result["text"],
+                "usage": result["usage"],
+                "stop": result["message"]["stopReason"],
+                "parts": result["message"]["content"],
+            } == expected
+            if label == "json":
+                assert facade.json(
+                    system=fixture["context"]["systemPrompt"], user="Synthetic company"
+                ) == {"ok": True}
+                assert seen.pop() == seen[0]
 
     assert len(seen) == 1
     old = fixture["wire"]
     actual = seen[0]
-    assert {**actual, "body": _normal_body(name, actual["body"], historical=False)} == {
+    assert {
+        **actual,
+        "body": _normal_body(name, actual["body"], historical=False, model=fixture["model"]),
+    } == {
         **old,
-        "body": _normal_body(name, json.loads(json.dumps(old["body"])), historical=True),
+        "body": _normal_body(
+            name, json.loads(json.dumps(old["body"])), historical=True, model=fixture["model"]
+        ),
     }
 
 
@@ -476,3 +505,70 @@ def test_authorisation_is_rechecked_before_a_transport_retry(monkeypatch):
         anyio.run(run)
     assert checks == [0, 1]
     assert len(attempts) == 1
+
+
+@pytest.mark.parametrize(
+    ("model_name", "custom_headers", "expected_version", "expect_temperature", "expect_warning"),
+    [
+        ("claude-haiku-4-5-20251001", None, "2026-10-21", False, True),
+        ("claude-haiku-4-5-20251001", "anthropic-version: 2023-06-01", "2023-06-01", True, False),
+        ("claude-sonnet-5", None, "2026-10-21", False, True),
+        ("claude-sonnet-5", "anthropic-version: 2023-06-01", "2023-06-01", True, False),
+        ("claude-fable-5-1", None, "2026-10-21", False, False),
+        ("claude-fable-5-1", "anthropic-version: 2023-06-01", "2023-06-01", False, False),
+    ],
+)
+def test_anthropic_sampling_follows_api_version_header(
+    monkeypatch, model_name, custom_headers, expected_version, expect_temperature, expect_warning
+):
+    fixture = next(
+        item for item in _FIXTURES if item["provider"] == "anthropic" and item["label"] == "test"
+    )
+    captured: list[tuple[str | None, dict]] = []
+
+    def transport(request: httpx2.Request) -> httpx2.Response:
+        captured.append((request.headers.get("anthropic-version"), json.loads(request.content)))
+        return _mock_stream(fixture)
+
+    if custom_headers is None:
+        monkeypatch.delenv("ANTHROPIC_CUSTOM_HEADERS", raising=False)
+    else:
+        monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", custom_headers)
+    monkeypatch.setattr(factory, "_base_transport", lambda: httpx2.MockTransport(transport))
+
+    connection = _connection("anthropic", model_name, REMOTE_BASE_URLS["anthropic"])
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        anyio.run(
+            lambda: request_completion(
+                connection,
+                messages=[{"role": "user", "content": "Reply with OK."}],
+                max_tokens=32,
+                temperature=0.1,
+                max_retries=0,
+            )
+        )
+
+    assert len(captured) == 1
+    api_version, body = captured[0]
+    assert api_version == expected_version
+    if expect_temperature:
+        assert body["temperature"] == 0.1
+    else:
+        assert "temperature" not in body
+    if model_name.startswith("claude-fable-5"):
+        assert body["output_config"] == {"effort": "high"}
+        assert body["thinking"]["type"] == "adaptive"
+        assert body["thinking"]["display"] == "summarized"
+
+    sampling_warnings = [
+        str(item.message)
+        for item in caught
+        if issubclass(item.category, UserWarning) and "Sampling parameters" in str(item.message)
+    ]
+    if expect_warning:
+        assert len(sampling_warnings) == 1
+        assert "['temperature']" in sampling_warnings[0]
+        assert "'2026-10-21'" in sampling_warnings[0]
+    else:
+        assert sampling_warnings == []

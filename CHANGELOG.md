@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.3] - 2026-12-03
+
+### Changed
+
+- MaxAI runs on Pydantic AI 2.77.0. Default models, saved conversations and their storage format are unchanged, and conversations saved by earlier versions keep working.
+
 ## [1.97.2] - 2026-12-02
 
 ### Fixed
