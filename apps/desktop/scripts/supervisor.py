@@ -32,6 +32,15 @@ def _text(zh: str, en: str) -> str:
     return en if os.environ.get("TRADING_MAX_APP_LANGUAGE") == "en" else zh
 
 
+def _sqlite_runtime_dict() -> dict[str, object]:
+    for candidate in (RUNTIME / "code/backend/src", RUNTIME.parents[2] / "backend/src"):
+        if candidate.is_dir() and str(candidate) not in sys.path:
+            sys.path.insert(0, str(candidate))
+    from trading_max.infrastructure.sqlite_version import get_sqlite_runtime_info
+
+    return get_sqlite_runtime_info().to_dict()
+
+
 def status(root: Path, stage: str, message: str, **details: object) -> None:
     value = {"stage": stage, "message": message, "supervisor_pid": os.getpid(), **details}
     path = root / "runtime-status.json"
@@ -236,16 +245,28 @@ def supervise(args) -> int:
     prepared = None
     committed = False
     started = time.monotonic()
+    sqlite_details = _sqlite_runtime_dict()
+
+    def report_status(stage: str, message: str, **details: object) -> None:
+        status(root, stage, message, sqlite=sqlite_details, **details)
+
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, lambda *_: STOP.set())
     threading.Thread(target=watch_parent, args=(args.parent_pid, lambda: None), daemon=True).start()
     try:
+        sys.stdout.write(
+            json.dumps(
+                {"event": "desktop_supervisor_sqlite", **sqlite_details},
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+        sys.stdout.flush()
         if args.workspace_id:
             (root / "logs").mkdir(exist_ok=True, mode=0o700)
         else:
             prepare_state(root)
-        status(
-            root,
+        report_status(
             "starting",
             _text("正在准备本地工作区…", "Preparing the local workspace…")
             if args.workspace_id
@@ -259,8 +280,7 @@ def supervise(args) -> int:
                 root,
                 args.recovery_root,
                 args.workspace_id,
-                progress=lambda details: status(
-                    root,
+                progress=lambda details: report_status(
                     "starting",
                     _text("正在验证升级前的恢复副本…", "Verifying the pre-upgrade recovery copy…"),
                     backup_phase=details["phase"],
@@ -301,8 +321,7 @@ def supervise(args) -> int:
                 pass_fds=(lock.fileno(),),
             )
         children.append(api)
-        status(
-            root,
+        report_status(
             "api_starting",
             _text("正在启动数据与计算服务…", "Starting the data and calculation services…"),
             api_port=api_port,
@@ -316,8 +335,7 @@ def supervise(args) -> int:
             children,
             readiness=not args.workspace_id,
         )
-        status(
-            root,
+        report_status(
             "web_starting",
             _text(
                 "本地服务已启动，正在打开工作区…",
@@ -373,8 +391,7 @@ def supervise(args) -> int:
             "web_pid": web.pid,
             "ready_ms": round((time.monotonic() - started) * 1000, 1),
         }
-        status(
-            root,
+        report_status(
             "ready",
             _text(
                 "本地服务已启动，请完成账户设置。",
@@ -395,13 +412,13 @@ def supervise(args) -> int:
                 heartbeat.check()
                 next_heartbeat = time.monotonic() + HEARTBEAT_SECONDS
         terminate_owned(children)
-        status(root, "stopped", _text("本地服务已停止。", "The local service stopped."))
+        report_status("stopped", _text("本地服务已停止。", "The local service stopped."))
         return 0
     except InterruptedError:
         terminate_owned(children)
         if upgrade and not committed:
             upgrade.rollback()
-        status(root, "stopped", _text("本地服务已停止。", "The local service stopped."))
+        report_status("stopped", _text("本地服务已停止。", "The local service stopped."))
         return 0
     except Exception as error:
         terminate_owned(children)
@@ -420,8 +437,7 @@ def supervise(args) -> int:
                     f"Automatic recovery did not finish. Reopen the workspace to continue: "
                     f"{recovery_error}",
                 )
-        status(
-            root,
+        report_status(
             "error",
             recovery_message
             or _text(

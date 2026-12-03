@@ -659,4 +659,60 @@ describe("scope failures, probe availability, and stale snapshot independence", 
       details({ health: { ...base.health!, artifactAgeSeconds: 172_800 } }),
     ).semanticKey).toBe(stale.semanticKey);
   });
+
+  it("accepts both legacy worker payloads without sqlite and distinct worker sqlite versions", () => {
+    const legacy = details();
+    expect(legacy.health?.sqlite).toBeUndefined();
+    expect(legacy.health?.worker?.sqlite).toBeUndefined();
+    expect(deriveHealthDecision(legacy).tone).toBe("ready");
+
+    const mixed = details({
+      health: {
+        ...legacy.health!,
+        sqlite: {
+          version: "3.53.1",
+          sourceId: "2026-04-09 00:00:00 synthetic-api",
+          status: "ok",
+          allowed: true,
+          reason: "minimum_version_met",
+        },
+        worker: {
+          ...worker,
+          sqlite: {
+            version: "3.50.4",
+            sourceId: "2025-07-30 19:33:53 synthetic-worker",
+            status: "affected",
+            allowed: false,
+            reason: "affected_version",
+          },
+        },
+      },
+      readiness: {
+        ...legacy.readiness!,
+        sqlite: {
+          version: "3.53.1",
+          sourceId: "2026-04-09 00:00:00 synthetic-api",
+          status: "ok",
+          allowed: true,
+          reason: "minimum_version_met",
+        },
+        worker: {
+          ...worker,
+          sqlite: {
+            version: "3.50.4",
+            sourceId: "2025-07-30 19:33:53 synthetic-worker",
+            status: "affected",
+            allowed: false,
+            reason: "affected_version",
+          },
+        },
+      },
+    });
+    expect(mixed.health?.sqlite?.version).toBe("3.53.1");
+    expect(mixed.health?.worker?.sqlite?.version).toBe("3.50.4");
+    expect(mixed.health?.worker?.sqlite?.sourceId).toBe(
+      "2025-07-30 19:33:53 synthetic-worker",
+    );
+    expect(deriveHealthDecision(mixed).tone).toBe("ready");
+  });
 });

@@ -7,10 +7,13 @@ import os
 import signal
 import threading
 
+from trading_max.infrastructure import get_sqlite_runtime_info
+
 from .artifacts import ArtifactStore
 from .broker_runtime import broker_profiles_loader
 from .config import Settings
 from .credentials import default_credential_store
+from .logging_setup import configure_logging
 from .market_data_runtime import reconstruction_loader_factory
 from .provider_runtime import make_provider_factory
 from .settings import SettingsRepository
@@ -25,6 +28,18 @@ LOGGER = logging.getLogger("trading_max.worker")
 def _run_typed_worker(settings: Settings) -> None:
     """Run the production stage registry without subprocess imports."""
 
+    sqlite_info = get_sqlite_runtime_info()
+    sqlite_log = LOGGER.info if sqlite_info.allowed else LOGGER.warning
+    sqlite_log(
+        "worker sqlite runtime",
+        extra={
+            "sqlite_version": sqlite_info.version,
+            "sqlite_source_id": sqlite_info.source_id,
+            "sqlite_status": sqlite_info.status,
+            "sqlite_allowed": sqlite_info.allowed,
+            "sqlite_reason": sqlite_info.reason,
+        },
+    )
     store = ArtifactStore(settings.data_root)
     watchlist = WatchlistStore(settings.data_root)
     valuation_assumptions = ValuationAssumptionsStore(settings.data_root)
@@ -99,6 +114,10 @@ def _run_typed_worker(settings: Settings) -> None:
 def main() -> None:
     settings = Settings.from_env()
     settings.validate_runtime_mode()
+    configure_logging(
+        service_name="trading-max-worker",
+        log_filename="trading-max-worker.jsonl",
+    )
     _run_typed_worker(settings)
 
 

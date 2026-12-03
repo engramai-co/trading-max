@@ -12698,6 +12698,16 @@
             "title": "Service",
             "type": "string"
           },
+          "sqlite": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SqliteRuntimeStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "enum": [
               "ok",
@@ -12709,14 +12719,12 @@
           "worker": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/WorkerHealth"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Worker"
+            ]
           },
           "writeAuthEnabled": {
             "title": "Writeauthenabled",
@@ -19809,6 +19817,16 @@
             "title": "Service",
             "type": "string"
           },
+          "sqlite": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SqliteRuntimeStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "enum": [
               "ready",
@@ -19821,14 +19839,12 @@
           "worker": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/WorkerHealth"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Worker"
+            ]
           }
         },
         "required": [
@@ -26366,6 +26382,51 @@
         "title": "SourceConflict",
         "type": "object"
       },
+      "SqliteRuntimeStatus": {
+        "properties": {
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "reason": {
+            "enum": [
+              "minimum_version_met",
+              "official_backport",
+              "affected_version",
+              "unparsable_version"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "sourceId": {
+            "title": "Sourceid",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "backport",
+              "affected",
+              "unparsable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "sourceId",
+          "status",
+          "allowed",
+          "reason"
+        ],
+        "title": "SqliteRuntimeStatus",
+        "type": "object"
+      },
       "StageStatus": {
         "enum": [
           "queued",
@@ -30147,6 +30208,154 @@
         "title": "WindowAttribution",
         "type": "object"
       },
+      "WorkerHealth": {
+        "additionalProperties": true,
+        "description": "Read-only heartbeat status for the embedded or external worker.",
+        "properties": {
+          "age_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Seconds"
+          },
+          "current_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Job Id"
+          },
+          "healthy": {
+            "title": "Healthy",
+            "type": "boolean"
+          },
+          "host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "live_healthy": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Healthy"
+          },
+          "live_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Status"
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pid"
+          },
+          "sqlite": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SqliteRuntimeStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "worker_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Id"
+          },
+          "worker_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Version"
+          }
+        },
+        "required": [
+          "healthy"
+        ],
+        "title": "WorkerHealth",
+        "type": "object"
+      },
       "WorkspaceConfirmation": {
         "properties": {
           "runId": {
@@ -30425,7 +30634,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.97.9"
+    "version": "1.97.10"
   },
   "openapi": "3.1.0",
   "paths": {

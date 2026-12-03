@@ -1,7 +1,11 @@
 """Desktop folders must never adopt another installation's state implicitly."""
 
+import importlib.util
 import json
+import shutil
 import sqlite3
+import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -11,6 +15,7 @@ from trading_max.desktop_workspace import (
     create_workspace,
     inspect_workspace,
 )
+from trading_max.infrastructure import SqliteDatabase, SqliteJobQueue
 
 
 def test_create_and_reopen_preserve_identity(tmp_path):
@@ -75,3 +80,77 @@ def test_cannot_nest_in_workspace_or_checkout(tmp_path):
     (checkout / ".git").touch()
     with pytest.raises(WorkspaceError):
         create_workspace(checkout, "data")
+
+
+def test_1_97_6_style_entry_opens_database_used_by_new_code_while_keeping_guard(tmp_path):
+    workspace = create_workspace(tmp_path, "rollback-compat")
+    root = Path(workspace["path"])
+
+    migrations_dir = Path(__file__).resolve().parents[1] / "migrations"
+    db = SqliteDatabase(root / "trading_max.db", migrations_dir=migrations_dir)
+    queue = SqliteJobQueue(db)
+    queue.register_worker("worker-main", worker_version="durable-worker-lanes-v1")
+    queue.heartbeat_worker("worker-main", status="idle")
+    assert queue.worker_health() is not None
+    assert (root / "runtime" / "worker-sqlite.json").is_file()
+    with closing(sqlite3.connect(root / "trading_max.db")) as conn:
+        applied = {row[0] for row in conn.execute("SELECT version FROM schema_migrations")}
+        heartbeat_cols = {row[1] for row in conn.execute("PRAGMA table_info(worker_heartbeats)")}
+    db.close()
+
+    assert not any(name >= "0031" for name in applied)
+    assert "0030_assistant_model_tiers.sql" in applied
+    assert heartbeat_cols == {
+        "worker_id",
+        "status",
+        "started_at",
+        "last_seen_at",
+        "current_job_id",
+        "worker_version",
+        "pid",
+        "host",
+    }
+
+    legacy_root = tmp_path / "entry-1.97.6"
+    legacy_pkg = legacy_root / "src" / "trading_max"
+    legacy_migrations = legacy_root / "migrations"
+    legacy_pkg.mkdir(parents=True)
+    legacy_migrations.mkdir(parents=True)
+    (legacy_pkg / "__init__.py").write_text('__version__ = "1.97.6"\n', encoding="utf-8")
+    shutil.copy2(
+        Path(__file__).resolve().parents[1] / "src" / "trading_max" / "desktop_workspace.py",
+        legacy_pkg / "desktop_workspace.py",
+    )
+    for migration in sorted(migrations_dir.glob("*.sql")):
+        if migration.name <= "0030_assistant_model_tiers.sql":
+            shutil.copy2(migration, legacy_migrations / migration.name)
+
+    spec = importlib.util.spec_from_file_location(
+        "trading_max_1976.desktop_workspace",
+        legacy_pkg / "desktop_workspace.py",
+    )
+    assert spec and spec.loader
+    legacy_pkg_spec = importlib.util.spec_from_file_location(
+        "trading_max_1976",
+        legacy_pkg / "__init__.py",
+    )
+    assert legacy_pkg_spec and legacy_pkg_spec.loader
+    legacy_pkg_mod = importlib.util.module_from_spec(legacy_pkg_spec)
+    sys.modules["trading_max_1976"] = legacy_pkg_mod
+    legacy_pkg_spec.loader.exec_module(legacy_pkg_mod)
+    legacy_entry = importlib.util.module_from_spec(spec)
+    sys.modules["trading_max_1976.desktop_workspace"] = legacy_entry
+    spec.loader.exec_module(legacy_entry)
+    try:
+        assert legacy_entry.inspect_workspace(root) == workspace
+        assert inspect_workspace(root) == workspace
+        with sqlite3.connect(root / "trading_max.db") as conn:
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) "
+                "VALUES ('0031_future_only.sql', '2026-12-03T00:00:00Z')"
+            )
+        with pytest.raises(legacy_entry.WorkspaceError, match="数据库来自较新"):
+            legacy_entry.inspect_workspace(root)
+    finally:
+        sys.modules.pop("trading_max_1976.desktop_workspace", None)
+        sys.modules.pop("trading_max_1976", None)

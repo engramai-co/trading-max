@@ -88,4 +88,113 @@ describe("loadHealthDetails", () => {
     expect(details.outcomes).toBeNull();
     expect(details.errors).toEqual([]);
   });
+
+  it("handles legacy services without sqlite fields and preserves distinct API vs worker sqlite", async () => {
+    const baseWorker = {
+      worker_id: "worker-1",
+      status: "idle",
+      started_at: "2026-12-03T00:00:00Z",
+      last_seen_at: "2026-12-03T00:01:00Z",
+      current_job_id: null,
+      worker_version: "durable-worker-lanes-v1",
+      pid: 42,
+      host: "synthetic-host",
+      age_seconds: 1,
+      healthy: true,
+    };
+    const queue = {
+      queued: 0,
+      running: 0,
+      succeeded: 1,
+      failed: 0,
+      interrupted: 0,
+      last_success_at: "2026-12-03T00:00:30Z",
+    };
+
+    fetchMock.mockImplementation(async (pathname) => {
+      if (pathname === "/health") {
+        return Response.json({
+          status: "ok",
+          service: "trading_max-api",
+          latestRunId: "run-1",
+          bootstrapError: null,
+          activeJobId: null,
+          writeAuthEnabled: false,
+          queue,
+          worker: baseWorker,
+          artifactAgeSeconds: 5,
+        });
+      }
+      if (pathname === "/ready") {
+        return Response.json({
+          status: "ready",
+          service: "trading_max-api",
+          latestRunId: "run-1",
+          bootstrapError: null,
+          queue,
+          worker: baseWorker,
+        });
+      }
+      if (pathname === "/v1/jobs?limit=12") return Response.json({ jobs: [] });
+      if (pathname === "/v1/jobs/outcomes?days=7") return Response.json({ totals: { succeeded: 1 }, causes: [] });
+      return Response.json({});
+    });
+
+    const legacyDetails = await loadHealthDetails();
+    expect(legacyDetails.health?.sqlite).toBeUndefined();
+    expect(legacyDetails.health?.worker?.sqlite).toBeUndefined();
+    expect(legacyDetails.readiness?.worker?.sqlite).toBeUndefined();
+
+    const apiSqlite = {
+      version: "3.53.1",
+      sourceId: "2026-04-09 00:00:00 synthetic-api",
+      status: "ok",
+      allowed: true,
+      reason: "minimum_version_met",
+    };
+    const workerSqlite = {
+      version: "3.50.4",
+      sourceId: "2025-07-30 19:33:53 synthetic-worker",
+      status: "affected",
+      allowed: false,
+      reason: "affected_version",
+    };
+
+    fetchMock.mockImplementation(async (pathname) => {
+      if (pathname === "/health") {
+        return Response.json({
+          status: "ok",
+          service: "trading_max-api",
+          latestRunId: "run-1",
+          bootstrapError: null,
+          activeJobId: null,
+          writeAuthEnabled: false,
+          queue,
+          worker: { ...baseWorker, sqlite: workerSqlite },
+          artifactAgeSeconds: 5,
+          sqlite: apiSqlite,
+        });
+      }
+      if (pathname === "/ready") {
+        return Response.json({
+          status: "ready",
+          service: "trading_max-api",
+          latestRunId: "run-1",
+          bootstrapError: null,
+          queue,
+          worker: { ...baseWorker, sqlite: workerSqlite },
+          sqlite: apiSqlite,
+        });
+      }
+      if (pathname === "/v1/jobs?limit=12") return Response.json({ jobs: [] });
+      if (pathname === "/v1/jobs/outcomes?days=7") return Response.json({ totals: { succeeded: 1 }, causes: [] });
+      return Response.json({});
+    });
+
+    const mixedDetails = await loadHealthDetails();
+    expect(mixedDetails.health?.sqlite?.sourceId).toBe(apiSqlite.sourceId);
+    expect(mixedDetails.health?.worker?.sqlite?.sourceId).toBe(workerSqlite.sourceId);
+    expect(mixedDetails.health?.worker?.sqlite?.version).toBe("3.50.4");
+    expect(mixedDetails.readiness?.worker?.sqlite?.sourceId).toBe(workerSqlite.sourceId);
+  });
 });

@@ -522,6 +522,10 @@ def test_deployment_build_uses_ignore_scripts_and_skips_unlisted_rebuilds(
             return SimpleNamespace(stdout="")
         if args[:3] == ("git", "remote", "get-url"):
             return SimpleNamespace(stdout="https://example.invalid/repo.git\n")
+        if args[:2] == (str(host.candidate / ".venv/bin/python"), "-I"):
+            return SimpleNamespace(
+                stdout='{"version":"3.53.1","source_id":"2026-04-09 00:00:00 synthetic-3531"}\n'
+            )
         if args == ("npm", "run", "build"):
             (host.candidate / "apps/web/.next").mkdir(parents=True, exist_ok=True)
             (host.candidate / "apps/web/.next/BUILD_ID").write_text("new-build")
@@ -546,3 +550,148 @@ def test_deployment_build_uses_ignore_scripts_and_skips_unlisted_rebuilds(
     assert "npm rebuild allowlist is empty" in caplog.text
     root_package = json.loads((SCRIPT.parents[2] / "package.json").read_text())
     assert "--ignore-scripts" in root_package["scripts"]["oauth:install"]
+    assert host.sqlite_runtime["version"] == "3.53.1"
+    assert host.sqlite_runtime["allowed"] is True
+
+
+@pytest.mark.parametrize(
+    ("case", "probe_stdout", "backports", "expected_allowed", "expected_match"),
+    [
+        (
+            "pass",
+            '{"version":"3.51.3","source_id":"2026-03-13 10:38:09 synthetic-3513"}',
+            {},
+            True,
+            None,
+        ),
+        (
+            "fail-affected",
+            '{"version":"3.50.4","source_id":"2025-07-30 19:33:53 synthetic-3504"}',
+            {},
+            False,
+            "3.50.4",
+        ),
+        (
+            "backport-3446-default",
+            '{"version":"3.44.6","source_id":"2026-03-05 01:38:19 863c171b76cd36e0c71662d4a50d84da531cc7fbead893d02459577febdf6396"}',
+            None,
+            True,
+            None,
+        ),
+        (
+            "backport-3507-default",
+            '{"version":"3.50.7","source_id":"2026-03-05 01:44:06 c7facf7ac58d2cdac619a2da838c5fd5c5270f52b3458c7881b5a4fca1ca4791"}',
+            None,
+            True,
+            None,
+        ),
+        (
+            "unknown-backport-3507",
+            '{"version":"3.50.7","source_id":"2026-03-05 01:44:06 unknown-backport-id"}',
+            None,
+            False,
+            "3.50.7",
+        ),
+        (
+            "unparsable-version",
+            '{"version":"not-a-version","source_id":"2026-03-05 01:44:06 c7facf7ac58d2cdac619a2da838c5fd5c5270f52b3458c7881b5a4fca1ca4791"}',
+            None,
+            False,
+            "unparsable",
+        ),
+        (
+            "unparsable-json",
+            "corrupt-output",
+            None,
+            False,
+            "invalid JSON",
+        ),
+    ],
+)
+def test_deployment_sqlite_gate_covers_pass_fail_backport_and_unparsable(
+    tmp_path: Path,
+    monkeypatch,
+    case: str,
+    probe_stdout: str,
+    backports: dict[str, str] | None,
+    expected_allowed: bool,
+    expected_match: str | None,
+) -> None:
+    from trading_max.infrastructure import sqlite_version
+
+    if backports is not None:
+        monkeypatch.setattr(sqlite_version, "FIXED_BACKPORT_SOURCE_IDS", backports)
+    host = SimulatedHost(tmp_path)
+
+    def build_with_sqlite_gate() -> None:
+        host.run = lambda *_a, **_kw: SimpleNamespace(stdout=probe_stdout)
+        manager.Deployment.validate_sqlite_runtime(host)
+        (host.candidate / "build").write_text("new installed runtime")
+        host.check("build")
+
+    host.build = build_with_sqlite_gate
+    if expected_allowed:
+        host.execute()
+        record = json.loads(host.record.read_text())
+        assert record["phase"] == "healthy"
+        assert record["sqlite"]["allowed"] is True
+        assert host.app.resolve() == host.candidate
+    else:
+        with pytest.raises(RuntimeError, match=expected_match):
+            host.execute()
+        assert host.running is True
+        assert (host.app / "build").read_text() == "old installed runtime"
+        assert "stop" not in host.events
+        assert "activate" not in host.events
+        record = json.loads(host.record.read_text())
+        assert record["phase"] == "failed-before-cutover"
+
+
+def test_release_manager_main_logs_single_line_on_sqlite_gate_failure(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    service = tmp_path / "service"
+    app = service / "app"
+    app.mkdir(parents=True)
+    state = tmp_path / "state"
+    state.mkdir()
+
+    def failing_build(self):
+        self.run = lambda *_a, **_kw: SimpleNamespace(
+            stdout='{"version":"3.50.4","source_id":"2025-07-30 19:33:53 synthetic-3504"}\n'
+        )
+        manager.Deployment.validate_sqlite_runtime(self)
+
+    monkeypatch.setattr(manager.Deployment, "build", failing_build)
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(app))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state))
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "a" * 40])
+
+    with caplog.at_level("ERROR"):
+        exit_code = manager.main()
+    assert exit_code == 1
+    assert any("3.50.4" in rec.message and "\n" not in rec.message for rec in caplog.records)
+
+
+def test_deployment_validate_sqlite_runtime_executes_real_interpreter_probe(tmp_path: Path) -> None:
+    from trading_max.infrastructure import sqlite_version
+
+    host = SimulatedHost(tmp_path)
+    venv_bin = host.candidate / ".venv/bin"
+    venv_bin.mkdir(parents=True)
+    (venv_bin / "python").symlink_to(sys.executable)
+
+    actual = sqlite_version.get_sqlite_runtime_info()
+    if actual.allowed:
+        manager.Deployment.validate_sqlite_runtime(host)
+        assert host.sqlite_runtime == actual.to_dict()
+    else:
+        with pytest.raises(RuntimeError) as exc_info:
+            manager.Deployment.validate_sqlite_runtime(host)
+        assert type(exc_info.value).__name__ == "SqliteGateError"
+        message = str(exc_info.value)
+        assert actual.version in message
+        assert actual.source_id in message
+        assert "sqlite_source_id" not in message
+        assert "\n" not in message

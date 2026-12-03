@@ -52,6 +52,13 @@ def fingerprint(root: Path):
 
 def main(payload: Path, output: Path):
     results = {"runtime": str(payload), "checks": [], "launches": []}
+    build_info = json.loads((payload / "build-info.json").read_text())
+    build_sqlite = build_info.get("sqlite") or {}
+    assert (
+        build_sqlite.get("version")
+        and build_sqlite.get("source_id")
+        and build_sqlite.get("allowed") is True
+    )
     before = fingerprint(payload)
     with tempfile.TemporaryDirectory(prefix="Trading Max runtime checks ") as temporary:
         # macOS exposes /var as a system alias of /private/var. Pass canonical
@@ -125,7 +132,33 @@ def main(payload: Path, output: Path):
                 with urllib.request.urlopen(
                     f"http://127.0.0.1:{value['api_port']}/ready", timeout=5
                 ) as response:
-                    run_id = json.load(response)["latestRunId"]
+                    ready_payload = json.load(response)
+                    run_id = ready_payload["latestRunId"]
+                with urllib.request.urlopen(
+                    f"http://127.0.0.1:{value['api_port']}/health", timeout=5
+                ) as response:
+                    health_payload = json.load(response)
+                assert (
+                    isinstance(value.get("sqlite"), dict)
+                    and value["sqlite"].get("version")
+                    and value["sqlite"].get("source_id")
+                    and value["sqlite"].get("allowed") is True
+                )
+                for runtime_sqlite in (
+                    ready_payload.get("sqlite"),
+                    health_payload.get("sqlite"),
+                    (ready_payload.get("worker") or {}).get("sqlite"),
+                    (health_payload.get("worker") or {}).get("sqlite"),
+                ):
+                    assert (
+                        isinstance(runtime_sqlite, dict)
+                        and runtime_sqlite.get("version")
+                        and runtime_sqlite.get("sourceId")
+                        and runtime_sqlite.get("allowed") is True
+                    )
+                results["checks"].append(
+                    "sqlite version and source ID exposed in build-info, runtime-status, /health and /ready"
+                )
                 for path in (
                     "",
                     "analytics?range=6M",
