@@ -8,6 +8,7 @@ Application-state rollback is deliberately separate from code rollback.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import errno
 import fcntl
 import hashlib
@@ -20,21 +21,60 @@ import re
 import shutil
 import signal
 import sqlite3
+import stat
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import unicodedata
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 from urllib.error import URLError
 from urllib.request import urlopen
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 SERVICES = ("api", "web", "worker", "backup")
 LOGGER = logging.getLogger(__name__)
 LLM_PROVIDERS = ("deepseek", "opencode", "openai", "openai-codex", "anthropic", "google")
 DEPLOYMENT_LOCK_TIMEOUT = 30
+KNOWN_LAUNCHD_LOGS = (
+    "api.log",
+    "api.error.log",
+    "web.log",
+    "web.error.log",
+    "worker.log",
+    "worker.error.log",
+    "backup.log",
+    "backup.error.log",
+)
+DEFAULT_LOG_ROTATE_BYTES = 16 * 1024 * 1024
+DEFAULT_LOG_ROTATE_KEEP = 3
+MAX_LOG_ROTATE_KEEP = 10
+_DISALLOWED_LOG_SUFFIXES = (".db", ".sqlite", ".sqlite3", ".env", ".plist", ".jsonl")
+_LOG_ROTATE_TMP_PREFIX = ".tm-logrotate-"
+_LOG_ROTATE_TMP_SUFFIX = ".tmp"
+_DARWIN_RENAME_SWAP = 0x00000002
+_LINUX_RENAME_EXCHANGE = 2
+_DARWIN_ATTR_BIT_MAP_COUNT = 5
+_DARWIN_ATTR_VOL_CAPABILITIES = 0x00020000
+_DARWIN_ATTR_VOL_INFO = 0x80000000
+_DARWIN_VOL_CAP_INT_RENAME_SWAP = 0x00040000
+_UNSUPPORTED_SWAP_ERRNOS = frozenset(
+    code
+    for code in (
+        getattr(errno, "ENOTSUP", None),
+        getattr(errno, "EOPNOTSUPP", None),
+        getattr(errno, "ENOSYS", None),
+    )
+    if code is not None
+)
 
 # Audited per-package allowlists for explicit `npm rebuild` after `npm ci --ignore-scripts`.
 # Audited against committed lockfiles on Apple Silicon macOS:
@@ -290,6 +330,1920 @@ def _load_sqlite_policy(candidate: Path):
     return module
 
 
+def _open_dir_nofollow(path: Path, *, uid: int | None = None) -> int:
+    st = os.lstat(path)
+    if stat.S_ISLNK(st.st_mode):
+        raise RuntimeError(f"refusing symlinked directory: {path}")
+    if not stat.S_ISDIR(st.st_mode):
+        raise RuntimeError(f"expected directory: {path}")
+    try:
+        dir_fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as exc:
+        if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+            raise RuntimeError(f"refusing symlinked or non-directory path: {path}") from exc
+        raise
+    try:
+        fst = os.fstat(dir_fd)
+        if uid is not None and fst.st_uid != uid:
+            raise RuntimeError(f"directory owner mismatch: {path}")
+    except BaseException:
+        os.close(dir_fd)
+        raise
+    return dir_fd
+
+
+def _open_child_dir_nofollow(
+    parent_fd: int,
+    name: str,
+    *,
+    create: bool = False,
+    mode: int = 0o700,
+    uid: int | None = None,
+) -> int:
+    created = False
+    try:
+        st = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        if not create:
+            raise
+        try:
+            os.mkdir(name, mode, dir_fd=parent_fd)
+            created = True
+        except FileExistsError:
+            st = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        else:
+            st = None
+    if st is not None:
+        if stat.S_ISLNK(st.st_mode):
+            raise RuntimeError(f"refusing symlinked directory: {name}")
+        if not stat.S_ISDIR(st.st_mode):
+            raise RuntimeError(f"expected directory: {name}")
+    try:
+        child_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    except OSError as exc:
+        if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+            raise RuntimeError(f"refusing symlinked or non-directory path: {name}") from exc
+        raise
+    try:
+        fst = os.fstat(child_fd)
+        if uid is not None and fst.st_uid != uid:
+            raise RuntimeError(f"directory owner mismatch: {name}")
+        if created and stat.S_IMODE(fst.st_mode) != mode:
+            os.fchmod(child_fd, mode)
+    except BaseException:
+        os.close(child_fd)
+        raise
+    return child_fd
+
+
+def _open_or_create_dir_nofollow(path: Path, *, mode: int = 0o700, uid: int | None = None) -> int:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    created = False
+    try:
+        dir_fd = _open_dir_nofollow(path, uid=uid)
+    except FileNotFoundError:
+        try:
+            path.mkdir(mode=mode)
+            created = True
+        except FileExistsError:
+            pass
+        dir_fd = _open_dir_nofollow(path, uid=uid)
+    if created:
+        try:
+            fst = os.fstat(dir_fd)
+            if stat.S_IMODE(fst.st_mode) != mode:
+                os.fchmod(dir_fd, mode)
+        except BaseException:
+            os.close(dir_fd)
+            raise
+    return dir_fd
+
+
+def _validate_regular_stat(st: os.stat_result, label: str, *, uid: int | None = None) -> None:
+    if stat.S_ISLNK(st.st_mode):
+        raise RuntimeError(f"refusing symlinked file: {label}")
+    if not stat.S_ISREG(st.st_mode):
+        raise RuntimeError(f"expected regular file: {label}")
+    if uid is not None and st.st_uid != uid:
+        raise RuntimeError(f"file owner mismatch: {label}")
+
+
+def _read_regular_file_nofollow(
+    parent_fd: int, name: str, *, uid: int | None = None
+) -> tuple[bytes, int] | None:
+    try:
+        st = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    _validate_regular_stat(st, name, uid=uid)
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise RuntimeError(f"refusing symlinked file: {name}") from exc
+        raise
+    try:
+        fst = os.fstat(fd)
+        _validate_regular_stat(fst, name, uid=uid)
+    except BaseException:
+        os.close(fd)
+        raise
+    with os.fdopen(fd, "rb") as stream:
+        return stream.read(), stat.S_IMODE(fst.st_mode)
+
+
+def _atomic_write_in_dir(
+    parent_fd: int, name: str, content: bytes, *, mode: int = 0o600, uid: int | None = None
+) -> None:
+    try:
+        existing = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        existing = None
+    if existing is not None:
+        _validate_regular_stat(existing, name, uid=uid)
+    tmp_name = f".deploy-{uuid.uuid4().hex[:12]}.tmp"
+    fd = os.open(
+        tmp_name,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+        mode,
+        dir_fd=parent_fd,
+    )
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fchmod(stream.fileno(), mode)
+            os.fsync(stream.fileno())
+        try:
+            current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            current = None
+        if current is not None:
+            _validate_regular_stat(current, name, uid=uid)
+        os.replace(tmp_name, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+        with suppress(OSError):
+            os.fsync(parent_fd)
+    finally:
+        with suppress(FileNotFoundError):
+            os.unlink(tmp_name, dir_fd=parent_fd)
+
+
+def validate_sensitive_paths(state: Path, *, uid: int | None = None) -> None:
+    """Verify secrets directories and active env file types, ownership and readability."""
+    expected_uid = os.geteuid() if uid is None else uid
+    secrets_dir = state / "secrets"
+    try:
+        secrets_fd = _open_dir_nofollow(secrets_dir, uid=expected_uid)
+    except FileNotFoundError:
+        return
+    try:
+        try:
+            backups_stat = os.stat("deployment-backups", dir_fd=secrets_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            backups_stat = None
+        if backups_stat is not None:
+            if stat.S_ISLNK(backups_stat.st_mode):
+                raise RuntimeError("refusing symlinked deployment-backups directory")
+            if not stat.S_ISDIR(backups_stat.st_mode):
+                raise RuntimeError("deployment-backups must be a regular directory")
+            if backups_stat.st_uid != expected_uid:
+                raise RuntimeError("deployment-backups directory owner mismatch")
+
+        try:
+            env_stat = os.stat("trading_max.env", dir_fd=secrets_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            env_stat = None
+        if env_stat is not None:
+            _validate_regular_stat(env_stat, str(secrets_dir / "trading_max.env"), uid=expected_uid)
+            try:
+                env_fd = os.open("trading_max.env", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=secrets_fd)
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise RuntimeError("refusing symlinked environment file") from exc
+                raise
+            try:
+                fst = os.fstat(env_fd)
+                _validate_regular_stat(fst, str(secrets_dir / "trading_max.env"), uid=expected_uid)
+            finally:
+                os.close(env_fd)
+    finally:
+        os.close(secrets_fd)
+
+
+def _tighten_dir_fd(dir_fd: int, *, uid: int, label: str = "secrets") -> None:
+    try:
+        st = os.fstat(dir_fd)
+    except OSError as exc:
+        LOGGER.warning("skipping secrets directory %s: %s", label, exc)
+        return
+    if st.st_uid != uid:
+        LOGGER.warning(
+            "skipping secrets directory %s: owner mismatch (uid %d != %d)",
+            label,
+            st.st_uid,
+            uid,
+        )
+        return
+    current_dir_mode = stat.S_IMODE(st.st_mode)
+    target_dir_mode = current_dir_mode & 0o700
+    if current_dir_mode != target_dir_mode:
+        try:
+            os.fchmod(dir_fd, target_dir_mode)
+        except OSError as exc:
+            LOGGER.warning("unable to tighten secrets directory %s: %s", label, exc)
+    try:
+        entries = os.listdir(dir_fd)
+    except OSError as exc:
+        LOGGER.warning("unable to list secrets directory %s: %s", label, exc)
+        return
+    for name in entries:
+        try:
+            entry_st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            LOGGER.warning("skipping secrets entry %s: %s", name, exc)
+            continue
+        if stat.S_ISLNK(entry_st.st_mode):
+            continue
+        if stat.S_ISDIR(entry_st.st_mode):
+            try:
+                child_fd = _open_child_dir_nofollow(dir_fd, name, create=False, uid=uid)
+            except FileNotFoundError:
+                continue
+            except (OSError, RuntimeError) as exc:
+                LOGGER.warning("skipping secrets subdirectory %s: %s", name, exc)
+                continue
+            try:
+                _tighten_dir_fd(child_fd, uid=uid, label=f"{label}/{name}")
+            finally:
+                os.close(child_fd)
+        elif stat.S_ISREG(entry_st.st_mode):
+            if entry_st.st_uid != uid:
+                LOGGER.warning(
+                    "skipping secrets file %s: owner mismatch (uid %d != %d)",
+                    name,
+                    entry_st.st_uid,
+                    uid,
+                )
+                continue
+            current = stat.S_IMODE(entry_st.st_mode)
+            target = current & 0o600
+            if current != target:
+                try:
+                    os.chmod(name, target, dir_fd=dir_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    LOGGER.warning("unable to tighten secrets file %s: %s", name, exc)
+
+
+def tighten_secrets_permissions(secrets_dir: Path, *, expected_uid: int | None = None) -> None:
+    """Best-effort tighten secrets dirs to <=0700 and files to <=0600 without following symlinks."""
+    uid = os.geteuid() if expected_uid is None else expected_uid
+    try:
+        secrets_fd = _open_dir_nofollow(secrets_dir, uid=uid)
+    except FileNotFoundError:
+        return
+    except (OSError, RuntimeError) as exc:
+        LOGGER.warning("skipping secrets permission tightening for %s: %s", secrets_dir, exc)
+        return
+    try:
+        _tighten_dir_fd(secrets_fd, uid=uid, label=str(secrets_dir))
+    except Exception as exc:
+        LOGGER.warning(
+            "best-effort secrets permission tightening failed for %s: %s", secrets_dir, exc
+        )
+    finally:
+        os.close(secrets_fd)
+
+
+def _parse_positive_int_env(name: str, default: int, *, max_value: int | None = None) -> int:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        LOGGER.warning("invalid %s=%r; using default %d", name, raw, default)
+        return default
+    if value <= 0:
+        LOGGER.warning("non-positive %s=%r; using default %d", name, raw, default)
+        return default
+    if max_value is not None and value > max_value:
+        LOGGER.warning(
+            "%s=%d exceeds maximum %d; using default %d",
+            name,
+            value,
+            max_value,
+            default,
+        )
+        return default
+    return value
+
+
+def _describe_file_type(mode: int) -> str:
+    if stat.S_ISLNK(mode):
+        return "symlink"
+    if stat.S_ISFIFO(mode):
+        return "fifo"
+    if stat.S_ISDIR(mode):
+        return "directory"
+    if stat.S_ISSOCK(mode):
+        return "socket"
+    if stat.S_ISCHR(mode):
+        return "character device"
+    if stat.S_ISBLK(mode):
+        return "block device"
+    return "non-regular file"
+
+
+class PlannedLogTarget:
+    """Validated log path bound to its preflight parent directory identity."""
+
+    __slots__ = ("dir_dev", "dir_ino", "path")
+
+    def __init__(self, path: Path, dir_dev: int | None, dir_ino: int | None) -> None:
+        self.path = path
+        self.dir_dev = dir_dev
+        self.dir_ino = dir_ino
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, PlannedLogTarget):
+            return NotImplemented
+        return (self.path, self.dir_dev, self.dir_ino) == (
+            other.path,
+            other.dir_dev,
+            other.dir_ino,
+        )
+
+    def __hash__(self) -> int:
+        return hash((self.path, self.dir_dev, self.dir_ino))
+
+    def __repr__(self) -> str:
+        return f"PlannedLogTarget(path={self.path!r}, dir_dev={self.dir_dev!r}, dir_ino={self.dir_ino!r})"
+
+
+class _PlanEntry:
+    __slots__ = (
+        "active_st",
+        "case_sensitive",
+        "dir_fd",
+        "dir_key",
+        "label",
+        "slot_inodes",
+        "slot_stats",
+        "target",
+        "tmp_name",
+    )
+
+    def __init__(
+        self,
+        *,
+        target: PlannedLogTarget,
+        label: str,
+        dir_key: tuple[int, int] | tuple[str, str],
+        dir_fd: int | None,
+        case_sensitive: bool,
+        tmp_name: str | None = None,
+        active_st: os.stat_result | None = None,
+        slot_inodes: dict[int, tuple[int, int]] | None = None,
+        slot_stats: dict[int, os.stat_result | OSError | None] | None = None,
+    ) -> None:
+        self.target = target
+        self.label = label
+        self.dir_key = dir_key
+        self.dir_fd = dir_fd
+        self.case_sensitive = case_sensitive
+        self.tmp_name = (
+            _staged_tmp_name(target.path.name, case_sensitive=case_sensitive)
+            if tmp_name is None
+            else tmp_name
+        )
+        self.active_st = active_st
+        self.slot_inodes = slot_inodes
+        self.slot_stats = slot_stats
+
+
+def _is_dir_case_sensitive(dir_fd: int) -> bool:
+    if sys.platform != "darwin":
+        return True
+    # macOS <sys/unistd.h> defines _PC_CASE_SENSITIVE = 11 (not exposed in os.pathconf_names).
+    try:
+        return os.fpathconf(dir_fd, 11) == 1
+    except OSError:
+        return False
+
+
+def _canonical_entry_name(name: str, *, case_sensitive: bool) -> str:
+    if case_sensitive:
+        return name
+    return unicodedata.normalize("NFD", name).casefold()
+
+
+def _resolve_log_rotate_keep(keep: int) -> int | None:
+    if keep < 1:
+        return None
+    if keep > MAX_LOG_ROTATE_KEEP:
+        LOGGER.warning(
+            "log rotation keep=%d exceeds maximum %d; using default %d",
+            keep,
+            MAX_LOG_ROTATE_KEEP,
+            DEFAULT_LOG_ROTATE_KEEP,
+        )
+        return DEFAULT_LOG_ROTATE_KEEP
+    return keep
+
+
+def _open_log_dir_fd(
+    directory: Path,
+    *,
+    expected_uid: int,
+    label: str,
+    context: str | None = None,
+    expected_dir_id: tuple[int, int] | None = None,
+    require_existing_preflight_id: bool = False,
+    missing_ok: bool = False,
+    summary: dict[str, list[str]] | None = None,
+    summary_label: str | None = None,
+) -> tuple[int, os.stat_result] | None:
+    """Open an existing log directory with O_DIRECTORY|O_NOFOLLOW and verify its fstat identity."""
+    tag = summary_label if summary_label is not None else label
+    prefix = f"{context}: " if context else ""
+    try:
+        dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        if not missing_ok and summary is not None:
+            summary["skipped"].append(f"{tag}: missing parent directory")
+        return None
+    except OSError as exc:
+        if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+            try:
+                lstat_res = os.lstat(directory)
+            except FileNotFoundError:
+                if not missing_ok and summary is not None:
+                    summary["skipped"].append(f"{tag}: missing parent directory")
+                return None
+            except OSError as lstat_exc:
+                LOGGER.warning("skipping %s%s %s: %s", prefix, label, directory, lstat_exc)
+                if summary is not None:
+                    summary["errors"].append(f"{tag}: {lstat_exc}")
+                return None
+            if stat.S_ISLNK(lstat_res.st_mode):
+                LOGGER.warning("skipping %ssymlinked %s %s", prefix, label, directory)
+                if summary is not None:
+                    summary["skipped"].append(f"{tag}: symlink")
+                return None
+            kind = _describe_file_type(lstat_res.st_mode)
+            LOGGER.warning("skipping %snon-directory %s %s (%s)", prefix, label, directory, kind)
+            if summary is not None:
+                summary["skipped"].append(f"{tag}: {kind}")
+            return None
+        LOGGER.warning("skipping %s%s %s: %s", prefix, label, directory, exc)
+        if summary is not None:
+            summary["errors"].append(f"{tag}: {exc}")
+        return None
+
+    try:
+        dir_st = os.fstat(dir_fd)
+        if not stat.S_ISDIR(dir_st.st_mode):
+            kind = _describe_file_type(dir_st.st_mode)
+            LOGGER.warning("skipping %snon-directory %s %s (%s)", prefix, label, directory, kind)
+            if summary is not None:
+                summary["skipped"].append(f"{tag}: {kind}")
+            os.close(dir_fd)
+            return None
+        if dir_st.st_uid != expected_uid:
+            LOGGER.warning(
+                "skipping %s%s %s: owner mismatch (uid %d != %d)",
+                prefix,
+                label,
+                directory,
+                dir_st.st_uid,
+                expected_uid,
+            )
+            if summary is not None:
+                summary["skipped"].append(f"{tag}: owner mismatch")
+            os.close(dir_fd)
+            return None
+        actual_id = (dir_st.st_dev, dir_st.st_ino)
+        if require_existing_preflight_id and expected_dir_id is None:
+            LOGGER.warning(
+                "skipping %s%s %s: directory did not exist during preflight",
+                prefix,
+                label,
+                directory,
+            )
+            if summary is not None:
+                summary["skipped"].append(f"{tag}: missing at preflight")
+            os.close(dir_fd)
+            return None
+        if expected_dir_id is not None and actual_id != expected_dir_id:
+            LOGGER.warning(
+                "skipping %s%s %s: directory identity changed since preflight",
+                prefix,
+                label,
+                directory,
+            )
+            if summary is not None:
+                summary["skipped"].append(f"{tag}: directory identity changed")
+            os.close(dir_fd)
+            return None
+    except BaseException:
+        os.close(dir_fd)
+        raise
+    return dir_fd, dir_st
+
+
+def _stat_identities(path: Path) -> set[tuple[int, int]]:
+    """Collect both link and target filesystem (st_dev, st_ino) identities for a path."""
+    identities: set[tuple[int, int]] = set()
+    for stat_fn in (path.lstat, path.stat):
+        with suppress(OSError):
+            st = stat_fn()
+            identities.add((st.st_dev, st.st_ino))
+    return identities
+
+
+def _path_enters_secrets(candidate: Path, state_dir: Path | None) -> bool:
+    """Detect whether candidate enters state/secrets via resolved paths, inodes, or APFS aliases."""
+    if state_dir is None:
+        return False
+    secrets_dir = state_dir / "secrets"
+    secrets_root = secrets_dir.resolve(strict=False)
+    candidate_resolved = candidate.resolve(strict=False)
+    if candidate_resolved == secrets_root or secrets_root in candidate_resolved.parents:
+        return True
+
+    secrets_ids = _stat_identities(secrets_dir)
+
+    state_id: tuple[int, int] | None = None
+    state_case_sensitive = sys.platform != "darwin"
+    try:
+        state_fd = os.open(state_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        with suppress(OSError):
+            st = state_dir.stat()
+            state_id = (st.st_dev, st.st_ino)
+    else:
+        try:
+            st = os.fstat(state_fd)
+            state_id = (st.st_dev, st.st_ino)
+            state_case_sensitive = _is_dir_case_sensitive(state_fd)
+        finally:
+            os.close(state_fd)
+
+    ancestors = (candidate, *candidate.parents)
+    for idx, ancestor in enumerate(ancestors):
+        ancestor_ids = _stat_identities(ancestor)
+        if secrets_ids and (ancestor_ids & secrets_ids):
+            return True
+        if idx > 0 and state_id is not None and state_id in ancestor_ids:
+            child_name = ancestors[idx - 1].name
+            if child_name == "secrets" or (
+                not state_case_sensitive
+                and _canonical_entry_name(child_name, case_sensitive=False) == "secrets"
+            ):
+                return True
+
+    if sys.platform == "darwin" and state_id is None:
+        state_parts = state_dir.resolve(strict=False).parts
+        cand_parts = candidate_resolved.parts
+        if len(cand_parts) > len(state_parts):
+            prefix_match = [p.casefold() for p in cand_parts[: len(state_parts)]] == [
+                p.casefold() for p in state_parts
+            ]
+            if (
+                prefix_match
+                and _canonical_entry_name(cand_parts[len(state_parts)], case_sensitive=False)
+                == "secrets"
+            ):
+                return True
+    return False
+
+
+def _validate_plist_log_target(
+    raw_target: object,
+    *,
+    key: str,
+    plist_name: str,
+    expected_uid: int,
+    state_dir: Path | None = None,
+) -> PlannedLogTarget | None:
+    if not isinstance(raw_target, str) or not raw_target or "\x00" in raw_target:
+        LOGGER.warning("skipping %s in %s: invalid path value", key, plist_name)
+        return None
+    if "__TRADING_MAX_HOME__" in raw_target:
+        LOGGER.warning("skipping %s in %s: unexpanded path %r", key, plist_name, raw_target)
+        return None
+    posix = PurePosixPath(raw_target)
+    if not posix.is_absolute() or raw_target.endswith("/"):
+        LOGGER.warning(
+            "skipping %s in %s: path must be absolute file (%r)", key, plist_name, raw_target
+        )
+        return None
+    segments = raw_target.split("/")
+    if "." in segments or ".." in segments:
+        LOGGER.warning(
+            "skipping %s in %s: relative traversal segment in %r", key, plist_name, raw_target
+        )
+        return None
+    name = posix.name
+    if not name or name.startswith(".") or name.lower().endswith(_DISALLOWED_LOG_SUFFIXES):
+        LOGGER.warning(
+            "skipping %s in %s: unsupported log filename %r", key, plist_name, raw_target
+        )
+        return None
+    candidate = Path(raw_target)
+    if _path_enters_secrets(candidate, state_dir):
+        LOGGER.warning(
+            "skipping %s in %s: path enters secrets directory %r",
+            key,
+            plist_name,
+            raw_target,
+        )
+        return None
+
+    opened = _open_log_dir_fd(
+        candidate.parent,
+        expected_uid=expected_uid,
+        label="log directory",
+        context=f"{key} in {plist_name}",
+        missing_ok=True,
+    )
+    if opened is None:
+        try:
+            os.lstat(candidate.parent)
+        except FileNotFoundError:
+            return PlannedLogTarget(path=candidate, dir_dev=None, dir_ino=None)
+        except OSError:
+            return None
+        return None
+    dir_fd, dir_st = opened
+    os.close(dir_fd)
+    return PlannedLogTarget(path=candidate, dir_dev=dir_st.st_dev, dir_ino=dir_st.st_ino)
+
+
+def _validate_plist_log_path(
+    raw_target: object,
+    *,
+    key: str,
+    plist_name: str,
+    expected_uid: int,
+    state_dir: Path | None = None,
+) -> Path | None:
+    target = _validate_plist_log_target(
+        raw_target,
+        key=key,
+        plist_name=plist_name,
+        expected_uid=expected_uid,
+        state_dir=state_dir,
+    )
+    return None if target is None else target.path
+
+
+def _filter_colliding_log_entries(
+    entries: Sequence[_PlanEntry],
+    *,
+    keep: int,
+    summary: dict[str, list[str]] | None = None,
+) -> list[_PlanEntry]:
+    """Deduplicate active path aliases and reject entries whose active path collides with slots."""
+    deduped: list[_PlanEntry] = []
+    active_by_key: dict[tuple[object, str], int] = {}
+    for entry in entries:
+        canon = _canonical_entry_name(entry.target.path.name, case_sensitive=entry.case_sensitive)
+        key = (entry.dir_key, canon)
+        if key in active_by_key:
+            continue
+        active_by_key[key] = len(deduped)
+        deduped.append(entry)
+
+    active_by_inode: dict[tuple[int, int], list[int]] = {}
+    for idx, entry in enumerate(deduped):
+        if entry.active_st is not None and stat.S_ISREG(entry.active_st.st_mode):
+            inode_key = (entry.active_st.st_dev, entry.active_st.st_ino)
+            active_by_inode.setdefault(inode_key, []).append(idx)
+
+    colliding: dict[int, str] = {}
+    reported_pairs: set[tuple[int, int]] = set()
+    tmp_by_key: dict[tuple[object, str], int] = {}
+    for idx, entry in enumerate(deduped):
+        tmp_key = (
+            entry.dir_key,
+            _canonical_entry_name(entry.tmp_name, case_sensitive=entry.case_sensitive),
+        )
+        other_active = active_by_key.get(tmp_key)
+        if other_active is not None:
+            pair = (min(idx, other_active), max(idx, other_active))
+            if pair not in reported_pairs:
+                reported_pairs.add(pair)
+                LOGGER.warning(
+                    "skipping log rotation for colliding paths: %s staging temp %s collides with active log %s",
+                    entry.target.path,
+                    entry.tmp_name,
+                    deduped[other_active].target.path,
+                )
+            colliding.setdefault(idx, "staging path collision")
+            colliding.setdefault(other_active, "staging path collision")
+        other_tmp = tmp_by_key.get(tmp_key)
+        if other_tmp is not None:
+            pair = (min(idx, other_tmp), max(idx, other_tmp))
+            if pair not in reported_pairs:
+                reported_pairs.add(pair)
+                LOGGER.warning(
+                    "skipping log rotation for colliding paths: %s and %s share staging temp %s",
+                    entry.target.path,
+                    deduped[other_tmp].target.path,
+                    entry.tmp_name,
+                )
+            colliding.setdefault(idx, "staging path collision")
+            colliding.setdefault(other_tmp, "staging path collision")
+        else:
+            tmp_by_key[tmp_key] = idx
+
+    for idx, entry in enumerate(deduped):
+        for slot_index in range(1, keep + 1):
+            slot_name = f"{entry.target.path.name}.{slot_index}"
+            slot_key = (
+                entry.dir_key,
+                _canonical_entry_name(slot_name, case_sensitive=entry.case_sensitive),
+            )
+            other_idx = active_by_key.get(slot_key)
+            if other_idx is not None:
+                pair = (min(idx, other_idx), max(idx, other_idx))
+                if pair not in reported_pairs:
+                    reported_pairs.add(pair)
+                    LOGGER.warning(
+                        "skipping log rotation for colliding paths: %s archive slot .%d collides with active log %s",
+                        entry.target.path,
+                        slot_index,
+                        deduped[other_idx].target.path,
+                    )
+                colliding.setdefault(idx, "slot collision")
+                colliding.setdefault(other_idx, "slot collision")
+
+            other_tmp_idx = tmp_by_key.get(slot_key)
+            if other_tmp_idx is not None:
+                pair = (min(idx, other_tmp_idx), max(idx, other_tmp_idx))
+                if pair not in reported_pairs:
+                    reported_pairs.add(pair)
+                    LOGGER.warning(
+                        "skipping log rotation for colliding paths: %s archive slot .%d collides with staging temp of %s",
+                        entry.target.path,
+                        slot_index,
+                        deduped[other_tmp_idx].target.path,
+                    )
+                colliding.setdefault(idx, "staging path collision")
+                colliding.setdefault(other_tmp_idx, "staging path collision")
+
+            if entry.slot_inodes:
+                slot_inode = entry.slot_inodes.get(slot_index)
+                if slot_inode is not None:
+                    for other_idx in active_by_inode.get(slot_inode, ()):
+                        pair = (min(idx, other_idx), max(idx, other_idx))
+                        if pair not in reported_pairs:
+                            reported_pairs.add(pair)
+                            LOGGER.warning(
+                                "skipping log rotation for colliding paths: %s archive slot .%d shares inode with active log %s",
+                                entry.target.path,
+                                slot_index,
+                                deduped[other_idx].target.path,
+                            )
+                        colliding.setdefault(idx, "slot inode collision")
+                        colliding.setdefault(other_idx, "slot inode collision")
+
+    if summary is not None:
+        for idx in sorted(colliding):
+            summary["skipped"].append(f"{deduped[idx].label}: {colliding[idx]}")
+
+    return [entry for idx, entry in enumerate(deduped) if idx not in colliding]
+
+
+def resolve_installed_plist_log_plan(
+    agents_dir: Path,
+    *,
+    services: tuple[str, ...] = SERVICES,
+    uid: int | None = None,
+    state_dir: Path | None = None,
+    keep: int = DEFAULT_LOG_ROTATE_KEEP,
+) -> tuple[PlannedLogTarget, ...]:
+    """Read, validate, and bind installed plist log targets to their parent directory identities."""
+    resolved_keep = _resolve_log_rotate_keep(keep)
+    if resolved_keep is None:
+        return ()
+    expected_uid = os.geteuid() if uid is None else uid
+    try:
+        agents_fd = _open_dir_nofollow(agents_dir, uid=expected_uid)
+    except FileNotFoundError:
+        LOGGER.warning(
+            "skipping launchd log discovery: missing LaunchAgents directory %s", agents_dir
+        )
+        return ()
+    except (OSError, RuntimeError) as exc:
+        LOGGER.warning("skipping launchd log discovery for %s: %s", agents_dir, exc)
+        return ()
+
+    candidates: list[PlannedLogTarget] = []
+    try:
+        for service in services:
+            expected_label = f"com.engram.trading-max-{service}"
+            plist_name = f"{expected_label}.plist"
+            try:
+                plist_record = _read_regular_file_nofollow(agents_fd, plist_name, uid=expected_uid)
+            except (OSError, RuntimeError) as exc:
+                LOGGER.warning("skipping launchd log discovery for %s: %s", plist_name, exc)
+                continue
+            if plist_record is None:
+                LOGGER.warning("skipping launchd log discovery for missing plist %s", plist_name)
+                continue
+            plist_bytes, _ = plist_record
+            try:
+                data = plistlib.loads(plist_bytes)
+            except Exception as exc:
+                LOGGER.warning(
+                    "skipping launchd log discovery for invalid plist %s: %s", plist_name, exc
+                )
+                continue
+            if not isinstance(data, dict):
+                LOGGER.warning("skipping launchd log discovery for non-dict plist %s", plist_name)
+                continue
+            if data.get("Label") != expected_label:
+                LOGGER.warning(
+                    "skipping launchd log discovery for %s: label mismatch (%r != %r)",
+                    plist_name,
+                    data.get("Label"),
+                    expected_label,
+                )
+                continue
+            for key in ("StandardOutPath", "StandardErrorPath"):
+                raw_target = data.get(key)
+                if raw_target is None:
+                    LOGGER.warning("skipping %s in %s: missing path", key, plist_name)
+                    continue
+                target = _validate_plist_log_target(
+                    raw_target,
+                    key=key,
+                    plist_name=plist_name,
+                    expected_uid=expected_uid,
+                    state_dir=state_dir,
+                )
+                if target is not None:
+                    candidates.append(target)
+    finally:
+        os.close(agents_fd)
+
+    if not candidates:
+        return ()
+
+    open_dirs: dict[tuple[int, int], tuple[int, bool]] = {}
+    entries: list[_PlanEntry] = []
+    try:
+        for target in candidates:
+            if target.dir_dev is None or target.dir_ino is None:
+                entries.append(
+                    _PlanEntry(
+                        target=target,
+                        label=str(target.path),
+                        dir_key=("missing", str(target.path.parent.resolve(strict=False))),
+                        dir_fd=None,
+                        case_sensitive=sys.platform != "darwin",
+                    )
+                )
+                continue
+            dir_id = (target.dir_dev, target.dir_ino)
+            if dir_id not in open_dirs:
+                opened = _open_log_dir_fd(
+                    target.path.parent,
+                    expected_uid=expected_uid,
+                    expected_dir_id=dir_id,
+                    label="log directory",
+                )
+                if opened is None:
+                    continue
+                dir_fd, _ = opened
+                open_dirs[dir_id] = (dir_fd, _is_dir_case_sensitive(dir_fd))
+            dir_fd, case_sensitive = open_dirs[dir_id]
+            active_st: os.stat_result | None = None
+            with suppress(OSError):
+                active_st = os.stat(target.path.name, dir_fd=dir_fd, follow_symlinks=False)
+            _, slot_inodes = _collect_slot_stats_in_dir(
+                dir_fd, target.path.name, keep=resolved_keep
+            )
+            entries.append(
+                _PlanEntry(
+                    target=target,
+                    label=str(target.path),
+                    dir_key=dir_id,
+                    dir_fd=dir_fd,
+                    case_sensitive=case_sensitive,
+                    active_st=active_st,
+                    slot_inodes=slot_inodes,
+                )
+            )
+        filtered = _filter_colliding_log_entries(entries, keep=resolved_keep)
+        return tuple(entry.target for entry in filtered)
+    finally:
+        for dir_fd, _ in open_dirs.values():
+            os.close(dir_fd)
+
+
+def resolve_installed_plist_log_paths(
+    agents_dir: Path,
+    *,
+    services: tuple[str, ...] = SERVICES,
+    uid: int | None = None,
+    state_dir: Path | None = None,
+    keep: int = DEFAULT_LOG_ROTATE_KEEP,
+) -> tuple[Path, ...]:
+    """Read and validate absolute StandardOutPath/StandardErrorPath targets from installed plists."""
+    plan = resolve_installed_plist_log_plan(
+        agents_dir,
+        services=services,
+        uid=uid,
+        state_dir=state_dir,
+        keep=keep,
+    )
+    return tuple(target.path for target in plan)
+
+
+def _is_unsupported_swap_errno(err: int | None) -> bool:
+    if err in _UNSUPPORTED_SWAP_ERRNOS:
+        return True
+    return sys.platform.startswith("linux") and err == errno.EINVAL
+
+
+def _load_libc() -> ctypes.CDLL | None:
+    if sys.platform == "darwin":
+        for target in ("/usr/lib/libSystem.B.dylib", None):
+            try:
+                return ctypes.CDLL(target, use_errno=True)
+            except OSError:
+                continue
+        return None
+    if sys.platform.startswith("linux"):
+        for target in (None, "libc.so.6"):
+            try:
+                return ctypes.CDLL(target, use_errno=True)
+            except OSError:
+                continue
+    return None
+
+
+def _dir_supports_atomic_swap(dir_fd: int) -> bool:
+    """Verify whether the directory's filesystem supports atomic same-directory exchange."""
+    libc = _load_libc()
+    if libc is None:
+        return False
+    if sys.platform == "darwin":
+        if getattr(libc, "renameatx_np", None) is None:
+            return False
+        fgetattrlist = getattr(libc, "fgetattrlist", None)
+        if fgetattrlist is None:
+            return True
+        fgetattrlist.argtypes = [
+            ctypes.c_int,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.c_uint,
+        ]
+        fgetattrlist.restype = ctypes.c_int
+        attrlist = struct.pack(
+            "=HHIIIII",
+            _DARWIN_ATTR_BIT_MAP_COUNT,
+            0,
+            0,
+            _DARWIN_ATTR_VOL_INFO | _DARWIN_ATTR_VOL_CAPABILITIES,
+            0,
+            0,
+            0,
+        )
+        buf = ctypes.create_string_buffer(64)
+        ctypes.set_errno(0)
+        if fgetattrlist(dir_fd, attrlist, buf, ctypes.sizeof(buf), 0) != 0:
+            err = ctypes.get_errno()
+            if err in _UNSUPPORTED_SWAP_ERRNOS or err == errno.EINVAL:
+                return False
+            raise OSError(err, os.strerror(err))
+        length = struct.unpack("=I", buf.raw[:4])[0]
+        if length < 36:
+            return False
+        _, _cap0, cap1, _cap2, _cap3, _val0, val1, _val2, _val3 = struct.unpack(
+            "=I4I4I", buf.raw[:36]
+        )
+        return bool(
+            (val1 & _DARWIN_VOL_CAP_INT_RENAME_SWAP) and (cap1 & _DARWIN_VOL_CAP_INT_RENAME_SWAP)
+        )
+    if sys.platform.startswith("linux"):
+        return getattr(libc, "renameat2", None) is not None
+    return False
+
+
+def _atomic_swap_in_dir(dir_fd: int, first_name: str, second_name: str) -> None:
+    """Atomically exchange two names within the validated directory descriptor."""
+    libc = _load_libc()
+    if libc is None:
+        raise OSError(errno.ENOTSUP, "atomic swap library unavailable")
+    if sys.platform == "darwin":
+        fn = getattr(libc, "renameatx_np", None)
+        if fn is None:
+            raise OSError(errno.ENOSYS, "renameatx_np is unavailable")
+        flags = _DARWIN_RENAME_SWAP
+    elif sys.platform.startswith("linux"):
+        fn = getattr(libc, "renameat2", None)
+        if fn is None:
+            raise OSError(errno.ENOSYS, "renameat2 is unavailable")
+        flags = _LINUX_RENAME_EXCHANGE
+    else:
+        raise OSError(errno.ENOTSUP, "atomic swap is unsupported on this platform")
+    fn.argtypes = [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    ]
+    fn.restype = ctypes.c_int
+    ctypes.set_errno(0)
+    if fn(dir_fd, os.fsencode(first_name), dir_fd, os.fsencode(second_name), flags) != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+
+
+def _collect_slot_stats_in_dir(
+    dir_fd: int, name: str, *, keep: int
+) -> tuple[dict[int, os.stat_result | OSError | None], dict[int, tuple[int, int]]]:
+    slot_stats: dict[int, os.stat_result | OSError | None] = {}
+    slot_inodes: dict[int, tuple[int, int]] = {}
+    for index in range(1, keep + 1):
+        slot_name = f"{name}.{index}"
+        try:
+            slot_st = os.stat(slot_name, dir_fd=dir_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            slot_stats[index] = None
+        except OSError as exc:
+            slot_stats[index] = exc
+        else:
+            slot_stats[index] = slot_st
+            if stat.S_ISREG(slot_st.st_mode):
+                slot_inodes[index] = (slot_st.st_dev, slot_st.st_ino)
+    return slot_stats, slot_inodes
+
+
+def _staged_tmp_hash_tag(name: str, *, case_sensitive: bool) -> str:
+    canon = _canonical_entry_name(name, case_sensitive=case_sensitive)
+    return "h" + hashlib.sha256(os.fsencode(canon)).hexdigest()[:16]
+
+
+def _staged_tmp_name(name: str, *, case_sensitive: bool) -> str:
+    """Return the single deterministic staging filename for a planned log."""
+    direct = f"{_LOG_ROTATE_TMP_PREFIX}{name}{_LOG_ROTATE_TMP_SUFFIX}"
+    if len(os.fsencode(direct)) <= 255:
+        return direct
+    tag = _staged_tmp_hash_tag(name, case_sensitive=case_sensitive)
+    return f"{_LOG_ROTATE_TMP_PREFIX}{tag}{_LOG_ROTATE_TMP_SUFFIX}"
+
+
+@contextmanager
+def _defer_termination_signals():
+    """Block/defer SIGTERM and SIGINT across a brief post-swap metadata window."""
+    sigmask_fn = getattr(signal, "pthread_sigmask", None)
+    signals_to_block = {
+        sig
+        for sig in (getattr(signal, "SIGTERM", None), getattr(signal, "SIGINT", None))
+        if sig is not None
+    }
+    if not signals_to_block:
+        yield
+        return
+
+    # Blocking on the current thread protects single-threaded runs at the kernel level,
+    # while wrapping the main thread's Python handlers also defers process-directed
+    # signals delivered via another thread (e.g. background pools).
+    old_handlers: dict[int, object] = {}
+    deferred_signals: list[tuple[int, object]] = []
+    is_main = threading.current_thread() is threading.main_thread()
+
+    if is_main:
+
+        def _defer_handler(signum: int, frame: object) -> None:
+            deferred_signals.append((signum, frame))
+
+        for sig in sorted(signals_to_block):
+            prev = signal.getsignal(sig)
+            if prev is not None and prev != signal.SIG_IGN:
+                old_handlers[sig] = prev
+                signal.signal(sig, _defer_handler)
+
+    old_mask = sigmask_fn(signal.SIG_BLOCK, signals_to_block) if sigmask_fn is not None else None
+    try:
+        yield
+    finally:
+        for sig, prev in old_handlers.items():
+            signal.signal(sig, prev)
+        if old_mask is not None and sigmask_fn is not None:
+            sigmask_fn(signal.SIG_SETMASK, old_mask)
+        for signum, frame in deferred_signals:
+            prev = old_handlers.get(signum)
+            if callable(prev):
+                prev(signum, frame)
+            elif prev == signal.SIG_DFL:
+                os.kill(os.getpid(), signum)
+
+
+def _inspect_and_validate_slots(
+    dir_fd: int,
+    *,
+    name: str,
+    display_path: Path,
+    label: str,
+    keep: int,
+    expected_uid: int,
+    summary: dict[str, list[str]],
+    prechecked_slot_stats: dict[int, os.stat_result | OSError | None] | None = None,
+    protected_active_inodes: dict[tuple[int, int], Path] | None = None,
+) -> tuple[dict[int, str], dict[int, bool], dict[int, tuple[int, int]]] | None:
+    """Validate every numbered slot 1..keep inside dir_fd before any mutation."""
+    slot_names = {index: f"{name}.{index}" for index in range(1, keep + 1)}
+    slot_exists: dict[int, bool] = {}
+    slot_inodes: dict[int, tuple[int, int]] = {}
+    has_slot_anomaly = False
+    for index in range(1, keep + 1):
+        slot_name = slot_names[index]
+        if prechecked_slot_stats is not None and index in prechecked_slot_stats:
+            cached_slot = prechecked_slot_stats[index]
+            if cached_slot is None:
+                slot_exists[index] = False
+                continue
+            slot_result: os.stat_result | OSError = cached_slot
+        else:
+            try:
+                slot_result = os.stat(slot_name, dir_fd=dir_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                slot_exists[index] = False
+                continue
+            except OSError as exc:
+                slot_result = exc
+        if isinstance(slot_result, OSError):
+            LOGGER.warning(
+                "skipping log %s: unable to inspect archive slot %s: %s",
+                display_path,
+                display_path.with_name(slot_name),
+                slot_result,
+            )
+            summary["errors"].append(f"{label}: {slot_name}: {slot_result}")
+            has_slot_anomaly = True
+            continue
+        slot_st = slot_result
+        if not stat.S_ISREG(slot_st.st_mode):
+            kind = _describe_file_type(slot_st.st_mode)
+            LOGGER.warning(
+                "skipping log %s: non-regular archive slot %s (%s)",
+                display_path,
+                display_path.with_name(slot_name),
+                kind,
+            )
+            summary["skipped"].append(f"{label}: slot .{index} {kind}")
+            has_slot_anomaly = True
+            continue
+        if slot_st.st_uid != expected_uid:
+            LOGGER.warning(
+                "skipping log %s: archive slot %s owner mismatch (uid %d != %d)",
+                display_path,
+                display_path.with_name(slot_name),
+                slot_st.st_uid,
+                expected_uid,
+            )
+            summary["skipped"].append(f"{label}: slot .{index} owner mismatch")
+            has_slot_anomaly = True
+            continue
+        slot_inode = (slot_st.st_dev, slot_st.st_ino)
+        if protected_active_inodes:
+            colliding_active = protected_active_inodes.get(slot_inode)
+            if colliding_active is not None:
+                LOGGER.warning(
+                    "skipping log rotation for colliding paths: %s archive slot .%d shares inode with active log %s",
+                    display_path,
+                    index,
+                    colliding_active,
+                )
+                summary["skipped"].append(f"{label}: slot .{index} inode collision")
+                has_slot_anomaly = True
+                continue
+        slot_exists[index] = True
+        slot_inodes[index] = slot_inode
+
+    if has_slot_anomaly:
+        return None
+    return slot_names, slot_exists, slot_inodes
+
+
+def _shift_generations_and_place_slot1(
+    dir_fd: int,
+    *,
+    tmp_name: str,
+    slot_names: dict[int, str],
+    slot_exists: dict[int, bool],
+    keep: int,
+) -> None:
+    """After an atomic swap, shift older generations and move tmp_name (old active log) to .1."""
+    free_slot = next((idx for idx in range(1, keep + 1) if not slot_exists[idx]), None)
+    if free_slot is None:
+        if slot_exists[keep]:
+            with suppress(FileNotFoundError):
+                os.unlink(slot_names[keep], dir_fd=dir_fd)
+        highest_shift = keep - 1
+    else:
+        highest_shift = free_slot - 1
+    for index in range(highest_shift, 0, -1):
+        if slot_exists[index]:
+            with suppress(FileNotFoundError):
+                os.rename(
+                    slot_names[index],
+                    slot_names[index + 1],
+                    src_dir_fd=dir_fd,
+                    dst_dir_fd=dir_fd,
+                )
+    os.rename(tmp_name, slot_names[1], src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+
+
+def _unlink_placeholder_if_unswapped(
+    dir_fd: int,
+    *,
+    name: str,
+    tmp_name: str,
+    active_id: tuple[int, int],
+    placeholder_id: tuple[int, int] | None,
+    expected_uid: int,
+) -> None:
+    """Remove tmp_name only when inode checks on both names prove the swap never committed."""
+    if placeholder_id is None:
+        return
+    try:
+        tmp_st = os.stat(tmp_name, dir_fd=dir_fd, follow_symlinks=False)
+    except OSError:
+        return
+    if (
+        not stat.S_ISREG(tmp_st.st_mode)
+        or tmp_st.st_uid != expected_uid
+        or (tmp_st.st_dev, tmp_st.st_ino) != placeholder_id
+        or tmp_st.st_size != 0
+    ):
+        return
+    try:
+        active_st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except OSError:
+        return
+    if (
+        not stat.S_ISREG(active_st.st_mode)
+        or (active_st.st_dev, active_st.st_ino) != active_id
+        or (active_st.st_dev, active_st.st_ino) == placeholder_id
+    ):
+        return
+    with suppress(OSError):
+        os.unlink(tmp_name, dir_fd=dir_fd)
+
+
+def _collect_slot_inodes_from_cache(
+    dir_fd: int,
+    name: str,
+    *,
+    keep: int,
+    prechecked_slot_stats: dict[int, os.stat_result | OSError | None] | None,
+) -> set[tuple[int, int]]:
+    if prechecked_slot_stats is None:
+        _, slot_inodes = _collect_slot_stats_in_dir(dir_fd, name, keep=keep)
+        return set(slot_inodes.values())
+    inodes: set[tuple[int, int]] = set()
+    for index in range(1, keep + 1):
+        slot_res = prechecked_slot_stats.get(index)
+        if isinstance(slot_res, os.stat_result) and stat.S_ISREG(slot_res.st_mode):
+            inodes.add((slot_res.st_dev, slot_res.st_ino))
+    return inodes
+
+
+def _converge_leftover_temp_in_dir(
+    dir_fd: int,
+    *,
+    name: str,
+    tmp_name: str,
+    display_path: Path,
+    label: str,
+    keep: int,
+    expected_uid: int,
+    summary: dict[str, list[str]],
+    prechecked_slot_stats: dict[int, os.stat_result | OSError | None] | None = None,
+    protected_active_inodes: dict[tuple[int, int], Path] | None = None,
+    protected_slot_inodes: set[tuple[int, int]] | None = None,
+) -> tuple[bool, bool]:
+    """Converge any leftover deterministic staging file for this planned log via dir_fd.
+
+    Returns (can_proceed_with_active_rotation, did_converge_data).
+    """
+    try:
+        cand_st = os.stat(tmp_name, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return True, False
+    except OSError as exc:
+        LOGGER.warning(
+            "skipping leftover staging file %s: %s",
+            display_path.with_name(tmp_name),
+            exc,
+        )
+        summary["errors"].append(f"{label}: {tmp_name}: {exc}")
+        return False, False
+
+    if not stat.S_ISREG(cand_st.st_mode):
+        kind = _describe_file_type(cand_st.st_mode)
+        LOGGER.warning(
+            "skipping non-regular leftover staging file %s (%s)",
+            display_path.with_name(tmp_name),
+            kind,
+        )
+        summary["skipped"].append(f"{label}: leftover {tmp_name} {kind}")
+        return False, False
+    if cand_st.st_uid != expected_uid:
+        LOGGER.warning(
+            "skipping leftover staging file %s: owner mismatch (uid %d != %d)",
+            display_path.with_name(tmp_name),
+            cand_st.st_uid,
+            expected_uid,
+        )
+        summary["skipped"].append(f"{label}: leftover {tmp_name} owner mismatch")
+        return False, False
+
+    cand_id = (cand_st.st_dev, cand_st.st_ino)
+    if protected_active_inodes and cand_id in protected_active_inodes:
+        LOGGER.warning(
+            "skipping leftover staging file %s: shares inode with active log %s",
+            display_path.with_name(tmp_name),
+            protected_active_inodes[cand_id],
+        )
+        summary["skipped"].append(f"{label}: leftover {tmp_name} inode collision")
+        return False, False
+
+    if cand_st.st_size == 0:
+        existing_slot_inodes = _collect_slot_inodes_from_cache(
+            dir_fd,
+            name,
+            keep=keep,
+            prechecked_slot_stats=prechecked_slot_stats,
+        )
+        blocked_slot_inodes = (
+            existing_slot_inodes | protected_slot_inodes
+            if protected_slot_inodes
+            else existing_slot_inodes
+        )
+        if cand_id in blocked_slot_inodes:
+            LOGGER.warning(
+                "skipping leftover staging file %s: shares inode with archive slot",
+                display_path.with_name(tmp_name),
+            )
+            summary["skipped"].append(f"{label}: leftover {tmp_name} slot inode collision")
+            return False, False
+        try:
+            cur = os.stat(tmp_name, dir_fd=dir_fd, follow_symlinks=False)
+            if (
+                stat.S_ISREG(cur.st_mode)
+                and cur.st_uid == expected_uid
+                and (cur.st_dev, cur.st_ino) == cand_id
+                and cur.st_size == 0
+            ):
+                os.unlink(tmp_name, dir_fd=dir_fd)
+            else:
+                LOGGER.warning(
+                    "skipping leftover staging file %s: changed before cleanup",
+                    display_path.with_name(tmp_name),
+                )
+                summary["skipped"].append(f"{label}: leftover {tmp_name} changed")
+                return False, False
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            LOGGER.warning(
+                "failed to remove empty leftover placeholder %s: %s",
+                display_path.with_name(tmp_name),
+                exc,
+            )
+            summary["errors"].append(f"{label}: {tmp_name}: {exc}")
+            return False, False
+        return True, False
+
+    slot_info = _inspect_and_validate_slots(
+        dir_fd,
+        name=name,
+        display_path=display_path,
+        label=label,
+        keep=keep,
+        expected_uid=expected_uid,
+        summary=summary,
+        prechecked_slot_stats=prechecked_slot_stats,
+        protected_active_inodes=protected_active_inodes,
+    )
+    if slot_info is None:
+        return False, False
+    slot_names, slot_exists, slot_inodes = slot_info
+    blocked_slot_inodes = (
+        set(slot_inodes.values()) | protected_slot_inodes
+        if protected_slot_inodes
+        else set(slot_inodes.values())
+    )
+    if cand_id in blocked_slot_inodes:
+        LOGGER.warning(
+            "skipping leftover log temp %s: shares inode with existing archive slot",
+            display_path.with_name(tmp_name),
+        )
+        summary["skipped"].append(f"{label}: leftover {tmp_name} slot inode collision")
+        return False, False
+    try:
+        with _defer_termination_signals():
+            _shift_generations_and_place_slot1(
+                dir_fd,
+                tmp_name=tmp_name,
+                slot_names=slot_names,
+                slot_exists=slot_exists,
+                keep=keep,
+            )
+    except OSError as exc:
+        LOGGER.warning(
+            "failed to converge interrupted rotation %s -> %s.1: %s",
+            display_path.with_name(tmp_name),
+            display_path,
+            exc,
+        )
+        summary["errors"].append(f"{label}: converge {tmp_name}: {exc}")
+        return False, False
+
+    if protected_slot_inodes is not None:
+        protected_slot_inodes.add(cand_id)
+    LOGGER.info(
+        "converged interrupted launchd log rotation %s -> %s.1",
+        display_path.with_name(tmp_name),
+        name,
+    )
+    return True, True
+
+
+def _rotate_single_log_in_dir(
+    dir_fd: int,
+    *,
+    name: str,
+    display_path: Path,
+    label: str,
+    threshold_bytes: int,
+    keep: int,
+    expected_uid: int,
+    summary: dict[str, list[str]],
+    case_sensitive: bool | None = None,
+    tmp_name: str | None = None,
+    active_checked: bool = False,
+    prechecked_active_st: os.stat_result | None = None,
+    prechecked_slot_stats: dict[int, os.stat_result | OSError | None] | None = None,
+    protected_active_inodes: dict[tuple[int, int], Path] | None = None,
+    protected_slot_inodes: set[tuple[int, int]] | None = None,
+) -> None:
+    resolved_case_sensitive = (
+        _is_dir_case_sensitive(dir_fd) if case_sensitive is None else case_sensitive
+    )
+    resolved_tmp_name = (
+        _staged_tmp_name(name, case_sensitive=resolved_case_sensitive)
+        if tmp_name is None
+        else tmp_name
+    )
+
+    can_proceed, did_converge = _converge_leftover_temp_in_dir(
+        dir_fd,
+        name=name,
+        tmp_name=resolved_tmp_name,
+        display_path=display_path,
+        label=label,
+        keep=keep,
+        expected_uid=expected_uid,
+        summary=summary,
+        prechecked_slot_stats=prechecked_slot_stats,
+        protected_active_inodes=protected_active_inodes,
+        protected_slot_inodes=protected_slot_inodes,
+    )
+    if did_converge:
+        prechecked_slot_stats = None
+    if not can_proceed:
+        return
+
+    if not active_checked and prechecked_active_st is None:
+        try:
+            st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            if did_converge:
+                summary["rotated"].append(label)
+            return
+        except OSError as exc:
+            LOGGER.warning("skipping log %s: %s", display_path, exc)
+            summary["errors"].append(f"{label}: {exc}")
+            return
+    elif prechecked_active_st is None:
+        if did_converge:
+            summary["rotated"].append(label)
+        return
+    else:
+        st = prechecked_active_st
+
+    if not stat.S_ISREG(st.st_mode):
+        kind = _describe_file_type(st.st_mode)
+        LOGGER.warning("skipping non-regular log path %s (%s)", display_path, kind)
+        summary["skipped"].append(f"{label}: {kind}")
+        return
+    if st.st_uid != expected_uid:
+        LOGGER.warning(
+            "skipping log %s: owner mismatch (uid %d != %d)",
+            display_path,
+            st.st_uid,
+            expected_uid,
+        )
+        summary["skipped"].append(f"{label}: owner mismatch")
+        return
+    if st.st_size <= threshold_bytes:
+        if did_converge:
+            summary["rotated"].append(label)
+        return
+
+    slot_info = _inspect_and_validate_slots(
+        dir_fd,
+        name=name,
+        display_path=display_path,
+        label=label,
+        keep=keep,
+        expected_uid=expected_uid,
+        summary=summary,
+        prechecked_slot_stats=prechecked_slot_stats,
+        protected_active_inodes=protected_active_inodes,
+    )
+    if slot_info is None:
+        return
+    slot_names, slot_exists, _ = slot_info
+
+    try:
+        swap_supported = _dir_supports_atomic_swap(dir_fd)
+    except OSError as exc:
+        LOGGER.warning("failed to rotate log %s: %s", display_path, exc)
+        summary["errors"].append(f"{label}: {exc}")
+        return
+    if not swap_supported:
+        LOGGER.warning(
+            "skipping log %s: filesystem does not support atomic swap (RENAME_SWAP)",
+            display_path,
+        )
+        summary["skipped"].append(f"{label}: atomic swap unsupported")
+        return
+
+    # 1. Create and verify the empty placeholder under the deterministic temporary name in dir_fd.
+    # 2. Atomically swap active <-> tmp_name before deleting or shifting any generation.
+    # 3. Only after swap succeeds, drop .keep, shift .i -> .(i+1), and rename tmp_name -> .1.
+    active_id = (st.st_dev, st.st_ino)
+    rotated_mode = stat.S_IMODE(st.st_mode) & 0o777
+    try:
+        tmp_fd = os.open(
+            resolved_tmp_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            rotated_mode,
+            dir_fd=dir_fd,
+        )
+    except OSError as exc:
+        LOGGER.warning(
+            "failed to create empty replacement for log %s; keeping original file: %s",
+            display_path,
+            exc,
+        )
+        summary["errors"].append(f"{label}: recreate failed: {exc}")
+        return
+
+    placeholder_id: tuple[int, int] | None = None
+    tmp_fd_open = True
+    completed = False
+    try:
+        try:
+            tmp_st = os.fstat(tmp_fd)
+            if (
+                not stat.S_ISREG(tmp_st.st_mode)
+                or tmp_st.st_uid != expected_uid
+                or tmp_st.st_size != 0
+            ):
+                raise RuntimeError("staged replacement log has unexpected type, owner, or size")
+            placeholder_id = (tmp_st.st_dev, tmp_st.st_ino)
+            if stat.S_IMODE(tmp_st.st_mode) != rotated_mode:
+                os.fchmod(tmp_fd, rotated_mode)
+                verified_st = os.fstat(tmp_fd)
+                if stat.S_IMODE(verified_st.st_mode) != rotated_mode:
+                    raise OSError(
+                        errno.EPERM,
+                        f"unable to enforce mode {rotated_mode:04o} on staged log replacement",
+                    )
+        except (OSError, RuntimeError) as exc:
+            LOGGER.warning(
+                "failed to preserve mode %04o on empty replacement for log %s; keeping original file: %s",
+                rotated_mode,
+                display_path,
+                exc,
+            )
+            summary["errors"].append(f"{label}: recreate chmod failed: {exc}")
+            return
+        os.close(tmp_fd)
+        tmp_fd_open = False
+
+        with _defer_termination_signals():
+            _atomic_swap_in_dir(dir_fd, name, resolved_tmp_name)
+            _shift_generations_and_place_slot1(
+                dir_fd,
+                tmp_name=resolved_tmp_name,
+                slot_names=slot_names,
+                slot_exists=slot_exists,
+                keep=keep,
+            )
+            completed = True
+    except OSError as exc:
+        if _is_unsupported_swap_errno(exc.errno):
+            LOGGER.warning(
+                "skipping log %s: filesystem does not support atomic swap: %s",
+                display_path,
+                exc,
+            )
+            summary["skipped"].append(f"{label}: atomic swap unsupported")
+        else:
+            LOGGER.warning("failed to rotate log %s: %s", display_path, exc)
+            summary["errors"].append(f"{label}: {exc}")
+        return
+    finally:
+        if tmp_fd_open:
+            if placeholder_id is None:
+                with suppress(OSError):
+                    fallback_st = os.fstat(tmp_fd)
+                    if (
+                        stat.S_ISREG(fallback_st.st_mode)
+                        and fallback_st.st_uid == expected_uid
+                        and fallback_st.st_size == 0
+                    ):
+                        placeholder_id = (fallback_st.st_dev, fallback_st.st_ino)
+            with suppress(OSError):
+                os.close(tmp_fd)
+        if not completed:
+            _unlink_placeholder_if_unswapped(
+                dir_fd,
+                name=name,
+                tmp_name=resolved_tmp_name,
+                active_id=active_id,
+                placeholder_id=placeholder_id,
+                expected_uid=expected_uid,
+            )
+
+    summary["rotated"].append(label)
+    LOGGER.info(
+        "rotated launchd log %s (%d bytes) -> %s.1",
+        display_path,
+        st.st_size,
+        name,
+    )
+
+
+def _build_cutover_plan_entry(
+    *,
+    dir_fd: int,
+    target: PlannedLogTarget,
+    label: str,
+    dir_id: tuple[int, int],
+    case_sensitive: bool,
+    keep: int,
+    summary: dict[str, list[str]],
+) -> _PlanEntry:
+    active_st: os.stat_result | None = None
+    try:
+        active_st = os.stat(target.path.name, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        active_st = None
+    except OSError as exc:
+        LOGGER.warning("skipping log %s: %s", target.path, exc)
+        summary["errors"].append(f"{label}: {exc}")
+    slot_stats, slot_inodes = _collect_slot_stats_in_dir(dir_fd, target.path.name, keep=keep)
+    return _PlanEntry(
+        target=target,
+        label=label,
+        dir_key=dir_id,
+        dir_fd=dir_fd,
+        case_sensitive=case_sensitive,
+        tmp_name=_staged_tmp_name(target.path.name, case_sensitive=case_sensitive),
+        active_st=active_st,
+        slot_inodes=slot_inodes,
+        slot_stats=slot_stats,
+    )
+
+
+def _execute_filtered_rotations(
+    entries: Sequence[_PlanEntry],
+    *,
+    threshold_bytes: int,
+    keep: int,
+    expected_uid: int,
+    summary: dict[str, list[str]],
+) -> None:
+    filtered_entries = _filter_colliding_log_entries(
+        entries,
+        keep=keep,
+        summary=summary,
+    )
+    protected_inodes: dict[tuple[int, int], Path] = {}
+    protected_slot_inodes: set[tuple[int, int]] = set()
+    for entry in entries:
+        if entry.active_st is not None and stat.S_ISREG(entry.active_st.st_mode):
+            protected_inodes[(entry.active_st.st_dev, entry.active_st.st_ino)] = entry.target.path
+        if entry.slot_inodes:
+            protected_slot_inodes.update(entry.slot_inodes.values())
+
+    for entry in filtered_entries:
+        if entry.dir_fd is None:
+            continue
+        _rotate_single_log_in_dir(
+            entry.dir_fd,
+            name=entry.target.path.name,
+            tmp_name=entry.tmp_name,
+            display_path=entry.target.path,
+            label=entry.label,
+            threshold_bytes=threshold_bytes,
+            keep=keep,
+            expected_uid=expected_uid,
+            summary=summary,
+            case_sensitive=entry.case_sensitive,
+            active_checked=True,
+            prechecked_active_st=entry.active_st,
+            prechecked_slot_stats=entry.slot_stats,
+            protected_active_inodes=protected_inodes,
+            protected_slot_inodes=protected_slot_inodes,
+        )
+
+
+def rotate_launchd_logs(
+    log_dir: Path | None = None,
+    *,
+    log_paths: Sequence[Path | PlannedLogTarget] | None = None,
+    threshold_bytes: int = DEFAULT_LOG_ROTATE_BYTES,
+    keep: int = DEFAULT_LOG_ROTATE_KEEP,
+    uid: int | None = None,
+) -> dict[str, list[str]]:
+    """Rotate oversized launchd-owned logs by rename without reading, compressing or truncating."""
+    summary: dict[str, list[str]] = {"rotated": [], "skipped": [], "errors": []}
+    if (log_dir is None) == (log_paths is None):
+        raise ValueError("specify exactly one of log_dir or log_paths")
+
+    resolved_keep = _resolve_log_rotate_keep(keep)
+    if threshold_bytes < 0 or resolved_keep is None:
+        target_label = str(log_dir) if log_dir is not None else "plist log paths"
+        LOGGER.warning(
+            "skipping log rotation for %s: invalid threshold=%d or keep=%d",
+            target_label,
+            threshold_bytes,
+            keep,
+        )
+        summary["errors"].append("invalid threshold or keep")
+        return summary
+
+    expected_uid = os.geteuid() if uid is None else uid
+    if log_dir is not None:
+        opened = _open_log_dir_fd(
+            log_dir,
+            expected_uid=expected_uid,
+            label="log directory",
+            missing_ok=True,
+            summary=summary,
+            summary_label="log_dir",
+        )
+        if opened is None:
+            return summary
+        dir_fd, dir_st = opened
+        try:
+            dir_id = (dir_st.st_dev, dir_st.st_ino)
+            case_sensitive = _is_dir_case_sensitive(dir_fd)
+            entries = [
+                _build_cutover_plan_entry(
+                    dir_fd=dir_fd,
+                    target=PlannedLogTarget(
+                        path=log_dir / name,
+                        dir_dev=dir_st.st_dev,
+                        dir_ino=dir_st.st_ino,
+                    ),
+                    label=name,
+                    dir_id=dir_id,
+                    case_sensitive=case_sensitive,
+                    keep=resolved_keep,
+                    summary=summary,
+                )
+                for name in KNOWN_LAUNCHD_LOGS
+            ]
+            _execute_filtered_rotations(
+                entries,
+                threshold_bytes=threshold_bytes,
+                keep=resolved_keep,
+                expected_uid=expected_uid,
+                summary=summary,
+            )
+        finally:
+            os.close(dir_fd)
+        return summary
+
+    if log_paths is None:
+        return summary
+
+    open_dirs: dict[tuple[int, int], tuple[int, os.stat_result, bool]] = {}
+    opened_by_parent: dict[Path, tuple[int, int] | None] = {}
+    entries = []
+    try:
+        for raw_item in log_paths:
+            if isinstance(raw_item, PlannedLogTarget):
+                target = raw_item
+                require_preflight = True
+                expected_dir_id = (
+                    (target.dir_dev, target.dir_ino)
+                    if target.dir_dev is not None and target.dir_ino is not None
+                    else None
+                )
+            else:
+                target = PlannedLogTarget(path=raw_item, dir_dev=None, dir_ino=None)
+                require_preflight = False
+                expected_dir_id = None
+
+            path = target.path
+            if not path.name:
+                LOGGER.warning("skipping invalid log path %s", path)
+                summary["skipped"].append(f"{path}: invalid path")
+                continue
+
+            parent = path.parent
+            if parent in opened_by_parent:
+                dir_id = opened_by_parent[parent]
+                if dir_id is None:
+                    if not (require_preflight and expected_dir_id is None):
+                        summary["skipped"].append(f"{path}: invalid parent directory")
+                    continue
+                dir_fd, dir_st, case_sensitive = open_dirs[dir_id]
+            else:
+                opened = _open_log_dir_fd(
+                    parent,
+                    expected_uid=expected_uid,
+                    label="log directory",
+                    missing_ok=require_preflight and expected_dir_id is None,
+                    summary=summary,
+                    summary_label=str(path),
+                )
+                if opened is None:
+                    opened_by_parent[parent] = None
+                    continue
+                dir_fd, dir_st = opened
+                dir_id = (dir_st.st_dev, dir_st.st_ino)
+                opened_by_parent[parent] = dir_id
+                if dir_id in open_dirs:
+                    os.close(dir_fd)
+                    dir_fd, dir_st, case_sensitive = open_dirs[dir_id]
+                else:
+                    case_sensitive = _is_dir_case_sensitive(dir_fd)
+                    open_dirs[dir_id] = (dir_fd, dir_st, case_sensitive)
+
+            if require_preflight and expected_dir_id is None:
+                LOGGER.warning(
+                    "skipping log directory %s: directory did not exist during preflight",
+                    parent,
+                )
+                summary["skipped"].append(f"{path}: missing at preflight")
+                continue
+            if expected_dir_id is not None and (dir_st.st_dev, dir_st.st_ino) != expected_dir_id:
+                LOGGER.warning(
+                    "skipping log directory %s: directory identity changed since preflight",
+                    parent,
+                )
+                summary["skipped"].append(f"{path}: directory identity changed")
+                continue
+
+            entries.append(
+                _build_cutover_plan_entry(
+                    dir_fd=dir_fd,
+                    target=target,
+                    label=str(path),
+                    dir_id=dir_id,
+                    case_sensitive=case_sensitive,
+                    keep=resolved_keep,
+                    summary=summary,
+                )
+            )
+
+        _execute_filtered_rotations(
+            entries,
+            threshold_bytes=threshold_bytes,
+            keep=resolved_keep,
+            expected_uid=expected_uid,
+            summary=summary,
+        )
+    finally:
+        for dir_fd, _, _ in open_dirs.values():
+            os.close(dir_fd)
+    return summary
+
+
 def point_app(app: Path, release: Path) -> None:
     """Replace a symlink, never recursively copy over a running build."""
     if not release.is_dir():
@@ -333,6 +2287,7 @@ class Deployment:
         self.backup_manifest: str | None = None
         self.sqlite_runtime: dict[str, object] | None = None
         self.build_info: dict[str, object] | None = None
+        self._rotation_plan: tuple[tuple[PlannedLogTarget, ...], int, int] | None = None
 
     def run(
         self,
@@ -466,21 +2421,109 @@ class Deployment:
             self.environment["TRADING_MAX_BUILD_COMMIT"] = git_commit
         self.environment["TRADING_MAX_BUILD_TIME"] = build_time
 
-    def capture_configuration(self) -> None:
-        self.private.mkdir(parents=True, mode=0o700)
-        if self.env_file.exists():
-            atomic_write(self.private / "previous.env", self.env_file.read_bytes())
-        for service in SERVICES:
-            label = f"com.engram.trading-max-{service}"
-            plist = self.agents / (label + ".plist")
-            if not plist.is_file():
-                raise RuntimeError(f"pre-provisioned service is missing: {label}")
-            atomic_write(self.private / plist.name, plist.read_bytes())
-            result = self.run(
-                "launchctl", "print", f"gui/{self.uid}/{label}", capture=True, check=False
+    def validate_sensitive_paths(self) -> None:
+        validate_sensitive_paths(self.state, uid=self.uid)
+
+    def tighten_secrets(self) -> None:
+        try:
+            tighten_secrets_permissions(self.state / "secrets", expected_uid=self.uid)
+        except Exception as exc:
+            LOGGER.warning("best-effort secrets permission tightening failed: %s", exc)
+
+    def _build_log_rotation_plan(self) -> tuple[tuple[PlannedLogTarget, ...], int, int]:
+        threshold = _parse_positive_int_env(
+            "TRADING_MAX_LOG_ROTATE_BYTES", DEFAULT_LOG_ROTATE_BYTES
+        )
+        keep = _parse_positive_int_env(
+            "TRADING_MAX_LOG_ROTATE_KEEP",
+            DEFAULT_LOG_ROTATE_KEEP,
+            max_value=MAX_LOG_ROTATE_KEEP,
+        )
+        targets = resolve_installed_plist_log_plan(
+            self.agents,
+            uid=self.uid,
+            state_dir=self.state,
+            keep=keep,
+        )
+        return targets, threshold, keep
+
+    def prepare_log_rotation(self) -> None:
+        try:
+            self._rotation_plan = self._build_log_rotation_plan()
+        except Exception as exc:
+            LOGGER.warning("best-effort pre-stop log rotation validation failed: %s", exc)
+            self._rotation_plan = ((), DEFAULT_LOG_ROTATE_BYTES, DEFAULT_LOG_ROTATE_KEEP)
+
+    def rotate_logs(self) -> None:
+        try:
+            plan = self._rotation_plan
+            self._rotation_plan = None
+            if plan is None:
+                plan = self._build_log_rotation_plan()
+            targets, threshold, keep = plan
+            if not targets:
+                return
+            rotate_launchd_logs(
+                log_paths=targets,
+                threshold_bytes=threshold,
+                keep=keep,
+                uid=self.uid,
             )
-            if result.returncode == 0:
-                self.started_services.append(service)
+        except Exception as exc:
+            LOGGER.warning("best-effort launchd log rotation failed: %s", exc)
+
+    def capture_configuration(self) -> None:
+        self.validate_sensitive_paths()
+        secrets_fd = _open_or_create_dir_nofollow(self.state / "secrets", mode=0o700, uid=self.uid)
+        try:
+            backups_fd = _open_child_dir_nofollow(
+                secrets_fd, "deployment-backups", create=True, mode=0o700, uid=self.uid
+            )
+            try:
+                tx_fd = _open_child_dir_nofollow(
+                    backups_fd, self.transaction, create=True, mode=0o700, uid=self.uid
+                )
+                try:
+                    env_record = _read_regular_file_nofollow(
+                        secrets_fd, "trading_max.env", uid=self.uid
+                    )
+                    if env_record is not None:
+                        env_bytes, env_mode = env_record
+                        _atomic_write_in_dir(
+                            tx_fd,
+                            "previous.env",
+                            env_bytes,
+                            mode=env_mode & 0o600,
+                            uid=self.uid,
+                        )
+                finally:
+                    os.close(tx_fd)
+            finally:
+                os.close(backups_fd)
+        finally:
+            os.close(secrets_fd)
+        try:
+            agents_fd = _open_dir_nofollow(self.agents, uid=self.uid)
+        except FileNotFoundError as exc:
+            raise RuntimeError(
+                f"pre-provisioned service is missing: com.engram.trading-max-{SERVICES[0]}"
+            ) from exc
+        try:
+            for service in SERVICES:
+                label = f"com.engram.trading-max-{service}"
+                plist_name = label + ".plist"
+                plist_record = _read_regular_file_nofollow(agents_fd, plist_name, uid=self.uid)
+                if plist_record is None:
+                    raise RuntimeError(f"pre-provisioned service is missing: {label}")
+                plist_bytes, _ = plist_record
+                atomic_write(self.private / plist_name, plist_bytes)
+                result = self.run(
+                    "launchctl", "print", f"gui/{self.uid}/{label}", capture=True, check=False
+                )
+                if result.returncode == 0:
+                    self.started_services.append(service)
+        finally:
+            os.close(agents_fd)
         if not {"api", "web", "worker"}.issubset(self.started_services):
             raise RuntimeError("API, web and worker must already be provisioned and loaded")
         self.save_record("built")
@@ -615,7 +2658,18 @@ class Deployment:
         self.run(self.app / "deploy/macos/production-smoke.sh", cwd=self.app)
 
     def rollback(self) -> None:
+        previous_phase = self.phase
         self.save_record("rolling-back")
+        if previous_phase not in {
+            "stopping",
+            "activating",
+            "configuring",
+            "migrating",
+            "starting",
+            "rolling-back",
+            "rollback-failed",
+        }:
+            self.tighten_secrets()
         self.stop()
         # A failed initial rename can leave app unchanged. Never move/delete it
         # just to simulate a rollback that is already at the previous release.
@@ -623,11 +2677,42 @@ class Deployment:
             point_app(self.app, self.previous)
         elif self.app.resolve() != self.active:
             raise RuntimeError("previous release is unavailable")
-        saved_env = self.private / "previous.env"
-        if saved_env.exists():
-            atomic_write(self.env_file, saved_env.read_bytes())
+        tx_fd = _open_dir_nofollow(self.private, uid=self.uid)
+        try:
+            saved_env = _read_regular_file_nofollow(tx_fd, "previous.env", uid=self.uid)
+        finally:
+            os.close(tx_fd)
+        if saved_env is not None:
+            env_bytes, env_mode = saved_env
+            secrets_fd = _open_or_create_dir_nofollow(
+                self.state / "secrets", mode=0o700, uid=self.uid
+            )
+            try:
+                _atomic_write_in_dir(
+                    secrets_fd,
+                    "trading_max.env",
+                    env_bytes,
+                    mode=env_mode & 0o600,
+                    uid=self.uid,
+                )
+            finally:
+                os.close(secrets_fd)
         else:
-            self.env_file.unlink(missing_ok=True)
+            try:
+                secrets_fd = _open_dir_nofollow(self.state / "secrets", uid=self.uid)
+            except FileNotFoundError:
+                secrets_fd = -1
+            if secrets_fd >= 0:
+                try:
+                    try:
+                        st = os.stat("trading_max.env", dir_fd=secrets_fd, follow_symlinks=False)
+                    except FileNotFoundError:
+                        st = None
+                    if st is not None:
+                        _validate_regular_stat(st, str(self.env_file), uid=self.uid)
+                        os.unlink("trading_max.env", dir_fd=secrets_fd)
+                finally:
+                    os.close(secrets_fd)
         restore_llm_settings(self.state / "trading_max.db", self.private / "previous-models.json")
         self.start(restore=True)
         self.health()
@@ -640,10 +2725,14 @@ class Deployment:
             self.build()
             self.save_record("preflight-backup")
             self.backup()
+            self.validate_sensitive_paths()
             self.capture_configuration()
+            self.tighten_secrets()
+            self.prepare_log_rotation()
             self.cutover_started = True
             self.save_record("stopping")
             self.stop()
+            self.rotate_logs()
             self.capture_models()
             self.save_record("activating")
             self.activate()
@@ -742,9 +2831,11 @@ def main() -> int:
             deployment.env_file = state / "secrets/trading_max.env"
             deployment.agents = home / "Library/LaunchAgents"
             deployment.uid = os.getuid()
+            deployment._rotation_plan = None
             deployment.started_services = data["loadedServices"]
             if not set(deployment.started_services).issubset(SERVICES):
                 parser.error("record contains unknown services")
+            deployment.phase = data["phase"]
             deployment.environment = {
                 **os.environ,
                 "TRADING_MAX_SERVICE_ROOT": str(service),

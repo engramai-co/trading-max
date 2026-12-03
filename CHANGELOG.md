@@ -4,6 +4,17 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.14] - 2026-12-03
+
+### Fixed
+
+- Production service logs stay bounded. The API no longer copies every structured log record to its LaunchAgent error log; that file keeps warnings, errors and crash output, and errors with tracebacks from third-party providers are always kept. Routine records stay in the rotating structured log.
+- During a deployment, while services are stopped, each LaunchAgent log larger than 16 MiB is rotated by an atomic rename to `.1` (three generations kept by default), keeping its permissions. Nothing is read, compressed or truncated, a log still being written keeps receiving its lines, and any problem is logged without stopping the deployment.
+
+### Security
+
+- Deployments tighten the secrets directory to 700 and its files to 600 on a best-effort basis before services stop, never following symlinks and keeping stricter modes. A permission problem is reported and never blocks a deployment or rollback. Host setup can update a read-only (0400) configuration file and refuses a symlinked one.
+
 ## [1.97.13] - 2026-12-03
 
 ### Changed

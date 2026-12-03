@@ -75,3 +75,143 @@ def test_configure_logging_is_idempotent(tmp_path: Path) -> None:
     assert len(logging.getLogger().handlers) == first
     assert old_handler not in logging.getLogger().handlers
     assert old_stream.closed
+
+
+def test_stderr_handler_defaults_to_warning_and_is_configurable(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.delenv("TRADING_MAX_STDERR_LOG_LEVEL", raising=False)
+    monkeypatch.delenv("TRADING_MAX_STDERR_PROVIDER_LOGS", raising=False)
+    logger = configure_logging(level="INFO", log_directory=tmp_path)
+    logger.info("routine-info")
+    logger.warning("service-warning")
+    for handler in logging.getLogger().handlers:
+        handler.flush()
+
+    captured = capsys.readouterr()
+    assert "routine-info" not in captured.err
+    assert "service-warning" in captured.err
+
+    jsonl_text = (tmp_path / "trading-max-api.jsonl").read_text(encoding="utf-8")
+    assert "routine-info" in jsonl_text
+    assert "service-warning" in jsonl_text
+
+    monkeypatch.setenv("TRADING_MAX_STDERR_LOG_LEVEL", "INFO")
+    logger = configure_logging(level="INFO", log_directory=tmp_path)
+    logger.info("configurable-info")
+    for handler in logging.getLogger().handlers:
+        handler.flush()
+    assert "configurable-info" in capsys.readouterr().err
+
+
+def test_third_party_provider_noise_is_narrowly_filtered_from_stderr(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.delenv("TRADING_MAX_STDERR_LOG_LEVEL", raising=False)
+    monkeypatch.delenv("TRADING_MAX_STDERR_PROVIDER_LOGS", raising=False)
+    configure_logging(
+        level="INFO",
+        log_directory=tmp_path,
+        service_name="trading-max-worker",
+        log_filename="trading-max-worker.jsonl",
+    )
+    logging.getLogger("yfinance").info("routine provider info")
+    logging.getLogger("yfinance").warning("provider warning below error")
+    logging.getLogger("pypdf._reader").warning("Ignoring wrong pointing object")
+    logging.getLogger("urllib3.connectionpool").warning("Retrying request")
+    logging.getLogger("yfinance").error("provider plain error")
+    try:
+        raise ValueError("provider-boom")
+    except ValueError:
+        logging.getLogger("yfinance").error("provider error with exc", exc_info=True)
+    try:
+        raise RuntimeError("provider-fatal")
+    except RuntimeError:
+        logging.getLogger("yfinance").critical("provider critical", exc_info=True)
+    logging.getLogger("trading_max.worker").info("worker-routine-info")
+    logging.getLogger("trading_max.worker").warning("worker-warning")
+    try:
+        raise RuntimeError("boom")
+    except RuntimeError:
+        logging.getLogger("trading_max.worker").exception("worker-crash")
+
+    for handler in logging.getLogger().handlers:
+        handler.flush()
+
+    stderr = capsys.readouterr().err
+    assert "routine provider info" not in stderr
+    assert "provider warning below error" not in stderr
+    assert "Ignoring wrong pointing object" not in stderr
+    assert "Retrying request" not in stderr
+    assert "worker-routine-info" not in stderr
+    assert "provider plain error" in stderr
+    assert "provider error with exc" in stderr
+    assert "ValueError: provider-boom" in stderr
+    assert "provider critical" in stderr
+    assert "RuntimeError: provider-fatal" in stderr
+    assert "worker-warning" in stderr
+    assert "worker-crash" in stderr
+    assert "RuntimeError: boom" in stderr
+
+    jsonl_text = (tmp_path / "trading-max-worker.jsonl").read_text(encoding="utf-8")
+    assert "routine provider info" in jsonl_text
+    assert "provider warning below error" in jsonl_text
+    assert "Ignoring wrong pointing object" in jsonl_text
+    assert "Retrying request" in jsonl_text
+    assert "provider critical" in jsonl_text
+    assert "worker-routine-info" in jsonl_text
+    assert '"service": "trading-max-worker"' in jsonl_text
+
+    monkeypatch.setenv("TRADING_MAX_STDERR_PROVIDER_LOGS", "true")
+    configure_logging(
+        level="INFO",
+        log_directory=tmp_path,
+        service_name="trading-max-worker",
+        log_filename="trading-max-worker.jsonl",
+    )
+    logging.getLogger("pypdf._reader").warning("restored provider warning")
+    for handler in logging.getLogger().handlers:
+        handler.flush()
+    assert "restored provider warning" in capsys.readouterr().err
+
+
+def test_worker_main_configures_rotating_worker_log_and_quiet_stderr(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    from services.api.trading_max_api import worker_main
+    from services.api.trading_max_api.config import Settings
+
+    monkeypatch.setenv("TRADING_MAX_LOG_DIR", str(tmp_path))
+    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(tmp_path / "state"))
+    monkeypatch.delenv("TRADING_MAX_STDERR_LOG_LEVEL", raising=False)
+    monkeypatch.delenv("TRADING_MAX_STDERR_PROVIDER_LOGS", raising=False)
+    monkeypatch.setattr(
+        worker_main.Settings,
+        "from_env",
+        classmethod(lambda cls: Settings(data_root=tmp_path / "state")),
+    )
+
+    def fake_run(_settings: Settings) -> None:
+        worker_main.LOGGER.info("typed workers started")
+        logging.getLogger("pypdf._reader").warning("Ignoring wrong pointing object")
+        try:
+            raise RuntimeError("provider crash")
+        except RuntimeError:
+            logging.getLogger("yfinance").critical("provider fatal", exc_info=True)
+        worker_main.LOGGER.warning("worker warning")
+
+    monkeypatch.setattr(worker_main, "_run_typed_worker", fake_run)
+    worker_main.main()
+    for handler in logging.getLogger().handlers:
+        handler.flush()
+
+    stderr = capsys.readouterr().err
+    assert "typed workers started" not in stderr
+    assert "Ignoring wrong pointing object" not in stderr
+    assert "provider fatal" in stderr
+    assert "RuntimeError: provider crash" in stderr
+    assert "worker warning" in stderr
+    worker_jsonl = (tmp_path / "trading-max-worker.jsonl").read_text(encoding="utf-8")
+    assert "typed workers started" in worker_jsonl
+    assert "Ignoring wrong pointing object" in worker_jsonl
+    assert "worker warning" in worker_jsonl

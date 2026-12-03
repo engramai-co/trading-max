@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import secrets
 import shlex
+import stat
 import sys
+import uuid
+from contextlib import suppress
 from datetime import date
 from pathlib import Path
 
@@ -35,18 +39,156 @@ CREDENTIAL_SERVICE = os.environ.get(
 )
 
 
-def read_existing() -> dict[str, str]:
-    if not ENV_PATH.is_file():
-        return {}
+def _open_dir_nofollow(
+    directory: Path, *, create: bool = False, mode: int = 0o700
+) -> tuple[int, bool]:
+    uid = os.geteuid()
+    created = False
+    if create:
+        if STATE_ROOT.is_symlink():
+            raise RuntimeError(f"refusing symlinked state root: {STATE_ROOT}")
+        STATE_ROOT.mkdir(parents=True, exist_ok=True)
+        parent = directory.parent
+        if parent.is_symlink():
+            raise RuntimeError(f"refusing symlinked parent directory: {parent}")
+        parent.mkdir(parents=True, exist_ok=True)
+        try:
+            st = os.lstat(directory)
+        except FileNotFoundError:
+            try:
+                directory.mkdir(mode=mode)
+                created = True
+            except FileExistsError:
+                st = os.lstat(directory)
+                if stat.S_ISLNK(st.st_mode):
+                    raise RuntimeError(
+                        f"refusing symlinked secrets directory: {directory}"
+                    ) from None
+                if not stat.S_ISDIR(st.st_mode):
+                    raise RuntimeError(f"secrets path is not a directory: {directory}") from None
+        else:
+            if stat.S_ISLNK(st.st_mode):
+                raise RuntimeError(f"refusing symlinked secrets directory: {directory}")
+            if not stat.S_ISDIR(st.st_mode):
+                raise RuntimeError(f"secrets path is not a directory: {directory}")
+    try:
+        dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as exc:
+        if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+            raise RuntimeError(f"refusing symlinked or non-directory path: {directory}") from exc
+        raise
+    try:
+        st = os.fstat(dir_fd)
+        if st.st_uid != uid:
+            raise RuntimeError(f"secrets directory owner mismatch: {directory}")
+        if created and stat.S_IMODE(st.st_mode) != mode:
+            os.fchmod(dir_fd, mode)
+    except BaseException:
+        os.close(dir_fd)
+        raise
+    return dir_fd, created
+
+
+def _validate_env_stat(st: os.stat_result, path: Path) -> None:
+    if stat.S_ISLNK(st.st_mode):
+        raise RuntimeError(f"refusing symlinked environment file: {path}")
+    if not stat.S_ISREG(st.st_mode):
+        raise RuntimeError(f"environment file must be a regular file: {path}")
+    if st.st_uid != os.geteuid():
+        raise RuntimeError(f"environment file owner mismatch: {path}")
+
+
+def _read_existing_env() -> tuple[dict[str, str], int | None]:
+    try:
+        secrets_fd, _ = _open_dir_nofollow(ENV_PATH.parent, create=False)
+    except FileNotFoundError:
+        return {}, None
+    try:
+        try:
+            st = os.stat(ENV_PATH.name, dir_fd=secrets_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return {}, None
+        _validate_env_stat(st, ENV_PATH)
+        mode = stat.S_IMODE(st.st_mode)
+        try:
+            env_fd = os.open(ENV_PATH.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=secrets_fd)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise RuntimeError(f"refusing symlinked environment file: {ENV_PATH}") from exc
+            raise
+        try:
+            fst = os.fstat(env_fd)
+            _validate_env_stat(fst, ENV_PATH)
+        except BaseException:
+            os.close(env_fd)
+            raise
+        with os.fdopen(env_fd, "r", encoding="utf-8") as stream:
+            text = stream.read()
+    finally:
+        os.close(secrets_fd)
+
     values: dict[str, str] = {}
-    for line in ENV_PATH.read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         if not line or line.lstrip().startswith("#") or "=" not in line:
             continue
         key, raw = line.split("=", 1)
         parsed = shlex.split(raw)
         if parsed:
             values[key] = parsed[0]
-    return values
+    return values, mode
+
+
+def read_existing() -> dict[str, str]:
+    return _read_existing_env()[0]
+
+
+def _write_env_atomic(content: str, *, mode: int) -> None:
+    secrets_fd, created = _open_dir_nofollow(ENV_PATH.parent, create=True, mode=0o700)
+    try:
+        if not created:
+            dir_stat = os.fstat(secrets_fd)
+            if stat.S_IMODE(dir_stat.st_mode) != 0o700:
+                try:
+                    os.fchmod(secrets_fd, 0o700)
+                except OSError as exc:
+                    print(
+                        f"warning: unable to tighten {ENV_PATH.parent} permissions: {exc}",
+                        file=sys.stderr,
+                    )
+        try:
+            existing_stat = os.stat(ENV_PATH.name, dir_fd=secrets_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            existing_stat = None
+        if existing_stat is not None:
+            _validate_env_stat(existing_stat, ENV_PATH)
+        tmp_name = f".{ENV_PATH.name}.{uuid.uuid4().hex[:8]}.tmp"
+        tmp_fd = os.open(
+            tmp_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            mode,
+            dir_fd=secrets_fd,
+        )
+        try:
+            with os.fdopen(tmp_fd, "wb") as stream:
+                stream.write((content + "\n").encode("utf-8"))
+                stream.flush()
+                os.fchmod(stream.fileno(), mode)
+                os.fsync(stream.fileno())
+            try:
+                current_stat = os.stat(ENV_PATH.name, dir_fd=secrets_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                current_stat = None
+            if current_stat is not None:
+                _validate_env_stat(current_stat, ENV_PATH)
+            os.replace(tmp_name, ENV_PATH.name, src_dir_fd=secrets_fd, dst_dir_fd=secrets_fd)
+            with suppress(OSError):
+                os.fsync(secrets_fd)
+        except BaseException:
+            with suppress(FileNotFoundError):
+                os.unlink(tmp_name, dir_fd=secrets_fd)
+            raise
+    finally:
+        os.close(secrets_fd)
 
 
 def credentials_from_stdin() -> dict[str, dict[str, str]]:
@@ -210,9 +352,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    STATE_ROOT.mkdir(parents=True, exist_ok=True)
-    ENV_PATH.parent.mkdir(parents=True, exist_ok=True)
-    values = read_existing()
+    values, existing_mode = _read_existing_env()
     previous_values = dict(values)
     stdin_credentials = credentials_from_stdin() if args.credentials_stdin else None
     deepseek_api_key: str | None = None
@@ -379,8 +519,8 @@ def main() -> int:
     ordered = [key for key in preferred_order if key in values]
     ordered.extend(sorted(set(values) - set(ordered)))
     content = "\n".join(f"{key}={shlex.quote(values[key])}" for key in ordered)
-    ENV_PATH.write_text(content + "\n", encoding="utf-8")
-    ENV_PATH.chmod(0o600)
+    target_mode = (existing_mode & 0o600) if existing_mode is not None else 0o600
+    _write_env_atomic(content, mode=target_mode)
     profiles = sorted(
         reference.split(":", 1)[1].upper()
         for reference in migrated_profiles

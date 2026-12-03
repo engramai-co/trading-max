@@ -101,9 +101,111 @@ prices in batches of twenty symbols; a rate limit pauses sector refreshes for
 30 minutes. Boards are stored under `state/sectors/` in the state root. Disable
 the sector monitor with `TRADING_MAX_SECTOR_MONITOR_ENABLED=false`.
 
-It must be mode `0600`. Snapshots, artifacts, the SQLite queue, and broker raw
-state live below the configured state root; logs live in
-`~/Library/Logs/Trading Max`.
+It must be mode `0600` (stricter `0400` permissions are also preserved). Snapshots,
+artifacts, the SQLite queue, and broker raw state live below the configured state
+root; logs live in `~/Library/Logs/Trading Max`.
+
+## Operator logging, rotation and secrets layout
+
+Services write directly to their LaunchAgent paths (`launchd` opens
+`StandardOutPath` and `StandardErrorPath` with `O_APPEND`) without an
+intermediate log wrapper, avoiding pipe-buffer backpressure or wrapper signal
+interference while application and LaunchAgent log writes remain synchronous
+disk I/O:
+
+- **Structured rotating JSONL** (`~/Library/Logs/Trading Max`, or
+  `TRADING_MAX_LOG_DIR`):
+  - `trading-max-api.jsonl` and `trading-max-worker.jsonl` (`16 MiB` × `5`
+    archives each, `INFO` and above by default via `TRADING_MAX_LOG_LEVEL`).
+- **LaunchAgent stdout/stderr logs** (`~/Library/Logs/Trading Max`):
+  - `api.log`, `api.error.log`, `web.log`, `web.error.log`, `worker.log`,
+    `worker.error.log`, `backup.log`, `backup.error.log`.
+  - API and worker stderr handlers emit `WARNING` and above from the application
+    by default (`TRADING_MAX_STDERR_LOG_LEVEL`), and always emit `ERROR` and
+    `CRITICAL` records (including exception tracebacks) from any logger
+    including third-party providers. Noisy third-party provider messages below
+    `ERROR` (`yfinance`, `pypdf`, `urllib3`, `curl_cffi`, `httpx`, `httpcore`)
+    are suppressed from stderr by default while remaining in the structured
+    JSONL logs (`TRADING_MAX_STDERR_PROVIDER_LOGS=true` re-enables them on
+    stderr).
+  - Background backup progress is written to `backups/repository/background-status.json`;
+    `/ready` exposes the `backupFreshness` status summary (freshness state, age,
+    and latest error summary) derived from that file. Routine progress lines
+    stay out of `backup.error.log` by default
+    (`TRADING_MAX_BACKUP_STDERR_PROGRESS=true` or `--progress-stderr` re-enables
+    stderr progress when debugging).
+- **Deploy-time rename-only log rotation**:
+  - Before `stop()`, `release-manager.py` reads and validates the exact absolute
+    `StandardOutPath` and `StandardErrorPath` entries recorded in the
+    installed LaunchAgent plists (`~/Library/LaunchAgents/com.engram.trading-max-*.plist`),
+    independent of `TRADING_MAX_LOG_DIR` (which continues to apply only to
+    structured rotating JSONL logs), verifies parent directory ownership and
+    identity via `O_DIRECTORY|O_NOFOLLOW` + `fstat` (excluding `state/secrets`
+    across path and case aliases), rejects colliding plans where an active
+    log path matches any numbered slot `.1`..`.N` (including directory and case
+    aliases), and validates `TRADING_MAX_LOG_ROTATE_BYTES` (default `16 MiB`)
+    and `TRADING_MAX_LOG_ROTATE_KEEP` (default `3`, capped at the documented
+    maximum `MAX_LOG_ROTATE_KEEP = 10`, falling back to `3` with a warning when
+    out of range).
+  - Only in the `release-manager.py` deploy path between `stop()` and `start()`
+    (never during `rollback()`), rotation opens each pre-verified parent
+    directory once with `O_DIRECTORY|O_NOFOLLOW`, confirms via `fstat` that
+    its `(st_dev, st_ino)` matches the preflight plan, and executes a constant
+    number of `dir_fd`-relative metadata operations on those targets.
+  - Before touching any generation, the active file and every existing numbered
+    slot `.1`..`.N` across the whole plan are inspected via `fstatat` through
+    the validated `dir_fd` without following symlinks or opening any existing
+    log or archive (requiring a regular file owned by the service user, never a
+    symlink or FIFO, and rejecting both sides before any modification if any
+    numbered slot shares a name alias or inode with an active log). On any
+    active-file, slot-collision, or numbered-slot anomaly, rotation skips the
+    affected log(s) with a warning before deleting or renaming anything.
+  - When a file's size exceeds the threshold (`16 MiB` by default), rotation
+    verifies that the parent directory's filesystem supports atomic same-directory
+    exchange (`renameatx_np` with `RENAME_SWAP`, skipping that log with a warning
+    if unsupported), then stages and verifies an empty replacement file under
+    one deterministic temporary name per planned log inside `dir_fd` with
+    `O_CREAT|O_EXCL|O_NOFOLLOW` and the rotated file's mode (`0600`, etc.); if
+    creating or enforcing mode on the replacement fails, rotation removes only
+    that verified empty placeholder and preserves the original active inode and
+    all generations. Once staged, rotation blocks `SIGTERM`/`SIGINT` across the
+    brief swap-and-shift window and performs one atomic
+    `renameatx_np(..., RENAME_SWAP)` exchange between `name` and the
+    deterministic temporary placeholder relative to `dir_fd` before touching any
+    generation. If the swap fails or is interrupted before committing, cleanup
+    verifies both names by inode through `dir_fd`, removes only the empty
+    placeholder, and leaves the active file and all `.1`..`.N` generations
+    untouched. Only after the swap succeeds does rotation drop the oldest
+    generation when full, shift `name.(i)` to `name.(i+1)`, and rename the
+    temporary name (now holding the old active log) to `name.1`. Cleanup on any
+    error or signal never deletes a temporary file holding log data, and a
+    subsequent run checks only those fixed per-log temporary names through the
+    bound `dir_fd` without enumerating the log directory—converging any
+    leftover data-holding temporary file into `.1`..`.N` while keeping
+    stop-window work bounded by the fixed plan size regardless of unrelated
+    files. No file reading, compression, or truncation runs.
+  - Renaming is lossless even if an existing writer (such as a running backup)
+    still holds the file open: that writer continues appending into the
+    renamed `name.1` inode without data loss, while `launchd` opens the
+    recreated `name` inode when starting services at `start()`. Any rotation
+    error is logged with its reason and deployment continues. Unrecognized
+    files in `~/Library/Logs/Trading Max` are never modified or deleted. Use
+    `tail -F` when following LaunchAgent logs across deployments.
+- **Secrets validation and permissions**:
+  - Before stopping services, `release-manager.py` verifies without following
+    symlinks that `state/secrets`, `state/secrets/deployment-backups`, and any
+    active `trading_max.env` have valid types, ownership, and readability. An
+    unreadable or symlinked active config aborts before cutover.
+  - `configure-host.py` replaces `trading_max.env` atomically within
+    `state/secrets`, refusing symlinks and preserving a stricter `0400` mode
+    (logging a warning without failing if an existing directory rejects mode
+    updates).
+  - Best-effort `tighten_secrets_permissions` runs only before `stop()` (never
+    between `stop()` and `start()` or retried after services stop during
+    rollback): it enforces `0700` on newly created or accessible `state/secrets`
+    directories and clamps regular files to at most `0600`, keeping stricter
+    modes (`0400`, `0000`), skipping symlinks, and logging a warning on any
+    permission or traversal error without blocking deploy or rollback.
 
 `configure-host.py` creates this file with a stable internal API token and the
 production paths. Deployment uses `--preserve-credentials`: it normalizes
@@ -145,8 +247,9 @@ A host lock rejects concurrent deployments. After a successful build:
    full archival separately. Capture the existing service definitions
    and bootstrap env in `state/secrets/deployment-backups`.
 2. Stop the existing services, including scheduled backup, and wait for their
-   processes to exit. Capture the non-secret model configuration for rollback.
-   Backup compression no longer extends this downtime.
+   processes to exit. Rotate oversized LaunchAgent logs by rename, then capture
+   the non-secret model configuration for rollback. Backup compression no
+   longer extends this downtime.
 3. Retain the complete previous release and atomically point `app` at the new
    directory. The first upgrade converts the original directory to this layout.
 4. Normalize bootstrap configuration, apply additive migrations, start the
