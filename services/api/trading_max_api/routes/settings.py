@@ -22,6 +22,7 @@ from trading_max.ingestion.brokers.trading212 import (
     Trading212Credentials,
     Trading212Error,
 )
+from trading_max.llm_defaults import LEGACY_GPT_5_6_MODELS, OPENAI_MIGRATABLE_PROVIDERS
 
 from ..agent.probe import check_assistant_connection
 from ..assistant_settings import (
@@ -387,6 +388,17 @@ def _llm_spec_or_404(provider: str, *, workload: str = "portfolio") -> ProviderS
         ) from exc
 
 
+def _reject_retired_openai_model(spec: ProviderSpec, model: str) -> None:
+    if spec.provider in OPENAI_MIGRATABLE_PROVIDERS and model.strip() in LEGACY_GPT_5_6_MODELS:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "model_not_allowed",
+                "message": "GPT-5.6 is retired. Refresh Settings and select a current model.",
+            },
+        )
+
+
 def _validate_llm_candidate(
     provider: str,
     candidate: LLMIntegrationCandidate,
@@ -394,6 +406,7 @@ def _validate_llm_candidate(
     spec = _llm_spec_or_404(provider)
     if spec.auth_method != "api_key":
         raise HTTPException(status_code=422, detail={"code": "oauth_login_required"})
+    _reject_retired_openai_model(spec, candidate.model)
     if candidate.model not in (*spec.models, *spec.legacy_models):
         raise HTTPException(
             status_code=422,
@@ -816,6 +829,7 @@ def save_assistant_settings(
 def _assistant_candidate(
     body: AssistantIntegrationCandidate, spec: ProviderSpec
 ) -> AssistantIntegrationCandidate:
+    _reject_retired_openai_model(spec, body.model)
     try:
         model = validate_model(spec, body.model)
     except LLMRouteError:

@@ -112,3 +112,275 @@ def test_opencode_resolver_is_optional_when_provider_is_unavailable() -> None:
     )
 
     assert resolver.resolve("google") is None
+
+
+@pytest.mark.parametrize("provider", ["openai", "openai-codex"])
+@pytest.mark.parametrize("model", ["gpt-6.2-sol", "gpt-6.2-astra"])
+def test_resolver_replays_encrypted_reasoning_with_matching_call_id_for_62(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    model: str,
+) -> None:
+    import httpx2
+    from pydantic_ai.providers.openai_codex import OpenAICodexCredentials
+    from trading_max.llm import REMOTE_BASE_URLS
+    from trading_max.llm import model as llm_model_module
+    from trading_max.synthesis.providers.model import ModelProvider
+
+    class _CodexCreds:
+        async def load(self) -> OpenAICodexCredentials:
+            return OpenAICodexCredentials(
+                access_token="synthetic-access",
+                refresh_token="synthetic-refresh",
+                account_id="synthetic-account",
+            )
+
+        async def save(self, _creds: OpenAICodexCredentials) -> None:
+            raise AssertionError("must not refresh synthetic credentials")
+
+    def sse(events: list[dict]) -> bytes:
+        return "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode()
+
+    captured: list[dict] = []
+    reasoning_id = "rs_websearch_1"
+    ciphertext = "enc_websearch_cipher"
+    call_id = "call_ws_1"
+    args_json = json.dumps({"query": "Alphabet ticker"})
+    final_json = json.dumps(
+        {
+            "resolved": True,
+            "companyName": "Alphabet Inc.",
+            "searchQueries": ["GOOGL"],
+            "evidenceUrls": ["https://abc.xyz/"],
+        }
+    )
+
+    def llm_handler(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content.decode())
+        captured.append(body)
+        if len(captured) == 1:
+            events = [
+                {
+                    "type": "response.created",
+                    "response": {
+                        "id": "resp_1",
+                        "object": "response",
+                        "created_at": 1,
+                        "status": "in_progress",
+                        "model": model,
+                        "output": [],
+                        "incomplete_details": None,
+                    },
+                    "sequence_number": 0,
+                },
+                {
+                    "type": "response.output_item.added",
+                    "output_index": 0,
+                    "item": {
+                        "id": reasoning_id,
+                        "type": "reasoning",
+                        "summary": [],
+                        "encrypted_content": ciphertext,
+                    },
+                    "sequence_number": 1,
+                },
+                {
+                    "type": "response.output_item.done",
+                    "output_index": 0,
+                    "item": {
+                        "id": reasoning_id,
+                        "type": "reasoning",
+                        "summary": [],
+                        "encrypted_content": ciphertext,
+                    },
+                    "sequence_number": 2,
+                },
+                {
+                    "type": "response.output_item.added",
+                    "output_index": 1,
+                    "item": {
+                        "id": "fc_ws_1",
+                        "type": "function_call",
+                        "call_id": call_id,
+                        "name": "websearch",
+                        "arguments": "",
+                        "status": "in_progress",
+                    },
+                    "sequence_number": 3,
+                },
+                {
+                    "type": "response.function_call_arguments.delta",
+                    "item_id": "fc_ws_1",
+                    "output_index": 1,
+                    "delta": args_json,
+                    "sequence_number": 4,
+                },
+                {
+                    "type": "response.output_item.done",
+                    "output_index": 1,
+                    "item": {
+                        "id": "fc_ws_1",
+                        "type": "function_call",
+                        "call_id": call_id,
+                        "name": "websearch",
+                        "arguments": args_json,
+                        "status": "completed",
+                    },
+                    "sequence_number": 5,
+                },
+                {
+                    "type": "response.completed",
+                    "response": {
+                        "id": "resp_1",
+                        "object": "response",
+                        "created_at": 1,
+                        "status": "completed",
+                        "model": model,
+                        "output": [
+                            {
+                                "id": reasoning_id,
+                                "type": "reasoning",
+                                "summary": [],
+                                "encrypted_content": ciphertext,
+                            },
+                            {
+                                "id": "fc_ws_1",
+                                "type": "function_call",
+                                "call_id": call_id,
+                                "name": "websearch",
+                                "arguments": args_json,
+                                "status": "completed",
+                            },
+                        ],
+                        "incomplete_details": None,
+                        "usage": {
+                            "input_tokens": 10,
+                            "input_tokens_details": {"cached_tokens": 0},
+                            "output_tokens": 8,
+                            "output_tokens_details": {"reasoning_tokens": 2},
+                            "total_tokens": 18,
+                        },
+                    },
+                    "sequence_number": 6,
+                },
+            ]
+        else:
+            events = [
+                {
+                    "type": "response.created",
+                    "response": {
+                        "id": "resp_2",
+                        "object": "response",
+                        "created_at": 2,
+                        "status": "in_progress",
+                        "model": model,
+                        "output": [],
+                        "incomplete_details": None,
+                    },
+                    "sequence_number": 0,
+                },
+                {
+                    "type": "response.output_item.added",
+                    "output_index": 0,
+                    "item": {
+                        "id": "msg_1",
+                        "type": "message",
+                        "role": "assistant",
+                        "status": "in_progress",
+                        "content": [],
+                    },
+                    "sequence_number": 1,
+                },
+                {
+                    "type": "response.output_text.delta",
+                    "item_id": "msg_1",
+                    "output_index": 0,
+                    "content_index": 0,
+                    "delta": final_json,
+                    "sequence_number": 2,
+                },
+                {
+                    "type": "response.output_item.done",
+                    "output_index": 0,
+                    "item": {
+                        "id": "msg_1",
+                        "type": "message",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [{"type": "output_text", "text": final_json, "annotations": []}],
+                    },
+                    "sequence_number": 3,
+                },
+                {
+                    "type": "response.completed",
+                    "response": {
+                        "id": "resp_2",
+                        "object": "response",
+                        "created_at": 2,
+                        "status": "completed",
+                        "model": model,
+                        "output": [
+                            {
+                                "id": "msg_1",
+                                "type": "message",
+                                "role": "assistant",
+                                "status": "completed",
+                                "content": [
+                                    {"type": "output_text", "text": final_json, "annotations": []}
+                                ],
+                            }
+                        ],
+                        "incomplete_details": None,
+                        "usage": {
+                            "input_tokens": 18,
+                            "input_tokens_details": {"cached_tokens": 0},
+                            "output_tokens": 6,
+                            "output_tokens_details": {"reasoning_tokens": 0},
+                            "total_tokens": 24,
+                        },
+                    },
+                    "sequence_number": 4,
+                },
+            ]
+        return httpx2.Response(
+            200, content=sse(events), headers={"content-type": "text/event-stream"}
+        )
+
+    def mcp_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"result": {"content": [{"type": "text", "text": "Alphabet Inc. GOOGL"}]}},
+        )
+
+    monkeypatch.setattr(
+        llm_model_module, "_base_transport", lambda: httpx2.MockTransport(llm_handler)
+    )
+    model_provider = ModelProvider(
+        api_key=None if provider == "openai-codex" else "synthetic-secret",
+        model=model,
+        provider_name=provider,
+        base_url=REMOTE_BASE_URLS[provider],
+        codex_credentials=_CodexCreds() if provider == "openai-codex" else None,
+        max_attempts=1,
+    )
+    resolver = OpenCodeWebSearchResolver(
+        lambda _: model_provider,
+        http_client=httpx.Client(transport=httpx.MockTransport(mcp_handler)),
+    )
+    resolved = resolver.resolve("google")
+    assert resolved is not None
+    assert resolved.company_name == "Alphabet Inc."
+    assert resolved.search_queries == ("GOOGL",)
+    assert len(captured) == 2
+
+    replay_input = captured[1]["input"]
+    r_idx = next(i for i, item in enumerate(replay_input) if item.get("type") == "reasoning")
+    c_idx = next(i for i, item in enumerate(replay_input) if item.get("type") == "function_call")
+    o_idx = next(
+        i for i, item in enumerate(replay_input) if item.get("type") == "function_call_output"
+    )
+    assert r_idx < c_idx < o_idx
+    assert replay_input[r_idx]["id"] == reasoning_id
+    assert replay_input[r_idx]["encrypted_content"] == ciphertext
+    assert replay_input[c_idx]["call_id"] == call_id
+    assert replay_input[o_idx]["call_id"] == call_id

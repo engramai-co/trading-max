@@ -9,6 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from trading_max.analytics.intraday import DEFAULT_INTRADAY_RETENTION_DAYS
+from trading_max.llm_defaults import DEFAULT_OPENAI_MODEL
 
 APP_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_ALLOWED_ORIGINS = (
@@ -93,7 +94,7 @@ class Settings:
     worker_lease_seconds: int = 300
     worker_poll_seconds: float = 1.0
     llm_provider: str = "fake"
-    llm_model: str = "gpt-5.6-luna"
+    llm_model: str = DEFAULT_OPENAI_MODEL
     llm_analysis_enabled: bool = False
     openai_api_key: str | None = None
     openai_base_url: str = "https://api.openai.com/v1"
@@ -189,7 +190,7 @@ class Settings:
             worker_lease_seconds=int(os.environ.get("TRADING_MAX_WORKER_LEASE_SECONDS", "300")),
             worker_poll_seconds=float(os.environ.get("TRADING_MAX_WORKER_POLL_SECONDS", "1")),
             llm_provider=os.environ.get("TRADING_MAX_LLM_PROVIDER", "openai"),
-            llm_model=os.environ.get("TRADING_MAX_LLM_MODEL", "gpt-5.6-luna"),
+            llm_model=os.environ.get("TRADING_MAX_LLM_MODEL", DEFAULT_OPENAI_MODEL),
             llm_analysis_enabled=_bool_from_env("TRADING_MAX_LLM_ANALYSIS_ENABLED", False),
             openai_api_key=os.environ.get("OPENAI_API_KEY") or None,
             openai_base_url=os.environ.get(

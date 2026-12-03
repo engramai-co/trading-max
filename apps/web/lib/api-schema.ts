@@ -6700,7 +6700,7 @@ export interface components {
         LLMRoutePolicyUpdate: {
             /**
              * Defaultroute
-             * @default openai/gpt-5.6-luna
+             * @default openai/gpt-6-luna
              */
             defaultRoute: string;
             /** Expectedrevision */
@@ -7166,7 +7166,7 @@ export interface components {
         OAuthLoginRequest: {
             /**
              * Model
-             * @default gpt-5.6-luna
+             * @default gpt-6-luna
              */
             model: string;
             /**

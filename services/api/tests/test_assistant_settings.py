@@ -264,22 +264,22 @@ def test_resolver_has_no_environment_fallback_and_reports_missing_or_unavailable
 
         check_error("assistant_disabled")
         assert not repository.get_profile().assistant_enabled
-        _register(repository, "openai", "gpt-5.6-luna", base_url="https://rejected.invalid")
-        preferences = _enable(repository, "openai/gpt-5.6-luna")
+        _register(repository, "openai", "gpt-6-luna", base_url="https://rejected.invalid")
+        preferences = _enable(repository, "openai/gpt-6-luna")
         assert repository.get_profile().assistant_enabled
         check_error("provider_not_configured")
         check_error("credential_store_unavailable", _UnavailableStore())
 
         credentials.put("openai:default", "synthetic-secret")
         resolved = resolve_assistant_connection(settings, repository, credentials)
-        assert resolved.route_id == "openai/gpt-5.6-luna"
+        assert resolved.route_id == "openai/gpt-6-luna"
         assert resolved.base_url == provider_spec("openai").base_url
         assert resolved.api_key == "synthetic-secret"
         assert resolved.reasoning is None
         complex_connection = resolve_assistant_connection(
             settings, repository, credentials, tier="complex"
         )
-        assert complex_connection.model == "gpt-5.6-sol"
+        assert complex_connection.model == "gpt-6.2-sol"
         assert complex_connection.reasoning == "high"
         assert resolved.preferences_revision == preferences.revision
         assert resolved.provider_revision == 1
@@ -554,7 +554,7 @@ def test_assistant_connection_can_test_a_stored_chatgpt_account(
     monkeypatch.setattr(OAuthCredentialVault, "credential_source", lambda self, reference: source)
     credentials.put("openai-codex:default", "synthetic-oauth")
     probe = f"{_provider_path('openai-codex')}/test"
-    model = "gpt-5.6-luna"
+    model = "gpt-6-luna"
     _register(client.app.state.settings_repository, "openai-codex", model)
     with monkeypatch.context() as deny:
         deny.setattr(credentials, "get", lambda *_: pytest.fail("read credentials before consent"))
@@ -568,12 +568,12 @@ def test_assistant_connection_can_test_a_stored_chatgpt_account(
         )
         assert (
             client.post(
-                probe + "?saved=true", headers=_AUTH, json={"model": "gpt-5.6-terra"}
+                probe + "?saved=true", headers=_AUTH, json={"model": "gpt-6.2-astra"}
             ).status_code
             == 403
         )
     result = client.post(
-        f"{_provider_path('openai-codex')}/test", headers=_AUTH, json={"model": "gpt-5.6-luna"}
+        f"{_provider_path('openai-codex')}/test", headers=_AUTH, json={"model": "gpt-6-luna"}
     )
     assert result.status_code == 200
     assert result.json()["validationToken"] is None
@@ -1115,8 +1115,8 @@ def test_background_binding_and_dispatch_require_current_background_consent(assi
 @pytest.mark.parametrize(
     ("provider", "quick", "complex_model"),
     [
-        ("openai", "gpt-5.6-luna", "gpt-5.6-sol"),
-        ("openai-codex", "gpt-5.6-luna", "gpt-5.6-sol"),
+        ("openai", "gpt-6-luna", "gpt-6.2-sol"),
+        ("openai-codex", "gpt-6-luna", "gpt-6.2-sol"),
         ("anthropic", "claude-haiku-4-5-20251001", "claude-sonnet-5"),
         ("google", "gemini-3.8-flash", "gemini-3.1-pro-preview"),
         ("opencode", "deepseek-v4-flash", "deepseek-v4-pro"),
@@ -1149,9 +1149,11 @@ def test_tier_defaults(provider, quick, complex_model):
         ("anthropic/claude-fable-5-1", None, "claude-fable-5-1"),
         ("anthropic/claude-fable-5-1", "anthropic/claude-sonnet-5", "claude-sonnet-5"),
         ("anthropic/claude-haiku-4-5-20251001", "anthropic/claude-fable-5-1", "claude-fable-5-1"),
-        ("openai/gpt-5.6-terra", None, "gpt-5.6-sol"),
-        ("openai/gpt-5.6-sol", None, "gpt-5.6-sol"),
-        ("openai/gpt-5.4", None, "gpt-5.6-sol"),
+        ("openai/gpt-6-luna", None, "gpt-6.2-sol"),
+        ("openai/gpt-6.2-sol", None, "gpt-6.2-sol"),
+        ("openai/gpt-5.6-terra", None, "gpt-6.2-sol"),
+        ("openai/gpt-5.6-sol", None, "gpt-6.2-sol"),
+        ("openai/gpt-5.4", None, "gpt-6.2-sol"),
         ("deepseek/deepseek-chat", None, "deepseek-v4-pro"),
     ],
 )
@@ -1166,18 +1168,16 @@ def test_tier_status_preferences_and_saved_tool_tests_share_consent(assistant_cl
     quick = "claude-haiku-4-5-20251001"
     complex_model = "claude-fable-5-1"
     _register(repo, "anthropic", quick)
-    _register(repo, "openai", "gpt-5.6-luna")
+    _register(repo, "openai", "gpt-6-luna")
     credentials.put("anthropic:default", "synthetic-secret")
     initial = _enable(repo, f"anthropic/{quick}")
 
     def save(**body):
         return client.put(_PREFERENCES, headers=_AUTH, json=body)
 
-    assert save(complexRoute="openai/gpt-5.6-sol").status_code == 422
+    assert save(complexRoute="openai/gpt-6.2-sol").status_code == 422
     assert save(complexRoute=f"anthropic/{quick}").status_code == 422
-    assert (
-        save(route="openai/gpt-5.6-luna").json()["detail"]["code"] == "assistant_consent_required"
-    )
+    assert save(route="openai/gpt-6-luna").json()["detail"]["code"] == "assistant_consent_required"
     saved = save(complexRoute=f"anthropic/{complex_model}", expectedRevision=initial.revision)
     saved.raise_for_status()
     prefs = saved.json()
@@ -1220,7 +1220,7 @@ def test_tier_status_preferences_and_saved_tool_tests_share_consent(assistant_cl
     save(complexRoute=None).raise_for_status()
     assert client.get("/v1/assistant/status").json()["complexModel"] == "claude-sonnet-5"
     save(complexRoute=f"anthropic/{complex_model}").raise_for_status()
-    switched = save(route="openai/gpt-5.6-luna", enabled=False)
+    switched = save(route="openai/gpt-6-luna", enabled=False)
     assert switched.json()["complexRoute"] is None
     assert switched.json()["acceptedDestination"] is None
 

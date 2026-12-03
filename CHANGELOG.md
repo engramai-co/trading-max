@@ -4,6 +4,17 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.13] - 2026-12-03
+
+### Changed
+
+- MaxAI uses GPT-6 Luna for quick tasks and GPT-6.2 Sol for chat and complex tasks on both OpenAI connections (ChatGPT sign-in and API key). GPT-6.2 Astra is available as an option. GPT-5.6 models are no longer offered.
+- A saved GPT-5.6 choice is read as its replacement (Luna becomes GPT-6 Luna, Terra and Sol become GPT-6.2 Sol) without rewriting the saved setting. GPT-6.2 always reasons, so a saved reasoning level of none or minimal runs as low. Other providers, OpenRouter and local models are unchanged.
+
+### Fixed
+
+- Settings tests a connection with the model that will actually be used, and a test result for one model no longer counts for another.
+
 ## [1.97.12] - 2026-12-03
 
 ### Added

@@ -72,7 +72,7 @@ def test_profile_and_integration_overview_are_non_secret(
             "anthropic",
             "google",
         }
-        assert payload["llmRoutePolicy"]["defaultRoute"] == "openai/gpt-5.6-luna"
+        assert payload["llmRoutePolicy"]["defaultRoute"] == "openai/gpt-6-luna"
         assert all(
             "secretKey" not in item and "apiKey" not in item for item in payload["integrations"]
         )

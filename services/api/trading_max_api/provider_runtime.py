@@ -12,6 +12,7 @@ from typing import Any
 from pydantic_ai import CancellationToken
 from pydantic_ai.providers.openai_codex import OpenAICodexCredentialSource
 from trading_max.llm import ModelConnection
+from trading_max.llm_defaults import normalize_reasoning_for_model
 from trading_max.synthesis.providers import create_provider
 
 from .assistant_settings import (
@@ -244,9 +245,12 @@ def resolve_assistant_connection(
         codex_credentials=codex_credentials,
         # Quick selection and restatement are bounded tasks. Leave their reasoning
         # at the provider default and apply the saved effort to complex runs.
-        reasoning=current.reasoning
-        if requested_route is None and (tier == "complex" or background)
-        else None,
+        reasoning=normalize_reasoning_for_model(
+            route.route_id,
+            current.reasoning
+            if requested_route is None and (tier == "complex" or background)
+            else None,
+        ),
         route_id=route.route_id,
         provider_revision=integration.revision,
         preferences_revision=current.revision,

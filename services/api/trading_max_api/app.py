@@ -169,7 +169,11 @@ def create_app(
             raise AssistantUnavailable(exc.code, status) from None
         except ProviderError as exc:
             raise AssistantUnavailable(exc.code, 409) from None
-        return BoundModel(model, run_settings(connection.reasoning), connection.cancellation_token)
+        return BoundModel(
+            model,
+            run_settings(connection.reasoning),
+            connection.cancellation_token,
+        )
 
     async def assistant_ready() -> dict[str, object]:
         try:

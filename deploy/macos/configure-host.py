@@ -16,6 +16,8 @@ for import_root in (APP_ROOT, APP_ROOT / "backend" / "src"):
     if str(import_root) not in sys.path:
         sys.path.insert(0, str(import_root))
 
+from trading_max.llm_defaults import DEFAULT_OPENAI_MODEL  # noqa: E402
+
 HOME = Path.home()
 SERVICE_ROOT = Path(
     os.environ.get("TRADING_MAX_SERVICE_ROOT", HOME / "Services" / "trading-max")
@@ -260,7 +262,7 @@ def main() -> int:
     )
     llm_model = args.llm_model or values.get(
         "TRADING_MAX_LLM_MODEL",
-        "gpt-5.6-luna",
+        DEFAULT_OPENAI_MODEL,
     )
     broker_export_lookback_days = min(
         max(int(values.get("TRADING_MAX_BROKER_EXPORT_LOOKBACK_DAYS", "365")), 1),

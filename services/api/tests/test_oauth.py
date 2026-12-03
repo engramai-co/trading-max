@@ -90,7 +90,7 @@ def test_oauth_login_saves_native_secret_and_default_without_exposing_tokens(tmp
         path = "/v1/settings/llm/oauth/openai/start"
         assert client.post(path, json={}).status_code == 401
         started = client.post(
-            path, json={"model": "gpt-5.6-luna", "useAsDefault": True}, headers=headers
+            path, json={"model": "gpt-6-luna", "useAsDefault": True}, headers=headers
         )
         assert started.status_code == 200
         session = started.json()["sessionId"]
@@ -107,12 +107,12 @@ def test_oauth_login_saves_native_secret_and_default_without_exposing_tokens(tmp
         assert "synthetic-access" not in completed.text + overview.text
         assert "synthetic-refresh" not in completed.text + overview.text
         assert "synthetic-account" not in completed.text + overview.text
-        assert overview.json()["llmRoutePolicy"]["defaultRoute"] == "openai-codex/gpt-5.6-luna"
+        assert overview.json()["llmRoutePolicy"]["defaultRoute"] == "openai-codex/gpt-6-luna"
         assert (
             client.post(
                 "/v1/settings/llm/providers/openai-codex/test",
                 headers=headers,
-                json={"apiKey": "synthetic-key", "model": "gpt-5.6-luna"},
+                json={"apiKey": "synthetic-key", "model": "gpt-6-luna"},
             ).status_code
             == 422
         )
@@ -614,16 +614,16 @@ def test_oauth_factory_resolves_latest_credential_at_request_time(tmp_path, monk
     preferences = SettingsRepository(tmp_path)
     credentials = DeferredDelete()
     vault = OAuthCredentialVault(tmp_path, credentials)
-    vault.save(credential(), preferences, "gpt-5.6-luna", True)
+    vault.save(credential(), preferences, "gpt-6-luna", True)
     factory = make_provider_factory(
         Settings(data_root=tmp_path, llm_provider="openai"), preferences, credentials
     )
     provider = factory("ticker")
-    assert provider.name == "openai-codex" and provider.model == "gpt-5.6-luna"
+    assert provider.name == "openai-codex" and provider.model == "gpt-6-luna"
     assert provider.connection.api_key is None
     assert anyio.run(provider.connection.codex_credentials.load).account_id == "synthetic-account"
     replacement = {**credential("synthetic-secret-new"), "accountId": "synthetic-account-new"}
-    vault.save(replacement, preferences, "gpt-5.6-luna", True)
+    vault.save(replacement, preferences, "gpt-6-luna", True)
     assert json.loads(credentials.get(REFERENCE))["accountId"] == "synthetic-account"
     assert (
         anyio.run(provider.connection.codex_credentials.load).account_id == "synthetic-account-new"

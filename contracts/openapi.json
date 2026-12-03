@@ -15950,7 +15950,7 @@
       "LLMRoutePolicyUpdate": {
         "properties": {
           "defaultRoute": {
-            "default": "openai/gpt-5.6-luna",
+            "default": "openai/gpt-6-luna",
             "title": "Defaultroute",
             "type": "string"
           },
@@ -17480,7 +17480,7 @@
       "OAuthLoginRequest": {
         "properties": {
           "model": {
-            "default": "gpt-5.6-luna",
+            "default": "gpt-6-luna",
             "title": "Model",
             "type": "string"
           },
@@ -30936,7 +30936,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.97.12"
+    "version": "1.97.13"
   },
   "openapi": "3.1.0",
   "paths": {

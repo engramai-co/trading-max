@@ -695,3 +695,201 @@ def test_deployment_validate_sqlite_runtime_executes_real_interpreter_probe(tmp_
         assert actual.source_id in message
         assert "sqlite_source_id" not in message
         assert "\n" not in message
+
+
+def _assistant_preferences_bytes(database: Path) -> bytes:
+    """Capture a canonical byte-level representation of the assistant_preferences table."""
+    with sqlite3.connect(database) as connection:
+        ddl = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'assistant_preferences'"
+        ).fetchone()[0]
+        table_info = connection.execute("PRAGMA table_info(assistant_preferences)").fetchall()
+        columns = [col[1] for col in table_info]
+        exprs = ", ".join(
+            f'typeof("{col}"), CASE WHEN "{col}" IS NULL THEN NULL ELSE CAST("{col}" AS BLOB) END'
+            for col in columns
+        )
+        rows = connection.execute(
+            f"SELECT rowid, {exprs} FROM assistant_preferences ORDER BY rowid"  # noqa: S608
+        ).fetchall()
+    canonical_rows = [
+        {
+            "rowid": row[0],
+            "cells": [
+                {
+                    "type": row[1 + idx * 2],
+                    "bytes": None if row[2 + idx * 2] is None else bytes(row[2 + idx * 2]).hex(),
+                }
+                for idx in range(len(columns))
+            ],
+        }
+        for row in rows
+    ]
+    return json.dumps(
+        {
+            "ddl": ddl,
+            "tableInfo": [list(col) for col in table_info],
+            "rows": canonical_rows,
+        },
+        sort_keys=True,
+    ).encode("utf-8")
+
+
+def test_deploy_and_rollback_leave_assistant_settings_table_byte_identical(tmp_path: Path) -> None:
+    migrations = SCRIPT.parents[2] / "backend/migrations"
+
+    class RealDbSimulatedHost(SimulatedHost):
+        def __init__(self, directory: Path, failure: str | None = None) -> None:
+            super().__init__(directory, failure=failure)
+            db_path = self.state / "trading_max.db"
+            db_path.unlink()
+            SqliteDatabase(db_path, migrations).close()
+
+        def capture_models(self) -> None:
+            assert not self.running
+            manager.Deployment.capture_models(self)
+            self.check("capture-models")
+
+        def migrate(self) -> None:
+            SqliteDatabase(self.state / "trading_max.db", migrations).close()
+            self.check("migrate")
+
+    # 1. Failed deploy -> automatic rollback leaves assistant_preferences byte-identical.
+    failed_host = RealDbSimulatedHost(tmp_path / "failed_deploy", failure="smoke")
+    db_failed = failed_host.state / "trading_max.db"
+    with sqlite3.connect(db_failed) as connection:
+        connection.execute(
+            """UPDATE assistant_preferences
+               SET enabled = 1,
+                   route = 'openai-codex/gpt-5.6-luna',
+                   complex_route = 'openai-codex/gpt-5.6-sol',
+                   reasoning = 'minimal',
+                   background_briefs_enabled = 1,
+                   share_valuation_assumptions = 1,
+                   accepted_consent_revision = 2,
+                   accepted_at = '2026-11-01T00:00:00Z',
+                   accepted_destination = 'https://chatgpt.com/backend-api',
+                   revision = 2"""
+        )
+    before_failed = _assistant_preferences_bytes(db_failed)
+    with pytest.raises(RuntimeError, match="simulated smoke"):
+        failed_host.execute()
+    assert json.loads(failed_host.record.read_text())["phase"] == "rolled-back"
+    snapshot_payload = json.loads((failed_host.private / "previous-models.json").read_text())
+    assert "assistantPreferences" not in snapshot_payload
+    assert _assistant_preferences_bytes(db_failed) == before_failed
+
+    # 2. Successful deploy + post-deploy edits -> rollback leaves assistant_preferences byte-identical.
+    post_deploy_cases = (
+        (
+            "revoked_codex_to_ollama",
+            (
+                1,
+                "openai-codex/gpt-5.6-luna",
+                "openai-codex/gpt-5.6-sol",
+                "minimal",
+                1,
+                1,
+                2,
+                "2026-11-01T00:00:00Z",
+                "https://chatgpt.com/backend-api",
+                2,
+            ),
+            (
+                1,
+                "ollama/chosen-local",
+                "ollama/chosen-local",
+                "low",
+                1,
+                0,
+                2,
+                "2026-12-03T00:00:00Z",
+                "http://127.0.0.1:11434/v1",
+                4,
+            ),
+        ),
+        (
+            "ollama_complex_override",
+            (
+                1,
+                "ollama/base-local",
+                None,
+                "minimal",
+                1,
+                1,
+                2,
+                "2026-11-01T00:00:00Z",
+                "http://127.0.0.1:11434/v1",
+                2,
+            ),
+            (
+                1,
+                "ollama/base-local",
+                "ollama/chosen-local",
+                "minimal",
+                1,
+                1,
+                2,
+                "2026-11-01T00:00:00Z",
+                "http://127.0.0.1:11434/v1",
+                3,
+            ),
+        ),
+        (
+            "explicit_6x_selection",
+            (
+                1,
+                "openai-codex/gpt-5.6-luna",
+                "openai-codex/gpt-5.6-sol",
+                "minimal",
+                1,
+                1,
+                2,
+                "2026-11-01T00:00:00Z",
+                "https://chatgpt.com/backend-api",
+                2,
+            ),
+            (
+                0,
+                "openai-codex/gpt-6-luna",
+                "openai-codex/gpt-6.2-astra",
+                "low",
+                0,
+                0,
+                None,
+                None,
+                None,
+                4,
+            ),
+        ),
+    )
+
+    update_sql = """UPDATE assistant_preferences
+                    SET enabled = ?,
+                        route = ?,
+                        complex_route = ?,
+                        reasoning = ?,
+                        background_briefs_enabled = ?,
+                        share_valuation_assumptions = ?,
+                        accepted_consent_revision = ?,
+                        accepted_at = ?,
+                        accepted_destination = ?,
+                        revision = ?"""
+    for case_name, initial_values, updated_values in post_deploy_cases:
+        host = RealDbSimulatedHost(tmp_path / case_name)
+        db = host.state / "trading_max.db"
+        with sqlite3.connect(db) as connection:
+            connection.execute(update_sql, initial_values)
+        before_deploy = _assistant_preferences_bytes(db)
+        host.execute()
+        assert json.loads(host.record.read_text())["phase"] == "healthy"
+        assert _assistant_preferences_bytes(db) == before_deploy
+        assert "assistantPreferences" not in json.loads(
+            (host.private / "previous-models.json").read_text()
+        )
+        with sqlite3.connect(db) as connection:
+            connection.execute(update_sql, updated_values)
+        before_rollback = _assistant_preferences_bytes(db)
+        host.rollback()
+        assert json.loads(host.record.read_text())["phase"] == "rolled-back"
+        assert _assistant_preferences_bytes(db) == before_rollback

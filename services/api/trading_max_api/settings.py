@@ -15,6 +15,14 @@ from zoneinfo import ZoneInfo
 
 from pydantic_ai import CancellationToken
 from trading_max.infrastructure import SqliteDatabase
+from trading_max.llm_defaults import (
+    OPENAI_COMPLEX_MODEL,
+    OPENAI_MIGRATABLE_PROVIDERS,
+    is_gpt_6_2_model,
+    normalize_openai_model,
+    normalize_openai_route,
+    normalize_reasoning_for_model,
+)
 
 from .assistant_settings import (
     ASSISTANT_CONSENT_REVISION,
@@ -366,21 +374,49 @@ class SettingsRepository:
             return self._read_profile(connection)
 
     @staticmethod
+    def _reasoning_target_route(route: str | None, complex_route: str | None) -> str | None:
+        if complex_route:
+            return complex_route
+        if isinstance(route, str):
+            provider = route.partition("/")[0]
+            if provider in OPENAI_MIGRATABLE_PROVIDERS:
+                return f"{provider}/{OPENAI_COMPLEX_MODEL}"
+        return route
+
+    @classmethod
+    def _normalized_reasoning(
+        cls,
+        route: str | None,
+        complex_route: str | None,
+        reasoning: str | None,
+        *,
+        background_briefs_enabled: bool,
+    ) -> str | None:
+        target = cls._reasoning_target_route(route, complex_route)
+        if target and is_gpt_6_2_model(target):
+            return normalize_reasoning_for_model(target, reasoning)
+        if background_briefs_enabled and isinstance(route, str) and is_gpt_6_2_model(route):
+            return normalize_reasoning_for_model(route, reasoning)
+        return reasoning
+
+    @staticmethod
     def _summary(row: Any) -> IntegrationSummary:
         spec = PROVIDER_REGISTRY.get(row["provider"])
+        model = (
+            normalize_openai_model(row["provider"], row["model"])
+            if isinstance(row["model"], str)
+            else row["model"]
+        )
         has_credential = bool(row["credential_ref"] and row["credential_fingerprint"])
         optional_key = spec is not None and spec.auth_method == "optional_api_key"
         keyless_configured = bool(
-            optional_key
-            and row["model"]
-            and row["base_url"]
-            and row["last_test_status"] == "succeeded"
+            optional_key and model and row["base_url"] and row["last_test_status"] == "succeeded"
         )
         assistant_models = []
         if spec is not None and spec.freeform_models and row["last_test_status"] == "succeeded":
             assistant_models = json.loads(row["assistant_models_json"] or "[]")
-            if row["model"]:
-                assistant_models.insert(0, row["model"])
+            if model:
+                assistant_models.insert(0, model)
         return IntegrationSummary(
             integration_id=row["integration_id"],
             assistant_models=assistant_models,
@@ -388,7 +424,7 @@ class SettingsRepository:
             profile=row["profile"],
             enabled=bool(row["enabled"]),
             configured=has_credential or keyless_configured,
-            model=row["model"],
+            model=model,
             base_url=row["base_url"],
             credential_fingerprint=row["credential_fingerprint"],
             needs_secret=not optional_key and not has_credential,
@@ -417,14 +453,29 @@ class SettingsRepository:
             ).fetchone()
         return self._summary(row) if row is not None else None
 
-    @staticmethod
-    def _assistant_preferences(row: Any) -> AssistantPreferences:
+    @classmethod
+    def _assistant_preferences(cls, row: Any) -> AssistantPreferences:
+        route = (
+            normalize_openai_route(row["route"]) if isinstance(row["route"], str) else row["route"]
+        )
+        complex_route = (
+            normalize_openai_route(row["complex_route"])
+            if isinstance(row["complex_route"], str)
+            else row["complex_route"]
+        )
+        background_briefs_enabled = bool(row["background_briefs_enabled"])
+        reasoning = cls._normalized_reasoning(
+            route,
+            complex_route,
+            row["reasoning"],
+            background_briefs_enabled=background_briefs_enabled,
+        )
         return AssistantPreferences(
             enabled=bool(row["enabled"]),
-            route=row["route"],
-            complex_route=row["complex_route"],
-            reasoning=row["reasoning"],
-            background_briefs_enabled=bool(row["background_briefs_enabled"]),
+            route=route,
+            complex_route=complex_route,
+            reasoning=reasoning,
+            background_briefs_enabled=background_briefs_enabled,
             share_valuation_assumptions=bool(row["share_valuation_assumptions"]),
             accepted_consent_revision=row["accepted_consent_revision"],
             accepted_at=_parse_datetime(row["accepted_at"]),
@@ -493,7 +544,10 @@ class SettingsRepository:
         actor: str = "local",
     ) -> AssistantPreferences:
         with self.database.transaction(immediate=True) as connection:
-            previous = self.get_assistant_preferences()
+            raw_row = connection.execute(
+                "SELECT * FROM assistant_preferences WHERE preference_id = 'local'"
+            ).fetchone()
+            previous = self._assistant_preferences(raw_row)
             if (
                 update.expected_revision is not None
                 and update.expected_revision != previous.revision
@@ -503,10 +557,22 @@ class SettingsRepository:
                 )
             changes = update.model_dump(by_alias=False, exclude_unset=True)
             enabled = previous.enabled if update.enabled is None else update.enabled
-            route_id = changes.get("route", previous.route)
-            if "route" in changes and route_id is not None:
-                route_id = parse_assistant_route(route_id).route_id
-            reasoning = changes.get("reasoning", previous.reasoning)
+            route_explicit = "route" in changes
+            complex_route_explicit = "complex_route" in changes
+            reasoning_explicit = "reasoning" in changes
+
+            persisted_route_id = changes["route"] if route_explicit else raw_row["route"]
+            if route_explicit and persisted_route_id is not None:
+                persisted_route_id = parse_assistant_route(persisted_route_id).route_id
+            effective_route_id = (
+                normalize_openai_route(persisted_route_id)
+                if isinstance(persisted_route_id, str)
+                else persisted_route_id
+            )
+
+            persisted_reasoning = (
+                changes["reasoning"] if reasoning_explicit else raw_row["reasoning"]
+            )
             background = (
                 previous.background_briefs_enabled
                 if update.background_briefs_enabled is None
@@ -517,11 +583,19 @@ class SettingsRepository:
                 if update.share_valuation_assumptions is None
                 else update.share_valuation_assumptions
             )
-            provider_changed = (route_id or "").partition("/")[0] != (
+            provider_changed = (effective_route_id or "").partition("/")[0] != (
                 previous.route or ""
             ).partition("/")[0]
-            complex_route_id = changes.get(
-                "complex_route", None if provider_changed else previous.complex_route
+            if complex_route_explicit:
+                persisted_complex_route_id = changes["complex_route"]
+            elif provider_changed:
+                persisted_complex_route_id = None
+            else:
+                persisted_complex_route_id = raw_row["complex_route"]
+            effective_complex_route_id = (
+                normalize_openai_route(persisted_complex_route_id)
+                if isinstance(persisted_complex_route_id, str)
+                else persisted_complex_route_id
             )
             consent = changes.get("accepted_consent_revision", previous.accepted_consent_revision)
             consent_updated = "accepted_consent_revision" in changes
@@ -542,21 +616,23 @@ class SettingsRepository:
             if (
                 enabled
                 or granting_consent
-                or complex_route_id is not None
-                or (route_id is not None and "route" in changes)
+                or effective_complex_route_id is not None
+                or (effective_route_id is not None and route_explicit)
             ):
-                route = parse_assistant_route(route_id)
-                route_id = route.route_id
-                complex_route = resolve_complex_assistant_route(route, complex_route_id)
-                if complex_route_id is not None:
-                    complex_route_id = complex_route.route_id
+                route = parse_assistant_route(effective_route_id)
+                effective_route_id = route.route_id
+                complex_route = resolve_complex_assistant_route(route, effective_complex_route_id)
+                if effective_complex_route_id is not None:
+                    effective_complex_route_id = complex_route.route_id
+                    if complex_route_explicit:
+                        persisted_complex_route_id = complex_route.route_id
                 spec = PROVIDER_REGISTRY[route.provider]
                 destination = spec.base_url
                 requires_connection = enabled or (granting_consent and spec.local)
                 selecting_complex = (
                     spec.freeform_models
-                    and complex_route_id is not None
-                    and "complex_route" in changes
+                    and effective_complex_route_id is not None
+                    and complex_route_explicit
                 )
                 integration = (
                     self.get_integration(route.provider)
@@ -568,7 +644,7 @@ class SettingsRepository:
                     # usable while its quick model is unavailable.
                     available_route = (
                         complex_route
-                        if route_id == previous.route
+                        if effective_route_id == previous.route
                         and integration is not None
                         and route.model not in integration.assistant_models
                         and complex_route.model in integration.assistant_models
@@ -590,11 +666,19 @@ class SettingsRepository:
                     raise AssistantSettingsError(
                         "assistant_consent_required", "accept the current assistant destination"
                     )
+            effective_reasoning = self._normalized_reasoning(
+                effective_route_id,
+                effective_complex_route_id,
+                persisted_reasoning,
+                background_briefs_enabled=background,
+            )
+            if reasoning_explicit:
+                persisted_reasoning = effective_reasoning
             access_changed = (
                 enabled,
-                route_id,
-                complex_route_id,
-                reasoning,
+                effective_route_id,
+                effective_complex_route_id,
+                effective_reasoning,
                 assumptions,
                 consent,
                 accepted_destination,
@@ -607,7 +691,31 @@ class SettingsRepository:
                 previous.accepted_consent_revision,
                 previous.accepted_destination,
             )
-            if not access_changed and background == previous.background_briefs_enabled:
+            raw_persisted = (
+                bool(raw_row["enabled"]),
+                raw_row["route"],
+                raw_row["complex_route"],
+                raw_row["reasoning"],
+                bool(raw_row["share_valuation_assumptions"]),
+                raw_row["accepted_consent_revision"],
+                raw_row["accepted_destination"],
+                bool(raw_row["background_briefs_enabled"]),
+            )
+            new_persisted = (
+                enabled,
+                persisted_route_id,
+                persisted_complex_route_id,
+                persisted_reasoning,
+                assumptions,
+                consent,
+                accepted_destination,
+                background,
+            )
+            if (
+                not access_changed
+                and background == previous.background_briefs_enabled
+                and raw_persisted == new_persisted
+            ):
                 return previous
             now = _now()
             accepted_at = (
@@ -627,9 +735,9 @@ class SettingsRepository:
                    WHERE preference_id = 'local' RETURNING *""",
                 (
                     int(enabled),
-                    route_id,
-                    complex_route_id,
-                    reasoning,
+                    persisted_route_id,
+                    persisted_complex_route_id,
+                    persisted_reasoning,
                     int(background),
                     int(assumptions),
                     consent,
@@ -712,8 +820,8 @@ class SettingsRepository:
         ):
             raise RuntimeError("active LLM route policy has invalid overrides")
         return LLMRoutePolicy(
-            default_route=row["default_route"],
-            overrides=overrides,
+            default_route=normalize_openai_route(row["default_route"]),
+            overrides={key: normalize_openai_route(value) for key, value in overrides.items()},
             revision=row["revision"],
             updated_at=_parse_datetime(row["updated_at"]) or _now(),
         )

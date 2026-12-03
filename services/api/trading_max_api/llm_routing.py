@@ -13,6 +13,15 @@ from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
 
+from trading_max.llm_defaults import (
+    DEFAULT_OPENAI_MODEL,
+    DEFAULT_OPENAI_ROUTE,
+    LEGACY_GPT_5_6_MODELS,
+    OPENAI_COMPLEX_MODEL,
+    OPENAI_LEGACY_MODELS,
+    OPENAI_MODELS,
+)
+
 LLMProvider = Literal[
     "openai-codex",
     "openai",
@@ -80,10 +89,10 @@ PROVIDER_REGISTRY: dict[LLMProvider, ProviderSpec] = {
         label="OpenAI",
         adapter="pydantic-ai",
         base_url="https://api.openai.com/v1",
-        models=("gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol"),
-        default_model="gpt-5.6-luna",
-        complex_model="gpt-5.6-sol",
-        legacy_models=("gpt-5.4-mini", "gpt-5.4", "gpt-4.1-mini"),
+        models=OPENAI_MODELS,
+        default_model=DEFAULT_OPENAI_MODEL,
+        complex_model=OPENAI_COMPLEX_MODEL,
+        legacy_models=OPENAI_LEGACY_MODELS,
         credential_ref="openai:default",
         allowed_workloads=_ALL_WORKLOADS,
     ),
@@ -92,9 +101,10 @@ PROVIDER_REGISTRY: dict[LLMProvider, ProviderSpec] = {
         label="OpenAI · ChatGPT",
         adapter="pydantic-ai",
         base_url="https://chatgpt.com/backend-api",
-        models=("gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol"),
-        default_model="gpt-5.6-luna",
-        complex_model="gpt-5.6-sol",
+        models=OPENAI_MODELS,
+        default_model=DEFAULT_OPENAI_MODEL,
+        complex_model=OPENAI_COMPLEX_MODEL,
+        legacy_models=LEGACY_GPT_5_6_MODELS,
         credential_ref="openai-codex:default",
         allowed_workloads=_ALL_WORKLOADS,
         auth_method="oauth",
@@ -187,7 +197,7 @@ PROVIDER_REGISTRY: dict[LLMProvider, ProviderSpec] = {
     ),
 }
 
-DEFAULT_ROUTE = "openai/gpt-5.6-luna"
+DEFAULT_ROUTE = DEFAULT_OPENAI_ROUTE
 
 
 def provider_spec(provider: str) -> ProviderSpec:

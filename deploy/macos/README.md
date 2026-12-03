@@ -162,14 +162,22 @@ The host lock wait is bounded to 30 seconds, and an unsuccessful background
 launch leaves a durable queue item for the next 15-minute retry.
 
 A failure after cutover starts restores the retained application, its installed
-Python dependencies, web build, env, service definitions and prior model
-connection metadata/routes. Keychain credentials are not exported or changed.
-Rollback never
+Python dependencies, web build, env, service definitions and prior integration
+and synthesis route-policy metadata. Keychain credentials are not exported or
+changed, and the assistant settings table (`assistant_preferences`) is never
+modified by deploy or rollback (so assistant provider switches, consent
+revocations, and unrelated toggles remain intact). Rollback never
 requires a package download or rebuild. It does not restore the database:
 account records, jobs, broker settings and compatible migrations remain intact;
-only the model configuration is restored to the pre-upgrade selection. Release
-acceptance must verify backward compatibility before upgrading. General state
-restore is a separate operation; see [backup/restore](../../docs/archive/onboarding/local-installation.md#backup-and-recovery).
+only the pre-upgrade `integration_settings` and `llm_route_policy` metadata are
+restored. Read-time normalization and unrelated Settings saves leave existing
+pre-upgrade `GPT-5.6` columns unchanged; however, **after explicitly selecting a
+`6.x` model in Settings, a rollback to `1.97.10` needs the model re-selected in
+Settings.** If both the quick and the complex tier were saved as `6.x`, change
+both tiers in the same Settings save; changing one tier at a time is rejected
+with 422 by `1.97.10`. Release acceptance must verify backward compatibility before
+upgrading. General state restore is a separate operation; see
+[backup/restore](../../docs/archive/onboarding/local-installation.md#backup-and-recovery).
 
 Deployment records are mode `0600` in `service-root/deployments`. After an
 uncatchable interruption, recover with the retained controller and the exact

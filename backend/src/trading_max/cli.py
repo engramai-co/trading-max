@@ -17,6 +17,7 @@ from . import __version__
 from .backup import create_backup
 from .credentials import DEFAULT_CREDENTIAL_SERVICE
 from .infrastructure import SqliteDatabase
+from .llm_defaults import DEFAULT_OPENAI_MODEL
 from .onboarding import OnboardingError, OnboardingOptions, onboard, repository_root
 from .source_checkout import (
     CANONICAL_REPOSITORY,
@@ -105,7 +106,7 @@ def _bootstrap_defaults(
         "PORTFOLIO_BACKEND_TOKEN": token,
         "TRADING_MAX_ALLOWED_ORIGINS": ("http://127.0.0.1:3413,http://localhost:3413"),
         "TRADING_MAX_LLM_PROVIDER": "fake",
-        "TRADING_MAX_LLM_MODEL": "gpt-5.6-luna",
+        "TRADING_MAX_LLM_MODEL": DEFAULT_OPENAI_MODEL,
         # Build the security catalog incrementally on a new workstation.  A
         # later refresh reuses durable records and advances through deferred
         # ETF constituents instead of blocking first-run onboarding on the
