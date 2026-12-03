@@ -337,6 +337,26 @@ def test_performance_refresh_reconciles_pending_pie_cash_and_replays_retained_na
         partial(AccountNavStage, history_loader=history),
     )
     _write_snapshot(tmp_path, "isa", "100", pending_pie_cash=True)
+    (tmp_path / "trading212/isa/snapshots/snapshot_20260804.json").write_text(
+        json.dumps(
+            {
+                "fetched_at_utc": "2026-08-04T20:00:00Z",
+                "account_summary": {
+                    "currency": "GBP",
+                    "totalValue": "110",
+                    "cash": {"availableToTrade": "10", "reservedForOrders": "0", "inPies": "0.03"},
+                    "investments": {
+                        "currentValue": "100",
+                        "totalCost": "90",
+                        "realizedProfitLoss": "0",
+                        "unrealizedProfitLoss": "10",
+                    },
+                },
+                "positions": [],
+            }
+        ),
+        encoding="utf-8",
+    )
     _seed_ledger(tmp_path, ("isa",))
     (tmp_path / "trading212/isa/exports/latest.csv").write_text(
         "ID,Action,Time (UTC),ISIN,Ticker,No. of shares,Price / share,Currency (Price / share),Total\n"

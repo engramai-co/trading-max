@@ -14,14 +14,16 @@ import hashlib
 import io
 import json
 import math
+import sqlite3
 import time
 from bisect import bisect_left
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 import numpy as np
 import pandas as pd
@@ -29,14 +31,23 @@ import yfinance as yf
 
 from trading_max.analytics.cash_flow_history import AccountCashFlow, AccountCashFlowHistory
 from trading_max.analytics.ledger import is_buy, is_sell, load_transactions
+from trading_max.domain.broker_balance import (
+    BROKER_BALANCE_RELATIVE_TOLERANCE,
+    BROKER_BALANCE_TOLERANCE_GBP,
+    BrokerBalanceReconciliation,
+    broker_balance_tolerance,
+    format_broker_decimal,
+    parse_broker_decimal,
+    reconcile_broker_components,
+)
 from trading_max.infrastructure.durable_files import atomic_bytes
 from trading_max.reference.historical_listings import historical_listing_symbols
 
 EXTERNAL_FLOW_ACTIONS = frozenset({"deposit", "withdrawal", "card debit", "spending cashback"})
 CASH_INCOME_ACTIONS = frozenset({"dividend (dividend)", "interest on cash", "lending interest"})
 CASH_ADJUSTMENT_ACTIONS = frozenset({"adr fee", "currency conversion", "dividend adjustment"})
-CASH_RECONCILIATION_TOLERANCE_GBP = 0.02
-CASH_RECONCILIATION_RELATIVE_TOLERANCE = 0.0005
+CASH_RECONCILIATION_TOLERANCE_GBP = float(BROKER_BALANCE_TOLERANCE_GBP)
+CASH_RECONCILIATION_RELATIVE_TOLERANCE = float(BROKER_BALANCE_RELATIVE_TOLERANCE)
 
 # Trading 212 and Yahoo occasionally use different provider symbols.  This is
 # an adapter crosswalk, not a security taxonomy; ordinary LSE symbols are
@@ -75,7 +86,538 @@ class HistoricalNavError(ValueError):
     """Raised when a historical NAV cannot be reconstructed without guessing."""
 
 
+def _is_control_or_queue_error(exc: BaseException) -> bool:
+    if isinstance(exc, sqlite3.OperationalError):
+        return True
+    for cls in type(exc).__mro__:
+        if cls.__module__ in {
+            "trading_max.application.errors",
+            "trading_max.infrastructure.job_queue",
+        } and cls.__name__ in {"WorkerShutdown", "PublicationCancelled", "QueueConflict"}:
+            return True
+    return False
+
+
 HistoryLoader = Callable[[str, date, date], pd.DataFrame]
+
+
+@dataclass(frozen=True, slots=True)
+class BrokerSnapshotEvidence:
+    fetched_at: pd.Timestamp
+    total: Decimal
+    available: Decimal
+    reserved: Decimal
+    in_pies: Decimal
+    investments: Decimal
+    kind: Literal["raw", "metrics"]
+
+
+class TieredBrokerObservations(Protocol):
+    """Two-stage historical observation lookup: local broker originals first, fallback second."""
+
+    def local_observations(
+        self, day: date, observed_at: str | None
+    ) -> Iterable[BrokerSnapshotEvidence | Mapping[str, Any]]: ...
+
+    def prepare_fallback(self, dates: frozenset[date]) -> None: ...
+
+    def fallback_raw_observations(
+        self, day: date, observed_at: str | None
+    ) -> Iterable[BrokerSnapshotEvidence | Mapping[str, Any]]: ...
+
+    def fallback_metrics_observations(
+        self, day: date, observed_at: str | None
+    ) -> Iterable[BrokerSnapshotEvidence | Mapping[str, Any]]: ...
+
+
+BrokerObservations = (
+    Sequence[Mapping[str, Any]]
+    | Callable[[date, str | None], Sequence[Mapping[str, Any]]]
+    | TieredBrokerObservations
+)
+
+
+def _parse_optional_broker_decimal(value: object) -> Decimal:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return Decimal("0")
+    return parse_broker_decimal(value, field="snapshot cash component")
+
+
+def parse_broker_snapshot_evidence(payload: Mapping[str, Any]) -> BrokerSnapshotEvidence | None:
+    fetched_raw = payload.get("fetched_at") or payload.get("fetched_at_utc")
+    if not fetched_raw:
+        return None
+    try:
+        fetched = pd.Timestamp(str(fetched_raw).replace("Z", "+00:00"))
+        if pd.isna(fetched) or fetched.tzinfo is None:
+            return None
+        fetched = fetched.tz_convert("UTC")
+        if isinstance(payload.get("account_summary"), Mapping):
+            summary = payload["account_summary"]
+            cash_block = summary.get("cash")
+            investments_block = summary.get("investments")
+            if not isinstance(cash_block, Mapping) or not isinstance(investments_block, Mapping):
+                return None
+            return BrokerSnapshotEvidence(
+                fetched_at=fetched,
+                total=parse_broker_decimal(summary["totalValue"], field="totalValue"),
+                available=parse_broker_decimal(
+                    cash_block["availableToTrade"], field="availableToTrade"
+                ),
+                reserved=_parse_optional_broker_decimal(cash_block.get("reservedForOrders")),
+                in_pies=_parse_optional_broker_decimal(cash_block.get("inPies")),
+                investments=parse_broker_decimal(
+                    investments_block["currentValue"], field="currentValue"
+                ),
+                kind="raw",
+            )
+        if isinstance(payload.get("account"), Mapping):
+            acct = payload["account"]
+            return BrokerSnapshotEvidence(
+                fetched_at=fetched,
+                total=parse_broker_decimal(acct["total_value"], field="total_value"),
+                available=parse_broker_decimal(acct["cash_available"], field="cash_available"),
+                reserved=_parse_optional_broker_decimal(acct.get("cash_reserved_for_orders")),
+                in_pies=_parse_optional_broker_decimal(acct.get("cash_in_pies")),
+                investments=parse_broker_decimal(
+                    acct["investments_value"], field="investments_value"
+                ),
+                kind="raw",
+            )
+        if (
+            "total_value_gbp" in payload
+            and "cash_gbp" in payload
+            and "investments_value_gbp" in payload
+        ):
+            return BrokerSnapshotEvidence(
+                fetched_at=fetched,
+                total=parse_broker_decimal(payload["total_value_gbp"], field="total_value_gbp"),
+                available=parse_broker_decimal(payload["cash_gbp"], field="cash_gbp"),
+                reserved=Decimal("0"),
+                in_pies=Decimal("0"),
+                investments=parse_broker_decimal(
+                    payload["investments_value_gbp"], field="investments_value_gbp"
+                ),
+                kind="metrics",
+            )
+    except (KeyError, TypeError, ValueError):
+        return None
+    return None
+
+
+def _cell_matches_snapshot_decimal(cell_dec: Decimal, snapshot_dec: Decimal) -> bool:
+    if cell_dec == snapshot_dec:
+        return True
+    try:
+        if parse_broker_decimal(f"{snapshot_dec:.8f}", field="quantized") == cell_dec:
+            return True
+        snapshot_float = float(snapshot_dec)
+        if (
+            math.isfinite(snapshot_float)
+            and parse_broker_decimal(f"{snapshot_float:.8f}", field="quantized") == cell_dec
+        ):
+            return True
+    except (ValueError, ArithmeticError):
+        pass
+    return False
+
+
+def _row_matches_snapshot_decimals(
+    observed_cash_dec: Decimal,
+    observed_invested_dec: Decimal,
+    observed_total_dec: Decimal,
+    cash_dec: Decimal,
+    invested_dec: Decimal,
+    total_dec: Decimal,
+) -> bool:
+    return (
+        _cell_matches_snapshot_decimal(observed_cash_dec, cash_dec)
+        and _cell_matches_snapshot_decimal(observed_invested_dec, invested_dec)
+        and _cell_matches_snapshot_decimal(observed_total_dec, total_dec)
+    )
+
+
+def _match_raw_evidence(
+    evidence: BrokerSnapshotEvidence,
+    *,
+    observed_cash_dec: Decimal,
+    observed_invested_dec: Decimal,
+    observed_total_dec: Decimal,
+    has_explicit_residual: bool,
+    check: BrokerBalanceReconciliation,
+) -> tuple[Decimal, Decimal, Decimal, Decimal] | None:
+    core_cash = evidence.available + evidence.reserved
+    gap_without_pies = abs(core_cash + evidence.investments - evidence.total)
+    gap_with_pies = abs(core_cash + evidence.in_pies + evidence.investments - evidence.total)
+    broker_counted_pies = evidence.in_pies > 0 and gap_with_pies < gap_without_pies
+    std_cash = core_cash + evidence.in_pies if broker_counted_pies else core_cash
+    std_invested = evidence.investments
+    pie_in_investments = (
+        evidence.in_pies if (evidence.in_pies > 0 and not broker_counted_pies) else Decimal("0")
+    )
+    reclass_cash = std_cash + pie_in_investments
+    reclass_invested = evidence.investments - pie_in_investments
+
+    if _row_matches_snapshot_decimals(
+        observed_cash_dec,
+        observed_invested_dec,
+        observed_total_dec,
+        std_cash,
+        std_invested,
+        evidence.total,
+    ):
+        matched_check = reconcile_broker_components(std_cash, std_invested, evidence.total)
+        if matched_check.within_tolerance:
+            return (std_cash, std_invested, evidence.total, matched_check.residual_gbp)
+
+    if pie_in_investments > 0 and _row_matches_snapshot_decimals(
+        observed_cash_dec,
+        observed_invested_dec,
+        observed_total_dec,
+        reclass_cash,
+        reclass_invested,
+        evidence.total,
+    ):
+        matched_check = reconcile_broker_components(reclass_cash, reclass_invested, evidence.total)
+        if matched_check.within_tolerance:
+            return (reclass_cash, reclass_invested, evidence.total, matched_check.residual_gbp)
+
+    if not has_explicit_residual:
+        if evidence.in_pies > 0 and not broker_counted_pies:
+            # Proven 1.31.1 row: CashGBP added inPies while totalValue omitted it
+            # (including if v1.31.1 reconstruction also overwrote SyntheticNAVGBP = cash + invested).
+            double_counted_cash = core_cash + evidence.in_pies
+            if _row_matches_snapshot_decimals(
+                observed_cash_dec,
+                observed_invested_dec,
+                observed_total_dec,
+                double_counted_cash,
+                evidence.investments,
+                evidence.total,
+            ) or (
+                abs(check.residual_gbp) <= Decimal("0.00000002")
+                and _row_matches_snapshot_decimals(
+                    observed_cash_dec,
+                    observed_invested_dec,
+                    observed_total_dec,
+                    double_counted_cash,
+                    evidence.investments,
+                    double_counted_cash + evidence.investments,
+                )
+            ):
+                matched_check = reconcile_broker_components(
+                    core_cash, evidence.investments, evidence.total
+                )
+                if matched_check.within_tolerance:
+                    return (
+                        core_cash,
+                        evidence.investments,
+                        evidence.total,
+                        matched_check.residual_gbp,
+                    )
+
+        # Known nav-v6 lossy writes (both left zero CSV residual up to 8dp rounding):
+        # (a) terminal reconstruction overwrote SyntheticNAVGBP = cash + invested;
+        # (b) historical replay rewrote CashGBP = total - invested.
+        if abs(check.residual_gbp) <= Decimal("0.00000002"):
+            candidate_pairs: list[tuple[Decimal, Decimal]] = [(std_cash, std_invested)]
+            if pie_in_investments > 0:
+                candidate_pairs.append((reclass_cash, reclass_invested))
+            for cand_cash, cand_invested in candidate_pairs:
+                if _row_matches_snapshot_decimals(
+                    observed_cash_dec,
+                    observed_invested_dec,
+                    observed_total_dec,
+                    cand_cash,
+                    cand_invested,
+                    cand_cash + cand_invested,
+                ) or _row_matches_snapshot_decimals(
+                    observed_cash_dec,
+                    observed_invested_dec,
+                    observed_total_dec,
+                    evidence.total - cand_invested,
+                    cand_invested,
+                    evidence.total,
+                ):
+                    matched_check = reconcile_broker_components(
+                        cand_cash, cand_invested, evidence.total
+                    )
+                    if matched_check.within_tolerance:
+                        return (
+                            cand_cash,
+                            cand_invested,
+                            evidence.total,
+                            matched_check.residual_gbp,
+                        )
+    return None
+
+
+def _match_metrics_evidence(
+    evidence: BrokerSnapshotEvidence,
+    *,
+    observed_cash_dec: Decimal,
+    observed_invested_dec: Decimal,
+    observed_total_dec: Decimal,
+    has_explicit_residual: bool,
+    check: BrokerBalanceReconciliation,
+) -> tuple[Decimal, Decimal, Decimal, Decimal] | None:
+    if _row_matches_snapshot_decimals(
+        observed_cash_dec,
+        observed_invested_dec,
+        observed_total_dec,
+        evidence.available,
+        evidence.investments,
+        evidence.total,
+    ):
+        matched_check = reconcile_broker_components(
+            evidence.available, evidence.investments, evidence.total
+        )
+        if matched_check.within_tolerance:
+            return (
+                evidence.available,
+                evidence.investments,
+                evidence.total,
+                matched_check.residual_gbp,
+            )
+
+    # Restore nav-v6 terminal total overwrite (SyntheticNAVGBP = cash + invested)
+    # when only derived account metrics survive. Do not rewrite CashGBP from
+    # metrics alone because legacy 1.31.1 metrics can double-count pie cash.
+    if (
+        not has_explicit_residual
+        and abs(check.residual_gbp) <= Decimal("0.00000002")
+        and _row_matches_snapshot_decimals(
+            observed_cash_dec,
+            observed_invested_dec,
+            observed_total_dec,
+            evidence.available,
+            evidence.investments,
+            evidence.available + evidence.investments,
+        )
+    ):
+        matched_check = reconcile_broker_components(
+            evidence.available, evidence.investments, evidence.total
+        )
+        if matched_check.within_tolerance:
+            return (
+                evidence.available,
+                evidence.investments,
+                evidence.total,
+                matched_check.residual_gbp,
+            )
+    return None
+
+
+def _collect_evidence_resolutions(
+    candidates: Iterable[BrokerSnapshotEvidence | Mapping[str, Any]],
+    *,
+    observed_at: pd.Timestamp | None,
+    observed_cash_dec: Decimal,
+    observed_invested_dec: Decimal,
+    observed_total_dec: Decimal,
+    has_explicit_residual: bool,
+    check: BrokerBalanceReconciliation,
+) -> tuple[
+    set[tuple[Decimal, Decimal, Decimal, Decimal]],
+    set[tuple[Decimal, Decimal, Decimal, Decimal]],
+]:
+    if observed_at is None:
+        return set(), set()
+    raw_resolutions: set[tuple[Decimal, Decimal, Decimal, Decimal]] = set()
+    metrics_resolutions: set[tuple[Decimal, Decimal, Decimal, Decimal]] = set()
+    seen_evidence: set[BrokerSnapshotEvidence] = set()
+    for raw_payload in candidates:
+        evidence = (
+            raw_payload
+            if isinstance(raw_payload, BrokerSnapshotEvidence)
+            else parse_broker_snapshot_evidence(raw_payload)
+        )
+        if evidence is None or evidence.fetched_at != observed_at:
+            continue
+        if evidence in seen_evidence:
+            continue
+        seen_evidence.add(evidence)
+        if evidence.kind == "raw":
+            matched = _match_raw_evidence(
+                evidence,
+                observed_cash_dec=observed_cash_dec,
+                observed_invested_dec=observed_invested_dec,
+                observed_total_dec=observed_total_dec,
+                has_explicit_residual=has_explicit_residual,
+                check=check,
+            )
+            if matched is not None:
+                raw_resolutions.add(matched)
+        else:
+            matched = _match_metrics_evidence(
+                evidence,
+                observed_cash_dec=observed_cash_dec,
+                observed_invested_dec=observed_invested_dec,
+                observed_total_dec=observed_total_dec,
+                has_explicit_residual=has_explicit_residual,
+                check=check,
+            )
+            if matched is not None:
+                metrics_resolutions.add(matched)
+    return raw_resolutions, metrics_resolutions
+
+
+@dataclass(frozen=True, slots=True)
+class _ParsedPriorNativeRow:
+    day: pd.Timestamp
+    observed_at: pd.Timestamp | None
+    observed_at_raw: str | None
+    cash_dec: Decimal
+    invested_dec: Decimal
+    total_dec: Decimal
+    has_explicit_residual: bool
+    check: BrokerBalanceReconciliation
+
+
+def _default_prior_native_resolution(
+    item: _ParsedPriorNativeRow,
+) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+    if not item.check.within_tolerance:
+        raise HistoricalNavError("previous broker valuation does not reconcile")
+    return (
+        item.cash_dec,
+        item.invested_dec,
+        item.total_dec,
+        item.check.residual_gbp,
+    )
+
+
+def _is_tiered_observations(broker_observations: BrokerObservations | None) -> bool:
+    return (
+        broker_observations is not None
+        and hasattr(broker_observations, "local_observations")
+        and hasattr(broker_observations, "prepare_fallback")
+        and hasattr(broker_observations, "fallback_raw_observations")
+        and hasattr(broker_observations, "fallback_metrics_observations")
+    )
+
+
+def _resolve_prior_native_rows(
+    parsed_rows: Sequence[_ParsedPriorNativeRow],
+    broker_observations: BrokerObservations | None,
+) -> list[tuple[Decimal, Decimal, Decimal, Decimal]]:
+    resolved: list[tuple[Decimal, Decimal, Decimal, Decimal] | None] = [None] * len(parsed_rows)
+    if _is_tiered_observations(broker_observations):
+        lookup = broker_observations  # type: ignore[assignment]
+        fallback_indices: list[int] = []
+        local_raw_by_idx: dict[int, set[tuple[Decimal, Decimal, Decimal, Decimal]]] = {}
+        for idx, item in enumerate(parsed_rows):
+            # Legacy rows without ObservedAt lack a unique observation key and
+            # must never be altered by date-only matching.
+            if item.observed_at is None or (
+                item.check.within_tolerance and item.has_explicit_residual
+            ):
+                resolved[idx] = _default_prior_native_resolution(item)
+                continue
+            local_raw, _ = _collect_evidence_resolutions(
+                lookup.local_observations(item.day.date(), item.observed_at_raw),
+                observed_at=item.observed_at,
+                observed_cash_dec=item.cash_dec,
+                observed_invested_dec=item.invested_dec,
+                observed_total_dec=item.total_dec,
+                has_explicit_residual=item.has_explicit_residual,
+                check=item.check,
+            )
+            default_resolution = (
+                (item.cash_dec, item.invested_dec, item.total_dec, item.check.residual_gbp)
+                if item.check.within_tolerance
+                else None
+            )
+            if len(local_raw) > 1:
+                # Peer raw originals already conflict on disk; adding archive
+                # originals cannot resolve the conflict and raw ambiguity never
+                # falls back to derived metrics.
+                resolved[idx] = _default_prior_native_resolution(item)
+            elif (
+                len(local_raw) == 1
+                and default_resolution is not None
+                and next(iter(local_raw)) == default_resolution
+            ):
+                # Local raw confirms the retained row unchanged. Whether the
+                # archive agrees or conflicts, the merged outcome is identical
+                # to default_resolution.
+                resolved[idx] = default_resolution
+            else:
+                # Either no local raw matched or a local raw proposes changing
+                # the retained amounts / validating an out-of-tolerance row:
+                # combine with peer raw originals from the archive before deciding.
+                local_raw_by_idx[idx] = local_raw
+                fallback_indices.append(idx)
+
+        if fallback_indices:
+            lookup.prepare_fallback(
+                frozenset(parsed_rows[idx].day.date() for idx in fallback_indices)
+            )
+            for idx in fallback_indices:
+                item = parsed_rows[idx]
+                fb_raw, _ = _collect_evidence_resolutions(
+                    lookup.fallback_raw_observations(item.day.date(), item.observed_at_raw),
+                    observed_at=item.observed_at,
+                    observed_cash_dec=item.cash_dec,
+                    observed_invested_dec=item.invested_dec,
+                    observed_total_dec=item.total_dec,
+                    has_explicit_residual=item.has_explicit_residual,
+                    check=item.check,
+                )
+                merged_raw = local_raw_by_idx[idx] | fb_raw
+                if merged_raw:
+                    resolved[idx] = (
+                        next(iter(merged_raw))
+                        if len(merged_raw) == 1
+                        else _default_prior_native_resolution(item)
+                    )
+                    continue
+                _, fb_metrics = _collect_evidence_resolutions(
+                    lookup.fallback_metrics_observations(item.day.date(), item.observed_at_raw),
+                    observed_at=item.observed_at,
+                    observed_cash_dec=item.cash_dec,
+                    observed_invested_dec=item.invested_dec,
+                    observed_total_dec=item.total_dec,
+                    has_explicit_residual=item.has_explicit_residual,
+                    check=item.check,
+                )
+                resolved[idx] = (
+                    next(iter(fb_metrics))
+                    if len(fb_metrics) == 1
+                    else _default_prior_native_resolution(item)
+                )
+        return [entry for entry in resolved if entry is not None]
+
+    for idx, item in enumerate(parsed_rows):
+        needs_lookup = (
+            broker_observations is not None
+            and item.observed_at is not None
+            and (not item.check.within_tolerance or not item.has_explicit_residual)
+        )
+        if needs_lookup:
+            raw_candidates = (
+                broker_observations(item.day.date(), item.observed_at_raw)
+                if callable(broker_observations)
+                else broker_observations
+            )
+            raw_res, metrics_res = _collect_evidence_resolutions(
+                raw_candidates or (),
+                observed_at=item.observed_at,
+                observed_cash_dec=item.cash_dec,
+                observed_invested_dec=item.invested_dec,
+                observed_total_dec=item.total_dec,
+                has_explicit_residual=item.has_explicit_residual,
+                check=item.check,
+            )
+            if raw_res:
+                if len(raw_res) == 1:
+                    resolved[idx] = next(iter(raw_res))
+                    continue
+            elif len(metrics_res) == 1:
+                resolved[idx] = next(iter(metrics_res))
+                continue
+        resolved[idx] = _default_prior_native_resolution(item)
+    return [entry for entry in resolved if entry is not None]
 
 
 class HistoricalListingCache:
@@ -133,6 +675,7 @@ class ReconstructionResult:
     performance_eligible: bool
     valuation_timing_verified: bool
     cash_flows: AccountCashFlowHistory
+    terminal_broker_residual_gbp: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -547,6 +1090,8 @@ def _cash_fx_series(
                 end_day.date(),
             )
         except Exception as exc:
+            if _is_control_or_queue_error(exc):
+                raise
             raise HistoricalNavError(f"{symbol} history is unavailable") from exc
         series = _nominal_close(frame).reindex(days).ffill().bfill()
         if series.isna().any() or (series <= 0).any():
@@ -591,6 +1136,8 @@ def _resolve_price_series(
         try:
             nominal = _nominal_close(history_loader(symbol, start, end))
         except Exception as exc:
+            if _is_control_or_queue_error(exc):
+                raise
             failures.append(f"{symbol}: {type(exc).__name__}")
             return None
         if nominal.empty:
@@ -691,6 +1238,7 @@ def reconstruct_historical_nav(
     cash_transactions_path: Path | None = None,
     previous_nav: bytes | None = None,
     listing_cache: HistoricalListingCache | None = None,
+    broker_observations: BrokerObservations | None = None,
 ) -> ReconstructionResult:
     """Replay one verified account ledger into a broker-anchored daily NAV.
 
@@ -700,7 +1248,12 @@ def reconstruct_historical_nav(
     implausible reconstructed cash balance.
     """
 
-    transactions = _trade_columns(load_transactions([export_path]))
+    try:
+        transactions = _trade_columns(load_transactions([export_path]))
+    except HistoricalNavError:
+        raise
+    except (OSError, UnicodeError, csv.Error, ValueError, KeyError, TypeError) as exc:
+        raise HistoricalNavError(f"broker export is unreadable: {exc}") from exc
     if transactions.empty:
         raise HistoricalNavError("broker export contains no transactions")
     positions = list(account.get("positions") or [])
@@ -719,20 +1272,23 @@ def reconstruct_historical_nav(
         raise HistoricalNavError("broker observation time must include its time zone")
     fetched_at = fetched_at.tz_convert("UTC")
     end_day = fetched_at.tz_localize(None).normalize()
-    prior_native_rows = (
-        [
-            row
-            for row in csv.DictReader(io.StringIO(previous_nav.decode("utf-8-sig")))
-            if row.get("ValuationSource") == "broker_native"
+    try:
+        prior_native_rows = (
+            [
+                row
+                for row in csv.DictReader(io.StringIO(previous_nav.decode("utf-8-sig")))
+                if row.get("ValuationSource") == "broker_native"
+            ]
+            if previous_nav is not None
+            else []
+        )
+        observed_days = [end_day] + [
+            pd.Timestamp(row["Date"])
+            for row in prior_native_rows
+            if start_day <= pd.Timestamp(row["Date"]) <= end_day
         ]
-        if previous_nav is not None
-        else []
-    )
-    observed_days = [end_day] + [
-        pd.Timestamp(row["Date"])
-        for row in prior_native_rows
-        if start_day <= pd.Timestamp(row["Date"]) <= end_day
-    ]
+    except (UnicodeError, csv.Error, KeyError, TypeError, ValueError) as exc:
+        raise HistoricalNavError(f"previous broker valuation is invalid: {exc}") from exc
     # Market reconstruction uses business dates. Broker observations can also
     # arrive on weekends and retain their real dates and values in this grid.
     days = (
@@ -771,11 +1327,18 @@ def reconstruct_historical_nav(
     for day, observed in native_observation_times.items():
         valuation_times[days.get_loc(day)] = observed
 
-    fx_frame = history_loader(
-        "GBPUSD=X",
-        (start_day - pd.Timedelta(days=14)).date(),
-        end_day.date(),
-    )
+    try:
+        fx_frame = history_loader(
+            "GBPUSD=X",
+            (start_day - pd.Timedelta(days=14)).date(),
+            end_day.date(),
+        )
+    except HistoricalNavError:
+        raise
+    except Exception as exc:
+        if _is_control_or_queue_error(exc):
+            raise
+        raise HistoricalNavError("GBPUSD history is unavailable") from exc
     gbpusd = _nominal_close(fx_frame).reindex(days).ffill().bfill()
     if gbpusd.isna().any():
         raise HistoricalNavError("GBPUSD history is unavailable")
@@ -946,54 +1509,126 @@ def reconstruct_historical_nav(
     cash = (native_cash / cash_fx).sum(axis=1)
     market_value = (quantities * price_gbp).sum(axis=1)
     modeled_nav = cash + market_value
-    broker_cash = float(account.get("cash_gbp") or 0.0)
-    broker_invested = float(account.get("investments_value_gbp") or 0.0)
-    broker_total = float(account["total_value_gbp"])
-    cash_gap = broker_cash - float(cash.iloc[-1])
+    has_cash = account.get("cash_gbp") is not None
+    has_invested = account.get("investments_value_gbp") is not None
+    try:
+        broker_cash_dec = (
+            parse_broker_decimal(account["cash_gbp"], field="cash_gbp")
+            if has_cash
+            else Decimal("0")
+        )
+        broker_invested_dec = (
+            parse_broker_decimal(account["investments_value_gbp"], field="investments_value_gbp")
+            if has_invested
+            else Decimal("0")
+        )
+        broker_total_dec = parse_broker_decimal(
+            account["total_value_gbp"],
+            field="total_value_gbp",
+        )
+    except (KeyError, ValueError) as exc:
+        raise HistoricalNavError(f"terminal broker valuation is invalid: {exc}") from exc
+    if has_cash and has_invested:
+        terminal_balance = reconcile_broker_components(
+            broker_cash_dec,
+            broker_invested_dec,
+            broker_total_dec,
+        )
+        if not terminal_balance.within_tolerance:
+            raise HistoricalNavError(
+                "terminal broker valuation does not reconcile: "
+                f"delta={terminal_balance.delta_gbp}; "
+                f"tolerance={terminal_balance.tolerance_gbp}"
+            )
+        terminal_residual_dec = terminal_balance.residual_gbp
+        cash_tolerance_dec = terminal_balance.tolerance_gbp
+    else:
+        terminal_residual_dec = Decimal("0")
+        cash_tolerance_dec = broker_balance_tolerance(broker_total_dec)
+
+    broker_cash = float(broker_cash_dec)
+    broker_invested = float(broker_invested_dec)
+    broker_total = float(broker_total_dec)
     value_gap = broker_total - float(modeled_nav.iloc[-1])
 
     # Never spread an unexplained residual over history: doing so can create
     # negative NAVs and fabricated returns.  Small broker-vs-close FX and
     # rounding differences use the same 0.05% reconciliation policy as the
     # account snapshot; materially missing dated events still fail closed.
-    cash_tolerance = max(
-        CASH_RECONCILIATION_TOLERANCE_GBP,
-        broker_total * CASH_RECONCILIATION_RELATIVE_TOLERANCE,
-    )
-    cash_verified = abs(cash_gap) <= cash_tolerance + 1e-9
+    if wallet_currencies == {"GBP"}:
+        modeled_cash_dec = sum(
+            (parse_broker_decimal(event.cash, field="ledger cash") for event in events),
+            Decimal("0"),
+        )
+        cash_gap_dec = broker_cash_dec - modeled_cash_dec
+        cash_verified = abs(cash_gap_dec) <= cash_tolerance_dec
+        cash_gap = float(cash_gap_dec)
+    else:
+        cash_gap = broker_cash - float(cash.iloc[-1])
+        cash_verified = abs(cash_gap) <= float(cash_tolerance_dec) + 1e-12
     performance_eligible = cash_verified and valuation_timing_verified
     cash.iloc[-1] = broker_cash
     market_value.iloc[-1] = broker_invested
     native_days = {days[-1]}
+    native_decimals: dict[pd.Timestamp, tuple[Decimal, Decimal, Decimal, Decimal]] = {
+        days[-1]: (
+            broker_cash_dec,
+            broker_invested_dec,
+            broker_total_dec,
+            terminal_residual_dec,
+        )
+    }
     if prior_native_rows:
         # Replay missing market dates without rewriting actual broker marks.
         # Cash flows still come from the current reconciled ledger, and the
         # derived return chain below is recomputed around these observations.
+        parsed_prior_rows: list[_ParsedPriorNativeRow] = []
         for row in prior_native_rows:
             day = pd.Timestamp(row["Date"])
             if day not in days or day >= days[-1]:
                 continue
-            observed_cash = float(row["CashGBP"])
-            observed_invested = float(row["MarketValueGBP"])
-            observed_total = float(row["SyntheticNAVGBP"])
-            if not all(
-                math.isfinite(value) for value in (observed_cash, observed_invested, observed_total)
-            ):
-                raise HistoricalNavError("previous broker valuation is not finite")
-            # Accept the same gap the broker snapshot check allowed when the row
-            # was written. Rows from 1.31.1 also counted pie cash that Trading 212
-            # leaves out of its total; the broker's total and investments stand,
-            # and cash is what remains.
-            tolerance = max(
-                CASH_RECONCILIATION_TOLERANCE_GBP,
-                abs(observed_total) * CASH_RECONCILIATION_RELATIVE_TOLERANCE,
+            try:
+                observed_cash_dec = parse_broker_decimal(row["CashGBP"], field="CashGBP")
+                observed_invested_dec = parse_broker_decimal(
+                    row["MarketValueGBP"], field="MarketValueGBP"
+                )
+                observed_total_dec = parse_broker_decimal(
+                    row["SyntheticNAVGBP"], field="SyntheticNAVGBP"
+                )
+            except (KeyError, ValueError) as exc:
+                raise HistoricalNavError("previous broker valuation is not finite") from exc
+            parsed_prior_rows.append(
+                _ParsedPriorNativeRow(
+                    day=day,
+                    observed_at=native_observation_times.get(day),
+                    observed_at_raw=row.get("ObservedAt"),
+                    cash_dec=observed_cash_dec,
+                    invested_dec=observed_invested_dec,
+                    total_dec=observed_total_dec,
+                    has_explicit_residual=bool(str(row.get("BrokerResidualGBP") or "").strip()),
+                    check=reconcile_broker_components(
+                        observed_cash_dec,
+                        observed_invested_dec,
+                        observed_total_dec,
+                    ),
+                )
             )
-            if abs(observed_cash + observed_invested - observed_total) > tolerance:
-                raise HistoricalNavError("previous broker valuation does not reconcile")
-            cash.loc[day] = observed_total - observed_invested
-            market_value.loc[day] = observed_invested
-            native_days.add(day)
+        resolved_prior_rows = _resolve_prior_native_rows(parsed_prior_rows, broker_observations)
+        for item, (row_cash_dec, row_invested_dec, row_total_dec, row_residual_dec) in zip(
+            parsed_prior_rows, resolved_prior_rows, strict=True
+        ):
+            cash.loc[item.day] = float(row_cash_dec)
+            market_value.loc[item.day] = float(row_invested_dec)
+            native_decimals[item.day] = (
+                row_cash_dec,
+                row_invested_dec,
+                row_total_dec,
+                row_residual_dec,
+            )
+            native_days.add(item.day)
     nav = cash + market_value
+    for day, (_, _, total_dec, _) in native_decimals.items():
+        nav.loc[day] = float(total_dec)
 
     returns = pd.Series(np.nan, index=days, dtype=float)
     wealth = pd.Series(np.nan, index=days, dtype=float)
@@ -1015,12 +1650,24 @@ def reconstruct_historical_nav(
     rows: list[dict[str, str]] = []
     for index, day in enumerate(days):
         source = "broker_native" if day in native_days else "synthetic_reconstruction"
+        if day in native_decimals:
+            cash_dec, invested_dec, total_dec, residual_dec = native_decimals[day]
+            cash_text = format_broker_decimal(cash_dec)
+            invested_text = format_broker_decimal(invested_dec)
+            nav_text = format_broker_decimal(total_dec)
+            residual_text = format_broker_decimal(residual_dec)
+        else:
+            cash_text = f"{cash.iloc[index]:.8f}"
+            invested_text = f"{market_value.iloc[index]:.8f}"
+            nav_text = f"{nav.iloc[index]:.8f}"
+            residual_text = "0.00000000"
         rows.append(
             {
                 "Date": day.date().isoformat(),
-                "CashGBP": f"{cash.iloc[index]:.8f}",
-                "MarketValueGBP": f"{market_value.iloc[index]:.8f}",
-                "SyntheticNAVGBP": f"{nav.iloc[index]:.8f}",
+                "CashGBP": cash_text,
+                "MarketValueGBP": invested_text,
+                "SyntheticNAVGBP": nav_text,
+                "BrokerResidualGBP": residual_text,
                 "ExternalFlowGBP": f"{external_flow.iloc[index]:.8f}",
                 "WeightedExternalFlowGBP": f"{weighted_flow.iloc[index]:.8f}",
                 "DailyReturn": (
@@ -1065,6 +1712,7 @@ def reconstruct_historical_nav(
             verified=performance_eligible,
             events=flow_events,
         ),
+        terminal_broker_residual_gbp=float(terminal_residual_dec),
     )
 
 

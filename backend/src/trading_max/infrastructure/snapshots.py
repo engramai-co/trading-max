@@ -227,6 +227,76 @@ class SnapshotStore:
                 self.artifacts.get_ref(ref.artifact_id)
         return StoredSnapshot(manifest=manifest, path=path)
 
+    def collect_artifact_ids(
+        self,
+        *,
+        dates_by_key: Mapping[str, set[str] | frozenset[str] | None],
+    ) -> dict[tuple[str, str], list[str]]:
+        """Stream manifests once and return deduplicated artifact IDs for matching (key, day)."""
+
+        active_keys = {
+            key: allowed
+            for key, allowed in dates_by_key.items()
+            if allowed is None or bool(allowed)
+        }
+        if not active_keys or not self.snapshots_root.is_dir():
+            return {}
+        collected: dict[tuple[str, str], set[str]] = {}
+        for directory in self.snapshots_root.iterdir():
+            if directory.name.startswith(".") or not directory.is_dir():
+                continue
+            path = directory / "manifest.json"
+            if not path.is_file():
+                continue
+            if (directory / ".pending-publication").is_file() and not self.was_published(
+                directory.name
+            ):
+                continue
+            try:
+                raw = json.loads(compressed_json.decode(path.read_bytes()))
+            except (OSError, ValueError):
+                continue
+            if (
+                not isinstance(raw, dict)
+                or not isinstance(raw.get("run_id"), str)
+                or not isinstance(raw.get("created_at"), str)
+                or not isinstance(raw.get("artifacts"), list)
+            ):
+                continue
+            created_day: str | None = None
+            created_day_loaded = False
+            for ref in raw["artifacts"]:
+                if not isinstance(ref, dict):
+                    continue
+                key = ref.get("key")
+                if not isinstance(key, str) or key not in active_keys:
+                    continue
+                artifact_id = ref.get("artifact_id")
+                if not isinstance(artifact_id, str) or not artifact_id:
+                    continue
+                as_of = ref.get("as_of")
+                if isinstance(as_of, str) and as_of:
+                    day_iso = as_of
+                else:
+                    if not created_day_loaded:
+                        created_day_loaded = True
+                        try:
+                            parsed = datetime.fromisoformat(
+                                raw["created_at"].replace("Z", "+00:00")
+                            )
+                            if parsed.tzinfo is not None:
+                                created_day = parsed.astimezone(UTC).date().isoformat()
+                        except ValueError:
+                            created_day = None
+                    if created_day is None:
+                        continue
+                    day_iso = created_day
+                allowed_dates = active_keys[key]
+                if allowed_dates is not None and day_iso not in allowed_dates:
+                    continue
+                collected.setdefault((key, day_iso), set()).add(artifact_id)
+        return {pair: sorted(ids) for pair, ids in collected.items()}
+
     def list(self, *, limit: int = 100, scan_limit: int | None = None) -> list[StoredSnapshot]:
         """Return valid typed snapshots in manifest order.
 

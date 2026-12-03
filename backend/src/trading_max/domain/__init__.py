@@ -1,5 +1,15 @@
 """Stable domain contracts shared by the API and worker."""
 
+from .broker_balance import (
+    BROKER_BALANCE_RELATIVE_TOLERANCE,
+    BROKER_BALANCE_TOLERANCE_GBP,
+    BrokerBalanceReconciliation,
+    broker_balance_tolerance,
+    format_broker_decimal,
+    parse_broker_decimal,
+    reconcile_broker_balance,
+    reconcile_broker_components,
+)
 from .contracts import (
     AccountPerformance,
     AccountPolicyMetrics,
@@ -32,12 +42,15 @@ from .contracts import (
 )
 
 __all__ = [
+    "BROKER_BALANCE_RELATIVE_TOLERANCE",
+    "BROKER_BALANCE_TOLERANCE_GBP",
     "AccountPerformance",
     "AccountPolicyMetrics",
     "AdrResearch",
     "AllocationBreakdown",
     "ArtifactQuality",
     "ArtifactRef",
+    "BrokerBalanceReconciliation",
     "CapitalRecoveryMetrics",
     "DilutedCostMetrics",
     "DomainModel",
@@ -60,4 +73,9 @@ __all__ = [
     "TaxonomyAssignment",
     "TechnicalResearch",
     "ValuationResearch",
+    "broker_balance_tolerance",
+    "format_broker_decimal",
+    "parse_broker_decimal",
+    "reconcile_broker_balance",
+    "reconcile_broker_components",
 ]

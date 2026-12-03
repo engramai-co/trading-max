@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import csv
 import io
+import json
+import re
+import sqlite3
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from trading_max.analytics.accounts import metrics_from_snapshot_file
 from trading_max.analytics.cash_flow_history import AccountCashFlowHistory, account_state_digest
@@ -24,9 +29,11 @@ from trading_max.analytics.day_attribution import (
     window_days,
 )
 from trading_max.analytics.historical_nav import (
+    BrokerSnapshotEvidence,
     HistoricalListingCache,
     HistoricalNavError,
     HistoryLoader,
+    parse_broker_snapshot_evidence,
     reconstruct_historical_nav,
 )
 from trading_max.analytics.intraday import (
@@ -47,17 +54,21 @@ from trading_max.analytics.ledger import is_buy, is_sell, load_transactions
 from trading_max.analytics.nav import append_valuation
 from trading_max.domain import ArtifactQuality
 from trading_max.infrastructure import (
+    ArtifactIntegrityError,
     ContentAddressedArtifactStore,
+    SnapshotIntegrityError,
     SnapshotStore,
 )
+from trading_max.infrastructure.job_queue import QueueConflict
 from trading_max.ingestion.brokers.trading212 import (
+    Trading212Error,
     Trading212ExportError,
     latest_cash_transactions_path,
     latest_export_path,
 )
 
 from .account_selection import selected_accounts
-from .errors import StageExecutionError
+from .errors import PublicationCancelled, StageExecutionError, WorkerShutdown
 from .live_cash_flows import ledger_digest, live_cash_flow_refs
 from .stages import StageContext, StageResult
 
@@ -110,11 +121,271 @@ def _missing_business_dates(previous: bytes, current: date) -> bool:
     return False
 
 
+_EXACT_UTC_SNAPSHOT_RE = re.compile(r"^snapshot_(\d{8}T\d{6})(?:\.\d+)?Z(?:_live)?\.json$")
+
+
+def _raw_snapshot_keys(profile: str) -> tuple[str, str]:
+    return (
+        f"raw/trading212/{profile}.json",
+        f"raw/trading212/live/{profile}.json",
+    )
+
+
+def _metrics_snapshot_key(profile: str) -> str:
+    return f"account/{profile}.json"
+
+
+class _ProfileObservationLookup:
+    def __init__(self, parent: _HistoricalObservationLookup, profile: str) -> None:
+        self._parent = parent
+        self._profile = profile
+
+    def local_observations(
+        self, day: date, observed_at: str | None
+    ) -> list[BrokerSnapshotEvidence]:
+        return self._parent.local_observations(self._profile, day, observed_at)
+
+    def prepare_fallback(self, dates: frozenset[date]) -> None:
+        self._parent.prepare_fallback(self._profile, dates)
+
+    def fallback_raw_observations(
+        self, day: date, observed_at: str | None
+    ) -> list[BrokerSnapshotEvidence]:
+        return self._parent.fallback_raw_observations(self._profile, day, observed_at)
+
+    def fallback_metrics_observations(
+        self, day: date, observed_at: str | None
+    ) -> list[BrokerSnapshotEvidence]:
+        return self._parent.fallback_metrics_observations(self._profile, day, observed_at)
+
+
+class _HistoricalObservationLookup:
+    """Resolve historical broker observations from local files first, then streaming manifests."""
+
+    def __init__(
+        self,
+        *,
+        artifacts: ContentAddressedArtifactStore,
+        snapshots: SnapshotStore,
+        state_root: Path | None,
+        accounts: Sequence[tuple[str, str]],
+        previous_refs: Mapping[str, Any],
+    ) -> None:
+        self._artifacts = artifacts
+        self._snapshots = snapshots
+        self._state_root = state_root
+        self._accounts = tuple(accounts)
+        self._previous_refs = previous_refs
+        self._completed_profiles: set[str] = set()
+        self._local_files_by_profile: dict[str, dict[str, list[Path]]] = {}
+        self._manifest_index: dict[tuple[str, str], list[str]] | None = None
+        self._indexed_dates_by_key: dict[str, set[str]] = {}
+        self._evidence_cache: dict[str, BrokerSnapshotEvidence | None] = {}
+
+    def for_profile(self, profile: str) -> _ProfileObservationLookup:
+        return _ProfileObservationLookup(self, profile)
+
+    def mark_completed(self, profile: str) -> None:
+        self._completed_profiles.add(profile)
+        self._local_files_by_profile.pop(profile, None)
+
+    def _local_index(self, profile: str) -> dict[str, list[Path]]:
+        cached = self._local_files_by_profile.get(profile)
+        if cached is not None:
+            return cached
+        by_date: dict[str, list[Path]] = defaultdict(list)
+        if self._state_root is not None:
+            for root in (
+                self._state_root / "trading212",
+                self._state_root / "raw" / "trading212",
+                self._state_root,
+            ):
+                folder = root / profile / "snapshots"
+                if not folder.is_dir():
+                    continue
+                try:
+                    entries = sorted(folder.iterdir())
+                except OSError:
+                    continue
+                for path in entries:
+                    name = path.name
+                    if not (name.startswith("snapshot_") and name.endswith(".json")):
+                        continue
+                    token = name[9:17]
+                    if len(token) == 8 and token.isdigit() and path.is_file():
+                        by_date[token].append(path)
+        result = dict(by_date)
+        self._local_files_by_profile[profile] = result
+        return result
+
+    def local_observations(
+        self, profile: str, day: date, observed_at: str | None
+    ) -> list[BrokerSnapshotEvidence]:
+        index = self._local_index(profile)
+        if not index:
+            return []
+        tokens = {day.strftime("%Y%m%d")}
+        exact_ts: str | None = None
+        if observed_at:
+            try:
+                parsed = datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+                if parsed.tzinfo is not None:
+                    parsed_utc = parsed.astimezone(UTC)
+                    tokens.add(parsed_utc.date().strftime("%Y%m%d"))
+                    exact_ts = parsed_utc.strftime("%Y%m%dT%H%M%S")
+            except ValueError:
+                pass
+        evidences: list[BrokerSnapshotEvidence] = []
+        seen_paths: set[Path] = set()
+        seen_evidence: set[BrokerSnapshotEvidence] = set()
+        for token in sorted(tokens):
+            for path in index.get(token, ()):
+                if path in seen_paths:
+                    continue
+                seen_paths.add(path)
+                if exact_ts is not None:
+                    match = _EXACT_UTC_SNAPSHOT_RE.match(path.name)
+                    if match is not None and match.group(1) != exact_ts:
+                        continue
+                try:
+                    payload = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeError, json.JSONDecodeError):
+                    continue
+                if isinstance(payload, dict):
+                    evidence = parse_broker_snapshot_evidence(payload)
+                    if (
+                        evidence is not None
+                        and evidence.kind == "raw"
+                        and evidence not in seen_evidence
+                    ):
+                        seen_evidence.add(evidence)
+                        evidences.append(evidence)
+        return evidences
+
+    def _previous_native_dates(self, code: str) -> set[str]:
+        ref = self._previous_refs.get(f"account/nav/daily_nav_{code.lower()}.csv")
+        if ref is None:
+            return set()
+        try:
+            raw_bytes = self._artifacts.get_bytes(ref.artifact_id).path.read_bytes()
+            rows = csv.DictReader(io.StringIO(raw_bytes.decode("utf-8-sig")))
+            return {
+                row["Date"]
+                for row in rows
+                if row.get("ValuationSource") == "broker_native"
+                and row.get("Date")
+                and str(row.get("ObservedAt") or "").strip()
+            }
+        except (OSError, UnicodeError, csv.Error, KeyError, ValueError, ArtifactIntegrityError):
+            return set()
+
+    def prepare_fallback(self, profile: str, dates: frozenset[date]) -> None:
+        requested = {item.isoformat() for item in dates}
+        if not requested:
+            return
+        dates_by_key: dict[str, set[str]] = {}
+        for key in (*_raw_snapshot_keys(profile), _metrics_snapshot_key(profile)):
+            missing = requested - self._indexed_dates_by_key.get(key, set())
+            if missing:
+                dates_by_key[key] = missing
+        if not dates_by_key:
+            return
+        if self._manifest_index is None:
+            # Share one streaming pass across remaining selected accounts.
+            for other_code, other_profile in self._accounts:
+                if other_profile == profile or other_profile in self._completed_profiles:
+                    continue
+                other_dates = self._previous_native_dates(other_code)
+                if not other_dates:
+                    continue
+                for key in (
+                    *_raw_snapshot_keys(other_profile),
+                    _metrics_snapshot_key(other_profile),
+                ):
+                    dates_by_key[key] = set(other_dates)
+        try:
+            scanned = self._snapshots.collect_artifact_ids(dates_by_key=dates_by_key)
+        except (OSError, SnapshotIntegrityError):
+            scanned = {}
+        if self._manifest_index is None:
+            self._manifest_index = {}
+        for pair, artifact_ids in scanned.items():
+            existing = self._manifest_index.get(pair)
+            if existing is None:
+                self._manifest_index[pair] = artifact_ids
+            else:
+                self._manifest_index[pair] = sorted(set(existing) | set(artifact_ids))
+        for key, scanned_dates in dates_by_key.items():
+            self._indexed_dates_by_key.setdefault(key, set()).update(scanned_dates)
+
+    def _load_artifact_evidence(self, artifact_id: str) -> BrokerSnapshotEvidence | None:
+        if artifact_id in self._evidence_cache:
+            return self._evidence_cache[artifact_id]
+        try:
+            payload = self._artifacts.get_json(artifact_id).payload
+        except (
+            FileNotFoundError,
+            OSError,
+            UnicodeError,
+            json.JSONDecodeError,
+            ArtifactIntegrityError,
+            ValueError,
+        ):
+            self._evidence_cache[artifact_id] = None
+            return None
+        evidence = parse_broker_snapshot_evidence(payload) if isinstance(payload, dict) else None
+        self._evidence_cache[artifact_id] = evidence
+        return evidence
+
+    def fallback_raw_observations(
+        self, profile: str, day: date, _observed_at: str | None
+    ) -> list[BrokerSnapshotEvidence]:
+        if self._manifest_index is None:
+            return []
+        day_iso = day.isoformat()
+        seen_ids: set[str] = set()
+        seen_evidence: set[BrokerSnapshotEvidence] = set()
+        evidences: list[BrokerSnapshotEvidence] = []
+        for key in _raw_snapshot_keys(profile):
+            for artifact_id in self._manifest_index.get((key, day_iso), ()):
+                if artifact_id in seen_ids:
+                    continue
+                seen_ids.add(artifact_id)
+                evidence = self._load_artifact_evidence(artifact_id)
+                if (
+                    evidence is not None
+                    and evidence.kind == "raw"
+                    and evidence not in seen_evidence
+                ):
+                    seen_evidence.add(evidence)
+                    evidences.append(evidence)
+        return evidences
+
+    def fallback_metrics_observations(
+        self, profile: str, day: date, _observed_at: str | None
+    ) -> list[BrokerSnapshotEvidence]:
+        if self._manifest_index is None:
+            return []
+        day_iso = day.isoformat()
+        seen_evidence: set[BrokerSnapshotEvidence] = set()
+        evidences: list[BrokerSnapshotEvidence] = []
+        for artifact_id in self._manifest_index.get((_metrics_snapshot_key(profile), day_iso), ()):
+            evidence = self._load_artifact_evidence(artifact_id)
+            if (
+                evidence is not None
+                and evidence.kind == "metrics"
+                and evidence not in seen_evidence
+            ):
+                seen_evidence.add(evidence)
+                evidences.append(evidence)
+        return evidences
+
+
 class AccountNavStage:
     """Backfill or append trusted, cash-flow-aware account NAV histories."""
 
     name = "accounts.nav"
-    version = "nav-v6"
+    version = "nav-v7"
     required_for = frozenset({"all", "accounts"})
     dependencies = ("accounts.snapshot",)
 
@@ -196,8 +467,9 @@ class AccountNavStage:
         )
 
     def run(self, context: StageContext) -> StageResult:
-        refs = []
+        pending_writes: list[dict] = []
         warnings: list[str] = []
+        failures: list[tuple[str, str, str]] = []
         previous_snapshot = self.snapshots.latest()
         previous_refs = (
             {ref.key: ref for ref in previous_snapshot.manifest.artifacts}
@@ -206,7 +478,16 @@ class AccountNavStage:
         )
         nav_keys = {f"account/nav/daily_nav_{code.lower()}.csv" for code in ("A", "B")}
         has_existing_nav_ledger = any(key in previous_refs for key in nav_keys)
-        for code, profile in selected_accounts(self.artifacts, context):
+        accounts_to_run = selected_accounts(self.artifacts, context)
+        observation_lookup = _HistoricalObservationLookup(
+            artifacts=self.artifacts,
+            snapshots=self.snapshots,
+            state_root=self.state_root,
+            accounts=accounts_to_run,
+            previous_refs=previous_refs,
+        )
+
+        for code, profile in accounts_to_run:
             key = f"account/nav/daily_nav_{code.lower()}.csv"
             account = _upstream_json(
                 self.artifacts,
@@ -237,43 +518,46 @@ class AccountNavStage:
                     f"trusted NAV ledger is incomplete for account {code}",
                 )
 
-            is_initial_baseline = self._needs_reconstruction(
-                previous.path.read_bytes() if previous is not None else None,
-                producer_version=(previous_ref.producer_version if previous_ref else None),
-            )
-            flow_key = f"account/nav/cash_flows_{code.lower()}.json"
-            previous_flows = _previous_json(self.artifacts, self.snapshots, flow_key)
-            ledger_source = self._historical_export(profile)
-            cash_source = self._cash_transactions(profile)
-            source_digest = ledger_digest((ledger_source, cash_source))
-            state_digest = account_state_digest(account.payload)
-            prior_flows = (
-                AccountCashFlowHistory.model_validate(previous_flows.payload)
-                if previous_flows is not None
-                else None
-            )
-            current_time = datetime.fromisoformat(
-                str(account.payload["fetched_at"]).replace("Z", "+00:00")
-            )
-            flow_coverage_current = (
-                prior_flows is not None
-                and prior_flows.verified
-                and prior_flows.source_digest == source_digest
-                and current_time >= prior_flows.covered_until
-                and prior_flows.account_state_digest == state_digest
-            )
-            # A legacy value-only ledger is not evidence that its dated cash
-            # history can be replayed. Preserve that established append path;
-            # only extend already eligible reconstructions between upgrades.
-            can_extend_flows = previous is not None and any(
-                row.get("PerformanceStatus") == "eligible"
-                for row in csv.DictReader(io.StringIO(previous.path.read_text(encoding="utf-8")))
-            )
-            reconstruction = None
+            in_reconstruction = False
+            needs_reconstruction = False
             try:
-                fetched_at = datetime.fromisoformat(
+                previous_bytes = previous.path.read_bytes() if previous is not None else None
+                is_initial_baseline = self._needs_reconstruction(
+                    previous_bytes,
+                    producer_version=(previous_ref.producer_version if previous_ref else None),
+                )
+                needs_reconstruction = is_initial_baseline
+                flow_key = f"account/nav/cash_flows_{code.lower()}.json"
+                previous_flows = _previous_json(self.artifacts, self.snapshots, flow_key)
+                ledger_source = self._historical_export(profile)
+                cash_source = self._cash_transactions(profile)
+                source_digest = ledger_digest((ledger_source, cash_source))
+                state_digest = account_state_digest(account.payload)
+                prior_flows = (
+                    AccountCashFlowHistory.model_validate(previous_flows.payload)
+                    if previous_flows is not None
+                    else None
+                )
+                current_time = datetime.fromisoformat(
                     str(account.payload["fetched_at"]).replace("Z", "+00:00")
-                ).astimezone(UTC)
+                )
+                flow_coverage_current = (
+                    prior_flows is not None
+                    and prior_flows.verified
+                    and prior_flows.source_digest == source_digest
+                    and current_time >= prior_flows.covered_until
+                    and prior_flows.account_state_digest == state_digest
+                )
+                # A legacy value-only ledger is not evidence that its dated cash
+                # history can be replayed. Preserve that established append path;
+                # only extend already eligible reconstructions between upgrades.
+                can_extend_flows = previous_bytes is not None and any(
+                    row.get("PerformanceStatus") == "eligible"
+                    for row in csv.DictReader(io.StringIO(previous_bytes.decode("utf-8-sig")))
+                )
+                needs_reconstruction = is_initial_baseline or can_extend_flows
+                reconstruction = None
+                fetched_at = current_time.astimezone(UTC)
                 export_path = (
                     ledger_source
                     if is_initial_baseline
@@ -281,43 +565,75 @@ class AccountNavStage:
                         can_extend_flows
                         and (
                             not flow_coverage_current
-                            or _missing_business_dates(
-                                previous.path.read_bytes(), fetched_at.date()
-                            )
+                            or _missing_business_dates(previous_bytes, fetched_at.date())
                         )
                     )
                     else None
                 )
                 if export_path is not None:
-                    kwargs = {"history_loader": self.history_loader} if self.history_loader else {}
+                    in_reconstruction = True
+                    kwargs: dict[str, Any] = (
+                        {"history_loader": self.history_loader} if self.history_loader else {}
+                    )
                     reconstruction = reconstruct_historical_nav(
                         export_path=export_path,
                         account=account.payload,
-                        cash_transactions_path=self._cash_transactions(profile),
-                        previous_nav=previous.path.read_bytes() if previous is not None else None,
+                        cash_transactions_path=cash_source,
+                        previous_nav=previous_bytes,
                         listing_cache=self.listing_cache,
+                        broker_observations=observation_lookup.for_profile(profile),
                         **kwargs,
                     )
                     content = reconstruction.content
                 else:
+                    raw_cash = account.payload.get("cash_gbp")
+                    raw_invested = account.payload.get("investments_value_gbp")
                     content = append_valuation(
-                        previous.path.read_text(encoding="utf-8") if previous is not None else "",
+                        previous_bytes.decode("utf-8-sig") if previous_bytes is not None else "",
                         date=fetched_at.date().isoformat(),
-                        value=float(account.payload["total_value_gbp"]),
-                        cash=float(account.payload.get("cash_gbp") or 0.0),
-                        invested=float(account.payload.get("investments_value_gbp") or 0.0),
+                        value=account.payload["total_value_gbp"],
+                        cash=raw_cash,
+                        invested=raw_invested,
                         observed_at=fetched_at.isoformat(),
+                        validate_components=(raw_cash is not None and raw_invested is not None),
                     )
+            except (
+                WorkerShutdown,
+                PublicationCancelled,
+                QueueConflict,
+                sqlite3.OperationalError,
+                StageExecutionError,
+            ):
+                raise
             except HistoricalNavError as exc:
-                raise StageExecutionError(
-                    "account.nav_reconstruction_failed",
-                    f"account {code}: {exc}",
-                ) from exc
+                failures.append(("account.nav_reconstruction_failed", code, str(exc)))
+                continue
+            except (
+                Trading212Error,
+                OSError,
+                UnicodeError,
+                csv.Error,
+                json.JSONDecodeError,
+                ArtifactIntegrityError,
+                SnapshotIntegrityError,
+            ) as exc:
+                failure_code = (
+                    "account.nav_reconstruction_failed"
+                    if in_reconstruction or needs_reconstruction
+                    else "account.nav_invalid"
+                )
+                failures.append((failure_code, code, str(exc)))
+                continue
             except (KeyError, TypeError, ValueError) as exc:
-                raise StageExecutionError(
-                    "account.nav_invalid",
-                    f"account {code}: {exc}",
-                ) from exc
+                failure_code = (
+                    "account.nav_reconstruction_failed"
+                    if in_reconstruction
+                    else "account.nav_invalid"
+                )
+                failures.append((failure_code, code, str(exc)))
+                continue
+            finally:
+                observation_lookup.mark_completed(profile)
             dependency_artifact_ids = [account.ref.artifact_id]
             if previous is not None:
                 dependency_artifact_ids.append(previous.ref.artifact_id)
@@ -352,14 +668,48 @@ class AccountNavStage:
                 if reconstruction is not None or is_initial_baseline
                 else []
             )
+            pending_writes.append(
+                {
+                    "key": key,
+                    "content": content,
+                    "fetched_at": fetched_at,
+                    "dependency_artifact_ids": dependency_artifact_ids,
+                    "is_initial_baseline": is_initial_baseline,
+                    "reconstruction": reconstruction,
+                    "cash_anchor_warning": cash_anchor_warning,
+                    "quality_warnings": quality_warnings,
+                    "flow_key": flow_key,
+                    "prior_flows": prior_flows,
+                    "previous_flows": previous_flows,
+                    "flow_coverage_current": flow_coverage_current,
+                    "source_digest": source_digest,
+                    "state_digest": state_digest,
+                }
+            )
+        if failures:
+            error_code = (
+                "account.nav_reconstruction_failed"
+                if any(item[0] == "account.nav_reconstruction_failed" for item in failures)
+                else failures[0][0]
+            )
+            message = "; ".join(f"account {acct}: {msg}" for _, acct, msg in failures)
+            raise StageExecutionError(error_code, message)
+
+        refs = []
+        for item in pending_writes:
+            reconstruction = item["reconstruction"]
+            fetched_at = item["fetched_at"]
+            is_initial_baseline = item["is_initial_baseline"]
+            cash_anchor_warning = item["cash_anchor_warning"]
+            quality_warnings = item["quality_warnings"]
             stored = self.artifacts.put_bytes(
-                key=key,
-                content=content,
+                key=item["key"],
+                content=item["content"],
                 kind="nav_series",
                 media_type="text/csv",
                 as_of=fetched_at.date().isoformat(),
                 producer_version=self.version,
-                dependency_artifact_ids=dependency_artifact_ids,
+                dependency_artifact_ids=item["dependency_artifact_ids"],
                 quality=ArtifactQuality(
                     status=(
                         "warning"
@@ -384,16 +734,20 @@ class AccountNavStage:
                 ),
             )
             refs.append(stored.ref)
-            flow_history = reconstruction.cash_flows if reconstruction is not None else prior_flows
+            flow_history = (
+                reconstruction.cash_flows if reconstruction is not None else item["prior_flows"]
+            )
             # Mark-only refreshes use the same reconciled ledger and unchanged
             # cash/quantities. Reuse that evidence without re-fetching all prices.
-            if flow_history is not None and (reconstruction is not None or flow_coverage_current):
+            if flow_history is not None and (
+                reconstruction is not None or item["flow_coverage_current"]
+            ):
                 flows = self.artifacts.put_json(
-                    key=flow_key,
+                    key=item["flow_key"],
                     payload=flow_history.model_copy(
                         update={
-                            "source_digest": source_digest,
-                            "account_state_digest": state_digest,
+                            "source_digest": item["source_digest"],
+                            "account_state_digest": item["state_digest"],
                             "covered_until": fetched_at,
                         }
                     ).model_dump(mode="json", by_alias=False),
@@ -408,8 +762,8 @@ class AccountNavStage:
                     ),
                 )
                 refs.append(flows.ref)
-            elif previous_flows is not None:
-                refs.append(previous_flows.ref)
+            elif item["previous_flows"] is not None:
+                refs.append(item["previous_flows"].ref)
         return StageResult(artifacts=tuple(refs), warnings=tuple(warnings))
 
 

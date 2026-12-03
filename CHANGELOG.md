@@ -4,6 +4,14 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.5] - 2026-12-03
+
+### Fixed
+
+- Account updates and history rebuilds accept the same broker balance tolerance, 2p or 0.05%, so a difference accepted when the data arrived no longer fails a later rebuild and stops every account update.
+- Rebuilt account history ends at the broker-reported total. The gap between the broker total and the sum of holdings and cash is kept as an explicit residual and is no longer added to cash or rounded away. Earlier points that a previous version rounded are restored.
+- A failed rebuild names every affected account.
+
 ## [1.97.4] - 2026-12-03
 
 ### Security

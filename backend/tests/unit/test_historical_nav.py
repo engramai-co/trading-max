@@ -360,7 +360,14 @@ def test_reconstruction_preserves_weekend_broker_dates(tmp_path: Path) -> None:
     assert rows["2026-01-09"]["ValuationSource"] == "synthetic_reconstruction"
 
 
-def _replay_retained_row(tmp_path: Path, *, cash: float) -> dict[str, dict[str, str]]:
+def _replay_retained_row(
+    tmp_path: Path,
+    *,
+    cash: float | str,
+    invested: float | str = 63,
+    value: float | str = 113,
+    drop_residual_column: bool = False,
+) -> dict[str, dict[str, str]]:
     from trading_max.analytics.nav import append_valuation
 
     export = _export(tmp_path / "ledger.csv")
@@ -368,8 +375,18 @@ def _replay_retained_row(tmp_path: Path, *, cash: float) -> dict[str, dict[str, 
         export_path=export, account=_account(), history_loader=_history
     )
     retained = append_valuation(
-        first.content.decode(), date="2026-01-10", value=113, cash=cash, invested=63
+        first.content.decode(), date="2026-01-10", value=value, cash=cash, invested=invested
     )
+    if drop_residual_column:
+        raw_rows = list(csv.DictReader(io.StringIO(retained.decode())))
+        fields = [name for name in raw_rows[0] if name != "BrokerResidualGBP"]
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=fields, lineterminator="\n")
+        writer.writeheader()
+        for row in raw_rows:
+            row.pop("BrokerResidualGBP", None)
+            writer.writerow(row)
+        retained = buf.getvalue().encode()
     result = reconstruct_historical_nav(
         export_path=export,
         account={
@@ -385,14 +402,93 @@ def _replay_retained_row(tmp_path: Path, *, cash: float) -> dict[str, dict[str, 
 
 
 def test_replay_keeps_broker_total_when_a_retained_row_counted_pie_cash(tmp_path: Path) -> None:
-    # 1.31.1 added pie cash that Trading 212 leaves out of its total, so the
-    # retained row's parts exceed its total by 3p.
-    rows = _replay_retained_row(tmp_path, cash=50.03)
+    from trading_max.analytics.nav import append_valuation
 
-    assert float(rows["2026-01-10"]["SyntheticNAVGBP"]) == 113
-    assert float(rows["2026-01-10"]["MarketValueGBP"]) == 63
-    assert float(rows["2026-01-10"]["CashGBP"]) == pytest.approx(50.0)
+    export = _export(tmp_path / "ledger.csv")
+    first = reconstruct_historical_nav(
+        export_path=export, account=_account(), history_loader=_history
+    )
+    retained = append_valuation(
+        first.content.decode(),
+        date="2026-01-10",
+        value=113,
+        cash=50.03,
+        invested=63,
+        observed_at="2026-01-10T20:00:00Z",
+    )
+    raw_rows = list(csv.DictReader(io.StringIO(retained.decode())))
+    fields = [name for name in raw_rows[0] if name != "BrokerResidualGBP"]
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=fields, lineterminator="\n")
+    writer.writeheader()
+    for row in raw_rows:
+        row.pop("BrokerResidualGBP", None)
+        writer.writerow(row)
+    legacy_pie_nav = buf.getvalue().encode()
+
+    # With matching 1.31.1 snapshot provenance (inPies excluded from totalValue),
+    # replay removes the double-counted pie cash.
+    proven_snapshot = [
+        {
+            "fetched_at_utc": "2026-01-10T20:00:00Z",
+            "account_summary": {
+                "currency": "GBP",
+                "totalValue": "113.00",
+                "cash": {"availableToTrade": "50.00", "reservedForOrders": "0", "inPies": "0.03"},
+                "investments": {"currentValue": "63.00"},
+            },
+        }
+    ]
+    rebuilt = reconstruct_historical_nav(
+        export_path=export,
+        account={
+            **_account(),
+            "fetched_at": "2026-01-11T12:00:00Z",
+            "total_value_gbp": 114,
+            "investments_value_gbp": 64,
+        },
+        history_loader=_history,
+        previous_nav=legacy_pie_nav,
+        broker_observations=proven_snapshot,
+    )
+    rows = {row["Date"]: row for row in csv.DictReader(io.StringIO(rebuilt.content.decode()))}
+
+    assert rows["2026-01-10"]["SyntheticNAVGBP"] == "113.00000000"
+    assert rows["2026-01-10"]["MarketValueGBP"] == "63.00000000"
+    assert rows["2026-01-10"]["CashGBP"] == "50.00000000"
+    assert rows["2026-01-10"]["BrokerResidualGBP"] == "0.00000000"
     assert rows["2026-01-10"]["ValuationSource"] == "broker_native"
+
+
+@pytest.mark.parametrize(
+    ("value", "cash", "invested", "expected_residual"),
+    [
+        ("110.03", "50.00", "60.00", "0.03000000"),
+        ("10.00", "1.05", "8.97", "-0.02000000"),
+        ("113.00", "50.03", "63.00", "-0.03000000"),
+    ],
+)
+def test_replay_preserves_legacy_v6_ordinary_and_unprovenanced_rows(
+    tmp_path: Path,
+    value: str,
+    cash: str,
+    invested: str,
+    expected_residual: str,
+) -> None:
+    rows = _replay_retained_row(
+        tmp_path,
+        cash=cash,
+        invested=invested,
+        value=value,
+        drop_residual_column=True,
+    )
+
+    row = rows["2026-01-10"]
+    assert row["ValuationSource"] == "broker_native"
+    assert row["CashGBP"] == f"{float(cash):.8f}"
+    assert row["MarketValueGBP"] == f"{float(invested):.8f}"
+    assert row["SyntheticNAVGBP"] == f"{float(value):.8f}"
+    assert row["BrokerResidualGBP"] == expected_residual
 
 
 def test_replay_still_rejects_a_retained_row_beyond_the_broker_tolerance(
@@ -400,6 +496,54 @@ def test_replay_still_rejects_a_retained_row_beyond_the_broker_tolerance(
 ) -> None:
     with pytest.raises(HistoricalNavError, match="previous broker valuation does not reconcile"):
         _replay_retained_row(tmp_path, cash=55.0)
+
+
+@pytest.mark.parametrize(
+    ("value", "cash", "invested", "expected_residual"),
+    [
+        ("10.00", "1.05", "8.97", "-0.02000000"),
+        ("10.00", "1.01", "8.97", "0.02000000"),
+        ("100.00", "40.05", "60.00", "-0.05000000"),
+        ("100.00", "39.95", "60.00", "0.05000000"),
+        ("200.00", "10.10", "190.00", "-0.10000000"),
+        ("110.03", "50.00", "60.00", "0.03000000"),
+    ],
+)
+def test_replay_accepts_exact_decimal_tolerance_boundaries_and_keeps_residual(
+    tmp_path: Path,
+    value: str,
+    cash: str,
+    invested: str,
+    expected_residual: str,
+) -> None:
+    rows = _replay_retained_row(tmp_path, cash=cash, invested=invested, value=value)
+
+    row = rows["2026-01-10"]
+    assert row["ValuationSource"] == "broker_native"
+    assert row["SyntheticNAVGBP"] == f"{float(value):.8f}"
+    assert row["CashGBP"] == f"{float(cash):.8f}"
+    assert row["MarketValueGBP"] == f"{float(invested):.8f}"
+    assert row["BrokerResidualGBP"] == expected_residual
+
+
+@pytest.mark.parametrize(
+    ("value", "cash", "invested"),
+    [
+        ("10.00", "1.0501", "8.97"),
+        ("10.00", "1.0099", "8.97"),
+        ("100.00", "40.0501", "60.00"),
+        ("100.00", "39.9499", "60.00"),
+        ("200.00", "10.1001", "190.00"),
+    ],
+)
+def test_replay_rejects_retained_row_just_beyond_decimal_tolerance(
+    tmp_path: Path,
+    value: str,
+    cash: str,
+    invested: str,
+) -> None:
+    with pytest.raises(HistoricalNavError, match="previous broker valuation does not reconcile"):
+        _replay_retained_row(tmp_path, cash=cash, invested=invested, value=value)
 
 
 @pytest.mark.parametrize("event_time", ["2026-01-10T12:00:00Z", "2026-01-09T22:00:00Z"])
@@ -1191,3 +1335,643 @@ def test_wallet_conversion_and_usd_settlement_are_not_external_gbp_flows(
     assert rows[1]["CashGBP"] == "50.00000000"
     assert rows[1]["ExternalFlowGBP"] == "0.00000000"
     assert rows[-1]["MarketValueGBP"] == "60.00000000"
+
+
+def test_reconstruction_preserves_reported_broker_total_and_explicit_residual(
+    tmp_path: Path,
+) -> None:
+    from trading_max.analytics.nav import append_valuation
+
+    export = _export(tmp_path / "export.csv")
+    baseline = reconstruct_historical_nav(
+        export_path=export,
+        account=_account(),
+        history_loader=_history,
+    )
+    appended = append_valuation(
+        baseline.content.decode(),
+        date="2026-01-06",
+        value="110.03",
+        cash="50.00",
+        invested="60.00",
+        observed_at="2026-01-06T20:00:00Z",
+    )
+    rebuilt = reconstruct_historical_nav(
+        export_path=export,
+        account={**_account(), "total_value_gbp": 110.03},
+        history_loader=_history,
+        previous_nav=appended,
+    )
+
+    appended_last = list(csv.DictReader(io.StringIO(appended.decode())))[-1]
+    rebuilt_last = list(csv.DictReader(io.StringIO(rebuilt.content.decode())))[-1]
+    for row in (appended_last, rebuilt_last):
+        assert row["ValuationSource"] == "broker_native"
+        assert row["CashGBP"] == "50.00000000"
+        assert row["MarketValueGBP"] == "60.00000000"
+        assert row["SyntheticNAVGBP"] == "110.03000000"
+        assert row["BrokerResidualGBP"] == "0.03000000"
+    assert rebuilt.terminal_broker_residual_gbp == pytest.approx(0.03)
+    assert rebuilt.performance_eligible is True
+    assert float(rebuilt_last["DailyReturn"]) == pytest.approx(0.1003)
+    assert float(rebuilt_last["TWRWealth"]) == pytest.approx(1.1003)
+
+
+@pytest.mark.parametrize(
+    ("total", "cash", "invested", "accepted"),
+    [
+        ("10.00", "1.05", "8.97", True),
+        ("10.00", "1.01", "8.97", True),
+        ("10.00", "1.0501", "8.97", False),
+        ("10.00", "1.0099", "8.97", False),
+        ("100.00", "40.05", "60.00", True),
+        ("100.00", "39.95", "60.00", True),
+        ("100.00", "40.0501", "60.00", False),
+        ("100.00", "39.9499", "60.00", False),
+    ],
+)
+def test_terminal_rebuild_uses_shared_decimal_tolerance(
+    tmp_path: Path,
+    total: str,
+    cash: str,
+    invested: str,
+    accepted: bool,
+) -> None:
+    account = {
+        **_account(),
+        "total_value_gbp": total,
+        "cash_gbp": cash,
+        "investments_value_gbp": invested,
+    }
+    if accepted:
+        result = reconstruct_historical_nav(
+            export_path=_export(tmp_path / "export.csv"),
+            account=account,
+            history_loader=_history,
+        )
+        last = list(csv.DictReader(io.StringIO(result.content.decode())))[-1]
+        assert float(last["SyntheticNAVGBP"]) == float(total)
+    else:
+        with pytest.raises(
+            HistoricalNavError, match="terminal broker valuation does not reconcile"
+        ):
+            reconstruct_historical_nav(
+                export_path=_export(tmp_path / "export.csv"),
+                account=account,
+                history_loader=_history,
+            )
+
+
+def test_ingestion_append_and_cross_day_rebuilds_keep_exact_high_precision_decimal(
+    tmp_path: Path,
+) -> None:
+    from trading_max.analytics.accounts import account_snapshot_metrics
+    from trading_max.analytics.nav import append_valuation
+    from trading_max.ingestion.brokers.trading212 import snapshot_from_payload
+
+    export = _export(tmp_path / "export.csv")
+    payload = {
+        "fetched_at": "2026-01-07T20:00:00Z",
+        "account_summary": {
+            "currency": "GBP",
+            "totalValue": "100.000012",
+            "cash": {"availableToTrade": "40.050012006"},
+            "investments": {
+                "currentValue": "60",
+                "totalCost": "50",
+                "realizedProfitLoss": "0",
+                "unrealizedProfitLoss": "10",
+            },
+        },
+        "positions": [
+            {
+                "instrument": {"ticker": "AAA_US_EQ", "isin": "US0000000001", "currency": "USD"},
+                "quantity": "10",
+                "currentPrice": "12",
+                "walletImpact": {
+                    "currentValue": "60",
+                    "totalCost": "50",
+                    "unrealizedProfitLoss": "10",
+                },
+            }
+        ],
+    }
+    snap = snapshot_from_payload("invest", "live", payload)
+    metrics = account_snapshot_metrics("invest", snap)
+    baseline = reconstruct_historical_nav(
+        export_path=export, account=_account(), history_loader=_history
+    )
+    appended = append_valuation(
+        baseline.content.decode(),
+        date="2026-01-07",
+        value=metrics.total_value_gbp,
+        cash=metrics.cash_gbp,
+        invested=metrics.investments_value_gbp,
+        observed_at="2026-01-07T20:00:00Z",
+        validate_components=True,
+    )
+    appended_last = list(csv.DictReader(io.StringIO(appended.decode())))[-1]
+    assert appended_last["CashGBP"] == "40.050012006"
+    assert appended_last["SyntheticNAVGBP"] == "100.00001200"
+    assert appended_last["BrokerResidualGBP"] == "-0.050000006"
+
+    rebuilt_next_day = reconstruct_historical_nav(
+        export_path=export,
+        account={**_account(), "fetched_at": "2026-01-08T20:00:00Z"},
+        history_loader=_history,
+        previous_nav=appended,
+    )
+    rebuilt_rows = {
+        row["Date"]: row for row in csv.DictReader(io.StringIO(rebuilt_next_day.content.decode()))
+    }
+    assert rebuilt_rows["2026-01-07"]["CashGBP"] == "40.050012006"
+    assert rebuilt_rows["2026-01-07"]["SyntheticNAVGBP"] == "100.00001200"
+    assert rebuilt_rows["2026-01-07"]["BrokerResidualGBP"] == "-0.050000006"
+
+    rebuilt_again = reconstruct_historical_nav(
+        export_path=export,
+        account={**_account(), "fetched_at": "2026-01-09T20:00:00Z"},
+        history_loader=_history,
+        previous_nav=rebuilt_next_day.content,
+    )
+    rebuilt_again_rows = {
+        row["Date"]: row for row in csv.DictReader(io.StringIO(rebuilt_again.content.decode()))
+    }
+    assert rebuilt_again_rows["2026-01-07"]["CashGBP"] == "40.050012006"
+    assert rebuilt_again_rows["2026-01-07"]["BrokerResidualGBP"] == "-0.050000006"
+
+
+def test_quantized_legacy_row_verifies_against_original_snapshot_only(tmp_path: Path) -> None:
+    export = _export(tmp_path / "export.csv")
+    legacy_quantized = (
+        b"Date,CashGBP,MarketValueGBP,SyntheticNAVGBP,ExternalFlowGBP,"
+        b"WeightedExternalFlowGBP,DailyReturn,TWRWealth,Drawdown,"
+        b"ValuationSource,ObservedAt,PerformanceStatus\n"
+        b"2026-01-07,40.05001201,60.00000000,100.00001200,0.00000000,"
+        b"0.00000000,0.000000000000,1.000000000000,0.000000000000,"
+        b"broker_native,2026-01-07T20:00:00+00:00,eligible\n"
+    )
+    with pytest.raises(HistoricalNavError, match="previous broker valuation does not reconcile"):
+        reconstruct_historical_nav(
+            export_path=export,
+            account={**_account(), "fetched_at": "2026-01-08T20:00:00Z"},
+            history_loader=_history,
+            previous_nav=legacy_quantized,
+        )
+
+    original_snapshot = [
+        {
+            "fetched_at": "2026-01-07T20:00:00Z",
+            "account_summary": {
+                "currency": "GBP",
+                "totalValue": "100.000012",
+                "cash": {"availableToTrade": "40.050012006"},
+                "investments": {"currentValue": "60"},
+            },
+        }
+    ]
+    rebuilt = reconstruct_historical_nav(
+        export_path=export,
+        account={**_account(), "fetched_at": "2026-01-08T20:00:00Z"},
+        history_loader=_history,
+        previous_nav=legacy_quantized,
+        broker_observations=original_snapshot,
+    )
+    rows = {row["Date"]: row for row in csv.DictReader(io.StringIO(rebuilt.content.decode()))}
+    assert rows["2026-01-07"]["CashGBP"] == "40.050012006"
+    assert rows["2026-01-07"]["SyntheticNAVGBP"] == "100.00001200"
+    assert rows["2026-01-07"]["BrokerResidualGBP"] == "-0.050000006"
+
+
+def test_gbpusd_timeout_converts_to_historical_nav_error_and_control_errors_propagate(
+    tmp_path: Path,
+) -> None:
+    from trading_max.application.errors import PublicationCancelled, WorkerShutdown
+    from trading_max.infrastructure.job_queue import QueueConflict
+
+    export = _export(tmp_path / "export.csv")
+
+    def timeout_loader(_symbol, _start, _end):
+        raise TimeoutError("fx request timed out")
+
+    with pytest.raises(HistoricalNavError, match="GBPUSD history is unavailable"):
+        reconstruct_historical_nav(
+            export_path=export,
+            account=_account(),
+            history_loader=timeout_loader,
+        )
+
+    for control_exc in (
+        WorkerShutdown("stop"),
+        PublicationCancelled("cancel"),
+        QueueConflict("lost lease"),
+    ):
+
+        def raise_control(_symbol, _start, _end, exc=control_exc):
+            raise exc
+
+        with pytest.raises(type(control_exc)):
+            reconstruct_historical_nav(
+                export_path=export,
+                account=_account(),
+                history_loader=raise_control,
+            )
+
+
+def test_raw_broker_evidence_takes_precedence_over_legacy_metrics_and_keeps_peer_ambiguity(
+    tmp_path: Path,
+) -> None:
+    export = _export(tmp_path / "export.csv")
+    v6_pie_row = (
+        b"Date,CashGBP,MarketValueGBP,SyntheticNAVGBP,ExternalFlowGBP,"
+        b"WeightedExternalFlowGBP,DailyReturn,TWRWealth,Drawdown,"
+        b"ValuationSource,ObservedAt,PerformanceStatus\n"
+        b"2026-01-07,50.03000000,63.00000000,113.00000000,0.00000000,"
+        b"0.00000000,0.000000000000,1.000000000000,0.000000000000,"
+        b"broker_native,2026-01-07T20:00:00+00:00,eligible\n"
+    )
+    raw_pie_original = {
+        "fetched_at_utc": "2026-01-07T20:00:00Z",
+        "account_summary": {
+            "currency": "GBP",
+            "totalValue": "113.00",
+            "cash": {"availableToTrade": "50.00", "reservedForOrders": "0", "inPies": "0.03"},
+            "investments": {"currentValue": "63.00"},
+        },
+    }
+    legacy_v1311_metrics = {
+        "fetched_at": "2026-01-07T20:00:00Z",
+        "total_value_gbp": "113.00",
+        "cash_gbp": "50.03",
+        "investments_value_gbp": "63.00",
+    }
+
+    # Authoritative broker original beats coexisting v1.31.1 derived account metrics.
+    rebuilt = reconstruct_historical_nav(
+        export_path=export,
+        account={**_account(), "fetched_at": "2026-01-08T20:00:00Z"},
+        history_loader=_history,
+        previous_nav=v6_pie_row,
+        broker_observations=[legacy_v1311_metrics, raw_pie_original],
+    )
+    rows = {row["Date"]: row for row in csv.DictReader(io.StringIO(rebuilt.content.decode()))}
+    assert rows["2026-01-07"]["CashGBP"] == "50.00000000"
+    assert rows["2026-01-07"]["MarketValueGBP"] == "63.00000000"
+    assert rows["2026-01-07"]["SyntheticNAVGBP"] == "113.00000000"
+    assert rows["2026-01-07"]["BrokerResidualGBP"] == "0.00000000"
+
+    # Conflicting peer raw originals preserve ambiguity protection and never fall back to metrics.
+    conflicting_raw_original = {
+        "fetched_at_utc": "2026-01-07T20:00:00Z",
+        "account_summary": {
+            "currency": "GBP",
+            "totalValue": "113.00",
+            "cash": {"availableToTrade": "50.03", "reservedForOrders": "0", "inPies": "0"},
+            "investments": {"currentValue": "63.00"},
+        },
+    }
+    ambiguous = reconstruct_historical_nav(
+        export_path=export,
+        account={**_account(), "fetched_at": "2026-01-08T20:00:00Z"},
+        history_loader=_history,
+        previous_nav=v6_pie_row,
+        broker_observations=[raw_pie_original, conflicting_raw_original, legacy_v1311_metrics],
+    )
+    ambiguous_rows = {
+        row["Date"]: row for row in csv.DictReader(io.StringIO(ambiguous.content.decode()))
+    }
+    assert ambiguous_rows["2026-01-07"]["CashGBP"] == "50.03000000"
+    assert ambiguous_rows["2026-01-07"]["BrokerResidualGBP"] == "-0.03000000"
+
+    # When no raw original is available, derived metrics still recovers a quantized row.
+    legacy_quantized = (
+        b"Date,CashGBP,MarketValueGBP,SyntheticNAVGBP,ExternalFlowGBP,"
+        b"WeightedExternalFlowGBP,DailyReturn,TWRWealth,Drawdown,"
+        b"ValuationSource,ObservedAt,PerformanceStatus\n"
+        b"2026-01-07,40.05001201,60.00000000,100.00001200,0.00000000,"
+        b"0.00000000,0.000000000000,1.000000000000,0.000000000000,"
+        b"broker_native,2026-01-07T20:00:00+00:00,eligible\n"
+    )
+    metrics_only = [
+        {
+            "fetched_at": "2026-01-07T20:00:00Z",
+            "total_value_gbp": "100.000012",
+            "cash_gbp": "40.050012006",
+            "investments_value_gbp": "60",
+        }
+    ]
+    recovered = reconstruct_historical_nav(
+        export_path=export,
+        account={**_account(), "fetched_at": "2026-01-08T20:00:00Z"},
+        history_loader=_history,
+        previous_nav=legacy_quantized,
+        broker_observations=metrics_only,
+    )
+    recovered_rows = {
+        row["Date"]: row for row in csv.DictReader(io.StringIO(recovered.content.decode()))
+    }
+    assert recovered_rows["2026-01-07"]["CashGBP"] == "40.050012006"
+    assert recovered_rows["2026-01-07"]["BrokerResidualGBP"] == "-0.050000006"
+
+
+def test_v6_overwritten_terminal_total_restores_original_total_and_residual(
+    tmp_path: Path,
+) -> None:
+    from datetime import date
+
+    export = _export(tmp_path / "export.csv")
+    # Exact 1.97.2 (nav-v6) output for 2026-01-06 when broker reported 50/60/110.03:
+    # v6 overwrote SyntheticNAVGBP to cash + invested = 110.00000000 and omitted BrokerResidualGBP.
+    v6_overwritten = (
+        b"Date,CashGBP,MarketValueGBP,SyntheticNAVGBP,ExternalFlowGBP,"
+        b"WeightedExternalFlowGBP,DailyReturn,TWRWealth,Drawdown,"
+        b"ValuationSource,ObservedAt,PerformanceStatus\n"
+        b"2026-01-06,50.00000000,60.00000000,110.00000000,0.00000000,"
+        b"0.00000000,0.100000000000,1.100000000000,0.000000000000,"
+        b"broker_native,2026-01-06T20:00:00+00:00,eligible\n"
+    )
+    original_snapshot = {
+        "fetched_at_utc": "2026-01-06T20:00:00Z",
+        "account_summary": {
+            "currency": "GBP",
+            "totalValue": "110.03",
+            "cash": {"availableToTrade": "50.00", "reservedForOrders": "0", "inPies": "0"},
+            "investments": {"currentValue": "60.00"},
+        },
+    }
+    calls: list[tuple[date, str | None]] = []
+
+    def observe(day_val: date, obs: str | None):
+        calls.append((day_val, obs))
+        return [original_snapshot]
+
+    restored = reconstruct_historical_nav(
+        export_path=export,
+        account={**_account(), "fetched_at": "2026-01-12T20:00:00Z", "total_value_gbp": "110.03"},
+        history_loader=_history,
+        previous_nav=v6_overwritten,
+        broker_observations=observe,
+    )
+    assert calls == [(date(2026, 1, 6), "2026-01-06T20:00:00+00:00")]
+    rows = {row["Date"]: row for row in csv.DictReader(io.StringIO(restored.content.decode()))}
+    assert rows["2026-01-06"]["CashGBP"] == "50.00000000"
+    assert rows["2026-01-06"]["MarketValueGBP"] == "60.00000000"
+    assert rows["2026-01-06"]["SyntheticNAVGBP"] == "110.03000000"
+    assert rows["2026-01-06"]["BrokerResidualGBP"] == "0.03000000"
+    assert float(rows["2026-01-06"]["TWRWealth"]) == pytest.approx(1.1003)
+
+    # Once written by v7 with explicit BrokerResidualGBP, subsequent rebuilds need zero lookups.
+    calls.clear()
+    rebuilt_v7 = reconstruct_historical_nav(
+        export_path=export,
+        account={**_account(), "fetched_at": "2026-01-13T20:00:00Z", "total_value_gbp": "110.03"},
+        history_loader=_history,
+        previous_nav=restored.content,
+        broker_observations=observe,
+    )
+    assert calls == []
+    v7_rows = {row["Date"]: row for row in csv.DictReader(io.StringIO(rebuilt_v7.content.decode()))}
+    assert v7_rows["2026-01-06"]["SyntheticNAVGBP"] == "110.03000000"
+    assert v7_rows["2026-01-06"]["BrokerResidualGBP"] == "0.03000000"
+
+    # Without matching evidence, v6-overwritten total remains unknown and unchanged.
+    unknown = reconstruct_historical_nav(
+        export_path=export,
+        account={**_account(), "fetched_at": "2026-01-12T20:00:00Z"},
+        history_loader=_history,
+        previous_nav=v6_overwritten,
+        broker_observations=[],
+    )
+    unknown_rows = {
+        row["Date"]: row for row in csv.DictReader(io.StringIO(unknown.content.decode()))
+    }
+    assert unknown_rows["2026-01-06"]["SyntheticNAVGBP"] == "110.00000000"
+    assert unknown_rows["2026-01-06"]["BrokerResidualGBP"] == "0.00000000"
+
+    # Out-of-tolerance snapshot is never adopted to alter a legacy row.
+    unreconciled_snapshot = [
+        {
+            "fetched_at_utc": "2026-01-06T20:00:00Z",
+            "account_summary": {
+                "currency": "GBP",
+                "totalValue": "110.99",
+                "cash": {"availableToTrade": "50.00"},
+                "investments": {"currentValue": "60.00"},
+            },
+        }
+    ]
+    rejected = reconstruct_historical_nav(
+        export_path=export,
+        account={**_account(), "fetched_at": "2026-01-12T20:00:00Z"},
+        history_loader=_history,
+        previous_nav=v6_overwritten,
+        broker_observations=unreconciled_snapshot,
+    )
+    rejected_rows = {
+        row["Date"]: row for row in csv.DictReader(io.StringIO(rejected.content.decode()))
+    }
+    assert rejected_rows["2026-01-06"]["SyntheticNAVGBP"] == "110.00000000"
+    assert rejected_rows["2026-01-06"]["BrokerResidualGBP"] == "0.00000000"
+
+    # Derived account metrics alone can also restore the overwritten total when raw is absent.
+    metrics_only = [
+        {
+            "fetched_at": "2026-01-06T20:00:00Z",
+            "total_value_gbp": "110.03",
+            "cash_gbp": "50.00",
+            "investments_value_gbp": "60.00",
+        }
+    ]
+    from_metrics = reconstruct_historical_nav(
+        export_path=export,
+        account={**_account(), "fetched_at": "2026-01-12T20:00:00Z"},
+        history_loader=_history,
+        previous_nav=v6_overwritten,
+        broker_observations=metrics_only,
+    )
+    from_metrics_rows = {
+        row["Date"]: row for row in csv.DictReader(io.StringIO(from_metrics.content.decode()))
+    }
+    assert from_metrics_rows["2026-01-06"]["SyntheticNAVGBP"] == "110.03000000"
+    assert from_metrics_rows["2026-01-06"]["BrokerResidualGBP"] == "0.03000000"
+
+    # v6 replay rewrite (cash = total - invested -> 50.03/60/110.03) restores raw 50/60/110.03/+0.03,
+    # whereas legacy 1.31.1 metrics alone never un-fix an already-repaired 50/63/113 row.
+    v6_replayed_cash = (
+        b"Date,CashGBP,MarketValueGBP,SyntheticNAVGBP,ExternalFlowGBP,"
+        b"WeightedExternalFlowGBP,DailyReturn,TWRWealth,Drawdown,"
+        b"ValuationSource,ObservedAt,PerformanceStatus\n"
+        b"2026-01-06,50.03000000,60.00000000,110.03000000,0.00000000,"
+        b"0.00000000,0.100300000000,1.100300000000,0.000000000000,"
+        b"broker_native,2026-01-06T20:00:00+00:00,eligible\n"
+    )
+    restored_cash = reconstruct_historical_nav(
+        export_path=export,
+        account={**_account(), "fetched_at": "2026-01-12T20:00:00Z"},
+        history_loader=_history,
+        previous_nav=v6_replayed_cash,
+        broker_observations=[original_snapshot],
+    )
+    restored_cash_rows = {
+        row["Date"]: row for row in csv.DictReader(io.StringIO(restored_cash.content.decode()))
+    }
+    assert restored_cash_rows["2026-01-06"]["CashGBP"] == "50.00000000"
+    assert restored_cash_rows["2026-01-06"]["SyntheticNAVGBP"] == "110.03000000"
+    assert restored_cash_rows["2026-01-06"]["BrokerResidualGBP"] == "0.03000000"
+
+    repaired_pie_row = (
+        b"Date,CashGBP,MarketValueGBP,SyntheticNAVGBP,ExternalFlowGBP,"
+        b"WeightedExternalFlowGBP,DailyReturn,TWRWealth,Drawdown,"
+        b"ValuationSource,ObservedAt,PerformanceStatus\n"
+        b"2026-01-07,50.00000000,63.00000000,113.00000000,0.00000000,"
+        b"0.00000000,0.000000000000,1.000000000000,0.000000000000,"
+        b"broker_native,2026-01-07T20:00:00+00:00,eligible\n"
+    )
+    buggy_v1311_metrics_only = [
+        {
+            "fetched_at": "2026-01-07T20:00:00Z",
+            "total_value_gbp": "113.00",
+            "cash_gbp": "50.03",
+            "investments_value_gbp": "63.00",
+        }
+    ]
+    kept_repaired = reconstruct_historical_nav(
+        export_path=export,
+        account={**_account(), "fetched_at": "2026-01-12T20:00:00Z"},
+        history_loader=_history,
+        previous_nav=repaired_pie_row,
+        broker_observations=buggy_v1311_metrics_only,
+    )
+    kept_rows = {
+        row["Date"]: row for row in csv.DictReader(io.StringIO(kept_repaired.content.decode()))
+    }
+    assert kept_rows["2026-01-07"]["CashGBP"] == "50.00000000"
+    assert kept_rows["2026-01-07"]["BrokerResidualGBP"] == "0.00000000"
+
+
+def test_tiered_and_flat_resolution_agree_for_same_second_conflicts_copies_and_missing_observed_at(
+    tmp_path: Path,
+) -> None:
+    export = _export(tmp_path / "export.csv")
+
+    def flat_prices(symbol: str, start, end) -> pd.DataFrame:
+        dates = pd.bdate_range(start, end)
+        if symbol == "GBPUSD=X":
+            return pd.DataFrame({"Close": 2.0, "Stock Splits": 0.0}, index=dates)
+        if symbol == "AAA":
+            return pd.DataFrame({"Close": 12.0, "Stock Splits": 0.0}, index=dates)
+        return pd.DataFrame()
+
+    v6_header = (
+        "Date,CashGBP,MarketValueGBP,SyntheticNAVGBP,ExternalFlowGBP,"
+        "WeightedExternalFlowGBP,DailyReturn,TWRWealth,Drawdown,"
+        "ValuationSource,ObservedAt,PerformanceStatus\n"
+    )
+    v6_no_observed_at = (
+        v6_header
+        + "2026-01-06,50.00000000,60.00000000,110.00000000,0.00000000,"
+        + "0.00000000,0.000000000000,1.100000000000,0.000000000000,"
+        + "broker_native,,eligible\n"
+    ).encode()
+    v6_with_observed_at = (
+        v6_header
+        + "2026-01-06,50.00000000,60.00000000,110.00000000,0.00000000,"
+        + "0.00000000,0.000000000000,1.100000000000,0.000000000000,"
+        + "broker_native,2026-01-06T20:00:00+00:00,eligible\n"
+    ).encode()
+
+    def raw_snap(ts: str, total: str) -> dict:
+        return {
+            "fetched_at_utc": ts,
+            "account_summary": {
+                "currency": "GBP",
+                "totalValue": total,
+                "cash": {"availableToTrade": "50.00", "reservedForOrders": "0", "inPies": "0"},
+                "investments": {"currentValue": "60.00"},
+            },
+        }
+
+    class _TieredStub:
+        def __init__(self, local: list[dict], fb_raw: list[dict], fb_metrics: list[dict] = ()):
+            self._local = local
+            self._fb_raw = fb_raw
+            self._fb_metrics = list(fb_metrics)
+            self.prepared: list[frozenset] = []
+
+        def local_observations(self, _day, _obs):
+            return list(self._local)
+
+        def prepare_fallback(self, dates):
+            self.prepared.append(dates)
+
+        def fallback_raw_observations(self, _day, _obs):
+            return list(self._fb_raw)
+
+        def fallback_metrics_observations(self, _day, _obs):
+            return list(self._fb_metrics)
+
+    def run_row(previous_nav: bytes, observations) -> dict[str, str]:
+        rebuilt = reconstruct_historical_nav(
+            export_path=export,
+            account={
+                **_account(),
+                "fetched_at": "2026-01-12T20:00:00Z",
+                "total_value_gbp": "110.03",
+            },
+            history_loader=flat_prices,
+            previous_nav=previous_nav,
+            broker_observations=observations,
+        )
+        return {row["Date"]: row for row in csv.DictReader(io.StringIO(rebuilt.content.decode()))}[
+            "2026-01-06"
+        ]
+
+    orig_1900_11000 = raw_snap("2026-01-06T19:00:00Z", "110.00")
+    orig_2000_11003 = raw_snap("2026-01-06T20:00:00Z", "110.03")
+    orig_2000_11000 = raw_snap("2026-01-06T20:00:00Z", "110.00")
+
+    # 1. Timestamp-less legacy row never alters retained amounts under any layout or single/pair set.
+    for obs in (
+        [orig_2000_11003],
+        [orig_1900_11000, orig_2000_11003],
+        _TieredStub(local=[orig_2000_11003], fb_raw=[orig_1900_11000]),
+        _TieredStub(local=[orig_1900_11000, orig_2000_11003], fb_raw=[orig_1900_11000]),
+        _TieredStub(local=[], fb_raw=[orig_1900_11000, orig_2000_11003]),
+    ):
+        row = run_row(v6_no_observed_at, obs)
+        assert row["SyntheticNAVGBP"] == "110.00000000"
+        assert row["BrokerResidualGBP"] == "0.00000000"
+        assert row["DailyReturn"] == "0.000000000000"
+        assert row["PerformanceStatus"] == "eligible"
+
+    # 2. Same-second conflicting originals across disk and archive preserve 110.00 identically
+    #    in both flat and tiered lookups.
+    for obs in (
+        [orig_2000_11000, orig_2000_11003],
+        _TieredStub(local=[orig_2000_11003], fb_raw=[orig_2000_11000]),
+        _TieredStub(local=[orig_2000_11000], fb_raw=[orig_2000_11003]),
+        _TieredStub(local=[orig_2000_11000, orig_2000_11003], fb_raw=[]),
+        _TieredStub(local=[], fb_raw=[orig_2000_11000, orig_2000_11003]),
+    ):
+        row = run_row(v6_with_observed_at, obs)
+        assert row["SyntheticNAVGBP"] == "110.00000000"
+        assert row["BrokerResidualGBP"] == "0.00000000"
+        assert row["DailyReturn"] == "0.000000000000"
+        assert row["PerformanceStatus"] == "eligible"
+
+    # 3. Uniquely timestamped 20:00 row with duplicate identical copies of 110.03 (plus unrelated
+    #    19:00 original) deduplicates by content identity and resolves to 110.03 / +0.03 / 0.02727%.
+    for obs in (
+        [orig_2000_11003, dict(orig_2000_11003), orig_1900_11000],
+        _TieredStub(local=[orig_2000_11003, dict(orig_2000_11003)], fb_raw=[orig_1900_11000]),
+        _TieredStub(
+            local=[orig_2000_11003],
+            fb_raw=[dict(orig_2000_11003), orig_1900_11000],
+        ),
+        _TieredStub(local=[], fb_raw=[orig_2000_11003, dict(orig_2000_11003), orig_1900_11000]),
+    ):
+        row = run_row(v6_with_observed_at, obs)
+        assert row["SyntheticNAVGBP"] == "110.03000000"
+        assert row["BrokerResidualGBP"] == "0.03000000"
+        assert row["DailyReturn"] == "0.000272727273"
+        assert row["PerformanceStatus"] == "eligible"

@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 from datetime import UTC, date, datetime
 from datetime import time as datetime_time
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from threading import Lock
@@ -35,6 +35,11 @@ from trading_max.credentials import (
     DEFAULT_CREDENTIAL_SERVICE,
     configured_credential_service,
     legacy_credential_lookup_enabled,
+)
+from trading_max.domain.broker_balance import (
+    parse_broker_decimal,
+    reconcile_broker_balance,
+    reconcile_broker_components,
 )
 from trading_max.domain.contracts import DomainModel
 
@@ -429,12 +434,11 @@ class ReconciliationResult(DomainModel):
 
 
 def _decimal(value: object) -> Decimal:
-    if isinstance(value, Decimal):
-        return value
-    text = str(value if value is not None else "0").strip().replace(",", "")
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return Decimal("0")
     try:
-        return Decimal(text or "0")
-    except InvalidOperation as exc:
+        return parse_broker_decimal(value, field="broker value")
+    except ValueError as exc:
         raise Trading212Error(f"invalid numeric broker value: {value!r}") from exc
 
 
@@ -1329,26 +1333,26 @@ def broker_snapshot_reconciliation(
         and cash == account.cash_available + account.cash_reserved_for_orders
         else Decimal("0")
     )
-    position_delta = position_value - (account.investments_value - pie_cash_in_investments)
-    position_tolerance = max(
-        Decimal("0.02"),
-        abs(account.investments_value) * Decimal("0.0005"),
+    position_check = reconcile_broker_balance(
+        position_value,
+        account.investments_value - pie_cash_in_investments,
+        tolerance_basis=account.investments_value,
     )
-    account_total_delta = cash + account.investments_value - account.total_value
-    account_total_tolerance = max(
-        Decimal("0.02"),
-        abs(account.total_value) * Decimal("0.0005"),
+    total_check = reconcile_broker_components(
+        cash,
+        account.investments_value,
+        account.total_value,
     )
     return BrokerSnapshotReconciliation(
         position_value_gbp=position_value,
         investments_value_gbp=account.investments_value,
         pie_cash_in_investments_gbp=pie_cash_in_investments,
-        position_delta_gbp=position_delta,
-        position_tolerance_gbp=position_tolerance,
-        account_total_delta_gbp=account_total_delta,
-        account_total_tolerance_gbp=account_total_tolerance,
-        positions_match_investments=abs(position_delta) <= position_tolerance,
-        cash_plus_investments_matches_total=(abs(account_total_delta) <= account_total_tolerance),
+        position_delta_gbp=position_check.delta_gbp,
+        position_tolerance_gbp=position_check.tolerance_gbp,
+        account_total_delta_gbp=total_check.delta_gbp,
+        account_total_tolerance_gbp=total_check.tolerance_gbp,
+        positions_match_investments=position_check.within_tolerance,
+        cash_plus_investments_matches_total=total_check.within_tolerance,
     )
 
 

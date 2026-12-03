@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import csv
 import io
-import math
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+from trading_max.domain.broker_balance import (
+    format_broker_decimal,
+    parse_broker_decimal,
+    reconcile_broker_components,
+)
 
 
 def _utc_time(value: str) -> datetime:
@@ -19,10 +25,11 @@ def append_valuation(
     text: str,
     *,
     date: str,
-    value: float,
-    cash: float = 0.0,
-    invested: float = 0.0,
+    value: float | Decimal | str,
+    cash: float | Decimal | str | None = None,
+    invested: float | Decimal | str | None = None,
     observed_at: str | None = None,
+    validate_components: bool = False,
 ) -> bytes:
     """Replace the same-day point or append one new point.
 
@@ -31,8 +38,25 @@ def append_valuation(
     state or reconstruct the dated ledger before using that path.
     """
 
-    if not math.isfinite(value) or value <= 0:
+    value_dec = parse_broker_decimal(value, field="current NAV")
+    if value_dec <= 0:
         raise ValueError("current NAV must be positive and finite")
+    explicit_components = cash is not None and invested is not None
+    cash_dec = parse_broker_decimal(cash, field="cash") if cash is not None else Decimal("0")
+    invested_dec = (
+        parse_broker_decimal(invested, field="invested") if invested is not None else Decimal("0")
+    )
+    if explicit_components:
+        balance = reconcile_broker_components(cash_dec, invested_dec, value_dec)
+        if validate_components and not balance.within_tolerance:
+            raise ValueError(
+                "broker valuation components do not reconcile: "
+                f"delta={balance.delta_gbp}; tolerance={balance.tolerance_gbp}"
+            )
+        residual_dec = balance.residual_gbp
+    else:
+        residual_dec = Decimal("0")
+    value_float = float(value_dec)
     reader = csv.DictReader(io.StringIO(text))
     fieldnames = list(reader.fieldnames or [])
     original = list(reader)
@@ -48,6 +72,7 @@ def append_valuation(
         "CashGBP",
         "MarketValueGBP",
         "SyntheticNAVGBP",
+        "BrokerResidualGBP",
         "ExternalFlowGBP",
         "WeightedExternalFlowGBP",
         "DailyReturn",
@@ -83,7 +108,7 @@ def append_valuation(
     )
     denominator = previous_nav + weighted_flow if previous_nav else None
     daily_return = (
-        (value - previous_nav - external_flow) / denominator
+        (value_float - previous_nav - external_flow) / denominator
         if previous_nav and denominator and denominator > 0 and performance_eligible
         else None
     )
@@ -94,9 +119,10 @@ def append_valuation(
         {
             **same_day,
             "Date": date,
-            "CashGBP": f"{cash:.8f}",
-            "MarketValueGBP": f"{invested:.8f}",
-            "SyntheticNAVGBP": f"{value:.8f}",
+            "CashGBP": format_broker_decimal(cash_dec),
+            "MarketValueGBP": format_broker_decimal(invested_dec),
+            "SyntheticNAVGBP": format_broker_decimal(value_dec),
+            "BrokerResidualGBP": format_broker_decimal(residual_dec),
             "ExternalFlowGBP": f"{external_flow:.8f}",
             "WeightedExternalFlowGBP": f"{weighted_flow:.8f}",
             "DailyReturn": (f"{daily_return:.12f}" if daily_return is not None else ""),

@@ -389,6 +389,93 @@ def test_snapshot_rejects_non_numeric_cash_component() -> None:
         snapshot_from_payload("invest", "live", payload)
 
 
+@pytest.mark.parametrize(
+    ("total", "cash", "invested", "position", "expected_delta"),
+    [
+        ("10.00", "1.05", "8.97", "8.97", Decimal("0.02")),
+        ("10.00", "1.01", "8.97", "8.97", Decimal("-0.02")),
+        ("100.00", "40.05", "60.00", "60.00", Decimal("0.05")),
+        ("100.00", "39.95", "60.00", "60.00", Decimal("-0.05")),
+        ("200.00", "10.10", "190.00", "190.00", Decimal("0.10")),
+        ("110.03", "50.00", "60.00", "60.00", Decimal("-0.03")),
+    ],
+)
+def test_snapshot_accepts_exact_two_pence_and_relative_boundaries(
+    total: str,
+    cash: str,
+    invested: str,
+    position: str,
+    expected_delta: Decimal,
+) -> None:
+    payload = _snapshot_payload(position_value=position)
+    summary = payload["account_summary"]
+    assert isinstance(summary, dict)
+    summary["investments"]["currentValue"] = invested  # type: ignore[index]
+    _summary_with_cash(payload, total, availableToTrade=cash)
+
+    snapshot = snapshot_from_payload("invest", "live", payload)
+    reconciliation = broker_snapshot_reconciliation(snapshot)
+
+    assert snapshot.account.total_value == Decimal(total)
+    assert reconciliation.account_total_delta_gbp == expected_delta
+    assert reconciliation.cash_plus_investments_matches_total is True
+
+
+@pytest.mark.parametrize(
+    ("total", "cash", "invested", "position"),
+    [
+        ("10.00", "1.0501", "8.97", "8.97"),
+        ("10.00", "1.0099", "8.97", "8.97"),
+        ("100.00", "40.0501", "60.00", "60.00"),
+        ("100.00", "39.9499", "60.00", "60.00"),
+        ("200.00", "10.1001", "190.00", "190.00"),
+    ],
+)
+def test_snapshot_rejects_just_beyond_two_pence_or_relative_boundary(
+    total: str,
+    cash: str,
+    invested: str,
+    position: str,
+) -> None:
+    payload = _snapshot_payload(position_value=position)
+    summary = payload["account_summary"]
+    assert isinstance(summary, dict)
+    summary["investments"]["currentValue"] = invested  # type: ignore[index]
+    _summary_with_cash(payload, total, availableToTrade=cash)
+
+    with pytest.raises(Trading212Error, match=r"cash_plus_investments_matches_total.*False"):
+        snapshot_from_payload("invest", "live", payload)
+
+
+@pytest.mark.parametrize(
+    ("invested", "position", "accepted"),
+    [
+        ("10.00", "10.02", True),
+        ("10.00", "10.0201", False),
+        ("100.00", "100.05", True),
+        ("100.00", "100.0501", False),
+    ],
+)
+def test_snapshot_position_boundaries_match_shared_decimal_tolerance(
+    invested: str,
+    position: str,
+    accepted: bool,
+) -> None:
+    payload = _snapshot_payload(position_value=position)
+    summary = payload["account_summary"]
+    assert isinstance(summary, dict)
+    summary["investments"]["currentValue"] = invested  # type: ignore[index]
+    _summary_with_cash(payload, invested, availableToTrade="0.00")
+
+    if accepted:
+        assert broker_snapshot_reconciliation(
+            snapshot_from_payload("invest", "live", payload)
+        ).positions_match_investments
+    else:
+        with pytest.raises(Trading212Error, match=r"positions_match_investments.*False"):
+            snapshot_from_payload("invest", "live", payload)
+
+
 def test_reconciliation_deduplicates_export_rows_and_uses_isin_identity() -> None:
     rows = [
         {
