@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import secrets
 import socket
+import stat
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, Literal, get_args
 
 from trading_max.domain.contracts import (
@@ -19,9 +22,23 @@ from trading_max.domain.contracts import (
     StageStatus,
 )
 
+from .durable_files import atomic_bytes
 from .sqlite import SqliteDatabase
+from .sqlite_version import (
+    SqliteRuntimeInfo,
+    evaluate_sqlite_version,
+    get_sqlite_runtime_info,
+)
 
+LOGGER = logging.getLogger(__name__)
 LIVE_LANE_WORKER_VERSION = "durable-worker-lanes-v1"
+_WORKER_SQLITE_FILENAME = "worker-sqlite.json"
+_MAX_WORKER_SQLITE_BYTES = 64 * 1024
+_WORKER_HEARTBEAT_MAX_AGE_SECONDS = 120
+_MAX_TELEMETRY_VERSION_CHARS = 64
+_MAX_TELEMETRY_SOURCE_ID_CHARS = 512
+_LIVE_WORKER_STATUSES = frozenset({"starting", "idle", "running"})
+_TELEMETRY_ERRORS = (OSError, ValueError, TypeError, RecursionError)
 
 
 @dataclass(frozen=True, slots=True)
@@ -459,6 +476,188 @@ class SqliteJobQueue:
             "last_success_at": _parse(latest["finished_at"] if latest else None),
         }
 
+    def _worker_sqlite_path(self) -> Path:
+        return self.database.path.parent / "runtime" / _WORKER_SQLITE_FILENAME
+
+    @staticmethod
+    def _read_worker_sqlite_map(path: Path) -> dict[str, dict[str, Any]]:
+        try:
+            if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+                return {}
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            flags |= getattr(os, "O_BINARY", 0)
+            with os.fdopen(os.open(path, flags), "rb") as stream:
+                file_stat = os.fstat(stream.fileno())
+                if (
+                    not stat.S_ISREG(file_stat.st_mode)
+                    or file_stat.st_size > _MAX_WORKER_SQLITE_BYTES
+                ):
+                    return {}
+                raw = stream.read(_MAX_WORKER_SQLITE_BYTES + 1)
+            if len(raw) > _MAX_WORKER_SQLITE_BYTES:
+                return {}
+            payload = json.loads(raw.decode("utf-8"))
+        except _TELEMETRY_ERRORS:
+            return {}
+        if not isinstance(payload, dict) or payload.get("schema") != 1:
+            return {}
+        workers = payload.get("workers")
+        if not isinstance(workers, dict):
+            return {}
+        return {
+            worker_id: entry
+            for worker_id, entry in workers.items()
+            if isinstance(worker_id, str) and isinstance(entry, dict)
+        }
+
+    @staticmethod
+    def _serialize_worker_sqlite_map(workers: Mapping[str, Mapping[str, Any]]) -> bytes:
+        return json.dumps(
+            {"schema": 1, "workers": workers},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+
+    @classmethod
+    def _encode_worker_sqlite_map(
+        cls,
+        workers: dict[str, dict[str, Any]],
+        priority_order: Sequence[str],
+        *,
+        max_bytes: int = _MAX_WORKER_SQLITE_BYTES,
+    ) -> bytes:
+        encoded = cls._serialize_worker_sqlite_map(workers)
+        if len(encoded) <= max_bytes:
+            return encoded
+        lo = 0
+        hi = len(priority_order)
+        best = cls._serialize_worker_sqlite_map({})
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            subset = {wid: workers[wid] for wid in priority_order[:mid] if wid in workers}
+            candidate = cls._serialize_worker_sqlite_map(subset)
+            if len(candidate) <= max_bytes:
+                best = candidate
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        return best
+
+    def _record_worker_sqlite_state(
+        self,
+        *,
+        worker_id: str,
+        pid: int,
+        started_at: str,
+        info: SqliteRuntimeInfo,
+        live_rows: Sequence[Any],
+        reference_time: datetime,
+    ) -> None:
+        path = self._worker_sqlite_path()
+        try:
+            if path.parent.is_symlink() or path.is_symlink():
+                raise ValueError("worker sqlite state path must not be a symlink")
+            try:
+                existing = self._read_worker_sqlite_map(path)
+            except _TELEMETRY_ERRORS:
+                existing = {}
+
+            active_by_id: dict[str, Any] = {}
+            for row in live_rows:
+                if row["status"] not in _LIVE_WORKER_STATUSES:
+                    continue
+                last_seen = _parse(row["last_seen_at"])
+                if last_seen is None:
+                    continue
+                age_seconds = max(0.0, (reference_time - last_seen).total_seconds())
+                if age_seconds > _WORKER_HEARTBEAT_MAX_AGE_SECONDS:
+                    continue
+                active_by_id[row["worker_id"]] = row
+
+            workers: dict[str, dict[str, Any]] = {}
+            for wid, row in active_by_id.items():
+                if wid == worker_id:
+                    continue
+                entry = existing.get(wid)
+                if not isinstance(entry, dict):
+                    continue
+                version = entry.get("version")
+                source_id = entry.get("source_id")
+                if (
+                    entry.get("worker_id") != wid
+                    or type(entry.get("pid")) is not int
+                    or entry.get("pid") != row["pid"]
+                    or entry.get("started_at") != row["started_at"]
+                    or not isinstance(version, str)
+                    or not isinstance(source_id, str)
+                    or len(version) > _MAX_TELEMETRY_VERSION_CHARS
+                    or len(source_id) > _MAX_TELEMETRY_SOURCE_ID_CHARS
+                ):
+                    continue
+                workers[wid] = {
+                    "worker_id": wid,
+                    "pid": entry["pid"],
+                    "started_at": entry["started_at"],
+                    "version": version,
+                    "source_id": source_id,
+                }
+
+            workers[worker_id] = {
+                "worker_id": worker_id,
+                "pid": pid,
+                "started_at": started_at,
+                "version": info.version,
+                "source_id": info.source_id,
+            }
+            primary_worker_id = next(iter(active_by_id), None)
+            priority_order: list[str] = []
+            if primary_worker_id and primary_worker_id in workers:
+                priority_order.append(primary_worker_id)
+            if worker_id in workers and worker_id not in priority_order:
+                priority_order.append(worker_id)
+            for wid in active_by_id:
+                if wid in workers and wid not in priority_order:
+                    priority_order.append(wid)
+
+            encoded = self._encode_worker_sqlite_map(workers, priority_order)
+            atomic_bytes(path, encoded)
+        except _TELEMETRY_ERRORS:
+            # Process telemetry must never stop or block worker startup.
+            LOGGER.warning("failed to record worker sqlite identity", exc_info=True)
+
+    def _read_worker_sqlite_status(self, row: Any) -> dict[str, object] | None:
+        path = self._worker_sqlite_path()
+        try:
+            workers = self._read_worker_sqlite_map(path)
+            entry = workers.get(row["worker_id"])
+            if not isinstance(entry, dict):
+                return None
+            pid = row["pid"]
+            started_at = row["started_at"]
+            if (
+                entry.get("worker_id") != row["worker_id"]
+                or pid is None
+                or type(entry.get("pid")) is not int
+                or entry.get("pid") != pid
+                or not isinstance(started_at, str)
+                or not started_at
+                or entry.get("started_at") != started_at
+            ):
+                return None
+            version = entry.get("version")
+            source_id = entry.get("source_id")
+            if (
+                not isinstance(version, str)
+                or not isinstance(source_id, str)
+                or len(version) > _MAX_TELEMETRY_VERSION_CHARS
+                or len(source_id) > _MAX_TELEMETRY_SOURCE_ID_CHARS
+            ):
+                return None
+            return evaluate_sqlite_version(version, source_id).to_dict()
+        except _TELEMETRY_ERRORS:
+            return None
+
     def register_worker(
         self,
         worker_id: str,
@@ -466,11 +665,22 @@ class SqliteJobQueue:
         worker_version: str,
         pid: int | None = None,
         host: str | None = None,
+        sqlite_info: SqliteRuntimeInfo | None = None,
     ) -> None:
         """Register a worker process without exposing any credentials."""
 
-        now = _iso(_now())
+        instant = _now()
+        now = _iso(instant)
+        info = sqlite_info or get_sqlite_runtime_info()
+        resolved_pid = pid if pid is not None else os.getpid()
+        resolved_host = host or socket.gethostname()
         with self.database.transaction(immediate=True) as connection:
+            previous = connection.execute(
+                "SELECT started_at FROM worker_heartbeats WHERE worker_id = ?",
+                (worker_id,),
+            ).fetchone()
+            if previous is not None and previous["started_at"] == now:
+                now = _iso(instant + timedelta(microseconds=1))
             connection.execute(
                 "INSERT INTO worker_heartbeats "
                 "(worker_id, status, started_at, last_seen_at, "
@@ -485,9 +695,25 @@ class SqliteJobQueue:
                     now,
                     now,
                     worker_version,
-                    pid if pid is not None else os.getpid(),
-                    host or socket.gethostname(),
+                    resolved_pid,
+                    resolved_host,
                 ),
+            )
+            live_rows = connection.execute(
+                "SELECT worker_id, status, started_at, last_seen_at, pid "
+                "FROM worker_heartbeats "
+                "WHERE status IN ('starting', 'idle', 'running') "
+                "ORDER BY CASE WHEN worker_id LIKE '%-analysis' OR worker_id LIKE '%-live' "
+                "THEN 1 ELSE 0 END, "
+                "last_seen_at DESC, worker_id ASC"
+            ).fetchall()
+            self._record_worker_sqlite_state(
+                worker_id=worker_id,
+                pid=resolved_pid,
+                started_at=now,
+                info=info,
+                live_rows=live_rows,
+                reference_time=instant,
             )
 
     def heartbeat_worker(
@@ -516,7 +742,9 @@ class SqliteJobQueue:
             # remain best-effort and must never mask the original error.
             return
 
-    def worker_health(self, *, max_age_seconds: int = 120) -> dict[str, Any] | None:
+    def worker_health(
+        self, *, max_age_seconds: int = _WORKER_HEARTBEAT_MAX_AGE_SECONDS
+    ) -> dict[str, Any] | None:
         with self.database.read() as connection:
             row = connection.execute(
                 "SELECT * FROM worker_heartbeats "
@@ -541,11 +769,13 @@ class SqliteJobQueue:
             return max(0.0, (now - last_seen).total_seconds()) if last_seen is not None else None
 
         def healthy(heartbeat: Any) -> bool:
-            if heartbeat is None or heartbeat["status"] not in {"starting", "idle", "running"}:
+            if heartbeat is None or heartbeat["status"] not in _LIVE_WORKER_STATUSES:
                 return False
             seconds = age(heartbeat)
             return seconds is not None and seconds <= max_age_seconds
 
+        row_healthy = healthy(row)
+        sqlite_status = self._read_worker_sqlite_status(row) if row_healthy else None
         result = {
             "worker_id": row["worker_id"],
             "status": row["status"],
@@ -556,7 +786,8 @@ class SqliteJobQueue:
             "pid": row["pid"],
             "host": row["host"],
             "age_seconds": age(row),
-            "healthy": healthy(row),
+            "healthy": row_healthy,
+            "sqlite": sqlite_status,
         }
         if row["worker_version"] == LIVE_LANE_WORKER_VERSION:
             result["live_status"] = live["status"] if live is not None else "missing"

@@ -11,6 +11,7 @@ import argparse
 import errno
 import fcntl
 import hashlib
+import importlib.util
 import json
 import logging
 import os
@@ -20,6 +21,7 @@ import shutil
 import signal
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -261,6 +263,32 @@ def atomic_write(path: Path, content: bytes, mode: int = 0o600) -> None:
         Path(temporary).unlink(missing_ok=True)
 
 
+def _load_sqlite_policy(candidate: Path):
+    """Load the shared SQLite gate policy from the verified candidate checkout."""
+    candidate_path = candidate / "backend/src/trading_max/infrastructure/sqlite_version.py"
+    repo_path = (
+        Path(__file__).resolve().parents[2]
+        / "backend/src/trading_max/infrastructure/sqlite_version.py"
+    )
+    module_path = candidate_path if candidate_path.is_file() else repo_path
+    if not module_path.is_file():
+        raise RuntimeError("SQLite version policy module is missing from candidate")
+    if not candidate_path.is_file():
+        existing = sys.modules.get("trading_max.infrastructure.sqlite_version")
+        if existing is not None:
+            return existing
+    spec = importlib.util.spec_from_file_location(
+        "trading_max_candidate_sqlite_version",
+        module_path,
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Could not load SQLite version policy module")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def point_app(app: Path, release: Path) -> None:
     """Replace a symlink, never recursively copy over a running build."""
     if not release.is_dir():
@@ -302,6 +330,7 @@ class Deployment:
         self.cutover_started = False
         self.started_services: list[str] = []
         self.backup_manifest: str | None = None
+        self.sqlite_runtime: dict[str, object] | None = None
 
     def run(
         self,
@@ -340,6 +369,7 @@ class Deployment:
                         "backupManifest": getattr(self, "backup_manifest", None),
                         "backupCheckpoint": getattr(self, "backup_checkpoint", None),
                         "backgroundBackup": getattr(self, "background_backup", None),
+                        "sqlite": getattr(self, "sqlite_runtime", None),
                     },
                     indent=2,
                 )
@@ -347,6 +377,16 @@ class Deployment:
             ).encode(),
         )
         LOGGER.info("%s: %s", phase, self.target)
+
+    def validate_sqlite_runtime(self) -> None:
+        """Fail closed before cutover if the candidate interpreter links an affected SQLite."""
+        policy = _load_sqlite_policy(self.candidate)
+        info = policy.check_python_sqlite(
+            self.candidate / ".venv/bin/python",
+            runner=self.run,
+        )
+        self.sqlite_runtime = info.to_dict()
+        LOGGER.info("verified candidate SQLite %s (%s)", info.version, info.source_id)
 
     def build(self) -> None:
         if self.run("git", "status", "--porcelain", cwd=self.active, capture=True).stdout.strip():
@@ -367,6 +407,7 @@ class Deployment:
         )
         self.environment["PATH"] = str(node.parent) + os.pathsep + self.environment.get("PATH", "")
         self.run("uv", "sync", "--all-packages", "--no-dev", "--frozen", cwd=self.candidate)
+        self.validate_sqlite_runtime()
         LOGGER.info("sign-in helper: running npm run oauth:install (--ignore-scripts)")
         self.run("npm", "run", "oauth:install", cwd=self.candidate)
         rebuild_allowlisted_packages(
@@ -685,7 +726,13 @@ def main() -> int:
             deployment.rollback()
         else:
             deployment = Deployment(args.target, service, app, state)
-            deployment.execute()
+            try:
+                deployment.execute()
+            except RuntimeError as error:
+                if type(error).__name__ in {"SqliteGateError", "SqliteProbeError"}:
+                    LOGGER.error("%s", error)
+                    return 1
+                raise
     return 0
 
 

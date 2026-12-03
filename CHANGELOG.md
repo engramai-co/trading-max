@@ -4,6 +4,16 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.10] - 2026-12-03
+
+### Added
+
+- The health response reports the SQLite library version and source ID used by the API and by each live worker. The desktop App runtime status reports its own. A worker that has stopped or not reported recently shows no SQLite details.
+
+### Security
+
+- Deployments and desktop payload builds stop before switching when the target Python links an SQLite version affected by the WAL reset bug (3.7.0 to 3.51.2). Version 3.51.3 and later, and the official 3.44.6 and 3.50.7 backports, are accepted. The running service only reports the version and never refuses to start because of it.
+
 ## [1.97.9] - 2026-12-03
 
 ### Fixed

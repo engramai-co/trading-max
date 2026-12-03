@@ -5644,15 +5644,13 @@ export interface components {
              * @default trading_max-api
              */
             service: string;
+            sqlite?: components["schemas"]["SqliteRuntimeStatus"] | null;
             /**
              * Status
              * @enum {string}
              */
             status: "ok" | "degraded";
-            /** Worker */
-            worker?: {
-                [key: string]: unknown;
-            } | null;
+            worker?: components["schemas"]["WorkerHealth"] | null;
             /** Writeauthenabled */
             writeAuthEnabled: boolean;
         };
@@ -7864,15 +7862,13 @@ export interface components {
              * @default trading_max-api
              */
             service: string;
+            sqlite?: components["schemas"]["SqliteRuntimeStatus"] | null;
             /**
              * Status
              * @enum {string}
              */
             status: "ready" | "degraded" | "not_ready";
-            /** Worker */
-            worker?: {
-                [key: string]: unknown;
-            } | null;
+            worker?: components["schemas"]["WorkerHealth"] | null;
         };
         /** ReadingEvent */
         ReadingEvent: {
@@ -10256,6 +10252,25 @@ export interface components {
              */
             unit: "currency" | "shares";
         };
+        /** SqliteRuntimeStatus */
+        SqliteRuntimeStatus: {
+            /** Allowed */
+            allowed: boolean;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "minimum_version_met" | "official_backport" | "affected_version" | "unparsable_version";
+            /** Sourceid */
+            sourceId: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "backport" | "affected" | "unparsable";
+            /** Version */
+            version: string;
+        };
         /**
          * StageStatus
          * @enum {string}
@@ -11442,6 +11457,39 @@ export interface components {
             day: string;
             /** Startday */
             startDay: string;
+        };
+        /**
+         * WorkerHealth
+         * @description Read-only heartbeat status for the embedded or external worker.
+         */
+        WorkerHealth: {
+            /** Age Seconds */
+            age_seconds?: number | null;
+            /** Current Job Id */
+            current_job_id?: string | null;
+            /** Healthy */
+            healthy: boolean;
+            /** Host */
+            host?: string | null;
+            /** Last Seen At */
+            last_seen_at?: string | null;
+            /** Live Healthy */
+            live_healthy?: boolean | null;
+            /** Live Status */
+            live_status?: string | null;
+            /** Pid */
+            pid?: number | null;
+            sqlite?: components["schemas"]["SqliteRuntimeStatus"] | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Worker Id */
+            worker_id?: string | null;
+            /** Worker Version */
+            worker_version?: string | null;
+        } & {
+            [key: string]: unknown;
         };
         /** WorkspaceConfirmation */
         WorkspaceConfirmation: {

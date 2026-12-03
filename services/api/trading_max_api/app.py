@@ -22,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.requests import Request
 from trading_max import __version__ as trading_max_version
-from trading_max.infrastructure import SqliteDatabase
+from trading_max.infrastructure import SqliteDatabase, get_sqlite_runtime_info
 from trading_max.infrastructure.eodhd_index_prices import EodhdIndexPrices
 from trading_max.infrastructure.sector_universe import SectorUniverseProvider
 from trading_max.infrastructure.shared_market_prices import SharedMarketPrices
@@ -542,6 +542,18 @@ def create_app(
                 if not shutdown_event.is_set():
                     report_bootstrap_error(exc)
 
+        sqlite_info = get_sqlite_runtime_info()
+        sqlite_log = logger.info if sqlite_info.allowed else logger.warning
+        sqlite_log(
+            "api sqlite runtime",
+            extra={
+                "sqlite_version": sqlite_info.version,
+                "sqlite_source_id": sqlite_info.source_id,
+                "sqlite_status": sqlite_info.status,
+                "sqlite_allowed": sqlite_info.allowed,
+                "sqlite_reason": sqlite_info.reason,
+            },
+        )
         bootstrap_worker = None
         try:
             manifest = store.ensure_bootstrap()

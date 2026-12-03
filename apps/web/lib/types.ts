@@ -223,7 +223,13 @@ export type HealthWorker = {
   host: string | null;
   age_seconds: number | null;
   healthy: boolean;
+  live_status?: string | null;
+  live_healthy?: boolean | null;
+  /** Absent from services that predate SQLite runtime reporting. */
+  sqlite?: SqliteRuntimeStatus | null;
 };
+
+export type SqliteRuntimeStatus = ApiSchemas["SqliteRuntimeStatus"];
 
 export type HealthResponse = {
   eventRefreshes?: ApiSchemas["EventRefreshHealth"][];
@@ -236,6 +242,7 @@ export type HealthResponse = {
   queue: HealthQueue;
   worker: HealthWorker | null;
   artifactAgeSeconds: number | null;
+  sqlite?: SqliteRuntimeStatus | null;
 };
 
 export type BackupFreshness = ApiSchemas["BackupFreshness"];
@@ -248,6 +255,7 @@ export type ReadinessResponse = {
   bootstrapError: string | null;
   worker: HealthWorker | null;
   queue: HealthQueue;
+  sqlite?: SqliteRuntimeStatus | null;
 };
 
 export type HealthProbeScope =

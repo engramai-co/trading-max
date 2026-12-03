@@ -71,3 +71,116 @@ def test_openapi_describes_both_assistant_tiers() -> None:
     candidate = schemas["AssistantModelRegistration"]
     assert set(candidate["properties"]) == {"model", "expectedRevision"}
     assert candidate["additionalProperties"] is False
+
+
+def test_openapi_models_worker_heartbeat_and_sqlite_runtime_contract() -> None:
+    from services.api.trading_max_api.models import HealthResponse, ReadinessResponse
+
+    contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
+    schemas = contract["components"]["schemas"]
+    worker_schema = schemas["WorkerHealth"]
+    assert worker_schema["additionalProperties"] is True
+    assert {
+        "worker_id",
+        "status",
+        "started_at",
+        "last_seen_at",
+        "current_job_id",
+        "worker_version",
+        "pid",
+        "host",
+        "age_seconds",
+        "healthy",
+        "live_status",
+        "live_healthy",
+        "sqlite",
+    } <= worker_schema["properties"].keys()
+    assert worker_schema["properties"]["sqlite"] == {
+        "anyOf": [
+            {"$ref": "#/components/schemas/SqliteRuntimeStatus"},
+            {"type": "null"},
+        ]
+    }
+    assert schemas["HealthResponse"]["properties"]["worker"] == {
+        "anyOf": [
+            {"$ref": "#/components/schemas/WorkerHealth"},
+            {"type": "null"},
+        ]
+    }
+    assert schemas["ReadinessResponse"]["properties"]["worker"] == {
+        "anyOf": [
+            {"$ref": "#/components/schemas/WorkerHealth"},
+            {"type": "null"},
+        ]
+    }
+    assert set(schemas["SqliteRuntimeStatus"]["properties"]) == {
+        "version",
+        "sourceId",
+        "status",
+        "allowed",
+        "reason",
+    }
+
+    legacy_payload = {
+        "status": "ok",
+        "service": "trading_max-api",
+        "latestRunId": "run-1",
+        "bootstrapError": None,
+        "activeJobId": None,
+        "writeAuthEnabled": False,
+        "queue": {"queued": 0},
+        "worker": {
+            "worker_id": "legacy-worker",
+            "status": "idle",
+            "started_at": "2026-12-01T00:00:00+00:00",
+            "last_seen_at": "2026-12-01T00:01:00+00:00",
+            "current_job_id": None,
+            "worker_version": "durable-worker-v1",
+            "pid": 123,
+            "host": "synthetic-host",
+            "age_seconds": 1.0,
+            "healthy": True,
+            "legacy_extra": "kept",
+        },
+        "artifactAgeSeconds": 5.0,
+    }
+    legacy_health = HealthResponse.model_validate(legacy_payload)
+    assert legacy_health.sqlite is None
+    assert legacy_health.worker is not None
+    assert legacy_health.worker.sqlite is None
+    assert legacy_health.worker.legacy_extra == "kept"
+
+    mixed_readiness = ReadinessResponse.model_validate(
+        {
+            "status": "ready",
+            "service": "trading_max-api",
+            "latestRunId": "run-1",
+            "bootstrapError": None,
+            "queue": {"queued": 0},
+            "sqlite": {
+                "version": "3.53.1",
+                "sourceId": "2026-04-09 00:00:00 synthetic-api",
+                "status": "ok",
+                "allowed": True,
+                "reason": "minimum_version_met",
+            },
+            "worker": {
+                **legacy_payload["worker"],
+                "sqlite": {
+                    "version": "3.50.4",
+                    "sourceId": "2025-07-30 19:33:53 synthetic-worker",
+                    "status": "affected",
+                    "allowed": False,
+                    "reason": "affected_version",
+                },
+            },
+        }
+    )
+    assert mixed_readiness.sqlite is not None
+    assert mixed_readiness.worker is not None
+    assert mixed_readiness.worker.sqlite is not None
+    assert mixed_readiness.sqlite.version == "3.53.1"
+    assert mixed_readiness.worker.sqlite.version == "3.50.4"
+    dumped = mixed_readiness.model_dump(mode="json")
+    assert dumped["sqlite"]["sourceId"] == "2026-04-09 00:00:00 synthetic-api"
+    assert dumped["worker"]["sqlite"]["sourceId"] == "2025-07-30 19:33:53 synthetic-worker"

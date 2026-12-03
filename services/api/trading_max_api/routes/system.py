@@ -24,7 +24,7 @@ from trading_max.backup_repository import (
     parse_bounded_utc,
     read_background_status,
 )
-from trading_max.infrastructure import SnapshotIntegrityError
+from trading_max.infrastructure import SnapshotIntegrityError, get_sqlite_runtime_info
 from trading_max.physical_recovery import latest_verified_manifest
 from trading_max.research.calendars.refresh import MACRO_KEY, MACRO_STATUS_KEY
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
@@ -58,7 +58,13 @@ from ..dashboard_models import (
 from ..etf_snapshot import read_etf_detail, read_etf_portfolio
 from ..history_projection import HistoryRange, HistoryScope, project_intraday, scope_points
 from ..history_reader import HistorySnapshot, daily_nav
-from ..models import BackupFreshness, HealthResponse, ReadinessResponse, SnapshotManifest
+from ..models import (
+    BackupFreshness,
+    HealthResponse,
+    ReadinessResponse,
+    SnapshotManifest,
+    SqliteRuntimeStatus,
+)
 from ..projections.broker import positions_observed_at
 from ..projections.day_change import within_trading_days
 from ..projections.values import number_value
@@ -360,6 +366,17 @@ def _event_health(store, latest):
     return result
 
 
+def _sqlite_runtime_status() -> SqliteRuntimeStatus:
+    info = get_sqlite_runtime_info()
+    return SqliteRuntimeStatus(
+        version=info.version,
+        source_id=info.source_id,
+        status=info.status,
+        allowed=info.allowed,
+        reason=info.reason,
+    )
+
+
 @router.get("/health", response_model=HealthResponse)
 def health(request: Request) -> HealthResponse:
     store = app_service(request, "store")
@@ -384,6 +401,7 @@ def health(request: Request) -> HealthResponse:
         worker=worker_health,
         artifact_age_seconds=artifact_age,
         event_refreshes=_event_health(store, latest),
+        sqlite=_sqlite_runtime_status(),
     )
 
 
@@ -484,6 +502,7 @@ def readiness(request: Request) -> ReadinessResponse:
         backup_freshness=backup_freshness(
             getattr(app_service(request, "settings"), "backup_repository", None), datetime.now(UTC)
         ),
+        sqlite=_sqlite_runtime_status(),
     )
 
 

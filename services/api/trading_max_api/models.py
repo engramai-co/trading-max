@@ -214,6 +214,39 @@ class EventRefreshHealth(ApiModel):
     failures: list[EventRefreshFailure] = Field(default_factory=list)
 
 
+class SqliteRuntimeStatus(ApiModel):
+    version: str
+    source_id: str
+    status: Literal["ok", "backport", "affected", "unparsable"]
+    allowed: bool
+    reason: Literal[
+        "minimum_version_met",
+        "official_backport",
+        "affected_version",
+        "unparsable_version",
+    ]
+
+
+class WorkerHealth(BaseModel):
+    """Read-only heartbeat status for the embedded or external worker."""
+
+    model_config = ConfigDict(extra="allow")
+
+    worker_id: str | None = None
+    status: str | None = None
+    started_at: datetime | None = None
+    last_seen_at: datetime | None = None
+    current_job_id: str | None = None
+    worker_version: str | None = None
+    pid: int | None = None
+    host: str | None = None
+    age_seconds: float | None = None
+    healthy: bool
+    live_status: str | None = None
+    live_healthy: bool | None = None
+    sqlite: SqliteRuntimeStatus | None = None
+
+
 class HealthResponse(ApiModel):
     event_refreshes: list[EventRefreshHealth] = Field(default_factory=list)
     status: Literal["ok", "degraded"]
@@ -223,8 +256,9 @@ class HealthResponse(ApiModel):
     active_job_id: str | None = None
     write_auth_enabled: bool
     queue: dict[str, Any] = Field(default_factory=dict)
-    worker: dict[str, Any] | None = None
+    worker: WorkerHealth | None = None
     artifact_age_seconds: float | None = None
+    sqlite: SqliteRuntimeStatus | None = None
 
 
 class BackupFreshness(ApiModel):
@@ -238,9 +272,10 @@ class ReadinessResponse(ApiModel):
     service: str = "trading_max-api"
     latest_run_id: str | None = None
     bootstrap_error: str | None = None
-    worker: dict[str, Any] | None = None
+    worker: WorkerHealth | None = None
     queue: dict[str, Any] = Field(default_factory=dict)
     backup_freshness: BackupFreshness | None = None
+    sqlite: SqliteRuntimeStatus | None = None
 
 
 class JobList(ApiModel):

@@ -47,12 +47,16 @@ _RESERVED = {
 class JsonFormatter(logging.Formatter):
     """Render records as single-line JSON with structured extras preserved."""
 
+    def __init__(self, service_name: str = SERVICE_NAME) -> None:
+        super().__init__()
+        self.service_name = service_name
+
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, object] = {
             "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
-            "service": SERVICE_NAME,
+            "service": self.service_name,
             "message": record.getMessage(),
         }
         for key, value in record.__dict__.items():
@@ -81,6 +85,8 @@ def configure_logging(
     log_directory: Path | None = None,
     max_bytes: int = 16 * 1024 * 1024,
     backup_count: int = 5,
+    service_name: str = SERVICE_NAME,
+    log_filename: str = "trading-max-api.jsonl",
 ) -> logging.Logger:
     """Install the JSON console handler plus a size-bounded rotating file."""
     resolved_level = (level or os.environ.get("TRADING_MAX_LOG_LEVEL") or "INFO").upper()
@@ -92,7 +98,7 @@ def configure_logging(
             root.removeHandler(handler)
             handler.close()
 
-    formatter = JsonFormatter()
+    formatter = JsonFormatter(service_name=service_name)
 
     console = logging.StreamHandler()
     console.setFormatter(formatter)
@@ -103,7 +109,7 @@ def configure_logging(
     try:
         directory.mkdir(parents=True, exist_ok=True)
         rotating = logging.handlers.RotatingFileHandler(
-            directory / "trading-max-api.jsonl",
+            directory / log_filename,
             maxBytes=max_bytes,
             backupCount=backup_count,
             encoding="utf-8",
@@ -123,4 +129,4 @@ def configure_logging(
         logger.handlers.clear()
         logger.propagate = True
 
-    return logging.getLogger(SERVICE_NAME)
+    return logging.getLogger(service_name)
