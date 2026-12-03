@@ -271,6 +271,15 @@ def _valid_result(result: object, checkpoint_id: str, created_at: str) -> bool:
         return False
 
 
+def _valid_skipped_files(value: object) -> bool:
+    if value is None:
+        return True
+    return isinstance(value, dict) and all(
+        isinstance(name, str) and isinstance(entry, dict) and isinstance(entry.get("reason"), str)
+        for name, entry in value.items()
+    )
+
+
 def has_verified_terminal_receipt(
     root: Path, checkpoint_id: str, *, max_bytes: int = 64 * 1024
 ) -> bool:
@@ -312,6 +321,7 @@ def has_verified_terminal_receipt(
             and metadata.get("id") == checkpoint_id
             and metadata.get("archived") is True
             and isinstance(metadata.get("sourceState"), str)
+            and _valid_skipped_files(metadata.get("skippedFiles"))
             and _valid_result(metadata.get("result"), checkpoint_id, metadata["createdAt"])
         )
     except (OSError, KeyError, OverflowError, RecursionError, TypeError, ValueError):
@@ -444,6 +454,7 @@ def read_checkpoint_metadata(path: Path, checkpoint_id: str) -> dict:
             or metadata.get("id") != checkpoint_id
             or type(metadata.get("archived", False)) is not bool
             or not isinstance(metadata["sourceState"], str)
+            or not _valid_skipped_files(metadata.get("skippedFiles"))
             or (
                 not metadata.get("archived")
                 and (
@@ -455,6 +466,7 @@ def read_checkpoint_metadata(path: Path, checkpoint_id: str) -> dict:
             )
         ):
             raise ValueError("invalid checkpoint metadata")
+        metadata.setdefault("skippedFiles", {})
     except (
         FileNotFoundError,
         NotADirectoryError,
@@ -668,7 +680,8 @@ def _reconcile_published(
     if manifest_bytes is not None:
         repository._write_verification_record(checkpoint_id, manifest, manifest_bytes)
     if not receipt_error and not issue:
-        _write_archive_receipt(directory, manifest, result)
+        skipped_files = metadata.get("skippedFiles", {}) if metadata is not None else {}
+        _write_archive_receipt(directory, manifest, result, skipped_files=skipped_files)
     if on_verified:
         on_verified(result)
     if receipt_error or issue:
@@ -679,7 +692,13 @@ def _reconcile_published(
     return result
 
 
-def _write_archive_receipt(directory: Path, manifest: dict, result: dict) -> None:
+def _write_archive_receipt(
+    directory: Path,
+    manifest: dict,
+    result: dict,
+    *,
+    skipped_files: dict | None = None,
+) -> None:
     atomic_json(
         directory / CHECKPOINT_RECEIPT,
         {
@@ -688,6 +707,7 @@ def _write_archive_receipt(directory: Path, manifest: dict, result: dict) -> Non
             "archived": True,
             "sourceState": manifest["sourceState"],
             "createdAt": manifest["createdAt"],
+            "skippedFiles": {} if skipped_files is None else skipped_files,
             "result": result,
         },
     )
@@ -949,7 +969,12 @@ def _archive_unpublished(repository, directory: Path, metadata: dict, on_verifie
     }
     # Publish success before discarding the independent staging tree. If
     # interrupted here the next invocation can safely complete the cleanup.
-    _write_archive_receipt(directory, manifest, result)
+    _write_archive_receipt(
+        directory,
+        manifest,
+        result,
+        skipped_files=metadata.get("skippedFiles", {}),
+    )
     if on_verified:
         on_verified(result)
     shutil.rmtree(tree)

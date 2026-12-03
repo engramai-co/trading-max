@@ -2693,3 +2693,944 @@ def test_bounded_backup_timestamps_never_overflow_in_scanner_or_stalled(tmp_path
                 "timeBudgetRuns": {"count": 2, "sinceCreatedAt": extreme},
             },
         )
+
+
+def _register_synthetic_export(
+    store,
+    *,
+    report_id: int,
+    rows: str = "",
+) -> Path:
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+    start = (now - timedelta(days=30)).date()
+    end = now.date()
+    export_csv = store.export_destination(report_id=report_id, start=start, end=end)
+    export_csv.write_text(
+        "Action,Time (UTC),ISIN,Ticker,Name,ID,No. of shares,Price / share,"
+        "Exchange rate,Total,Currency conversion fee,Currency (Total)\n" + rows,
+        encoding="utf-8",
+    )
+    store.register_export(
+        path=export_csv,
+        environment="live",
+        report={
+            "reportId": report_id,
+            "componentReportIds": [report_id],
+            "status": "Finished",
+            "timeFrom": (now - timedelta(days=30)).isoformat(),
+            "timeTo": now.isoformat(),
+            "dataIncluded": "synthetic",
+        },
+        account_summary={"id": 1001, "currency": "GBP"},
+        reconciliation={"status": "verified"},
+    )
+    return export_csv
+
+
+def _write_synthetic_trading212_state(state: Path, *, include_ledger: bool = True) -> Path:
+    from trading_max.ingestion.brokers.trading212 import ManagedAccountStore
+
+    store = ManagedAccountStore("isa", data_root=state / "trading212")
+    if include_ledger:
+        _register_synthetic_export(store, report_id=100)
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+    store.save_pending(
+        report_id=101,
+        environment="live",
+        time_from=now - timedelta(days=30),
+        time_to=now,
+    )
+    return store.pending_path
+
+
+def test_checkpoint_skips_vanished_pending_export_between_listing_and_copy(tmp_path, monkeypatch):
+    from trading_max.ingestion.brokers.trading212 import ManagedAccountStore, latest_export_path
+
+    state = tmp_path / "state"
+    run_id, _ = example(state)
+    pending_path = _write_synthetic_trading212_state(state)
+    original_included = checkpoints._included_files
+
+    def list_then_delete_pending(root: Path):
+        items = list(original_included(root))
+        if pending_path.exists():
+            pending_path.unlink()
+        return iter(items)
+
+    monkeypatch.setattr(checkpoints, "_included_files", list_then_delete_pending)
+    repo = BackupRepository(tmp_path / "repository")
+    captured = checkpoints.checkpoint(repo, state, label="deployment")
+
+    assert captured["snapshotRunId"] == run_id
+    assert captured["skippedFiles"] == 1
+    receipt = Path(captured["checkpoint"])
+    metadata = json.loads(receipt.read_bytes())
+    relative_pending = "trading212/isa/pending_export.json"
+    expected_skipped = {relative_pending: {"reason": "source disappeared before copy"}}
+    assert relative_pending not in metadata["files"]
+    assert metadata["skippedFiles"] == expected_skipped
+    assert "trading212/isa/latest_export.json" in metadata["files"]
+    assert not (receipt.parent / "state" / relative_pending).exists()
+
+    archived = physical.archive_checkpoint(repo, captured["id"])
+    assert archived["archiveStatus"] == "verified"
+    archived_receipt = json.loads(receipt.read_bytes())
+    assert archived_receipt["archived"] is True
+    assert archived_receipt["skippedFiles"] == expected_skipped
+    assert physical.has_verified_terminal_receipt(repo.root, captured["id"])
+    assert repo.verify(captured["id"])["snapshotRunId"] == run_id
+
+    restored = tmp_path / "restored"
+    repo.restore(captured["id"], restored)
+    assert SnapshotStore(restored).latest().manifest.run_id == run_id
+    assert (restored / "trading212/isa/latest_export.json").is_file()
+    assert not (restored / relative_pending).exists()
+    restored_export = latest_export_path("isa", data_root=restored / "trading212")
+    assert restored_export is not None and restored_export.is_file()
+    assert restored_export.name.endswith("_100.csv")
+    restored_store = ManagedAccountStore("isa", data_root=restored / "trading212")
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+    assert (
+        restored_store.matching_pending(
+            environment="live", time_from=now - timedelta(days=30), time_to=now
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("mode", ["before_copy_fn", "after_copy_fn"])
+def test_checkpoint_skips_pending_export_deleted_mid_copy(tmp_path, monkeypatch, mode):
+    state = tmp_path / "state"
+    run_id, _ = example(state)
+    pending_path = _write_synthetic_trading212_state(state, include_ledger=False)
+    original_copy = checkpoints.copy_independent
+
+    def delete_during_copy(source: Path, target: Path) -> None:
+        if source == pending_path:
+            if mode == "before_copy_fn":
+                source.unlink()
+                original_copy(source, target)
+            else:
+                original_copy(source, target)
+                source.unlink()
+            return
+        original_copy(source, target)
+
+    monkeypatch.setattr(checkpoints, "copy_independent", delete_during_copy)
+    repo = BackupRepository(tmp_path / "repository")
+    captured = checkpoints.checkpoint(repo, state, label="deployment")
+
+    assert captured["skippedFiles"] == 1
+    receipt = Path(captured["checkpoint"])
+    stage_tree = receipt.parent / "state"
+    relative_pending = "trading212/isa/pending_export.json"
+    expected_skipped = {relative_pending: {"reason": "source disappeared during copy"}}
+    metadata = json.loads(receipt.read_bytes())
+    assert relative_pending not in metadata["files"]
+    assert metadata["skippedFiles"] == expected_skipped
+    assert not (stage_tree / relative_pending).exists()
+    assert not (stage_tree / "trading212").exists()
+
+    archived = physical.archive_checkpoint(repo, captured["id"])
+    assert archived["archiveStatus"] == "verified"
+    assert json.loads(receipt.read_bytes())["skippedFiles"] == expected_skipped
+    assert repo.verify(captured["id"])["snapshotRunId"] == run_id
+    restored = tmp_path / "restored"
+    repo.restore(captured["id"], restored)
+    assert SnapshotStore(restored).latest().manifest.run_id == run_id
+    assert not (restored / relative_pending).exists()
+
+
+def test_checkpoint_aborts_when_non_transient_or_referenced_csv_vanishes(tmp_path, monkeypatch):
+    from trading_max.ingestion.brokers.trading212 import ManagedAccountStore, latest_export_path
+
+    # 1. A vanished regular file keeps CheckpointSourceError retry semantics.
+    state = tmp_path / "state"
+    example(state, extra=2)
+    vanished = state / "fixture-0.txt"
+    original_included = checkpoints._included_files
+
+    def list_then_delete_regular(root: Path):
+        items = list(original_included(root))
+        if vanished.exists():
+            vanished.unlink()
+        return iter(items)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "_included_files", list_then_delete_regular)
+        repo = BackupRepository(tmp_path / "repository")
+        with pytest.raises(checkpoints.CheckpointSourceError, match=r"fixture-0\.txt"):
+            checkpoints.checkpoint(repo, state)
+        assert pending(repo) == []
+
+    # 2. A referenced broker CSV vanishing between listing and copy aborts capture.
+    csv_state = tmp_path / "csv-state"
+    example(csv_state)
+    store = ManagedAccountStore("isa", data_root=csv_state / "trading212")
+    export_100 = _register_synthetic_export(
+        store,
+        report_id=100,
+        rows="Deposit,2026-12-01 10:00:00,,,,dep-100,,,,50.00,0.00,GBP\n",
+    )
+
+    def list_then_delete_csv(root: Path):
+        items = list(original_included(root))
+        if export_100.exists():
+            export_100.unlink()
+        return iter(items)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "_included_files", list_then_delete_csv)
+        csv_repo = BackupRepository(tmp_path / "csv-repository")
+        with pytest.raises(checkpoints.CheckpointSourceError, match="from_"):
+            checkpoints.checkpoint(csv_repo, csv_state, label="deployment")
+        assert pending(csv_repo) == []
+        with pytest.raises(checkpoints.CheckpointSourceError):
+            run_background(csv_repo, csv_state)
+        assert pending(csv_repo) == []
+
+    # 3. Even if CSV vanished before enumeration, staged latest_export.json verification rejects it.
+    pre_broken_repo = BackupRepository(tmp_path / "pre-broken-repository")
+    with pytest.raises(checkpoints.CheckpointSourceError, match="missing from checkpoint"):
+        checkpoints.checkpoint(pre_broken_repo, csv_state, label="deployment")
+    assert pending(pre_broken_repo) == []
+
+    # 4. Background backup succeeds when only pending_export.json vanishes.
+    bg_state = tmp_path / "bg-state"
+    bg_run_id, _ = example(bg_state, extra=1)
+    bg_pending = _write_synthetic_trading212_state(bg_state)
+
+    def list_then_delete_bg_pending(root: Path):
+        items = list(original_included(root))
+        if bg_pending.exists():
+            bg_pending.unlink()
+        return iter(items)
+
+    monkeypatch.setattr(checkpoints, "_included_files", list_then_delete_bg_pending)
+    bg_repo = BackupRepository(tmp_path / "bg-repository")
+    bg_result = run_background(bg_repo, bg_state)
+    assert bg_result["status"] == "succeeded"
+    assert bg_result.get("captureError") is None
+    assert bg_repo.verify(bg_result["lastBackupId"])["snapshotRunId"] == bg_run_id
+    bg_receipt = bg_repo.root / "checkpoints" / bg_result["lastBackupId"] / "checkpoint.json"
+    assert json.loads(bg_receipt.read_bytes())["skippedFiles"] == {
+        "trading212/isa/pending_export.json": {"reason": "source disappeared before copy"}
+    }
+    bg_restored = tmp_path / "bg-restored"
+    bg_repo.restore(bg_result["lastBackupId"], bg_restored)
+    assert latest_export_path("isa", data_root=bg_restored / "trading212") is not None
+
+
+def test_checkpoint_pins_concurrently_completed_broker_export_and_restores_ledger(
+    tmp_path, monkeypatch
+):
+    from trading_max.ingestion.brokers.trading212 import ManagedAccountStore, latest_export_path
+
+    # 1. Export completing after pointer staging/enumeration leaves the staged pointer
+    # pinned to 100, records the vanished pending marker, and restores 100 cleanly.
+    state = tmp_path / "state"
+    run_id, _ = example(state)
+    _write_synthetic_trading212_state(state)
+    store = ManagedAccountStore("isa", data_root=state / "trading212")
+    original_included = checkpoints._included_files
+    completed = False
+
+    def list_then_complete_export(root: Path):
+        nonlocal completed
+        items = list(original_included(root))
+        if not completed:
+            completed = True
+            _register_synthetic_export(
+                store,
+                report_id=101,
+                rows="Deposit,2026-12-03 10:00:00,,,,dep-101,,,,100.00,0.00,GBP\n",
+            )
+        return iter(items)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "_included_files", list_then_complete_export)
+        repo = BackupRepository(tmp_path / "repository")
+        captured = checkpoints.checkpoint(repo, state, label="deployment")
+
+    expected_skipped = {
+        "trading212/isa/pending_export.json": {"reason": "source disappeared before copy"}
+    }
+    assert captured["skippedFiles"] == 1
+    assert json.loads(Path(captured["checkpoint"]).read_bytes())["skippedFiles"] == expected_skipped
+    assert physical.archive_checkpoint(repo, captured["id"])["archiveStatus"] == "verified"
+    assert json.loads(Path(captured["checkpoint"]).read_bytes())["skippedFiles"] == expected_skipped
+    assert repo.verify(captured["id"])["snapshotRunId"] == run_id
+
+    restored = tmp_path / "restored"
+    repo.restore(captured["id"], restored)
+    restored_csv = latest_export_path("isa", data_root=restored / "trading212")
+    assert restored_csv is not None and restored_csv.is_file()
+    assert restored_csv.name.endswith("_100.csv")
+    assert restored_csv.read_bytes() == (state / restored_csv.relative_to(restored)).read_bytes()
+
+    # 2. Export completing after DB copy and before pointer staging stages 101 (matching
+    # register-then-ingest order), enumerates 101's CSV, and keeps historical 100.csv too.
+    early_state = tmp_path / "early-state"
+    early_run_id, _ = example(early_state)
+    _write_synthetic_trading212_state(early_state)
+    early_store = ManagedAccountStore("isa", data_root=early_state / "trading212")
+    early_100 = latest_export_path("isa", data_root=early_state / "trading212")
+    assert early_100 is not None
+    original_copy_db = checkpoints.copy_database
+    early_completed = False
+
+    def complete_export_after_db_copy(source: Path, target: Path, progress=None) -> None:
+        nonlocal early_completed
+        original_copy_db(source, target, progress)
+        if not early_completed and source == early_state / "trading_max.db":
+            early_completed = True
+            _register_synthetic_export(
+                early_store,
+                report_id=101,
+                rows="Deposit,2026-12-03 10:00:00,,,,dep-early-101,,,,150.00,0.00,GBP\n",
+            )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "copy_database", complete_export_after_db_copy)
+        early_repo = BackupRepository(tmp_path / "early-repository")
+        early_captured = checkpoints.checkpoint(early_repo, early_state, label="deployment")
+
+    assert early_captured["skippedFiles"] == 0
+    assert (
+        physical.archive_checkpoint(early_repo, early_captured["id"])["archiveStatus"] == "verified"
+    )
+    assert early_repo.verify(early_captured["id"])["snapshotRunId"] == early_run_id
+    early_restored = tmp_path / "early-restored"
+    early_repo.restore(early_captured["id"], early_restored)
+    early_csv = latest_export_path("isa", data_root=early_restored / "trading212")
+    assert early_csv is not None and early_csv.name.endswith("_101.csv")
+    assert "dep-early-101" in early_csv.read_text(encoding="utf-8")
+    assert (
+        early_csv.read_bytes() == (early_state / early_csv.relative_to(early_restored)).read_bytes()
+    )
+    restored_100 = early_restored / early_100.relative_to(early_state)
+    assert restored_100.is_file() and restored_100.read_bytes() == early_100.read_bytes()
+
+    # 3. Background path under the same races also publishes consistent, restorable ledgers.
+    bg_state = tmp_path / "bg-state"
+    example(bg_state)
+    _write_synthetic_trading212_state(bg_state)
+    bg_store = ManagedAccountStore("isa", data_root=bg_state / "trading212")
+    bg_completed = False
+
+    def list_then_complete_bg_export(root: Path):
+        nonlocal bg_completed
+        items = list(original_included(root))
+        if not bg_completed:
+            bg_completed = True
+            _register_synthetic_export(
+                bg_store,
+                report_id=101,
+                rows="Deposit,2026-12-03 10:00:00,,,,dep-bg-101,,,,200.00,0.00,GBP\n",
+            )
+        return iter(items)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "_included_files", list_then_complete_bg_export)
+        bg_repo = BackupRepository(tmp_path / "bg-repository")
+        bg_result = run_background(bg_repo, bg_state)
+    assert bg_result["status"] == "succeeded"
+    bg_receipt = bg_repo.root / "checkpoints" / bg_result["lastBackupId"] / "checkpoint.json"
+    assert json.loads(bg_receipt.read_bytes())["skippedFiles"] == expected_skipped
+    bg_restored = tmp_path / "bg-restored"
+    bg_repo.restore(bg_result["lastBackupId"], bg_restored)
+    bg_csv = latest_export_path("isa", data_root=bg_restored / "trading212")
+    assert bg_csv is not None and bg_csv.name.endswith("_100.csv")
+    assert bg_csv.read_bytes() == (bg_state / bg_csv.relative_to(bg_restored)).read_bytes()
+
+    # 4. If the referenced CSV's bytes on disk mismatch latest_export.json's SHA-256, capture fails.
+    source_csv = latest_export_path("isa", data_root=state / "trading212")
+    assert source_csv is not None
+    source_csv.write_text(
+        source_csv.read_text(encoding="utf-8") + "corrupt,row\n", encoding="utf-8"
+    )
+    bad_repo = BackupRepository(tmp_path / "bad-repository")
+    with pytest.raises(checkpoints.CheckpointSourceError, match=r"sha256|size mismatch"):
+        checkpoints.checkpoint(bad_repo, state)
+    assert pending(bad_repo) == []
+
+
+def test_checkpoint_keeps_historical_csv_and_rejects_vanished_historical_after_concurrent_export(
+    tmp_path, monkeypatch
+):
+    from trading_max.ingestion.brokers.trading212 import ManagedAccountStore, latest_export_path
+
+    # 1. Concurrent export 101 completes during inventory while historical 100 stays on disk:
+    # 100 remains intact and readable via latest_export_path after restore.
+    state = tmp_path / "state"
+    run_id, _ = example(state)
+    store = ManagedAccountStore("isa", data_root=state / "trading212")
+    csv_100 = _register_synthetic_export(
+        store,
+        report_id=100,
+        rows="Deposit,2026-12-01 10:00:00,,,,dep-hist-100,,,,50.00,0.00,GBP\n",
+    )
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+    store.save_pending(
+        report_id=101,
+        environment="live",
+        time_from=now - timedelta(days=30),
+        time_to=now,
+    )
+    original_included = checkpoints._included_files
+
+    def finish_101_keeping_100(root: Path):
+        items = list(original_included(root))
+        _register_synthetic_export(
+            store,
+            report_id=101,
+            rows="Deposit,2026-12-03 10:00:00,,,,dep-101,,,,100.00,0.00,GBP\n",
+        )
+        return iter(items)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "_included_files", finish_101_keeping_100)
+        repo = BackupRepository(tmp_path / "repository")
+        captured = checkpoints.checkpoint(repo, state, label="deployment")
+
+    assert physical.archive_checkpoint(repo, captured["id"])["archiveStatus"] == "verified"
+    assert repo.verify(captured["id"])["snapshotRunId"] == run_id
+    restored = tmp_path / "restored"
+    repo.restore(captured["id"], restored)
+    restored_csv = latest_export_path("isa", data_root=restored / "trading212")
+    assert restored_csv is not None and restored_csv.name.endswith("_100.csv")
+    assert "dep-hist-100" in restored_csv.read_text(encoding="utf-8")
+    assert restored_csv.read_bytes() == csv_100.read_bytes()
+
+    # 2. Second-round counterexample: if concurrent export 101 completes AND historical 100
+    # vanishes after enumeration (or between pointer staging and enumeration), capture MUST
+    # fail with CheckpointSourceError instead of dropping 100 and publishing.
+    loss_state = tmp_path / "loss-state"
+    example(loss_state)
+    loss_store = ManagedAccountStore("isa", data_root=loss_state / "trading212")
+    loss_100 = _register_synthetic_export(
+        loss_store,
+        report_id=100,
+        rows="Deposit,2026-12-01 10:00:00,,,,dep-hist-100,,,,50.00,0.00,GBP\n",
+    )
+    loss_store.save_pending(
+        report_id=101,
+        environment="live",
+        time_from=now - timedelta(days=30),
+        time_to=now,
+    )
+
+    def finish_101_and_delete_100_after_listing(root: Path):
+        items = list(original_included(root))
+        _register_synthetic_export(
+            loss_store,
+            report_id=101,
+            rows="Deposit,2026-12-03 10:00:00,,,,dep-101,,,,100.00,0.00,GBP\n",
+        )
+        loss_100.unlink()
+        return iter(items)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "_included_files", finish_101_and_delete_100_after_listing)
+        loss_repo = BackupRepository(tmp_path / "loss-repository")
+        with pytest.raises(checkpoints.CheckpointSourceError):
+            checkpoints.checkpoint(loss_repo, loss_state, label="deployment")
+        assert pending(loss_repo) == []
+
+    # Even when historical 100 vanished between pointer staging and enumeration, the final
+    # staged pointer verification rejects the missing referenced CSV before publication.
+    pre_loss_state = tmp_path / "pre-loss-state"
+    example(pre_loss_state)
+    pre_loss_store = ManagedAccountStore("isa", data_root=pre_loss_state / "trading212")
+    pre_loss_100 = _register_synthetic_export(pre_loss_store, report_id=100)
+    pre_loss_store.save_pending(
+        report_id=101,
+        environment="live",
+        time_from=now - timedelta(days=30),
+        time_to=now,
+    )
+
+    def finish_101_and_delete_100_before_listing(root: Path):
+        _register_synthetic_export(pre_loss_store, report_id=101)
+        pre_loss_100.unlink()
+        return original_included(root)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "_included_files", finish_101_and_delete_100_before_listing)
+        pre_loss_repo = BackupRepository(tmp_path / "pre-loss-repository")
+        with pytest.raises(checkpoints.CheckpointSourceError, match="missing from checkpoint"):
+            checkpoints.checkpoint(pre_loss_repo, pre_loss_state, label="deployment")
+        assert pending(pre_loss_repo) == []
+
+
+def test_checkpoint_preserves_cross_account_shared_csv_with_concurrent_101_and_102(
+    tmp_path, monkeypatch
+):
+    from trading_max.ingestion.brokers.trading212 import ManagedAccountStore, latest_export_path
+
+    def init_shared_state(root: Path):
+        run_id, _ = example(root)
+        isa = ManagedAccountStore("isa", data_root=root / "trading212")
+        gia = ManagedAccountStore("gia", data_root=root / "trading212")
+        shared_100 = _register_synthetic_export(
+            isa,
+            report_id=100,
+            rows="Deposit,2026-12-01 10:00:00,,,,dep-shared-100,,,,40.00,0.00,GBP\n",
+        )
+        gia.register_export(
+            path=shared_100,
+            environment="live",
+            report={"reportId": 100, "componentReportIds": [100], "status": "Finished"},
+            account_summary={"id": 2001, "currency": "GBP"},
+            reconciliation={"status": "verified"},
+        )
+        now = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+        isa.save_pending(
+            report_id=101,
+            environment="live",
+            time_from=now - timedelta(days=30),
+            time_to=now,
+        )
+        return run_id, isa, gia, shared_100
+
+    # 1. Both ISA (101) and GIA (102) register new exports during inventory while shared 100
+    # remains on disk: both staged pointers remain pinned to 100, and both accounts restore.
+    state = tmp_path / "shared-state"
+    run_id, isa, gia, shared_100 = init_shared_state(state)
+    original_included = checkpoints._included_files
+
+    def advance_both_after_listing(root: Path):
+        items = list(original_included(root))
+        _register_synthetic_export(
+            isa,
+            report_id=101,
+            rows="Deposit,2026-12-03 10:00:00,,,,dep-isa-101,,,,10.00,0.00,GBP\n",
+        )
+        _register_synthetic_export(
+            gia,
+            report_id=102,
+            rows="Deposit,2026-12-03 11:00:00,,,,dep-gia-102,,,,20.00,0.00,GBP\n",
+        )
+        return iter(items)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "_included_files", advance_both_after_listing)
+        repo = BackupRepository(tmp_path / "shared-repository")
+        captured = checkpoints.checkpoint(repo, state, label="deployment")
+
+    expected_skipped = {
+        "trading212/isa/pending_export.json": {"reason": "source disappeared before copy"}
+    }
+    assert json.loads(Path(captured["checkpoint"]).read_bytes())["skippedFiles"] == expected_skipped
+    assert physical.archive_checkpoint(repo, captured["id"])["archiveStatus"] == "verified"
+    assert repo.verify(captured["id"])["snapshotRunId"] == run_id
+
+    restored = tmp_path / "shared-restored"
+    repo.restore(captured["id"], restored)
+    for profile in ("isa", "gia"):
+        restored_csv = latest_export_path(profile, data_root=restored / "trading212")
+        assert restored_csv is not None and restored_csv.name.endswith("_100.csv")
+        assert "dep-shared-100" in restored_csv.read_text(encoding="utf-8")
+        assert restored_csv.read_bytes() == shared_100.read_bytes()
+
+    # 2. If GIA registers 102 after DB copy and before pointer staging while ISA advances to 101
+    # after listing, GIA restores 102 and ISA restores shared 100 cleanly.
+    staggered_state = tmp_path / "staggered-state"
+    staggered_run_id, staggered_isa, staggered_gia, staggered_100 = init_shared_state(
+        staggered_state
+    )
+    original_copy_db = checkpoints.copy_database
+    gia_registered = False
+
+    def gia_102_after_db(source: Path, target: Path, progress=None) -> None:
+        nonlocal gia_registered
+        original_copy_db(source, target, progress)
+        if not gia_registered and source == staggered_state / "trading_max.db":
+            gia_registered = True
+            _register_synthetic_export(
+                staggered_gia,
+                report_id=102,
+                rows="Deposit,2026-12-03 11:00:00,,,,dep-staggered-102,,,,30.00,0.00,GBP\n",
+            )
+
+    def isa_101_after_listing(root: Path):
+        items = list(original_included(root))
+        _register_synthetic_export(
+            staggered_isa,
+            report_id=101,
+            rows="Deposit,2026-12-03 10:00:00,,,,dep-staggered-101,,,,10.00,0.00,GBP\n",
+        )
+        return iter(items)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "copy_database", gia_102_after_db)
+        patch.setattr(checkpoints, "_included_files", isa_101_after_listing)
+        staggered_repo = BackupRepository(tmp_path / "staggered-repository")
+        staggered_captured = checkpoints.checkpoint(
+            staggered_repo, staggered_state, label="deployment"
+        )
+
+    assert (
+        physical.archive_checkpoint(staggered_repo, staggered_captured["id"])["archiveStatus"]
+        == "verified"
+    )
+    assert staggered_repo.verify(staggered_captured["id"])["snapshotRunId"] == staggered_run_id
+    staggered_restored = tmp_path / "staggered-restored"
+    staggered_repo.restore(staggered_captured["id"], staggered_restored)
+    restored_gia = latest_export_path("gia", data_root=staggered_restored / "trading212")
+    restored_isa = latest_export_path("isa", data_root=staggered_restored / "trading212")
+    assert restored_gia is not None and restored_gia.name.endswith("_102.csv")
+    assert "dep-staggered-102" in restored_gia.read_text(encoding="utf-8")
+    assert restored_isa is not None and restored_isa.name.endswith("_100.csv")
+    assert restored_isa.read_bytes() == staggered_100.read_bytes()
+
+    # 3. Round-2 counterexample: if both live pointers move (ISA->101, GIA->102) and the shared
+    # unreferenced 100 CSV is removed from source before copy or before listing, capture aborts
+    # with CheckpointSourceError and never publishes an inconsistent checkpoint or clears stalled.
+    broken_state = tmp_path / "broken-shared-state"
+    _, broken_isa, broken_gia, broken_100 = init_shared_state(broken_state)
+
+    def advance_and_delete_shared_100(root: Path):
+        items = list(original_included(root))
+        _register_synthetic_export(broken_isa, report_id=101)
+        _register_synthetic_export(broken_gia, report_id=102)
+        broken_100.unlink()
+        return iter(items)
+
+    broken_repo = BackupRepository(tmp_path / "broken-shared-repository")
+    status_path = broken_repo.root / "background-status.json"
+    old_created = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+    status_path.write_text(
+        json.dumps(
+            {
+                "status": "deferred",
+                "reason": "time-budget",
+                "timeBudgetRuns": {
+                    "count": 2,
+                    "statusBackupId": None,
+                    "sinceBackupId": None,
+                    "sinceCreatedAt": old_created,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert backup_stalled(broken_repo.root, json.loads(status_path.read_bytes()))
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "_included_files", advance_and_delete_shared_100)
+        with pytest.raises(checkpoints.CheckpointSourceError):
+            checkpoints.checkpoint(broken_repo, broken_state, label="deployment")
+        assert pending(broken_repo) == []
+        assert backup_stalled(broken_repo.root, json.loads(status_path.read_bytes()))
+
+    # Deleting shared 100 before enumeration is also caught by final cross-account verification.
+    pre_broken_state = tmp_path / "pre-broken-shared-state"
+    _, pre_isa, pre_gia, pre_100 = init_shared_state(pre_broken_state)
+
+    def advance_and_delete_before_listing(root: Path):
+        _register_synthetic_export(pre_isa, report_id=101)
+        _register_synthetic_export(pre_gia, report_id=102)
+        pre_100.unlink()
+        return original_included(root)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "_included_files", advance_and_delete_before_listing)
+        pre_broken_repo = BackupRepository(tmp_path / "pre-broken-shared-repository")
+        with pytest.raises(checkpoints.CheckpointSourceError, match="missing from checkpoint"):
+            checkpoints.checkpoint(pre_broken_repo, pre_broken_state, label="deployment")
+        assert pending(pre_broken_repo) == []
+
+
+@pytest.mark.parametrize(
+    ("target_errno", "race"),
+    [
+        (errno.ENOSPC, "none"),
+        (errno.ENOSPC, "source-change"),
+        (errno.ENOSPC, "vanished-marker-mid-copy"),
+        (errno.ENOSPC, "vanished-marker-earlier"),
+        (errno.EDQUOT, "source-change"),
+        (errno.EROFS, "vanished-marker-mid-copy"),
+    ],
+)
+def test_destination_enospc_propagates_and_fails_background_even_with_queued_checkpoint(
+    tmp_path, monkeypatch, target_errno, race
+):
+    state = tmp_path / "state"
+    example(state, extra=1)
+    if race in {"vanished-marker-mid-copy", "vanished-marker-earlier"}:
+        pending_path = _write_synthetic_trading212_state(state, include_ledger=False)
+    else:
+        pending_path = None
+    repo = BackupRepository(tmp_path / "repository")
+    older_queued = checkpoints.checkpoint(repo, state)
+    receipt = Path(older_queued["checkpoint"])
+    metadata = json.loads(receipt.read_bytes())
+    metadata["createdAt"] = (datetime.now(UTC) - timedelta(days=4)).isoformat()
+    receipt.write_text(json.dumps(metadata))
+
+    if race == "vanished-marker-earlier":
+        assert pending_path is not None
+        original_included = checkpoints._included_files
+
+        def list_then_delete_pending(root: Path):
+            items = list(original_included(root))
+            if pending_path.exists():
+                pending_path.unlink()
+            return iter(items)
+
+        monkeypatch.setattr(checkpoints, "_included_files", list_then_delete_pending)
+
+    original_copy = checkpoints.copy_independent
+
+    def fail_target(source: Path, target: Path) -> None:
+        if race == "vanished-marker-mid-copy":
+            assert pending_path is not None
+            if source == pending_path:
+                source.unlink()
+                raise OSError(target_errno, os.strerror(target_errno))
+        elif source == state / "fixture-0.txt":
+            if race == "source-change":
+                source.write_text("concurrently changed during target failure", encoding="utf-8")
+            if target_errno != errno.EROFS:
+                target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                target.write_bytes(b"partial")
+            raise OSError(target_errno, os.strerror(target_errno))
+        original_copy(source, target)
+
+    monkeypatch.setattr(checkpoints, "copy_independent", fail_target)
+    with pytest.raises(OSError) as cp_exc:
+        checkpoints.checkpoint(repo, state)
+    assert cp_exc.value.errno == target_errno
+    assert not isinstance(cp_exc.value, checkpoints.CheckpointSourceError)
+    assert pending(repo) == [older_queued["id"]]
+
+    if race in {"vanished-marker-mid-copy", "vanished-marker-earlier"}:
+        assert pending_path is not None
+        pending_path.parent.mkdir(parents=True, exist_ok=True)
+        pending_path.write_text('{"report_id": 101}', encoding="utf-8")
+
+    with pytest.raises(OSError) as bg_exc:
+        run_background(repo, state)
+    assert bg_exc.value.errno == target_errno
+    status = json.loads((repo.root / "background-status.json").read_bytes())
+    assert status["status"] == "failed"
+    assert status.get("lastBackupId") is None
+    assert status.get("captureError") is None
+    assert "OSError" in status["error"]
+    assert os.strerror(target_errno) in status["lastError"]
+    assert pending(repo) == [older_queued["id"]]
+    assert list(repo.snapshots.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "dangling-pending-parent",
+        "dangling-regular-parent",
+        "live-parent-symlink",
+        "dangling-mid-copy",
+        "live-mid-copy",
+        "dangling-broker-pointer-parent",
+        "symlink-broker-pointer",
+    ],
+)
+def test_checkpoint_rejects_dangling_and_live_ancestor_symlinks(tmp_path, monkeypatch, scenario):
+    state = tmp_path / "state"
+    example(state)
+    if scenario in {
+        "dangling-pending-parent",
+        "dangling-mid-copy",
+        "dangling-broker-pointer-parent",
+        "symlink-broker-pointer",
+    }:
+        target_file = _write_synthetic_trading212_state(
+            state,
+            include_ledger=scenario in {"dangling-broker-pointer-parent", "symlink-broker-pointer"},
+        )
+        parent_dir = target_file.parent
+    else:
+        target_file = state / "nested/dir/data.txt"
+        target_file.parent.mkdir(parents=True)
+        target_file.write_text("synthetic-nested", encoding="utf-8")
+        parent_dir = target_file.parent
+
+    outside = tmp_path / "outside"
+    if scenario in {"live-parent-symlink", "live-mid-copy"}:
+        outside.mkdir()
+        (outside / target_file.name).write_text("synthetic-outside", encoding="utf-8")
+
+    repo = BackupRepository(tmp_path / "repository")
+    if scenario == "dangling-broker-pointer-parent":
+        shutil.rmtree(parent_dir)
+        parent_dir.symlink_to(tmp_path / "missing-ancestor")
+    elif scenario == "symlink-broker-pointer":
+        pointer = parent_dir / "latest_export.json"
+        pointer.unlink()
+        pointer.symlink_to(tmp_path / "missing-pointer")
+    elif scenario in {"dangling-mid-copy", "live-mid-copy"}:
+        original_copy = checkpoints.copy_independent
+
+        def swap_parent_mid_copy(source: Path, target: Path) -> None:
+            if source == target_file:
+                shutil.rmtree(parent_dir)
+                if scenario == "live-mid-copy":
+                    parent_dir.symlink_to(outside)
+                else:
+                    parent_dir.symlink_to(tmp_path / "missing-ancestor")
+            original_copy(source, target)
+
+        monkeypatch.setattr(checkpoints, "copy_independent", swap_parent_mid_copy)
+    else:
+        original_included = checkpoints._included_files
+
+        def swap_parent_after_listing(root: Path):
+            items = list(original_included(root))
+            shutil.rmtree(parent_dir)
+            if scenario == "live-parent-symlink":
+                parent_dir.symlink_to(outside)
+            else:
+                parent_dir.symlink_to(tmp_path / "missing-ancestor")
+            return iter(items)
+
+        monkeypatch.setattr(checkpoints, "_included_files", swap_parent_after_listing)
+
+    with pytest.raises(ValueError, match="symlink"):
+        checkpoints.checkpoint(repo, state)
+    assert pending(repo) == []
+
+
+def test_archived_checkpoint_receipt_preserves_skipped_files_and_accepts_legacy_receipts(
+    tmp_path, monkeypatch
+):
+    state = tmp_path / "state"
+    example(state)
+    pending_path = _write_synthetic_trading212_state(state)
+    original_included = checkpoints._included_files
+
+    def list_then_delete_pending(root: Path):
+        items = list(original_included(root))
+        if pending_path.exists():
+            pending_path.unlink()
+        return iter(items)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "_included_files", list_then_delete_pending)
+        repo = BackupRepository(tmp_path / "repository")
+        captured = checkpoints.checkpoint(repo, state, label="deployment")
+
+    receipt = Path(captured["checkpoint"])
+    expected_skipped = {
+        "trading212/isa/pending_export.json": {"reason": "source disappeared before copy"}
+    }
+    assert json.loads(receipt.read_bytes())["skippedFiles"] == expected_skipped
+
+    # Reconciling after an interruption between manifest publication and archive receipt write
+    # must also retain skippedFiles in the archived receipt.
+    write = physical.atomic_json
+
+    def interrupt_receipt(path: Path, data: dict) -> None:
+        if path == receipt:
+            raise InterruptedError("synthetic interruption after manifest publish")
+        write(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(physical, "atomic_json", interrupt_receipt)
+        with pytest.raises(InterruptedError):
+            physical.archive_checkpoint(repo, captured["id"])
+
+    assert physical.archive_checkpoint(repo, captured["id"])["archiveStatus"] == "verified"
+    archived_payload = json.loads(receipt.read_bytes())
+    assert archived_payload["archived"] is True
+    assert archived_payload["skippedFiles"] == expected_skipped
+    assert (
+        physical.read_checkpoint_metadata(receipt, captured["id"])["skippedFiles"]
+        == expected_skipped
+    )
+    assert "skippedFiles" not in repo.read_manifest(captured["id"])
+
+    # Legacy archived receipts without skippedFiles remain valid and default empty.
+    legacy_archived = dict(archived_payload)
+    del legacy_archived["skippedFiles"]
+    receipt.write_text(json.dumps(legacy_archived))
+    assert physical.has_verified_terminal_receipt(repo.root, captured["id"])
+    assert physical.read_checkpoint_metadata(receipt, captured["id"])["skippedFiles"] == {}
+
+    # Legacy unarchived checkpoint receipts without skippedFiles archive cleanly with empty dict.
+    legacy_captured = checkpoints.checkpoint(repo, state)
+    legacy_receipt = Path(legacy_captured["checkpoint"])
+    legacy_unarchived = json.loads(legacy_receipt.read_bytes())
+    del legacy_unarchived["skippedFiles"]
+    legacy_receipt.write_text(json.dumps(legacy_unarchived))
+    assert physical.archive_checkpoint(repo, legacy_captured["id"])["archiveStatus"] == "verified"
+    assert json.loads(legacy_receipt.read_bytes())["skippedFiles"] == {}
+
+    # Malformed skippedFiles on an archived receipt is rejected.
+    bad_archived = dict(archived_payload, skippedFiles="invalid")
+    receipt.write_text(json.dumps(bad_archived))
+    assert not physical.has_verified_terminal_receipt(repo.root, captured["id"])
+
+
+def test_checkpoint_keeps_changed_file_error_and_database_disappearance_hard_errors(
+    tmp_path, monkeypatch
+):
+    state = tmp_path / "state"
+    example(state, packed=True, extra=1)
+    repo = BackupRepository(tmp_path / "repository")
+
+    # 1. File modified while still existing keeps retryable CheckpointSourceError.
+    original_copy = checkpoints.copy_independent
+
+    def modify_during_copy(source: Path, target: Path) -> None:
+        original_copy(source, target)
+        if source == state / "fixture-0.txt":
+            source.write_text("modified while still present")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "copy_independent", modify_during_copy)
+        with pytest.raises(checkpoints.CheckpointSourceError, match="changed during checkpoint"):
+            checkpoints.checkpoint(repo, state)
+
+    # 2. Main database disappearing before copy_database stays a hard error.
+    original_copy_db = checkpoints.copy_database
+
+    def delete_main_db(source: Path, target: Path, progress=None) -> None:
+        if source == state / "trading_max.db":
+            source.unlink()
+        original_copy_db(source, target, progress)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "copy_database", delete_main_db)
+        with pytest.raises(checkpoints.CheckpointSourceError, match="database disappeared"):
+            checkpoints.checkpoint(repo, state)
+
+    # 3. Object-pack index disappearing before copy_database stays a hard error.
+    state_packed = tmp_path / "state-packed"
+    example(state_packed, packed=True)
+    index_path = state_packed / "artifacts/object-packs/index.sqlite3"
+
+    def delete_index_db(source: Path, target: Path, progress=None) -> None:
+        if source == index_path:
+            source.unlink()
+        original_copy_db(source, target, progress)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "copy_database", delete_index_db)
+        with pytest.raises(checkpoints.CheckpointSourceError, match="database disappeared"):
+            checkpoints.checkpoint(repo, state_packed)
+
+    # 4. A dangling symlink placed after listing must raise ValueError, never skip.
+    state_sym = tmp_path / "state-sym"
+    example(state_sym, extra=1)
+    target_file = state_sym / "fixture-0.txt"
+    original_included = checkpoints._included_files
+
+    def swap_with_dangling_symlink(root: Path):
+        items = list(original_included(root))
+        target_file.unlink()
+        target_file.symlink_to(tmp_path / "missing-target")
+        return iter(items)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "_included_files", swap_with_dangling_symlink)
+        with pytest.raises(ValueError, match="symlink"):
+            checkpoints.checkpoint(repo, state_sym)
