@@ -254,7 +254,7 @@ class SnapshotStore:
                 continue
             try:
                 raw = json.loads(compressed_json.decode(path.read_bytes()))
-            except (OSError, ValueError):
+            except (FileNotFoundError, ValueError):
                 continue
             if (
                 not isinstance(raw, dict)

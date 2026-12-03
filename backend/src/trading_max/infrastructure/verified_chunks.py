@@ -2,12 +2,23 @@
 
 from __future__ import annotations
 
+import errno
 import gzip
 import hashlib
 import zlib
 from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
+
+
+class ChunkReadError(ValueError):
+    """A physical chunk or pack exists or may exist, but storage could not be read."""
+
+
+def _is_unreadable_os_error(exc: OSError) -> bool:
+    if isinstance(exc, (FileNotFoundError, gzip.BadGzipFile)):
+        return False
+    return exc.errno is None or exc.errno != errno.ENOENT
 
 
 class ChunkPathCache:
@@ -41,6 +52,8 @@ def _stamp(path: Path) -> tuple[int, ...]:
     try:
         info = path.stat()
     except OSError as exc:
+        if _is_unreadable_os_error(exc):
+            raise ChunkReadError("chunk cannot be inspected") from exc
         raise ValueError("chunk cannot be inspected") from exc
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
@@ -50,6 +63,8 @@ def read_verified(path: Path, size: int, digest: str) -> bytes:
         with gzip.open(path, "rb") as stream:
             raw = stream.read(size + 1)
     except (OSError, EOFError, zlib.error) as exc:
+        if isinstance(exc, OSError) and _is_unreadable_os_error(exc):
+            raise ChunkReadError("chunk cannot be decompressed") from exc
         raise ValueError("chunk cannot be decompressed") from exc
     if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError("chunk checksum mismatch")
@@ -154,14 +169,17 @@ def read_packable_chunks(items, packs, cache=None, *, max_bytes: int) -> dict[st
         try:
             result[record] = reader.read(path, size, digest)
         except (ValueError, FileNotFoundError) as exc:
-            if not isinstance(exc, FileNotFoundError) and not isinstance(
-                exc.__cause__, FileNotFoundError
+            if isinstance(exc, ChunkReadError) or (
+                not isinstance(exc, FileNotFoundError)
+                and not isinstance(exc.__cause__, FileNotFoundError)
             ):
                 raise
             packed.append((record, size, digest))
     try:
         result.update(reader.read_packed_many(packs, packed))
     except OSError as exc:
+        if _is_unreadable_os_error(exc):
+            raise ChunkReadError("packed chunk cannot be read") from exc
         raise ValueError("packed chunk cannot be read") from exc
     return result
 
@@ -172,13 +190,16 @@ def read_packable_chunk(path: Path, size: int, digest: str, packs, key: str, cac
     try:
         return reader(path, size, digest)
     except (ValueError, FileNotFoundError) as exc:
-        if not isinstance(exc, FileNotFoundError) and not isinstance(
-            exc.__cause__, FileNotFoundError
+        if isinstance(exc, ChunkReadError) or (
+            not isinstance(exc, FileNotFoundError)
+            and not isinstance(exc.__cause__, FileNotFoundError)
         ):
             raise
     try:
         raw = cache.read_packed(packs, key, size, digest) if cache else packs.read(key)
     except OSError as exc:
+        if _is_unreadable_os_error(exc):
+            raise ChunkReadError("packed chunk cannot be read") from exc
         raise ValueError("packed chunk cannot be read") from exc
     if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError("packed chunk checksum mismatch")
