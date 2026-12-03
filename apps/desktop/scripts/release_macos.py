@@ -37,6 +37,131 @@ REQUIRED_ACCEPTANCE = {
     "relaunch_preferences",
 }
 
+# Audited per-package allowlists for explicit `npm rebuild` after `npm ci --ignore-scripts`.
+# - apps/web: fsevents@2.3.3 (optional devDep, prebuilt fsevents.node, no install script),
+#   unrs-resolver@1.12.2 (eslint devDep; napi-postinstall fallback only, darwin-arm64
+#   optionalDependency already present), sharp@0.35.5 (no install script; prebuilt optionalDeps),
+#   esbuild (absent from lockfile).
+# - apps/desktop: @tauri-apps/cli + platform optionalDeps (zero install scripts).
+# - backend/src/trading_max/synthesis/_pi: @google/genai@2.21.0 (no-op preinstall echo) and
+#   protobufjs@7.6.6 (stderr version-scheme warning postinstall).
+WEB_NPM_REBUILD_ALLOWLIST: tuple[str, ...] = ()
+DESKTOP_NPM_REBUILD_ALLOWLIST: tuple[str, ...] = ()
+SIGNIN_HELPER_NPM_REBUILD_ALLOWLIST: tuple[str, ...] = ()
+
+
+def _allowlist_for_directory(directory: str) -> tuple[str, ...]:
+    return {
+        "backend/src/trading_max/synthesis/_pi": SIGNIN_HELPER_NPM_REBUILD_ALLOWLIST,
+        "apps/web": WEB_NPM_REBUILD_ALLOWLIST,
+        "apps/desktop": DESKTOP_NPM_REBUILD_ALLOWLIST,
+    }.get(directory, ())
+
+
+def npm_install_policy(args: list[str | Path]) -> dict[str, object] | None:
+    """Return durable install-script policy metadata for npm dependency steps only."""
+    argv = [str(arg) for arg in args]
+    if not argv or Path(argv[0]).name != "npm":
+        return None
+    directory: str | None = None
+    positionals: list[str] = []
+    index = 1
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "--prefix" and index + 1 < len(argv):
+            directory = argv[index + 1]
+            index += 2
+            continue
+        if arg.startswith("--prefix="):
+            directory = arg.split("=", 1)[1]
+            index += 1
+            continue
+        if not arg.startswith("-"):
+            positionals.append(arg)
+        index += 1
+    if positionals[:2] == ["run", "oauth:install"] and directory is None:
+        scripts = json.loads((ROOT / "package.json").read_text()).get("scripts", {})
+        oauth_script = str(scripts.get("oauth:install", ""))
+        return {
+            "directory": "backend/src/trading_max/synthesis/_pi",
+            "ignore_scripts": "--ignore-scripts" in oauth_script.split(),
+            "rebuild_allowlist": list(SIGNIN_HELPER_NPM_REBUILD_ALLOWLIST),
+        }
+    if not positionals:
+        return None
+    if positionals[0] == "ci":
+        target = directory or "."
+        return {
+            "directory": target,
+            "ignore_scripts": "--ignore-scripts" in argv[1:],
+            "rebuild_allowlist": list(_allowlist_for_directory(target)),
+        }
+    if positionals[0] == "rebuild":
+        target = directory or "."
+        return {
+            "directory": target,
+            "ignore_scripts": "--ignore-scripts" in argv[1:],
+            "rebuild_allowlist": positionals[1:],
+        }
+    return None
+
+
+def npm_rebuild_command(prefix: str, allowlist: tuple[str, ...]) -> list[str] | None:
+    """Build an explicit per-package `npm rebuild` command when the allowlist is non-empty."""
+    if not allowlist:
+        return None
+    return ["npm", "--prefix", prefix, "rebuild", "--foreground-scripts", *allowlist]
+
+
+def build_commands(python_home: str | Path, node: str | Path) -> list[list]:
+    """Return the locked build commands with install scripts disabled and explicit allowlists."""
+    commands: list[list] = [
+        ["uv", "sync", "--all-packages", "--group", "dev", "--frozen"],
+        ["npm", "run", "oauth:install"],
+    ]
+    if oauth_rebuild := npm_rebuild_command(
+        "backend/src/trading_max/synthesis/_pi", SIGNIN_HELPER_NPM_REBUILD_ALLOWLIST
+    ):
+        commands.append(oauth_rebuild)
+    commands.append(
+        ["npm", "--prefix", "apps/web", "ci", "--ignore-scripts", "--no-audit", "--no-fund"]
+    )
+    if web_rebuild := npm_rebuild_command("apps/web", WEB_NPM_REBUILD_ALLOWLIST):
+        commands.append(web_rebuild)
+    commands.extend(
+        [
+            ["npm", "--prefix", "apps/web", "run", "build"],
+            [
+                "npm",
+                "--prefix",
+                "apps/desktop",
+                "ci",
+                "--ignore-scripts",
+                "--no-audit",
+                "--no-fund",
+            ],
+        ]
+    )
+    if desktop_rebuild := npm_rebuild_command("apps/desktop", DESKTOP_NPM_REBUILD_ALLOWLIST):
+        commands.append(desktop_rebuild)
+    commands.extend(
+        [
+            [
+                "uv",
+                "run",
+                "--frozen",
+                "python",
+                SCRIPTS / "prepare_payload.py",
+                "--python-home",
+                python_home,
+                "--node",
+                node,
+            ],
+            ["npm", "--prefix", "apps/desktop", "run", "build"],
+        ]
+    )
+    return commands
+
 
 class Pending(Exception):
     """A durable Apple submission is pending; no upload should be repeated."""
@@ -167,7 +292,14 @@ class Release:
         number = len(self.state["commands"]) + 1
         output = self.work / f"{number:03d}-{name}.stdout"
         error = output.with_suffix(".stderr")
-        item = {"name": name, "started_utc": now(), "stdout": str(output), "stderr": str(error)}
+        item: dict[str, object] = {
+            "name": name,
+            "started_utc": now(),
+            "stdout": str(output),
+            "stderr": str(error),
+        }
+        if policy := npm_install_policy(args):
+            item["install_policy"] = policy
         self.state["commands"].append(item)
         self.save()
         environment = os.environ.copy()
@@ -229,25 +361,20 @@ class Release:
         if not self.state.get("built"):
             self.phase("building locked desktop payload")
             prepare()
-            commands = [
-                ["uv", "sync", "--all-packages", "--group", "dev", "--frozen"],
-                ["npm", "run", "oauth:install"],
-                ["npm", "--prefix", "apps/web", "ci", "--no-audit", "--no-fund"],
-                ["npm", "--prefix", "apps/web", "run", "build"],
-                ["npm", "--prefix", "apps/desktop", "ci", "--no-audit", "--no-fund"],
-                [
-                    "uv",
-                    "run",
-                    "--frozen",
-                    "python",
-                    SCRIPTS / "prepare_payload.py",
-                    "--python-home",
-                    self.state["config"]["python_home"],
-                    "--node",
-                    self.state["config"]["node"],
-                ],
-                ["npm", "--prefix", "apps/desktop", "run", "build"],
-            ]
+            for target, allowlist in (
+                ("sign-in helper", SIGNIN_HELPER_NPM_REBUILD_ALLOWLIST),
+                ("apps/web", WEB_NPM_REBUILD_ALLOWLIST),
+                ("apps/desktop", DESKTOP_NPM_REBUILD_ALLOWLIST),
+            ):
+                summary = ", ".join(allowlist) if allowlist else "none (empty allowlist)"
+                sys.stdout.write(
+                    f"npm install policy [{target}]: --ignore-scripts; "
+                    f"rebuild allowlist: {summary}\n"
+                )
+            sys.stdout.flush()
+            commands = build_commands(
+                self.state["config"]["python_home"], self.state["config"]["node"]
+            )
             for index, command in enumerate(commands):
                 self.command(f"build-{index}", command)
             build = read_json(app / "Contents/Resources/runtime/build-info.json")

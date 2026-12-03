@@ -88,6 +88,29 @@ class NativeCompatibilityTests(unittest.TestCase):
             self.assertEqual(run.call_args.kwargs["env"]["MACOSX_DEPLOYMENT_TARGET"], "13.3")
             self.assertEqual(os.environ["MACOSX_DEPLOYMENT_TARGET"], "26.0")
 
+    def test_pi_npm_install_disables_scripts_and_rebuilds_only_allowlist(self):
+        with patch.object(prepare_payload, "run") as run:
+            prepare_payload.install_pi_dependencies(Path("synthetic/npm"), Path("synthetic/_pi"))
+        run.assert_called_once_with(
+            Path("synthetic/npm"),
+            "ci",
+            "--omit=dev",
+            "--ignore-scripts",
+            "--no-audit",
+            "--no-fund",
+            cwd=Path("synthetic/_pi"),
+        )
+        with (
+            patch.object(prepare_payload, "PI_NPM_REBUILD_ALLOWLIST", ("protobufjs",)),
+            patch.object(prepare_payload, "run") as run,
+        ):
+            prepare_payload.install_pi_dependencies(Path("synthetic/npm"), Path("synthetic/_pi"))
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(
+            run.call_args_list[1].args,
+            (Path("synthetic/npm"), "rebuild", "--foreground-scripts", "protobufjs"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -130,9 +130,9 @@ From the checkout root:
 
 ```sh
 uv sync --all-packages --group dev --frozen
-npm ci --prefix apps/web
+npm ci --prefix apps/web --ignore-scripts --no-audit --no-fund
 npm run build --prefix apps/web
-npm ci --prefix apps/desktop
+npm ci --prefix apps/desktop --ignore-scripts --no-audit --no-fund
 uv run --frozen python apps/desktop/scripts/prepare_sparkle.py
 uv run --frozen python apps/desktop/scripts/prepare_payload.py \
   --python-home /absolute/path/to/standalone/cpython-3.12-macos-aarch64 \

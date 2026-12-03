@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -81,3 +82,38 @@ def test_release_tag_is_validated_as_data_before_checkout(tmp_path: Path, tag: s
     assert not (tmp_path / "injected").exists()
     if result.returncode == 0:
         assert output.read_text() == f"value={tag}\n"
+
+
+def _assert_dependabot_7_day_cooldown(text: str) -> list[dict[str, object]]:
+    config = yaml.safe_load(text)
+    assert isinstance(config, dict)
+    updates = config.get("updates")
+    assert isinstance(updates, list)
+    for entry in updates:
+        assert isinstance(entry, dict)
+        assert entry.get("cooldown") == {"default-days": 7}
+    return updates
+
+
+def test_dependabot_configures_7_day_cooldown_for_every_managed_ecosystem():
+    updates = _assert_dependabot_7_day_cooldown((ROOT / ".github/dependabot.yml").read_text())
+    observed = {(entry["package-ecosystem"], entry.get("directory")) for entry in updates}
+    expected = {
+        ("uv", "/"),
+        ("npm", "/apps/web"),
+        ("npm", "/apps/desktop"),
+        ("npm", "/backend/src/trading_max/synthesis/_pi"),
+        ("cargo", "/apps/desktop/src-tauri"),
+        ("github-actions", "/"),
+    }
+    assert observed == expected
+
+
+def test_dependabot_cooldown_check_catches_inline_yaml_mappings():
+    text = (ROOT / ".github/dependabot.yml").read_text()
+    inline_without_cooldown = (
+        text
+        + "\n  - {package-ecosystem: npm, directory: /apps/extra, schedule: {interval: weekly}}\n"
+    )
+    with pytest.raises(AssertionError):
+        _assert_dependabot_7_day_cooldown(inline_without_cooldown)

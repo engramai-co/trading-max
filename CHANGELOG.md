@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.4] - 2026-12-03
+
+### Security
+
+- Dependency updates wait seven days after release before Dependabot proposes them, for npm, Python (uv), Rust and GitHub Actions.
+- Production deployments and desktop release builds install npm packages without running their install scripts. No package currently needs one. Deployment logs record the empty allowlist.
+
 ## [1.97.3] - 2026-12-03
 
 ### Changed

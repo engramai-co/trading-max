@@ -33,6 +33,39 @@ LOGGER = logging.getLogger(__name__)
 LLM_PROVIDERS = ("deepseek", "opencode", "openai", "openai-codex", "anthropic", "google")
 DEPLOYMENT_LOCK_TIMEOUT = 30
 
+# Audited per-package allowlists for explicit `npm rebuild` after `npm ci --ignore-scripts`.
+# Audited against committed lockfiles on Apple Silicon macOS:
+# - apps/web: fsevents@2.3.3 (optional devDep of vite; prebuilt fsevents.node, no install script),
+#   unrs-resolver@1.12.2 (eslint devDep; napi-postinstall fallback only, darwin-arm64
+#   optionalDependency already present, unused by next build), sharp@0.35.5 (no install script;
+#   prebuilt @img/sharp-darwin-arm64 + libvips optionalDependencies), esbuild (absent).
+# - backend/src/trading_max/synthesis/_pi: @google/genai@2.21.0 (no-op preinstall echo) and
+#   protobufjs@7.6.6 (stderr version-scheme warning postinstall).
+WEB_NPM_REBUILD_ALLOWLIST: tuple[str, ...] = ()
+SIGNIN_HELPER_NPM_REBUILD_ALLOWLIST: tuple[str, ...] = ()
+
+
+def rebuild_allowlisted_packages(
+    runner,
+    cwd: Path,
+    allowlist: tuple[str, ...],
+    *,
+    label: str,
+) -> None:
+    """Explicitly rebuild only audited npm packages and record the step in logs."""
+    if not allowlist:
+        LOGGER.info("%s: npm rebuild allowlist is empty; skipped all install scripts", label)
+        return
+    LOGGER.info("%s: rebuilding allowlisted npm packages: %s", label, ", ".join(allowlist))
+    runner("npm", "rebuild", "--foreground-scripts", *allowlist, cwd=cwd)
+
+
+def install_web_dependencies(runner, web: Path) -> None:
+    """Install locked web dependencies without lifecycle scripts, then rebuild allowlist."""
+    LOGGER.info("apps/web: running npm ci --ignore-scripts")
+    runner("npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", cwd=web)
+    rebuild_allowlisted_packages(runner, web, WEB_NPM_REBUILD_ALLOWLIST, label="apps/web")
+
 
 @contextmanager
 def deployment_lock(service: Path):
@@ -334,9 +367,16 @@ class Deployment:
         )
         self.environment["PATH"] = str(node.parent) + os.pathsep + self.environment.get("PATH", "")
         self.run("uv", "sync", "--all-packages", "--no-dev", "--frozen", cwd=self.candidate)
+        LOGGER.info("sign-in helper: running npm run oauth:install (--ignore-scripts)")
         self.run("npm", "run", "oauth:install", cwd=self.candidate)
+        rebuild_allowlisted_packages(
+            self.run,
+            self.candidate / "backend/src/trading_max/synthesis/_pi",
+            SIGNIN_HELPER_NPM_REBUILD_ALLOWLIST,
+            label="sign-in helper",
+        )
         web = self.candidate / "apps" / "web"
-        self.run("npm", "ci", "--no-audit", "--no-fund", cwd=web)
+        install_web_dependencies(self.run, web)
         self.run("npm", "run", "build", cwd=web)
         self.run(
             self.candidate / ".venv/bin/python",
