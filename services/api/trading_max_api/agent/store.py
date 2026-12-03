@@ -11,6 +11,7 @@ import asyncio
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import Any
 
 from pydantic import TypeAdapter
 from pydantic_ai.conversation_store import (
@@ -24,6 +25,23 @@ from trading_max.infrastructure import SqliteDatabase
 
 _RECORD = TypeAdapter(ConversationRecord)
 _ENTRY = TypeAdapter(ConversationEntry)
+# Keep the 1.97.2 (Pydantic AI 2.68.0) on-disk JSON contract on writes;
+# reads continue to validate both legacy and newer payloads via the SDK.
+_RECORD_EXCLUDE: Any = {
+    "title": True,
+    "metadata": True,
+    "deferred_tool_requests": {
+        "validated_args": True,
+        "calls": {"__all__": {"ui_visibility": True}},
+        "approvals": {"__all__": {"ui_visibility": True}},
+    },
+}
+_ENTRY_EXCLUDE: Any = {
+    "message": {
+        "parts": {"__all__": {"ui_visibility": True}},
+        "failed_attempts": {"__all__": {"kind": True, "retry_after": True}},
+    },
+}
 TITLE_LIMIT = 80
 
 _PRUNE_UNREACHABLE = """
@@ -191,7 +209,12 @@ class SqliteConversationStore(ConversationStore):
                 "INSERT OR IGNORE INTO assistant_conversation_entries "
                 "(entry_id, parent_id, entry_json, created_at) VALUES (?, ?, ?, ?)",
                 [
-                    (entry.id, entry.parent_id, _ENTRY.dump_json(entry).decode(), now)
+                    (
+                        entry.id,
+                        entry.parent_id,
+                        _ENTRY.dump_json(entry, exclude=_ENTRY_EXCLUDE).decode(),
+                        now,
+                    )
                     for entry in new_entries
                 ],
             )
@@ -214,7 +237,7 @@ class SqliteConversationStore(ConversationStore):
                     record.revision,
                     title,
                     _timestamp(record.updated_at),
-                    _RECORD.dump_json(record).decode(),
+                    _RECORD.dump_json(record, exclude=_RECORD_EXCLUDE).decode(),
                 ),
             )
 

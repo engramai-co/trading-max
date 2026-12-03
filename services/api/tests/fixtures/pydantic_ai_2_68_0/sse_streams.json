@@ -1,0 +1,1087 @@
+{
+  "pydantic_ai_version": "2.68.0",
+  "sdk_version": 7,
+  "cases": {
+    "tool_continuation": {
+      "status_code": 200,
+      "content_type": "text/event-stream; charset=utf-8",
+      "chunk_types": [
+        "start",
+        "start-step",
+        "tool-input-start",
+        "tool-input-delta",
+        "tool-input-available",
+        "tool-output-available",
+        "finish-step",
+        "start-step",
+        "text-start",
+        "text-delta",
+        "text-delta",
+        "text-end",
+        "data-conversation-saved",
+        "message-metadata",
+        "finish-step",
+        "finish"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "start-step"
+        },
+        {
+          "type": "tool-input-start",
+          "toolCallId": "call_1",
+          "toolName": "lookup_total"
+        },
+        {
+          "type": "tool-input-delta",
+          "toolCallId": "call_1",
+          "inputTextDelta": "{\"scope\":\"isa\"}"
+        },
+        {
+          "type": "tool-input-available",
+          "toolCallId": "call_1",
+          "toolName": "lookup_total",
+          "input": {
+            "scope": "isa"
+          }
+        },
+        {
+          "type": "tool-output-available",
+          "toolCallId": "call_1",
+          "output": {
+            "status": "ok",
+            "scope": "isa",
+            "data": {
+              "total_value_gbp": 1234.5
+            },
+            "evidence_id": "ev_test"
+          }
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "start-step"
+        },
+        {
+          "type": "text-start",
+          "id": "<text_1>"
+        },
+        {
+          "type": "text-delta",
+          "delta": "{{/data/total_value_gbp}} [ev_test]\n",
+          "id": "<text_1>"
+        },
+        {
+          "type": "text-delta",
+          "delta": "{{cash-flows}} [inference]",
+          "id": "<text_1>"
+        },
+        {
+          "type": "text-end",
+          "id": "<text_1>"
+        },
+        {
+          "type": "data-conversation-saved",
+          "data": {
+            "conversation_id": "sse-tool",
+            "entry_ids": [
+              "<entry_1>",
+              "<entry_2>",
+              "<entry_3>",
+              "<entry_4>"
+            ]
+          },
+          "transient": true
+        },
+        {
+          "type": "message-metadata",
+          "messageMetadata": {
+            "pydantic_ai": {
+              "timestamp": "<timestamp>"
+            }
+          }
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish"
+        }
+      ],
+      "raw_sse_has_done": true,
+      "saved": true
+    },
+    "tool_retry_recovery": {
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "start-step",
+        "tool-input-start",
+        "tool-input-delta",
+        "tool-input-error",
+        "finish-step",
+        "start-step",
+        "tool-input-start",
+        "tool-input-delta",
+        "tool-input-available",
+        "tool-output-available",
+        "finish-step",
+        "start-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "data-conversation-saved",
+        "message-metadata",
+        "finish-step",
+        "finish"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "start-step"
+        },
+        {
+          "type": "tool-input-start",
+          "toolCallId": "call_bad",
+          "toolName": "lookup_note"
+        },
+        {
+          "type": "tool-input-delta",
+          "toolCallId": "call_bad",
+          "inputTextDelta": "{\"wrong\":1}"
+        },
+        {
+          "type": "tool-input-error",
+          "toolCallId": "call_bad",
+          "toolName": "lookup_note",
+          "input": {
+            "wrong": 1
+          },
+          "errorText": "[{\"type\":\"missing\",\"loc\":[\"text\"],\"msg\":\"Field required\",\"input\":{\"wrong\":1}},{\"type\":\"extra_forbidden\",\"loc\":[\"wrong\"],\"msg\":\"Extra inputs are not permitted\",\"input\":1}]"
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "start-step"
+        },
+        {
+          "type": "tool-input-start",
+          "toolCallId": "call_good",
+          "toolName": "lookup_note"
+        },
+        {
+          "type": "tool-input-delta",
+          "toolCallId": "call_good",
+          "inputTextDelta": "{\"text\":\"ok\"}"
+        },
+        {
+          "type": "tool-input-available",
+          "toolCallId": "call_good",
+          "toolName": "lookup_note",
+          "input": {
+            "text": "ok"
+          }
+        },
+        {
+          "type": "tool-output-available",
+          "toolCallId": "call_good",
+          "output": {
+            "status": "ok",
+            "data": {
+              "note": "ok"
+            },
+            "evidence_id": "ev_note"
+          }
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "start-step"
+        },
+        {
+          "type": "text-start",
+          "id": "<text_1>"
+        },
+        {
+          "type": "text-delta",
+          "delta": "Recovered with note ok.",
+          "id": "<text_1>"
+        },
+        {
+          "type": "text-end",
+          "id": "<text_1>"
+        },
+        {
+          "type": "data-conversation-saved",
+          "data": {
+            "conversation_id": "sse-retry",
+            "entry_ids": [
+              "<entry_1>",
+              "<entry_2>",
+              "<entry_3>",
+              "<entry_4>",
+              "<entry_5>",
+              "<entry_6>"
+            ]
+          },
+          "transient": true
+        },
+        {
+          "type": "message-metadata",
+          "messageMetadata": {
+            "pydantic_ai": {
+              "timestamp": "<timestamp>"
+            }
+          }
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish"
+        }
+      ],
+      "saved": true
+    },
+    "approval_pause_and_resume": {
+      "pause_chunk_types": [
+        "start",
+        "start-step",
+        "tool-input-start",
+        "tool-input-delta",
+        "tool-input-available",
+        "data-conversation-saved",
+        "message-metadata",
+        "tool-approval-request",
+        "finish-step",
+        "finish"
+      ],
+      "pause_normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "start-step"
+        },
+        {
+          "type": "tool-input-start",
+          "toolCallId": "call_approve",
+          "toolName": "save_note"
+        },
+        {
+          "type": "tool-input-delta",
+          "toolCallId": "call_approve",
+          "inputTextDelta": "{\"text\":\"hi\"}"
+        },
+        {
+          "type": "tool-input-available",
+          "toolCallId": "call_approve",
+          "toolName": "save_note",
+          "input": {
+            "text": "hi"
+          }
+        },
+        {
+          "type": "data-conversation-saved",
+          "data": {
+            "conversation_id": "sse-approve",
+            "entry_ids": [
+              "<entry_1>",
+              "<entry_2>"
+            ]
+          },
+          "transient": true
+        },
+        {
+          "type": "message-metadata",
+          "messageMetadata": {
+            "pydantic_ai": {
+              "timestamp": "<timestamp>"
+            }
+          }
+        },
+        {
+          "type": "tool-approval-request",
+          "approvalId": "<approval_1>",
+          "toolCallId": "call_approve"
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish"
+        }
+      ],
+      "resume_chunk_types": [
+        "start",
+        "tool-input-available",
+        "tool-output-available",
+        "start-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "data-conversation-saved",
+        "message-metadata",
+        "finish-step",
+        "finish"
+      ],
+      "resume_normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "tool-input-available",
+          "toolCallId": "call_approve",
+          "toolName": "save_note",
+          "input": {
+            "text": "hi"
+          }
+        },
+        {
+          "type": "tool-output-available",
+          "toolCallId": "call_approve",
+          "output": "saved:hi"
+        },
+        {
+          "type": "start-step"
+        },
+        {
+          "type": "text-start",
+          "id": "<text_1>"
+        },
+        {
+          "type": "text-delta",
+          "delta": "Done.",
+          "id": "<text_1>"
+        },
+        {
+          "type": "text-end",
+          "id": "<text_1>"
+        },
+        {
+          "type": "data-conversation-saved",
+          "data": {
+            "conversation_id": "sse-approve",
+            "entry_ids": [
+              "<entry_1>",
+              "<entry_2>"
+            ]
+          },
+          "transient": true
+        },
+        {
+          "type": "message-metadata",
+          "messageMetadata": {
+            "pydantic_ai": {
+              "timestamp": "<timestamp>"
+            }
+          }
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish"
+        }
+      ]
+    },
+    "stop_cancelled": {
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "start-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "abort",
+        "finish-step"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "start-step"
+        },
+        {
+          "type": "text-start",
+          "id": "<text_1>"
+        },
+        {
+          "type": "text-delta",
+          "delta": "partial ",
+          "id": "<text_1>"
+        },
+        {
+          "type": "text-end",
+          "id": "<text_1>"
+        },
+        {
+          "type": "abort",
+          "reason": "The agent run was cancelled."
+        },
+        {
+          "type": "finish-step"
+        }
+      ],
+      "saved": false
+    },
+    "timeout": {
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "start-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "abort",
+        "finish-step"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "start-step"
+        },
+        {
+          "type": "text-start",
+          "id": "<text_1>"
+        },
+        {
+          "type": "text-delta",
+          "delta": "starting ",
+          "id": "<text_1>"
+        },
+        {
+          "type": "text-end",
+          "id": "<text_1>"
+        },
+        {
+          "type": "abort",
+          "reason": "The agent run timed out."
+        },
+        {
+          "type": "finish-step"
+        }
+      ],
+      "saved": false
+    },
+    "broken_stream_truncated_openai": {
+      "provider": "openai",
+      "model": "gpt-5.6-sol",
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "start-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "data-conversation-saved",
+        "message-metadata",
+        "finish-step",
+        "finish"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "start-step"
+        },
+        {
+          "type": "text-start",
+          "id": "<text_1>",
+          "providerMetadata": {
+            "pydantic_ai": {
+              "id": "msg_cut",
+              "provider_name": "openai",
+              "canonical_system": "openai"
+            }
+          }
+        },
+        {
+          "type": "text-delta",
+          "delta": "Partial cut-off",
+          "id": "<text_1>",
+          "providerMetadata": {
+            "pydantic_ai": {
+              "id": "msg_cut",
+              "provider_name": "openai",
+              "canonical_system": "openai"
+            }
+          }
+        },
+        {
+          "type": "text-end",
+          "id": "<text_1>",
+          "providerMetadata": {
+            "pydantic_ai": {
+              "id": "msg_cut",
+              "provider_name": "openai",
+              "canonical_system": "openai"
+            }
+          }
+        },
+        {
+          "type": "data-conversation-saved",
+          "data": {
+            "conversation_id": "wire-trunc_openai",
+            "entry_ids": [
+              "<entry_1>",
+              "<entry_2>"
+            ]
+          },
+          "transient": true
+        },
+        {
+          "type": "message-metadata",
+          "messageMetadata": {
+            "pydantic_ai": {
+              "timestamp": "<timestamp>"
+            }
+          }
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish"
+        }
+      ],
+      "saved": true
+    },
+    "broken_stream_truncated_anthropic": {
+      "provider": "anthropic",
+      "model": "claude-haiku-4-5-20251001",
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "start-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "data-conversation-saved",
+        "message-metadata",
+        "finish-step",
+        "finish"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "start-step"
+        },
+        {
+          "type": "text-start",
+          "id": "<text_1>"
+        },
+        {
+          "type": "text-delta",
+          "delta": "Partial cut-off",
+          "id": "<text_1>"
+        },
+        {
+          "type": "text-end",
+          "id": "<text_1>"
+        },
+        {
+          "type": "data-conversation-saved",
+          "data": {
+            "conversation_id": "wire-trunc_anthropic",
+            "entry_ids": [
+              "<entry_1>",
+              "<entry_2>"
+            ]
+          },
+          "transient": true
+        },
+        {
+          "type": "message-metadata",
+          "messageMetadata": {
+            "pydantic_ai": {
+              "timestamp": "<timestamp>"
+            }
+          }
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish"
+        }
+      ],
+      "saved": true
+    },
+    "broken_stream_empty_openai": {
+      "provider": "openai",
+      "model": "gpt-5.6-sol",
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "error",
+        "finish-step",
+        "finish"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "error",
+          "errorText": "provider_invalid_output"
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish",
+          "finishReason": "error"
+        }
+      ],
+      "saved": false
+    },
+    "broken_stream_empty_deepseek": {
+      "provider": "deepseek",
+      "model": "deepseek-v4-flash",
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "error",
+        "finish-step",
+        "finish"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "error",
+          "errorText": "provider_invalid_output"
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish",
+          "finishReason": "error"
+        }
+      ],
+      "saved": false
+    },
+    "provider_refusal_http_400": {
+      "provider": "openai",
+      "model": "gpt-5.6-sol",
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "error",
+        "finish-step",
+        "finish"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "error",
+          "errorText": "provider_model_rejected"
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish",
+          "finishReason": "error"
+        }
+      ],
+      "saved": false
+    },
+    "provider_refusal_http_401": {
+      "provider": "openai",
+      "model": "gpt-5.6-sol",
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "error",
+        "finish-step",
+        "finish"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "error",
+          "errorText": "provider_auth_failed"
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish",
+          "finishReason": "error"
+        }
+      ],
+      "saved": false
+    },
+    "provider_refusal_http_408": {
+      "provider": "openai",
+      "model": "gpt-5.6-sol",
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "error",
+        "finish-step",
+        "finish"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "error",
+          "errorText": "provider_model_rejected"
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish",
+          "finishReason": "error"
+        }
+      ],
+      "saved": false
+    },
+    "provider_refusal_http_429": {
+      "provider": "openai",
+      "model": "gpt-5.6-sol",
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "error",
+        "finish-step",
+        "finish"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "error",
+          "errorText": "provider_rate_limited"
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish",
+          "finishReason": "error"
+        }
+      ],
+      "saved": false
+    },
+    "provider_refusal_http_500": {
+      "provider": "openai",
+      "model": "gpt-5.6-sol",
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "error",
+        "finish-step",
+        "finish"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "error",
+          "errorText": "provider_unavailable"
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish",
+          "finishReason": "error"
+        }
+      ],
+      "saved": false
+    },
+    "provider_refusal_content_filter_openai": {
+      "provider": "openai",
+      "model": "gpt-5.6-sol",
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "error",
+        "finish-step",
+        "finish"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "error",
+          "errorText": "provider_content_filtered"
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish",
+          "finishReason": "error"
+        }
+      ],
+      "saved": false
+    },
+    "provider_refusal_content_filter_deepseek": {
+      "provider": "deepseek",
+      "model": "deepseek-v4-flash",
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "error",
+        "finish-step",
+        "finish"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "error",
+          "errorText": "provider_content_filtered"
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish",
+          "finishReason": "error"
+        }
+      ],
+      "saved": false
+    },
+    "broken_stream_transport_reset_openai": {
+      "provider": "openai",
+      "model": "gpt-5.6-sol",
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "start-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "error",
+        "finish-step",
+        "finish"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "start-step"
+        },
+        {
+          "type": "text-start",
+          "id": "<text_1>",
+          "providerMetadata": {
+            "pydantic_ai": {
+              "id": "msg_drop",
+              "provider_name": "openai",
+              "canonical_system": "openai"
+            }
+          }
+        },
+        {
+          "type": "text-delta",
+          "delta": "Halfway",
+          "id": "<text_1>",
+          "providerMetadata": {
+            "pydantic_ai": {
+              "id": "msg_drop",
+              "provider_name": "openai",
+              "canonical_system": "openai"
+            }
+          }
+        },
+        {
+          "type": "text-end",
+          "id": "<text_1>",
+          "providerMetadata": {
+            "pydantic_ai": {
+              "id": "msg_drop",
+              "provider_name": "openai",
+              "canonical_system": "openai"
+            }
+          }
+        },
+        {
+          "type": "error",
+          "errorText": "provider_unavailable"
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish",
+          "finishReason": "error"
+        }
+      ],
+      "saved": false
+    },
+    "broken_stream_truncated_tool_call_openai": {
+      "provider": "openai",
+      "model": "gpt-5.6-sol",
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "start-step",
+        "tool-input-start",
+        "tool-input-delta",
+        "tool-input-error",
+        "finish-step",
+        "start-step",
+        "tool-input-start",
+        "tool-input-delta",
+        "tool-input-error",
+        "error",
+        "finish-step",
+        "finish"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "start-step"
+        },
+        {
+          "type": "tool-input-start",
+          "toolCallId": "call_cut",
+          "toolName": "lookup_total",
+          "providerMetadata": {
+            "pydantic_ai": {
+              "id": "fc_cut",
+              "provider_name": "openai",
+              "canonical_system": "openai"
+            }
+          }
+        },
+        {
+          "type": "tool-input-delta",
+          "toolCallId": "call_cut",
+          "inputTextDelta": "{\"scope\":\"is"
+        },
+        {
+          "type": "tool-input-error",
+          "toolCallId": "call_cut",
+          "toolName": "lookup_total",
+          "input": {
+            "INVALID_JSON": "{\"scope\":\"is"
+          },
+          "providerMetadata": {
+            "pydantic_ai": {
+              "id": "fc_cut",
+              "provider_name": "openai",
+              "canonical_system": "openai"
+            }
+          },
+          "errorText": "[{\"type\":\"json_invalid\",\"loc\":[],\"msg\":\"Invalid JSON: EOF while parsing a string at line 1 column 12\",\"input\":\"{\\\"scope\\\":\\\"is\"}]"
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "start-step"
+        },
+        {
+          "type": "tool-input-start",
+          "toolCallId": "call_cut",
+          "toolName": "lookup_total",
+          "providerMetadata": {
+            "pydantic_ai": {
+              "id": "fc_cut",
+              "provider_name": "openai",
+              "canonical_system": "openai"
+            }
+          }
+        },
+        {
+          "type": "tool-input-delta",
+          "toolCallId": "call_cut",
+          "inputTextDelta": "{\"scope\":\"is"
+        },
+        {
+          "type": "tool-input-error",
+          "toolCallId": "call_cut",
+          "toolName": "lookup_total",
+          "input": {
+            "INVALID_JSON": "{\"scope\":\"is"
+          },
+          "providerMetadata": {
+            "pydantic_ai": {
+              "id": "fc_cut",
+              "provider_name": "openai",
+              "canonical_system": "openai"
+            }
+          },
+          "errorText": "Tool execution was interrupted by an error."
+        },
+        {
+          "type": "error",
+          "errorText": "provider_invalid_output"
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish",
+          "finishReason": "error"
+        }
+      ],
+      "saved": false
+    },
+    "provider_refusal_anthropic": {
+      "provider": "anthropic",
+      "model": "claude-haiku-4-5-20251001",
+      "status_code": 200,
+      "chunk_types": [
+        "start",
+        "error",
+        "finish-step",
+        "finish"
+      ],
+      "normalized_chunks": [
+        {
+          "type": "start"
+        },
+        {
+          "type": "error",
+          "errorText": "provider_content_filtered"
+        },
+        {
+          "type": "finish-step"
+        },
+        {
+          "type": "finish",
+          "finishReason": "error"
+        }
+      ],
+      "saved": false
+    }
+  }
+}
