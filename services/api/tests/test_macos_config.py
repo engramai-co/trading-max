@@ -176,3 +176,102 @@ def test_upgrade_normalizes_paths_without_opening_credential_store(tmp_path: Pat
     assert values["TRADING_MAX_API_HOST"] == "127.0.0.1"
     assert values["TRADING_MAX_FULL_REFRESH_TIMES"] == "08:00,20:00"
     assert values["TRADING_MAX_ALERT_MONITOR_ENABLED"] == "false"
+
+
+def test_preserve_credentials_succeeds_with_0400_env_and_keeps_stricter_mode(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_module()
+    secrets_dir = tmp_path / "secrets"
+    secrets_dir.mkdir(mode=0o755)
+    env_path = secrets_dir / "trading_max.env"
+    env_path.write_text(
+        "TRADING_MAX_API_TOKEN=synthetic-token\nTRADING_MAX_LLM_MODEL=custom-model\n",
+        encoding="utf-8",
+    )
+    env_path.chmod(0o400)
+    monkeypatch.setattr(module, "STATE_ROOT", tmp_path)
+    monkeypatch.setattr(module, "ENV_PATH", env_path)
+    monkeypatch.setattr(sys, "argv", ["configure-host.py", "--preserve-credentials"])
+
+    assert module.main() == 0
+    assert stat.S_IMODE(secrets_dir.stat().st_mode) == 0o700
+    assert stat.S_IMODE(env_path.stat().st_mode) == 0o400
+    values = module.read_existing()
+    assert values["TRADING_MAX_API_TOKEN"] == "synthetic-token"
+    assert values["TRADING_MAX_LLM_MODEL"] == "custom-model"
+
+
+def test_configure_host_refuses_symlinked_env_without_modifying_target(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import pytest
+
+    module = _load_module()
+    external = tmp_path / "external.env"
+    external.write_text("SYNTHETIC_EXTERNAL=keep-unchanged\n", encoding="utf-8")
+    external.chmod(0o644)
+    secrets_dir = tmp_path / "secrets"
+    secrets_dir.mkdir(mode=0o700)
+    env_path = secrets_dir / "trading_max.env"
+    env_path.symlink_to(external)
+
+    monkeypatch.setattr(module, "STATE_ROOT", tmp_path)
+    monkeypatch.setattr(module, "ENV_PATH", env_path)
+    monkeypatch.setattr(sys, "argv", ["configure-host.py", "--preserve-credentials"])
+
+    with pytest.raises(RuntimeError, match="symlink"):
+        module.main()
+    assert external.read_text(encoding="utf-8") == "SYNTHETIC_EXTERNAL=keep-unchanged\n"
+    assert stat.S_IMODE(external.stat().st_mode) == 0o644
+
+
+def test_configure_host_rejects_unreadable_active_env(tmp_path: Path, monkeypatch) -> None:
+    import pytest
+
+    module = _load_module()
+    secrets_dir = tmp_path / "secrets"
+    secrets_dir.mkdir(mode=0o700)
+    env_path = secrets_dir / "trading_max.env"
+    env_path.write_text("TRADING_MAX_API_TOKEN=synthetic-token\n", encoding="utf-8")
+    env_path.chmod(0o000)
+    monkeypatch.setattr(module, "STATE_ROOT", tmp_path)
+    monkeypatch.setattr(module, "ENV_PATH", env_path)
+    monkeypatch.setattr(sys, "argv", ["configure-host.py", "--preserve-credentials"])
+
+    try:
+        with pytest.raises(PermissionError):
+            module.main()
+        assert stat.S_IMODE(env_path.stat().st_mode) == 0o000
+    finally:
+        env_path.chmod(0o600)
+
+
+def test_configure_host_warns_and_preserves_0400_when_existing_secrets_dir_fchmod_eperm(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    import errno
+    import os
+
+    module = _load_module()
+    secrets_dir = tmp_path / "secrets"
+    secrets_dir.mkdir(mode=0o755)
+    env_path = secrets_dir / "trading_max.env"
+    env_path.write_text("TRADING_MAX_API_TOKEN=synthetic-token\n", encoding="utf-8")
+    env_path.chmod(0o400)
+    monkeypatch.setattr(module, "STATE_ROOT", tmp_path)
+    monkeypatch.setattr(module, "ENV_PATH", env_path)
+    monkeypatch.setattr(sys, "argv", ["configure-host.py", "--preserve-credentials"])
+
+    dir_inode = secrets_dir.stat().st_ino
+    real_fchmod = os.fchmod
+
+    def deny_dir_fchmod(fd: int, mode: int) -> None:
+        if os.fstat(fd).st_ino == dir_inode:
+            raise OSError(errno.EPERM, "synthetic dir chmod denied")
+        real_fchmod(fd, mode)
+
+    monkeypatch.setattr(os, "fchmod", deny_dir_fchmod)
+    assert module.main() == 0
+    assert stat.S_IMODE(env_path.stat().st_mode) == 0o400
+    assert "unable to tighten" in capsys.readouterr().err

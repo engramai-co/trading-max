@@ -439,3 +439,39 @@ def test_cli_predeploy_rejects_vanished_csv_and_keeps_consistent_concurrent_expo
         with pytest.raises(checkpoints.CheckpointSourceError, match="missing from checkpoint"):
             cli.main()
     assert pending(BackupRepository(shared_repo_root)) == []
+
+
+def test_cli_background_suppresses_routine_stderr_progress_while_updating_status_json(
+    tmp_path, monkeypatch, capsys
+):
+    from trading_max.backup_repository import BackupRepository
+    from trading_max.recovery_checkpoint import checkpoint
+
+    state = tmp_path / "state"
+    state.mkdir()
+    with sqlite3.connect(state / "trading_max.db") as connection:
+        connection.execute("CREATE TABLE synthetic(value TEXT)")
+    (state / "fixture.txt").write_text("synthetic", encoding="utf-8")
+    repo_root = tmp_path / "backups"
+    checkpoint(BackupRepository(repo_root), state)
+
+    monkeypatch.delenv("TRADING_MAX_BACKUP_STDERR_PROGRESS", raising=False)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            str(SCRIPT),
+            "--repository",
+            str(repo_root),
+            "background",
+            "--state-root",
+            str(state),
+        ],
+    )
+    assert cli.main() == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    result = json.loads(captured.out)
+    assert result["status"] == "succeeded"
+    persisted = json.loads((repo_root / "background-status.json").read_bytes())
+    assert persisted["status"] == "succeeded"
+    assert persisted["lastBackupId"] == result["lastBackupId"]
