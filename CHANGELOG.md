@@ -4,6 +4,14 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.9] - 2026-12-03
+
+### Fixed
+
+- A recovery point is no longer lost because a Trading 212 export finishes while the backup is being taken. The temporary marker for an export in progress may disappear without failing the capture, and is listed in the recovery point. Any other file that disappears still makes the capture retry later.
+- Every recovery point now holds each account's current broker export together with the file it points to. A recovery point that would restore a pointer without its export is never published, and a deployment does not proceed on one.
+- A full backup disk is reported as a disk error, even when files change during the same capture.
+
 ## [1.97.8] - 2026-12-03
 
 ### Fixed
