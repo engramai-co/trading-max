@@ -133,6 +133,11 @@ describe("write request origin and content-type guard", () => {
       expect(response.status, label).toBe(200);
     }
     expect(backendFetch).toHaveBeenCalledTimes(cases.length);
+    for (const [, init] of backendFetch.mock.calls) {
+      const forwarded = new Headers((init as RequestInit | undefined)?.headers);
+      expect(forwarded.has("origin")).toBe(false);
+      expect(forwarded.has("sec-fetch-site")).toBe(false);
+    }
   });
 
   it("accepts server-to-server requests with no browser origin or fetch metadata headers", async () => {

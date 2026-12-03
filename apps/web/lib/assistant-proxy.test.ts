@@ -81,10 +81,15 @@ describe("assistant chat proxy", () => {
     const response = await proxyAssistantChat(chat('{"id":"c1"}', "", {
       "Content-Type": "application/json; charset=utf-8",
       Origin: "https://workspace.example.net",
+      "Sec-Fetch-Site": "same-origin",
       "X-Forwarded-Host": "workspace.example.net",
       "X-Forwarded-Proto": "https",
     }));
     expect(response.status).toBe(200);
     expect(backendFetch).toHaveBeenCalledOnce();
+    const [, init] = backendFetch.mock.calls[0];
+    const forwarded = new Headers(init.headers);
+    expect(forwarded.has("origin")).toBe(false);
+    expect(forwarded.has("sec-fetch-site")).toBe(false);
   });
 });

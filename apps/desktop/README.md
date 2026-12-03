@@ -24,9 +24,15 @@ Closing either auxiliary window keeps the main workspace open. The separate loca
 temporary action: opening it does not overwrite the persisted server profile or
 its auto-connect preference. Quit/reopen restores the saved service choice.
 
-The native shell and packaged web/API use the 1.28.0 application base. Remote mode
-still renders the selected service's own web release. Both modes retain their
-existing permission and process boundaries.
+The latest published signed desktop release is **1.68.0** (desktop releases are
+currently paused, see [desktop onboarding](../../docs/installation/desktop-onboarding.md)
+and [desktop updates](../../docs/installation/desktop-updates.md)). Source builds
+from this checkout take the native shell and packaged web/API version from
+[`src-tauri/tauri.conf.json`](src-tauri/tauri.conf.json),
+[`src-tauri/Cargo.toml`](src-tauri/Cargo.toml), and
+[`package.json`](package.json), kept aligned with [`VERSION`](../../VERSION).
+Remote mode still renders the selected service's own web release. Both modes
+retain their existing permission and process boundaries.
 
 ## Connect to an existing service
 
