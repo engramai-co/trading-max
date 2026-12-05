@@ -2,10 +2,17 @@
 
 ## Onboarding and desktop work
 
-The current onboarding direction is the native desktop entry described in
-[desktop onboarding](docs/installation/desktop-onboarding.md). The former
-source/agent workflow is [archived](docs/archive/onboarding/README.md); do not
-activate its skill or treat it as the default onboarding experience.
+The Tauri desktop App is frozen and will be removed. Its installers were
+withdrawn on 5 December 2026; do not build, release or extend it. Until a
+native SwiftUI client exists, users run the Hub from source with the supported
+`deploy/local` scripts and open it in a browser or as an installed web App.
+Desktop guidance below is historical reference until the removal lands; never
+direct users to a desktop installer.
+
+The former desktop entry is described in
+[desktop onboarding](docs/installation/desktop-onboarding.md) for reference
+only. The older source/agent workflow is
+[archived](docs/archive/onboarding/README.md); do not activate its skill.
 
 The desktop App supports existing HTTPS services, explicitly selected
 local workspaces, and an isolated synthetic demo. New workspaces start empty;
@@ -178,9 +185,7 @@ codebase-wide modernization.
   summary's failed count; the tail of its output lists failures, not skips.
 - Dispatch the ops deployment only after the Release workflow has published
   the version tag. An earlier dispatch fails without touching production.
-- A new worktree needs `uv sync --frozen --all-packages`. Desktop Rust checks
-  also need `apps/desktop/scripts/prepare_sparkle.py` and an
-  `apps/desktop/payload` directory, as in CI.
+- A new worktree needs `uv sync --frozen --all-packages`.
 
 ## Trading 212 balances
 

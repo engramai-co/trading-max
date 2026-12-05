@@ -101,9 +101,7 @@ def test_dependabot_configures_7_day_cooldown_for_every_managed_ecosystem():
     expected = {
         ("uv", "/"),
         ("npm", "/apps/web"),
-        ("npm", "/apps/desktop"),
         ("npm", "/backend/src/trading_max/synthesis/_pi"),
-        ("cargo", "/apps/desktop/src-tauri"),
         ("github-actions", "/"),
     }
     assert observed == expected
