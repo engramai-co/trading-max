@@ -218,23 +218,8 @@ tags by hand during the normal contribution flow.
 
 ## Desktop App changes
 
-The desktop shell is an Apple Silicon macOS App. Public DMGs additionally
-pass the [distribution gate](docs/installation/desktop-updates.md#maintainer-distribution-gate);
-ordinary local builds do not inherit a published package's signature or acceptance.
-[Its build guide](apps/desktop/README.md) owns packaging, native tests and
-supervisor acceptance. Use only synthetic local state; an existing-server
-connection must not change that service or expose native capabilities remotely.
-
-For desktop changes, also run Python lint/tests for `apps/desktop/scripts` and
-`apps/desktop/tests`, Cargo tests, Clippy and formatting checks, and a packaged
-runtime check. Match desktop npm, Cargo and Tauri versions to `VERSION` before
-building. Runtime binaries and generated payloads remain ignored by Git.
-A local preview build is not a signed public desktop release.
-
-The source Release workflow and a web deployment do not publish or update the
-desktop package. Before announcing a desktop release, finish the resumable
-`apps/desktop/scripts/release_macos.py` workflow on the signing Mac, including
-native acceptance and publication of its verified DMG, JSON manifest and signed
-XML appcast to the matching existing release. Verify the published update from
-an installed App, then update the README and desktop download guides. These
-documentation corrections do not need another version bump or web deployment.
+The Tauri desktop App is frozen and will be removed from `main`. Its public
+installers, update feeds and manifests were withdrawn on 5 December 2026. CI no
+longer builds it, Dependabot no longer updates it, and its versions no longer
+follow `VERSION`. Do not change `apps/desktop` or publish desktop packages.
+The last desktop source is tagged `archive/tauri-final-2026-12`.
