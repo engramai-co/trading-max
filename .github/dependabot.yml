@@ -33,16 +33,6 @@ updates:
         update-types: ["version-update:semver-major"]
     open-pull-requests-limit: 5
   - package-ecosystem: npm
-    directory: /apps/desktop
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      desktop-dependencies:
-        patterns: ["*"]
-    open-pull-requests-limit: 5
-  - package-ecosystem: npm
     directory: /backend/src/trading_max/synthesis/_pi
     schedule:
       interval: weekly
@@ -50,16 +40,6 @@ updates:
       default-days: 7
     groups:
       pi-dependencies:
-        patterns: ["*"]
-    open-pull-requests-limit: 5
-  - package-ecosystem: cargo
-    directory: /apps/desktop/src-tauri
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      desktop-rust-dependencies:
         patterns: ["*"]
     open-pull-requests-limit: 5
   - package-ecosystem: github-actions
