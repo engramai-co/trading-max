@@ -27,6 +27,12 @@ from tools.build_broker_preview import create_broker_inputs, prepare_destination
 ROOT = Path(__file__).resolve().parents[3]
 GIT = shutil.which("git")
 PS = shutil.which("ps") or "/bin/ps"
+# The LaunchAgent service mode only exists on macOS. On other hosts upgrade.sh
+# takes the foreground path, so these tests run on macOS (locally before any
+# deploy/local change) and are skipped elsewhere.
+MACOS_SERVICE_MODE = pytest.mark.skipif(
+    sys.platform != "darwin", reason="exercises the macOS LaunchAgent service mode"
+)
 if GIT is None:  # pragma: no cover - Git is a repository test prerequisite.
     raise RuntimeError("git executable is required")
 
@@ -854,6 +860,7 @@ def test_upgrade_refuses_dirty_checkout_and_invalid_or_missing_tags(upgrade_env:
     assert not (upgrade_env["home"] / "Backups").exists()
 
 
+@MACOS_SERVICE_MODE
 def test_upgrade_login_service_mode_live_wal_backup_rollback_and_uninstall(
     upgrade_env: dict,
 ) -> None:
@@ -1072,6 +1079,7 @@ def test_upgrade_login_service_mode_live_wal_backup_rollback_and_uninstall(
     assert backup_v17.is_dir() and backups_v18[0].is_dir() and backups_v19[0].is_dir()
 
 
+@MACOS_SERVICE_MODE
 def test_schema_migration_failure_keeps_services_stopped_and_refuses_downgrade(
     upgrade_env: dict,
 ) -> None:
@@ -1385,6 +1393,7 @@ def test_schema_migration_failure_keeps_services_stopped_and_refuses_downgrade(
     assert downgrade_mig.returncode == 64
 
 
+@MACOS_SERVICE_MODE
 def test_build_and_installer_error_propagation_and_offline_rollback(upgrade_env: dict) -> None:
     """Finding 6 & 8: errors in uv sync, oauth:install, npm ci, and service install stop progression."""
     checkout = upgrade_env["checkout"]
@@ -1881,6 +1890,7 @@ def test_backup_safety_symlinks_permissions_unreadable_and_lock_timeout(upgrade_
         sym_custom.unlink(missing_ok=True)
 
 
+@MACOS_SERVICE_MODE
 def test_partial_stop_and_rollback_stop_failures(upgrade_env: dict) -> None:
     """Finding 4: partial stop restores stopped subset; rollback refuses checkout if stop fails."""
     checkout = upgrade_env["checkout"]
@@ -2448,6 +2458,7 @@ def test_sigkill_reaps_sigterm_ignoring_pgid_and_refuses_live_subprocesses(
     assert (checkout / "VERSION").read_text(encoding="utf-8").strip() == "1.97.16"
 
 
+@MACOS_SERVICE_MODE
 def test_recover_state_root_isolation_checkout_binding_and_fg_was_running(
     upgrade_env: dict, research_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3076,6 +3087,7 @@ def test_orphan_worker_and_external_launch_blocked_by_upgrade_lock(upgrade_env: 
             _stop_pid_tree(orphan_worker.pid)
 
 
+@MACOS_SERVICE_MODE
 def test_cutover_bootout_signal_and_post_stop_compensation(upgrade_env: dict) -> None:
     """R2 Finding 8: SIGTERM mid-bootout reconciles unloaded services; post-stop failure + FAIL_BOOTSTRAP stays stop_failed."""
     checkout = upgrade_env["checkout"]
@@ -3289,6 +3301,7 @@ def test_save_runtime_integrity_and_moved_branch_rollback(upgrade_env: dict) -> 
     assert "detaching to exact commit" in rec.stderr
 
 
+@MACOS_SERVICE_MODE
 def test_service_web_port_precedence_and_plist_only_refusal(upgrade_env: dict) -> None:
     """R2 Finding 11: bootstrap TRADING_MAX_WEB_PORT overrides plist and plist-only port is refused before stop."""
     checkout = upgrade_env["checkout"]
@@ -3368,6 +3381,7 @@ def test_service_web_port_precedence_and_plist_only_refusal(upgrade_env: dict) -
     assert web_after == "synthetic-1.97.17"
 
 
+@MACOS_SERVICE_MODE
 def test_verify_services_rejects_live_sleep_worker_with_stale_recent_heartbeat(
     upgrade_env: dict,
 ) -> None:
@@ -3510,6 +3524,7 @@ def _prepend_pythonpath(env: dict[str, str], site_dir: Path) -> dict[str, str]:
     }
 
 
+@MACOS_SERVICE_MODE
 def test_r3_p1_1_early_exit_build_command_retains_pgid_and_stops_descendant(
     upgrade_env: dict,
 ) -> None:
@@ -3695,6 +3710,7 @@ def test_r3_p1_1_early_exit_build_command_retains_pgid_and_stops_descendant(
             p2.wait(timeout=5)
 
 
+@MACOS_SERVICE_MODE
 def test_r3_p1_2_recover_and_restore_reject_other_checkout_launch_agent(
     upgrade_env: dict, research_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -4458,6 +4474,7 @@ def test_r3_p2_5_installer_and_start_hold_upgrade_lock_through_writes(
             p_start.communicate(timeout=10)
 
 
+@MACOS_SERVICE_MODE
 def test_r3_p2_6_completed_journal_persisted_before_deleting_fallback_evidence(
     upgrade_env: dict,
 ) -> None:
@@ -5006,6 +5023,7 @@ def test_r4_p1_1_terminal_and_standalone_restore_require_allow_online_backup_and
     assert read_receipts() == [(1, "receipt-1")]
 
 
+@MACOS_SERVICE_MODE
 def test_r4_p1_2_restore_runbook_uninstall_leaves_other_checkout_service_untouched(
     upgrade_env: dict, research_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
