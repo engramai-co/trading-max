@@ -21,6 +21,10 @@ from trading_max.infrastructure.job_queue import (
     QueueConflict,
     SqliteJobQueue,
 )
+from trading_max.infrastructure.redaction import (
+    format_exception_summary,
+    format_task_diagnostic,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -289,7 +293,9 @@ class DurableWorker:
                         job_id,
                         self.worker_id,
                         error_code="stage.dependency_invalid",
-                        error_message=str(exc),
+                        error_message=format_exception_summary(
+                            exc, error_code="stage.dependency_invalid"
+                        ),
                     )
                     return True
             for stage_record in claimed.record.stages:
@@ -368,20 +374,25 @@ class DurableWorker:
                         return_code = (
                             exc.return_code if isinstance(exc, StageExecutionError) else None
                         )
+                        safe_message = (
+                            format_task_diagnostic(code, str(exc), exc=exc)
+                            if isinstance(exc, StageExecutionError)
+                            else format_exception_summary(exc, error_code=code)
+                        )
                         self.queue.set_stage(
                             job_id,
                             self.worker_id,
                             stage_record.name,
                             StageStatus.FAILED,
                             error_code=code,
-                            error_message=str(exc),
+                            error_message=safe_message,
                             return_code=return_code,
                         )
                         self.queue.fail(
                             job_id,
                             self.worker_id,
                             error_code=code,
-                            error_message=str(exc),
+                            error_message=safe_message,
                             return_code=return_code,
                             retryable=retryable,
                         )

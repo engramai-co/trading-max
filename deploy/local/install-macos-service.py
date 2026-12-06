@@ -8,12 +8,20 @@ import os
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
+import sys
+from contextlib import suppress
 from pathlib import Path
 
 LABEL_PREFIX = "com.engram.trading-max.local"
 # Installers up to 1.97.15 also added a nightly backup agent. Backups were removed.
 LEGACY_SERVICES = ("backup",)
+KNOWN_LOCAL_LOGS = frozenset(
+    f"{LABEL_PREFIX}.{service}.{stream}.log"
+    for service in ("api", "worker", "web")
+    for stream in ("out", "err")
+)
 
 
 def _plist(
@@ -33,6 +41,7 @@ def _plist(
             **environment,
         },
         "WorkingDirectory": str(program.parents[2]),
+        "Umask": 0o077,
         "StandardOutPath": str(log_root / f"{label}.out.log"),
         "StandardErrorPath": str(log_root / f"{label}.err.log"),
         "ProcessType": "Interactive",
@@ -51,6 +60,80 @@ def _run(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[str
         capture_output=True,
         text=True,
     )
+
+
+def _ensure_private_log_file(path: Path) -> None:
+    """Pre-create a missing LaunchAgent log at `0600` and tighten exclusive owned local logs."""
+    expected_uid = os.geteuid()
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        dir_fd = os.open(path.parent, dir_flags)
+    except OSError:
+        return
+    try:
+        dir_st = os.fstat(dir_fd)
+        if not stat.S_ISDIR(dir_st.st_mode) or dir_st.st_uid != expected_uid:
+            return
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            fd = os.open(path.name, flags, 0o600, dir_fd=dir_fd)
+        except FileExistsError:
+            if path.name not in KNOWN_LOCAL_LOGS:
+                return
+            try:
+                pre_st = os.stat(path.name, dir_fd=dir_fd, follow_symlinks=False)
+            except OSError:
+                return
+            if not stat.S_ISREG(pre_st.st_mode) or pre_st.st_uid != expected_uid:
+                return
+            if pre_st.st_nlink != 1:
+                print(
+                    f"Skipping log permission tightening for {path.name}: "
+                    f"multiple hard links (nlink={pre_st.st_nlink})",
+                    file=sys.stderr,
+                )
+                return
+            read_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            try:
+                existing_fd = os.open(path.name, read_flags, dir_fd=dir_fd)
+            except OSError:
+                return
+            try:
+                existing_st = os.fstat(existing_fd)
+                if not stat.S_ISREG(existing_st.st_mode) or existing_st.st_uid != expected_uid:
+                    return
+                if (existing_st.st_dev, existing_st.st_ino) != (pre_st.st_dev, pre_st.st_ino):
+                    print(
+                        f"Skipping log permission tightening for {path.name}: "
+                        "file identity changed during open",
+                        file=sys.stderr,
+                    )
+                    return
+                if existing_st.st_nlink != 1:
+                    print(
+                        f"Skipping log permission tightening for {path.name}: "
+                        f"multiple hard links (nlink={existing_st.st_nlink})",
+                        file=sys.stderr,
+                    )
+                    return
+                current = stat.S_IMODE(existing_st.st_mode)
+                target_mode = current & 0o600
+                if current != target_mode:
+                    os.fchmod(existing_fd, target_mode)
+            finally:
+                with suppress(OSError):
+                    os.close(existing_fd)
+            return
+        try:
+            st = os.fstat(fd)
+            if stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and stat.S_IMODE(st.st_mode) != 0o600:
+                os.fchmod(fd, 0o600)
+        finally:
+            with suppress(OSError):
+                os.close(fd)
+    finally:
+        with suppress(OSError):
+            os.close(dir_fd)
 
 
 def _remove_agent(agents: Path, name: str) -> None:
@@ -85,7 +168,7 @@ def install(app_root: Path, state_root: Path) -> None:
     agents = Path.home() / "Library" / "LaunchAgents"
     log_root = Path.home() / "Library" / "Logs" / "Trading Max"
     agents.mkdir(parents=True, exist_ok=True)
-    log_root.mkdir(parents=True, exist_ok=True)
+    log_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     environment = {
         "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
         "TRADING_MAX_NODE_BINARY": str(node),
@@ -126,6 +209,10 @@ def install(app_root: Path, state_root: Path) -> None:
         with path.open("wb") as stream:
             plistlib.dump(payload, stream, sort_keys=True)
         path.chmod(0o600)
+        for stream_key in ("StandardOutPath", "StandardErrorPath"):
+            stream_path = payload.get(stream_key)
+            if isinstance(stream_path, str):
+                _ensure_private_log_file(Path(stream_path))
         _run("/bin/launchctl", "bootstrap", domain, str(path))
         _run("/bin/launchctl", "kickstart", "-k", target)
 

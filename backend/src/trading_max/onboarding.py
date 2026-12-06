@@ -6,12 +6,13 @@ import getpass
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import time
 import webbrowser
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -230,14 +231,30 @@ def temporary_api(
                 "stop it or onboard the matching state root"
             )
     log_root = state_root / "logs"
-    log_root.mkdir(parents=True, exist_ok=True)
+    log_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     environment = {
         **os.environ,
         **bootstrap,
         "TRADING_MAX_STATE_ROOT": str(state_root),
     }
     log_path = log_root / "onboarding-api.log"
-    with log_path.open("ab") as log:
+    log_fd = os.open(
+        log_path,
+        os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0),
+        0o600,
+    )
+    try:
+        log_stat = os.fstat(log_fd)
+        if not stat.S_ISREG(log_stat.st_mode):
+            raise OnboardingError("onboarding log path must be a regular file")
+        if stat.S_IMODE(log_stat.st_mode) != 0o600:
+            os.fchmod(log_fd, 0o600)
+        log_stream = os.fdopen(log_fd, "ab")
+    except BaseException:
+        with suppress(OSError):
+            os.close(log_fd)
+        raise
+    with log_stream as log:
         process = subprocess.Popen(
             [sys.executable, "-m", "services.api.trading_max_api"],
             cwd=app_root,

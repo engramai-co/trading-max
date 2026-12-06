@@ -52,6 +52,8 @@ contracts.
 - [Durable jobs and worker recovery](architecture/durable-job-runtime.md)
 - [Storage maintenance](operations/storage-maintenance.md)
   — query caches, the installation census and shared dependencies.
+- [Log redaction and field allow-list](operations/logging-redaction.md)
+  — structured log allow-lists, route templates, exception reduction and `0600` permissions.
 - [History storage and query cache](architecture/history-storage.md) and
   [immutable object packs](architecture/immutable-object-packs.md)
   — physical formats and logical identity.

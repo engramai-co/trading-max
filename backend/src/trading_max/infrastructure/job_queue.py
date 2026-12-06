@@ -24,6 +24,11 @@ from trading_max.domain.contracts import (
 
 from .build_info import RuntimeBuildInfo, get_runtime_build_info
 from .durable_files import atomic_bytes
+from .redaction import (
+    format_task_diagnostic,
+    redact_diagnostic_payload,
+    sanitize_cancel_reason,
+)
 from .sqlite import SqliteDatabase
 from .sqlite_version import (
     SqliteRuntimeInfo,
@@ -89,6 +94,24 @@ _NETWORK_MARKERS = (
     "server disconnected",
     "timed out",
 )
+
+
+def _sanitize_stored_error_message(
+    error_code: str | None,
+    raw_message: str | None,
+    *,
+    cancelled: bool = False,
+    max_length: int | None = None,
+) -> str | None:
+    if not raw_message:
+        return None
+    if cancelled or error_code in {"job.cancelled", "job.cancel_requested"}:
+        cleaned = sanitize_cancel_reason(raw_message)
+    else:
+        cleaned = format_task_diagnostic(error_code or None, raw_message)
+    if max_length is not None:
+        cleaned = cleaned[:max_length]
+    return cleaned or None
 
 
 def failure_kind(message: str | None) -> FailureKind | None:
@@ -458,7 +481,9 @@ class SqliteJobQueue:
             )
             cause["count"] += 1
             cause["last_at"] = _parse(row["observed_at"])
-            cause["last_message"] = (row["error_message"] or "")[:240] or None
+            cause["last_message"] = _sanitize_stored_error_message(
+                code, row["error_message"], max_length=240
+            )
             # A repeat of the cause restarts its recovery count.
             cause["succeeded_after"] = 0
             cause["last_success_at"] = None
@@ -1169,6 +1194,8 @@ class SqliteJobQueue:
         """Cancel a queued job or request cancellation at the next stage boundary."""
 
         now = _iso(_now())
+        safe_reason = sanitize_cancel_reason(reason)
+        event_payload = redact_diagnostic_payload({"reason": safe_reason})
         with self.database.transaction(immediate=True) as connection:
             row = connection.execute(
                 "SELECT status, snapshot_run_id FROM jobs WHERE job_id = ?", (job_id,)
@@ -1184,7 +1211,7 @@ class SqliteJobQueue:
                         JobStatus.INTERRUPTED,
                         now,
                         "job.cancelled",
-                        reason,
+                        safe_reason,
                         job_id,
                     ),
                 )
@@ -1192,7 +1219,7 @@ class SqliteJobQueue:
                 connection.execute(
                     "UPDATE jobs SET cancel_requested = 1, error_code = ?, "
                     "error_message = ? WHERE job_id = ?",
-                    ("job.cancel_requested", reason, job_id),
+                    ("job.cancel_requested", safe_reason, job_id),
                 )
             connection.execute(
                 "INSERT INTO job_events(job_id, created_at, event_type, payload_json) "
@@ -1201,7 +1228,7 @@ class SqliteJobQueue:
                     job_id,
                     now,
                     "cancel_requested",
-                    json.dumps({"reason": reason}),
+                    json.dumps(event_payload),
                 ),
             )
         return self.get(job_id)
@@ -1343,7 +1370,10 @@ class SqliteJobQueue:
                 (_iso(now),),
             ).fetchall()
             for cancelled in abandoned:
-                reason = cancelled["error_message"] or "job cancelled after worker lease expired"
+                reason = sanitize_cancel_reason(
+                    cancelled["error_message"],
+                    default="job cancelled after worker lease expired",
+                )
                 connection.execute(
                     "UPDATE jobs SET status = 'interrupted', finished_at = ?, "
                     "lease_expires_at = NULL, worker_id = NULL, cancel_requested = 0, "
@@ -1481,6 +1511,7 @@ class SqliteJobQueue:
         retryable: bool = False,
         max_attempts: int = 3,
     ) -> JobRecord:
+        safe_error_message = format_task_diagnostic(error_code, error_message)
         current = self.get(job_id)
         if current.cancel_requested:
             return self._finish(
@@ -1488,7 +1519,9 @@ class SqliteJobQueue:
                 worker_id,
                 status=JobStatus.INTERRUPTED,
                 error_code="job.cancelled",
-                error_message=current.error_message or "job cancelled",
+                error_message=sanitize_cancel_reason(
+                    current.error_message, default="job cancelled"
+                ),
             )
         if retryable and current.attempts < max_attempts:
             with self.database.transaction(immediate=True) as connection:
@@ -1497,7 +1530,7 @@ class SqliteJobQueue:
                     "UPDATE jobs SET status = 'queued', lease_expires_at = NULL, "
                     "worker_id = NULL, error_code = ?, error_message = ?, "
                     "finished_at = NULL WHERE job_id = ?",
-                    (error_code, error_message, job_id),
+                    (error_code, safe_error_message, job_id),
                 )
             return self.get(job_id)
         return self._finish(
@@ -1505,7 +1538,7 @@ class SqliteJobQueue:
             worker_id,
             status=JobStatus.FAILED,
             error_code=error_code,
-            error_message=error_message,
+            error_message=safe_error_message,
             return_code=return_code,
         )
 
@@ -1535,6 +1568,11 @@ class SqliteJobQueue:
                     (status, now, idempotency_key, job_id, stage_name),
                 )
             else:
+                safe_stage_error = (
+                    format_task_diagnostic(error_code, error_message)
+                    if error_message is not None
+                    else None
+                )
                 connection.execute(
                     "UPDATE job_stages SET status = ?, finished_at = ?, "
                     "error_code = ?, error_message = ?, return_code = ?, "
@@ -1545,7 +1583,7 @@ class SqliteJobQueue:
                         status,
                         now,
                         error_code,
-                        error_message,
+                        safe_stage_error,
                         return_code,
                         json.dumps(artifact_ids or []),
                         idempotency_key,
@@ -1617,6 +1655,16 @@ class SqliteJobQueue:
                 worker_id,
                 lease_at=now if status == JobStatus.SUCCEEDED else None,
             )
+            error_code = values.get("error_code")
+            raw_error_message = values.get("error_message")
+            if raw_error_message is None:
+                safe_finish_message = None
+            elif error_code in {"job.cancelled", "job.cancel_requested"}:
+                safe_finish_message = sanitize_cancel_reason(
+                    raw_error_message, default="job cancelled"
+                )
+            else:
+                safe_finish_message = format_task_diagnostic(error_code, raw_error_message)
             connection.execute(
                 "UPDATE jobs SET status = ?, finished_at = ?, lease_expires_at = NULL, "
                 "worker_id = NULL, snapshot_run_id = ?, error_code = ?, error_message = ?, "
@@ -1625,8 +1673,8 @@ class SqliteJobQueue:
                     status,
                     _iso(now),
                     values.get("snapshot_run_id"),
-                    values.get("error_code"),
-                    values.get("error_message"),
+                    error_code,
+                    safe_finish_message,
                     job_id,
                 ),
             )
@@ -1706,7 +1754,12 @@ class SqliteJobQueue:
             cancel_requested=bool(row["cancel_requested"]),
             snapshot_run_id=row["snapshot_run_id"],
             error_code=row["error_code"],
-            error_message=row["error_message"],
+            error_message=_sanitize_stored_error_message(
+                row["error_code"],
+                row["error_message"],
+                cancelled=bool(row["cancel_requested"])
+                or row["error_code"] in {"job.cancelled", "job.cancel_requested"},
+            ),
             stages=[
                 JobStageRecord(
                     name=stage["name"],
@@ -1718,7 +1771,11 @@ class SqliteJobQueue:
                     finished_at=_parse(stage["finished_at"]),
                     return_code=stage["return_code"],
                     error_code=stage["error_code"],
-                    error_message=stage["error_message"],
+                    error_message=_sanitize_stored_error_message(
+                        stage["error_code"],
+                        stage["error_message"],
+                        cancelled=stage["error_code"] in {"job.cancelled", "job.cancel_requested"},
+                    ),
                     artifact_ids=json.loads(stage["artifact_ids_json"]),
                     idempotency_key=stage["idempotency_key"],
                 )

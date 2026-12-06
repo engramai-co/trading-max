@@ -21,6 +21,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.requests import Request
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from trading_max import __version__ as trading_max_version
 from trading_max.infrastructure import (
     SqliteDatabase,
@@ -70,7 +71,16 @@ from .index_depth import IndexDepth
 from .indices import IndexService
 from .intraday_scheduler import IntradayScheduler
 from .llm_routing import AssistantTier
-from .logging_setup import configure_logging
+from .logging_setup import (
+    UNMATCHED_ROUTE,
+    configure_logging,
+    derive_error_code,
+    format_exception_summary,
+    format_lifespan_failure_message,
+    iter_effective_routes,
+    register_route_templates,
+    resolve_route_template,
+)
 from .market_data_runtime import market_price_source_factory, reconstruction_loader_factory
 from .models import ResearchOverview, SnapshotManifest
 from .oauth import OAuthCredentialVault, OAuthLoginManager
@@ -94,6 +104,7 @@ from .routes.operations import router as operations_router
 from .routes.research import router as research_router
 from .routes.sectors import router as sectors_router
 from .routes.settings import router as settings_router
+from .routes.system import _EMPTY_STORE_BOOTSTRAP_ERROR
 from .routes.system import router as system_router
 from .routes.valuation_draft import router as valuation_draft_router
 from .routes.valuation_maintenance import router as valuation_maintenance_router
@@ -529,9 +540,22 @@ def create_app(
     @asynccontextmanager
     async def lifespan(lifespan_app: FastAPI) -> AsyncIterator[None]:
         def report_bootstrap_error(exc: Exception) -> None:
-            bootstrap_error = f"{type(exc).__name__}: {exc}"
+            if (
+                type(exc) is FileNotFoundError
+                and str(exc) == "no typed snapshot has been published"
+            ):
+                bootstrap_error = _EMPTY_STORE_BOOTSTRAP_ERROR
+            else:
+                bootstrap_error = format_exception_summary(exc)
             lifespan_app.state.bootstrap_error = bootstrap_error
-            logger.error("bootstrap failed", extra={"error": bootstrap_error}, exc_info=exc)
+            logger.error(
+                "bootstrap failed",
+                extra={
+                    "error_code": derive_error_code(exc),
+                    "error_type": type(exc).__name__,
+                },
+                exc_info=exc,
+            )
 
         def submit_initial_analysis(run_id: str) -> None:
             try:
@@ -766,6 +790,7 @@ def create_app(
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Trading-Max-Filename"],
     )
+    app.add_middleware(_SafeLifespanMiddleware)
 
     _install_request_guards(app, settings, logger)
     app.include_router(system_router)
@@ -783,7 +808,34 @@ def create_app(
     app.include_router(indices_router)
     app.include_router(assistant_router)
     app.include_router(insights_router)
+    register_route_templates(app.routes)
     return app
+
+
+class _SafeLifespanMiddleware:
+    """Replace raw tracebacks in ASGI lifespan failure messages with a safe fixed summary."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope.get("type") != "lifespan":
+            await self.app(scope, receive, send)
+            return
+
+        async def safe_send(message: Message) -> None:
+            msg_type = message.get("type")
+            if msg_type in {"lifespan.startup.failed", "lifespan.shutdown.failed"}:
+                phase = "shutdown" if msg_type == "lifespan.shutdown.failed" else "startup"
+                raw_text = message.get("message")
+                safe_text = format_lifespan_failure_message(
+                    phase, raw_text if isinstance(raw_text, str) else None
+                )
+                await send({"type": msg_type, "message": safe_text})
+                return
+            await send(message)
+
+        await self.app(scope, receive, safe_send)
 
 
 def _install_request_guards(
@@ -924,6 +976,19 @@ def _install_request_guards(
             return rejected
         return await call_next(request)
 
+    def request_route_template(request: Request) -> str:
+        route = request.scope.get("route")
+        route_path = getattr(route, "path", None)
+        if isinstance(route_path, str):
+            return route_path
+        resolved = resolve_route_template(request.url.path)
+        if resolved != UNMATCHED_ROUTE:
+            return resolved
+        for candidate_regex, candidate_path in iter_effective_routes(request.app.routes):
+            if candidate_regex.match(request.url.path) is not None:
+                return candidate_path
+        return UNMATCHED_ROUTE
+
     @app.middleware("http")
     async def request_logging(request: Request, call_next):
         request_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
@@ -936,7 +1001,7 @@ def _install_request_guards(
                 extra={
                     "request_id": request_id,
                     "method": request.method,
-                    "path": request.url.path,
+                    "route": request_route_template(request),
                     "duration_ms": round(
                         (time.perf_counter() - started) * 1000,
                         2,
@@ -948,7 +1013,8 @@ def _install_request_guards(
             (time.perf_counter() - started) * 1000,
             2,
         )
-        level = logging.DEBUG if request.url.path == "/health" else logging.INFO
+        route = request_route_template(request)
+        level = logging.DEBUG if route == "/health" else logging.INFO
         if response.status_code >= 500:
             level = logging.ERROR
         elif response.status_code >= 400:
@@ -959,7 +1025,7 @@ def _install_request_guards(
             extra={
                 "request_id": request_id,
                 "method": request.method,
-                "path": request.url.path,
+                "route": route,
                 "status": response.status_code,
                 "duration_ms": duration_ms,
             },

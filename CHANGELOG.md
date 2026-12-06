@@ -4,6 +4,15 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.17] - 2026-12-06
+
+### Security
+
+- Logs no longer keep broker download links, query strings, credentials, account numbers, amounts or exception text. API, worker and HTTP client messages pass a shared field allow-list, requests are logged by route template, and errors are reduced to a type and a stable code.
+- Output that bypasses the logger, including child processes and writes from native code, no longer reaches the LaunchAgent logs.
+- New log files are readable only by the service account. Deployments tighten the active service logs. Older rotated files stay as they are and age out through rotation.
+- Job diagnostics stored in the database and the bootstrap error in `/health` and `/ready` use the same codes, without provider response bodies or amounts.
+
 ## [1.97.16] - 2026-12-03
 
 ### Removed

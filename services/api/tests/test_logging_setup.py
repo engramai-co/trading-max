@@ -8,6 +8,7 @@ from pathlib import Path
 from services.api.trading_max_api.logging_setup import (
     JsonFormatter,
     configure_logging,
+    managed_process_output,
 )
 
 
@@ -139,26 +140,80 @@ def test_third_party_provider_noise_is_narrowly_filtered_from_stderr(
         handler.flush()
 
     stderr = capsys.readouterr().err
-    assert "routine provider info" not in stderr
-    assert "provider warning below error" not in stderr
-    assert "Ignoring wrong pointing object" not in stderr
-    assert "Retrying request" not in stderr
+    for raw_provider_text in (
+        "routine provider info",
+        "provider warning below error",
+        "Ignoring wrong pointing object",
+        "Retrying request",
+        "provider plain error",
+        "provider error with exc",
+        "provider-boom",
+        "provider critical",
+        "provider-fatal",
+    ):
+        assert raw_provider_text not in stderr
     assert "worker-routine-info" not in stderr
-    assert "provider plain error" in stderr
-    assert "provider error with exc" in stderr
-    assert "ValueError: provider-boom" in stderr
-    assert "provider critical" in stderr
-    assert "RuntimeError: provider-fatal" in stderr
     assert "worker-warning" in stderr
     assert "worker-crash" in stderr
-    assert "RuntimeError: boom" in stderr
+    assert "Traceback" not in stderr
+    stderr_records = [json.loads(line) for line in stderr.splitlines() if line.strip()]
+    yf_stderr = [entry for entry in stderr_records if entry["logger"] == "yfinance"]
+    assert len(yf_stderr) == 3
+    assert [entry["level"] for entry in yf_stderr] == ["ERROR", "ERROR", "CRITICAL"]
+    assert all(
+        entry["message"] == "http client error" and entry["provider"] == "yahoo"
+        for entry in yf_stderr
+    )
+    assert yf_stderr[0]["error_code"] == "provider_error"
+    assert yf_stderr[1]["error_type"] == "ValueError"
+    assert yf_stderr[1]["error_code"] == "value_error"
+    assert yf_stderr[2]["error_type"] == "RuntimeError"
+    assert yf_stderr[2]["error_code"] == "runtime_error"
+    worker_crash = next(entry for entry in stderr_records if entry["message"] == "worker-crash")
+    assert worker_crash["error_type"] == "RuntimeError"
+    assert worker_crash["error_code"] == "runtime_error"
 
     jsonl_text = (tmp_path / "trading-max-worker.jsonl").read_text(encoding="utf-8")
-    assert "routine provider info" in jsonl_text
-    assert "provider warning below error" in jsonl_text
+    for raw_http_text in (
+        "routine provider info",
+        "provider warning below error",
+        "Retrying request",
+        "provider plain error",
+        "provider error with exc",
+        "provider critical",
+        "provider-boom",
+        "provider-fatal",
+    ):
+        assert raw_http_text not in jsonl_text
+    jsonl_records = [json.loads(line) for line in jsonl_text.splitlines() if line.strip()]
+    assert any(
+        entry["logger"] == "yfinance"
+        and entry["level"] == "INFO"
+        and entry["provider"] == "yahoo"
+        and entry["event"] == "info"
+        for entry in jsonl_records
+    )
+    assert any(
+        entry["logger"] == "yfinance"
+        and entry["level"] == "WARNING"
+        and entry["provider"] == "yahoo"
+        and entry["event"] == "warning"
+        for entry in jsonl_records
+    )
+    assert any(
+        entry["logger"] == "urllib3.connectionpool"
+        and entry["level"] == "WARNING"
+        and entry["provider"] == "urllib3"
+        and entry["event"] == "retrying"
+        for entry in jsonl_records
+    )
+    assert any(
+        entry["logger"] == "yfinance"
+        and entry["level"] == "CRITICAL"
+        and entry["error_type"] == "RuntimeError"
+        for entry in jsonl_records
+    )
     assert "Ignoring wrong pointing object" in jsonl_text
-    assert "Retrying request" in jsonl_text
-    assert "provider critical" in jsonl_text
     assert "worker-routine-info" in jsonl_text
     assert '"service": "trading-max-worker"' in jsonl_text
 
@@ -201,15 +256,27 @@ def test_worker_main_configures_rotating_worker_log_and_quiet_stderr(
         worker_main.LOGGER.warning("worker warning")
 
     monkeypatch.setattr(worker_main, "_run_typed_worker", fake_run)
-    worker_main.main()
+    with managed_process_output(service_name=worker_main.WORKER_SERVICE_NAME):
+        worker_main.main()
     for handler in logging.getLogger().handlers:
         handler.flush()
 
     stderr = capsys.readouterr().err
     assert "typed workers started" not in stderr
     assert "Ignoring wrong pointing object" not in stderr
-    assert "provider fatal" in stderr
-    assert "RuntimeError: provider crash" in stderr
+    assert "provider fatal" not in stderr
+    assert "provider crash" not in stderr
+    fatal_entry = next(
+        json.loads(line)
+        for line in stderr.splitlines()
+        if line.strip()
+        and json.loads(line)["logger"] == "yfinance"
+        and json.loads(line)["level"] == "CRITICAL"
+    )
+    assert fatal_entry["message"] == "http client error"
+    assert fatal_entry["provider"] == "yahoo"
+    assert fatal_entry["error_type"] == "RuntimeError"
+    assert fatal_entry["error_code"] == "runtime_error"
     assert "worker warning" in stderr
     worker_jsonl = (tmp_path / "trading-max-worker.jsonl").read_text(encoding="utf-8")
     assert "typed workers started" in worker_jsonl

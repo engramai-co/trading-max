@@ -10,6 +10,33 @@ from .artifacts import (
 from .build_info import RuntimeBuildInfo, get_runtime_build_info
 from .fund_holdings import OfficialFundHoldingsProvider
 from .job_queue import ClaimedJob, SqliteJobQueue
+from .redaction import (
+    ALLOWED_CANCEL_REASONS,
+    ALLOWED_DIAGNOSTIC_FIELDS,
+    ALLOWED_EXCEPTION_MESSAGE_CODES,
+    ALLOWED_LOG_EXTRA_FIELDS,
+    CORE_LOG_FIELDS,
+    HTTP_CLIENT_LOGGER_PREFIXES,
+    REDACTED,
+    SENSITIVE_DROP_KEYS,
+    UNMATCHED_ROUTE,
+    derive_error_code,
+    format_exception_summary,
+    format_lifespan_failure_message,
+    format_task_diagnostic,
+    is_http_client_logger,
+    redact_diagnostic_payload,
+    redact_event,
+    redact_exception,
+    redact_http_client_event,
+    redact_http_client_message,
+    redact_log_record,
+    redact_mapping,
+    redact_route,
+    redact_text,
+    redact_url,
+    sanitize_cancel_reason,
+)
 from .snapshots import SnapshotIntegrityError, SnapshotStore, StoredSnapshot
 from .sqlite import SqliteDatabase
 from .sqlite_version import (
@@ -26,8 +53,17 @@ from .sqlite_version import (
 )
 
 __all__ = [
+    "ALLOWED_CANCEL_REASONS",
+    "ALLOWED_DIAGNOSTIC_FIELDS",
+    "ALLOWED_EXCEPTION_MESSAGE_CODES",
+    "ALLOWED_LOG_EXTRA_FIELDS",
+    "CORE_LOG_FIELDS",
     "FIXED_BACKPORT_SOURCE_IDS",
+    "HTTP_CLIENT_LOGGER_PREFIXES",
     "MINIMUM_SAFE_SQLITE_VERSION",
+    "REDACTED",
+    "SENSITIVE_DROP_KEYS",
+    "UNMATCHED_ROUTE",
     "ArtifactConflict",
     "ArtifactIntegrityError",
     "ClaimedJob",
@@ -45,9 +81,25 @@ __all__ = [
     "StoredBytes",
     "StoredSnapshot",
     "check_python_sqlite",
+    "derive_error_code",
     "evaluate_sqlite_version",
+    "format_exception_summary",
+    "format_lifespan_failure_message",
+    "format_task_diagnostic",
     "get_runtime_build_info",
     "get_sqlite_runtime_info",
+    "is_http_client_logger",
     "parse_sqlite_version",
     "probe_python_sqlite",
+    "redact_diagnostic_payload",
+    "redact_event",
+    "redact_exception",
+    "redact_http_client_event",
+    "redact_http_client_message",
+    "redact_log_record",
+    "redact_mapping",
+    "redact_route",
+    "redact_text",
+    "redact_url",
+    "sanitize_cancel_reason",
 ]

@@ -20,6 +20,7 @@ from services.api.trading_max_api import worker_main
 from services.api.trading_max_api.app import create_app
 from services.api.trading_max_api.artifacts import ArtifactStore
 from services.api.trading_max_api.config import Settings
+from services.api.trading_max_api.logging_setup import managed_process_output
 from services.api.trading_max_api.routes import system as system_routes
 from services.api.trading_max_api.settings import MIGRATIONS
 
@@ -819,7 +820,8 @@ def test_worker_main_entrypoint_configures_worker_jsonl_log(tmp_path: Path, monk
     monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(tmp_path / "data"))
     monkeypatch.setenv("TRADING_MAX_ENV", "development")
 
-    worker_main.main()
+    with managed_process_output(service_name=worker_main.WORKER_SERVICE_NAME):
+        worker_main.main()
     log_path = tmp_path / "logs" / "trading-max-worker.jsonl"
     assert log_path.is_file()
     entries = [

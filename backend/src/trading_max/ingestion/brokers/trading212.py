@@ -135,10 +135,11 @@ class Trading212RateLimitError(Trading212HTTPError):
     """Retryable throttling after the request's attempt or wait budget is exhausted."""
 
     def __init__(self, path: str, wait: float) -> None:
+        self.retry_after_seconds = max(1, math.ceil(wait))
         super().__init__(
             429,
             f"Trading 212 rate limit reached for {path} (HTTP 429). "
-            f"Retry in at least {max(1, math.ceil(wait))} seconds.",
+            f"Retry in at least {self.retry_after_seconds} seconds.",
         )
 
 
@@ -151,6 +152,16 @@ class Trading212ExportSchemaError(Trading212ExportError):
 
     code = "provider_invalid_output"
     retryable = False
+
+
+class Trading212ReconciliationError(Trading212Error):
+    """Broker balance or ledger reconciliation mismatch with allow-listed failed items."""
+
+    code = "broker_reconciliation_failed"
+
+    def __init__(self, message: str, *, failed_checks: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.failed_checks = failed_checks
 
 
 def _profile_token(profile: str) -> str:
@@ -620,12 +631,7 @@ class Trading212Client:
 
     @staticmethod
     def _error_message(response: httpx.Response) -> str:
-        try:
-            payload = response.json()
-            detail = json.dumps(payload, ensure_ascii=False)
-        except (ValueError, json.JSONDecodeError):
-            detail = response.text
-        return f"Trading 212 returned HTTP {response.status_code}: {' '.join(detail.split())[:500]}"
+        return f"Trading 212 returned HTTP {response.status_code}"
 
     def _request_json(
         self,
@@ -1374,13 +1380,19 @@ def validate_broker_snapshot(
         require_positions_match and not reconciliation.positions_match_investments
     )
     if failed:
-        raise Trading212Error(
+        failed_checks = tuple(
+            name
+            for name, ok in checks.items()
+            if not ok and (name != "positions_match_investments" or require_positions_match)
+        )
+        raise Trading212ReconciliationError(
             f"{snapshot.profile}: broker snapshot reconciliation failed: {checks}; "
             f"position_delta_gbp={reconciliation.position_delta_gbp}; "
             f"position_tolerance_gbp={reconciliation.position_tolerance_gbp}; "
             f"pie_cash_in_investments_gbp={reconciliation.pie_cash_in_investments_gbp}; "
             f"account_total_delta_gbp={reconciliation.account_total_delta_gbp}; "
-            f"account_total_tolerance_gbp={reconciliation.account_total_tolerance_gbp}"
+            f"account_total_tolerance_gbp={reconciliation.account_total_tolerance_gbp}",
+            failed_checks=failed_checks,
         )
     return reconciliation
 
@@ -1690,6 +1702,7 @@ __all__ = [
     "Trading212CredentialsError",
     "Trading212Error",
     "Trading212ExportError",
+    "Trading212ReconciliationError",
     "broker_snapshot_reconciliation",
     "default_data_root",
     "export_window",

@@ -17,6 +17,7 @@ from trading_max.infrastructure import (
     ContentAddressedArtifactStore,
     SqliteDatabase,
     SqliteJobQueue,
+    format_exception_summary,
 )
 from trading_max.synthesis import (
     AnalysisDefinition,
@@ -370,7 +371,7 @@ class TypedAnalysisManager:
         except Exception as exc:
             run.status = AnalysisStatus.FAILED
             run.finished_at = datetime.now(UTC)
-            run.errors.append(f"queue: {type(exc).__name__}: {exc}")
+            run.errors.append(f"queue: {format_exception_summary(exc)}")
             self.repository.save(run)
             raise
         return run
@@ -492,10 +493,10 @@ class TypedAnalysisManager:
                     )
                     self.repository.save(run)
                 except Exception as exc:
-                    run.errors.append(f"{lens}: {type(exc).__name__}: {exc}")
+                    run.errors.append(f"{lens}: {format_exception_summary(exc)}")
                     self.repository.save(run)
         except Exception as exc:
-            run.errors.append(f"context: {type(exc).__name__}: {exc}")
+            run.errors.append(f"context: {format_exception_summary(exc)}")
         run.cached = bool(run.lenses) and cache_hits == len(run.lenses)
         if run.errors and run.artifact_ids:
             run.status = AnalysisStatus.PARTIAL

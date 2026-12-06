@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from trading_max.infrastructure.redaction import derive_error_code
 from trading_max.research.evidence_notice import EvidenceNoticeItem, estimate_items, statement_items
 from trading_max.research.valuation_maintenance import restate
 from trading_max.research.valuation_preview import ValuationPreviewRequest
@@ -84,7 +85,10 @@ def evidence_notices(request: Request) -> EvidenceNotices:
         except Exception as exc:  # one security's failure leaves the others' notices
             LOGGER.warning(
                 "Could not compare a saved valuation with new evidence",
-                extra={"ticker": ticker, "error_type": type(exc).__name__},
+                extra={
+                    "error_code": derive_error_code(exc),
+                    "error_type": type(exc).__name__,
+                },
             )
             continue
         opened = set(seen.get(ticker, {}).get(saved.id, []))

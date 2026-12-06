@@ -39,6 +39,7 @@ from trading_max.infrastructure.alpaca_market_prices import (
     market_price_sources,
 )
 from trading_max.infrastructure.durable_files import atomic_bytes
+from trading_max.infrastructure.redaction import derive_error_code, redact_text
 from trading_max.infrastructure.sector_prices import (
     SparkRateLimited,
     SparkSeries,
@@ -511,7 +512,12 @@ class SectorMonitor:
         except Exception as exc:
             # Earlier ranks are a refinement; the session board stands without them.
             LOGGER.warning(
-                "daily sector prices unavailable", extra={"market": market, "error": _message(exc)}
+                "daily sector prices unavailable",
+                extra={
+                    "market": market,
+                    "error_code": derive_error_code(exc),
+                    "error_type": type(exc).__name__,
+                },
             )
             series = {}
         zone = ZoneInfo(MARKETS[market].timezone)
@@ -857,7 +863,7 @@ class SectorMonitor:
             except MarketPriceBudgetExhausted as exc:
                 if deferred is None:
                     deferred = market
-                message = _message(exc)
+                message = redact_text(_message(exc))
                 errors[market] = message
                 with self._lock:
                     self._state["markets"].setdefault(market, {}).update(
@@ -867,7 +873,7 @@ class SectorMonitor:
             except SectorRefreshCancelled:
                 break
             except Exception as exc:
-                message = _message(exc)
+                message = redact_text(_message(exc))
                 errors[market] = message
                 entry.update(lastError=message, lastErrorAt=self._now().isoformat())
                 if isinstance(exc, SparkRateLimited):
@@ -880,7 +886,12 @@ class SectorMonitor:
                             )
                     deferred = due[(index + 1) % len(due)]
                 LOGGER.warning(
-                    "sector board refresh failed", extra={"market": market, "error": message}
+                    "sector board refresh failed",
+                    extra={
+                        "market": market,
+                        "error_code": derive_error_code(exc),
+                        "error_type": type(exc).__name__,
+                    },
                 )
             else:
                 if result.problem:

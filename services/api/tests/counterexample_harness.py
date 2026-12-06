@@ -29,12 +29,14 @@ from trading_max.application.broker_sync import Trading212BrokerSync
 from trading_max.application.cfd_stages import CfdAccountStage
 from trading_max.application.decision_stages import AccountDecisionStage
 from trading_max.application.nav_stages import AccountNavStage
+from trading_max.infrastructure import SqliteJobQueue
 from trading_max.ingestion.brokers.trading212 import ManagedAccountStore, Trading212Credentials
 from trading_max.reference import (
     SecurityEntityRecord,
     SecurityMasterCatalog,
     classification_for_code,
 )
+from trading_max.worker import runner as worker_runner
 
 from services.api.trading_max_api.app import create_app
 from services.api.trading_max_api.artifacts import ArtifactStore
@@ -547,11 +549,72 @@ def run_job_via_sqlite(
 ) -> Any:
     worker = manager._build_worker(worker_id="counterexample-worker", lease_seconds=60)
     try:
-        queued = manager.submit(scope, skip_sync=skip_sync)  # type: ignore[arg-type]
-        assert worker.run_once()
-        return manager.get(queued.job_id)
+        with _capture_raw_job_errors() as raw_errors:
+            queued = manager.submit(scope, skip_sync=skip_sync)  # type: ignore[arg-type]
+            assert worker.run_once()
+        return _with_raw_errors(manager.get(queued.job_id), raw_errors)
     finally:
         worker.close()
+
+
+@contextmanager
+def _capture_raw_job_errors() -> Iterator[dict[tuple[str, str | None], str]]:
+    """Record each failure's raw text before the queue redacts it.
+
+    The worker and the queue keep only redacted diagnostics (OBS-2).
+    Counterexamples track each defect by the internal failure message, so the
+    harness passes the raw text to the queue and keeps a copy. The queue still
+    redacts what it stores.
+    """
+    captured: dict[tuple[str, str | None], str] = {}
+    original_set_stage = SqliteJobQueue.set_stage
+    original_fail = SqliteJobQueue.fail
+    original_task_diagnostic = worker_runner.format_task_diagnostic
+    original_exception_summary = worker_runner.format_exception_summary
+
+    def raw_task_diagnostic(error_code: str | None, message: str | None = None, **_: Any) -> str:
+        return message or error_code or "task_failed"
+
+    def raw_exception_summary(exc: BaseException, **_: Any) -> str:
+        return str(exc)
+
+    def set_stage(
+        self: SqliteJobQueue,
+        job_id: str,
+        worker_id: str,
+        stage_name: str,
+        *args: Any,
+        **kwargs: Any,
+    ) -> None:
+        if kwargs.get("error_message") is not None:
+            captured[(job_id, stage_name)] = kwargs["error_message"]
+        original_set_stage(self, job_id, worker_id, stage_name, *args, **kwargs)
+
+    def fail(self: SqliteJobQueue, job_id: str, worker_id: str, **kwargs: Any) -> Any:
+        captured[(job_id, None)] = kwargs["error_message"]
+        return original_fail(self, job_id, worker_id, **kwargs)
+
+    SqliteJobQueue.set_stage = set_stage  # type: ignore[method-assign]
+    SqliteJobQueue.fail = fail  # type: ignore[method-assign]
+    worker_runner.format_task_diagnostic = raw_task_diagnostic  # type: ignore[assignment]
+    worker_runner.format_exception_summary = raw_exception_summary  # type: ignore[assignment]
+    try:
+        yield captured
+    finally:
+        SqliteJobQueue.set_stage = original_set_stage  # type: ignore[method-assign]
+        SqliteJobQueue.fail = original_fail  # type: ignore[method-assign]
+        worker_runner.format_task_diagnostic = original_task_diagnostic
+        worker_runner.format_exception_summary = original_exception_summary
+
+
+def _with_raw_errors(job: Any, raw_errors: Mapping[tuple[str, str | None], str]) -> Any:
+    stages = [
+        stage.model_copy(update={"error": raw_errors.get((job.job_id, stage.name), stage.error)})
+        for stage in job.stages
+    ]
+    return job.model_copy(
+        update={"stages": stages, "error": raw_errors.get((job.job_id, None), job.error)}
+    )
 
 
 def assert_stage_succeeded(job: Any, stage_name: str) -> None:

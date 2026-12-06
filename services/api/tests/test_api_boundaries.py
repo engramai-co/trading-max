@@ -221,7 +221,7 @@ def test_latest_terminal_jobs_are_independent_of_recent_history(boundary_client)
     recent, terminal = latest()
     assert len(recent) == 12 and "cfd-failed" not in {job["jobId"] for job in recent}
     assert terminal["cfd"]["jobId"] == "cfd-failed"
-    assert terminal["cfd"]["error"] == "Synthetic CFD failure"
+    assert terminal["cfd"]["error"] == "cfd.fixture"
     assert terminal["live"]["jobId"] == "live-12"
 
     assert queue.claim("test-worker") is not None

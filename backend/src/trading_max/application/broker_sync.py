@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from trading_max.domain import DomainModel
+from trading_max.infrastructure.redaction import format_exception_summary
 from trading_max.ingestion.brokers.trading212 import (
     BrokerSnapshot,
     ManagedAccountStore,
@@ -25,6 +26,7 @@ from trading_max.ingestion.brokers.trading212 import (
     Trading212Credentials,
     Trading212Error,
     Trading212RateLimiter,
+    Trading212ReconciliationError,
     broker_snapshot_reconciliation,
     export_window,
     inspect_export_csv,
@@ -327,9 +329,10 @@ class Trading212BrokerSync:
                 )
 
             if request.strict_reconcile and reconciliation.status != "verified":
-                raise Trading212Error(
+                raise Trading212ReconciliationError(
                     f"{request.profile}: strict broker reconciliation failed: "
-                    f"{reconciliation.status}"
+                    f"{reconciliation.status}",
+                    failed_checks=(str(reconciliation.status),),
                 )
 
             # The live snapshot and incremental cash feed must move forward
@@ -448,7 +451,11 @@ class Trading212BrokerSync:
         except WorkerShutdown:
             raise
         except Exception as exc:  # optional evidence must never cost the live value
-            LOGGER.warning("%s: live cash movements unavailable: %s", profile, exc)
+            LOGGER.warning(
+                "%s: live cash movements unavailable: %s",
+                profile,
+                format_exception_summary(exc),
+            )
             clear()
 
 
