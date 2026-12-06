@@ -176,6 +176,7 @@ export type RefreshState = Omit<
   | "live"
   | "performance"
   | "research"
+  | "alerts"
   | "sectors"
 > & {
   latestJob: RefreshJob | null;
@@ -199,6 +200,22 @@ export type RefreshState = Omit<
   };
   /** Absent from services that predate the sector board. */
   sectors?: Concrete<ApiSchemas["SectorMonitorState"]> | null;
+  alerts: Omit<
+    Concrete<ApiSchemas["AlertMonitorState"]>,
+    | "lastPartialSuccessAt"
+    | "validQuoteCount"
+    | "retainedQuoteCount"
+    | "failedQuoteCount"
+    | "closedQuoteCount"
+    | "maxRetries"
+  > & {
+    lastPartialSuccessAt?: string | null;
+    validQuoteCount?: number;
+    retainedQuoteCount?: number;
+    failedQuoteCount?: number;
+    closedQuoteCount?: number;
+    maxRetries?: number;
+  };
 };
 
 /** Read-only metrics returned by the durable job queue health probes. */
@@ -261,6 +278,7 @@ export type HealthResponse = {
   web?: RuntimeComponentStatus | null;
   artifactAgeSeconds: number | null;
   sqlite?: SqliteRuntimeStatus | null;
+  dataFreshness?: ApiSchemas["DataFreshnessReport"] | null;
 };
 
 export type ReadinessResponse = {

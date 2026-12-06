@@ -15,7 +15,7 @@ from exchange_calendars.exchange_calendar_xfra import XFRAExchangeCalendar
 from pandas.tseries.holiday import EasterMonday, GoodFriday, Holiday
 from pydantic import Field
 
-from trading_max.domain import DomainModel
+from trading_max.domain import DomainModel, ExchangeSessionWindow
 
 from .venues import VenueResolution, provider_claim, resolve_venue, row_claims, watchlist_claim
 
@@ -136,6 +136,109 @@ def listing_closure_date(name: str, since: datetime, observed: datetime) -> date
 
 def _utc(value: pd.Timestamp) -> str:
     return value.tz_convert("UTC").strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _utc_dt(value: object) -> datetime | None:
+    if value is None or pd.isna(value):
+        return None
+    stamp = pd.Timestamp(value)
+    stamp = stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+    return stamp.to_pydatetime()
+
+
+@lru_cache(maxsize=64)
+def exchange_calendar_bounds(name: str) -> tuple[date | None, date | None] | None:
+    """Return published ``(min_date, max_date)`` coverage for ``name``, or ``None`` if unknown."""
+
+    try:
+        cal = market_calendar(name, 2026, 2026, buffer_years=0)
+    except (CalendarError, ValueError):
+        return None
+    bmin = type(cal).bound_min()
+    bmax = type(cal).bound_max()
+    return (
+        pd.Timestamp(bmin).date() if bmin is not None else None,
+        pd.Timestamp(bmax).date() if bmax is not None else None,
+    )
+
+
+@lru_cache(maxsize=256)
+def exchange_session_windows(
+    name: str,
+    start: date,
+    end: date,
+    *,
+    buffer_years: int = 1,
+) -> tuple[ExchangeSessionWindow, ...]:
+    """Return regular exchange sessions in UTC, marking scheduled early closes."""
+
+    bounds = exchange_calendar_bounds(name)
+    if bounds is None:
+        return ()
+    min_day, max_day = bounds
+    query_start = max(start, min_day) if min_day is not None else start
+    query_end = min(end, max_day) if max_day is not None else end
+    if query_start > query_end:
+        return ()
+    effective_buffer = buffer_years
+    if (min_day is not None and query_start.year - effective_buffer < min_day.year) or (
+        max_day is not None and query_end.year + effective_buffer > max_day.year
+    ):
+        effective_buffer = 0
+    try:
+        cal = market_calendar(name, query_start.year, query_end.year, buffer_years=effective_buffer)
+    except (CalendarError, ValueError):
+        try:
+            cal = (
+                _FrankfurtEquitiesCalendar(start=query_start, end=query_end)
+                if name == "XFRA"
+                else xcals.get_calendar(name, start=query_start, end=query_end)
+            )
+        except (CalendarError, ValueError):
+            return ()
+    schedule = cal.schedule.loc[pd.Timestamp(query_start) : pd.Timestamp(query_end)]
+    early_dates = {pd.Timestamp(item).date() for item in cal.early_closes}
+    windows: list[ExchangeSessionWindow] = []
+    for label, row in schedule.iterrows():
+        day = pd.Timestamp(label).date()
+        opened = _utc_dt(row.get("open"))
+        closed = _utc_dt(row.get("close"))
+        if opened is None or closed is None:
+            continue
+        windows.append(
+            ExchangeSessionWindow(
+                calendar=name,
+                session_date=day.isoformat(),
+                open_at=opened,
+                close_at=closed,
+                break_start=_utc_dt(row.get("break_start")),
+                break_end=_utc_dt(row.get("break_end")),
+                early_close=day in early_dates,
+            )
+        )
+    return tuple(windows)
+
+
+class DefaultSessionCalendarProvider:
+    """``SessionCalendarProvider`` backed by cached ``exchange_calendars`` schedules."""
+
+    def sessions(
+        self,
+        calendar: str,
+        start: date,
+        end: date,
+    ) -> tuple[ExchangeSessionWindow, ...]:
+        return exchange_session_windows(calendar, start, end)
+
+    def coverage_bounds(self, calendar: str) -> tuple[date | None, date | None] | None:
+        return exchange_calendar_bounds(calendar)
+
+    def timezone(self, calendar: str) -> str | None:
+        try:
+            cal = market_calendar(calendar, 2026, 2026, buffer_years=0)
+        except (CalendarError, ValueError):
+            return None
+        return getattr(cal.tz, "key", None) or str(cal.tz)
 
 
 def session_schedule(name: str | None, now: datetime) -> SessionSchedule | None:

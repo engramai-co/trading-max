@@ -11,7 +11,8 @@ import logging
 import secrets
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import partial
@@ -33,7 +34,9 @@ from trading_max.application.taxonomy_stages import RawTaxonomyCatalogProvider
 from trading_max.domain import JobRecord as DomainJobRecord
 from trading_max.domain import JobStatus as DomainJobStatus
 from trading_max.infrastructure import (
+    ArtifactIntegrityError,
     ClaimedJob,
+    SnapshotIntegrityError,
     SqliteDatabase,
     SqliteJobQueue,
     StoredSnapshot,
@@ -78,13 +81,356 @@ from .models import (
     RefreshFailure,
     SecuritySearchResult,
 )
-from .projections.broker import broker_observed_at, overlay_live_broker_snapshot
+from .projections.broker import (
+    broker_observed_at,
+    overlay_live_broker_snapshot,
+    positions_observed_at,
+)
 from .watchlist import TICKER_PATTERN, WatchlistStore, magnificent_seven_securities
 
 LOGGER = logging.getLogger(__name__)
 
 StagePlan = list[tuple[str, str]]
 StageSpecs = list[tuple[str, str, str]]
+
+
+_CODE_BY_PROFILE = {profile: code for code, profile in ACCOUNT_PROFILES}
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduledResearchUniverse:
+    """Current ticker universe targeted by scheduled research runs."""
+
+    tickers: tuple[str, ...]
+    held_direct: tuple[str, ...]
+    held_funds: tuple[str, ...]
+    broker_known: bool
+    effective_broker: dict[str, Any]
+
+
+def _positive_decimal_or_absent(value: Any) -> bool:
+    if value is None:
+        return True
+    try:
+        return Decimal(str(value)) > 0
+    except InvalidOperation:
+        return True
+
+
+def position_research_ticker(position: Any) -> str | None:
+    """Map an active broker position (model or dict) to its research ticker."""
+
+    if isinstance(position, Mapping):
+        quantity = position.get("quantity")
+        if quantity is not None:
+            if not _positive_decimal_or_absent(quantity):
+                return None
+        elif not _positive_decimal_or_absent(position.get("current_value_gbp")):
+            return None
+        broker_ticker = str(position.get("broker_ticker") or "")
+        raw_ticker = str(position.get("ticker") or "")
+    else:
+        quantity = getattr(position, "quantity", None)
+        if quantity is not None:
+            if not _positive_decimal_or_absent(quantity):
+                return None
+        elif not _positive_decimal_or_absent(getattr(position, "current_value_gbp", None)):
+            return None
+        broker_ticker = str(getattr(position, "broker_ticker", "") or "")
+        raw_ticker = str(getattr(position, "ticker", "") or "")
+
+    listing = broker_listing(broker_ticker) if broker_ticker else None
+    if listing is not None:
+        market, symbol = listing.split(":", 1)
+        ticker = f"{symbol}.L" if market == LONDON else symbol
+    else:
+        # Imported and preview positions can already contain the listing symbol.
+        ticker = raw_ticker.strip().upper()
+    return ticker if TICKER_PATTERN.fullmatch(ticker) else None
+
+
+def latest_raw_account_metrics(data_root: Path, profile: str) -> AccountSnapshotMetrics | None:
+    """Load the latest raw broker position snapshot across supported layouts without writing."""
+
+    for root in (
+        data_root / "trading212",
+        data_root / "raw" / "trading212",
+        data_root,
+    ):
+        try:
+            path = latest_snapshot_path(profile, data_root=root)
+        except FileNotFoundError:
+            continue
+        return metrics_from_snapshot_file(profile, path)
+    return None
+
+
+def _account_positions_timestamp(account: Mapping[str, Any]) -> datetime | None:
+    raw = positions_observed_at(dict(account))
+    if raw:
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            parsed = None
+        if parsed is not None:
+            return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+    observed = broker_observed_at(dict(account))
+    return observed.astimezone(UTC) if observed is not None else None
+
+
+def resolve_scheduled_research_universe(
+    *,
+    watchlist_tickers: Sequence[str],
+    profiles: Sequence[str],
+    canonical_broker: Mapping[str, Any] | None = None,
+    live_broker: Mapping[str, Any] | None = None,
+    per_profile_broker: Mapping[str, Mapping[str, Any]] | None = None,
+    broker_unreadable: bool = False,
+    lookthrough: Mapping[str, Any] | None = None,
+    etf_summary: Mapping[str, Any] | None = None,
+    catalog: CatalogSecurityMaster | None = None,
+    data_root: Path | None = None,
+    raw_metrics_loader: Callable[[str], AccountSnapshotMetrics | None] | None = None,
+    include_direct_holdings: bool = True,
+    prefer_raw_on_tie: bool = True,
+) -> ScheduledResearchUniverse:
+    """Compute the shared research ticker set from watchlist, held funds, and direct holdings."""
+
+    normalized_watchlist = [
+        str(ticker).strip().upper() for ticker in watchlist_tickers if str(ticker).strip()
+    ]
+    raw_profiles = tuple(dict.fromkeys(str(p).strip() for p in profiles if str(p).strip()))
+    active_profiles = tuple(p for p in raw_profiles if p in _CODE_BY_PROFILE)
+    unknown_profiles = len(active_profiles) != len(raw_profiles)
+    if not raw_profiles:
+        return ScheduledResearchUniverse(
+            tickers=tuple(dict.fromkeys(normalized_watchlist)),
+            held_direct=(),
+            held_funds=(),
+            broker_known=True,
+            effective_broker={"accounts": {}},
+        )
+    if not active_profiles:
+        return ScheduledResearchUniverse(
+            tickers=tuple(dict.fromkeys(normalized_watchlist)),
+            held_direct=(),
+            held_funds=(),
+            broker_known=False,
+            effective_broker={"accounts": {}},
+        )
+
+    overlaid: dict[str, Any] = {}
+    has_canonical = isinstance(canonical_broker, Mapping) and bool(canonical_broker)
+    if has_canonical:
+        overlaid = overlay_live_broker_snapshot(
+            dict(canonical_broker),  # type: ignore[arg-type]
+            dict(live_broker) if isinstance(live_broker, Mapping) else None,
+        )
+    overlaid_accounts = (
+        overlaid.get("accounts") if isinstance(overlaid.get("accounts"), Mapping) else {}
+    )
+    live_accounts = (
+        live_broker.get("accounts")
+        if isinstance(live_broker, Mapping) and isinstance(live_broker.get("accounts"), Mapping)
+        else {}
+    )
+    per_profile = per_profile_broker or {}
+
+    chosen_accounts: dict[str, dict[str, Any]] = {}
+    direct_tickers: list[str] = []
+    any_raw_error = False
+    for profile in active_profiles:
+        code = _CODE_BY_PROFILE[profile]
+        candidates: list[tuple[datetime, int, dict[str, Any]]] = []
+        fallback_candidate: dict[str, Any] | None = None
+
+        snap_account = overlaid_accounts.get(code) or overlaid_accounts.get(profile)
+        if not (
+            isinstance(snap_account, Mapping) and isinstance(snap_account.get("positions"), list)
+        ):
+            live_only = live_accounts.get(code) or live_accounts.get(profile)
+            if (
+                isinstance(live_only, Mapping)
+                and isinstance(live_only.get("positions"), list)
+                and live_only.get("positions_status") in (None, "verified")
+            ):
+                snap_account = live_only
+            else:
+                snap_account = None
+        if isinstance(snap_account, Mapping) and isinstance(snap_account.get("positions"), list):
+            snap_dict = dict(snap_account)
+            snap_ts = _account_positions_timestamp(snap_dict)
+            if snap_ts is not None:
+                candidates.append((snap_ts, 0 if prefer_raw_on_tie else 2, snap_dict))
+            elif fallback_candidate is None:
+                fallback_candidate = snap_dict
+
+        profile_account = per_profile.get(profile)
+        if isinstance(profile_account, Mapping) and isinstance(
+            profile_account.get("positions"), list
+        ):
+            profile_dict = dict(profile_account)
+            profile_ts = _account_positions_timestamp(profile_dict)
+            if profile_ts is not None:
+                candidates.append((profile_ts, 1, profile_dict))
+            elif fallback_candidate is None:
+                fallback_candidate = profile_dict
+
+        metrics: AccountSnapshotMetrics | None = None
+        if raw_metrics_loader is not None or data_root is not None:
+            try:
+                metrics = (
+                    raw_metrics_loader(profile)
+                    if raw_metrics_loader is not None
+                    else latest_raw_account_metrics(data_root, profile)  # type: ignore[arg-type]
+                )
+            except (OSError, ValueError, RuntimeError):
+                any_raw_error = True
+                LOGGER.warning("could not load %s holdings for scheduled research", profile)
+                metrics = None
+        if metrics is not None:
+            raw_dict = (
+                metrics.model_dump()
+                if callable(getattr(metrics, "model_dump", None))
+                else {"positions": list(getattr(metrics, "positions", ()) or ())}
+            )
+            raw_ts = getattr(metrics, "fetched_at", None)
+            if isinstance(raw_ts, datetime):
+                raw_ts_utc = (
+                    raw_ts.replace(tzinfo=UTC) if raw_ts.tzinfo is None else raw_ts.astimezone(UTC)
+                )
+                candidates.append((raw_ts_utc, 2 if prefer_raw_on_tie else 0, raw_dict))
+            elif fallback_candidate is None or prefer_raw_on_tie:
+                fallback_candidate = raw_dict
+
+        chosen = (
+            max(candidates, key=lambda item: (item[0], item[1]))[2]
+            if candidates
+            else fallback_candidate
+        )
+        if chosen is not None:
+            chosen_accounts[code] = chosen
+            for position in chosen.get("positions") or ():
+                ticker = position_research_ticker(position)
+                if ticker is not None:
+                    direct_tickers.append(ticker)
+
+    all_profiles_known = not unknown_profiles and all(
+        _CODE_BY_PROFILE[profile] in chosen_accounts for profile in active_profiles
+    )
+    broker_known = not broker_unreadable and not any_raw_error and all_profiles_known
+    effective_broker = {"accounts": chosen_accounts}
+
+    held_funds_list: list[str] = []
+    if chosen_accounts:
+        active_catalog = catalog
+        if active_catalog is None and data_root is not None:
+            try:
+                active_catalog = CatalogSecurityMaster.from_state_root(data_root)
+            except (OSError, KeyError, TypeError, ValueError):
+                active_catalog = None
+        if active_catalog is not None:
+            try:
+                etf_funds = (
+                    ETFPortfolio.model_validate(dict(etf_summary)).funds
+                    if isinstance(etf_summary, Mapping) and etf_summary
+                    else ()
+                )
+                funds = held_fund_positions(
+                    effective_broker,
+                    dict(lookthrough) if isinstance(lookthrough, Mapping) else {},
+                    etf_funds,
+                    active_catalog,
+                )
+            except (KeyError, TypeError, ValueError):
+                funds = {}
+            for fund in funds:
+                symbol = fund.ticker.strip().upper()
+                if TICKER_PATTERN.fullmatch(symbol):
+                    held_funds_list.append(symbol)
+
+    unique_direct = tuple(dict.fromkeys(direct_tickers))
+    unique_funds = tuple(dict.fromkeys(held_funds_list))
+    combined = [*normalized_watchlist, *unique_funds]
+    if include_direct_holdings:
+        combined.extend(unique_direct)
+    return ScheduledResearchUniverse(
+        tickers=tuple(dict.fromkeys(combined)),
+        held_direct=unique_direct,
+        held_funds=unique_funds,
+        broker_known=broker_known,
+        effective_broker=effective_broker,
+    )
+
+
+def load_scheduled_research_universe(
+    *,
+    watchlist_tickers: Sequence[str],
+    profiles: Sequence[str],
+    read_artifact: Callable[[str], tuple[dict[str, Any] | None, bool]],
+    has_snapshot: bool = True,
+    data_root: Path | None = None,
+    raw_metrics_loader: Callable[[str], AccountSnapshotMetrics | None] | None = None,
+    include_direct_holdings: bool = True,
+    prefer_raw_on_tie: bool = True,
+) -> ScheduledResearchUniverse:
+    """Load identical snapshot/per-profile broker inputs for scheduling and freshness evaluation."""
+
+    active_profiles = tuple(
+        dict.fromkeys(str(p).strip() for p in profiles if str(p).strip() in _CODE_BY_PROFILE)
+    )
+    canonical_broker: dict[str, Any] | None = None
+    live_broker: dict[str, Any] | None = None
+    per_profile_broker: dict[str, dict[str, Any]] = {}
+    broker_unreadable = False
+    lookthrough: dict[str, Any] | None = None
+    etf_summary: dict[str, Any] | None = None
+    master_catalog: CatalogSecurityMaster | None = None
+    if has_snapshot and active_profiles:
+        canonical_broker, canonical_bad = read_artifact(BROKER_SNAPSHOT_KEY)
+        live_broker, live_bad = read_artifact("account/intraday/broker_values.json")
+        broker_unreadable = canonical_bad or live_bad
+        for profile in active_profiles:
+            for intraday_flag in (True, False):
+                p_payload, p_bad = read_artifact(
+                    broker_snapshot_key(profile, intraday=intraday_flag)
+                )
+                if p_bad:
+                    broker_unreadable = True
+                elif isinstance(p_payload, dict) and isinstance(p_payload.get("positions"), list):
+                    prev = per_profile_broker.get(profile)
+                    if prev is None:
+                        per_profile_broker[profile] = p_payload
+                    else:
+                        prev_ts = _account_positions_timestamp(prev)
+                        curr_ts = _account_positions_timestamp(p_payload)
+                        if curr_ts is not None and (prev_ts is None or curr_ts > prev_ts):
+                            per_profile_broker[profile] = p_payload
+        lookthrough, _ = read_artifact(LOOKTHROUGH_KEY)
+        etf_summary, _ = read_artifact(ETF_SUMMARY_KEY)
+        raw_master, master_bad = read_artifact(SECURITY_MASTER_KEY)
+        if not master_bad and isinstance(raw_master, dict):
+            try:
+                master_catalog = CatalogSecurityMaster(
+                    SecurityMasterCatalog.model_validate(raw_master)
+                )
+            except (KeyError, TypeError, ValueError):
+                master_catalog = None
+    return resolve_scheduled_research_universe(
+        watchlist_tickers=watchlist_tickers,
+        profiles=profiles,
+        canonical_broker=canonical_broker,
+        live_broker=live_broker,
+        per_profile_broker=per_profile_broker,
+        broker_unreadable=broker_unreadable,
+        lookthrough=lookthrough,
+        etf_summary=etf_summary,
+        catalog=master_catalog,
+        data_root=data_root,
+        raw_metrics_loader=raw_metrics_loader,
+        include_direct_holdings=include_direct_holdings,
+        prefer_raw_on_tie=prefer_raw_on_tie,
+    )
 
 
 def _structural_number(value: object) -> str:
@@ -498,6 +844,7 @@ class TypedJobManager:
 
         self.store = store
         self.watchlist = watchlist
+        self._broker_profiles_loader = broker_profiles_loader
         self.database = SqliteDatabase(
             store.data_root / "trading_max.db",
             migrations_dir=_migration_dir(),
@@ -657,20 +1004,15 @@ class TypedJobManager:
     def workers_health(self) -> list[dict[str, object]]:
         return self.queue.workers_health()
 
+    def _active_broker_profiles(self) -> tuple[str, ...]:
+        if callable(self._broker_profiles_loader):
+            return tuple(self._broker_profiles_loader())
+        return ("invest", "isa")
+
     def _latest_account_metrics(self, profile: str) -> AccountSnapshotMetrics | None:
         """Load the latest broker position snapshot across supported layouts."""
 
-        for root in (
-            self.store.data_root / "trading212",
-            self.store.data_root / "raw" / "trading212",
-            self.store.data_root,
-        ):
-            try:
-                path = latest_snapshot_path(profile, data_root=root)
-            except FileNotFoundError:
-                continue
-            return metrics_from_snapshot_file(profile, path)
-        return None
+        return latest_raw_account_metrics(self.store.data_root, profile)
 
     def _held_equity_watchlist(self) -> list[SecuritySearchResult]:
         """Resolve current direct stock holdings into a research universe."""
@@ -777,68 +1119,41 @@ class TypedJobManager:
             return tickers
         return self.watchlist.tickers()
 
-    def _held_research_tickers(self) -> list[str]:
-        """Use direct broker listings without changing the saved watchlist."""
-        tickers: list[str] = []
-        for profile in ("invest", "isa"):
-            try:
-                metrics = self._latest_account_metrics(profile)
-            except (OSError, ValueError, RuntimeError):
-                # An unavailable broker snapshot does not block watchlist research.
-                LOGGER.warning("could not load %s holdings for scheduled research", profile)
-                continue
-            if metrics is None:
-                continue
-            for position in metrics.positions:
-                listing = broker_listing(position.broker_ticker)
-                if listing is not None:
-                    market, symbol = listing.split(":", 1)
-                    ticker = f"{symbol}.L" if market == LONDON else symbol
-                else:
-                    # Imported and preview positions can already contain the listing symbol.
-                    ticker = position.ticker.strip().upper()
-                if TICKER_PATTERN.fullmatch(ticker):
-                    tickers.append(ticker)
-        return tickers
-
-    def _held_fund_tickers(self) -> list[str]:
+    def _scheduled_universe(
+        self,
+        *,
+        watchlist_tickers: Sequence[str] = (),
+        include_direct_holdings: bool = True,
+    ) -> ScheduledResearchUniverse:
         manifest = self.store.latest_manifest()
 
-        def read(key):
-            if manifest is not None:
-                try:
-                    return self.store.read_json(manifest.run_id, key)
-                except FileNotFoundError:
-                    pass
-            return {}
+        def read(key: str) -> tuple[dict[str, Any] | None, bool]:
+            if manifest is None:
+                return None, False
+            try:
+                payload = self.store.read_json(manifest.run_id, key)
+            except FileNotFoundError:
+                return None, False
+            except (ArtifactIntegrityError, SnapshotIntegrityError, OSError, TypeError, ValueError):
+                return None, True
+            return (payload, False) if isinstance(payload, dict) else (None, True)
 
-        # Before the first publication the broker snapshots and reference
-        # catalog can already identify known held funds.
-        broker = overlay_live_broker_snapshot(
-            read(BROKER_SNAPSHOT_KEY), read("account/intraday/broker_values.json")
+        return load_scheduled_research_universe(
+            watchlist_tickers=watchlist_tickers,
+            profiles=self._active_broker_profiles(),
+            read_artifact=read,
+            has_snapshot=manifest is not None,
+            data_root=self.store.data_root,
+            raw_metrics_loader=self._latest_account_metrics,
+            include_direct_holdings=include_direct_holdings,
         )
-        if not broker:
-            broker = {"accounts": {}}
-            for profile in ("invest", "isa"):
-                try:
-                    metrics = self._latest_account_metrics(profile)
-                except (OSError, ValueError, RuntimeError):
-                    continue
-                if metrics:
-                    broker["accounts"][profile] = metrics.model_dump()
-        raw_catalog = read(SECURITY_MASTER_KEY)
-        catalog = (
-            CatalogSecurityMaster(SecurityMasterCatalog.model_validate(raw_catalog))
-            if raw_catalog
-            else CatalogSecurityMaster.from_state_root(self.store.data_root)
-        )
-        funds = held_fund_positions(
-            broker,
-            read(LOOKTHROUGH_KEY),
-            ETFPortfolio.model_validate(read(ETF_SUMMARY_KEY)).funds,
-            catalog,
-        )
-        return [fund.ticker for fund in funds if TICKER_PATTERN.fullmatch(fund.ticker)]
+
+    def _held_research_tickers(self) -> list[str]:
+        """Use direct broker listings without changing the saved watchlist."""
+        return list(self._scheduled_universe(include_direct_holdings=True).held_direct)
+
+    def _held_fund_tickers(self) -> list[str]:
+        return list(self._scheduled_universe(include_direct_holdings=False).held_funds)
 
     def submit(
         self,
@@ -875,10 +1190,12 @@ class TypedJobManager:
         elif tickers:
             research_tickers = list(dict.fromkeys(tickers))
         else:
-            research_tickers = [*self._bootstrap_watchlist(), *self._held_fund_tickers()]
-            if trigger in SCHEDULED_RESEARCH_TRIGGERS:
-                research_tickers = [*research_tickers, *self._held_research_tickers()]
-            research_tickers = list(dict.fromkeys(research_tickers))
+            research_tickers = list(
+                self._scheduled_universe(
+                    watchlist_tickers=self._bootstrap_watchlist(),
+                    include_direct_holdings=trigger in SCHEDULED_RESEARCH_TRIGGERS,
+                ).tickers
+            )
         job_id = secrets.token_hex(16)
         record = self.queue.enqueue(
             scope,

@@ -10,13 +10,17 @@ from io import BytesIO
 import httpx
 from pypdf import PdfReader
 
-from .catalog import HK_URL, sources
+from trading_max.domain.freshness import publisher_local_date
+
+from .catalog import HK_URL, sources, sources_for_instant
 from .events import event, window_bounds
 from .html import month, parse_html
 from .structured import hk, ical, ons
 
 MACRO_KEY = "research/macro_calendar.json"
 MACRO_STATUS_KEY = "research/macro_calendar_status.json"
+MACRO_CACHE_INTERVAL_SECONDS = 20 * 3600
+MACRO_EXPECTED_INTERVAL_SECONDS = 24 * 3600
 MAX_BYTES = 5 * 1024 * 1024
 CALENDAR_HORIZON = 180
 BOK_2027 = "https://www.bok.or.kr/fileSrc/eng/62fdd6164da24b79b80ac0579a767f4a/2/4940ab9c94de45a8948fe38c67923ae9.pdf"
@@ -116,39 +120,66 @@ def _bok_rollover(source, content):
     return rows
 
 
+def _http_status(exc: Exception) -> int | None:
+    response = getattr(exc, "response", None)
+    status_code = getattr(response, "status_code", None)
+    return (
+        status_code if isinstance(status_code, int) and not isinstance(status_code, bool) else None
+    )
+
+
 def refresh_calendar(previous, now, fetch, *, catalog=sources):
-    today = now.date()
+    today = publisher_local_date(now)
     horizon = today + timedelta(days=CALENDAR_HORIZON)
     saved = {}
 
     def refresh(page):
         old = previous.get("sources", {}).get(page.key, {})
-        if old.get("checked_at") and now - datetime.fromisoformat(old["checked_at"]) < timedelta(
-            hours=20
+        page_zone = getattr(page, "zone", None)
+        page_today = publisher_local_date(now, page_zone)
+        publish_start = getattr(page, "publish_period_start", None)
+        expected_interval = getattr(
+            page, "expected_interval_seconds", MACRO_EXPECTED_INTERVAL_SECONDS
+        )
+        period_started = publish_start is None or page_today >= publish_start
+        rolled_into_period = old.get("availability") == "not_yet_published" and period_started
+        if (
+            not rolled_into_period
+            and old.get("checked_at")
+            and now - datetime.fromisoformat(old["checked_at"])
+            < timedelta(seconds=MACRO_CACHE_INTERVAL_SECONDS)
         ):
             return old
+        ever_succeeded = bool(old.get("as_of") or old.get("ever_succeeded"))
+        publish_start_iso = publish_start.isoformat() if publish_start is not None else None
         try:
             content = fetch(page.url)
-            rows = parse(page, content, today)
+            rows = parse(page, content, page_today)
             supplement = None
-            archive = f"calendar-listview-{today.year}.html"
+            archive = f"calendar-listview-{page_today.year}.html"
             if (
                 page.key == "census"
                 and archive.encode() in content
-                and all(r.date.year != today.year for r in rows)
+                and all(r.date.year != page_today.year for r in rows)
             ):
                 supplement = page.url.replace("calendar-listview.html", archive)
             if (
                 page.key == "bok"
-                and today.year <= 2027 <= horizon.year
+                and page_today.year <= 2027 <= horizon.year
                 and all(r.date.year != 2027 for r in rows)
             ):
                 supplement = BOK_2027
             return {
                 "publisher": page.publisher,
+                "zone": page_zone,
                 "checked_at": now.isoformat(),
                 "as_of": now.isoformat(),
                 "error": None,
+                "availability": "available",
+                "ever_succeeded": True,
+                "http_status": None,
+                "publish_period_start": publish_start_iso,
+                "expected_interval_seconds": expected_interval,
                 "supplement": supplement,
                 "events": [
                     r.model_dump(mode="json")
@@ -162,24 +193,46 @@ def refresh_calendar(previous, now, fetch, *, catalog=sources):
                 ],
             }
         except Exception as exc:
+            status_code = _http_status(exc)
+            is_forward = publish_start is not None and page_today < publish_start
+            if status_code == 404 and is_forward and not ever_succeeded:
+                availability = "not_yet_published"
+                error = None
+            elif status_code == 404 and ever_succeeded:
+                availability = "missing_after_available"
+                error = type(exc).__name__
+            elif status_code == 404:
+                availability = "missing"
+                error = type(exc).__name__
+            else:
+                availability = "error"
+                error = type(exc).__name__
             return {
                 **old,
                 "publisher": page.publisher,
+                "zone": page_zone,
                 "checked_at": now.isoformat(),
-                "error": type(exc).__name__,
+                "error": error,
+                "availability": availability,
+                "ever_succeeded": ever_succeeded,
+                "http_status": status_code,
+                "publish_period_start": publish_start_iso,
+                "expected_interval_seconds": expected_interval,
             }
 
-    for source in catalog(today):
+    active_sources = sources_for_instant(now) if catalog is sources else catalog(today)
+    for source in active_sources:
         saved[source.key] = refresh(source)
         # Secondary pages have their own clock; a missing annual attachment
         # cannot suppress the current year's successful official table.
         supplement = saved[source.key].get("supplement")
+        source_today = publisher_local_date(now, getattr(source, "zone", None))
         if source.key == "bok" and supplement == BOK_2027:
             extra = replace(source, key="bok-2027", url=BOK_2027, parser="bok_pdf")
         elif source.key == "census" and supplement == source.url.replace(
-            "calendar-listview.html", f"calendar-listview-{today.year}.html"
+            "calendar-listview.html", f"calendar-listview-{source_today.year}.html"
         ):
-            extra = replace(source, key=f"census-{today.year}", url=supplement)
+            extra = replace(source, key=f"census-{source_today.year}", url=supplement)
         else:
             continue
         saved[extra.key] = refresh(extra)

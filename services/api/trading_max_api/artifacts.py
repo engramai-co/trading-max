@@ -271,6 +271,11 @@ class ArtifactStore:
 
         return _artifact_id(info)
 
+    def artifact_stamp(self, info: ArtifactInfo) -> tuple:
+        """Return the physical revision stamp for an immutable artifact on disk."""
+
+        return self.immutable_artifacts.stamp_for(_artifact_id(info))
+
     def latest_artifact_path(self, key: str) -> tuple[Path, ArtifactInfo]:
         manifest = self.latest_manifest()
         if manifest is None:

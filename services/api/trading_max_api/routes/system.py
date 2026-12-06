@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import socket
 import sqlite3
 import stat
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from trading_max.analytics.etf_details import ETFDetail
 from trading_max.analytics.etf_projection import ETFPortfolio
 from trading_max.analytics.review_evidence import (
@@ -23,6 +24,7 @@ from trading_max.analytics.review_evidence import (
 )
 from trading_max.application.decision_stages import REVIEW_EVIDENCE_KEY
 from trading_max.infrastructure import (
+    ArtifactIntegrityError,
     SnapshotIntegrityError,
     get_runtime_build_info,
     get_sqlite_runtime_info,
@@ -34,6 +36,7 @@ from ..agent.deps import ALL_ACCOUNT_SCOPES, AssistantDeps
 from ..agent.tools import Scoped, read_portfolio_overview
 from ..artifacts import ArtifactStore
 from ..assistant_settings import ASSISTANT_CONSENT_REVISION
+from ..broker_runtime import broker_profiles_loader
 from ..dashboard import (
     benchmark_series,
     published_broker,
@@ -57,6 +60,7 @@ from ..dashboard_models import (
     WindowAttribution,
 )
 from ..etf_snapshot import read_etf_detail, read_etf_portfolio
+from ..freshness import evaluate_runtime_freshness
 from ..history_projection import HistoryRange, HistoryScope, project_intraday, scope_points
 from ..history_reader import HistorySnapshot, daily_nav
 from ..models import (
@@ -72,6 +76,7 @@ from ..projections.values import number_value
 from .dependencies import app_service, latest_or_503
 
 router = APIRouter()
+LOGGER = logging.getLogger(__name__)
 
 _EMPTY_STORE_BOOTSTRAP_ERROR = "FileNotFoundError: no typed snapshot has been published"
 _PORTFOLIO_TIME_ZONE = ZoneInfo("Europe/London")
@@ -346,7 +351,13 @@ def _event_health(store, latest):
         if ref.warnings:
             try:
                 rows = store.read_json(latest.run_id, ref.key).get(collection, {})
-            except (FileNotFoundError, SnapshotIntegrityError, TypeError, ValueError):
+            except (
+                ArtifactIntegrityError,
+                FileNotFoundError,
+                SnapshotIntegrityError,
+                TypeError,
+                ValueError,
+            ):
                 rows = {}
             for name in ref.warnings:
                 row = rows.get(name, {})
@@ -490,7 +501,10 @@ def _web_runtime_status(request: Request) -> RuntimeComponentStatus | None:
 
 
 @router.get("/health", response_model=HealthResponse)
-def health(request: Request) -> HealthResponse:
+def health(
+    request: Request,
+    include_freshness: bool = Query(default=False),
+) -> Response:
     store = app_service(request, "store")
     jobs = app_service(request, "jobs")
     settings = app_service(request, "settings")
@@ -516,7 +530,31 @@ def health(request: Request) -> HealthResponse:
         if latest is not None
         else None
     )
-    return HealthResponse(
+    extra: dict[str, Any] = {}
+    if include_freshness:
+        data_freshness = None
+        try:
+            preferences = getattr(request.app.state, "settings_repository", None)
+            profiles = broker_profiles_loader(preferences)() if preferences is not None else None
+            data_freshness = evaluate_runtime_freshness(
+                store=store,
+                latest=latest,
+                settings=settings,
+                intraday_scheduler=getattr(request.app.state, "intraday_scheduler", None),
+                performance_scheduler=getattr(request.app.state, "performance_scheduler", None),
+                scheduler=getattr(request.app.state, "scheduler", None),
+                alert_monitor=getattr(request.app.state, "alert_monitor", None),
+                sector_monitor=getattr(request.app.state, "sector_monitor", None),
+                watchlist=getattr(request.app.state, "watchlist", None),
+                preferences=preferences,
+                broker_profiles=profiles,
+                redact_private=True,
+            )
+        except Exception:
+            LOGGER.warning("data freshness evaluation unavailable", exc_info=True)
+            data_freshness = None
+        extra["data_freshness"] = data_freshness
+    response = HealthResponse(
         status="ok" if latest is not None else "degraded",
         latest_run_id=latest.run_id if latest else None,
         bootstrap_error=bootstrap_error,
@@ -531,7 +569,12 @@ def health(request: Request) -> HealthResponse:
         artifact_age_seconds=artifact_age,
         event_refreshes=_event_health(store, latest),
         sqlite=_sqlite_runtime_status(),
+        **extra,
     )
+    payload = response.model_dump(mode="json", by_alias=True)
+    if not include_freshness:
+        payload.pop("dataFreshness", None)
+    return JSONResponse(content=payload)
 
 
 @router.get("/ready", response_model=ReadinessResponse)

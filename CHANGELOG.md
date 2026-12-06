@@ -4,6 +4,18 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.18] - 2026-12-06
+
+### Added
+
+- `/health?include_freshness=true` reports how fresh each data source is: broker, performance, alert quotes, research, news, the macro calendar and sector boards. Each source carries a schema version and a reason code, and private symbols are left out. Product pages do not show it.
+
+### Fixed
+
+- Price alerts follow each exchange's trading calendar. An empty, stale or partial quote fetch keeps the last valid price and its time and no longer counts as a successful update. Alerts trigger only on a valid price from the current session, in the research overview and ledger as well.
+- A corrupt file for one symbol no longer stops alerts for the others. Two processes saving alerts at the same time can no longer roll a quote back or bring back an alert for a sold position.
+- Macro calendar refreshes tell an unpublished next-month page (HTTP 404) apart from a page that used to load and now fails.
+
 ## [1.97.17] - 2026-12-06
 
 ### Security

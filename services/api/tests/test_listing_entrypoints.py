@@ -1,6 +1,6 @@
 """Listing identity across published, live and historical research."""
 
-from datetime import date
+from datetime import date, datetime
 
 import pandas as pd
 import pytest
@@ -579,8 +579,10 @@ def test_options_lens_keeps_contracts_on_exact_listing(bound, label, provider):
     [
         ("GBP", 100, "GBp", 9000, "LSE", True),
         ("GBp", 10000, "GBP", 110, "LSE", False),
-        ("GBP", 100, "USD", 110, "LSE", True),
-        ("GBP", 100, "GBP", 110, "NYQ", True),
+        ("GBP", 100, "USD", 110, "LSE", False),
+        ("GBP", 100, "USD", 90, "LSE", False),
+        ("GBP", 100, "GBP", 110, "NYQ", False),
+        ("GBP", 100, "GBP", 90, "NYQ", False),
     ],
 )
 def test_live_alerts_compare_verified_quote_units(
@@ -604,10 +606,18 @@ def test_live_alerts_compare_verified_quote_units(
     )
     client = TestClient(app)
     alerts_path = f"/v1/research/{ticker}/alerts"
-    support = next(
-        a for a in client.get(alerts_path).json() if a["alertId"].endswith(":support-breach")
+    # Without a verified current-session live quote, the live alerts endpoint must not
+    # fall back to the historical snapshot price to emit a support-breach trigger.
+    assert not any(a["alertId"].endswith(":support-breach") for a in client.get(alerts_path).json())
+    snapshot_support = next(
+        a
+        for a in app.state.research.snapshot_alerts(ticker, manifest)
+        if a.alert_id.endswith(":support-breach")
     )
-    assert "£90.00" in support["message"] and "£100.00" in support["message"]
+    assert "£90.00" in snapshot_support.message and "£100.00" in snapshot_support.message
+    app.state.alert_monitor.live_store._now = lambda: datetime.fromisoformat(
+        DATES[-1] + "T16:05:00+00:00"
+    )
     app.state.alert_monitor.live_store.save(
         {
             "snapshotRunId": manifest.run_id,
@@ -617,14 +627,19 @@ def test_live_alerts_compare_verified_quote_units(
                     "asOf": DATES[-1] + "T16:00:00Z",
                     "currency": live_unit,
                     "exchange": venue,
+                    "currentSession": True,
+                    "validForAlerts": True,
                 }
             },
         }
     )
-    assert (
-        any(a["alertId"].endswith(":support-breach") for a in client.get(alerts_path).json())
-        is breach
-    )
+    live_alerts = client.get(alerts_path).json()
+    support_alerts = [a for a in live_alerts if a["alertId"].endswith(":support-breach")]
+    assert bool(support_alerts) is breach
+    if breach:
+        assert (
+            "£90.00" in support_alerts[0]["message"] and "£100.00" in support_alerts[0]["message"]
+        )
 
 
 def test_published_benchmark_uses_completed_bars_on_both_legs(monkeypatch):

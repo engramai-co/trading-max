@@ -7,6 +7,7 @@ from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+from trading_max.domain.freshness import DataFreshnessReport
 from trading_max.llm_defaults import DEFAULT_OPENAI_MODEL
 
 from .llm_routing import DEFAULT_ROUTE, MAX_MODEL_ID_LENGTH, LLMProvider, ProviderAuth
@@ -306,6 +307,7 @@ class HealthResponse(ApiModel):
     web: RuntimeComponentStatus | None = None
     artifact_age_seconds: float | None = None
     sqlite: SqliteRuntimeStatus | None = None
+    data_freshness: DataFreshnessReport | None = None
 
 
 class ReadinessResponse(ApiModel):
@@ -420,10 +422,16 @@ class AlertMonitorState(ApiModel):
     watchlist_interval_seconds: int
     last_attempt_at: datetime | None = None
     last_success_at: datetime | None = None
+    last_partial_success_at: datetime | None = None
     held_updated_at: datetime | None = None
     watchlist_updated_at: datetime | None = None
     quote_count: int = 0
+    valid_quote_count: int = 0
+    retained_quote_count: int = 0
+    failed_quote_count: int = 0
+    closed_quote_count: int = 0
     active_alert_count: int = 0
+    max_retries: int = 2
     last_error: str | None = None
 
 

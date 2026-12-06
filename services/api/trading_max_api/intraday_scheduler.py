@@ -91,6 +91,7 @@ class IntradayScheduler:
         self.flow_diagnostics = flow_diagnostics
         self._material_change_triggered = False
         self._now = now or (lambda: datetime.now(UTC))
+        self.enabled_at: datetime | None = self._now().astimezone(UTC) if self.enabled else None
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -133,6 +134,30 @@ class IntradayScheduler:
 
     def _next_boundary(self, local: datetime) -> datetime:
         return self._floor_slot(local) + timedelta(seconds=self.interval_seconds)
+
+    def slot_for(self, instant: datetime) -> datetime:
+        """Return the UTC start of the interval slot covering ``instant``."""
+
+        return self._floor_slot(instant.astimezone(self.zone)).astimezone(UTC)
+
+    def first_due_at(self, enrolled_at: datetime) -> datetime:
+        """Return when a newly enabled/enrolled source first becomes overdue.
+
+        Outside the schedule window the scheduler submits as soon as the window
+        opens (not one full interval later); inside the window it submits the
+        current slot immediately and the slot closes at ``_next_boundary``.
+        """
+
+        local = enrolled_at.astimezone(self.zone)
+        if not self._in_window(local):
+            return self._next_window(local).astimezone(UTC)
+        return self._next_boundary(local).astimezone(UTC)
+
+    def latest_attempt(self) -> JobRecord | None:
+        """Return the newest job for this scheduler's triggers without mutating state."""
+
+        latest, _counts = self._intraday_summary()
+        return latest
 
     def _intraday_jobs(self) -> list[JobRecord]:
         return [record for record in self.jobs.list(limit=5_000) if record.trigger in self.triggers]
@@ -328,7 +353,12 @@ class IntradayScheduler:
             self._wake.clear()
 
     def configure(self, *, enabled: bool) -> None:
+        was_enabled = self.enabled
         self.enabled = bool(enabled)
+        if self.enabled and not was_enabled:
+            self.enabled_at = self._now().astimezone(UTC)
+        elif not self.enabled:
+            self.enabled_at = None
         self._wake.set()
 
     def start(self) -> None:
