@@ -132,3 +132,241 @@ def test_stop_signal_reaps_components_and_descendants(foreground_host, signum):
     process.communicate(timeout=10)
     assert process.returncode == 128 + signum
     assert_components_stopped(state)
+
+
+def test_start_ignores_stale_init_lock_dir_and_respects_upgrade_journal(foreground_host):
+    import json
+
+    launch, state = foreground_host
+    runtime = state / "runtime"
+    runtime.mkdir(parents=True, exist_ok=True)
+    # Leftover empty lock directory from an earlier crash must not block startup.
+    (runtime / ".start.init.lock").mkdir()
+
+    process = launch()
+    process.send_signal(signal.SIGTERM)
+    process.communicate(timeout=10)
+    assert process.returncode == 128 + signal.SIGTERM
+    assert_components_stopped(state)
+
+    # Blocked or unfinished upgrade journal must stop foreground startup cleanly.
+    journal = runtime / "upgrade-journal.json"
+    journal.write_text(json.dumps({"phase": "stopped_incompatible"}), encoding="utf-8")
+    blocked = subprocess.run(
+        ["/bin/bash", str(state.parent / "checkout with spaces/deploy/local/start.sh")],
+        env={
+            **os.environ,
+            "TRADING_MAX_STATE_ROOT": str(state),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert blocked.returncode == 65
+    assert "unfinished or blocked" in blocked.stderr
+
+
+def test_start_first_run_compatible_with_system_python39(tmp_path: Path):
+    """R3 P2-7: first start without .venv must run cleanly under system Python 3.9 and /bin/bash 3.2."""
+    sys_py = Path("/usr/bin/python3")
+    if not sys_py.is_file():
+        pytest.skip("/usr/bin/python3 is not available on this host")
+    checkout = tmp_path / "fresh checkout"
+    scripts = checkout / "deploy/local"
+    scripts.mkdir(parents=True)
+    for name in ("start.sh", "run-web.sh"):
+        shutil.copy2(ROOT / "deploy/local" / name, scripts / name)
+    build = checkout / "apps/web/.next"
+    (build / "standalone").mkdir(parents=True)
+    (build / "BUILD_ID").write_text("synthetic")
+    (build / "standalone/server.js").touch()
+    pi_package = (
+        checkout / "backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai"
+    )
+    pi_package.mkdir(parents=True)
+    (pi_package / "package.json").write_text('{"version":"synthetic"}')
+
+    state = tmp_path / "fresh state"
+    setup_marker = tmp_path / "setup-called.txt"
+    binaries = tmp_path / "bin"
+    binaries.mkdir()
+    os.symlink(sys_py, binaries / "python3")
+    uv_bin = binaries / "uv"
+    uv_bin.write_text(
+        f"#!{sys_py}\n"
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "if 'setup' in sys.argv:\n"
+        f"    Path({str(setup_marker)!r}).write_text(' '.join(sys.argv[1:]), encoding='utf-8')\n"
+        "    raise SystemExit(42)\n"
+        "raise SystemExit(43)\n",
+        encoding="utf-8",
+    )
+    uv_bin.chmod(0o700)
+
+    res = subprocess.run(
+        ["/bin/bash", str(scripts / "start.sh")],
+        env={
+            "HOME": str(tmp_path / "home"),
+            "PATH": f"{binaries}:/usr/bin:/bin",
+            "TRADING_MAX_STATE_ROOT": str(state),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
+    )
+    assert "TypeError" not in res.stderr, res.stderr
+    assert res.returncode == 42, res.stdout + res.stderr
+    assert setup_marker.is_file()
+    assert "trading-max setup" in setup_marker.read_text(encoding="utf-8")
+
+
+def test_start_sigkill_during_npm_ci_prevents_late_write_once_locks_acquired(tmp_path: Path):
+    """R4 P2-1: after SIGKILLing external start.sh, leftover npm/descendant must not write once all 3 locks are held."""
+    import fcntl
+
+    checkout = tmp_path / "checkout with spaces"
+    scripts = checkout / "deploy/local"
+    scripts.mkdir(parents=True)
+    for name in ("start.sh", "run-web.sh"):
+        shutil.copy2(ROOT / "deploy/local" / name, scripts / name)
+    git_bin = shutil.which("git") or "/usr/bin/git"
+    subprocess.run([git_bin, "init", "-b", "main", str(checkout)], check=True, capture_output=True)
+    pi_package = (
+        checkout / "backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai"
+    )
+    pi_package.mkdir(parents=True)
+    (pi_package / "package.json").write_text('{"version":"synthetic"}', encoding="utf-8")
+
+    state = tmp_path / "state with spaces"
+    (state / "secrets").mkdir(parents=True)
+    (state / "runtime").mkdir(parents=True)
+    (state / "secrets/trading_max.env").write_text(
+        "TRADING_MAX_DEPLOYMENT_MODE=local_workstation\n",
+        encoding="utf-8",
+    )
+
+    npm_block = tmp_path / "npm-block.txt"
+    npm_paused = tmp_path / "npm-paused.txt"
+    late_write = tmp_path / "late-write-after-locks.txt"
+    child_late_write = tmp_path / "child-late-write-after-locks.txt"
+    npm_block.write_text("hold\n", encoding="utf-8")
+
+    binaries = tmp_path / "bin"
+    binaries.mkdir()
+    child_script = (
+        "import signal, sys, time; from pathlib import Path; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "blk, out = Path(sys.argv[1]), Path(sys.argv[2]); "
+        "deadline = time.monotonic() + 15.0; "
+        "exec('while blk.exists() and time.monotonic() < deadline:\\n    time.sleep(0.02)'); "
+        "out.write_text('child-wrote\\n', encoding='utf-8')"
+    )
+    npm_bin = binaries / "npm"
+    npm_bin.write_text(
+        f"#!{sys.executable}\n"
+        "import os, signal, subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"blk = Path({str(npm_block)!r})\n"
+        f"paused = Path({str(npm_paused)!r})\n"
+        f"late = Path({str(late_write)!r})\n"
+        f"child_late = Path({str(child_late_write)!r})\n"
+        f"sub = subprocess.Popen([sys.executable, '-c', {child_script!r}, str(blk), str(child_late)])\n"
+        "paused.write_text(f'{os.getpid()} {sub.pid}\\n', encoding='utf-8')\n"
+        "deadline = time.monotonic() + 15.0\n"
+        "while blk.exists() and time.monotonic() < deadline:\n"
+        "    time.sleep(0.02)\n"
+        "late.write_text('npm-wrote\\n', encoding='utf-8')\n"
+        "sub.wait(timeout=5)\n",
+        encoding="utf-8",
+    )
+    npm_bin.chmod(0o700)
+
+    proc = subprocess.Popen(
+        ["/bin/bash", str(scripts / "start.sh")],
+        cwd=checkout,
+        env={
+            **os.environ,
+            "PATH": str(binaries) + os.pathsep + os.environ["PATH"],
+            "TRADING_MAX_STATE_ROOT": str(state),
+        },
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    npm_pid: int | None = None
+    sub_pid: int | None = None
+    held_fds: list[int] = []
+    try:
+        deadline = time.monotonic() + 15.0
+        while not npm_paused.is_file():
+            if proc.poll() is not None:
+                pytest.fail(f"start.sh exited before npm ci paused: {proc.communicate()}")
+            if time.monotonic() > deadline:
+                pytest.fail("start.sh never paused inside synthetic npm ci")
+            time.sleep(0.02)
+        parts = npm_paused.read_text(encoding="utf-8").strip().split()
+        npm_pid, sub_pid = int(parts[0]), int(parts[1])
+
+        # SIGKILL ONLY the start.sh main Bash process (reviewer counterexample).
+        os.kill(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=5)
+
+        lock_paths = [
+            checkout / ".git/trading-max-upgrade.lock",
+            state.parent / f".{state.name}.trading-max-upgrade.lock",
+            state / "runtime/upgrade.lock",
+        ]
+        acq_deadline = time.monotonic() + 10.0
+        while time.monotonic() < acq_deadline:
+            attempt: list[int] = []
+            ok = True
+            for lp in lock_paths:
+                fd = os.open(lp, os.O_CREAT | os.O_RDWR, 0o600)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    attempt.append(fd)
+                except BlockingIOError:
+                    os.close(fd)
+                    ok = False
+                    break
+            if ok:
+                held_fds = attempt
+                break
+            for fd in attempt:
+                os.close(fd)
+            time.sleep(0.03)
+        assert len(held_fds) == 3, "timed out acquiring all three upgrade locks after SIGKILL"
+
+        # With all three exclusive locks held simultaneously, release the npm block marker.
+        npm_block.unlink(missing_ok=True)
+        time.sleep(0.5)
+        assert not late_write.exists(), "leftover npm wrote while all three upgrade locks were held"
+        assert not child_late_write.exists(), (
+            "leftover npm descendant wrote while all three upgrade locks were held"
+        )
+        for pid in (npm_pid, sub_pid):
+            with pytest.raises(ProcessLookupError):
+                os.kill(pid, 0)
+    finally:
+        npm_block.unlink(missing_ok=True)
+        for fd in held_fds:
+            with suppress(OSError):
+                os.close(fd)
+        for pid in (npm_pid, sub_pid):
+            if pid is not None:
+                with suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+        if proc.poll() is None:
+            with suppress(ProcessLookupError):
+                os.kill(proc.pid, signal.SIGKILL)
+            with suppress(Exception):
+                proc.wait(timeout=5)
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                with suppress(Exception):
+                    stream.close()
