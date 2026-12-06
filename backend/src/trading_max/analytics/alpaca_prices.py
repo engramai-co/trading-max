@@ -16,6 +16,7 @@ import exchange_calendars as xcals
 import pandas as pd
 
 from trading_max.infrastructure.alpaca_http import AlpacaDataError, AlpacaHTTP, AlpacaRateBudget
+from trading_max.infrastructure.redaction import format_exception_summary
 
 from .intraday_reconstruction import IntradayPriceLoader, IntradayPrices
 
@@ -167,7 +168,10 @@ class AlpacaEnhancedPriceLoader:
                 fresh = self.client.bars(symbol, fetch_start, end, feed)
             except AlpacaDataError as exc:
                 self.failures.add(key)
-                self.diagnostics[f"{symbol}:{feed}"] = {"status": "fallback", "reason": str(exc)}
+                self.diagnostics[f"{symbol}:{feed}"] = {
+                    "status": "fallback",
+                    "reason": format_exception_summary(exc),
+                }
             else:
                 # Replace the fetched overlap, including an explicitly empty response.
                 old = pd.concat(

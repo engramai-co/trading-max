@@ -32,7 +32,15 @@ from trading_max.application.stages import StageRegistry
 from trading_max.application.taxonomy_stages import RawTaxonomyCatalogProvider
 from trading_max.domain import JobRecord as DomainJobRecord
 from trading_max.domain import JobStatus as DomainJobStatus
-from trading_max.infrastructure import ClaimedJob, SqliteDatabase, SqliteJobQueue, StoredSnapshot
+from trading_max.infrastructure import (
+    ClaimedJob,
+    SqliteDatabase,
+    SqliteJobQueue,
+    StoredSnapshot,
+    format_task_diagnostic,
+    redact_text,
+    sanitize_cancel_reason,
+)
 from trading_max.infrastructure.job_queue import AccountEvidence, QueueConflict
 from trading_max.reference import (
     CatalogSecurityMaster,
@@ -183,6 +191,19 @@ def _migration_dir() -> Path:
     return Path(__file__).resolve().parents[3] / "backend" / "migrations"
 
 
+def _sanitize_api_error(
+    error_code: str | None,
+    error_message: str | None,
+    *,
+    cancelled: bool = False,
+) -> str | None:
+    if not error_message:
+        return None
+    if cancelled or error_code in {"job.cancelled", "job.cancel_requested"}:
+        return sanitize_cancel_reason(error_message)
+    return format_task_diagnostic(error_code or None, error_message)
+
+
 def _api_record(record: DomainJobRecord) -> JobRecord:
     trigger: JobTrigger = (
         record.trigger
@@ -216,7 +237,11 @@ def _api_record(record: DomainJobRecord) -> JobRecord:
         return_code=(
             stage_codes[-1] if stage_codes else (0 if status == JobStatus.SUCCEEDED else None)
         ),
-        error=record.error_message,
+        error=_sanitize_api_error(
+            record.error_code,
+            record.error_message,
+            cancelled=record.cancel_requested,
+        ),
         tickers=record.tickers,
         stages=[
             JobStageRecord(
@@ -227,7 +252,7 @@ def _api_record(record: DomainJobRecord) -> JobRecord:
                 started_at=stage.started_at,
                 finished_at=stage.finished_at,
                 return_code=stage.return_code,
-                error=stage.error_message,
+                error=_sanitize_api_error(stage.error_code, stage.error_message),
             )
             for stage in record.stages
         ],
@@ -673,8 +698,7 @@ class TypedJobManager:
                         )
                     except Exception:
                         LOGGER.warning(
-                            "could not classify first-run holding %s",
-                            position.ticker,
+                            "could not classify first-run holding",
                             exc_info=True,
                         )
                     security_type = canonical_security_type(
@@ -744,9 +768,11 @@ class TypedJobManager:
         tickers = [item.ticker for item in seeded]
         if tickers:
             LOGGER.info(
-                "seeded first-run watchlist from %s: %s",
-                "direct holdings" if held_equities else "Mag 7 fallback",
-                ", ".join(tickers),
+                "seeded first-run watchlist",
+                extra={
+                    "source": "direct_holdings" if held_equities else "mag7_fallback",
+                    "count": len(tickers),
+                },
             )
             return tickers
         return self.watchlist.tickers()
@@ -966,7 +992,7 @@ class TypedJobManager:
             size = path.stat().st_size
             if size > max_bytes:
                 handle.seek(-max_bytes, 2)
-            return handle.read().decode("utf-8", errors="replace")
+            return redact_text(handle.read().decode("utf-8", errors="replace"))
 
     def request_stop(self) -> float:
         self._stop.set()

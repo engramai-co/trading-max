@@ -443,7 +443,8 @@ def reconstruct_intraday_account(
                 break
             except Exception as exc:
                 LOGGER.debug(
-                    "intraday price candidate unavailable: %s (%s)", symbol, type(exc).__name__
+                    "intraday price candidate unavailable",
+                    extra={"error_type": type(exc).__name__},
                 )
         valid &= quantity.eq(0) | prices.notna()
         invested += (quantity * prices).fillna(0)

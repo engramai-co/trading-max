@@ -2079,6 +2079,90 @@ def _execute_filtered_rotations(
         )
 
 
+def _tighten_owned_regular_log_in_dir(dir_fd: int, name: str, *, expected_uid: int) -> bool:
+    """Tighten an existing exclusive owned regular product log to `<= 0600` via `O_NOFOLLOW` fd."""
+    if name not in KNOWN_LAUNCHD_LOGS:
+        return False
+    try:
+        pre_st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(pre_st.st_mode) or pre_st.st_uid != expected_uid:
+        return False
+    if pre_st.st_nlink != 1:
+        LOGGER.warning(
+            "skipping log permission tightening for %s: multiple hard links (nlink=%d)",
+            name,
+            pre_st.st_nlink,
+        )
+        return False
+    flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
+    try:
+        file_fd = os.open(name, flags, dir_fd=dir_fd)
+    except FileNotFoundError:
+        return False
+    try:
+        file_st = os.fstat(file_fd)
+        if not stat.S_ISREG(file_st.st_mode) or file_st.st_uid != expected_uid:
+            return False
+        if (file_st.st_dev, file_st.st_ino) != (pre_st.st_dev, pre_st.st_ino):
+            LOGGER.warning(
+                "skipping log permission tightening for %s: file identity changed during open",
+                name,
+            )
+            return False
+        if file_st.st_nlink != 1:
+            LOGGER.warning(
+                "skipping log permission tightening for %s: multiple hard links (nlink=%d)",
+                name,
+                file_st.st_nlink,
+            )
+            return False
+        current = stat.S_IMODE(file_st.st_mode)
+        target_mode = current & 0o600
+        if current != target_mode:
+            os.fchmod(file_fd, target_mode)
+            return True
+        return False
+    finally:
+        with suppress(OSError):
+            os.close(file_fd)
+
+
+def ensure_private_log_file(path: Path, *, uid: int | None = None) -> bool:
+    """Atomically pre-create a missing log at `0600` and tighten known owned active logs.
+
+    Existing non-product entries, symlinks, hard-linked multi-link inodes (`st_nlink != 1`),
+    FIFOs, and foreign-owned files are left untouched. Existing contents are never deleted
+    or overwritten.
+    """
+    expected_uid = os.geteuid() if uid is None else uid
+    dir_fd = _open_or_create_dir_nofollow(path.parent, mode=0o700, uid=expected_uid)
+    try:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        try:
+            file_fd = os.open(path.name, flags, 0o600, dir_fd=dir_fd)
+        except FileExistsError:
+            if path.name in KNOWN_LAUNCHD_LOGS:
+                _tighten_owned_regular_log_in_dir(dir_fd, path.name, expected_uid=expected_uid)
+            return False
+        try:
+            file_st = os.fstat(file_fd)
+            if (
+                stat.S_ISREG(file_st.st_mode)
+                and file_st.st_nlink == 1
+                and stat.S_IMODE(file_st.st_mode) != 0o600
+            ):
+                os.fchmod(file_fd, 0o600)
+        finally:
+            with suppress(OSError):
+                os.close(file_fd)
+        return True
+    finally:
+        with suppress(OSError):
+            os.close(dir_fd)
+
+
 def rotate_launchd_logs(
     log_dir: Path | None = None,
     *,
@@ -2450,6 +2534,41 @@ class Deployment:
             LOGGER.warning("best-effort pre-stop log rotation validation failed: %s", exc)
             self._rotation_plan = ((), DEFAULT_LOG_ROTATE_BYTES, DEFAULT_LOG_ROTATE_KEEP)
 
+    def tighten_product_logs(self) -> None:
+        """Best-effort tighten existing owned product stream logs to `<= 0600` before rotation."""
+        plan = self._rotation_plan
+        if plan is None:
+            return
+        targets, _threshold, _keep = plan
+        for target in targets:
+            if target.path.name not in KNOWN_LAUNCHD_LOGS or target.dir_dev is None:
+                continue
+            try:
+                opened = _open_log_dir_fd(
+                    target.path.parent,
+                    expected_uid=self.uid,
+                    label="log directory",
+                    context=target.path.name,
+                    missing_ok=True,
+                )
+                if opened is None:
+                    continue
+                dir_fd, dir_st = opened
+                try:
+                    if (dir_st.st_dev, dir_st.st_ino) != (target.dir_dev, target.dir_ino):
+                        continue
+                    _tighten_owned_regular_log_in_dir(
+                        dir_fd, target.path.name, expected_uid=self.uid
+                    )
+                finally:
+                    os.close(dir_fd)
+            except (OSError, RuntimeError) as exc:
+                LOGGER.warning(
+                    "best-effort product log tightening skipped for %s: %s",
+                    target.path.name,
+                    type(exc).__name__,
+                )
+
     def rotate_logs(self) -> None:
         try:
             plan = self._rotation_plan
@@ -2600,6 +2719,23 @@ class Deployment:
                     "TRADING_MAX_SERVICE_ROOT": str(self.service),
                     "TRADING_MAX_STATE_ROOT": str(self.state),
                 }
+                for stream_key in ("StandardOutPath", "StandardErrorPath"):
+                    target = _validate_plist_log_target(
+                        data.get(stream_key),
+                        key=stream_key,
+                        plist_name=name,
+                        expected_uid=self.uid,
+                        state_dir=self.state,
+                    )
+                    if target is not None:
+                        try:
+                            ensure_private_log_file(target.path, uid=self.uid)
+                        except (OSError, RuntimeError) as exc:
+                            LOGGER.warning(
+                                "best-effort private log pre-creation skipped for %s: %s",
+                                stream_key,
+                                type(exc).__name__,
+                            )
                 contents = plistlib.dumps(data)
             destination = self.agents / name
             atomic_write(destination, contents)
@@ -2700,6 +2836,7 @@ class Deployment:
             self.capture_configuration()
             self.tighten_secrets()
             self.prepare_log_rotation()
+            self.tighten_product_logs()
             self.cutover_started = True
             self.save_record("stopping")
             self.stop()

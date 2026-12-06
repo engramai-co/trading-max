@@ -32,7 +32,8 @@ if [[ ! -f "$APP_ROOT/backend/src/trading_max/synthesis/_pi/node_modules/@earend
   npm run oauth:install
 fi
 
-mkdir -p "$STATE_ROOT/logs"
+umask 077
+mkdir -m 700 -p "$STATE_ROOT/logs"
 export TRADING_MAX_STATE_ROOT="$STATE_ROOT"
 export HOSTNAME="127.0.0.1"
 export PORT="3413"

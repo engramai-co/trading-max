@@ -147,7 +147,7 @@ def test_abandoned_cancelled_job_is_finalized_after_lease_expiry(
     queue.enqueue("accounts", stages=[("demo", "1")], job_id="abandoned")
     assert queue.claim("stopped-worker", lease_seconds=60) is not None
     queue.set_stage("abandoned", "stopped-worker", "demo", StageStatus.RUNNING)
-    queue.cancel("abandoned", reason="synthetic operator cancellation")
+    queue.cancel("abandoned", reason="cancelled during shutdown")
 
     assert queue.claim("replacement-worker") is None
     assert queue.get("abandoned").status == "running"
@@ -158,7 +158,7 @@ def test_abandoned_cancelled_job_is_finalized_after_lease_expiry(
     cancelled = queue.get("abandoned")
     assert cancelled.status == "interrupted"
     assert cancelled.error_code == "job.cancelled"
-    assert cancelled.error_message == "synthetic operator cancellation"
+    assert cancelled.error_message == "cancelled during shutdown"
     assert cancelled.finished_at == now
     assert cancelled.lease_expires_at is None
     assert not cancelled.cancel_requested

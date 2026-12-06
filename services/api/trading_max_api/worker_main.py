@@ -13,7 +13,12 @@ from .artifacts import ArtifactStore
 from .broker_runtime import broker_profiles_loader
 from .config import Settings
 from .credentials import default_credential_store
-from .logging_setup import WORKER_SERVICE_NAME, configure_logging
+from .logging_setup import (
+    WORKER_SERVICE_NAME,
+    configure_logging,
+    emit_fatal_service_error,
+    managed_process_output,
+)
 from .market_data_runtime import reconstruction_loader_factory
 from .provider_runtime import make_provider_factory
 from .settings import SettingsRepository
@@ -122,13 +127,41 @@ def _run_typed_worker(settings: Settings) -> None:
 
 
 def main() -> None:
-    settings = Settings.from_env()
-    settings.validate_runtime_mode()
-    configure_logging(
+    with managed_process_output(
         service_name=WORKER_SERVICE_NAME,
-        log_filename="trading-max-worker.jsonl",
-    )
-    _run_typed_worker(settings)
+        restore_on_exit=False,
+    ) as raw_stderr:
+        try:
+            configure_logging(
+                service_name=WORKER_SERVICE_NAME,
+                log_filename="trading-max-worker.jsonl",
+                stderr_stream=raw_stderr,
+            )
+            settings = Settings.from_env()
+            settings.validate_runtime_mode()
+            _run_typed_worker(settings)
+        except KeyboardInterrupt:
+            raise SystemExit(130) from None
+        except SystemExit as exc:
+            if exc.code is None or isinstance(exc.code, int):
+                raise
+            emit_fatal_service_error(
+                exc,
+                service_name=WORKER_SERVICE_NAME,
+                raw_stderr=raw_stderr,
+                logger_name=LOGGER.name,
+                message="worker failed",
+            )
+            raise SystemExit(1) from None
+        except BaseException as exc:
+            emit_fatal_service_error(
+                exc,
+                service_name=WORKER_SERVICE_NAME,
+                raw_stderr=raw_stderr,
+                logger_name=LOGGER.name,
+                message="worker failed",
+            )
+            raise SystemExit(1) from None
 
 
 if __name__ == "__main__":

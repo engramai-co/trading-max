@@ -21,8 +21,26 @@ def test_outcomes_group_recent_failures_by_cause_and_ignore_cancellations(tmp_pa
         ("old-failure", "live", "live", "failed", old, 0, "broker.sync_failed", "old"),
         ("ok-1", "live", "live", "succeeded", recent[5], 0, None, None),
         ("ok-2", "all", "nightly", "succeeded", recent[4], 0, None, None),
-        ("sync-1", "live", "live", "failed", recent[3], 0, "broker.intraday_snapshot_failed", "a"),
-        ("sync-2", "live", "live", "failed", recent[2], 0, "broker.intraday_snapshot_failed", "b"),
+        (
+            "sync-1",
+            "live",
+            "live",
+            "failed",
+            recent[3],
+            0,
+            "broker.intraday_snapshot_failed",
+            "invest: HTTP 500",
+        ),
+        (
+            "sync-2",
+            "live",
+            "live",
+            "failed",
+            recent[2],
+            0,
+            "broker.intraday_snapshot_failed",
+            "isa: HTTP 502",
+        ),
         ("full", "all", "nightly", "failed", recent[1], 0, "broker.sync_failed", "mismatch"),
         ("stopped", "all", "on_demand", "failed", recent[0], 1, "job.cancelled", "operator"),
         ("lost", "research", "research", "interrupted", recent[0], 0, None, None),
@@ -49,7 +67,9 @@ def test_outcomes_group_recent_failures_by_cause_and_ignore_cancellations(tmp_pa
             ("broker.sync_failed", "all", 1),
             ("job.interrupted", "research", 1),
         ]
-        assert summary["causes"][0]["last_message"] == "b"
+        assert summary["causes"][0]["last_message"] == (
+            "isa: Trading 212 returned HTTP 502 (broker.intraday_snapshot_failed)"
+        )
     finally:
         queue.database.close()
 
@@ -93,10 +113,13 @@ def test_outcomes_separate_causes_that_share_an_error_code(tmp_path: Path) -> No
             for c in queue.outcomes(now - timedelta(days=7))["causes"]
         }
         assert causes == {
-            (code, "network"): (2, network),
-            (code, "rate_limit"): (1, limited),
-            ("account.snapshot_invalid", "reconciliation"): (1, mismatch),
-            ("market.snapshot_failed", None): (1, "no OHLCV"),
+            (code, "network"): (2, "invest: Trading 212 request failed (ConnectError)"),
+            (code, "rate_limit"): (1, f"isa: Trading 212 returned HTTP 429 ({code})"),
+            ("account.snapshot_invalid", "reconciliation"): (
+                1,
+                "invest: broker snapshot reconciliation failed",
+            ),
+            ("market.snapshot_failed", None): (1, "market.snapshot_failed"),
         }
     finally:
         queue.database.close()

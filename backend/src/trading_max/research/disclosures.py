@@ -596,10 +596,11 @@ class ResearchEvidenceProvider:
                     ):
                         segments[identity] = segment
             logger.info(
-                "research_filings ticker=%s count=%d duration_ms=%.1f",
-                ticker,
-                len(selected),
-                (time.perf_counter() - started) * 1000,
+                "research_filings",
+                extra={
+                    "count": len(selected),
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                },
             )
             if releases:
                 cover = max(releases, key=lambda r: (r["publishedAt"], r.get("periodEnd") or ""))
@@ -693,7 +694,8 @@ class ResearchEvidenceProvider:
                         result["trailingPeHistory"] = series.model_dump(mode="json")
                 except Exception as exc:
                     logger.info(
-                        "research_trailing_pe ticker=%s reason=%s", ticker, type(exc).__name__
+                        "research_trailing_pe",
+                        extra={"error_type": type(exc).__name__},
                     )
         try:
             dividends = proxy.get_dividends(period="max")

@@ -285,10 +285,10 @@ def test_schedule_status_observes_terminal_transition_of_same_job(tmp_path):
     try:
         job = manager.submit("intraday", skip_sync=False)
         assert scheduler.status().consecutive_failures == 0
-        manager.cancel(job.job_id, reason="synthetic interruption")
+        manager.cancel(job.job_id, reason="cancelled during shutdown")
         failed = scheduler.status()
         assert failed.consecutive_failures == 1
-        assert failed.last_error == "synthetic interruption"
+        assert failed.last_error == "cancelled during shutdown"
         assert scheduler.status().consecutive_failures == 1
     finally:
         scheduler.close()

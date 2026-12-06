@@ -16,6 +16,8 @@
   <true/>
   <key>ThrottleInterval</key>
   <integer>10</integer>
+  <key>Umask</key>
+  <integer>63</integer>
   <key>StandardOutPath</key>
   <string>__TRADING_MAX_HOME__/Library/Logs/Trading Max/web.log</string>
   <key>StandardErrorPath</key>

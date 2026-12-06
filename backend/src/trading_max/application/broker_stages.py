@@ -12,10 +12,12 @@ from trading_max.application.broker_sync import (
     Trading212BrokerSync,
 )
 from trading_max.domain import ArtifactQuality
-from trading_max.infrastructure import ContentAddressedArtifactStore
+from trading_max.infrastructure import ContentAddressedArtifactStore, format_task_diagnostic
 from trading_max.ingestion.brokers.trading212 import (
     Trading212Error,
+    Trading212HTTPError,
     Trading212RateLimitError,
+    Trading212ReconciliationError,
     broker_snapshot_reconciliation,
     snapshot_from_payload,
 )
@@ -28,6 +30,22 @@ from .stages import StageContext, StageResult
 def broker_snapshot_key(profile: str, *, intraday: bool) -> str:
     prefix = "raw/trading212/live" if intraday else "raw/trading212"
     return f"{prefix}/{profile}.json"
+
+
+def _safe_broker_stage_message(profile: str, error_code: str, exc: Exception) -> str:
+    status_code = exc.status_code if isinstance(exc, Trading212HTTPError) else None
+    failed_checks = exc.failed_checks if isinstance(exc, Trading212ReconciliationError) else None
+    base = format_task_diagnostic(
+        error_code,
+        str(exc),
+        exc=exc,
+        profile=profile,
+        status_code=status_code,
+        failed_checks=failed_checks,
+    )
+    if isinstance(exc, Trading212RateLimitError):
+        return f"{base}; retry in {exc.retry_after_seconds} seconds"
+    return base
 
 
 class BrokerSyncStage:
@@ -119,11 +137,14 @@ class BrokerSyncStage:
                     if isinstance(exc, Trading212Error)
                     else not isinstance(exc, ValueError)
                 )
-                raise StageExecutionError(
+                stage_code = (
                     "broker.rate_limited"
                     if isinstance(exc, Trading212RateLimitError)
-                    else "broker.sync_failed",
-                    f"{profile}: {exc}",
+                    else "broker.sync_failed"
+                )
+                raise StageExecutionError(
+                    stage_code,
+                    _safe_broker_stage_message(profile, stage_code, exc),
                     retryable=retryable,
                 ) from exc
             payload = result.snapshot.model_dump(mode="json", by_alias=False)
@@ -189,11 +210,14 @@ class BrokerSyncStage:
                     if isinstance(exc, Trading212Error)
                     else not isinstance(exc, ValueError)
                 )
-                raise StageExecutionError(
+                stage_code = (
                     "broker.rate_limited"
                     if isinstance(exc, Trading212RateLimitError)
-                    else "broker.intraday_snapshot_failed",
-                    f"{profile}: {exc}",
+                    else "broker.intraday_snapshot_failed"
+                )
+                raise StageExecutionError(
+                    stage_code,
+                    _safe_broker_stage_message(profile, stage_code, exc),
                     retryable=retryable,
                 ) from exc
             reconciliation = broker_snapshot_reconciliation(snapshot)

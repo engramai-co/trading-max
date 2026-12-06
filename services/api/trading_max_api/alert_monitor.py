@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 import yfinance as yf
+from trading_max.infrastructure.redaction import format_exception_summary
 from trading_max.reference.quote_units import major_quote_unit
 from trading_max.research.venues import row_claims, yahoo_venue_metadata
 
@@ -283,7 +284,7 @@ class AlertMonitor:
             state.update(
                 {
                     "phase": "error",
-                    "lastError": f"{type(exc).__name__}: {exc}",
+                    "lastError": format_exception_summary(exc),
                 }
             )
         self.live_store.save(state)

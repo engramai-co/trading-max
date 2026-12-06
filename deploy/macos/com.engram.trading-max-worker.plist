@@ -30,6 +30,8 @@
     <key>NumberOfFiles</key>
     <integer>8192</integer>
   </dict>
+  <key>Umask</key>
+  <integer>63</integer>
   <key>StandardOutPath</key>
   <string>__TRADING_MAX_HOME__/Library/Logs/Trading Max/worker.log</string>
   <key>StandardErrorPath</key>
