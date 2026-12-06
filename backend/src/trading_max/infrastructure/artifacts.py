@@ -459,6 +459,11 @@ class ContentAddressedArtifactStore:
             chunks,
         )
 
+    def stamp_for(self, artifact_id: str) -> tuple:
+        """Return the physical file revision stamp covering an artifact and its chunks/packs."""
+
+        return self._ref_key(artifact_id)
+
     def get_ref(self, artifact_id: str) -> ArtifactRef:
         """Validate and return the reference for either artifact media type."""
         path = self.path_for(artifact_id)

@@ -47,7 +47,18 @@ class EventSourceStage:
             self.collection: {
                 k: {
                     field: row[field]
-                    for field in ("checked_at", "as_of", "error", "publisher")
+                    for field in (
+                        "checked_at",
+                        "as_of",
+                        "error",
+                        "publisher",
+                        "zone",
+                        "availability",
+                        "http_status",
+                        "ever_succeeded",
+                        "publish_period_start",
+                        "expected_interval_seconds",
+                    )
                     if field in row
                 }
                 for k, row in rows.items()

@@ -2,8 +2,10 @@
 
 from calendar import month_name
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from urllib.parse import urlencode
+
+from trading_max.domain.freshness import publisher_local_date
 
 HK_URL = "https://www.censtatd.gov.hk/data/en/press_release/press_release_index.json"
 
@@ -18,16 +20,45 @@ class CalendarSource:
     parser: str
     credit: str
     licence_url: str | None = None
+    publish_period_start: date | None = None
+    expected_interval_seconds: int = 86400
 
 
-def sources(today: date) -> list[CalendarSource]:
+def sources_for_instant(now: datetime) -> list[CalendarSource]:
+    """Build the active calendar catalog using each publisher's local date at ``now``."""
+
+    utc_now = now.replace(tzinfo=UTC) if now.utcoffset() is None else now.astimezone(UTC)
+    return sources(utc_now.date(), now=utc_now)
+
+
+def sources(today: date, *, now: datetime | None = None) -> list[CalendarSource]:
     end = today + timedelta(days=180)
     result = []
 
-    def add(key, market, publisher, zone, url, parser=None, credit=None, licence_url=None):
+    def add(
+        key,
+        market,
+        publisher,
+        zone,
+        url,
+        parser=None,
+        credit=None,
+        licence_url=None,
+        publish_period_start=None,
+        expected_interval_seconds=86400,
+    ):
         result.append(
             CalendarSource(
-                key, market, publisher, zone, url, parser or key, credit or publisher, licence_url
+                key,
+                market,
+                publisher,
+                zone,
+                url,
+                parser or key,
+                credit or publisher,
+                licence_url,
+                publish_period_start,
+                expected_interval_seconds,
             )
         )
 
@@ -46,7 +77,8 @@ def sources(today: date) -> list[CalendarSource]:
     # The canonical page switches to next year before January. Read the linked
     # current-year archive only when the canonical table actually rolls over.
     add("fomc", "US", fed, ny, "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm")
-    first = today.replace(day=1)
+    fed_today = publisher_local_date(now, ny) if now is not None else today
+    first = fed_today.replace(day=1)
     following = (first + timedelta(days=32)).replace(day=1)
     for month in [first, following]:
         slug = f"{month.year}-{month_name[month.month].lower()}"
@@ -57,6 +89,7 @@ def sources(today: date) -> list[CalendarSource]:
             ny,
             f"https://www.federalreserve.gov/newsevents/{slug}.htm",
             "fedmonth",
+            publish_period_start=month if month > first else None,
         )
     for rid in [10, 50, 192, 46]:
         query = urlencode(

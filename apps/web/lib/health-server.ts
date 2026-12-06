@@ -142,7 +142,7 @@ export async function loadHealthDetails({
   if (!backendUrl()) return unavailableDetails(checkedAt);
 
   const [health, readiness, refresh, jobs, outcomes] = await Promise.all([
-    probe<HealthResponse>("health", "/health", signal),
+    probe<HealthResponse>("health", "/health?include_freshness=true", signal),
     probe<ReadinessResponse>("readiness", "/ready", signal),
     probe<RefreshState>("refresh", "/v1/refresh-state", signal),
     probe<JobListResponse>("jobs", "/v1/jobs?limit=12", signal),

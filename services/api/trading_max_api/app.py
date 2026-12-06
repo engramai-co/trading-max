@@ -252,7 +252,7 @@ def create_app(
     research_cache_lock = threading.Lock()
     research_cache_run_id: str | None = None
     research_cache: dict[
-        tuple[str, str | None, int, str, str, str],
+        tuple[str, str | None, int, str, str],
         ResearchOverview,
     ] = {}
     research_shell_cache: SingleFlightCache[tuple, ResearchShell] = SingleFlightCache(32)
@@ -313,7 +313,6 @@ def create_app(
             ticker,
             limit,
             watchlist_revision,
-            live_alerts.revision(),
             datetime.now(UTC).date().isoformat(),
         )
         with research_cache_lock:
@@ -321,17 +320,23 @@ def create_app(
                 research_cache.clear()
                 research_cache_run_id = manifest.run_id
             cached = research_cache.get(key)
-            if cached is not None:
-                return cached
-            payload = research.overview(
-                manifest,
-                ticker=ticker,
-                limit=limit,
-            )
-            if len(research_cache) >= 128:
-                research_cache.clear()
-            research_cache[key] = payload
-            return payload
+            if cached is None:
+                payload = research.overview(
+                    manifest,
+                    ticker=ticker,
+                    limit=limit,
+                )
+                if len(research_cache) >= 128:
+                    research_cache.clear()
+                research_cache[key] = payload
+                return payload
+        if cached.selected is None:
+            return cached
+        # Re-evaluate live alerts on cache hits so quote max-age, midday breaks,
+        # and session closes withdraw expired triggers without a file rewrite.
+        return cached.model_copy(
+            update={"alerts": research.alerts(cached.selected.ticker, manifest)}
+        )
 
     def cached_research_shell(manifest: SnapshotManifest) -> ResearchShell:
         watchlist_revision = watchlist.revision()
@@ -347,15 +352,30 @@ def create_app(
         detail: str = "full",
         diagnostics: dict | None = None,
     ) -> ResearchLensSnapshot:
-        live_revision = live_alerts.revision() if view == "ledger" else ""
         revision = research.lens_revision(manifest, view, detail, ticker)
-        key = (revision, ticker.upper(), view, limit, live_revision, detail)
+        key = (revision, ticker.upper(), view, limit, detail)
         lookup = research_lens_cache.resolve(
             key, lambda: research.lens_snapshot(ticker, view, manifest, limit=limit, detail=detail)
         )
         if diagnostics is not None:
             diagnostics["cache"] = lookup.status
         payload = lookup.value
+        ledger_alerts = None
+        if view == "ledger" and detail == "full" and payload.portfolio_impact is not None:
+            ledger_alerts = (
+                research.alerts(payload.ticker, manifest)
+                if lookup.status != "miss"
+                else payload.alerts
+            )
+            revision = fingerprint(
+                [
+                    revision,
+                    [
+                        (item.alert_id, item.severity, item.as_of, item.title, item.message)
+                        for item in ledger_alerts
+                    ],
+                ]
+            )
         context = payload.context
         forward_history = None
         if view == "valuation" and context and context.asset_type == "EQUITY":
@@ -391,14 +411,15 @@ def create_app(
                             ),
                         )
                         revision = fingerprint([revision, watermark, count])
-        return payload.model_copy(
-            update={
-                "run_id": manifest.run_id,
-                "generated_at": manifest.created_at.isoformat(),
-                "data_revision": revision,
-                "forward_pe_history": forward_history,
-            }
-        )
+        updates: dict[str, object] = {
+            "run_id": manifest.run_id,
+            "generated_at": manifest.created_at.isoformat(),
+            "data_revision": revision,
+            "forward_pe_history": forward_history,
+        }
+        if ledger_alerts is not None:
+            updates["alerts"] = ledger_alerts
+        return payload.model_copy(update=updates)
 
     def prewarm_research() -> None:
         """Populate the current user-facing projections outside request latency."""

@@ -1141,9 +1141,19 @@
             "title": "Activealertcount",
             "type": "integer"
           },
+          "closedQuoteCount": {
+            "default": 0,
+            "title": "Closedquotecount",
+            "type": "integer"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "failedQuoteCount": {
+            "default": 0,
+            "title": "Failedquotecount",
+            "type": "integer"
           },
           "heldIntervalSeconds": {
             "title": "Heldintervalseconds",
@@ -1184,6 +1194,18 @@
             ],
             "title": "Lasterror"
           },
+          "lastPartialSuccessAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastpartialsuccessat"
+          },
           "lastSuccessAt": {
             "anyOf": [
               {
@@ -1196,6 +1218,11 @@
             ],
             "title": "Lastsuccessat"
           },
+          "maxRetries": {
+            "default": 2,
+            "title": "Maxretries",
+            "type": "integer"
+          },
           "phase": {
             "title": "Phase",
             "type": "string"
@@ -1203,6 +1230,16 @@
           "quoteCount": {
             "default": 0,
             "title": "Quotecount",
+            "type": "integer"
+          },
+          "retainedQuoteCount": {
+            "default": 0,
+            "title": "Retainedquotecount",
+            "type": "integer"
+          },
+          "validQuoteCount": {
+            "default": 0,
+            "title": "Validquotecount",
             "type": "integer"
           },
           "watchlistIntervalSeconds": {
@@ -6818,6 +6855,166 @@
         "title": "DashboardResponse",
         "type": "object"
       },
+      "DataFreshnessReport": {
+        "additionalProperties": false,
+        "description": "Versioned freshness snapshot independent of which channel published last.",
+        "properties": {
+          "evaluatedAt": {
+            "format": "date-time",
+            "title": "Evaluatedat",
+            "type": "string"
+          },
+          "schemaVersion": {
+            "const": 1,
+            "default": 1,
+            "title": "Schemaversion",
+            "type": "integer"
+          },
+          "snapshotCreatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshotcreatedat"
+          },
+          "snapshotRunId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshotrunid"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceFreshness"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "partial",
+              "degraded",
+              "closed",
+              "idle"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/DataFreshnessSummary"
+          }
+        },
+        "required": [
+          "evaluatedAt",
+          "status",
+          "summary"
+        ],
+        "title": "DataFreshnessReport",
+        "type": "object"
+      },
+      "DataFreshnessSummary": {
+        "additionalProperties": false,
+        "description": "Aggregate source-level counts across all registered sources.",
+        "properties": {
+          "closed": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Closed",
+            "type": "integer"
+          },
+          "coreFailed": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Corefailed",
+            "type": "integer"
+          },
+          "disabled": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Disabled",
+            "type": "integer"
+          },
+          "due": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Due",
+            "type": "integer"
+          },
+          "enabled": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Enabled",
+            "type": "integer"
+          },
+          "failed": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "fresh": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Fresh",
+            "type": "integer"
+          },
+          "neverSucceeded": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Neversucceeded",
+            "type": "integer"
+          },
+          "notDue": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Notdue",
+            "type": "integer"
+          },
+          "notYetPublished": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Notyetpublished",
+            "type": "integer"
+          },
+          "optionalFailed": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Optionalfailed",
+            "type": "integer"
+          },
+          "partial": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Partial",
+            "type": "integer"
+          },
+          "stale": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Stale",
+            "type": "integer"
+          },
+          "total": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "title": "DataFreshnessSummary",
+        "type": "object"
+      },
       "DatasetClock": {
         "additionalProperties": false,
         "properties": {
@@ -10304,6 +10501,86 @@
         ],
         "type": "string"
       },
+      "FreshnessCounts": {
+        "additionalProperties": false,
+        "description": "Per-line counts so one healthy line never hides failing ones.",
+        "properties": {
+          "closed": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Closed",
+            "type": "integer"
+          },
+          "due": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Due",
+            "type": "integer"
+          },
+          "empty": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Empty",
+            "type": "integer"
+          },
+          "expected": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Expected",
+            "type": "integer"
+          },
+          "failed": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "fresh": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Fresh",
+            "type": "integer"
+          },
+          "missingAfterAvailable": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Missingafteravailable",
+            "type": "integer"
+          },
+          "neverSucceeded": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Neversucceeded",
+            "type": "integer"
+          },
+          "notYetDue": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Notyetdue",
+            "type": "integer"
+          },
+          "notYetPublished": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Notyetpublished",
+            "type": "integer"
+          },
+          "stale": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Stale",
+            "type": "integer"
+          },
+          "succeeded": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Succeeded",
+            "type": "integer"
+          }
+        },
+        "title": "FreshnessCounts",
+        "type": "object"
+      },
       "FrozenValuationBasis": {
         "additionalProperties": false,
         "properties": {
@@ -12637,6 +12914,16 @@
               }
             ],
             "title": "Bootstraperror"
+          },
+          "dataFreshness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataFreshnessReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "eventRefreshes": {
             "items": {
@@ -26474,6 +26761,616 @@
         "title": "SourceConflict",
         "type": "object"
       },
+      "SourceFreshness": {
+        "additionalProperties": false,
+        "description": "Typed per-source freshness evaluation consumed by MON-1 and health details.",
+        "properties": {
+          "ageSeconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ageseconds"
+          },
+          "cacheIntervalSeconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cacheintervalseconds"
+          },
+          "calendar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calendar"
+          },
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "closed": {
+            "default": false,
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/FreshnessCounts"
+          },
+          "coverageRatio": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverageratio"
+          },
+          "deadlineAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadlineat"
+          },
+          "due": {
+            "default": false,
+            "title": "Due",
+            "type": "boolean"
+          },
+          "dueAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dueat"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "expectedIntervalSeconds": {
+            "minimum": 1.0,
+            "title": "Expectedintervalseconds",
+            "type": "integer"
+          },
+          "failed": {
+            "default": false,
+            "title": "Failed",
+            "type": "boolean"
+          },
+          "graceSeconds": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Graceseconds",
+            "type": "integer"
+          },
+          "lastAttemptAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastattemptat"
+          },
+          "lastSuccessAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastsuccessat"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/SourceLineFreshness"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "linesRedacted": {
+            "default": false,
+            "title": "Linesredacted",
+            "type": "boolean"
+          },
+          "marketOpen": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marketopen"
+          },
+          "neverSucceeded": {
+            "default": false,
+            "title": "Neversucceeded",
+            "type": "boolean"
+          },
+          "newestSuccessAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newestsuccessat"
+          },
+          "notYetDue": {
+            "default": false,
+            "title": "Notyetdue",
+            "type": "boolean"
+          },
+          "notYetPublished": {
+            "default": false,
+            "title": "Notyetpublished",
+            "type": "boolean"
+          },
+          "oldestSuccessAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldestsuccessat"
+          },
+          "partiallySucceeded": {
+            "default": false,
+            "title": "Partiallysucceeded",
+            "type": "boolean"
+          },
+          "reasonCodes": {
+            "items": {
+              "enum": [
+                "disabled",
+                "market_closed",
+                "market_break",
+                "holiday",
+                "early_close",
+                "outside_schedule_window",
+                "not_yet_published",
+                "not_yet_due",
+                "awaiting_first_run",
+                "due",
+                "interval_missed",
+                "never_succeeded",
+                "partial_coverage",
+                "empty_response",
+                "stale_quote",
+                "wrong_session_quote",
+                "regressed_quote",
+                "invalid_quote",
+                "venue_conflict",
+                "unknown_exchange",
+                "http_404_previously_available",
+                "http_404_never_available",
+                "fetch_error",
+                "snapshot_missing",
+                "artifact_missing",
+                "artifact_unreadable",
+                "retries_exhausted",
+                "clock_skew_future",
+                "settlement_incomplete",
+                "rate_limited"
+              ],
+              "type": "string"
+            },
+            "title": "Reasoncodes",
+            "type": "array"
+          },
+          "scheduleKind": {
+            "enum": [
+              "interval",
+              "local_times",
+              "exchange_session"
+            ],
+            "title": "Schedulekind",
+            "type": "string"
+          },
+          "sourceId": {
+            "title": "Sourceid",
+            "type": "string"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "disabled",
+              "closed",
+              "not_yet_published",
+              "not_due",
+              "fresh",
+              "due",
+              "partial",
+              "stale",
+              "never_succeeded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "core",
+              "optional"
+            ],
+            "title": "Tier",
+            "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          }
+        },
+        "required": [
+          "sourceId",
+          "channel",
+          "tier",
+          "enabled",
+          "scheduleKind",
+          "expectedIntervalSeconds",
+          "status"
+        ],
+        "title": "SourceFreshness",
+        "type": "object"
+      },
+      "SourceLineFreshness": {
+        "additionalProperties": false,
+        "description": "Typed freshness evaluation for one partition/line of a source.",
+        "properties": {
+          "ageSeconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ageseconds"
+          },
+          "availability": {
+            "default": "unknown",
+            "enum": [
+              "available",
+              "not_yet_published",
+              "missing",
+              "missing_after_available",
+              "error",
+              "unknown"
+            ],
+            "title": "Availability",
+            "type": "string"
+          },
+          "calendar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calendar"
+          },
+          "clockSkewSeconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clockskewseconds"
+          },
+          "closed": {
+            "default": false,
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "dataAsOf": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataasof"
+          },
+          "deadlineAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadlineat"
+          },
+          "due": {
+            "default": false,
+            "title": "Due",
+            "type": "boolean"
+          },
+          "dueAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dueat"
+          },
+          "earlyClose": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earlyclose"
+          },
+          "everSucceeded": {
+            "default": false,
+            "title": "Eversucceeded",
+            "type": "boolean"
+          },
+          "expectedIntervalSeconds": {
+            "minimum": 1.0,
+            "title": "Expectedintervalseconds",
+            "type": "integer"
+          },
+          "failed": {
+            "default": false,
+            "title": "Failed",
+            "type": "boolean"
+          },
+          "graceSeconds": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Graceseconds",
+            "type": "integer"
+          },
+          "httpStatus": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Httpstatus"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "lastAttemptAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastattemptat"
+          },
+          "lastSuccessAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastsuccessat"
+          },
+          "marketOpen": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marketopen"
+          },
+          "neverSucceeded": {
+            "default": false,
+            "title": "Neversucceeded",
+            "type": "boolean"
+          },
+          "notYetDue": {
+            "default": false,
+            "title": "Notyetdue",
+            "type": "boolean"
+          },
+          "notYetPublished": {
+            "default": false,
+            "title": "Notyetpublished",
+            "type": "boolean"
+          },
+          "public": {
+            "default": false,
+            "title": "Public",
+            "type": "boolean"
+          },
+          "publishPeriodStart": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publishperiodstart"
+          },
+          "publisher": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher"
+          },
+          "reasonCodes": {
+            "items": {
+              "enum": [
+                "disabled",
+                "market_closed",
+                "market_break",
+                "holiday",
+                "early_close",
+                "outside_schedule_window",
+                "not_yet_published",
+                "not_yet_due",
+                "awaiting_first_run",
+                "due",
+                "interval_missed",
+                "never_succeeded",
+                "partial_coverage",
+                "empty_response",
+                "stale_quote",
+                "wrong_session_quote",
+                "regressed_quote",
+                "invalid_quote",
+                "venue_conflict",
+                "unknown_exchange",
+                "http_404_previously_available",
+                "http_404_never_available",
+                "fetch_error",
+                "snapshot_missing",
+                "artifact_missing",
+                "artifact_unreadable",
+                "retries_exhausted",
+                "clock_skew_future",
+                "settlement_incomplete",
+                "rate_limited"
+              ],
+              "type": "string"
+            },
+            "title": "Reasoncodes",
+            "type": "array"
+          },
+          "retriesExhausted": {
+            "default": false,
+            "title": "Retriesexhausted",
+            "type": "boolean"
+          },
+          "sessionDate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessiondate"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "disabled",
+              "closed",
+              "not_yet_published",
+              "not_due",
+              "fresh",
+              "due",
+              "partial",
+              "stale",
+              "never_succeeded"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "status",
+          "expectedIntervalSeconds"
+        ],
+        "title": "SourceLineFreshness",
+        "type": "object"
+      },
       "SqliteRuntimeStatus": {
         "properties": {
           "allowed": {
@@ -30884,13 +31781,25 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.97.17"
+    "version": "1.97.18"
   },
   "openapi": "3.1.0",
   "paths": {
     "/health": {
       "get": {
         "operationId": "health_health_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_freshness",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Freshness",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -30901,6 +31810,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Health"

@@ -335,6 +335,25 @@ class WatchlistStore:
     def categories(self) -> list[WatchlistCategory]:
         return sorted(self.load().categories, key=lambda item: (item.order, item.id))
 
+    def peek_items(self) -> list[WatchlistItem]:
+        """Return persisted watchlist items without creating, migrating, or marking state."""
+        with self._lock:
+            signature = self._path_signature(self.path)
+            if signature is None:
+                return []
+            state = self._cache
+            if state is None or not self._cache_signature or self._cache_signature[0] != signature:
+                state = WatchlistState.model_validate_json(self.path.read_bytes())
+            category_order = {item.id: item.order for item in state.categories}
+            return sorted(
+                (item.model_copy(deep=True) for item in state.items),
+                key=lambda item: (
+                    category_order.get(item.category_id, 10_000),
+                    item.order,
+                    item.ticker,
+                ),
+            )
+
     def listing_exchanges(self) -> dict[str, tuple[VenueClaim, ...]]:
         """Capture listing aliases for chart routing without changing workspace state."""
         with self._lock:

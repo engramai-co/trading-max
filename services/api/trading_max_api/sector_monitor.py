@@ -298,6 +298,9 @@ class SectorMonitor:
         self.masters = SecurityMasterCache(data_root)
         self.status_path = data_root / "state" / "sector-monitor.json"
         self._now = now or (lambda: datetime.now(UTC))
+        self.enabled_at: datetime | None = (
+            self._now().astimezone(UTC) if (self.available and self.enabled) else None
+        )
         self._lock = threading.RLock()
         self._state = self._read_state()
         self._phase = "starting"
@@ -934,6 +937,15 @@ class SectorMonitor:
 
     # Reads -------------------------------------------------------------
 
+    def market_entries(self) -> dict[str, dict[str, Any]]:
+        """Return a shallow thread-safe snapshot of per-market runtime attempt records."""
+
+        with self._lock:
+            raw = self._state.get("markets")
+            if not isinstance(raw, dict):
+                return {}
+            return {str(key): dict(value) for key, value in raw.items() if isinstance(value, dict)}
+
     def status(self) -> SectorMonitorState:
         enabled = self.available and self.enabled
         with self._lock:
@@ -1066,9 +1078,14 @@ class SectorMonitor:
             self._wake.clear()
 
     def configure(self, *, enabled: bool) -> None:
+        was_enabled = self.enabled
         self.enabled = bool(enabled)
         if self.enabled:
+            if not was_enabled and self.available:
+                self.enabled_at = self._now().astimezone(UTC)
             self._last_slot = None
+        else:
+            self.enabled_at = None
         self._wake.set()
 
     def start(self) -> None:

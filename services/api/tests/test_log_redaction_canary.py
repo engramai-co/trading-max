@@ -527,7 +527,7 @@ def test_task_diagnostics_redact_all_seven_canary_classes(
     )
     alert_state = monitor.run_once(force=True)
     assert alert_state["phase"] == "error"
-    assert alert_state["lastError"] == "runtime_error (RuntimeError)"
+    assert alert_state["lastError"] == "fetch_error"
     _assert_zero_canaries(json.dumps(alert_state), sink_label="alert_monitor_state")
 
     # Legacy job log reader redacts pre-typed files on read; remove temp fixture after check.

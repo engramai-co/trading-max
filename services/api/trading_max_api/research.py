@@ -2298,10 +2298,18 @@ class ResearchLedger:
             run.changes = changes
         return runs
 
+    _LIVE_QUOTE_UNSET = object()
+
     def alerts(
         self,
         ticker: str,
         manifest: SnapshotManifest,
+        *,
+        live_quote_row: JsonObject | object | None = _LIVE_QUOTE_UNSET,
+        require_live_price: bool = True,
+        now: datetime | None = None,
+        calendar_provider: Any = None,
+        max_age_seconds: int | None = None,
     ) -> list[ResearchAlert]:
         snapshot = self.ticker_snapshot(ticker, manifest)
         ticker = snapshot.ticker
@@ -2309,18 +2317,33 @@ class ResearchLedger:
         pinned = self.pin_listing(ticker, manifest)
 
         def quote_for(row):
+            unit = row.get("currency") or ""
+            if live_quote_row is not self._LIVE_QUOTE_UNSET:
+                if not isinstance(live_quote_row, dict):
+                    return None
+                if require_live_price and (
+                    live_quote_row.get("validForAlerts") is False
+                    or live_quote_row.get("currentSession") is False
+                ):
+                    return None
+                from .alert_monitor import convert_quote_row
+
+                return convert_quote_row(ticker, live_quote_row, pinned=pinned, unit=unit)
             return (
                 self.live_alerts.quote(
                     ticker,
                     snapshot_run_id=manifest.run_id,
                     pinned=pinned,
-                    unit=row.get("currency") or "",
+                    unit=unit,
+                    now=now,
+                    calendar_provider=calendar_provider,
+                    max_age_seconds=max_age_seconds,
                 )
                 if self.live_alerts
                 else None
             )
 
-        for artifact in self.status(manifest).artifacts:
+        for artifact in self.status(manifest, now=now).artifacts:
             if artifact.kind not in {"market", "technical", "options", "valuation"}:
                 continue
             if artifact.freshness != "stale":
@@ -2442,8 +2465,12 @@ class ResearchLedger:
             technical = snapshot.technical
             unit = technical.get("currency")
             live_quote = quote_for(technical)
-            price = live_quote[0] if live_quote else technical.get("price")
-            price_as_of = live_quote[1] if live_quote else technical.get("asOf")
+            if require_live_price:
+                price = live_quote[0] if live_quote else None
+                price_as_of = live_quote[1] if live_quote else None
+            else:
+                price = live_quote[0] if live_quote else technical.get("price")
+                price_as_of = live_quote[1] if live_quote else technical.get("asOf")
             levels = (
                 ("support20", "20D support", "support"),
                 ("resistance20", "20D resistance", "resistance"),
@@ -2517,7 +2544,12 @@ class ResearchLedger:
         if snapshot.options:
             unit = snapshot.options.get("currency")
             live_quote = quote_for(snapshot.options)
-            spot = live_quote[0] if live_quote else snapshot.options.get("spot")
+            if require_live_price:
+                spot = live_quote[0] if live_quote else None
+                spot_as_of = live_quote[1] if live_quote else None
+            else:
+                spot = live_quote[0] if live_quote else snapshot.options.get("spot")
+                spot_as_of = live_quote[1] if live_quote else snapshot.options.get("capturedAt")
             for name, label in (("callWall", "call wall"), ("putWall", "put wall")):
                 level = snapshot.options.get(name)
                 if (
@@ -2539,14 +2571,27 @@ class ResearchLedger:
                                 f"Spot {_alert_price(spot, unit)} is {distance:.1%} from "
                                 f"the {label} at {_alert_price(level, unit)}."
                             ),
-                            as_of=str(
-                                live_quote[1]
-                                if live_quote
-                                else snapshot.options.get("capturedAt") or ""
-                            ),
+                            as_of=str(spot_as_of or ""),
                         )
                     )
         return alerts
+
+    def snapshot_alerts(
+        self,
+        ticker: str,
+        manifest: SnapshotManifest,
+        *,
+        now: datetime | None = None,
+    ) -> list[ResearchAlert]:
+        """Evaluate historical snapshot readings explicitly without live quote triggers."""
+
+        return self.alerts(
+            ticker,
+            manifest,
+            live_quote_row=None,
+            require_live_price=False,
+            now=now,
+        )
 
     def overview(
         self,

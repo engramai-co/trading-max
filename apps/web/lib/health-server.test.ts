@@ -24,7 +24,7 @@ describe("loadHealthDetails", () => {
     const queue = { queued: 2, running: 0, succeeded: 1, failed: 0, interrupted: 0 };
     const outcomes = { totals: { succeeded: 1 }, causes: [] };
     fetchMock.mockImplementation(async (pathname) => {
-      if (pathname === "/health") return Response.json({ status: "ok", queue, artifactAgeSeconds: 432_000 });
+      if (pathname === "/health?include_freshness=true") return Response.json({ status: "ok", queue, artifactAgeSeconds: 432_000 });
       if (pathname === "/ready") return Response.json({ status: "ready" });
       if (pathname === "/v1/jobs/outcomes?days=7") return Response.json(outcomes);
       return new Response(null, { status: 503 });
@@ -112,7 +112,7 @@ describe("loadHealthDetails", () => {
     };
 
     fetchMock.mockImplementation(async (pathname) => {
-      if (pathname === "/health") {
+      if (pathname === "/health?include_freshness=true") {
         return Response.json({
           status: "ok",
           service: "trading_max-api",
@@ -161,7 +161,7 @@ describe("loadHealthDetails", () => {
     };
 
     fetchMock.mockImplementation(async (pathname) => {
-      if (pathname === "/health") {
+      if (pathname === "/health?include_freshness=true") {
         return Response.json({
           status: "ok",
           service: "trading_max-api",
@@ -196,5 +196,25 @@ describe("loadHealthDetails", () => {
     expect(mixedDetails.health?.worker?.sqlite?.sourceId).toBe(workerSqlite.sourceId);
     expect(mixedDetails.health?.worker?.sqlite?.version).toBe("3.50.4");
     expect(mixedDetails.readiness?.worker?.sqlite?.sourceId).toBe(workerSqlite.sourceId);
+  });
+
+  it("requests dataFreshness explicitly on details while plain health route proxies /health", async () => {
+    fetchMock.mockImplementation(async (pathname) => {
+      if (pathname === "/health?include_freshness=true") {
+        return Response.json({ status: "ok", dataFreshness: { schemaVersion: 1, status: "ok", sources: [] } });
+      }
+      return Response.json(pathname === "/v1/jobs?limit=12" ? { jobs: [] } : {});
+    });
+    const details = await loadHealthDetails({ includeOutcomes: false });
+    expect(fetchMock).toHaveBeenCalledWith("/health?include_freshness=true", expect.anything());
+    expect(details.health?.dataFreshness).toMatchObject({ schemaVersion: 1, status: "ok" });
+
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue(Response.json({ status: "ok", service: "trading_max-api" }));
+    const { GET: getPlainHealth } = await import("@/app/api/backend/health/route");
+    const response = await getPlainHealth(new Request("http://localhost/api/backend/health"));
+    expect(fetchMock).toHaveBeenCalledWith("/health", expect.anything());
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body).not.toHaveProperty("dataFreshness");
   });
 });

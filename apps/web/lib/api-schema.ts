@@ -2202,8 +2202,18 @@ export interface components {
              * @default 0
              */
             activeAlertCount: number;
+            /**
+             * Closedquotecount
+             * @default 0
+             */
+            closedQuoteCount: number;
             /** Enabled */
             enabled: boolean;
+            /**
+             * Failedquotecount
+             * @default 0
+             */
+            failedQuoteCount: number;
             /** Heldintervalseconds */
             heldIntervalSeconds: number;
             /** Heldupdatedat */
@@ -2212,8 +2222,15 @@ export interface components {
             lastAttemptAt?: string | null;
             /** Lasterror */
             lastError?: string | null;
+            /** Lastpartialsuccessat */
+            lastPartialSuccessAt?: string | null;
             /** Lastsuccessat */
             lastSuccessAt?: string | null;
+            /**
+             * Maxretries
+             * @default 2
+             */
+            maxRetries: number;
             /** Phase */
             phase: string;
             /**
@@ -2221,6 +2238,16 @@ export interface components {
              * @default 0
              */
             quoteCount: number;
+            /**
+             * Retainedquotecount
+             * @default 0
+             */
+            retainedQuoteCount: number;
+            /**
+             * Validquotecount
+             * @default 0
+             */
+            validQuoteCount: number;
             /** Watchlistintervalseconds */
             watchlistIntervalSeconds: number;
             /** Watchlistupdatedat */
@@ -3862,6 +3889,111 @@ export interface components {
             /** Valuations */
             valuations: components["schemas"]["ValuationRow"][];
         };
+        /**
+         * DataFreshnessReport
+         * @description Versioned freshness snapshot independent of which channel published last.
+         */
+        DataFreshnessReport: {
+            /**
+             * Evaluatedat
+             * Format: date-time
+             */
+            evaluatedAt: string;
+            /**
+             * Schemaversion
+             * @default 1
+             * @constant
+             */
+            schemaVersion: 1;
+            /** Snapshotcreatedat */
+            snapshotCreatedAt?: string | null;
+            /** Snapshotrunid */
+            snapshotRunId?: string | null;
+            /** Sources */
+            sources?: components["schemas"]["SourceFreshness"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "partial" | "degraded" | "closed" | "idle";
+            summary: components["schemas"]["DataFreshnessSummary"];
+        };
+        /**
+         * DataFreshnessSummary
+         * @description Aggregate source-level counts across all registered sources.
+         */
+        DataFreshnessSummary: {
+            /**
+             * Closed
+             * @default 0
+             */
+            closed: number;
+            /**
+             * Corefailed
+             * @default 0
+             */
+            coreFailed: number;
+            /**
+             * Disabled
+             * @default 0
+             */
+            disabled: number;
+            /**
+             * Due
+             * @default 0
+             */
+            due: number;
+            /**
+             * Enabled
+             * @default 0
+             */
+            enabled: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Fresh
+             * @default 0
+             */
+            fresh: number;
+            /**
+             * Neversucceeded
+             * @default 0
+             */
+            neverSucceeded: number;
+            /**
+             * Notdue
+             * @default 0
+             */
+            notDue: number;
+            /**
+             * Notyetpublished
+             * @default 0
+             */
+            notYetPublished: number;
+            /**
+             * Optionalfailed
+             * @default 0
+             */
+            optionalFailed: number;
+            /**
+             * Partial
+             * @default 0
+             */
+            partial: number;
+            /**
+             * Stale
+             * @default 0
+             */
+            stale: number;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+        };
         /** DatasetClock */
         DatasetClock: {
             /** Asof */
@@ -4878,6 +5010,72 @@ export interface components {
         };
         /** @enum {string} */
         ForwardPeSource: "yahoo-consensus" | "yahoo-forward-pe";
+        /**
+         * FreshnessCounts
+         * @description Per-line counts so one healthy line never hides failing ones.
+         */
+        FreshnessCounts: {
+            /**
+             * Closed
+             * @default 0
+             */
+            closed: number;
+            /**
+             * Due
+             * @default 0
+             */
+            due: number;
+            /**
+             * Empty
+             * @default 0
+             */
+            empty: number;
+            /**
+             * Expected
+             * @default 0
+             */
+            expected: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Fresh
+             * @default 0
+             */
+            fresh: number;
+            /**
+             * Missingafteravailable
+             * @default 0
+             */
+            missingAfterAvailable: number;
+            /**
+             * Neversucceeded
+             * @default 0
+             */
+            neverSucceeded: number;
+            /**
+             * Notyetdue
+             * @default 0
+             */
+            notYetDue: number;
+            /**
+             * Notyetpublished
+             * @default 0
+             */
+            notYetPublished: number;
+            /**
+             * Stale
+             * @default 0
+             */
+            stale: number;
+            /**
+             * Succeeded
+             * @default 0
+             */
+            succeeded: number;
+        };
         /** FrozenValuationBasis */
         FrozenValuationBasis: {
             /** Bookpershare */
@@ -5620,6 +5818,7 @@ export interface components {
             artifactAgeSeconds?: number | null;
             /** Bootstraperror */
             bootstrapError?: string | null;
+            dataFreshness?: components["schemas"]["DataFreshnessReport"] | null;
             /** Eventrefreshes */
             eventRefreshes?: components["schemas"]["EventRefreshHealth"][];
             /** Latestrunid */
@@ -10283,6 +10482,220 @@ export interface components {
              */
             unit: "currency" | "shares";
         };
+        /**
+         * SourceFreshness
+         * @description Typed per-source freshness evaluation consumed by MON-1 and health details.
+         */
+        SourceFreshness: {
+            /** Ageseconds */
+            ageSeconds?: number | null;
+            /** Cacheintervalseconds */
+            cacheIntervalSeconds?: number | null;
+            /** Calendar */
+            calendar?: string | null;
+            /** Channel */
+            channel: string;
+            /**
+             * Closed
+             * @default false
+             */
+            closed: boolean;
+            counts?: components["schemas"]["FreshnessCounts"];
+            /** Coverageratio */
+            coverageRatio?: number | null;
+            /** Deadlineat */
+            deadlineAt?: string | null;
+            /**
+             * Due
+             * @default false
+             */
+            due: boolean;
+            /** Dueat */
+            dueAt?: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Expectedintervalseconds */
+            expectedIntervalSeconds: number;
+            /**
+             * Failed
+             * @default false
+             */
+            failed: boolean;
+            /**
+             * Graceseconds
+             * @default 0
+             */
+            graceSeconds: number;
+            /** Lastattemptat */
+            lastAttemptAt?: string | null;
+            /** Lastsuccessat */
+            lastSuccessAt?: string | null;
+            /** Lines */
+            lines?: components["schemas"]["SourceLineFreshness"][];
+            /**
+             * Linesredacted
+             * @default false
+             */
+            linesRedacted: boolean;
+            /** Marketopen */
+            marketOpen?: boolean | null;
+            /**
+             * Neversucceeded
+             * @default false
+             */
+            neverSucceeded: boolean;
+            /** Newestsuccessat */
+            newestSuccessAt?: string | null;
+            /**
+             * Notyetdue
+             * @default false
+             */
+            notYetDue: boolean;
+            /**
+             * Notyetpublished
+             * @default false
+             */
+            notYetPublished: boolean;
+            /** Oldestsuccessat */
+            oldestSuccessAt?: string | null;
+            /**
+             * Partiallysucceeded
+             * @default false
+             */
+            partiallySucceeded: boolean;
+            /** Reasoncodes */
+            reasonCodes?: ("disabled" | "market_closed" | "market_break" | "holiday" | "early_close" | "outside_schedule_window" | "not_yet_published" | "not_yet_due" | "awaiting_first_run" | "due" | "interval_missed" | "never_succeeded" | "partial_coverage" | "empty_response" | "stale_quote" | "wrong_session_quote" | "regressed_quote" | "invalid_quote" | "venue_conflict" | "unknown_exchange" | "http_404_previously_available" | "http_404_never_available" | "fetch_error" | "snapshot_missing" | "artifact_missing" | "artifact_unreadable" | "retries_exhausted" | "clock_skew_future" | "settlement_incomplete" | "rate_limited")[];
+            /**
+             * Schedulekind
+             * @enum {string}
+             */
+            scheduleKind: "interval" | "local_times" | "exchange_session";
+            /** Sourceid */
+            sourceId: string;
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "disabled" | "closed" | "not_yet_published" | "not_due" | "fresh" | "due" | "partial" | "stale" | "never_succeeded";
+            /**
+             * Tier
+             * @enum {string}
+             */
+            tier: "core" | "optional";
+            /** Timezone */
+            timezone?: string | null;
+        };
+        /**
+         * SourceLineFreshness
+         * @description Typed freshness evaluation for one partition/line of a source.
+         */
+        SourceLineFreshness: {
+            /** Ageseconds */
+            ageSeconds?: number | null;
+            /**
+             * Availability
+             * @default unknown
+             * @enum {string}
+             */
+            availability: "available" | "not_yet_published" | "missing" | "missing_after_available" | "error" | "unknown";
+            /** Calendar */
+            calendar?: string | null;
+            /** Clockskewseconds */
+            clockSkewSeconds?: number | null;
+            /**
+             * Closed
+             * @default false
+             */
+            closed: boolean;
+            /** Dataasof */
+            dataAsOf?: string | null;
+            /** Deadlineat */
+            deadlineAt?: string | null;
+            /**
+             * Due
+             * @default false
+             */
+            due: boolean;
+            /** Dueat */
+            dueAt?: string | null;
+            /** Earlyclose */
+            earlyClose?: boolean | null;
+            /**
+             * Eversucceeded
+             * @default false
+             */
+            everSucceeded: boolean;
+            /** Expectedintervalseconds */
+            expectedIntervalSeconds: number;
+            /**
+             * Failed
+             * @default false
+             */
+            failed: boolean;
+            /**
+             * Graceseconds
+             * @default 0
+             */
+            graceSeconds: number;
+            /** Httpstatus */
+            httpStatus?: number | null;
+            /** Key */
+            key: string;
+            /** Lastattemptat */
+            lastAttemptAt?: string | null;
+            /** Lastsuccessat */
+            lastSuccessAt?: string | null;
+            /** Marketopen */
+            marketOpen?: boolean | null;
+            /**
+             * Neversucceeded
+             * @default false
+             */
+            neverSucceeded: boolean;
+            /**
+             * Notyetdue
+             * @default false
+             */
+            notYetDue: boolean;
+            /**
+             * Notyetpublished
+             * @default false
+             */
+            notYetPublished: boolean;
+            /**
+             * Public
+             * @default false
+             */
+            public: boolean;
+            /** Publishperiodstart */
+            publishPeriodStart?: string | null;
+            /** Publisher */
+            publisher?: string | null;
+            /** Reasoncodes */
+            reasonCodes?: ("disabled" | "market_closed" | "market_break" | "holiday" | "early_close" | "outside_schedule_window" | "not_yet_published" | "not_yet_due" | "awaiting_first_run" | "due" | "interval_missed" | "never_succeeded" | "partial_coverage" | "empty_response" | "stale_quote" | "wrong_session_quote" | "regressed_quote" | "invalid_quote" | "venue_conflict" | "unknown_exchange" | "http_404_previously_available" | "http_404_never_available" | "fetch_error" | "snapshot_missing" | "artifact_missing" | "artifact_unreadable" | "retries_exhausted" | "clock_skew_future" | "settlement_incomplete" | "rate_limited")[];
+            /**
+             * Retriesexhausted
+             * @default false
+             */
+            retriesExhausted: boolean;
+            /** Sessiondate */
+            sessionDate?: string | null;
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "disabled" | "closed" | "not_yet_published" | "not_due" | "fresh" | "due" | "partial" | "stale" | "never_succeeded";
+        };
         /** SqliteRuntimeStatus */
         SqliteRuntimeStatus: {
             /** Allowed */
@@ -11624,7 +12037,9 @@ export type $defs = Record<string, never>;
 export interface operations {
     health_health_get: {
         parameters: {
-            query?: never;
+            query?: {
+                include_freshness?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11638,6 +12053,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -211,7 +211,7 @@ describe("deployment version evaluation and grace window", () => {
       "fetch",
       vi.fn(async (input: string | URL) => {
         const target = String(input);
-        if (target.endsWith("/health")) {
+        if (target.endsWith("/health") || target.endsWith("/health?include_freshness=true")) {
           return new Response(
             JSON.stringify({
               status: "ok",
@@ -414,7 +414,7 @@ describe("deployment version evaluation and grace window", () => {
       "fetch",
       vi.fn(async (input: string | URL) => {
         const target = String(input);
-        if (target.endsWith("/health")) {
+        if (target.endsWith("/health") || target.endsWith("/health?include_freshness=true")) {
           return new Response(
             JSON.stringify({
               status: "ok",
