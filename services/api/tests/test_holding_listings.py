@@ -5,9 +5,8 @@ from pathlib import Path
 from trading_max.analytics.etf_details import etf_holdings_key
 from trading_max.domain.etf import FundEvidence, FundListing, FundShareClass
 from trading_max.reference import SecurityEntityRecord, SecurityListingRecord, SecurityMasterCatalog
-
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.projections.listings import HoldingListingCalendars
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.projections.listings import HoldingListingCalendars
 
 
 def test_exact_listing_match_uses_immutable_security_and_fund_evidence(tmp_path: Path) -> None:

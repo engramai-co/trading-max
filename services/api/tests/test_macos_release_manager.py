@@ -1432,7 +1432,7 @@ def test_deploy_rotates_exact_installed_plist_paths_independent_of_jsonl_log_dir
 ) -> None:
     import hashlib
 
-    from services.api.trading_max_api.logging_setup import configure_logging, default_log_directory
+    from trading_max_api.logging_setup import configure_logging, default_log_directory
 
     host = SimulatedHost(tmp_path / "host")
     plist_dir = tmp_path / "plist-custom-logs"

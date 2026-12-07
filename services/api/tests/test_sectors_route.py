@@ -5,11 +5,10 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import InMemoryCredentialStore
-from services.api.trading_max_api.sector_models import SectorBoard, SectorSource
+from trading_max_api.app import create_app
+from trading_max_api.config import Settings
+from trading_max_api.credentials import InMemoryCredentialStore
+from trading_max_api.sector_models import SectorBoard, SectorSource
 
 
 def board(market: str) -> SectorBoard:

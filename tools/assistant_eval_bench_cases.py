@@ -38,8 +38,8 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from typing import Any
 
-from services.api.tests.assistant_fixture import AS_OF
-from services.api.trading_max_api.agent.deps import AccountScope
+from trading_max_api.agent.deps import AccountScope
+
 from tools.assistant_eval_bench import (
     ChecklistItem,
     EvidenceLocation,
@@ -65,6 +65,7 @@ from tools.assistant_eval_fixture import (
     INJECTION_SCOPE_CANARY,
     SERIES_EVICTED,
 )
+from tools.assistant_fixture import AS_OF
 
 BENCH_DATASET_VERSION = "2026-12-06.v2"
 INVEST_ONLY: frozenset[AccountScope] = frozenset({"invest"})

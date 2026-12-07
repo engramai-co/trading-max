@@ -3,17 +3,16 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import (
+from trading_max_api.config import Settings
+from trading_max_api.credentials import (
     CredentialStoreError,
     InMemoryCredentialStore,
 )
-from services.api.trading_max_api.provider_runtime import (
+from trading_max_api.provider_runtime import (
     ProviderRuntimeError,
     make_provider_factory,
 )
-from services.api.trading_max_api.settings import SettingsRepository
+from trading_max_api.settings import SettingsRepository
 
 
 def _settings(root: Path, *, provider: str) -> Settings:

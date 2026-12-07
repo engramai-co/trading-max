@@ -4,11 +4,10 @@ import time
 from pathlib import Path
 
 from fastapi.testclient import TestClient
-
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import InMemoryCredentialStore
+from trading_max_api.app import create_app
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.config import Settings
+from trading_max_api.credentials import InMemoryCredentialStore
 
 
 def test_default_app_keeps_legacy_synthesis_off_with_a_connected_model(

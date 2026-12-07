@@ -2,7 +2,7 @@
 
 This module intentionally imports only the Python standard library so expected
 cash, positions, external flows, realized P&L, NAV, and TWR never share any
-calculation code with ``trading_max`` or ``services.api.trading_max_api``.
+calculation code with ``trading_max`` or ``trading_max_api``.
 """
 
 from __future__ import annotations

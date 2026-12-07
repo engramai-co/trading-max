@@ -5,11 +5,7 @@ description = "Local-first portfolio dashboard, research orchestration API, and 
 license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "fastapi>=0.141,<1",
-    "httpx>=0.28,<1",
-    "keyring>=25,<26",
-    "uvicorn[standard]>=0.52,<1",
-    "yfinance>=0.2.54",
+    "trading-max-api",
 ]
 
 [project.urls]
@@ -29,7 +25,11 @@ dev = [
 package = false
 
 [tool.uv.workspace]
-members = ["backend"]
+members = ["backend", "services/api"]
+
+[tool.uv.sources]
+trading-max-api = { workspace = true }
+trading-max-backend = { workspace = true }
 
 [tool.pytest.ini_options]
 addopts = "-q"

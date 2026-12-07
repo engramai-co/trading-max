@@ -7,13 +7,12 @@ import pytest
 from fastapi.testclient import TestClient
 from trading_max.infrastructure import SqliteDatabase
 from trading_max.llm import REMOTE_BASE_URLS
-
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import InMemoryCredentialStore
-from services.api.trading_max_api.llm_routing import DEFAULT_ROUTE, provider_spec
-from services.api.trading_max_api.provider_runtime import make_provider_factory
-from services.api.trading_max_api.settings import MIGRATIONS, SettingsRepository
+from trading_max_api.app import create_app
+from trading_max_api.config import Settings
+from trading_max_api.credentials import InMemoryCredentialStore
+from trading_max_api.llm_routing import DEFAULT_ROUTE, provider_spec
+from trading_max_api.provider_runtime import make_provider_factory
+from trading_max_api.settings import MIGRATIONS, SettingsRepository
 
 
 @pytest.mark.parametrize("provider", ["openai", "anthropic", "google"])
@@ -30,7 +29,7 @@ def test_provider_choice_is_tested_saved_and_used_for_all_default_workloads(
         return "verified"
 
     monkeypatch.setattr(
-        "services.api.trading_max_api.routes.settings._check_openai_compatible_connection", check
+        "trading_max_api.routes.settings._check_openai_compatible_connection", check
     )
     with TestClient(create_app(settings, credential_store=credentials)) as client:
         headers = {"Authorization": "Bearer fixture-token"}

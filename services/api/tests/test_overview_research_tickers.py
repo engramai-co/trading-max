@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from services.api.trading_max_api.routes.system import researched_holdings
+from trading_max_api.routes.system import researched_holdings
 
 
 def test_overview_keeps_research_rows_for_fund_listings_and_stocks():

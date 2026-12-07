@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from services.api.trading_max_api.app import create_app
+from trading_max_api.app import create_app
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "contracts" / "openapi.json"
@@ -74,7 +74,7 @@ def test_openapi_describes_both_assistant_tiers() -> None:
 
 
 def test_openapi_models_worker_heartbeat_and_sqlite_runtime_contract() -> None:
-    from services.api.trading_max_api.models import HealthResponse, ReadinessResponse
+    from trading_max_api.models import HealthResponse, ReadinessResponse
 
     contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
     schemas = contract["components"]["schemas"]

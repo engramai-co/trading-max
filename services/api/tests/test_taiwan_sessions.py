@@ -1,8 +1,7 @@
 from datetime import date
 
 import pytest
-
-from services.api.trading_max_api.sector_sessions import exchange_sessions
+from trading_max_api.sector_sessions import exchange_sessions
 
 
 @pytest.mark.parametrize("exchange", ["XTAI", "ROCO"])

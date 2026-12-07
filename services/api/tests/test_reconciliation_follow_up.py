@@ -4,8 +4,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 from trading_max.analytics.cash_flow_history import account_state_digest
-
-from services.api.trading_max_api.typed_jobs import performance_refresh_needed
+from trading_max_api.typed_jobs import performance_refresh_needed
 
 
 def test_research_summary_cannot_hide_changed_unreconciled_account():
@@ -52,10 +51,9 @@ def test_embedded_live_lane_recovers_claim_and_rechecks_change_after_main_finish
     from trading_max.application import StageRegistry, StageResult
     from trading_max.application.research_stages import TypedPublishSnapshotStage
     from trading_max.infrastructure import SqliteJobQueue
-
-    from services.api.trading_max_api import typed_jobs
-    from services.api.trading_max_api.artifacts import ArtifactStore
-    from services.api.trading_max_api.watchlist import WatchlistStore
+    from trading_max_api import typed_jobs
+    from trading_max_api.artifacts import ArtifactStore
+    from trading_max_api.watchlist import WatchlistStore
 
     fetching_export = threading.Event()
     release_export = threading.Event()
@@ -188,10 +186,9 @@ def test_verified_trade_survives_summary_slots_and_failed_follow_up_restarts(tmp
     from trading_max.application import StageResult
     from trading_max.infrastructure import job_queue
     from trading_max.worker import LIVE_LANE_TRIGGERS
-
-    from services.api.trading_max_api.artifacts import ArtifactStore
-    from services.api.trading_max_api.typed_jobs import TypedJobManager, process_account_check
-    from services.api.trading_max_api.watchlist import WatchlistStore
+    from trading_max_api.artifacts import ArtifactStore
+    from trading_max_api.typed_jobs import TypedJobManager, process_account_check
+    from trading_max_api.watchlist import WatchlistStore
 
     now = datetime(2026, 11, 23, 15, 0, tzinfo=UTC)
     monkeypatch.setattr(job_queue, "_now", lambda: now)

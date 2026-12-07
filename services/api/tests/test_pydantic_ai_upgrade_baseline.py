@@ -29,13 +29,12 @@ from trading_max.infrastructure import SqliteDatabase
 from trading_max.llm import REMOTE_BASE_URLS, ModelConnection, ProviderError, build_model
 from trading_max.llm import model as llm_model_module
 from trading_max.llm.completion import request_completion
-
-from services.api.trading_max_api.agent import service as service_module
-from services.api.trading_max_api.agent.runtime import build_assistant_agent, run_settings
-from services.api.trading_max_api.agent.service import AssistantService, BoundModel
-from services.api.trading_max_api.agent.store import SqliteConversationStore
-from services.api.trading_max_api.llm_routing import DEFAULT_ROUTE, PROVIDER_REGISTRY
-from services.api.trading_max_api.routes.assistant import router
+from trading_max_api.agent import service as service_module
+from trading_max_api.agent.runtime import build_assistant_agent, run_settings
+from trading_max_api.agent.service import AssistantService, BoundModel
+from trading_max_api.agent.store import SqliteConversationStore
+from trading_max_api.llm_routing import DEFAULT_ROUTE, PROVIDER_REGISTRY
+from trading_max_api.routes.assistant import router
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures" / "pydantic_ai_2_68_0"
 MIGRATIONS = Path(__file__).resolve().parents[3] / "backend" / "migrations"

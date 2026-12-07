@@ -12,26 +12,27 @@ from pydantic_ai import ModelRetry
 from pydantic_ai.models.test import TestModel
 from trading_max.infrastructure import SqliteDatabase
 from trading_max.research.news import NEWS_KEY
-
-from services.api.tests.assistant_fixture import AS_OF, DATES, publication
-from services.api.tests.test_assistant_readings import job
-from services.api.tests.test_assistant_runtime import answer_after_tool, events, make_app, user_turn
-from services.api.trading_max_api.agent import insights, tools
-from services.api.trading_max_api.agent import research_tools as research
-from services.api.trading_max_api.agent.background import BriefWriter
-from services.api.trading_max_api.agent.deps import AssistantDepsFactory
-from services.api.trading_max_api.agent.readings import ReadingService
-from services.api.trading_max_api.agent.research_roles import (
+from trading_max_api.agent import insights, tools
+from trading_max_api.agent import research_tools as research
+from trading_max_api.agent.background import BriefWriter
+from trading_max_api.agent.deps import AssistantDepsFactory
+from trading_max_api.agent.readings import ReadingService
+from trading_max_api.agent.research_roles import (
     MomentContext,
     PriceContext,
     SecurityContext,
 )
-from services.api.trading_max_api.agent.roles import RoleTools, role_registry
-from services.api.trading_max_api.agent.runtime import build_assistant_agent
-from services.api.trading_max_api.agent.service import AssistantService, BoundModel
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.research import ResearchLedger
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.agent.roles import RoleTools, role_registry
+from trading_max_api.agent.runtime import build_assistant_agent
+from trading_max_api.agent.service import AssistantService, BoundModel
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.research import ResearchLedger
+from trading_max_api.watchlist import WatchlistStore
+
+from tools.assistant_fixture import AS_OF, DATES, publication
+
+from .test_assistant_readings import job
+from .test_assistant_runtime import answer_after_tool, events, make_app, user_turn
 
 STORY = {
     "id": "article",
@@ -696,8 +697,7 @@ def test_reopened_research_citation_rechecks_retention_and_event_identity(tmp_pa
     from pathlib import Path
 
     from fastapi import FastAPI
-
-    from services.api.trading_max_api.routes.research import router
+    from trading_max_api.routes.research import router
 
     publish, _, factory, _, _ = setup(tmp_path)
     deps = factory.for_run()
@@ -736,8 +736,7 @@ def test_company_citation_reopens_the_retained_description_only(tmp_path):
     from pathlib import Path
 
     from fastapi import FastAPI
-
-    from services.api.trading_max_api.routes.research import router
+    from trading_max_api.routes.research import router
 
     store = ArtifactStore(tmp_path)
 
@@ -784,9 +783,8 @@ def test_company_citation_reopens_the_retained_description_only(tmp_path):
 
 def test_generic_event_citation_reopens_the_same_page_and_time_zone(tmp_path):
     from fastapi import FastAPI
-
-    from services.api.trading_max_api.agent.events import EventArgs, event_data
-    from services.api.trading_max_api.routes.research import router
+    from trading_max_api.agent.events import EventArgs, event_data
+    from trading_max_api.routes.research import router
 
     publish, _, factory, _, _ = setup(tmp_path)
     deps = factory.for_run("research", "America/New_York")
@@ -859,7 +857,7 @@ def test_background_writer_publishes_a_lone_revised_estimate(tmp_path):
 
 
 def test_selected_moment_binds_official_calendar_to_its_listing_and_day(tmp_path):
-    from services.api.trading_max_api.agent.events import MACRO_KEY, upcoming_events
+    from trading_max_api.agent.events import MACRO_KEY, upcoming_events
 
     _, _, factory, _, _ = setup(tmp_path)
     deps = factory.for_run()

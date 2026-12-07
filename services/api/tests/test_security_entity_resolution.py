@@ -5,9 +5,8 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
-from services.api.trading_max_api.provider_runtime import ProviderRuntimeError
-from services.api.trading_max_api.security_entity_resolution import (
+from trading_max_api.provider_runtime import ProviderRuntimeError
+from trading_max_api.security_entity_resolution import (
     WEB_SEARCH_MCP_URL,
     OpenCodeWebSearchResolver,
 )

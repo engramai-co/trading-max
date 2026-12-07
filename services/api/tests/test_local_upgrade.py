@@ -26,8 +26,9 @@ from pathlib import Path
 import pytest
 from trading_max.cli import setup as cli_setup
 
-from services.api.tests.conftest import seed_typed_snapshot_from_fixture
 from tools.build_broker_preview import create_broker_inputs, prepare_destination
+
+from .conftest import seed_typed_snapshot_from_fixture
 
 ROOT = Path(__file__).resolve().parents[3]
 GIT = shutil.which("git")
@@ -613,7 +614,7 @@ def _seed_broker_preview_state(
     web_port: int,
 ) -> None:
     """Create a synthetic broker-mock-preview state directory without network calls."""
-    from services.api.trading_max_api.artifacts import ArtifactStore
+    from trading_max_api.artifacts import ArtifactStore
 
     prepare_destination(state_root)
     fake_markets = {
@@ -1331,7 +1332,7 @@ def test_schema_migration_failure_keeps_services_stopped_and_refuses_downgrade(
         [
             str(checkout / ".venv/bin/python"),
             "-m",
-            "services.api.trading_max_api.worker_main",
+            "trading_max_api.worker_main",
         ],
         cwd=checkout,
         env={
@@ -3059,7 +3060,7 @@ def test_orphan_worker_and_external_launch_blocked_by_upgrade_lock(upgrade_env: 
         [
             str(checkout / ".venv/bin/python"),
             "-m",
-            "services.api.trading_max_api.worker_main",
+            "trading_max_api.worker_main",
         ],
         cwd=checkout,
         env={
@@ -5891,7 +5892,7 @@ def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: d
         [
             str(checkout / ".venv/bin/python"),
             "-m",
-            "services.api.trading_max_api.worker_main",
+            "trading_max_api.worker_main",
         ],
         cwd=checkout,
         env={

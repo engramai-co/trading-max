@@ -33,28 +33,26 @@ from trading_max.infrastructure.world_sector_weights import (
 )
 from trading_max.research.calendars.refresh import MACRO_KEY
 from trading_max.research.news import NEWS_KEY
-
-from services.api.tests.assistant_fixture import AS_OF, DATES, STALE_NOW, publication
-from services.api.trading_max_api.agent import insights, tools
-from services.api.trading_max_api.agent.deps import (
+from trading_max_api.agent import insights, tools
+from trading_max_api.agent.deps import (
     ALL_ACCOUNT_SCOPES,
     AccountScope,
     AssistantDepsFactory,
 )
-from services.api.trading_max_api.agent.page_sources import PageSources
-from services.api.trading_max_api.agent.review_patterns import EVIDENCE
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.dashboard_models import ResearchPriceSeries
-from services.api.trading_max_api.global_sector_models import GlobalSectorBoard
-from services.api.trading_max_api.index_models import (
+from trading_max_api.agent.page_sources import PageSources
+from trading_max_api.agent.review_patterns import EVIDENCE
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.dashboard_models import ResearchPriceSeries
+from trading_max_api.global_sector_models import GlobalSectorBoard
+from trading_max_api.index_models import (
     GlobalMarketContribution,
     IndexHistory,
     IndexIdentity,
     IndexPoint,
 )
-from services.api.trading_max_api.models import JobRecord, JobStageRecord
-from services.api.trading_max_api.research import ResearchLedger
-from services.api.trading_max_api.sector_models import (
+from trading_max_api.models import JobRecord, JobStageRecord
+from trading_max_api.research import ResearchLedger
+from trading_max_api.sector_models import (
     SectorBoard,
     SectorBreadth,
     SectorGroup,
@@ -63,7 +61,9 @@ from services.api.trading_max_api.sector_models import (
     SectorMember,
     SectorSource,
 )
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.watchlist import WatchlistStore
+
+from tools.assistant_fixture import AS_OF, DATES, STALE_NOW, publication
 
 WorkspaceProfile = Literal[
     "default",

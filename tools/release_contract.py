@@ -100,6 +100,9 @@ def project_versions(root: Path = ROOT) -> dict[str, str]:
     backend_pyproject = tomllib.loads(
         (root / "backend" / "pyproject.toml").read_text(encoding="utf-8")
     )
+    api_pyproject = tomllib.loads(
+        (root / "services" / "api" / "pyproject.toml").read_text(encoding="utf-8")
+    )
     root_package = _read_json(root / "package.json")
     web_package = _read_json(root / "apps" / "web" / "package.json")
     web_lock = _read_json(root / "apps" / "web" / "package-lock.json")
@@ -125,6 +128,7 @@ def project_versions(root: Path = ROOT) -> dict[str, str]:
         "VERSION": (root / "VERSION").read_text(encoding="utf-8").strip(),
         "root pyproject": str(root_pyproject["project"]["version"]),
         "backend pyproject": str(backend_pyproject["project"]["version"]),
+        "api pyproject": str(api_pyproject["project"]["version"]),
         "root package": str(root_package["version"]),
         "web package": str(web_package["version"]),
         "web lock": str(web_lock["version"]),
@@ -133,6 +137,7 @@ def project_versions(root: Path = ROOT) -> dict[str, str]:
         "OpenAPI": str(openapi["info"]["version"]),
         "uv lock root package": str(uv_packages.get("trading-max")),
         "uv lock backend package": str(uv_packages.get("trading-max-backend")),
+        "uv lock api package": str(uv_packages.get("trading-max-api")),
     }
 
 

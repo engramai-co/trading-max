@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "backend" / "src")]
+sys.path[:0] = [str(ROOT), str(ROOT / "backend" / "src"), str(ROOT / "services" / "api")]
 
 MARKER = "BROKER_MOCK_ONLY"
 
@@ -236,9 +236,9 @@ def create_broker_inputs(state: Path, fixture: dict) -> tuple[tuple[str, ...], d
 
 
 def initialize_preferences(state: Path, tickers: tuple[str, ...], markets: dict) -> None:
-    from services.api.trading_max_api.models import UserProfilePatch, WatchlistItem, WatchlistState
-    from services.api.trading_max_api.settings import SettingsRepository
-    from services.api.trading_max_api.watchlist import WatchlistStore
+    from trading_max_api.models import UserProfilePatch, WatchlistItem, WatchlistState
+    from trading_max_api.settings import SettingsRepository
+    from trading_max_api.watchlist import WatchlistStore
 
     settings = SettingsRepository(state)
     try:
@@ -280,8 +280,7 @@ def build(state: Path, fixture: dict, *, resume: bool) -> None:
     from trading_max.application.runtime import TypedWorkerRuntime
     from trading_max.application.stages import StageContext
     from trading_max.domain.contracts import ArtifactRef
-
-    from services.api.trading_max_api.typed_jobs import stage_plan
+    from trading_max_api.typed_jobs import stage_plan
 
     checkpoint_path = state / "preview-build.json"
     if resume:
@@ -387,7 +386,7 @@ def build(state: Path, fixture: dict, *, resume: bool) -> None:
             "producers": {key: ref.producer_version for key, ref in refs.items()},
         },
     )
-    from services.api.trading_max_api.watchlist import WatchlistStore
+    from trading_max_api.watchlist import WatchlistStore
 
     watchlist = WatchlistStore(state)
     existing = watchlist.load()

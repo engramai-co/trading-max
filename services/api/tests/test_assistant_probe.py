@@ -9,9 +9,8 @@ from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import FunctionModel
 from trading_max.llm import ModelConnection, ProviderError
-
-from services.api.trading_max_api.agent import probe
-from services.api.trading_max_api.provider_runtime import ProviderRuntimeError
+from trading_max_api.agent import probe
+from trading_max_api.provider_runtime import ProviderRuntimeError
 
 CONNECTION = ModelConnection(
     provider="ollama", model="llama3.2:3b", base_url="http://127.0.0.1:11434/v1", api_key=None

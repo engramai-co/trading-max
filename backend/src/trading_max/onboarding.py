@@ -253,7 +253,7 @@ def temporary_api(
         raise
     with log_stream as log:
         process = subprocess.Popen(
-            [sys.executable, "-m", "services.api.trading_max_api"],
+            [sys.executable, "-m", "trading_max_api"],
             cwd=app_root,
             env=environment,
             stdout=log,

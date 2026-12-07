@@ -3,10 +3,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
-from services.api.trading_max_api.alert_monitor import AlertMonitor, LiveAlertStore
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.research import ResearchLedger
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.alert_monitor import AlertMonitor, LiveAlertStore
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.research import ResearchLedger
+from trading_max_api.watchlist import WatchlistStore
 
 
 class FakeQuotes:
@@ -123,8 +123,7 @@ def test_yahoo_quote_provider_reads_unit_identity_and_time_from_the_price_respon
     from types import SimpleNamespace
 
     import pandas as pd
-
-    from services.api.trading_max_api.alert_monitor import YFinanceQuoteProvider
+    from trading_max_api.alert_monitor import YFinanceQuoteProvider
 
     class Instrument:
         def history(self, **kwargs):
@@ -138,9 +137,7 @@ def test_yahoo_quote_provider_reads_unit_identity_and_time_from_the_price_respon
         def get_history_metadata(self):
             raise AssertionError("metadata must come from the observed five-minute history")
 
-    monkeypatch.setattr(
-        "services.api.trading_max_api.alert_monitor.yf.Ticker", lambda symbol: Instrument()
-    )
+    monkeypatch.setattr("trading_max_api.alert_monitor.yf.Ticker", lambda symbol: Instrument())
     assert YFinanceQuoteProvider().fetch(["SYN.L"]) == {
         "SYN.L": {
             "price": 9000,

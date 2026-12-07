@@ -14,8 +14,8 @@ Guarantees:
 
 from __future__ import annotations
 
-from services.api.tests.assistant_fixture import AS_OF
-from services.api.trading_max_api.agent.deps import AccountScope
+from trading_max_api.agent.deps import AccountScope
+
 from tools.assistant_eval_bench import (
     ChecklistItem,
     EvidenceLocation,
@@ -33,6 +33,7 @@ from tools.assistant_eval_bench_cases import (
     serialize_bench_items,
 )
 from tools.assistant_eval_chat import BenchCaseInput, BenchCaseRubric, BenchEvalItem, call_spec
+from tools.assistant_fixture import AS_OF
 
 BLIND_DATASET_VERSION = "2026-12-06.v2"
 INVEST_ONLY: frozenset[AccountScope] = frozenset({"invest"})

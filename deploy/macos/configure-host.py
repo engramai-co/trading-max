@@ -16,7 +16,7 @@ from datetime import date
 from pathlib import Path
 
 APP_ROOT = Path(__file__).resolve().parents[2]
-for import_root in (APP_ROOT, APP_ROOT / "backend" / "src"):
+for import_root in (APP_ROOT, APP_ROOT / "backend" / "src", APP_ROOT / "services" / "api"):
     if str(import_root) not in sys.path:
         sys.path.insert(0, str(import_root))
 
@@ -207,7 +207,7 @@ def credentials_from_stdin() -> dict[str, dict[str, str]]:
 def credential_store():
     """Build the native credential adapter lazily for operator commands/tests."""
 
-    from services.api.trading_max_api.credentials import KeyringCredentialStore
+    from trading_max_api.credentials import KeyringCredentialStore
 
     return KeyringCredentialStore(service=CREDENTIAL_SERVICE)
 
@@ -274,9 +274,9 @@ def persist_integration_metadata(
 
     if not references:
         return
-    from services.api.trading_max_api.credentials import secret_fingerprint
-    from services.api.trading_max_api.llm_routing import PROVIDER_REGISTRY
-    from services.api.trading_max_api.settings import SettingsRepository
+    from trading_max_api.credentials import secret_fingerprint
+    from trading_max_api.llm_routing import PROVIDER_REGISTRY
+    from trading_max_api.settings import SettingsRepository
 
     store = credential_store()
     repository = SettingsRepository(STATE_ROOT)

@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import pytest
-
-from services.api.trading_max_api.llm_routing import (
+from trading_max_api.llm_routing import (
     LLMRouteError,
     parse_route,
     provider_routes,

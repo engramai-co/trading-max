@@ -1,8 +1,7 @@
 from pathlib import Path
 
 from trading_max.infrastructure import ContentAddressedArtifactStore
-
-from services.api.trading_max_api.artifacts import ArtifactStore
+from trading_max_api.artifacts import ArtifactStore
 
 
 def test_api_transport_reads_payloads_from_immutable_typed_snapshot(

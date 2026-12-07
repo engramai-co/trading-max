@@ -31,7 +31,7 @@ def seed_watchlist():
     hidden watchlist seed.
     """
 
-    from services.api.trading_max_api.models import SecuritySearchResult
+    from trading_max_api.models import SecuritySearchResult
 
     securities = {
         "BE": SecuritySearchResult(

@@ -5,7 +5,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from services.api.trading_max_api.artifacts import ArtifactStore
+from trading_max_api.artifacts import ArtifactStore
 
 
 def _publish(store: ArtifactStore, when: datetime) -> str:

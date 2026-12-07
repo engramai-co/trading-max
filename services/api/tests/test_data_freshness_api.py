@@ -19,16 +19,15 @@ from trading_max.domain import (
 from trading_max.research.calendars.catalog import sources as calendar_sources
 from trading_max.research.calendars.refresh import MACRO_STATUS_KEY, refresh_calendar
 from trading_max.research.news import NEWS_STATUS_KEY
-
-from services.api.trading_max_api.alert_monitor import AlertMonitor, LiveAlertStore
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import InMemoryCredentialStore
-from services.api.trading_max_api.freshness import evaluate_runtime_freshness
-from services.api.trading_max_api.models import ResearchAlert, SnapshotManifest
-from services.api.trading_max_api.research import ResearchLedger
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.alert_monitor import AlertMonitor, LiveAlertStore
+from trading_max_api.app import create_app
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.config import Settings
+from trading_max_api.credentials import InMemoryCredentialStore
+from trading_max_api.freshness import evaluate_runtime_freshness
+from trading_max_api.models import ResearchAlert, SnapshotManifest
+from trading_max_api.research import ResearchLedger
+from trading_max_api.watchlist import WatchlistStore
 
 FIXTURES = Path(__file__).resolve().parents[3] / "backend" / "tests" / "fixtures" / "calendars"
 
@@ -458,7 +457,7 @@ def test_cross_channel_publish_does_not_mask_stale_empty_partial_or_404_sources(
     assert manifest is not None
 
     watchlist = WatchlistStore(tmp_path)
-    from services.api.trading_max_api.models import SecuritySearchResult
+    from trading_max_api.models import SecuritySearchResult
 
     watchlist.add(
         SecuritySearchResult(
@@ -900,7 +899,7 @@ def test_plain_health_probe_skips_freshness_collector_and_reads_instruments_once
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    from services.api.trading_max_api.routes import system as system_routes
+    from trading_max_api.routes import system as system_routes
 
     settings = Settings(
         data_root=tmp_path,
@@ -1284,7 +1283,7 @@ def test_news_and_macro_partial_missing_rows_are_not_masked(tmp_path: Path) -> N
     manifest = store.latest_manifest()
     assert manifest is not None
 
-    from services.api.trading_max_api.models import SecuritySearchResult
+    from trading_max_api.models import SecuritySearchResult
 
     watchlist = WatchlistStore(tmp_path)
     for idx, sym in enumerate(("AAA", "BBB"), start=1):
@@ -1416,7 +1415,7 @@ def test_corrupt_artifact_integrity_error_is_isolated_to_affected_source(tmp_pat
 def test_fundamentals_excludes_funds_supports_fund_only_and_drops_removed_tickers(
     tmp_path: Path,
 ) -> None:
-    from services.api.trading_max_api.models import SecuritySearchResult
+    from trading_max_api.models import SecuritySearchResult
 
     now = datetime(2026, 12, 3, 15, 0, tzinfo=UTC)
     fresh_ts = (now - timedelta(minutes=20)).isoformat()
@@ -1588,8 +1587,8 @@ def test_explicit_empty_broker_profiles_and_disabled_accounts_are_preserved(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    from services.api.trading_max_api.broker_runtime import broker_profiles_loader
-    from services.api.trading_max_api.settings import SettingsRepository
+    from trading_max_api.broker_runtime import broker_profiles_loader
+    from trading_max_api.settings import SettingsRepository
 
     now = datetime(2026, 12, 3, 15, 0, tzinfo=UTC)
     store = ArtifactStore(tmp_path / "empty-sel")
@@ -2102,7 +2101,7 @@ def test_concurrent_background_and_manual_alert_refresh_preserve_newest_quote_an
 def test_runtime_freshness_reports_awaiting_first_run_before_first_scheduled_slot(
     tmp_path: Path,
 ) -> None:
-    from services.api.trading_max_api.models import SecuritySearchResult
+    from trading_max_api.models import SecuritySearchResult
 
     snap_at = datetime(2026, 12, 3, 6, 30, tzinfo=UTC)
     added_at = datetime(2026, 12, 3, 9, 0, tzinfo=UTC)
@@ -2273,8 +2272,8 @@ def test_runtime_freshness_reports_awaiting_first_run_before_first_scheduled_slo
 def test_held_only_security_failures_and_omissions_are_reported_across_research_sources(
     tmp_path: Path,
 ) -> None:
-    from services.api.trading_max_api.models import SecuritySearchResult
-    from services.api.trading_max_api.typed_jobs import resolve_scheduled_research_universe
+    from trading_max_api.models import SecuritySearchResult
+    from trading_max_api.typed_jobs import resolve_scheduled_research_universe
 
     now = datetime(2026, 12, 3, 15, 0, tzinfo=UTC)
     fresh_ts = (now - timedelta(minutes=20)).isoformat()
@@ -2558,7 +2557,7 @@ def test_production_alert_entrypoints_require_live_price_and_keep_non_live_alert
     typed_fixture,
     seed_watchlist,
 ) -> None:
-    from services.api.trading_max_api.analysis_context import AnalysisContextBuilder
+    from trading_max_api.analysis_context import AnalysisContextBuilder
 
     data_root = tmp_path / "runtime"
     store = ArtifactStore(data_root)
@@ -2844,7 +2843,7 @@ def test_corrupt_single_ticker_pin_listing_does_not_kill_alert_monitor_thread(
 
 
 def test_xses_after_year_boundary_is_unknown_in_monitor_and_freshness(tmp_path: Path) -> None:
-    from services.api.trading_max_api.alert_monitor import (
+    from trading_max_api.alert_monitor import (
         ApiSessionCalendarProvider,
         classify_session_clock,
     )
@@ -3224,9 +3223,9 @@ def test_multi_instance_interleaving_preserves_newer_cycle_additions_and_removal
 def test_first_due_matches_scheduler_slots_and_reports_failed_first_run_without_snapshot(
     tmp_path: Path,
 ) -> None:
-    from services.api.trading_max_api.intraday_scheduler import IntradayScheduler
-    from services.api.trading_max_api.models import JobRecord, JobStatus
-    from services.api.trading_max_api.scheduler import NightlyScheduler
+    from trading_max_api.intraday_scheduler import IntradayScheduler
+    from trading_max_api.models import JobRecord, JobStatus
+    from trading_max_api.scheduler import NightlyScheduler
 
     class StubJobs:
         def __init__(self, records: list[JobRecord] | None = None) -> None:
@@ -3711,9 +3710,8 @@ def test_partial_two_account_holdings_preserves_news_failure_and_matches_schedul
     import json
 
     from trading_max.application.broker_stages import broker_snapshot_key
-
-    from services.api.trading_max_api.models import SecuritySearchResult
-    from services.api.trading_max_api.typed_jobs import (
+    from trading_max_api.models import SecuritySearchResult
+    from trading_max_api.typed_jobs import (
         TypedJobManager,
         resolve_scheduled_research_universe,
     )
@@ -3924,8 +3922,7 @@ def test_warm_content_hash_caches_detect_post_read_corruption_deletion_and_recov
 ) -> None:
     import pytest
     from trading_max.infrastructure import ArtifactIntegrityError
-
-    from services.api.trading_max_api.freshness import (
+    from trading_max_api.freshness import (
         _read_cached_json,
         _verify_cached_json_readable,
     )
@@ -4073,7 +4070,7 @@ def test_cross_process_interleaved_commits_never_roll_back_newer_quote_as_of(
     worker_code = """
 import json, sys, time
 from pathlib import Path
-from services.api.trading_max_api.alert_monitor import LiveAlertStore
+from trading_max_api.alert_monitor import LiveAlertStore
 
 data_root = Path(sys.argv[1])
 ready_file = Path(sys.argv[2])
@@ -4278,8 +4275,8 @@ store.merge_save(payload)
 def test_same_slot_failure_before_account_enrollment_is_not_attributed_to_new_account(
     tmp_path: Path,
 ) -> None:
-    from services.api.trading_max_api.intraday_scheduler import IntradayScheduler
-    from services.api.trading_max_api.models import JobRecord, JobStatus
+    from trading_max_api.intraday_scheduler import IntradayScheduler
+    from trading_max_api.models import JobRecord, JobStatus
 
     class StubJobs:
         def __init__(self, records: list[JobRecord]) -> None:
@@ -4569,10 +4566,10 @@ def test_cross_snapshot_merge_reevaluates_live_alerts_for_liquidation_and_suppor
 import json, sys, time
 from datetime import datetime
 from pathlib import Path
-from services.api.trading_max_api.alert_monitor import AlertMonitor, LiveAlertStore
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.research import ResearchLedger
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.alert_monitor import AlertMonitor, LiveAlertStore
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.research import ResearchLedger
+from trading_max_api.watchlist import WatchlistStore
 
 cfg = json.loads(sys.argv[1])
 data_root = Path(cfg["data_root"])
@@ -4852,7 +4849,7 @@ monitor.run_once()
     raw_worker = """
 import json, sys, time
 from pathlib import Path
-from services.api.trading_max_api.alert_monitor import LiveAlertStore
+from trading_max_api.alert_monitor import LiveAlertStore
 
 data_root = Path(sys.argv[1])
 ready_file = Path(sys.argv[2])

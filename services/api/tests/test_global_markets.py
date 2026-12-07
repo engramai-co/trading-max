@@ -7,9 +7,8 @@ from math import fsum
 import pytest
 from trading_max.infrastructure.acwi_weights import AcwiWeights
 from trading_max.infrastructure.sector_prices import SparkSeries
-
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.global_markets import (
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.global_markets import (
     ACWI,
     EM,
     Reference,
@@ -18,8 +17,8 @@ from services.api.trading_max_api.global_markets import (
     market_windows,
     read_global_contribution,
 )
-from services.api.trading_max_api.indices import IndexService
-from services.api.trading_max_api.sector_monitor import SectorBoardStore
+from trading_max_api.indices import IndexService
+from trading_max_api.sector_monitor import SectorBoardStore
 
 THURSDAY = "2026-11-12"
 FRIDAY = "2026-11-13"

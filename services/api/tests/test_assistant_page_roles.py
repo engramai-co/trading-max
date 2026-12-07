@@ -9,16 +9,17 @@ import pytest
 from pydantic import ValidationError
 from pydantic_ai.models.test import TestModel
 from trading_max.infrastructure.acwi_weights import METHOD, AcwiWeights
+from trading_max_api.agent.attribution_role import AttributionContext, matches
+from trading_max_api.agent.page_sources import PageSources
+from trading_max_api.agent.roles import role_registry
+from trading_max_api.agent.service import BoundModel
+from trading_max_api.global_sector_models import GlobalSectorBoard
+from trading_max_api.index_models import GlobalMarketContribution
+from trading_max_api.models import JobRecord
 
-from services.api.tests.assistant_fixture import DATES
-from services.api.tests.test_assistant_readings import sample
-from services.api.trading_max_api.agent.attribution_role import AttributionContext, matches
-from services.api.trading_max_api.agent.page_sources import PageSources
-from services.api.trading_max_api.agent.roles import role_registry
-from services.api.trading_max_api.agent.service import BoundModel
-from services.api.trading_max_api.global_sector_models import GlobalSectorBoard
-from services.api.trading_max_api.index_models import GlobalMarketContribution
-from services.api.trading_max_api.models import JobRecord
+from tools.assistant_fixture import DATES
+
+from .test_assistant_readings import sample
 
 STAMP = "2026-02-03T17:00:00Z"
 
@@ -228,8 +229,7 @@ def test_money_range_pins_full_cadence_gbp_and_missing_endpoints(tmp_path):
 def test_sidebar_validates_page_scope_range_benchmark_and_snapshot(tmp_path):
     from fastapi import HTTPException
     from starlette.requests import Request
-
-    from services.api.trading_max_api.agent.service import _context
+    from trading_max_api.agent.service import _context
 
     _, deps, *_ = sample(tmp_path)
     selected = {
@@ -263,10 +263,11 @@ def test_sidebar_validates_page_scope_range_benchmark_and_snapshot(tmp_path):
 
 
 def test_grouped_allocations_use_complete_members_and_dated_comparison(tmp_path):
-    from services.api.tests.assistant_fixture import publication
-    from services.api.trading_max_api.agent import tools
-    from services.api.trading_max_api.agent.deps import AssistantDepsFactory
-    from services.api.trading_max_api.artifacts import ArtifactStore
+    from trading_max_api.agent import tools
+    from trading_max_api.agent.deps import AssistantDepsFactory
+    from trading_max_api.artifacts import ArtifactStore
+
+    from tools.assistant_fixture import publication
 
     store = ArtifactStore(tmp_path)
     names = [f"Region {n}" for n in range(14)]
@@ -336,10 +337,11 @@ def test_daily_close_selection_rejects_intraday_fx_on_the_same_dates():
 
 @pytest.mark.parametrize("compatible", [True, False])
 def test_exposure_history_requires_comparable_basis_and_denominator(tmp_path, compatible):
-    from services.api.tests.assistant_fixture import publication
-    from services.api.trading_max_api.agent import tools
-    from services.api.trading_max_api.agent.deps import AssistantDepsFactory
-    from services.api.trading_max_api.artifacts import ArtifactStore
+    from trading_max_api.agent import tools
+    from trading_max_api.agent.deps import AssistantDepsFactory
+    from trading_max_api.artifacts import ArtifactStore
+
+    from tools.assistant_fixture import publication
 
     def data(day, basis, fraction, value):
         return {
@@ -376,7 +378,7 @@ def test_exposure_history_requires_comparable_basis_and_denominator(tmp_path, co
 
 @pytest.mark.parametrize("with_publication", [False, True])
 def test_failed_refresh_is_diagnosed_from_its_terminal_record(tmp_path, with_publication):
-    from services.api.trading_max_api.models import JobStageRecord
+    from trading_max_api.models import JobStageRecord
 
     service, deps, *_ = sample(tmp_path)
     job = (
@@ -434,8 +436,9 @@ def test_failed_refresh_is_diagnosed_from_its_terminal_record(tmp_path, with_pub
     ],
 )
 def test_benchmark_basis_is_localized_and_original_is_cited(tmp_path, basis, en, zh):
-    from services.api.tests.assistant_fixture import publication
-    from services.api.trading_max_api.agent import tools
+    from trading_max_api.agent import tools
+
+    from tools.assistant_fixture import publication
 
     _, deps, *_ = sample(tmp_path)
     technical = deps.store.read_json(deps.snapshot_id, tools.TECHNICAL)
@@ -457,15 +460,15 @@ def test_follow_up_cannot_read_money_for_another_selection(tmp_path, called_scop
     import json
 
     from fastapi.testclient import TestClient
+    from trading_max_api.agent.runtime import build_assistant_agent
+    from trading_max_api.agent.tools import build_assistant_toolset
 
-    from services.api.tests.test_assistant_runtime import (
+    from .test_assistant_runtime import (
         answer_after_tool,
         events,
         make_app,
         user_turn,
     )
-    from services.api.trading_max_api.agent.runtime import build_assistant_agent
-    from services.api.trading_max_api.agent.tools import build_assistant_toolset
 
     _, deps, *_ = sample(tmp_path)
     selected = {
@@ -502,18 +505,18 @@ def test_follow_up_cannot_read_money_for_another_selection(tmp_path, called_scop
 
 def page_figure_outputs(tmp_path):
     from trading_max.research.news import NEWS_KEY
-
-    from services.api.tests.assistant_fixture import publication
-    from services.api.trading_max_api.agent import (
+    from trading_max_api.agent import (
         attribution_role,
         diagnosis_role,
         exposure_role,
         market_roles,
     )
-    from services.api.trading_max_api.agent.deps import AssistantDepsFactory
-    from services.api.trading_max_api.artifacts import ArtifactStore
-    from services.api.trading_max_api.models import JobStageRecord
-    from services.api.trading_max_api.sector_models import SectorBoard
+    from trading_max_api.agent.deps import AssistantDepsFactory
+    from trading_max_api.artifacts import ArtifactStore
+    from trading_max_api.models import JobStageRecord
+    from trading_max_api.sector_models import SectorBoard
+
+    from tools.assistant_fixture import publication
 
     store = ArtifactStore(tmp_path)
     morning, close = "2026-02-03T12:00:00Z", STAMP
@@ -682,12 +685,12 @@ def test_first_failed_refresh_reading_survives_publication_and_filters_private_j
     import json
 
     from fastapi.testclient import TestClient
+    from trading_max_api.app import create_app
+    from trading_max_api.artifacts import ArtifactStore
+    from trading_max_api.config import Settings
+    from trading_max_api.credentials import InMemoryCredentialStore
 
-    from services.api.tests.assistant_fixture import publication
-    from services.api.trading_max_api.app import create_app
-    from services.api.trading_max_api.artifacts import ArtifactStore
-    from services.api.trading_max_api.config import Settings
-    from services.api.trading_max_api.credentials import InMemoryCredentialStore
+    from tools.assistant_fixture import publication
 
     app = create_app(
         Settings(data_root=tmp_path, api_token="synthetic"),
@@ -747,12 +750,12 @@ def test_cited_weight_identifies_the_dated_source_and_rejects_a_revision(tmp_pat
         WorldSectorWeight,
         WorldSectorWeights,
     )
+    from trading_max_api.agent import tools
+    from trading_max_api.agent.deps import AssistantDepsFactory
+    from trading_max_api.agent.exposure_role import exposure_benchmark
+    from trading_max_api.artifacts import ArtifactStore
 
-    from services.api.tests.assistant_fixture import publication
-    from services.api.trading_max_api.agent import tools
-    from services.api.trading_max_api.agent.deps import AssistantDepsFactory
-    from services.api.trading_max_api.agent.exposure_role import exposure_benchmark
-    from services.api.trading_max_api.artifacts import ArtifactStore
+    from tools.assistant_fixture import publication
 
     store = ArtifactStore(tmp_path)
     publication(

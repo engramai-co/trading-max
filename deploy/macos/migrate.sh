@@ -9,7 +9,6 @@ PYTHON="$APP_ROOT/.venv/bin/python"
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export TRADING_MAX_APP_ROOT="$APP_ROOT"
 export TRADING_MAX_STATE_ROOT="$STATE_ROOT"
-export PYTHONPATH="$APP_ROOT/backend/src:$APP_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 
 if [[ ! -x "$PYTHON" ]]; then
   echo "Trading Max virtualenv is missing: $PYTHON" >&2

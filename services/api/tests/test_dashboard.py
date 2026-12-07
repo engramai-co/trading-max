@@ -5,19 +5,18 @@ from pathlib import Path
 
 import pytest
 from trading_max.analytics.day_attribution import update_day_attribution
-
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.dashboard import build_dashboard_data
-from services.api.trading_max_api.dashboard_models import (
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.dashboard import build_dashboard_data
+from trading_max_api.dashboard_models import (
     DashboardResponse,
     ValuationScenarioResult,
 )
-from services.api.trading_max_api.projections.nav import (
+from trading_max_api.projections.nav import (
     latest_daily_return,
     latest_twr,
     nav_series,
 )
-from services.api.trading_max_api.projections.research import (
+from trading_max_api.projections.research import (
     option_rows,
     technical_rows,
     valuation_rows,
@@ -572,9 +571,8 @@ def test_dashboard_overlays_live_totals_and_only_reconciled_positions(
     assert by_holding["BE"]["pnlGbp"] == 200
     assert by_holding["XUSE"]["currentValueGbp"] == 700
     from fastapi.testclient import TestClient
-
-    from services.api.trading_max_api.app import create_app
-    from services.api.trading_max_api.config import Settings
+    from trading_max_api.app import create_app
+    from trading_max_api.config import Settings
 
     run = store.latest_manifest().run_id
     app = create_app(Settings(data_root=store.data_root, embedded_worker=True))

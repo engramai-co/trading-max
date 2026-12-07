@@ -6,12 +6,11 @@ from pathlib import Path
 import pytest
 from trading_max.research.facts import FinancialFacts, FinancialPeriod, MetricObservation
 from trading_max.research.held_funds import FUND_PRICE_DIRECTORY_KEY, FundListingIdentity
-
-from services.api.trading_max_api import research as research_module
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.models import ArtifactInfo, SnapshotManifest
-from services.api.trading_max_api.projections.broker import overlay_live_broker_snapshot
-from services.api.trading_max_api.research import (
+from trading_max_api import research as research_module
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.models import ArtifactInfo, SnapshotManifest
+from trading_max_api.projections.broker import overlay_live_broker_snapshot
+from trading_max_api.research import (
     ResearchLedger,
     _account_holdings,
     _business_day_age,
@@ -22,7 +21,7 @@ from services.api.trading_max_api.research import (
     _next_earnings_date,
     _normalized_earnings_calendar,
 )
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.watchlist import WatchlistStore
 
 
 def _synthetic_accounts() -> dict:
@@ -84,7 +83,7 @@ def _synthetic_accounts() -> dict:
 
 
 def test_held_securities_use_the_current_broker_basis(tmp_path):
-    from services.api.trading_max_api.models import SecuritySearchResult
+    from trading_max_api.models import SecuritySearchResult
 
     store = ArtifactStore(tmp_path)
     watchlist = WatchlistStore(tmp_path)
@@ -144,7 +143,7 @@ def test_held_securities_use_the_current_broker_basis(tmp_path):
 
 
 def test_several_broker_lines_under_one_ticker_name_no_broker_price(tmp_path):
-    from services.api.trading_max_api.models import SecuritySearchResult
+    from trading_max_api.models import SecuritySearchResult
 
     def position(code: str, value: float, price: float, currency: str) -> dict:
         return {
@@ -340,7 +339,7 @@ def test_report_dates_follow_the_exchange_calendar(tmp_path, monkeypatch):
             return just_after_utc_midnight if tz is None else just_after_utc_midnight.astimezone(tz)
 
     monkeypatch.setattr(research_module, "datetime", Frozen)
-    from services.api.trading_max_api.models import SecuritySearchResult
+    from trading_max_api.models import SecuritySearchResult
 
     watchlist = WatchlistStore(tmp_path)
     watchlist.add(
@@ -383,7 +382,7 @@ def test_report_dates_follow_the_exchange_calendar(tmp_path, monkeypatch):
 
 
 def test_lens_quote_names_its_listing_and_exchange_sessions(tmp_path, monkeypatch):
-    from services.api.trading_max_api.models import SecuritySearchResult
+    from trading_max_api.models import SecuritySearchResult
 
     now = datetime(2026, 11, 27, 20, tzinfo=UTC)
 
@@ -554,8 +553,7 @@ def test_overview_projects_one_covered_period(
 @pytest.mark.parametrize("asset_type", ["EQUITY", "ETF"])
 def test_technical_score_projection_preserves_published_values_and_missingness(asset_type):
     from trading_max.research.technical_scoring import technical_score
-
-    from services.api.trading_max_api.projections.research import technical_rows
+    from trading_max_api.projections.research import technical_rows
 
     raw = {
         "ticker": "SYNTHETIC",
@@ -612,7 +610,7 @@ def test_another_issuer_does_not_change_financial_input_version(
 
 @pytest.mark.parametrize("quote_currency", ["GBP", "USD", "", "GBp"])
 def test_research_quote_metadata_and_listing_identity_are_consistent(tmp_path, quote_currency):
-    from services.api.trading_max_api.models import SecuritySearchResult
+    from trading_max_api.models import SecuritySearchResult
 
     store = ArtifactStore(tmp_path)
     watchlist = WatchlistStore(tmp_path)
@@ -949,7 +947,7 @@ def test_market_freshness_uses_business_days() -> None:
 
 
 def test_freshness_falls_back_for_new_artifact_kinds() -> None:
-    from services.api.trading_max_api.models import ArtifactInfo
+    from trading_max_api.models import ArtifactInfo
 
     artifact = ArtifactInfo(
         key="research/new_signal.json",

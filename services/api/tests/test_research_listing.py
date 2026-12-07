@@ -9,8 +9,9 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 from trading_max.infrastructure import shared_market_prices as shared
+from trading_max_api import research_prices
 
-from services.api.tests.test_assistant_insights import (
+from .test_assistant_insights import (
     DATES,
     ResearchPriceSeries,
     SecuritySearchResult,
@@ -21,10 +22,9 @@ from services.api.tests.test_assistant_insights import (
     republish,
     tools,
 )
-from services.api.tests.test_assistant_insights import (
+from .test_assistant_insights import (
     bound as bound,
 )
-from services.api.trading_max_api import research_prices
 
 
 @pytest.mark.parametrize("source", ["live", "live-without-venue", "unverified-alias"])
@@ -71,7 +71,7 @@ def test_london_route_rejects_unverified_or_foreign_prices(bound, monkeypatch, s
 
 
 def test_retained_chart_after_watchlist_replacement(bound):
-    from services.api.trading_max_api.agent.research_tools import PositionArgs, research_position
+    from trading_max_api.agent.research_tools import PositionArgs, research_position
 
     app, _ = distinct_listing_events(bound, london_report=True)
     client = TestClient(app)
@@ -100,7 +100,7 @@ def test_retained_chart_after_watchlist_replacement(bound):
 
 
 def test_archived_trade_sets_position_baseline(bound):
-    from services.api.trading_max_api.agent.research_tools import PositionArgs, research_position
+    from trading_max_api.agent.research_tools import PositionArgs, research_position
 
     (buy,) = broker_markers([("SYNl_EQ", "Market buy", 2, 25)])
     buy.update(ticker="SYN.L", date=DATES[0])
@@ -120,7 +120,7 @@ def test_archived_trade_sets_position_baseline(bound):
 
 
 def test_observed_fund_distribution_qualifies_as_a_moment(bound):
-    from services.api.trading_max_api.agent import insights
+    from trading_max_api.agent import insights
 
     app, manifest, _ = bound
     series = app.state.research.price_series("TEST", manifest, limit=2000)
@@ -233,9 +233,9 @@ def test_shared_close_history_requires_independent_venue_and_currency(
 
 def test_research_readings_reject_foreign_analyst_and_headline_rows(bound):
     from trading_max.research.news import NEWS_KEY
+    from trading_max_api.agent import research_tools
 
-    from services.api.tests.test_pinned_listing import FRIDAY, base_row, feed, publish
-    from services.api.trading_max_api.agent import research_tools
+    from .test_pinned_listing import FRIDAY, base_row, feed, publish
 
     app, manifest, _ = bound
     ticker = "SYN.L"
@@ -276,9 +276,9 @@ def test_research_readings_reject_foreign_analyst_and_headline_rows(bound):
 
 def test_selected_headline_reuses_chart_venue_for_syndicated_identity(bound):
     from trading_max.research.news import NEWS_KEY
+    from trading_max_api.agent import research_tools
 
-    from services.api.tests.test_pinned_listing import FRIDAY, base_row, publish, story
-    from services.api.trading_max_api.agent import research_tools
+    from .test_pinned_listing import FRIDAY, base_row, publish, story
 
     app, before, _ = bound
     ticker = "SYN"
@@ -334,7 +334,7 @@ def test_live_chart_checks_both_legacy_exchange_fields(bound, monkeypatch):
 
 
 def test_warmed_alias_yields_to_verified_live_quote_after_watchlist_change(bound, monkeypatch):
-    from services.api.tests.test_pinned_listing import base_row, publish, put_watch
+    from .test_pinned_listing import base_row, publish, put_watch
 
     app, initial, _ = bound
     bare, ticker = "SYN", "SYN.L"

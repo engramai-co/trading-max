@@ -30,16 +30,16 @@ from pydantic_ai.models import Model, StreamedResponse
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RequestUsage, RunUsage
+from trading_max_api.agent import diagnosis_role
+from trading_max_api.agent import research_tools as prod_research_tools
+from trading_max_api.agent import runtime as agent_runtime
+from trading_max_api.agent import service as agent_service
+from trading_max_api.agent import tools as prod_tools
+from trading_max_api.agent.runtime import build_assistant_agent
+from trading_max_api.agent.service import _context
+from trading_max_api.agent.tools import build_assistant_toolset
+from trading_max_api.credentials import InMemoryCredentialStore
 
-from services.api.trading_max_api.agent import diagnosis_role
-from services.api.trading_max_api.agent import research_tools as prod_research_tools
-from services.api.trading_max_api.agent import runtime as agent_runtime
-from services.api.trading_max_api.agent import service as agent_service
-from services.api.trading_max_api.agent import tools as prod_tools
-from services.api.trading_max_api.agent.runtime import build_assistant_agent
-from services.api.trading_max_api.agent.service import _context
-from services.api.trading_max_api.agent.tools import build_assistant_toolset
-from services.api.trading_max_api.credentials import InMemoryCredentialStore
 from tools import assistant_eval_bench as bench_mod
 from tools import assistant_eval_chat as chat_mod
 from tools import evaluate_assistant as cli_runner

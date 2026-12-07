@@ -8,13 +8,13 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-for import_root in (ROOT, ROOT / "backend" / "src"):
+for import_root in (ROOT, ROOT / "backend" / "src", ROOT / "services" / "api"):
     if str(import_root) not in sys.path:
         sys.path.insert(0, str(import_root))
 
 
 def main() -> int:
-    from services.api.trading_max_api.app import create_app
+    from trading_max_api.app import create_app
 
     parser = argparse.ArgumentParser()
     parser.add_argument(

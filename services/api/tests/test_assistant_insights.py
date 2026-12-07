@@ -22,21 +22,22 @@ from trading_max.analytics.ledger import load_transactions, transaction_marker_r
 from trading_max.portfolio_math import benchmark_comparison, in_range, period_return
 from trading_max.research.held_funds import FUND_PRICES_KEY
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
+from trading_max_api.agent import insights as ins
+from trading_max_api.agent import tools
+from trading_max_api.agent.deps import AssistantDepsFactory
+from trading_max_api.app import create_app
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.config import Settings
+from trading_max_api.credentials import InMemoryCredentialStore
+from trading_max_api.dashboard import build_dashboard_data
+from trading_max_api.dashboard_models import ResearchPriceSeries, ResearchTradeMarker
+from trading_max_api.history_reader import HistoryReader
+from trading_max_api.models import SecuritySearchResult
 
-from services.api.tests.assistant_fixture import DATES, publication
-from services.api.tests.test_assistant_tools import _call
-from services.api.tests.test_dashboard import _measured_day, _publish_day_attribution
-from services.api.trading_max_api.agent import insights as ins
-from services.api.trading_max_api.agent import tools
-from services.api.trading_max_api.agent.deps import AssistantDepsFactory
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import InMemoryCredentialStore
-from services.api.trading_max_api.dashboard import build_dashboard_data
-from services.api.trading_max_api.dashboard_models import ResearchPriceSeries, ResearchTradeMarker
-from services.api.trading_max_api.history_reader import HistoryReader
-from services.api.trading_max_api.models import SecuritySearchResult
+from tools.assistant_fixture import DATES, publication
+
+from .test_assistant_tools import _call
+from .test_dashboard import _measured_day, _publish_day_attribution
 
 
 @pytest.fixture
@@ -2064,7 +2065,7 @@ def test_conflicting_pinned_claims_block_chart_and_lead(bound, monkeypatch, tick
         params={"ticker": ticker, "scope": "cfd", "start": DATES[0], "end": DATES[-1]},
     ).json()
     assert "listing_calendar_unavailable" in result["quality"]["issues"]
-    from services.api.trading_max_api.agent.events import EventArgs, event_data
+    from trading_max_api.agent.events import EventArgs, event_data
 
     deps = app.state.assistant.deps_for_run(None, None)
     for upcoming in (True, False):
@@ -2128,7 +2129,7 @@ def test_held_fund_route_preserves_original_requested_listing(bound, monkeypatch
 
 @pytest.mark.parametrize("upcoming", [True, False])
 def test_news_diagnostics_cannot_overwrite_the_feeds_listing(bound, upcoming):
-    from services.api.trading_max_api.agent.events import EventArgs, event_data
+    from trading_max_api.agent.events import EventArgs, event_data
 
     app, _, _ = bound
     store = app.state.store

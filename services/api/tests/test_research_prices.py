@@ -2,12 +2,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from threading import Event
 
-from services.api.trading_max_api.dashboard_models import ResearchPriceSeries
-from services.api.trading_max_api.research_prices import SecurityPriceHistory
+from trading_max_api.dashboard_models import ResearchPriceSeries
+from trading_max_api.research_prices import SecurityPriceHistory
 
 
 def test_preview_window_retains_genuine_ohlc_and_full_history_indicators():
-    from services.api.trading_max_api.research_prices import price_window
+    from trading_max_api.research_prices import price_window
 
     original = series("TEST")
     point = original.points[0]
@@ -95,8 +95,7 @@ def test_expired_memory_entry_is_refetched(tmp_path, monkeypatch):
 
 def test_short_preview_cannot_poison_full_history_or_indicator_values(tmp_path, monkeypatch):
     import pandas as pd
-
-    from services.api.trading_max_api import research_prices
+    from trading_max_api import research_prices
 
     frame = pd.DataFrame(
         {

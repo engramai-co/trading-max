@@ -4,10 +4,9 @@ import json
 from pathlib import Path
 
 from trading_max.infrastructure import ContentAddressedArtifactStore
-
-from services.api.trading_max_api.models import SecuritySearchResult
-from services.api.trading_max_api.taxonomy_workflow import TaxonomyWorkflowManager
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.models import SecuritySearchResult
+from trading_max_api.taxonomy_workflow import TaxonomyWorkflowManager
+from trading_max_api.watchlist import WatchlistStore
 
 
 class _UnavailableProvider:
@@ -155,7 +154,7 @@ def test_provider_can_retry_a_previous_no_provider_decision(
                 return {"verdict": "create_new", "confidence": 0.9}
             return {"verdict": "no_match", "confidence": 0.9}
 
-    import services.api.trading_max_api.taxonomy_workflow as workflow_module
+    import trading_max_api.taxonomy_workflow as workflow_module
 
     monkeypatch.setattr(workflow_module, "ConfiguredTaxonomyJudge", _Judge)
     manager.execute(

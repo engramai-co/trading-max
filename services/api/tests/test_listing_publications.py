@@ -3,12 +3,13 @@
 import pytest
 from fastapi.testclient import TestClient
 from trading_max.research.news import NEWS_KEY
+from trading_max_api.agent import insights, tools
+from trading_max_api.agent.events import EventArgs, event_data
 
-from services.api.tests.assistant_fixture import DATES
-from services.api.tests.test_assistant_insights import bound as bound
-from services.api.tests.test_listing_entrypoints import publish, raw_row, watch
-from services.api.trading_max_api.agent import insights, tools
-from services.api.trading_max_api.agent.events import EventArgs, event_data
+from tools.assistant_fixture import DATES
+
+from .test_assistant_insights import bound as bound
+from .test_listing_entrypoints import publish, raw_row, watch
 
 
 def technical(app, manifest, ticker, exchange=None, unit="GBP", price=30):

@@ -14,13 +14,12 @@ from trading_max.research import (
     TaxonomyTheme,
     TaxonomyWorkflowDecision,
 )
-
-from services.api.trading_max_api.classification import (
+from trading_max_api.classification import (
     classification_for_profile,
 )
-from services.api.trading_max_api.models import SecuritySearchResult, SnapshotManifest
-from services.api.trading_max_api.security_entity_resolution import WebEntityResolution
-from services.api.trading_max_api.watchlist import (
+from trading_max_api.models import SecuritySearchResult, SnapshotManifest
+from trading_max_api.security_entity_resolution import WebEntityResolution
+from trading_max_api.watchlist import (
     SecuritySearchError,
     SecuritySearchService,
     WatchlistStore,
@@ -35,7 +34,7 @@ def offline_optional_search_sources(monkeypatch):
     def unavailable(*args, **kwargs):
         raise RuntimeError("Synthetic test: SEC unavailable")
 
-    monkeypatch.setattr("services.api.trading_max_api.watchlist.httpx.get", unavailable)
+    monkeypatch.setattr("trading_max_api.watchlist.httpx.get", unavailable)
 
 
 class _OpenFigiResponse:
@@ -273,7 +272,7 @@ def test_security_search_accepts_company_name_or_ticker(
     watchlist = WatchlistStore(tmp_path)
     search = SecuritySearchService(watchlist)
     monkeypatch.setattr(
-        "services.api.trading_max_api.watchlist.httpx.post",
+        "trading_max_api.watchlist.httpx.post",
         lambda *args, **kwargs: _OpenFigiResponse(),
     )
 
@@ -299,7 +298,7 @@ def test_security_search_uses_web_entity_resolution_only_after_empty_provider_se
 
         return _provider_response(kwargs["json"], rows)
 
-    monkeypatch.setattr("services.api.trading_max_api.watchlist.httpx.post", openfigi)
+    monkeypatch.setattr("trading_max_api.watchlist.httpx.post", openfigi)
     search = SecuritySearchService(
         watchlist,
         entity_resolver=lambda _: WebEntityResolution(
@@ -373,7 +372,7 @@ def test_security_search_resolves_alphabet_share_classes_to_one_entity(
             }
 
     monkeypatch.setattr(
-        "services.api.trading_max_api.watchlist.httpx.post",
+        "trading_max_api.watchlist.httpx.post",
         lambda *args, **kwargs: _AlphabetResponse(),
     )
 
@@ -420,7 +419,7 @@ def test_security_search_typo_proposes_a_verified_candidate_without_rewriting_qu
         )
 
     monkeypatch.setattr(
-        "services.api.trading_max_api.watchlist.httpx.post",
+        "trading_max_api.watchlist.httpx.post",
         scripted_post,
     )
 
@@ -443,11 +442,11 @@ def test_security_search_without_index_skips_typo_correction(
         index_path=tmp_path / "missing-index.json",
     )
     monkeypatch.setattr(
-        "services.api.trading_max_api.watchlist.httpx.post",
+        "trading_max_api.watchlist.httpx.post",
         lambda *args, **kwargs: _EmptyOpenFigiResponse(),
     )
     monkeypatch.setattr(
-        "services.api.trading_max_api.watchlist.httpx.get",
+        "trading_max_api.watchlist.httpx.get",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("network unavailable")),
     )
 
@@ -611,7 +610,7 @@ def test_former_company_name_does_not_get_replaced_by_similar_unrelated_company(
 
         return _provider_response(kwargs["json"], rows)
 
-    monkeypatch.setattr("services.api.trading_max_api.watchlist.httpx.post", provider)
+    monkeypatch.setattr("trading_max_api.watchlist.httpx.post", provider)
     result = search.search("microstrategy", limit=3)
 
     assert result.query == "microstrategy"
@@ -634,7 +633,7 @@ def test_multiple_fuzzy_candidates_are_independently_verified(tmp_path, monkeypa
             kwargs["json"], lambda query: [*rows, _candidate_row("NSTRX", "Northstar Inc")]
         )
 
-    monkeypatch.setattr("services.api.trading_max_api.watchlist.httpx.post", provider)
+    monkeypatch.setattr("trading_max_api.watchlist.httpx.post", provider)
     result = search.search("northstr", limit=3)
     assert len(result.results) == 3
     assert result.results[0].ticker == "NSTR"
@@ -669,7 +668,7 @@ def test_unverified_alias_is_not_presented_as_a_match(tmp_path, monkeypatch):
             ),
         )
 
-    monkeypatch.setattr("services.api.trading_max_api.watchlist.httpx.post", provider)
+    monkeypatch.setattr("trading_max_api.watchlist.httpx.post", provider)
     assert search.search("oldbrand").results == []
 
 
@@ -696,7 +695,7 @@ def _recording_provider(requests: list, rows_for_ticker):
 def test_resolved_foreign_issuer_is_verified_through_its_depositary_receipt(tmp_path, monkeypatch):
     requests: list = []
     monkeypatch.setattr(
-        "services.api.trading_max_api.watchlist.httpx.post",
+        "trading_max_api.watchlist.httpx.post",
         _recording_provider(
             requests,
             lambda ticker: (
@@ -724,7 +723,7 @@ def test_resolved_foreign_issuer_is_verified_through_its_depositary_receipt(tmp_
 
 def test_resolved_ticker_for_another_issuer_is_still_rejected(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        "services.api.trading_max_api.watchlist.httpx.post",
+        "trading_max_api.watchlist.httpx.post",
         _recording_provider(
             [], lambda ticker: [_depositary_receipt_row("NSM", "NORTHSTAR MICROCHIP-SP ADR")]
         ),
@@ -763,7 +762,7 @@ def test_depositary_receipt_ticker_search_verifies_without_name_search(tmp_path,
     )
     requests: list = []
     monkeypatch.setattr(
-        "services.api.trading_max_api.watchlist.httpx.post",
+        "trading_max_api.watchlist.httpx.post",
         _recording_provider(
             requests,
             lambda ticker: (
@@ -797,7 +796,7 @@ def test_search_cache_respects_limit_query_text_and_current_watchlist(tmp_path, 
         calls.append(kwargs["json"]["query"])
         return _ScriptedOpenFigiResponse("north", {"data": rows})
 
-    monkeypatch.setattr("services.api.trading_max_api.watchlist.httpx.post", provider)
+    monkeypatch.setattr("trading_max_api.watchlist.httpx.post", provider)
     first = search.search("north", limit=1)
     assert len(first.results) == 1
     store.add(first.results[0])
@@ -827,7 +826,7 @@ def test_stale_equity_index_refresh_uses_wall_clock_and_keeps_offline_fallback(
             raise RuntimeError("Synthetic unavailable provider")
         return _ScriptedOpenFigiResponse("", {"0": {"title": "Newbrand Inc", "ticker": "NEW"}})
 
-    monkeypatch.setattr("services.api.trading_max_api.watchlist.httpx.get", provider)
+    monkeypatch.setattr("trading_max_api.watchlist.httpx.get", provider)
     entries = search._load_equity_index()
     assert entries == [("newbrand inc" if available else "oldbrand inc", "NEW")]
     assert len(calls) == 1
@@ -843,12 +842,12 @@ def test_mapping_rate_limit_is_retryable_and_not_cached_as_no_match(tmp_path, mo
         request = httpx.Request("POST", args[0])
         return httpx.Response(429, request=request)
 
-    monkeypatch.setattr("services.api.trading_max_api.watchlist.httpx.post", limited)
+    monkeypatch.setattr("trading_max_api.watchlist.httpx.post", limited)
     with pytest.raises(SecuritySearchError):
         search.search("northstr")
     assert "northstr" not in search._cache
     monkeypatch.setattr(
-        "services.api.trading_max_api.watchlist.httpx.post",
+        "trading_max_api.watchlist.httpx.post",
         lambda *args, **kwargs: _provider_response(
             kwargs["json"], lambda query: [_candidate_row("NSTR", "Northstar Inc")]
         ),
@@ -872,7 +871,7 @@ def test_provider_brand_name_preserves_separate_share_classes(tmp_path, monkeypa
         ],
     )
     monkeypatch.setattr(
-        "services.api.trading_max_api.watchlist.httpx.post",
+        "trading_max_api.watchlist.httpx.post",
         lambda *args, **kwargs: _provider_response(
             kwargs["json"],
             lambda query: [

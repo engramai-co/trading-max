@@ -29,7 +29,6 @@ from typing import Any, Literal
 
 from pydantic_ai.models import Model
 
-from services.api.tests.assistant_fixture import AS_OF
 from tools.assistant_eval_bench import (
     BENCH_JUDGE_INSTRUCTIONS,
     BENCH_JUDGE_PROMPT_SHA256,
@@ -47,6 +46,7 @@ from tools.assistant_eval_bench import (
 )
 from tools.assistant_eval_chat import run_shared_judge
 from tools.assistant_eval_fixture import WorkspaceProfile
+from tools.assistant_fixture import AS_OF
 
 CalibrationSplit = Literal["tune", "validate"]
 PairProvenance = Literal["r5_verbatim", "r6_review_quote", "r6_reconstructed_slot"]

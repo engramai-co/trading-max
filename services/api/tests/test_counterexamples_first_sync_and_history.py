@@ -14,7 +14,7 @@ from trading_max.application.errors import StageExecutionError
 from trading_max.application.lookthrough_stages import PortfolioLookthroughStage
 from trading_max.application.stages import StageResult
 
-from services.api.tests.counterexample_harness import (
+from .counterexample_harness import (
     CASH_ONLY_COLUMNS,
     FULL_INVEST_COLUMNS,
     FakeSyncClient,
@@ -32,7 +32,7 @@ from services.api.tests.counterexample_harness import (
     snapshot_payload,
     wire_offline_runtime,
 )
-from services.api.tests.independent_money_ledger import replay_invest_or_isa_csv
+from .independent_money_ledger import replay_invest_or_isa_csv
 
 
 @pytest.mark.parametrize(

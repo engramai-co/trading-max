@@ -6,9 +6,8 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 from trading_max.ingestion.cfd_imports import MAX_CFD_IMPORT_BYTES
-
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.config import Settings
+from trading_max_api.app import create_app
+from trading_max_api.config import Settings
 
 
 def _valid_csv() -> bytes:

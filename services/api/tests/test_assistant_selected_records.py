@@ -5,13 +5,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from trading_max.research.news import NEWS_KEY
+from trading_max_api.agent import attribution_role, exposure_role, market_roles, tools
+from trading_max_api.agent.deps import AssistantDepsFactory
+from trading_max_api.agent.roles import role_registry
+from trading_max_api.artifacts import ArtifactStore
 
-from services.api.tests.assistant_fixture import AS_OF, DATES, publication
-from services.api.tests.test_assistant_page_roles import inputs
-from services.api.trading_max_api.agent import attribution_role, exposure_role, market_roles, tools
-from services.api.trading_max_api.agent.deps import AssistantDepsFactory
-from services.api.trading_max_api.agent.roles import role_registry
-from services.api.trading_max_api.artifacts import ArtifactStore
+from tools.assistant_fixture import AS_OF, DATES, publication
+
+from .test_assistant_page_roles import inputs
 
 
 def reader(tmp_path, role_name, context, *, files=None, **artifacts):

@@ -4,8 +4,7 @@ from pathlib import Path
 
 import pytest
 from trading_max.infrastructure.artifacts import ArtifactIntegrityError
-
-from services.api.trading_max_api.artifacts import ArtifactStore
+from trading_max_api.artifacts import ArtifactStore
 
 
 def test_typed_snapshot_is_immutable_and_content_addressed(
@@ -179,8 +178,7 @@ def test_history_download_returns_original_envelope_not_storage_descriptor(
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from trading_max.infrastructure import ContentAddressedArtifactStore
-
-    from services.api.trading_max_api.routes.system import router
+    from trading_max_api.routes.system import router
 
     packed = storage_mode.startswith("packed-")
     storage_mode = storage_mode.removeprefix("packed-")

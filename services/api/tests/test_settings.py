@@ -5,12 +5,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from trading_max.ingestion.brokers.trading212 import Trading212HTTPError
-
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import InMemoryCredentialStore
-from services.api.trading_max_api.routes.settings import _safe_integration_error
+from trading_max_api.app import create_app
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.config import Settings
+from trading_max_api.credentials import InMemoryCredentialStore
+from trading_max_api.routes.settings import _safe_integration_error
 
 
 @pytest.mark.parametrize(
@@ -269,7 +268,7 @@ def test_trading212_candidate_must_be_tested_before_it_can_be_saved(
     typed_fixture(research_root, store)
     credential_store = InMemoryCredentialStore()
     monkeypatch.setattr(
-        "services.api.trading_max_api.routes.settings.Trading212Client.snapshot",
+        "trading_max_api.routes.settings.Trading212Client.snapshot",
         lambda _client: object(),
     )
     app = create_app(
@@ -334,7 +333,7 @@ def test_deepseek_candidate_test_is_non_persistent_and_receipt_is_bound(
     credential_store = InMemoryCredentialStore()
 
     monkeypatch.setattr(
-        "services.api.trading_max_api.routes.settings._check_deepseek_connection",
+        "trading_max_api.routes.settings._check_deepseek_connection",
         lambda **_kwargs: "DeepSeek connectivity check succeeded",
     )
     app = create_app(
@@ -394,7 +393,7 @@ def test_opencode_route_is_tested_saved_and_can_update_policy(
     typed_fixture(research_root, store)
     credential_store = InMemoryCredentialStore()
     monkeypatch.setattr(
-        "services.api.trading_max_api.routes.settings._check_openai_compatible_connection",
+        "trading_max_api.routes.settings._check_openai_compatible_connection",
         lambda **_kwargs: "OpenCode connectivity check succeeded",
     )
     app = create_app(
@@ -492,8 +491,8 @@ def test_concurrent_settings_revision_updates_do_not_overwrite_each_other(
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
-    from services.api.trading_max_api.models import AutomationSettingsUpdate, LLMRoutePolicyUpdate
-    from services.api.trading_max_api.settings import SettingsRepository
+    from trading_max_api.models import AutomationSettingsUpdate, LLMRoutePolicyUpdate
+    from trading_max_api.settings import SettingsRepository
 
     repository = SettingsRepository(tmp_path)
     repository.ensure_automation_preferences(nightly_enabled=False, intraday_enabled=False)
@@ -547,8 +546,8 @@ def test_concurrent_settings_revision_updates_do_not_overwrite_each_other(
 def test_settings_write_returns_its_own_revision(tmp_path, monkeypatch, kind):
     from contextlib import contextmanager
 
-    from services.api.trading_max_api.models import LLMRoutePolicyUpdate, UserProfilePatch
-    from services.api.trading_max_api.settings import SettingsRepository
+    from trading_max_api.models import LLMRoutePolicyUpdate, UserProfilePatch
+    from trading_max_api.settings import SettingsRepository
 
     first = SettingsRepository(tmp_path)
     second = SettingsRepository(tmp_path)

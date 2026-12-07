@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from services.api.trading_max_api.valuation_assumptions import (
+from trading_max_api.valuation_assumptions import (
     ValuationAssumptionsStore,
     ValuationAssumptionsUpsertRequest,
     ValuationScenarioAssumptions,

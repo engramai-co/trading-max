@@ -1,4 +1,4 @@
-from services.api.trading_max_api.security_search_matching import (
+from trading_max_api.security_search_matching import (
     company_key,
     index_candidates,
     match_score,

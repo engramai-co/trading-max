@@ -11,9 +11,9 @@ import pytest
 from pydantic_ai.messages import ModelResponse, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from pydantic_ai.usage import RunUsage
+from trading_max_api.credentials import InMemoryCredentialStore
+from trading_max_api.llm_routing import LLMRouteError
 
-from services.api.trading_max_api.credentials import InMemoryCredentialStore
-from services.api.trading_max_api.llm_routing import LLMRouteError
 from tools import evaluate_assistant as runner
 from tools.assistant_eval_cases import SCENARIOS, Scenario, Tool, fixture_store
 from tools.assistant_eval_checks import (

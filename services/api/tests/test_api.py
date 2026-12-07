@@ -7,18 +7,17 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 from trading_max.analytics.account_review import build_account_review
-
-from services.api.trading_max_api import app as app_module
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.assistant_settings import ASSISTANT_CONSENT_REVISION
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import InMemoryCredentialStore
-from services.api.trading_max_api.models import SecuritySearchResult
-from services.api.trading_max_api.provider_runtime import ProviderRuntimeError
-from services.api.trading_max_api.research import ResearchLedger
-from services.api.trading_max_api.typed_analysis import TypedAnalysisManager
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api import app as app_module
+from trading_max_api.app import create_app
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.assistant_settings import ASSISTANT_CONSENT_REVISION
+from trading_max_api.config import Settings
+from trading_max_api.credentials import InMemoryCredentialStore
+from trading_max_api.models import SecuritySearchResult
+from trading_max_api.provider_runtime import ProviderRuntimeError
+from trading_max_api.research import ResearchLedger
+from trading_max_api.typed_analysis import TypedAnalysisManager
+from trading_max_api.watchlist import WatchlistStore
 
 
 def _fixture_watchlist(data_root: Path) -> WatchlistStore:
