@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -536,7 +537,10 @@ def test_cross_channel_publish_does_not_mask_stale_empty_partial_or_404_sources(
     assert macro_lines["ons-cancelled"].status == "never_succeeded"
     assert macro_lines["ons-cancelled"].failed is True
 
-    app = create_app(settings, credential_store=InMemoryCredentialStore())
+    app = create_app(
+        replace(settings, deployment_mode="personal_tailnet"),
+        credential_store=InMemoryCredentialStore(),
+    )
     with TestClient(app) as client:
         plain_payload = client.get("/health").json()
         assert "dataFreshness" not in plain_payload
