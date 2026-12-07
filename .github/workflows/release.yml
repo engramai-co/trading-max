@@ -104,6 +104,7 @@ jobs:
           git fetch origin main --no-tags
           release_commit="$(git rev-list -n 1 "$RELEASE_TAG")"
           git merge-base --is-ancestor "$release_commit" origin/main
+          npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
           uv run ruff check backend services/api tools deploy/macos/*.py deploy/local/install-macos-service.py
           uv run ruff format --check backend services/api tools deploy/macos/*.py deploy/local/install-macos-service.py
           uv run pytest services/api/tests backend/tests
