@@ -198,3 +198,53 @@ codebase-wide modernization.
 - Rebuilding daily values replays the retained broker rows. Keep that check's
   tolerance equal to the snapshot check's; a stricter replay turns a few pence
   of drift into a failure of every account update.
+
+## Code comments
+
+- Do not add code comments. Express intent with clear names, types, tests, and
+  ADRs under [`docs/adr/`](docs/adr/README.md).
+- Every existing comment is a Tautology, Stale, Excuse, or Decision Record:
+  delete Tautology and Stale; delete Excuse and file the hack for fixing; move
+  Decision Record into an ADR.
+- Bare tool directives and file-header licence lines are allowed (shebang, PEP 263
+  encoding, `noqa`, `type: ignore`, `pyright:`, `mypy:`, `pragma: no cover`,
+  `fmt:`, `isort:`, `ruff:`, `pylint:`, `eslint-disable*`/`eslint-enable`,
+  `@ts-expect-error`, `/// <reference`, `prettier-ignore`, `c8`/`istanbul ignore`,
+  bundler magic comments, `shellcheck`, and SPDX/licence headers). Trailing
+  explanations on directives (such as `# noqa: E501 because ...`,
+  `# type: ignore[attr-defined] legacy`, `// eslint-disable-next-line rule -- reason`,
+  or `// @ts-expect-error reason`) are counted as comments.
+- [`tools/check_comments.py`](tools/check_comments.py) enforces a per-file
+  ratchet against [`tools/comment-baseline.json`](tools/comment-baseline.json):
+  counts may only go down, new files must have zero, stale baselines fail
+  until lowered with `uv run python tools/check_comments.py --update-baseline`
+  (which refuses increases and new commented files), and CI also checks the
+  baseline directly against the trusted base commit (`tools/comment-baseline.json`
+  at the PR target branch head or previous `main` head) via `--base-ref`.
+- Use the `/delete-comment` skill
+  ([`.agents/skills/delete-comment/SKILL.md`](.agents/skills/delete-comment/SKILL.md))
+  to clean up comments one area at a time.
+
+## Repository layout and boundaries
+
+Owner decision Q42 (7 December 2026): keep a single repository for Trading Max;
+`trading-max-ops` stays a separate repository.
+
+- **Today:** `backend/` and `services/api/` form the Hub, `apps/web` is the web
+  client, `contracts/openapi.json` is the API contract, and `apps/desktop` is
+  retired and frozen.
+- **Target:** `hub/backend` and `hub/api` (moved later, not before the planned
+  step), `contracts/`, `apps/web`, `apps/ios` (new iOS code goes here from the
+  start), and `admin/` (operations dashboard, probes, and weekly email).
+- **`admin/` isolation:** independent `pyproject.toml` and `uv.lock`, deployed
+  and run separately on the OVH VPS; it may depend only on `contracts/` and must
+  never import `trading_max` or Hub internals.
+- **Web client boundary:** `apps/web` must not gain new privileged access to the
+  Hub and is moving to per-browser device sessions.
+
+## Documentation
+
+- Keep documentation short and true to the code.
+- Update the affected docs in the same pull request as the behaviour change.
+- Record durable, non-obvious decisions as four-digit ADRs under
+  [`docs/adr/`](docs/adr/README.md).

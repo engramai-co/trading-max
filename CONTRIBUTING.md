@@ -88,6 +88,7 @@ uv run python tools/generate_openapi.py --check
 uv run python tools/check_repository_hygiene.py
 uv run python tools/check_release_readiness.py
 uv run python tools/check_documentation.py
+uv run python tools/check_comments.py
 uv run python tools/check_version_consistency.py
 uv run python tools/check_changelog_entry.py --expected "$(tr -d '[:space:]' < VERSION)"
 ```
