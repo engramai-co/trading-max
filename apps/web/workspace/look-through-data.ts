@@ -44,7 +44,6 @@ const nameCollator = new Intl.Collator();
 
 type SchedulerLike = { yield?: () => Promise<void> };
 
-/** Yields to the main thread using scheduler.yield() when available, or a timer fallback. */
 export function yieldToMain(): Promise<void> {
   const schedulerObj = (globalThis as { scheduler?: SchedulerLike }).scheduler;
   if (typeof schedulerObj?.yield === "function") {
@@ -53,15 +52,10 @@ export function yieldToMain(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-/** Normalizes country names to canonical ISO keys matching filter totals ("Taiwan" / "Taiwan Region"). */
 export function lookthroughCountryKey(name: string | null | undefined) {
   return countryCode(name) ?? name ?? "";
 }
 
-/**
- * Prepares per-position search strings, cached labels, unique filter options and stable keys
- * once per snapshot/locale change instead of on every render or keystroke.
- */
 export function prepareLookthroughPositions(
   positions: LookthroughPosition[],
   locale: Locale,
@@ -168,7 +162,6 @@ export function prepareLookthroughPositions(
   return { items, sectors, countries };
 }
 
-/** Sorts prepared rows without mutating the source array. */
 export function sortPreparedPositions(
   items: PreparedLookthroughRow[],
   sort: LookthroughSort,
@@ -197,7 +190,6 @@ function matchesRow(
   return query === "" || row.searchText.includes(query);
 }
 
-/** Filters sorted prepared rows synchronously, preserving relative sort order. */
 export function filterPreparedPositions(
   items: PreparedLookthroughRow[],
   criteria: LookthroughFilterCriteria,

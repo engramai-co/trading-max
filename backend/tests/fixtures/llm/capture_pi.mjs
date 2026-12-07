@@ -1,5 +1,3 @@
-// Historical recorder. Run from the repository root with the previous
-// synthesis/_pi/complete.mjs and its locked dependencies present (Pi 0.86.1).
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
@@ -124,8 +122,6 @@ for (const [provider, [baseUrl, ids]] of Object.entries(models)) {
         stop:response.message.stopReason,
         parts:response.message.content.map(({type,text,name,id,thoughtSignature,arguments:args})=>({type,text,name,id,thoughtSignature,arguments:args})),
       };
-      // The only response content replayed by the historical resolver is the
-      // assistant turn; usage pricing and wall-clock timestamps are not inputs.
       if (sent.messages[1]?.role === "assistant") {
         const {role, content, model, provider} = sent.messages[1];
         sent.messages[1] = {role, content, model, provider, timestamp:1};

@@ -20,7 +20,6 @@ export type ModelReading = {
   busy: boolean;
 };
 
-// The reading also stacks inside a narrow App or pinned index column.
 const readoutLayout = [
   "mx-valuation-readout grid grid-cols-[repeat(2,minmax(0,1fr))_minmax(min-content,1fr)]",
   "[&>.mx-metric]:min-w-0 [&>.mx-metric]:px-[18px]",
@@ -39,7 +38,6 @@ const readoutLayout = [
   "[@container_research-reading_(max-width:39rem)]:[&>.mx-metric]:py-[8px]",
   "[@container_research-reading_(max-width:39rem)]:[&>.mx-metric:not(:first-child)]:[border-inline-start:0]",
   "[@container_research-reading_(max-width:39rem)]:[&>.mx-metric:not(:first-child)]:[border-block-start:1px_solid_var(--border)]",
-  // Centre the wrapped reverse label without making the row follow its baseline.
   "[@container_research-reading_(max-width:39rem)]:[&>.mx-metric:nth-child(2)]:items-center",
   "[@container_research-reading_(max-width:39rem)]:[&>.mx-metric:nth-child(2)_:is(.mx-metric-label,.mx-metric-note)]:min-h-[2lh]",
   "[@container_research-reading_(max-width:39rem)]:[&_.mx-metric-note]:col-span-full",
@@ -83,7 +81,6 @@ function RevenueReading({ result, retry, refreshing }: { result: Preview } & Ref
       {result.reverseReason === "positive-target-and-multiple-required" &&
         <span className="mx-reverse-status block">{t("利润率与倍数须为正", "Margin and multiple must be positive")}</span>}
       <span className="mx-reverse-feedback grid [&>span]:[grid-area:1/1]">
-        {/* Keep the retry footprint and its focus until focus moves to the reading. */}
         {(showRetry || attempt === "complete") &&
           <span className="mx-reverse-status block data-settled:not-focus-within:invisible" role={showRetry ? "alert" : undefined} data-settled={!showRetry || undefined}>
             {t("未能按最新价格重算", "Not revalued at the latest price")}{" "}
@@ -142,7 +139,6 @@ export function ValuationReadout({ data, preview, reading, retry, refreshing, wi
   const history = data.trailingPeHistory;
   const latest = history?.points.at(-1);
   const latestEps = latest?.earningsIndex == null ? undefined : history?.earnings[latest.earningsIndex]?.eps;
-  // A withheld multiple or nonpositive EPS has no P/E, unlike a missing close.
   const notMeaningful = Boolean(latest?.notMeaningful) || (latestEps != null && latestEps <= 0);
   const rank = history?.distribution?.latestPercentile;
   const result = reading?.result ?? preview;

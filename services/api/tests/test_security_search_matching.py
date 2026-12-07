@@ -24,8 +24,6 @@ def test_common_legal_and_share_class_suffixes_do_not_affect_name_comparison():
 
 
 def test_listing_name_names_issuer_through_listing_forms_contractions_and_width_cuts():
-    # Synthetic OpenFIGI-style names. A depositary receipt cut to the width limit
-    # drops trailing words or ends with a cut word.
     assert same_issuer(
         "NORTHSTAR MICROCHIP-SP ADR", "Northstar Microchip Manufacturing Company Limited"
     )
@@ -40,12 +38,9 @@ def test_listing_name_names_issuer_through_listing_forms_contractions_and_width_
 
 
 def test_listing_name_does_not_turn_a_related_or_similar_issuer_into_identity():
-    # A legal form shows the listing name was not cut, so missing words differ.
     assert not same_issuer("NORTHSTAR BANCO SA-SPON ADR", "Northstar Banco (Chile) S.A.")
-    # A short name had room for the next word.
     assert not same_issuer("NORTHSTAR CAPITAL", "Northstar Capital Lending Fund")
     assert not same_issuer("NORTHSTAR CO/THE", "Northstar Consolidated, Inc.")
-    # A shared generic word is not enough, and listings never add words.
     assert not same_issuer("NEW HOLDINGS INC-ADR", "Newbrand Holdings Inc.")
     assert not same_issuer("NORTHSTAR NEWBRAND PARTNERS PLC", "Northstar Inc.")
     assert not same_issuer("DIFFERENT COMPANY INC", "Newbrand Inc")

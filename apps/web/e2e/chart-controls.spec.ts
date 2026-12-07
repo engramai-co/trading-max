@@ -67,7 +67,6 @@ test.describe("chart evidence and fullscreen", () => {
     expect(lines.length).toBeLessThan(observations.length);
     expect(csv).not.toContain(observations[9].at);
     expect(csv).toContain("after-missing-observation");
-    // Mobile WebKit can preview generated images instead of emitting a native download event.
     if (!test.info().project.use.isMobile) {
       const sampleCorner = async (pngBytes: Buffer) => page.evaluate(async (bytes) => {
         const blob = new Blob([new Uint8Array(bytes)], { type: "image/png" });
@@ -236,15 +235,12 @@ test.describe("chart evidence and fullscreen", () => {
     await page.goto("/research?ticker=AAPL&view=analyst");
     await page.getByRole("heading", { name: "Quarterly EPS", exact: true }).scrollIntoViewIfNeeded();
     const chart = page.getByRole("group", { name: "Reported and estimated quarterly EPS" });
-    // The live region sits beside the plot frame, inside the chart's host.
     const reading = chart.locator("xpath=../../..").locator("[data-chart-reading]");
     await expect(chart).toHaveAttribute("data-tm-chart-ready", "true");
-    // Reported leads; the surprise is signed with the typographic minus and no currency.
     await expect(reading).toContainText("Reported 2.25");
     await expect(reading).toContainText("Surprise +0.25");
     await chart.press("Home");
     await expect(reading).toContainText("Surprise \u22120.75");
-    // Desktop shows the card at the top of the plot; phones read in the strip above it.
     const popup = isMobile ? page.locator(".mx-chart-strip") : chart.locator("..").locator(".mx-chart-popup");
     await expect(popup).toBeVisible();
     await expect(popup).toContainText("Surprise\u22120.75");
@@ -297,7 +293,6 @@ test.describe("chart evidence and fullscreen", () => {
 
     await verifyRoundTrip();
 
-    // Open fullscreen, zoom in, close, and verify inline tab order and zoom both survive.
     await open.click();
     const full = page.getByRole("dialog");
     await expect(full).toBeVisible();
@@ -308,7 +303,6 @@ test.describe("chart evidence and fullscreen", () => {
 
     await verifyRoundTrip();
 
-    // Preserved zoom still limits exported CSV records inline after closing fullscreen.
     await more.click();
     const csvReady = page.waitForEvent("download");
     await page.getByRole("menuitem", { name: "Export CSV" }).click();

@@ -80,8 +80,6 @@ def _cohort(profile: FundShareClass) -> tuple[str, str, str, str] | None:
     ):
         return None
     benchmark = _text(profile.index_name or "")
-    # Family aliases are only a scope gate; they must never join different
-    # price, net, gross, capped, ESG, or otherwise distinct benchmark variants.
     family = issuer_benchmark_id(profile.index_name)
     allowed = (
         family in SUPPORTED_BENCHMARKS
@@ -158,7 +156,6 @@ def _ranks(target: ETFPeer, peers: list[ETFPeer], today: date) -> dict[str, ETFP
             and comparison[0] == basis
         ]
         if comparable:
-            # Rank the raw number, without implying higher is always better.
             position = sum(
                 0.5 if other == value else float(other < value) for _, other in comparable
             )
@@ -189,7 +186,6 @@ def project_peers(
         reading = held.get(identity)
         size = profile.share_class_size
         difference = tracking(profile, today)
-        # Generic benchmark names alone do not identify a gross/net variant.
         is_total_return = any(word in key[0].split() for word in ("net", "gross"))
         row = ETFPeer(
             isin=identity,

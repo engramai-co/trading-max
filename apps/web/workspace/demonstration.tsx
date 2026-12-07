@@ -12,7 +12,6 @@ export function useDemonstration() {
   return useContext(Demonstration);
 }
 
-/** Synthetic fixtures are fixed at their as-of date and never await a refresh. */
 export function DemoAsOf({ date }: { date?: string | null }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();

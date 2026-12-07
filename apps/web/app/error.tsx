@@ -35,7 +35,6 @@ export default function ErrorPage() {
             <div className="flex flex-wrap items-center gap-mx-md">
               <Button loading={reloading} loadingLabel={loadingLabel} onClick={() => {
                 setReloading(true);
-                // A component reset reuses the failed reads from this document's QueryClient.
                 window.location.reload();
               }}>{t("重新加载", "Reload page")}</Button>
               <Link href={overviewFailed ? "/holdings" : "/"} data-slot="button" className={buttonVariants({ variant: "secondary" })}>

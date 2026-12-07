@@ -98,7 +98,7 @@ def test_packed_cache_is_bounded_and_keeps_claims_and_source_identity(tmp_path, 
         assert read(key) == items[key]
         assert cache.bytes <= 200 and len(cache.entries) <= 2
     read("json/0")
-    assert reads.count("json/0") == 3  # Original read, bad size claim, then eviction.
+    assert reads.count("json/0") == 3
 
     source = pool.source("json/0")
     before = source.stat()
@@ -207,7 +207,6 @@ def test_chunk_read_error_distinguishes_unreadable_storage_from_absence_and_corr
         with pytest.raises(ChunkReadError) as loose_err:
             verified_chunks.read_verified(loose, len(raw), digest)
         assert isinstance(loose_err.value.__cause__, PermissionError)
-        # Unreadable loose chunk must NOT fall back to the pack copy.
         with pytest.raises(ChunkReadError):
             verified_chunks.read_packable_chunks(
                 [(loose, len(raw), digest, key)], pool, max_bytes=4096
@@ -217,7 +216,6 @@ def test_chunk_read_error_distinguishes_unreadable_storage_from_absence_and_corr
     finally:
         loose.chmod(0o600)
 
-    # Corrupt gzip or checksum mismatch raises plain ValueError, not ChunkReadError.
     loose.write_bytes(b"not-valid-gzip")
     with pytest.raises(ValueError) as bad_gzip_err:
         verified_chunks.read_verified(loose, len(raw), digest)
@@ -227,7 +225,6 @@ def test_chunk_read_error_distinguishes_unreadable_storage_from_absence_and_corr
     with pytest.raises(ValueError, match="checksum"):
         verified_chunks.read_verified(loose, len(raw), digest)
 
-    # Genuine absence (ENOENT) falls through to pack, and absent pack raises plain ValueError.
     loose.unlink()
     assert (
         verified_chunks.read_packable_chunks(
@@ -243,7 +240,6 @@ def test_chunk_read_error_distinguishes_unreadable_storage_from_absence_and_corr
     assert not isinstance(missing_err.value, ChunkReadError)
     assert isinstance(missing_err.value.__cause__, FileNotFoundError)
 
-    # Unreadable pack file raises ChunkReadError.
     pack_path = pool.source(key)
     pack_path.chmod(0o000)
     try:
@@ -257,7 +253,6 @@ def test_chunk_read_error_distinguishes_unreadable_storage_from_absence_and_corr
     finally:
         pack_path.chmod(0o600)
 
-    # Missing pack index with sealed packs raises PackIndexMissingError (subclass of ValueError).
     pool.close()
     pool.index.unlink()
     with pytest.raises(PackIndexMissingError, match="rebuild"):

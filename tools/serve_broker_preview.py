@@ -94,7 +94,6 @@ def refresh_broker_inputs(state: Path, *, quote_loader=live_quote) -> dict:
         payload["market_quote_times"] = {symbol: quote["as_of"] for symbol, quote in quotes.items()}
         snapshot_from_payload(profile, "demo", payload)
         updated[profile] = payload
-    # Validate every quote and both accounts before writing any new broker input.
     for profile, payload in updated.items():
         ManagedAccountStore(profile, data_root=state / "trading212").write_snapshot(payload)
     return {
@@ -157,7 +156,6 @@ def main() -> None:
         embedded_worker=False,
         llm_provider="deepseek",
         allowed_origins=(f"http://127.0.0.1:{args.web_port}",),
-        # Like a running service: sector boards follow the research schedule.
         sector_monitor_enabled=True,
     )
     app = create_app(settings, credential_store=InMemoryCredentialStore())

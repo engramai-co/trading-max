@@ -70,9 +70,6 @@ def completed_prices(
     )
     close = close * split.shift(-1, fill_value=1).iloc[::-1].cumprod().iloc[::-1]
     ends = frame.index + pd.Timedelta(seconds=seconds)
-    # Short final bars finish at the exchange's actual session close, including
-    # early-close sessions. When a provider omits its calendar, use the full
-    # interval conservatively, never a not-yet-complete closing price.
     for start, end in bar_sessions or sessions:
         inside = (frame.index >= start) & (frame.index < end) & (ends > end)
         ends = ends.where(~inside, end)
@@ -99,7 +96,6 @@ class CachedIntradayPriceLoader:
         memo = (symbol, start.isoformat(), end.isoformat(), interval)
         if memo in self.memory:
             return self.memory[memo]
-        # Regular-only cache entries cannot establish extended-hours coverage.
         key = hashlib.sha256(f"{symbol}:{interval}:extended-v2".encode()).hexdigest()[:24]
         path = self.root / f"{key}.json"
         cached: dict[str, Any] = {}
@@ -156,8 +152,6 @@ class CachedIntradayPriceLoader:
                                 .itertuples(index=False, name=None)
                                 if a < b
                             )
-                # A newly effective split changes the provider's historical
-                # price basis. Refresh the complete retained window before merge.
                 if (
                     not old.empty
                     and pd.to_numeric(
@@ -226,9 +220,6 @@ def _marks(prices: IntradayPrices, timeline: pd.DatetimeIndex) -> pd.Series:
     if prices.sessions:
         in_session = pd.Series(False, index=timeline)
         for start, end in prices.sessions:
-            # A market opens at its actual start, not when its first complete
-            # hourly bar arrives. Otherwise Friday's close can pass as fresh
-            # for the first hour of Monday's trading.
             in_session |= (timeline >= start) & (timeline <= end)
         first = min(a for a, _ in prices.sessions).normalize()
         last = max(b for _, b in prices.sessions).normalize() + pd.Timedelta(days=1)
@@ -236,8 +227,6 @@ def _marks(prices: IntradayPrices, timeline: pd.DatetimeIndex) -> pd.Series:
         ends = pd.to_datetime(sorted({end for _, end in prices.sessions}), utc=True)
         last_close = pd.Series(ends, index=ends).reindex(timeline, method="ffill")
         close_is_covered = stamps >= last_close - pd.Timedelta(seconds=prices.cadence_seconds * 2)
-        # Weekend/holiday carry requires a quote near the latest session's
-        # close. A missing trading day must not become a valid overnight mark.
         valid |= ~in_session & covered & close_is_covered & (age <= 4 * 86400)
     for start, end, maximum_age in prices.freshness_windows:
         inside = (timeline >= start) & (timeline <= end)
@@ -270,8 +259,6 @@ def _combined_marks(
             for p in available
         ]
     )
-    # Fine bars win ties; an older hourly mark can never replace a newer fine
-    # mark just because it has a more permissive freshness allowance.
     observations = observations[~observations.index.duplicated(keep="last")].sort_index()
     combined = IntradayPrices(
         observations["close"],
@@ -284,9 +271,6 @@ def _combined_marks(
     )
     values = _marks(combined, timeline)
     precision = observations["cadence"].reindex(timeline, method="ffill").fillna(3600).astype(int)
-    # When hourly history is available, its existing two-bar allowance remains
-    # the fallback budget, but it uses the newest known price. Report that
-    # coarser budget for fine observations older than two fine bars.
     age = (pd.Series(timeline, index=timeline) - _mark_times(combined, timeline)).dt.total_seconds()
     precision = precision.where(age <= precision * 2, combined.cadence_seconds)
     return values, currency, precision
@@ -424,9 +408,6 @@ def reconstruct_intraday_account(
                         1.35
                     ):
                         continue
-                # A provider can reuse a ticker for another security. Where
-                # fills overlap the quote window, compare the nominal quote
-                # in the ledger's currency, allowing ordinary intrabar moves.
                 trades = rows[rows["Time"].between(start, end) & rows["TradePrice"].gt(0)]
                 if not trades.empty and provider_currency == quote_currency:
                     comparable = native.reindex(pd.DatetimeIndex(trades["Time"]), method="ffill")

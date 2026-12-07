@@ -17,8 +17,6 @@ export const metadata: Metadata = {
     template: "%s · Trading Max",
   },
   description: "Portfolio analytics and investment research.",
-  // iOS ignores SVG touch icons and reads the home-screen title from this metadata. Declaring icons here
-  // replaces the file-based app/icon.svg link, so the browser icon is listed explicitly too.
   icons: {
     icon: [{ url: "/icon.svg", type: "image/svg+xml", sizes: "any" }],
     apple: [{ url: "/brand/trading-max-apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
@@ -36,7 +34,6 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-// The shell's sticky chrome, document scrollport and jump targets share these dimensions.
 const shellScrollClass = [
   "[--mx-action-size:40px] pointer-coarse:[--mx-action-size:44px] motion-reduce:scroll-auto",
   "[--shell-safe-top:env(safe-area-inset-top,0px)] [--shell-safe-right:env(safe-area-inset-right,0px)] [--shell-safe-bottom:env(safe-area-inset-bottom,0px)] [--shell-safe-left:env(safe-area-inset-left,0px)]",
@@ -45,7 +42,6 @@ const shellScrollClass = [
   "has-[.mx-app]:[scroll-padding-block:var(--shell-topbar-height)_var(--shell-dock-clearance)]",
   "dock-viewport:[--shell-topbar-height:calc(64px+var(--shell-safe-top))] dock-viewport:[--mx-mobile-dock-height:68px] dock-viewport:[--shell-dock-clearance:max(var(--shell-measured-dock-height,0px),calc(var(--mx-mobile-dock-height)+var(--shell-safe-bottom)))]",
   "landscape-dock:[--mx-mobile-dock-height:48px]",
-  // A portal menu keeps the sticky bar and its anchor visible while focus is inside the menu.
   "landscape-dock:[&:not([data-desktop-chrome=overlay],:has(.mx-topbar-more[aria-expanded=true])):has(.mx-topbar[data-scroll-down]:not(:focus-within))]:[--shell-sticky-height:0px]",
   "data-[desktop-chrome=overlay]:[--shell-topbar-height:28px]",
   "data-[desktop-chrome=overlay]:has-[.mx-desktop-app_.mx-topbar_:is(.mx-assistant-trigger,.mx-tag)]:[--shell-topbar-height:69px]",
@@ -67,8 +63,6 @@ export default async function RootLayout({
       {...colorSchemeHtmlProps}
     >
       <head>
-        {/* React hoists and matches meta elements by content. Keep the paint-time
-            hints outside that reconciliation so hydration cannot duplicate them. */}
         <noscript dangerouslySetInnerHTML={{
           __html: `<meta name="color-scheme" content="light dark"><meta name="theme-color" content="${THEME_COLOR_BY_SCHEME.dark}">`,
         }} />

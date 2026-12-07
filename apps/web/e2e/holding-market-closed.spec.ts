@@ -41,7 +41,6 @@ async function syntheticHoldings(page: Page, snapshot: typeof lens = lens) {
   });
 }
 
-/** A phone Holdings summary for one holding worth `value` with an unrealised result of `pnl`. */
 async function summaryOf(page: Page, value: number, pnl: number, width: number) {
   const holding: Holding = { ...us, quantity: 200, currentValueGbp: value, costGbp: value - pnl, pnlGbp: pnl, pnlPct: pnl / (value - pnl), allocationPct: 1 };
   await syntheticHoldings(page, {
@@ -83,7 +82,6 @@ test.describe("the phone Holdings summary", () => {
 
   test("keeps a figure wider than the whole line inside the summary", async ({ page }) => {
     const { grid, figures } = await summaryOf(page, 24389660, -12351119.19, 320);
-    // Enlarged text on the narrowest phone: the figure wraps inside its box rather than running past the panel.
     await page.addStyleTag({ content: ".mx-holdings-summary .mx-number { font-size: 40px !important; }" });
     const bounds = (await grid.boundingBox())!;
     for (const figure of await figures.all()) {
@@ -462,7 +460,6 @@ test("Direct holdings print beyond the mounted representation's screen breakpoin
   await page.goto("/holdings");
   const mounted = page.locator(isMobile ? ".mx-mobile-holdings.mx-holdings-active" : ".mx-desktop-holdings.mx-holdings-active");
   await expect(mounted).toContainText("SYNUK");
-  // Printing changes the CSS viewport while the screen's mounted representation stays the same.
   await mounted.evaluate((element) => {
     const copy = element.cloneNode(true) as HTMLElement;
     copy.dataset.printProbe = "";

@@ -22,7 +22,6 @@ export function researchLensQuery(
     ),
     staleTime: view === "technical" && detail === "seasonality" && revision ? Infinity : 60_000,
     retry: (count, error) => count < 1 && !isReadTimeout(error),
-    // A refresh can retain the same security, lens, detail and access tier.
     placeholderData: (previous, query) =>
       query?.queryKey[2] === view && query.queryKey[3] === detail && (query.queryKey[5] === "preview") === preview
         ? previousForIdentity(previous, previous?.ticker, ticker) : undefined,

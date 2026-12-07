@@ -1,6 +1,5 @@
 type Anchor = {date: string; number: number; x: number; high: number};
 
-// Three 18px markers and their hit areas fit above a candle at the plot ceiling.
 export const markerHeadroom = 80;
 
 export function placeMarkers(points: Anchor[], height: number) {

@@ -47,8 +47,6 @@ _TRANSACTION_TYPES = {
     "adjustment": "Adjustment",
 }
 
-# Exact broker headings are retained in provenance.  Aliases are only used to
-# resolve canonical fields so parsing never depends on column position.
 _HEADERS: dict[str, tuple[str, ...]] = {
     "record_type": ("Record Type",),
     "occurred_at": ("Date (UTC)", "Time (UTC)"),
@@ -563,8 +561,6 @@ def _notional_account_currency(
         return notional
     if exchange_rate is None or exchange_rate == 0:
         return None
-    # Trading 212 exports quote Exchange rate as instrument-currency units per
-    # account-currency unit (for example USD per GBP), hence division.
     return notional / exchange_rate
 
 
@@ -794,8 +790,6 @@ def _parse_event(
         ),
         "info": _normalized_optional(_row_value(row, lookup, "info")),
     }
-    # A missing tax value does not prove there was no withholding. The
-    # exported net amount is authoritative; a zero tax also proves net=gross.
     if (
         record_type == "Dividend adjustment"
         and values["dividend_net"] is None
@@ -934,7 +928,6 @@ def _event_economic_identity(event: CfdEvent) -> tuple[Any, ...]:
             event.embedded_overnight_interest,
             event.embedded_dividend_adjustment,
         )
-    # Unkeyed standalone events use all economic fields in event_id itself.
     return (*common, event.event_id)
 
 
@@ -1851,8 +1844,6 @@ def _allocate_costs(
 
 
 def _event_fx(event: CfdEvent, resolver: FxResolver | None) -> FxQuote | None:
-    # Broker Exchange rate is instrument units per account unit. It proves an
-    # account/GBP rate only if that instrument is denominated in pounds/pence.
     rate = None
     if event.exchange_rate is not None and event.exchange_rate > 0:
         instrument_currency = normalized_currency(event.instrument_currency)
@@ -1874,8 +1865,6 @@ def _gbp(amount: Decimal | None, quote: FxQuote | None) -> Decimal | None:
     converted = quote.to_gbp(amount)
     if quote.currency in {"GBP", "GBX"}:
         return converted
-    # A fixed sub-penny precision makes converted money add exactly independent
-    # of bucket order. Raw native amounts and the rate remain in provenance.
     return _gbp_precision(converted)
 
 
@@ -1949,8 +1938,6 @@ def analyse_cfd_ledger(
         and None
         in (item.closed_after_fx_gbp, item.overnight_interest_gbp, item.dividend_adjustment_gbp)
     }
-    # Convert all slices at the charge's timestamp, retaining any final decimal
-    # residual in the final slice so GBP allocation sums exactly to that event.
     for event_id in dict.fromkeys(share.event_id for share in shares):
         event_shares = [share for share in shares if share.event_id == event_id]
         total_gbp = _gbp(_cost_amount(native_by_id[event_id]), quotes[event_id])

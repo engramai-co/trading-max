@@ -1,6 +1,3 @@
-/** LTTB chooses silhouette points. An additional high and low per bucket,
- * segment endpoints and named anchors preserve extremes and evidence. Raw
- * observations remain with the caller for readout, risk maths and export. */
 export function sampleLine<T>(
   points: readonly T[],
   width: number,
@@ -13,8 +10,6 @@ export function sampleLine<T>(
   const sampled: T[] = [];
   for (let start = 0; start < points.length;) {
     if (value(points[start]) == null) {
-      // One null is enough to break a stroke. Known gap connectors separately
-      // retain their exact endpoints; additional nulls supply no observations.
       sampled.push(points[start++]);
       while (start < points.length && value(points[start]) == null) start++;
       continue;

@@ -465,8 +465,6 @@ def main() -> int:
     )
 
     if args.preserve_credentials:
-        # Upgrades preserve host preferences while correcting only the
-        # loopback/authentication and external-state aliases used by services.
         normalized = {
             "TRADING_MAX_DATA_ROOT",
             "TRADING_MAX_API_TOKEN",

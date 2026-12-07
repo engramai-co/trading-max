@@ -11,9 +11,7 @@ import {
 
 describe("analyst evidence", () => {
   it("keeps a small estimate revision small on the revisions axis", () => {
-    // A 0.4% revision between 2.904 and 2.916 fills under a tenth of an axis from 2.85 to 3.00.
     expect(revisionAxis([2.904, 2.911, 2.906, 2.911, 2.915])).toEqual({ min: 2.85, max: 3, interval: 0.05 });
-    // Unchanged estimates still get at least 4% of the estimate; a large revision widens the axis.
     const flat = revisionAxis([2.5, null, 2.5])!;
     expect(flat.max - flat.min).toBeGreaterThanOrEqual(0.1 - 1e-9);
     expect(revisionAxis([2, 2.6])).toEqual({ min: 1.8, max: 2.8, interval: 0.2 });

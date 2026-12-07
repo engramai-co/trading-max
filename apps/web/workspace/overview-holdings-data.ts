@@ -7,7 +7,6 @@ import { combinedHoldingPnl, finite, groupHoldings, holdingTechnical, holdingVal
 
 export type OverviewHoldingsState = "pending" | "error" | "empty" | "ready";
 
-/** Filter holdings for the selected scope only when a dashboard snapshot has loaded. */
 export function overviewScopedHoldings(
   data: Pick<DashboardLens, "holdings"> | undefined,
   scope: Scope,
@@ -18,7 +17,6 @@ export function overviewScopedHoldings(
   );
 }
 
-/** Distinguish waiting, failed reads without a snapshot, fulfilled zero holdings, and populated holdings. */
 export function overviewHoldingsState({
   waiting = false,
   hasData,
@@ -35,10 +33,6 @@ export function overviewHoldingsState({
   return count === 0 ? "empty" : "ready";
 }
 
-/**
- * Holdings with a colour and a donut segment of their own: the largest eight, then any flagged holding beyond
- * them, which the signal cap keeps inside the palette. Every other holding is still listed, on a neutral dot.
- */
 export const COLOURED_HOLDINGS = 8;
 
 export type LedgerRow = {
@@ -47,23 +41,17 @@ export type LedgerRow = {
   quotePrice: number | null;
   quoteCurrency: string;
   value: number;
-  /** Share of invested value; cash is excluded. */
   weight: number;
-  /** The latest session's move in the security, across accounts. */
   day: number | null;
   dayClosed: boolean;
-  /** The session that move belongs to, when it is older than the table's column. */
   dayDate: string | null;
-  /** Unrealized P&L against combined cost. */
   pnl: number | null;
   fund: boolean;
   etf?: ETFReading;
-  /** The fund's ISIN, which identifies its issuer logo. */
   isin: string | null;
   score: number | null;
   upside: number | null;
   baselineId?: string | null;
-  /** Index into the allocation palette for this row's own donut segment; null shares the neutral segment. */
   colour: number | null;
   facts: AttentionFact[];
   href: string;
@@ -84,27 +72,15 @@ export function readingColumns(kind: LedgerGroup["kind"], t: Copy, day: string) 
 }
 
 export type HoldingsLedger = {
-  /** Every holding, largest first; this order also sets the donut and the palette. */
   rows: LedgerRow[];
-  /** The table and phone list read by class, then by weight. */
   groups: LedgerGroup[];
-  /** Holdings without a colour of their own: the donut's neutral segment. */
   rest: { count: number; value: number; weight: number };
-  /** The newest session among the day moves, which the column is named for. */
   columnDay: string | null;
   count: number;
   total: number;
 };
 
-/**
- * One security's move in its latest session across the accounts holding it. The API measures each
- * position on the shares held through the session, so its share is exact and the opening it implies
- * (change ÷ share) weights the accounts. Where an opening cannot be inferred, the largest position's own
- * share stands for the security rather than an estimate.
- */
 function dayMove(positions: Holding[]) {
-  // The overview merges by display ticker, which can include different listings.
-  // A closed position cannot stand in for an open or unidentified one.
   if (positions.every((h) => h.dayChangeClosedOn)) {
     const date = positions.map((h) => h.dayChangeClosedOn!).sort().at(-1)!;
     return { share: null, date, closed: true };
@@ -133,7 +109,6 @@ function latestLedgerDay(moves: Iterable<ReturnType<typeof dayMove>>) {
   return latest;
 }
 
-/** These are the same merged holdings and date badges the ledger renders. */
 export function overviewLedgerRows(holdings: Holding[]): LedgerRows {
   const groups = [...groupHoldings(holdings).values()];
   const funds = groups.filter(isFundHolding).length;
@@ -143,11 +118,6 @@ export function overviewLedgerRows(holdings: Holding[]): LedgerRows {
   return { stocks: groups.length - funds, funds, ...(dateTagged ? { dateTagged } : {}) };
 }
 
-/**
- * The overview's holdings: one row per security across accounts, largest first, every one of them listed.
- * The largest eight and any flagged holding beyond them own a colour and a donut segment; the others share
- * one neutral segment. Signals arrive ranked and capped.
- */
 export function holdingsLedger({ holdings, technical, valuations, etfs, signals }: {
   holdings: Holding[];
   technical?: DashboardLens["technical"];
@@ -200,7 +170,6 @@ export function holdingsLedger({ holdings, technical, valuations, etfs, signals 
     { kind: "stocks", rows: rows.filter((row) => !row.fund) },
     { kind: "funds", rows: rows.filter((row) => row.fund) },
   ];
-  // Rank by total class value. A late signal can colour a row without swapping the groups under the reader.
   const classValue = securities.reduce((value, security) => {
     value[security.fund ? "funds" : "stocks"] += security.value;
     return value;

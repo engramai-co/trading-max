@@ -77,7 +77,6 @@ def test_import_store_keeps_originals_and_rebuildable_caches_under_state_root(
     assert analysis_cache["cash_flows"]["account_cash_flow"] == "125"
     assert analysis_cache["cash_flows"]["household_external_flow"] == "100"
 
-    # Staleness follows the upload clock, not the deliberately old event date.
     assert store.status()["is_stale"] is False
     current[0] += timedelta(days=15)
     assert store.status()["is_stale"] is True
@@ -94,8 +93,6 @@ def test_import_store_keeps_originals_and_rebuildable_caches_under_state_root(
     assert active["stale_reminders_enabled"] is True
     assert active["is_stale"] is True
 
-    # A duplicate upload is also a repair path for rebuildable caches and an
-    # accidentally missing content-addressed original.
     overlap_original = store.originals_root / f"{second_result['file']['sha256']}.csv"
     overlap_original.unlink()
     store.ledger_path.unlink()

@@ -292,7 +292,6 @@ test("stopping a second weekly turn after navigating keeps the reading context f
   await fixtures(page);
   let finishNavigation: () => void = () => {};
   if (info.project.name === "desktop") {
-    // Keep navigation pending when Stop restores the draft.
     const { promise: navigation, resolve } = Promise.withResolvers<void>();
     finishNavigation = resolve;
     await page.route(url => url.pathname === "/holdings", async route => {
@@ -764,8 +763,6 @@ test("cross-tab withdrawal suspends cached readings and History while the profil
     if (modal) await expect(close).toBeFocused();
     else {
       await expect(panel.locator(":focus")).toHaveCount(0);
-      // The final dock control can tab into browser chrome before cycling.
-      // Explicitly focus an unrelated workspace control for the recovery check.
       await skip.focus();
       await expect(skip).toBeFocused();
     }
@@ -789,7 +786,6 @@ for (const recovery of ["automatic retry", "focus after retry exhaustion"] as co
   await fixtures(page);
   await page.addInitScript(() => {
     localStorage.setItem("trading_max-locale","en");
-    // Observe the actual AbortSignals handed to fetch while both responses are held.
     const fetch = window.fetch.bind(window);
     window.fetch = (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input), location.href);
@@ -922,7 +918,6 @@ for (const transition of ["reopening", "delayed overlay activation"] as const) {
       await assistantShortcut(page);
       await expect(draft).toBeVisible();
     } else {
-      // Activate the modal keyboard boundary after the composer has received real keystrokes.
       await page.setViewportSize(info.project.name === "mobile" ? {width:390,height:844} : {width:1100,height:900});
       await expect(panel).toHaveRole("dialog");
     }
@@ -944,7 +939,6 @@ for (const transition of ["reopening", "delayed overlay activation"] as const) {
   });
 }
 
-// iOS keeps the layout viewport, shrinks the visual viewport and pans it to reveal the field.
 function simulateKeyboard(page: Page, height: number, offsetTop: number, scale = 1, event = "resize") {
   return page.evaluate(([height, offsetTop, scale, event]) => {
     const viewport = window.visualViewport!;
@@ -972,7 +966,6 @@ test("the phone sheet stays within the visible area above the on-screen keyboard
   await expect(panel).toHaveCSS("top", "120px");
   await expect(panel).toHaveCSS("height", `${full - 300}px`);
   await expect(panel).toHaveCSS("padding-bottom", "0px");
-  // The sheet colour fills the strip behind the translucent keyboard, down to the screen edge.
   await expect(fill).toHaveCSS("top", `${full - 180}px`);
   await expect(fill).toHaveCSS("height", "300px");
   const visible = {top:120, bottom:full - 180};
@@ -981,11 +974,9 @@ test("the phone sheet stays within the visible area above the on-screen keyboard
   expect(box.y + box.height).toBeLessThanOrEqual(visible.bottom);
   expect(box.y + box.height).toBeGreaterThan(visible.bottom - 40);
 
-  // Panning alone fires only a scroll event.
   await simulateKeyboard(page, full - 300, 0, 1, "scroll");
   await expect(panel).toHaveCSS("top", "0px");
   await expect(fill).toHaveCSS("top", `${full - 300}px`);
-  // In landscape the keyboard can be more than twice as tall as the visible area.
   await simulateKeyboard(page, 100, 0);
   await expect(panel).toHaveCSS("height", "100px");
   await expect(fill).toHaveCSS("top", "100px");
@@ -994,7 +985,6 @@ test("the phone sheet stays within the visible area above the on-screen keyboard
   await expect(panel).toHaveCSS("height", `${full}px`);
   await expect(panel).not.toHaveAttribute("data-keyboard");
   await expect(fill).toBeHidden();
-  // Pinch zoom also shrinks the visual viewport; the sheet keeps its layout.
   await simulateKeyboard(page, full / 2, 40, 2);
   await expect(panel).toHaveCSS("top", "0px");
   await expect(panel).toHaveCSS("height", `${full}px`);
@@ -1472,7 +1462,6 @@ test("mixed historical event replies retain their published dates and citations"
   await fixtures(page);
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   const items = historicalEvents.data.items;
-  // Each turn selects up to four observations from the same eight-row tool result.
   const turns = [
     ["news", "earnings", "ex_dividend", "dividend"],
     ["earnings", "dividend", "ex_dividend", "dividend_pay"],
@@ -1555,7 +1544,6 @@ for (const failure of [503, "network error", "provider_not_configured"] as const
   await expect(draft).toBeHidden();
   if (failure === "provider_not_configured") await expect(panel.getByText("Check the model connection in Settings.")).toBeVisible();
   const retry = await holdPassiveStatus(page, "2026-03-01T12:01:02Z");
-  // Exercise the actual submission handler even if the composer is hidden during confirmation.
   await panel.locator("form").evaluateAll(forms => forms.forEach(form => (form as HTMLFormElement).requestSubmit()));
   expect(posts).toEqual([]);
   retry(200);
@@ -1784,9 +1772,7 @@ async function holdNextChatStream(page: Page, snapshotId?: string) {
       try {
         controller.enqueue(bytes);
         if (finish) controller.close();
-      } catch {
-        // The client can cancel while the mock's sender still has events.
-      }
+      } catch {}
     };
     window.fetch = (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input), location.href);
@@ -2311,7 +2297,6 @@ test("the platform shortcut leaves active search in control", async ({page}) => 
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
-  // Escape starts the dismissal; send the shortcut only once Search reports that it has closed.
   await expect(search).toHaveAttribute("aria-expanded", "false");
   await assistantShortcut(page);
   await expect(trigger).toHaveAttribute("aria-expanded", "true");

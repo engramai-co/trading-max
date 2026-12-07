@@ -9,7 +9,6 @@ export const LINE_DASH_PATTERNS: Record<LineDash, { chart: number[]; swatch: str
   dot: { chart: [2, 3], swatch: "2 3" },
   "dash-dot-dot": { chart: [8, 3, 2, 3, 2, 3], swatch: "5 2 2 2 2 2" },
 };
-/** The series' own stroke, so a row matches its line without the legend. */
 export type ReadingKey = {
   colour: string;
   dashed?: boolean;
@@ -22,38 +21,24 @@ export type ReadingItem = {
   value: string;
   tone?: ReadingTone;
   key?: ReadingKey;
-  /** Same-tone relative figure after the value, e.g. "+9.62%". */
   detail?: string;
 };
-/** One chart position as the reader sees it: no source, basis or unit beside the figures. */
 export type Reading = {
-  /** Formatted for the reader's time zone and the range shown; never an ISO string. */
   time: string;
-  /** One exception word, only when this point differs from the panel's usual basis. */
   flag?: string;
-  /** The one figure the chart is about; single-series charts give it no label. */
   primary?: Omit<ReadingItem, "label"> & { label?: string };
-  /** Supporting rows grouped by pane; groups are separated by space, not rules. */
   groups?: ReadingItem[][];
-  /** Every row in full when the groups above summarise them: the live region, copy and export read these instead. */
   spoken?: ReadingItem[][];
   ohlc?: { close: string; change?: string; tone?: ReadingTone; open: string; high: string; low: string; volume?: string };
-  /** Rows the reading leaves out. */
   more?: number;
 };
-/** A 6px dot drawn on a series at the selected position. */
 export type ReadingMark = { value: number; colour: string; xAxisIndex?: number; yAxisIndex?: number };
-/** Where a reading was asked for: the grid under the pointer or touch, absent for the keyboard. */
 export type ReadingContext = { grid?: number };
 
-/** Coordinates in the chart's first x axis, in ascending order. The value
- * reader uses these same coordinates; a drawn connector is never a point. */
 export type ChartReadout = {
   positions: readonly number[];
-  /** A chart with several panes may lead with the pane being read. */
   read: (position: number, context?: ReadingContext) => Reading | null;
   latest: string;
-  /** Return no reading for a known missing interval, even near its ends. */
   gap?: (position: number) => boolean;
   observationCount?: number;
   gridIndexes?: readonly number[];
@@ -69,20 +54,15 @@ const COPY = {
   en: { open: "Open", high: "High", low: "Low", close: "Close", volume: "Volume", more: (count: number) => count + " more" },
 } as const;
 
-/** Secondary rows a card or phone strip shows before folding the rest into "N more". A strip
- * without a primary gives the primary's line to one more row, so it is never taller. */
 export const READING_ROW_LIMIT = { card: 3, strip: 2 } as const;
-/** Indicator cells beside a candle; the phone strip has room for the candle only. */
 export const READING_CELL_LIMIT = { card: 4, strip: 0 } as const;
 
 function documentLocale(): ReadingLocale {
   return typeof document !== "undefined" && document.documentElement.dataset.locale === "zh" ? "zh" : "en";
 }
 
-/** One element of the React reading card. */
 export type ReadingNode = {
   tag: "div" | "span" | "dl" | "dt" | "dd" | "i" | "svg" | "path";
-  /** Attributes in render order; "style" carries one custom property. */
   attrs: Array<[name: string, value: string]>;
   children: Array<ReadingNode | string>;
 };
@@ -90,7 +70,6 @@ export type ReadingNode = {
 const node = (tag: ReadingNode["tag"], attrs: ReadingNode["attrs"], ...children: Array<ReadingNode | string | false | undefined>): ReadingNode =>
   ({ tag, attrs, children: children.filter((child): child is ReadingNode | string => child !== false && child !== undefined && child !== "") });
 
-// Series colours come from the chart palette; anything else could carry extra declarations.
 const COLOUR = /^(#[0-9a-f]{3,8}|(rgb|hsl)a?\([\d\s.,%/]+\)|var\(--[\w-]+\))$/i;
 
 function key(swatch: ReadingKey | undefined) {
@@ -119,7 +98,6 @@ function row(item: ReadingItem) {
     node("dd", tone(item.tone), item.value, item.detail && node("span", [["class", "mx-reading-detail"]], item.detail)));
 }
 
-/** The reading card's structure for desktop cards and touch strips. */
 export function readingTree(reading: Reading, variant: ReadingVariant = "card", locale: ReadingLocale = documentLocale()): ReadingNode {
   const copy = COPY[locale];
   const ohlc = reading.ohlc;
@@ -158,7 +136,6 @@ export function readingTree(reading: Reading, variant: ReadingVariant = "card", 
     hidden > 0 && node("div", [["class", "mx-reading-more"]], copy.more(hidden)));
 }
 
-/** The reading as lines for the live region, "Copy reading" and PNG export: time, figures, then any exception word. */
 export function readingText(reading: Reading, locale: ReadingLocale = documentLocale()): string {
   const copy = COPY[locale];
   const line = (...parts: Array<string | undefined>) => parts.filter(Boolean).join(" ");

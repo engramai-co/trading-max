@@ -2,7 +2,6 @@
 
 import { cn } from "@/lib/utils";
 
-/** Tiny inline trends. They carry shape only; exact values stay in the table or tooltip beside them. */
 export function Sparkline({ values, className = "" }: { values: number[]; className?: string }) {
   if (values.length < 2) return null;
   const min = Math.min(...values);
@@ -20,14 +19,12 @@ export function Sparkline({ values, className = "" }: { values: number[]; classN
   );
 }
 
-/** Oldest to newest, left to right; the latest period is solid and losses drop below the baseline. */
 export function Sparkbars({ values }: { values: (number | null | undefined)[] }) {
   const finite = values.filter((value): value is number => value != null && Number.isFinite(value));
   if (finite.length < 2) return null;
   const max = Math.max(0, ...finite);
   const span = max - Math.min(0, ...finite) || 1;
   const baseline = (max / span) * 18;
-  // Fixed-width slots keep bars thin whether a statement has two periods or ten.
   const slot = 8;
   const width = values.length * slot;
   return (

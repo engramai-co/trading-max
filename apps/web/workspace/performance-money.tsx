@@ -60,7 +60,6 @@ export function MoneySummary({ money, points }: { money: Money; points: NavPoint
       <HistoryBasis />
     </>
   );
-  // With estimates, the amber tag is the figure's one help trigger; otherwise the figure keeps its own.
   const estimated = estimateCoverage(points).estimated > 0;
   return (
     <div className="mx-money-summary grid gap-2 mb-[27px] phone-viewport:gap-(--mx-space-group) phone-viewport:mb-(--mx-space-heading)" data-period-net-pnl="">

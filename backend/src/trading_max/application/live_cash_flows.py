@@ -53,8 +53,6 @@ def live_cash_flow_refs(
                     latest_cash_transactions_path(profile, data_root=broker_root),
                 )
             )
-            # The last reconciled state is the previous live value or, after a
-            # full refresh, the canonical account; the digest picks the match.
             baselines = [
                 artifacts.get_json(existing[baseline].artifact_id).payload
                 for baseline in (f"account/intraday/{profile}.json", f"account/{profile}.json")
@@ -68,8 +66,6 @@ def live_cash_flow_refs(
                 live_cash=latest_live_cash_transactions(profile, data_root=broker_root),
             )
         except (OSError, KeyError, TypeError, ValueError):
-            # Preserve last verified evidence; a live mark must not certify an
-            # unreadable ledger or interrupt broker-value collection.
             continue
         if extended is None:
             continue

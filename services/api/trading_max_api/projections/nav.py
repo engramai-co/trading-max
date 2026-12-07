@@ -12,8 +12,6 @@ from .values import JsonObject, csv_rows, nullable_number
 
 
 def _performance_eligible(row: dict[str, str]) -> bool:
-    # Legacy CSVs have no status. An explicit rejection must never be revived
-    # by recomputing performance from the same uncertain NAV/flow inputs.
     return str(row.get("PerformanceStatus") or "").strip() in {"", "eligible"}
 
 
@@ -91,8 +89,6 @@ def nav_series(
             prior_twr = state["twr"]
             state["twr"] = twr_wealth - 1.0 if twr_wealth is not None else None
             if include_daily_returns and performance_valid[account]:
-                # Modern exports publish the actual interval, including an explicit
-                # blank for a missing denominator. Legacy exports have only wealth.
                 daily_returns[account + "DailyReturn"] = (
                     nullable_number(row["DailyReturn"])
                     if "DailyReturn" in row
@@ -119,8 +115,6 @@ def nav_series(
             cfd_state["accountContributionsGbp"] = nullable_number(
                 cfd_row.get("CumulativeAccountCashFlowGBP")
             )
-            # An absent legacy column differs from an explicitly unavailable
-            # converted amount. Never turn missing FX into a zero cash flow.
             cfd_state["householdExternalGbp"] = nullable_number(
                 cfd_row.get("CumulativeHouseholdExternalFlowGBP", "0")
             )
@@ -154,11 +148,6 @@ def nav_series(
             total_pnl_peak = max(total_pnl_peak, total_net_pnl, 0.0)
         total_pnl_drawdown = None if total_net_pnl is None else total_net_pnl - total_pnl_peak
 
-        # Calculate the combined strategy return directly from aggregate NAV and
-        # aggregate external cash flow.  This avoids inception-day distortions
-        # caused by averaging account-level returns when one account has not yet
-        # established a return denominator.  Exact Invest↔ISA transfers cancel
-        # at the portfolio boundary, including their timing weight.
         combined_return: float | None = None
         total_performance_valid = all(performance_valid.values())
         if total_performance_valid and previous_total_nav is not None and total is not None:

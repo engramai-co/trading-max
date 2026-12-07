@@ -87,7 +87,6 @@ test.describe("primary chart reading", () => {
         const preview = overview.getByRole("group", { name: `${ticker} · Three-month candlestick chart` });
         await expect(preview).toHaveAttribute("data-tm-chart-ready", "true");
         await expect(overview.locator("[data-chart-reading]")).toContainText("Open");
-        // The panel names the currency once; figures carry none.
         await expect(overview).toContainText("Price history · 3M · USD");
         await expect(overview.locator(".mx-chart-readout-latest")).not.toContainText("USD");
         await expect(overview.getByRole("link", { name: "Price & technicals" })).toHaveAttribute("href", /priceRange=3M&priceStyle=candles/);
@@ -102,7 +101,6 @@ test.describe("primary chart reading", () => {
       const candles = chartPanel.getByRole("button", { name: "Candles" });
       await expect(candles).toHaveAttribute("aria-pressed", "true");
       await expect(chartPanel.locator(".mx-price-common")).toHaveCSS("min-width", "0px");
-      // The chart, score and diagnosis share one surface; the diagnosis spans it below them.
       const [surfaceBox, chartBox, diagnosisBox] = await Promise.all([
         page.locator(".mx-tech-workspace").boundingBox(), chartPanel.boundingBox(), page.locator(".mx-tech-diagnosis").boundingBox(),
       ]);
@@ -122,7 +120,6 @@ test.describe("primary chart reading", () => {
       else await page.mouse.move(x, y);
       await expect(readout).toHaveAttribute("data-chart-reading", "selected");
       const pointerText = await readout.innerText();
-      // A touch selection is announced; a mouse hover is not.
       if (isMobile) expect(pointerText).not.toBe(latestText);
       else expect(pointerText).toBe(latestText);
       await chart.focus();

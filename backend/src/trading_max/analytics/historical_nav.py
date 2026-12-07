@@ -49,9 +49,6 @@ CASH_ADJUSTMENT_ACTIONS = frozenset({"adr fee", "currency conversion", "dividend
 CASH_RECONCILIATION_TOLERANCE_GBP = float(BROKER_BALANCE_TOLERANCE_GBP)
 CASH_RECONCILIATION_RELATIVE_TOLERANCE = float(BROKER_BALANCE_RELATIVE_TOLERANCE)
 
-# Trading 212 and Yahoo occasionally use different provider symbols.  This is
-# an adapter crosswalk, not a security taxonomy; ordinary LSE symbols are
-# discovered through the ``.L`` candidate below.
 YAHOO_SYMBOL_ALIASES: Mapping[str, str] = {
     "2AMD": "AMD2.L",
     "2MSF": "MSF2.L",
@@ -64,10 +61,6 @@ YAHOO_SYMBOL_ALIASES: Mapping[str, str] = {
     "SPL3": "3SPA.L",
 }
 
-# Yahoo symbols encode the listing venue while Trading 212 exports only the
-# broker ticker and quote currency.  These are provider-adapter suffixes, not
-# security identities: every candidate is still reconciled against the
-# broker's own GBP-equivalent trade prices before it can be selected.
 YAHOO_VENUE_SUFFIXES_BY_CURRENCY: Mapping[str, tuple[str, ...]] = {
     "AUD": (".AX",),
     "CAD": (".TO", ".V"),
@@ -284,8 +277,6 @@ def _match_raw_evidence(
 
     if not has_explicit_residual:
         if evidence.in_pies > 0 and not broker_counted_pies:
-            # Proven 1.31.1 row: CashGBP added inPies while totalValue omitted it
-            # (including if v1.31.1 reconstruction also overwrote SyntheticNAVGBP = cash + invested).
             double_counted_cash = core_cash + evidence.in_pies
             if _row_matches_snapshot_decimals(
                 observed_cash_dec,
@@ -316,9 +307,6 @@ def _match_raw_evidence(
                         matched_check.residual_gbp,
                     )
 
-        # Known nav-v6 lossy writes (both left zero CSV residual up to 8dp rounding):
-        # (a) terminal reconstruction overwrote SyntheticNAVGBP = cash + invested;
-        # (b) historical replay rewrote CashGBP = total - invested.
         if abs(check.residual_gbp) <= Decimal("0.00000002"):
             candidate_pairs: list[tuple[Decimal, Decimal]] = [(std_cash, std_invested)]
             if pie_in_investments > 0:
@@ -380,9 +368,6 @@ def _match_metrics_evidence(
                 matched_check.residual_gbp,
             )
 
-    # Restore nav-v6 terminal total overwrite (SyntheticNAVGBP = cash + invested)
-    # when only derived account metrics survive. Do not rewrite CashGBP from
-    # metrics alone because legacy 1.31.1 metrics can double-count pie cash.
     if (
         not has_explicit_residual
         and abs(check.residual_gbp) <= Decimal("0.00000002")
@@ -507,8 +492,6 @@ def _resolve_prior_native_rows(
         fallback_indices: list[int] = []
         local_raw_by_idx: dict[int, set[tuple[Decimal, Decimal, Decimal, Decimal]]] = {}
         for idx, item in enumerate(parsed_rows):
-            # Legacy rows without ObservedAt lack a unique observation key and
-            # must never be altered by date-only matching.
             if item.observed_at is None or (
                 item.check.within_tolerance and item.has_explicit_residual
             ):
@@ -529,23 +512,14 @@ def _resolve_prior_native_rows(
                 else None
             )
             if len(local_raw) > 1:
-                # Peer raw originals already conflict on disk; adding archive
-                # originals cannot resolve the conflict and raw ambiguity never
-                # falls back to derived metrics.
                 resolved[idx] = _default_prior_native_resolution(item)
             elif (
                 len(local_raw) == 1
                 and default_resolution is not None
                 and next(iter(local_raw)) == default_resolution
             ):
-                # Local raw confirms the retained row unchanged. Whether the
-                # archive agrees or conflicts, the merged outcome is identical
-                # to default_resolution.
                 resolved[idx] = default_resolution
             else:
-                # Either no local raw matched or a local raw proposes changing
-                # the retained amounts / validating an out-of-tolerance row:
-                # combine with peer raw originals from the archive before deciding.
                 local_raw_by_idx[idx] = local_raw
                 fallback_indices.append(idx)
 
@@ -630,8 +604,6 @@ class HistoricalListingCache:
         self.clock = clock
 
     def path(self, isin: str, currency: str, candidates: tuple[str, ...]) -> Path:
-        # ISIN prevents same-ticker cross-listing collisions. Changes to aliases,
-        # broker ticker, quote currency or the historical candidate list miss the cache.
         key = json.dumps((isin, currency, candidates)).encode()
         return self.directory / (hashlib.sha256(key).hexdigest() + ".json")
 
@@ -903,9 +875,6 @@ def _supplemental_cash_events(
         if {"DEPOSIT", "WITHDRAW"}.issubset(types) and len(currencies) > 1:
             conversion_timestamps.add(timestamp)
 
-    # API conversion fees have a different reference from the corresponding
-    # CSV row, so reference matching alone is insufficient.  Match immutable
-    # economics at one-second precision as a second reconciliation key.
     exported_signatures: list[tuple[pd.Timestamp, str, int]] = []
     for row in transactions.itertuples(index=False):
         exported_signatures.append(
@@ -931,9 +900,6 @@ def _supplemental_cash_events(
         except ValueError:
             unmatched.append(event)
 
-    # Older reports can carry a different reference for the same transfer.
-    # Reconcile remaining standalone external flows by business day, currency
-    # and penny amount; conversion groups are intentionally excluded.
     exported_by_day: dict[tuple[pd.Timestamp, str], list[int]] = {}
     for row in transactions.itertuples(index=False):
         if str(row.Action).strip().lower() not in EXTERNAL_FLOW_ACTIONS:
@@ -995,13 +961,6 @@ def _candidate_symbols(
     if currency in {"GBP", "GBX"}:
         candidates.extend([f"{ticker}.L", ticker])
     else:
-        # The quote currency does not identify the listing venue.  London has
-        # many USD-denominated ETPs (for example GOO3), whose broker trades are
-        # reported in USD while Yahoo publishes the instrument as ``*.L``.
-        # Trying only the bare ticker makes a closed position fall back to
-        # sparse transaction prices and incorrectly attributes several days
-        # of P&L to the next trade date.  Candidate acceptance remains guarded
-        # by reconciliation against the broker's observed GBP trade prices.
         candidates.append(ticker)
         candidates.extend(
             f"{ticker}{suffix}" for suffix in YAHOO_VENUE_SUFFIXES_BY_CURRENCY.get(currency, ())
@@ -1153,7 +1112,6 @@ def _resolve_price_series(
             rate = cash_fx[quote_currency].reindex(nominal.index).ffill().bfill()
             if rate.notna().all() and (rate > 0).all():
                 quote_modes[quote_currency] = nominal / rate
-        # GBP/USD also covers USD quotes when there is no USD wallet.
         quote_modes.setdefault(
             "USD",
             nominal / gbpusd.reindex(nominal.index).ffill().bfill(),
@@ -1170,8 +1128,6 @@ def _resolve_price_series(
                 if not valid.any():
                     continue
                 score = float(np.median(np.abs(np.log(left[valid] / right[valid]))))
-                # Skipping fresh discovery requires all comparable trades to
-                # be covered and a stronger price match than initial selection.
                 confirmed = (
                     valid.sum() == comparable.sum()
                     and converted.index.max() >= trades.loc[valid, "BusinessDate"].max()
@@ -1195,7 +1151,6 @@ def _resolve_price_series(
     if cached is not None and cached[3]:
         best = cached
     else:
-        # Retain the original comparison order (including ties) on a miss.
         results = (cached if symbol == cached_symbol else evaluate(symbol) for symbol in candidates)
         best = min(
             (result for result in results if result is not None), key=lambda r: r[0], default=None
@@ -1204,10 +1159,6 @@ def _resolve_price_series(
         observed_by_day = observed.groupby(trades["BusinessDate"]).median().dropna()
         if observed_by_day.empty or not allow_trade_only:
             raise HistoricalNavError(f"{ticker}: no usable market history ({'; '.join(failures)})")
-        # Some GDRs and short-lived ETPs have no Yahoo-compatible listing and
-        # cannot safely be substituted with the underlying security. Carry the
-        # broker's own transaction prices between trades instead. This keeps
-        # realized economics without inventing an ADR/NAV conversion.
         return f"broker-trades:{ticker}", observed_by_day
     score, symbol, series, confirmed = best
     if score > math.log(1.35):
@@ -1289,8 +1240,6 @@ def reconstruct_historical_nav(
         ]
     except (UnicodeError, csv.Error, KeyError, TypeError, ValueError) as exc:
         raise HistoricalNavError(f"previous broker valuation is invalid: {exc}") from exc
-    # Market reconstruction uses business dates. Broker observations can also
-    # arrive on weekends and retain their real dates and values in this grid.
     days = (
         pd.bdate_range(start_day, end_day)
         .union(pd.DatetimeIndex(observed_days).unique())
@@ -1299,9 +1248,6 @@ def reconstruct_historical_nav(
     if len(days) < 2:
         raise HistoricalNavError("broker ledger does not span two valuation dates")
 
-    # Reconstructed daily rows include that UTC date's ledger events. Native
-    # marks instead end at their actual observation time, which may precede a
-    # later deposit, withdrawal, or trade on the same date.
     valuation_times = [
         day.tz_localize("UTC") + pd.Timedelta(days=1) - pd.Timedelta(nanoseconds=1) for day in days
     ]
@@ -1366,8 +1312,6 @@ def reconstruct_historical_nav(
     event_indices = [bisect_left(valuation_times, event.timestamp) for event in events]
     if any(index == len(days) for index in event_indices):
         raise HistoricalNavError("ledger event falls outside the reconstructed observations")
-    # Legacy native rows have only a date. Same-date external flows cannot be
-    # placed before or after such a mark without inventing an observation time.
     valuation_timing_verified = not any(
         event.external
         and event.timestamp.tz_convert("UTC").tz_localize(None).normalize() in unknown_native_days
@@ -1409,9 +1353,6 @@ def reconstruct_historical_nav(
                 if value is not None
             ]
             if observed_end_days:
-                # A later corporate action must not change the price basis of
-                # a position that was already closed. Market data after the
-                # final held/traded day is unnecessary because quantity is 0.
                 price_end_day = max(observed_end_days)
         ticker = str(position.get("ticker") or rows["Ticker"].dropna().iloc[-1]).strip().upper()
         currency_values = rows["TradeCurrency"].replace("", pd.NA).dropna()
@@ -1437,11 +1378,6 @@ def reconstruct_historical_nav(
             and price_end_day < end_day
             and symbol.startswith("broker-trades:")
         ):
-            # Some providers back-adjust historical closes for a later
-            # forward split but expose the split factor only when the request
-            # reaches that corporate-action date. Retry the full window only
-            # after the closed-position window failed, and accept it only if
-            # broker-price reconciliation recovers a real market series.
             full_symbol, full_series = _resolve_price_series(
                 ticker=ticker,
                 currency=currency,
@@ -1482,8 +1418,6 @@ def reconstruct_historical_nav(
         valuation_day = days[index]
         cash_delta.loc[valuation_day, event.currency] += event.cash
         if event.external:
-            # The flow's conversion rate belongs to the event date, even when
-            # the next available valuation is several calendar days later.
             fx_day = days[
                 days.searchsorted(
                     event.timestamp.tz_convert("UTC").tz_localize(None).normalize(), side="right"
@@ -1551,10 +1485,6 @@ def reconstruct_historical_nav(
     broker_total = float(broker_total_dec)
     value_gap = broker_total - float(modeled_nav.iloc[-1])
 
-    # Never spread an unexplained residual over history: doing so can create
-    # negative NAVs and fabricated returns.  Small broker-vs-close FX and
-    # rounding differences use the same 0.05% reconciliation policy as the
-    # account snapshot; materially missing dated events still fail closed.
     if wallet_currencies == {"GBP"}:
         modeled_cash_dec = sum(
             (parse_broker_decimal(event.cash, field="ledger cash") for event in events),
@@ -1579,9 +1509,6 @@ def reconstruct_historical_nav(
         )
     }
     if prior_native_rows:
-        # Replay missing market dates without rewriting actual broker marks.
-        # Cash flows still come from the current reconciled ledger, and the
-        # derived return chain below is recomputed around these observations.
         parsed_prior_rows: list[_ParsedPriorNativeRow] = []
         for row in prior_native_rows:
             day = pd.Timestamp(row["Date"])

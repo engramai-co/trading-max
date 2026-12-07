@@ -296,7 +296,6 @@ def test_yahoo_fundamentals_gap_publishes_missing_coverage(
     service = YFinanceResearchService()
     stage = FundamentalsArtifactStage(artifacts, service)
     if provider_failure == "empty":
-        # Both share classes must keep their own provider symbol and result.
         mixed = service.fundamentals(["GOOG", " googl "])
         assert [(row["ticker"], row["metrics"]["forwardPE"]) for row in mixed.rows] == [
             ("GOOG", 12.0),

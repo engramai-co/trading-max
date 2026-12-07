@@ -1,5 +1,4 @@
 #!/bin/zsh
-# Upgrade an already-provisioned host from an exact protected-main commit.
 set -euo pipefail
 SERVICE_ROOT="${TRADING_MAX_SERVICE_ROOT:-$HOME/Services/trading-max}"
 APP_ROOT="${TRADING_MAX_APP_ROOT:-$SERVICE_ROOT/app}"
@@ -42,8 +41,6 @@ if [[ "${TRADING_MAX_DEPLOY_VALIDATE_ONLY:-false}" == "true" ]]; then
   exit 0
 fi
 
-# Execute the controller from the verified target, including on the first
-# upgrade from an older host. Its temporary source outlives app-pointer changes.
 CONTROLLER_DIR="$(mktemp -d "${TMPDIR:-/tmp}/trading-max-deploy.XXXXXXXX")"
 trap 'rm -rf "$CONTROLLER_DIR"' EXIT
 git show "$RESOLVED_REF:deploy/macos/release-manager.py" > "$CONTROLLER_DIR/release-manager.py"

@@ -1236,7 +1236,7 @@ wheels = [
 
 [[package]]
 name = "trading-max"
-version = "1.97.19"
+version = "1.97.20"
 source = { virtual = "." }
 dependencies = [
     { name = "fastapi" },
@@ -1273,7 +1273,7 @@ dev = [
 
 [[package]]
 name = "trading-max-backend"
-version = "1.97.19"
+version = "1.97.20"
 source = { editable = "backend" }
 dependencies = [
     { name = "exchange-calendars" },

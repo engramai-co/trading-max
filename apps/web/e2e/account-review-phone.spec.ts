@@ -21,7 +21,6 @@ const cfdMoney = {
   maxRealisedPnlDrawdownGbp: -234567,
   accountCashFlowGbp: 2345678,
 };
-// Decisions large enough to crowd every verdict, in each account.
 const scored = { observedDays: 30, horizonComplete: true, marketReturnHorizon: 0.02, marketReturnToDate: 0.02, events: [] };
 const decisions = {
   status: "available",
@@ -60,7 +59,6 @@ async function serve(page: Page, account?: string) {
   });
 }
 
-/** The review's figures whose text runs past their own cell, and account cells that stick out of their row. */
 function overflowing(page: Page) {
   return page.locator(".mx-review-lead").evaluateAll((leads) => leads.flatMap((lead) => {
     const outside = (inner: DOMRect, outer: DOMRect) => inner.left < outer.left - 0.5 || inner.right > outer.right + 0.5;
@@ -70,7 +68,6 @@ function overflowing(page: Page) {
       const cell = (element.closest(".mx-number") ?? element).getBoundingClientRect();
       return [...range.getClientRects()].some((rect) => outside(rect, cell));
     });
-    // A row's hidden columns and its screen-reader labels take no room of their own.
     const cells = [...lead.querySelectorAll(".mx-review-accounts-row > :not(.sr-only)")].filter((element) =>
       element.getClientRects().length > 0 && outside(element.getBoundingClientRect(), element.parentElement!.getBoundingClientRect()));
     return [...figures, ...cells].map((element) => element.textContent);
@@ -93,13 +90,11 @@ test.describe("phone account review", () => {
         await expect(analysis).toBeVisible();
         await page.evaluate(() => document.fonts.ready);
         const tabs = analysis.getByRole("tab");
-        // CFD history adds its import records.
         await expect(tabs).toHaveCount(account === "C" ? 8 : 7);
         const lead = page.getByRole("region", { name: "复盘结论" });
         await expect(lead.locator(account === "C" ? ".mx-number-value" : ".mx-review-money dd").first()).toHaveText("£1,234,567.89");
         for (const tab of await tabs.all()) {
           await test.step((await tab.textContent())!, async () => {
-            // A phone switches the angle with a tap.
             await tab.tap();
             await expect(tab).toHaveAttribute("aria-selected", "true");
             expect(await pageWidth(page)).toBeLessThanOrEqual(viewport.width);
@@ -125,7 +120,6 @@ test.describe("phone account review", () => {
       const rows = page.locator("a.mx-review-accounts-row");
       await expect(rows).toHaveCount(2);
       await page.evaluate(() => document.fonts.ready);
-      // On a phone an account keeps its name, its two verdicts and its way in.
       await expect(rows.first()).toContainText("赚 £1,234,567");
       await expect(rows.first()).toContainText("少赚 £234,567");
       expect(await pageWidth(page)).toBeLessThanOrEqual(viewport.width);

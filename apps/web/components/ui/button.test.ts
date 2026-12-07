@@ -72,7 +72,6 @@ describe("Button and CloseButton rendering", () => {
     expect(busyHtml).toContain('data-slot="button-spinner"');
     expect(busyHtml).toContain("Saving…");
 
-    // Fallback without loadingLabel reserves the identical grid and spinner slot in both idle and loading states.
     const fallbackIdleHtml = renderToStaticMarkup(el(Button, { loading: false }, "Save connection"));
     const fallbackBusyHtml = renderToStaticMarkup(el(Button, { loading: true }, "Save connection"));
     expect(fallbackIdleHtml).toContain("inline-grid");
@@ -307,7 +306,6 @@ describe("CopyButton unmount safety", () => {
     const button = container.querySelector("button");
     expect(button).not.toBeNull();
 
-    // Trigger copy while clipboard writeText stays pending, then unmount before resolution.
     await act(async () => {
       button!.dispatchEvent({ type: "click" });
     });

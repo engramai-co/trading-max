@@ -119,7 +119,6 @@ def active_indices(scope: IndexScope | None = None) -> Iterable[IndexSpec]:
     return (spec for spec in INDEX_REGISTRY.values() if scope is None or spec.scope == scope)
 
 
-# Composite calendars do not imply a local session.
 _CLOCKS = {
     **{item.calendar: (item.calendar, item.timezone) for item in MARKETS.values()},
     "XNAS": ("XNYS", "America/New_York"),
@@ -186,9 +185,6 @@ def _midnight(day: date) -> datetime:
 def _weekly_rows(
     series: SparkSeries | None, zone: ZoneInfo, now: datetime
 ) -> list[tuple[datetime, float | None]]:
-    # Yahoo labels weekly bars by their first local day (not always Monday)
-    # and can append a current quote. Use only completed periods, dated at
-    # their final calendar day, so FX lookup never uses an unfinished candle.
     zone = _provider_zone(series, zone)
     today = now.astimezone(zone).date()
     rows = []
@@ -250,8 +246,6 @@ def _long_daily(
     if first is not None and (first_known is None or first <= first_known):
         return result, daily, False
 
-    # Providers can refuse or downsample a long request. Stitch only validated
-    # daily windows, with no overlap or substitute observations.
     rows = []
     representative = result
     missing_after_start = False
@@ -281,8 +275,6 @@ def _long_daily(
 
 
 def _hourly_closes(series: SparkSeries | None) -> list[tuple[datetime, float | None]]:
-    # The 17:00 New York bar matched 248 of 251 published MSCI World
-    # closes within 0.05% in a one-year comparison, including both DST shifts.
     rows = []
     for stamp, value in _rows(series):
         local = stamp.astimezone(MSCI_ZONE)
@@ -316,7 +308,6 @@ def _risk(
 def _convert(
     points: list[IndexPoint], rates: list[IndexPoint], *, prior_period: bool, tolerance: timedelta
 ) -> list[IndexPoint]:
-    # A daily/weekly FX candle dated the same day can end after the index candle.
     stamps = [point.at for point in rates]
     converted = []
     for point in points:
@@ -330,8 +321,6 @@ def _convert(
 def _short_risk(
     points: list[IndexPoint], gaps: set[datetime], zone: ZoneInfo, now: datetime
 ) -> tuple[float | None, float | None]:
-    # Drawdown uses the plotted bars. Annualised volatility uses one last
-    # observation per finished weekday rather than annualising intraday ticks.
     today = now.astimezone(zone).date()
     daily: dict[datetime, IndexPoint] = {}
     for point in points:
@@ -428,8 +417,6 @@ class IndexService:
             weights, stale = self.acwi_weights.get(now)
             answer = read_global_contribution(self.prices, weights, stale, now, reference)
             path = self.root / "global-contribution.json"
-            # Keep the last usable estimate across a process restart, including
-            # normal partial market coverage. Keep its original reference time.
             if answer.prices_stale and not answer.rows:
                 try:
                     saved = GlobalMarketContribution.model_validate_json(path.read_bytes())
@@ -484,8 +471,6 @@ class IndexService:
         clocks = {spec.id: _index_clock(spec, now) for spec in specs if spec.symbol}
         self._sync_market_source()
         cached = self._markets.get(scope)
-        # Session-aware scopes slow down after the closing grace period.
-        # Unscheduled series are demand-driven and cannot claim a live session.
         polling = any(
             window and now <= window.close + timedelta(hours=1) for _, window, _ in clocks.values()
         )
@@ -507,8 +492,6 @@ class IndexService:
         path = self.root / f"{scope}.json"
         try:
             raw = json.loads(path.read_bytes())
-            # Old quote snapshots predate the range catalog. Keep their quotes
-            # available offline, with the existing exact-identity check below.
             if isinstance(raw, dict) and isinstance(raw.get("quotes"), list):
                 for item in raw["quotes"]:
                     identity = item.get("index") if isinstance(item, dict) else None
@@ -633,9 +616,6 @@ class IndexService:
                 elif points:
                     day = points[-1].at.astimezone(zone).date().isoformat()
                     points = [p for p in points if p.at.astimezone(zone).date().isoformat() == day]
-                    # A composite does not have a verified prior session here.
-                    # Its feed must provide the reference; never subtract an
-                    # arbitrary older daily bar from the latest print.
                 base = (
                     item.previous_close
                     if from_alpaca
@@ -855,8 +835,6 @@ class IndexService:
                         for session in exchange_sessions(calendar, first.date(), last_complete)
                         if session.date not in observed
                     )
-            # A provider may emit a live row beside a dated row. A null must
-            # never override a price for the same date.
             values: dict[datetime, float] = {}
             for at, value in rows:
                 if value is not None:
@@ -1033,8 +1011,6 @@ class IndexService:
         proxy_universe = None
         if spec.basket == "ndx":
             self._sync_market_source()
-            # CNDX overlaps with CSPX. Both use the same per-listing price cache.
-            # Only request dated baselines again if they were missing or to settle.
             universe = self.universes.get("ndx")
             symbols = [item.symbol for item in universe.constituents]
             quotes = self.prices.intraday(symbols)
@@ -1163,8 +1139,6 @@ class IndexService:
             else:
                 breadth.flat += 1
         residual = None
-        # Compare only contemporaneous reads of the same session; missing
-        # constituent weights stay missing in the contribution arithmetic.
         if estimate is not None and spec.kind == "index" and spec.basis == "price" and as_of:
             quote = next((q for q in self.market(scope).quotes if q.index.id == spec.id), None)
             if (

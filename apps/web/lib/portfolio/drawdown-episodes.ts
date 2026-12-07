@@ -6,8 +6,6 @@ export type DrawdownEpisode = {
   state: "recovered" | "open" | "interrupted";
 };
 
-/** Identify episodes on a drawdown series that was already calculated on the
- * chosen peak domain. A missing observation cannot prove a recovery. */
 export function drawdownEpisodes(values: ReadonlyArray<number | null>) {
   const episodes: DrawdownEpisode[] = [];
   let peak = -1;

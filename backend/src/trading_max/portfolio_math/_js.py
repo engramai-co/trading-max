@@ -6,7 +6,6 @@ from math import floor, isfinite
 
 DAY_MS = 86_400_000
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-# ECMAScript WhiteSpace + LineTerminator (which do not include U+0085).
 _JS_WHITESPACE = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 _DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _RADIX = re.compile(r"0(?:[xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)")
@@ -43,7 +42,6 @@ def numeric(value: object) -> float | None:
 
 
 def epoch_ms(value: datetime) -> int:
-    # Avoid floating point timestamp rounding for fractional milliseconds.
     elapsed = value - EPOCH
     return elapsed.days * DAY_MS + elapsed.seconds * 1000 + elapsed.microseconds // 1000
 
@@ -67,8 +65,6 @@ def _parse_iso(value: str, *, exact: bool) -> int | None:
             return None
         offset_minutes = (hh * 60 + mm) * (-1 if offset.startswith("-") else 1)
     try:
-        # V8 normalizes days 29–31 beyond month end and permits midnight at 24:00
-        # in Date.parse. exactInstant round trips the wall clock and rejects this.
         base = datetime(year, month, day if exact else 1, tzinfo=UTC)
         return epoch_ms(base) + (
             (0 if exact else day - 1) * DAY_MS

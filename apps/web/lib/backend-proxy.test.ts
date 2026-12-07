@@ -24,7 +24,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-// Next.js compresses route responses once, so every body leaves the handler plain.
 describe("private backend responses", () => {
   it("returns plain private JSON with the requested status", async () => {
     const response = privateJsonResponse(payload, { status: 400 });
@@ -278,7 +277,6 @@ describe("write request origin and content-type guard", () => {
       "http://127.0.0.1:43123/api/backend/local-workspace/refresh",
     ))).toBeNull();
 
-    // DNS rebinding attempt using an attacker hostname pointing to 127.0.0.1.
     const rebind = validateWriteRequest(writeRequest(
       {
         "Content-Type": "application/json",
@@ -290,7 +288,6 @@ describe("write request origin and content-type guard", () => {
     ));
     expect(rebind?.status).toBe(403);
 
-    // Spoofed X-Forwarded-Host is ignored in supervised loopback mode.
     const spoofed = validateWriteRequest(writeRequest(
       {
         "Content-Type": "application/json",

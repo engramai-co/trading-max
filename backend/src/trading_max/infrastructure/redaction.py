@@ -35,33 +35,28 @@ CORE_LOG_FIELDS: frozenset[str] = frozenset(
 
 ALLOWED_LOG_EXTRA_FIELDS: frozenset[str] = frozenset(
     {
-        # HTTP / access logging (route templates only, never raw paths or queries)
         "request_id",
         "method",
         "route",
         "status",
         "duration_ms",
         "caller",
-        # Structured error summaries
         "error_code",
         "error_type",
         "error_detail",
         "provider_error_code",
         "return_code",
         "kind",
-        # Build and runtime metadata
         "app_version",
         "git_commit",
         "build_time",
         "lease_seconds",
         "directory",
-        # SQLite runtime metadata
         "sqlite_version",
         "sqlite_source_id",
         "sqlite_status",
         "sqlite_allowed",
         "sqlite_reason",
-        # Worker, queue, and scheduler metadata
         "worker_id",
         "lane",
         "job_id",
@@ -77,13 +72,11 @@ ALLOWED_LOG_EXTRA_FIELDS: frozenset[str] = frozenset(
         "nightly_enabled",
         "intraday_enabled",
         "performance_enabled",
-        # Market and source metadata (aggregate only, no held security symbols)
         "market",
         "session",
         "count",
         "source",
         "channel",
-        # Assistant / LLM usage metadata (no prompts or response content)
         "llm_provider",
         "provider",
         "model",
@@ -92,7 +85,6 @@ ALLOWED_LOG_EXTRA_FIELDS: frozenset[str] = frozenset(
         "tool_calls",
         "input_tokens",
         "output_tokens",
-        # Reserved correlation, trace, and admin fields (MX-5, OVH admin store, summary email)
         "trace_id",
         "span_id",
         "run_id",
@@ -201,10 +193,6 @@ _SENSITIVE_KEY_STEMS: tuple[str, ...] = (
     "x_goog_",
 )
 
-# Explicitly allow-listed non-negative integer usage counts whose names contain
-# the substring "token" (for example MaxAI input_tokens / output_tokens). Each
-# field is validated strictly as None or a non-bool non-negative int before
-# sensitive-stem dropping; any other value (such as a credential string) is dropped.
 _TOKEN_COUNT_FIELDS: frozenset[str] = frozenset({"input_tokens", "output_tokens"})
 
 _NONNEGATIVE_INT_FIELDS: frozenset[str] = frozenset(
@@ -260,8 +248,6 @@ HTTP_CLIENT_LOGGER_PREFIXES: tuple[str, ...] = (
     "yfinance",
 )
 
-# Default empty: free-text exception messages are never copied to logs unless
-# a caller opts in for specific stable error codes.
 ALLOWED_EXCEPTION_MESSAGE_CODES: frozenset[str] = frozenset()
 
 _STATIC_SAFE_ROUTES: frozenset[str] = frozenset({"/health", "/ready"})
@@ -390,9 +376,6 @@ _ACCOUNT_NUMBER_RE = re.compile(
     r"\baccount\s*[:=#]?\s*(?:[A-Z]{2,6}[-_][A-Z0-9_-]{2,}|\d{5,})\b",
     re.IGNORECASE,
 )
-# Require uppercase for non-numeric account tokens so lowercase snake_case
-# operational identifiers (e.g. account_sync_failed, account_total_delta_gbp)
-# are preserved, while digit-bearing account codes match case-insensitively.
 _ACCOUNT_CODE_RE = re.compile(
     r"\b(?:(?:ACC|ACCT|ACCOUNT)[-_][A-Z0-9][A-Z0-9_-]{2,}|[A-Z0-9]{2,}[-_](?:ACC|ACCT))\b"
     r"|\b(?i:acc|acct|account)[-_](?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{3,}\b"

@@ -240,8 +240,6 @@ def publication_within(value: datetime | date | None, cutoff: datetime) -> bool:
 
 def evidence_item(binding: EvidenceBinding, value: EvidenceValue) -> EvidenceItem:
     payload = value.model_dump(mode="json")
-    # Same row in the same workspace and pinned run keeps its ID when the
-    # caller changes the cutoff or gets a narrower field grant.
     key = [binding.workspace_id, binding.snapshot_run_id, payload]
     return EvidenceItem.model_validate({**payload, "id": "ve_" + _digest(key)})
 
@@ -396,7 +394,6 @@ CITABLE_METRICS: dict[Assumption, frozenset[Metric]] = {
         }
     ),
     "discount_rate": frozenset({Metric.COST_OF_EQUITY}),
-    # The vendor multiples have different denominators. They are context only.
     "exit_fcf_multiple": frozenset(),
     "share_cagr": frozenset({Metric.SHARES, Metric.STATEMENT_SHARES}),
 }
@@ -406,17 +403,15 @@ class ValuationEvidenceTools:
     """Five bound tool methods. One instance meters a single call batch."""
 
     def __init__(self, binding: EvidenceBinding, evidence: FrozenValuationEvidence) -> None:
-        # Revalidate even an internally constructed model_copy; nested state
-        # used for execution is independent of the caller's Python objects.
         self._frozen = FrozenValuationEvidence.model_validate(evidence.model_dump(mode="json"))
         if self._frozen.binding != binding:
             raise EvidenceScopeError("frozen evidence does not match the binding")
         self._lock = Lock()
         self._calls = self._rows = 0
-        self._bytes = 2  # brackets enclosing an entire serialized response batch
+        self._bytes = 2
 
     def _deliver[T: _FrozenModel](self, response: T, *, rows: int) -> T:
-        size = len(response.model_dump_json().encode()) + 1  # reserve comma
+        size = len(response.model_dump_json().encode()) + 1
         with self._lock:
             if (
                 self._calls >= MAX_BATCH_CALLS
@@ -635,8 +630,6 @@ class ValuationEvidenceTools:
             },
         )
         basis = frozen_basis.basis
-        # Refuse non-finite projections instead of JSON silently turning them
-        # into null. Scenario bounds alone do not bound the provider's scale.
         try:
             result = preview(basis, inputs)
             preview_id = "vp_" + _digest(

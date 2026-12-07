@@ -59,8 +59,6 @@ def public_lens(
             series = (
                 price_reader.alpaca_etf(ticker, "1d") if reference else None
             ) or price_reader.get(ticker, "1d", market_etf=True)
-            # Verify the provider's own observation before it can refine the listing,
-            # without changing the reader's series for another request.
             series = series.model_copy(
                 update={"venue_claims": verified_provider_claims(ticker, series)}
             )
@@ -99,7 +97,6 @@ def public_lens(
         except VenueConflict:
             venue = VenueResolution(frozenset(), conflict=True)
         except Exception:
-            # The verified listing remains readable when the market source fails.
             LOGGER.debug("Public listing history unavailable")
     fundamental = {"metrics": metrics}
     quote = make_quote(ticker, market, fundamental, venue=venue)

@@ -73,7 +73,6 @@ def test_alert_monitor_refreshes_live_price_and_persists_alert_state(
         175.0,
         "2026-08-03T15:00:00+00:00",
     )
-    # Default wall-clock read rejects the months-old cached quote while explicit history keeps it.
     assert live.quote("BE", snapshot_run_id=manifest.run_id, pinned=pinned, unit="USD") is None
     assert live.last_valid_quote("BE", pinned=pinned, unit="USD") == (
         175.0,

@@ -121,7 +121,6 @@ export function installProbe({ scenario, railClick }: { scenario: Scenario; rail
 
   function begin(event: MouseEvent) {
     if (!(event.target instanceof Element) || !event.target.closest(railClick!)) return;
-    // Arm at the actual input event, before Next.js or React handles it.
     probe.start = performance.now();
     window.removeEventListener("click", begin, true);
   }
@@ -147,16 +146,12 @@ export function installProbe({ scenario, railClick }: { scenario: Scenario; rail
         ? visible(scenario.first) ? now : null
         : performance.getEntriesByName("first-contentful-paint", "paint")[0]?.startTime ?? null;
     }
-    // A fast result can replace its skeleton before the first visible frame.
-    // Accept the real content in the same phase instead of requiring a loading flash.
     const figureVisible = (result.figure === null || result.structure === null) && all(scenario.figure);
     if (result.structure === null && all(scenario.toolbar) && (all(scenario.placeholder) || figureVisible)) result.structure = now;
     if (result.figure === null && figureVisible) result.figure = now;
     if (result.charts === null && scenario.charts.length && all(scenario.charts)) result.charts = now;
     if (result.firstContent !== null && result.structure !== null && result.figure !== null
       && (!scenario.charts.length || result.charts !== null)) {
-      // The browser can calculate layout before it presents the first content.
-      // A DOM candidate observed that early cannot be visible before native FCP.
       if (!railClick) {
         const fcp = result.firstContent;
         result.structure = Math.max(result.structure, fcp);

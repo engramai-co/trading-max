@@ -31,8 +31,6 @@ class EodhdError(RuntimeError):
 def _request(symbol: str, key: str) -> list[dict]:
     query = urlencode({"api_token": key, "fmt": "json", "period": "d"})
     try:
-        # The hostname is fixed and redirects are never followed. Avoid HTTP
-        # client request logging: the provider requires the key in the query.
         with closing(HTTPSConnection("eodhd.com", timeout=12)) as connection:
             connection.request(
                 "GET",
@@ -63,7 +61,6 @@ def _observations(payload: list[dict], *, end: date) -> dict[date, float]:
             day = date.fromisoformat(row.get("date", ""))
         except (TypeError, ValueError):
             continue
-        # Use the published close, not the adjusted-close column.
         if day <= end and (close := _price(row.get("close"))) is not None:
             if day in rows and rows[day] != close:
                 raise EodhdError("provider_unavailable")
@@ -134,8 +131,6 @@ class EodhdIndexPrices:
                 try:
                     self._consume(now)
                     raw = self.getter(symbol, key)
-                    # Keep only the dates and unadjusted levels used by this
-                    # integration, including a current bar the caller may omit.
                     stored = _observations(raw, end=now.astimezone(zone).date())
                     atomic_bytes(
                         path,

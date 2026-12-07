@@ -1,7 +1,3 @@
-/**
- * Single JS mirror of the viewport breakpoints declared in app/shadcn-theme.css.
- * lib/breakpoints.test.ts asserts that every pixel threshold here matches CSS.
- */
 export const BREAKPOINTS = {
   narrowMax: 375,
   phoneMax: 767,
@@ -13,10 +9,6 @@ export const BREAKPOINTS = {
   researchIndexMaxEm: 48,
 } as const;
 
-/**
- * The four core viewport breakpoint queries (narrow, phone, compactDesktop, wide)
- * plus the exact composite, em-based, and pointer queries used across the workspace.
- */
 export const MEDIA_QUERIES = {
   narrow: `(max-width: ${BREAKPOINTS.narrowMax}px)`,
   phone: `(max-width: ${BREAKPOINTS.phoneMax}px)`,

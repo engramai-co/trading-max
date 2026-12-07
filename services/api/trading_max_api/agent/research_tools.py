@@ -42,11 +42,9 @@ from .tools import (
 )
 
 SeriesId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{20}$")]
-# A company profile is restated a sentence at a time; later sentences add detail.
 PROFILE_SENTENCES = 12
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[\"“(]?[A-Z0-9])")
-# Abbreviations that end with a full stop but rarely end an English sentence.
 _ABBREVIATION = re.compile(
     r"(?:(?:^|[\s(])(?:[A-Z]\.)+|\b(?:Inc|Co|Corp|Ltd|Plc|Bros|No|Nos|St|Mt|Mr|Mrs|Ms|Dr|Jr|Sr"
     r"|vs|approx|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.)$"
@@ -93,7 +91,6 @@ def company_profile(ctx: Context, args: SecurityArgs) -> dict:
     text = " ".join(str(metrics.get("longBusinessSummary") or "").split())
     if not text:
         return read.missing("company_profile_unavailable", keys=[FUNDAMENTALS])
-    # Only the provider's English description needs a Chinese restatement.
     if _CJK.search(text):
         return read.result("not_applicable", keys=[FUNDAMENTALS])
     return read.result(
@@ -387,7 +384,6 @@ def earnings_universe(ctx: Context, args: Args) -> dict:
             )
         )
     }
-    # The market job resolves the held and watchlisted equities before fetching analyst rows.
     market = read.read(MARKET) or {}
     if isinstance(market.get("equity_tickers"), list):
         fresh.intersection_update(market["equity_tickers"])

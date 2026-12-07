@@ -29,7 +29,6 @@ import { useAllocationChartColours, useChartColours } from "@/ui/charts/palette"
 import { epsFigure, minus } from "./reading-figures";
 import { SearchMultiPicker, SelectPicker } from "./picker";
 
-/** A fiscal period end as the axis names it: month and year, never an ISO date. */
 function periodLabel(end: string, locale: "zh" | "en") {
   return /^\d{4}-\d{2}/.test(end)
     ? formatDate(end.slice(0, 10) + "T00:00:00Z", locale, { year: "numeric", month: "short", timeZone: "UTC" })
@@ -39,7 +38,6 @@ function periodLabel(end: string, locale: "zh" | "en") {
 export function BusinessSegments({ data }: { data: ResearchLensSnapshot }) {
   const t = useCopy();
   const { locale } = useLocale();
-  // Segments are categories, so they take the allocation palette: no cobalt, gain green or loss red.
   const palette = useAllocationChartColours();
   const { params, update } = useRouteState("push");
   const trend = params.get("segmentView") === "trend";
@@ -111,7 +109,6 @@ export function BusinessSegments({ data }: { data: ResearchLensSnapshot }) {
   const selected = rows.filter((s) => s.periodEnd === end);
   const reconciled = end != null && periodReconciles(end);
   const memberColour = (member: string) => palette[members.indexOf(member) % palette.length];
-  // The plotted figure: an amount, a share of the reported total, or an index from the common start.
   const plotted = (p: string, member: string) =>
     periodReconciles(p)
       ? indexed
@@ -128,7 +125,6 @@ export function BusinessSegments({ data }: { data: ResearchLensSnapshot }) {
       const p = periods[i];
       if (!p || !periodReconciles(p)) return null;
       const total = numeric(rows.find((s) => s.periodEnd === p)?.reportedTotal);
-      // Largest first; the card folds the rest into "N more".
       const items = visibleMembers
         .flatMap((member) => { const value = plotted(p, member); return value == null ? [] : [{ member, value }]; })
         .sort((a, b) => b.value - a.value)
@@ -498,7 +494,6 @@ export function DividendHistory({ data, eager }: { data: ResearchLensSnapshot; e
   );
   if (!summary) return null;
   const series = mode === "ttm" ? summary.trailing : summary.annual;
-  // Complete years read as the year; trailing totals as the month they end, like the axis.
   const when = (date: string) => mode === "ttm" ? periodLabel(date, locale) : date;
   const dividendReadout: ChartReadout = {
     positions: series.map((_, i) => i),

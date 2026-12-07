@@ -332,32 +332,19 @@ class YahooFinanceSecurityProfileProvider:
                 name_similarity = _name_similarity(security.name, row_name)
                 exact_symbol = bool(expected_ticker and symbol == expected_ticker)
                 root_symbol = bool(expected_ticker_root and symbol_root == expected_ticker_root)
-                # Yahoo search rows do not echo the queried ISIN. Never admit
-                # a result merely because it was returned for that query or
-                # because its profile is complete: issuer/ticker evidence is
-                # required independently.
                 if not (exact_symbol or root_symbol or name_similarity >= 0.65):
                     continue
                 score = 0.0
                 if exact_symbol:
                     score += 120
                 elif root_symbol:
-                    # Match a dynamically discovered local ticker to Yahoo's
-                    # venue-qualified symbol without maintaining an exchange
-                    # suffix table or company seed.
                     score += 90
                 if expected_market and exchange == expected_market:
                     score += 40
                 score += name_similarity * 80
                 if expected_isin and query.strip().upper() == expected_isin:
-                    # Yahoo may understand an ISIN query, but its search rows
-                    # do not echo the ISIN. Treat that as supporting evidence,
-                    # never as proof that the first result is the instrument.
                     score += 25
                     if symbol_root == expected_isin:
-                        # Yahoo also exposes synthetic identifier symbols such
-                        # as ``KYG...SG``. Prefer the actual exchange listing
-                        # when issuer/ticker evidence is available.
                         score -= 40
                 score += self._profile_completeness(row) * 5
                 key = (symbol, exchange)
@@ -402,9 +389,6 @@ class YahooFinanceSecurityProfileProvider:
             first_name = best_name
             second = ordered[1][1]
             second_name = _text(second.get("longname")) or _text(second.get("shortname"))
-            # Multiple venues for one issuer are safe because the security
-            # master persists them as listings on one economic entity.
-            # Similarly scored rows for different issuers remain unresolved.
             if first_symbol != second_symbol and _name_similarity(first_name, second_name) < 0.9:
                 return None
         return best
@@ -874,11 +858,6 @@ class SecurityMasterEnricher:
             return profile
         return profile.model_copy(
             update={
-                # Yahoo owns the venue-qualified quote symbol used for market
-                # profile lookup (for example ``9999.HK``). OpenFIGI often
-                # returns the local ticker root (``9999``); it enriches exact
-                # identifiers and provider types but must not downgrade the
-                # successfully resolved Yahoo listing.
                 "symbol": profile.symbol or identity.symbol,
                 "name": profile.name or identity.name,
                 "exchange": profile.exchange or identity.exchange,
@@ -935,9 +914,6 @@ class SecurityMasterEnricher:
         reclassified: dict[str, SecurityEntityRecord] = {}
         for entity_id, record in records.items():
             if record.gics is not None and record.gics.method in {"official", "manual"}:
-                # Licensed-provider and operator-reviewed assignments outrank
-                # the public-profile crosswalk. A refresh must never silently
-                # downgrade authoritative reference data to a derived value.
                 reclassified[entity_id] = record
                 continue
             if not record.profile_industry:
@@ -1024,22 +1000,10 @@ class SecurityMasterEnricher:
                 cached += 1
                 continue
             if existing is not None and existing.profile_industry and self._is_fresh(existing):
-                # The provider profile was resolved successfully but the
-                # current versioned crosswalk has no GICS node for it. Keep
-                # the explicit unclassified state until either the profile or
-                # crosswalk version changes; do not spend the request budget
-                # fetching the same metadata on every refresh.
                 cached += 1
                 continue
             pending.append((candidate, existing))
 
-        # Exact-identity enrichment must obey the same per-run request budget
-        # as profile enrichment.  A fresh portfolio can expand a handful of
-        # ETFs into thousands of constituents; sending that entire universe to
-        # the unauthenticated OpenFIGI adapter before applying ``max_requests``
-        # makes first-run onboarding appear hung for tens of minutes.  The
-        # remaining candidates stay deferred and converge through the durable
-        # catalog on later refreshes.
         identity_pending = pending[: self.max_requests]
         identities: dict[str, SecurityIdentity] = {}
         try:
@@ -1047,8 +1011,6 @@ class SecurityMasterEnricher:
                 candidate.security for candidate, _ in identity_pending
             )
         except Exception:
-            # Identity enrichment is additive. Yahoo remains an independent
-            # fallback and durable catalog rows remain stale-on-error.
             identities = {}
         identity_by_enriched_key: dict[str, SecurityIdentity] = {}
         enriched_pending: list[tuple[EnrichmentCandidate, SecurityEntityRecord | None]] = []
@@ -1136,8 +1098,6 @@ class SecurityMasterEnricher:
             as_of=as_of,
             records=sorted(records.values(), key=lambda record: record.entity_id),
         )
-        # Validate cross-record identifiers before replacing the last usable catalog.
-        # Atomic file replacement alone cannot protect against conflicting provider facts.
         CatalogSecurityMaster(catalog)
         _atomic_catalog(self.catalog_path, catalog)
         final_resolver = CatalogSecurityMaster.from_state_root(self.state_root)
@@ -1169,9 +1129,6 @@ class SecurityMasterEnricher:
                 ):
                     unexpanded_fund_exposure += candidate.exposure_gbp
             elif resolved.method == "unresolved" or effective_eligibility == "pending":
-                # Economic-exposure candidates originate from direct equity
-                # positions or equity constituents. Identity resolution being
-                # pending does not make them ineligible for GICS.
                 gics_eligible_exposure += candidate.exposure_gbp
                 if resolved.method == "unresolved":
                     unresolved_exposure += candidate.exposure_gbp

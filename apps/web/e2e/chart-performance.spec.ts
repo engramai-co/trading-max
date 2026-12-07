@@ -48,8 +48,6 @@ test("benchmarks two 50k-point index lines at 4× CPU", async ({ browser, page, 
     const ready = await page.evaluate(() => performance.getEntriesByName("chart-bench:data-ready").at(-1)!.startTime);
     const applied = Number(await plot.getAttribute("data-tm-chart-applied-at"));
     startups.push(Math.max(0, applied - ready));
-    // Measure the synchronous event and scheduled frame work. Timer wait and
-    // browser paint times are deliberately excluded from the CPU frame budget.
     const sample = await plot.evaluate(async (element) => {
       const node = element as HTMLDivElement;
       const box = node.getBoundingClientRect();

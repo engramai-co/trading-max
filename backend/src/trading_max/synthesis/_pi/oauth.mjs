@@ -1,5 +1,3 @@
-// Pi owns device-code login and polling. Credentials only cross
-// the private parent/child pipe; the Python host stores them in the OS keychain.
 import { createModels, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 

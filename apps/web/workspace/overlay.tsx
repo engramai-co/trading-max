@@ -38,7 +38,6 @@ export type OverlayProps = {
 const OPEN_DIALOG_SELECTOR =
   '[role="dialog"]:not([data-slot="toast"]):not([hidden]):not([data-closed]), [role="alertdialog"]:not([data-slot="toast"]):not([hidden]):not([data-closed]), [aria-modal="true"]:not([hidden]):not([data-closed])';
 
-/** True while any modal or dialog-role overlay is open and visible. */
 export function hasOpenDialog() {
   return Boolean(document.querySelector(OPEN_DIALOG_SELECTOR));
 }
@@ -93,7 +92,6 @@ export function requestWorkspaceDrawer({ opener, onReady, onCancel }: {
   };
   document.addEventListener("pointerdown", outside, { capture: true, signal });
   document.addEventListener("click", event => {
-    // Pointer activations are handled on pointerdown. Include keyboard activation.
     if (event.detail === 0) outside(event);
   }, { capture: true, signal });
   document.addEventListener("keydown", event => {
@@ -151,7 +149,6 @@ export function WorkspaceDrawer({ animateInitialOpen = false, drawerClassName, o
     className={cn(props.className, loaded && drawerClassName)} />;
 }
 
-/** Keep one sheet subtree while its role changes between a dock and a modal. */
 export function WorkspacePersistentSheet({
   open, modal, onClose, label, children, finalFocus, initialFocus, className, backdropClassName,
 }: {
@@ -161,7 +158,6 @@ export function WorkspacePersistentSheet({
 }) {
   const popup = useRef<HTMLDivElement>(null);
   const keyboardFill = useRef<HTMLDivElement>(null);
-  // The portal mounts the surface after this component's first effects run, so track its mounting.
   const [mounted, setMounted] = useState(false);
   const surfaceRef = useCallback((element: HTMLDivElement | null) => {
     popup.current = element;
@@ -172,9 +168,6 @@ export function WorkspacePersistentSheet({
     const fill = keyboardFill.current;
     const viewport = window.visualViewport;
     if (!open || !modal || !mounted || !node || !fill || !viewport) return;
-    // iOS keeps the layout viewport when the keyboard opens and pans the visible area instead.
-    // Pin the sheet to the visible area above the keyboard. The fill paints the sheet
-    // colour behind the translucent keyboard.
     const targets = [node, fill];
     const properties = ["--assistant-viewport-top", "--assistant-viewport-height", "--assistant-keyboard-cover"];
     function release() {
@@ -186,7 +179,6 @@ export function WorkspacePersistentSheet({
     function size() {
       if (!viewport) return;
       const cover = Math.round(window.innerHeight - viewport.height);
-      // Pinch zoom also shrinks the visual viewport; the sheet keeps its layout then.
       if (Math.abs(viewport.scale - 1) > 0.01 || cover <= 1) {
         release();
         return;

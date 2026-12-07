@@ -123,7 +123,6 @@ function Positions() {
       ),
     [positionData, account],
   );
-  // The day column appears when a position has a reading or a known closure.
   const hasDay = scoped.some((h) => h.dayChangeGbp != null || h.dayChangeClosedOn);
   const sort = requestedSort === "day" && !hasDay ? "value" : requestedSort;
   const direction = holdingSortDirection(sort, params.get("direction"));
@@ -159,21 +158,17 @@ function Positions() {
   };
   function selectHolding(holding: Holding, trigger: HTMLButtonElement) {
     detailTrigger.current = trigger;
-    // Keep the timestamp paired with the figures even if the lens refreshes with the drawer open.
     const positionAsOf = positionStamp(holding);
     setSelected({ holding, positionAsOf, runId: positionData?.runId, scope: account });
   }
-  // Totals come from the broker's account summaries, matching Overview; positions are the fallback.
   const summary = account === "all" ? null : query.data?.accounts?.find((item) => item.code === account);
   const invested = ((cited || account === "all") ? query.data?.totalInvestedGbp : summary?.investedGbp)
     ?? scoped.reduce((sum, h) => sum + h.currentValueGbp, 0);
   const pnl = ((cited || account === "all") ? query.data?.totalUnrealizedPnlGbp : summary?.unrealizedPnlGbp)
     ?? scoped.reduce((sum, h) => sum + h.pnlGbp, 0);
-  // Weight bars compare positions with each other: the largest fills the track.
   const largestAllocation = Math.max(0, ...scoped.map((h) => h.allocationPct));
   const dayLabel = (date?: string | null) =>
     !date || date === today ? t("今日", "Today") : formatCalendarDate(date, locale, now);
-  // An account still on Friday is never called today beside one already on Monday.
   const { latest: columnDay, earlier } = dayChangeColumn(scoped);
   const columnLabel = dayLabel(columnDay);
   const otherDay = (h: Holding) =>
@@ -306,7 +301,6 @@ function Positions() {
                     {rows.length} / {scoped.length}
                   </span>
                 )}
-                {/* Phones sort here; the desktop table sorts from its headers. */}
                 <SelectPicker
                   className="hidden phone-viewport:block [@container_record-table_(max-width:32rem)]:block"
                   aria-label={t("持仓排序", "Sort holdings")}

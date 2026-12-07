@@ -97,8 +97,6 @@ function comparisonSlot(at: string, period: IndexRange) {
   if (period !== "MAX" && period !== "1D" && period !== "1W" && period !== "1M") return canonicalUtc(at);
   const time = Date.parse(at);
   if (period === "MAX") {
-    // Yahoo weekly bars can end on different weekdays. Compare the observed
-    // closes in the same calendar week without inventing a price for either.
     const weekEnd = new Date(time);
     weekEnd.setUTCDate(weekEnd.getUTCDate() + (7 - weekEnd.getUTCDay()) % 7);
     return weekEnd.toISOString();
@@ -125,7 +123,6 @@ export function indexHistoryRows(history: HistorySeries) {
   return rows;
 }
 
-/** Use the first shared slot as the base. Only known gaps break a stroke. */
 export function alignIndices(first: HistorySeries, second: HistorySeries, period: IndexRange) {
   let peers = alignedCache.get(first);
   if (!peers) alignedCache.set(first, peers = new WeakMap());
@@ -138,8 +135,6 @@ export function alignIndices(first: HistorySeries, second: HistorySeries, period
 
 function alignHistory(first: HistorySeries, second: HistorySeries, period: IndexRange) {
   const a = first.points, b = second.points;
-  // Same-date, complete feeds are already ordered by the API. Avoid building
-  // two maps and sorting tens of thousands of identical keys.
   if (a?.length && a.length === b?.length && !first.gaps?.length && !second.gaps?.length
     && !["1D", "1W", "1M", "MAX"].includes(period)
     && a[0].value > 0 && b[0].value > 0

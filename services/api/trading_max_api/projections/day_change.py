@@ -116,9 +116,6 @@ def _match(
     exact = by_instrument.get(broker or ticker, [])
     if exact:
         return exact[0] if len(exact) == 1 else None
-    # Older artifacts carry no instrument and some snapshots no broker listing:
-    # the display ticker joins only when one position and one contribution share
-    # it, and never across two known, different listings.
     candidates = by_ticker.get(ticker, [])
     if len(candidates) != 1 or held[ticker] != 1:
         return None
@@ -175,7 +172,6 @@ def holding_day_changes(
             or _moment(entry.get("as_of")) != observed
         ):
             continue
-        # A totals overlay can retain positions from a different broker observation.
         if not measures_broker_observation(entry, account):
             result[str(code)] = [None] * len(account.get("positions") or [])
             continue

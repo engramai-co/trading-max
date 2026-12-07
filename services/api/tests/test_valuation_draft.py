@@ -181,7 +181,6 @@ def test_draft_review_saves_only_accepted_fields_and_retries_once(desk):
         == "valuation-draft-decisions-invalid"
     )
     assert client.get(PATH + "/journal").json()["models"] == []
-    # A new process can still validate the private pending record.
     state.valuation_drafts = ValuationDraftStore(state.store.data_root)
     for _ in range(2):
         response = client.post(PATH + "/models", json=save)
@@ -381,7 +380,6 @@ def test_draft_fields_follow_the_selected_engine(desk, family, override):
     )
     assert result["family"] == family
     assert result["familySelection"] == ("override" if override else "automatic")
-    # Reopening a saved version reviews new evidence: only the changed field is proposed.
     assert fields == ({pick.split(".")[1]} if override else expect)
     if family == "residual-income":
         reading = transcript[-1]["scenarios"]["base"]
@@ -525,7 +523,6 @@ def test_every_proposal_resolves_to_a_frozen_source(desk):
         else:
             assert p["evidenceIds"] and set(p["evidenceIds"]) <= result["evidence"].keys()
     DraftResult.model_validate(result)
-    # A persisted record cannot silently replace the field's frozen value.
     next(p for p in result["proposals"] if p["source"] == "sector-template")["value"] = 0.573232
     with pytest.raises(ValidationError):
         DraftResult.model_validate(result)
@@ -555,7 +552,6 @@ def test_saved_source_records_respect_the_privacy_switch(desk):
     for shared in (True, False):
         prefs.share_valuation_assumptions = shared
         result = post(client, body)[-1]["result"]
-        # The saved version is the starting point, never a proposal of its own.
         assert result["proposals"] == [] and result["origins"] == {}
         assert journal["models"][0]["id"] not in json.dumps(transcript)
         basis = transcript[0]
@@ -785,7 +781,6 @@ def test_large_review_history_keeps_the_publication_lock_brief(desk, monkeypatch
     response = client.post(PATH + "/models", json=body)
     assert response.is_success
     assert len(durations) == 1
-    # Checks the lock's scope, not runner speed: the whole request with this history takes over a second.
     assert durations[0] < 0.5
 
 
@@ -906,7 +901,6 @@ def test_family_aware_contract_without_revenue_and_explicit_override(desk):
     assert view["basis"]["revenue"] is None and view["basis"]["family"] == "residual-income"
     result = post(client, body)[-1]["result"]
     DraftResult.model_validate(result)
-    # Requesting a family that needs revenue must fail before contacting the model.
     assert (
         client.get(
             "/v2/research/SYNM/valuation-preview", params={"family": "cash-flow"}

@@ -156,7 +156,6 @@ def test_single_source_of_truth_prevents_default_model_drift(
     assert f"@default {DEFAULT_OPENAI_MODEL}" in web_schema
     assert "gpt-5.6" not in web_schema
 
-    # Ensure no source file other than the legacy table/constant definition hardcodes gpt-5.6 defaults.
     allowed = {
         _REPO_ROOT / "backend" / "src" / "trading_max" / "llm_defaults.py",
     }
@@ -272,7 +271,6 @@ def test_read_time_normalisation_preserves_sqlite_until_settings_save(
         assert oauth_rejected.status_code == 422
         assert oauth_rejected.json()["detail"]["code"] == "model_not_allowed"
 
-        # Verify SQLite rows are STILL untouched before the owner explicitly saves Settings.
         with repo.database.read() as conn:
             pref_row = conn.execute(
                 "SELECT route, complex_route, reasoning FROM assistant_preferences WHERE preference_id = 'local'"
@@ -290,7 +288,6 @@ def test_read_time_normalisation_preserves_sqlite_until_settings_save(
         assert policy_row["default_route"] == raw_policy_default
         assert json.loads(policy_row["overrides_json"]) == raw_policy_overrides
 
-        # Saving Settings writes the normalised 6.x values and low reasoning cleanly to SQLite.
         saved = client.put(
             "/v1/settings/assistant",
             headers=_AUTH,
@@ -335,7 +332,6 @@ def test_read_time_normalisation_preserves_sqlite_until_settings_save(
 def test_non_openai_openrouter_local_non_5_6_and_synthesis_independence(tmp_path: Path) -> None:
     repo = SettingsRepository(tmp_path)
     try:
-        # 1. OpenRouter and local/non-5.6 models keep exact selections and stay unmigrated.
         repo.save_integration(
             provider="openrouter",
             profile=None,
@@ -364,7 +360,6 @@ def test_non_openai_openrouter_local_non_5_6_and_synthesis_independence(tmp_path
             test_status="succeeded",
         )
 
-        # Keep assistant on OpenRouter/OpenAI 5.4 while synthesis route policy uses openai/gpt-5.4.
         _seed_legacy_5_6_state(
             repo,
             provider="openrouter",
@@ -390,7 +385,6 @@ def test_non_openai_openrouter_local_non_5_6_and_synthesis_independence(tmp_path
         assert policy.default_route == "openai/gpt-5.4"
         assert policy.overrides == {"taxonomy": "openrouter/openai/gpt-5.6-sol"}
 
-        # Saving non-5.6/OpenRouter assistant settings leaves synthesis route policy untouched.
         repo.save_integration(
             provider="anthropic",
             profile=None,
@@ -462,7 +456,6 @@ def test_reasoning_effort_none_and_minimal_map_to_low_on_62_models(
         settings = run_settings(conn.reasoning)
         assert settings["thinking"] == "low"
 
-        # Synthetic row with reasoning="none" also normalises cleanly on read.
         synthetic = repo._assistant_preferences(
             {
                 "enabled": 1,
@@ -821,7 +814,6 @@ def test_settings_rejects_retired_56_before_testing_and_rejects_56_receipt_for_6
         )
         assert wire_models == []
 
-        # Forging / replaying an old 5.6 receipt must never verify a 6.2 save.
         fake_request = type("_Req", (), {"app": type("_App", (), {"state": app.state})()})()
         old_56_receipt = _validation_token(
             fake_request,
@@ -856,7 +848,6 @@ def test_settings_rejects_retired_56_before_testing_and_rejects_56_receipt_for_6
         assert saved_56.status_code == 422
         assert saved_56.json()["detail"]["code"] == "model_not_allowed"
 
-        # Assistant test/save endpoints must also refuse retired 5.6 candidates and old 5.6 receipts.
         assistant_tested_56 = client.post(
             "/v1/settings/llm/providers/openai/assistant/test",
             headers=_AUTH,
@@ -897,7 +888,6 @@ def test_settings_rejects_retired_56_before_testing_and_rejects_56_receipt_for_6
         assert saved_assistant_with_old_receipt.json()["detail"]["code"] == "validation_required"
         assert wire_models == []
 
-        # Non-5.6 legacy OpenAI model (gpt-5.4) and non-OpenAI 5.6 models continue normally.
         tested_54 = client.post(
             "/v1/settings/llm/providers/openai/test",
             headers=_AUTH,
@@ -907,7 +897,6 @@ def test_settings_rejects_retired_56_before_testing_and_rejects_56_receipt_for_6
         assert wire_models == ["gpt-5.4"]
         assert tested_54.json()["model"] == "gpt-5.4"
 
-        # Valid 6.2 receipt works for 6.2 only, not for another model.
         tested_62 = client.post(
             "/v1/settings/llm/providers/openai/test",
             headers=_AUTH,
@@ -1099,7 +1088,6 @@ def test_rollback_readonly_and_toggles_preserve_56_while_release_manager_leaves_
                 "SELECT rowid, * FROM assistant_preferences ORDER BY rowid"
             ).fetchall()
 
-    # Case 1: Read only leaves 5.6 rows untouched across app reads and release rollback.
     case1_dir = tmp_path / "case1"
     app1, repo1 = make_seeded_app(case1_dir)
     snapshot1 = case1_dir / "previous-models.json"
@@ -1131,7 +1119,6 @@ def test_rollback_readonly_and_toggles_preserve_56_while_release_manager_leaves_
     finally:
         restored1.close()
 
-    # Case 2: Saving unrelated toggles preserves stored 5.6 model columns and reasoning.
     case2_dir = tmp_path / "case2"
     app2, repo2 = make_seeded_app(case2_dir)
     snapshot2 = case2_dir / "previous-models.json"
@@ -1173,9 +1160,6 @@ def test_rollback_readonly_and_toggles_preserve_56_while_release_manager_leaves_
     finally:
         restored2.close()
 
-    # Case 3: Release-manager rollback never touches assistant_preferences:
-    # - Revoking Codex consent and enabling local Ollama stays at Ollama (never re-enables cloud).
-    # - Explicit 6.x selection stays at 6.x (requiring Settings re-selection on 1.97.10 rollback).
     case3a_dir = tmp_path / "case3_revoke_to_ollama"
     app3a, repo3a = make_seeded_app(case3a_dir)
     snapshot3a = case3a_dir / "previous-models.json"

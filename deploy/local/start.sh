@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Start the supported three-process local workstation shape.
 set -euo pipefail
 
 APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -863,8 +862,6 @@ _start_lock_and_guard init || exit $?
 export TRADING_MAX_STATE_ROOT="$STATE_ROOT"
 export HOSTNAME="127.0.0.1"
 export PORT="${TRADING_MAX_WEB_PORT:-3413}"
-# Separate process groups let shutdown reach component descendants as well as
-# their immediate parents. This works with the Bash 3.2 shipped by macOS.
 set -m
 pids=()
 names=(api worker web)

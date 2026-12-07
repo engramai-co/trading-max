@@ -186,7 +186,6 @@ def test_new_evidence_splits_the_change_from_the_saved_version(desk):
     ]
     assert result["lockedInputs"] == [{"scenario": "base", "field": "discount_rate"}]
     assert {f["metric"] for f in result["figures"]} >= {"revenue", "startMargin"}
-    # A comparison neither writes nor asks a model.
     assert client.get(PATH + "/journal").json()["models"] == journal["models"]
     assert not list(state.valuation_drafts.root.glob("*.json")) and not bound and not transcript
 
@@ -270,7 +269,6 @@ def test_a_draft_from_a_saved_version_respects_locked_inputs(desk):
     assert "base.revenue_cagr.consensus-growth" not in candidates
     assert not any(key.startswith("base.revenue_cagr.") for key in candidates)
     assert [(p["scenario"], p["field"]) for p in result["proposals"]] == [("bull", "revenue_cagr")]
-    # The evaluation starts from the saved version when its numbers may be shared.
     assert "0.123456" in json.dumps(transcript)
     decisions = {s: {} for s in body["scenarios"]}
     decisions["bull"]["revenue_cagr"] = "accepted"

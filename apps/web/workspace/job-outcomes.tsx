@@ -8,7 +8,6 @@ import { useCopy } from "./foundation";
 
 type Cause = JobOutcomes["causes"] extends Array<infer Item> | undefined ? Item : never;
 
-/** Groups stage error codes into the part of the service a reader can act on. */
 export function causeArea(code: string | null | undefined, t: (zh: string, en: string) => string) {
   const area = (code ?? "").split(".")[0];
   if (code === "job.interrupted") return t("已中断", "Interrupted");
@@ -20,7 +19,6 @@ export function causeArea(code: string | null | undefined, t: (zh: string, en: s
   return code || t("未知原因", "Unknown cause");
 }
 
-/** Names the cause behind an error code when the backend could identify it. */
 export function causeKind(kind: string | null | undefined, t: (zh: string, en: string) => string) {
   if (kind === "network") return t("连接失败", "Connection failed");
   if (kind === "rate_limit") return t("券商限流", "Rate limited");
@@ -35,11 +33,6 @@ export function outcomeSummary(outcomes: JobOutcomes) {
   return { finished, failures, rate: finished ? failures / finished : 0 };
 }
 
-/**
- * Whether a failure has been followed by successful updates of the same scope,
- * and how many. Null while the failure is still the latest outcome, or when the
- * service does not report it.
- */
 export function recovery(cause: Cause, locale: "zh" | "en", timeZone: string, now?: Date) {
   const count = cause.succeededAfter ?? 0;
   if (!count) return null;
@@ -51,7 +44,6 @@ export function recovery(cause: Cause, locale: "zh" | "en", timeZone: string, no
 const outcomeSummaryClass =
   "mt-0 mx-0 mb-mx-md text-[13px] phone-viewport:text-(length:--mx-text-body) phone-viewport:font-normal phone-viewport:leading-[1.5]";
 
-/** Seven days of finished updates; quiet when everything succeeded. */
 export function JobOutcomeSummary({
   outcomes,
   scopeLabel,
@@ -87,7 +79,6 @@ export function JobOutcomeSummary({
               <strong>{causeArea(cause.errorCode, t)}</strong>
               {causeKind(cause.kind, t) && <span>{causeKind(cause.kind, t)}</span>}
               <span>{scopeLabel(cause.scope)}</span>
-              {/* A failure that later updates recovered from is history, not an alarm. */}
               <span className={recovered ? undefined : "text-warning"}>{locale === "zh" ? `${count(cause.count)} 次` : `${count(cause.count)}×`}</span>
               {cause.lastAt && (
                 <span className="mx-muted">

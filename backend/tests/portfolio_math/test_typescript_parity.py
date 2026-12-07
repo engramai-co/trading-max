@@ -97,8 +97,6 @@ def _compare(actual: Any, expected: Any, path: str = "$") -> None:
         elif expected == 0:
             assert actual == 0 and copysign(1, actual) == copysign(1, expected), path
         elif isinstance(expected, int):
-            # JavaScript JSON writes integral numbers without a fractional
-            # part. Dates, timestamps, indexes and integers compare exactly.
             assert actual == expected, (path, actual, expected)
         else:
             assert isclose(actual, expected, abs_tol=ABS_TOL, rel_tol=REL_TOL), (

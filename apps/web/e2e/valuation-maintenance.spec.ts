@@ -2,8 +2,6 @@ import { expect, test } from "@playwright/test";
 import { join } from "node:path";
 import { capture, desk } from "./valuation-desk";
 
-// The synthetic desk in valuation-desk.ts: a saved valuation version of one
-// security reopened after a new report.
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem("mx-research-index-open", "true");
@@ -111,7 +109,6 @@ for (const locale of ["zh", "en"] as const) {
     await page.addInitScript((value) => localStorage.setItem("trading_max-locale", value), locale);
     await desk(page, { amend: (review) => ({
       ...review,
-      // The current statements no longer report the period's cash, so the combined effect is withheld.
       scenarios: Object.fromEntries(Object.entries(review.scenarios).map(([key, walk]) =>
         [key, { ...walk, restated: null, restatementEffect: null }])),
       restatementGap: "metrics-incomplete", uncheckedFigures: ["cash"],
@@ -125,7 +122,6 @@ for (const locale of ["zh", "en"] as const) {
     await expect(review.getByRole("rowheader", { name: en ? "Of which restated" : "其中重述", exact: true })).toHaveCount(0);
     const notes = review.locator(".mx-evidence-notes li");
     const help = page.getByRole("dialog");
-    // The restated figure stays in view, followed by a short status; the reason is in its help.
     await expect(notes.nth(0)).toContainText(en ? "4.00k → 3.85k USD" : "4,000 → 3,850 USD");
     await expect(notes.nth(1).locator(".mx-tag")).toHaveText(en ? "Restatement effect unavailable" : "重述影响无法计算");
     const reason = en
@@ -133,7 +129,6 @@ for (const locale of ["zh", "en"] as const) {
       : "最新报表缺少这一期的现金及短期投资，重述的合计影响无法计算。";
     await expect(review.getByText(reason)).toHaveCount(0);
     await capture(page, `${info.project.name}-partial-${locale}`);
-    // The help opens from the status by keyboard and hands focus back to it.
     const status = review.getByRole("button", { name: en ? /^Restatement effect unavailable/ : /^重述影响无法计算/ });
     await status.focus();
     await page.keyboard.press("Enter");

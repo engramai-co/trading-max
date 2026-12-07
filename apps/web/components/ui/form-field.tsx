@@ -109,10 +109,6 @@ export function CredentialField({
   </FormField>;
 }
 
-/**
- * Tracks submit and post-interaction blur validation on required fields, providing
- * Safari 16.4-compatible `:user-invalid` timing and polite delayed announcements on blur.
- */
 export function useRequiredFields() {
   const [attempted, setAttempted] = useState(false);
   const [blurred, setBlurred] = useState<ReadonlySet<string>>(() => new Set());
@@ -148,7 +144,6 @@ export function useRequiredFields() {
     markBlurred(field: string, value: string, message: string, event?: FocusEvent<HTMLElement>) {
       if (!editedRef.current.has(field)) return;
       const nextTarget = event?.relatedTarget instanceof Element ? event.relatedTarget : null;
-      // Avoid shifting a submit or reveal button out from under a pointer click during blur.
       if (nextTarget?.closest('button[type="submit"], button.tm-field-reveal')) return;
       setBlurred((current) => {
         if (current.has(field)) return current;
@@ -175,7 +170,6 @@ export function useRequiredFields() {
       const first = Array.from(form.querySelectorAll<HTMLInputElement>("input[required]:enabled"))
         .find(control => !control.value.trim());
       if (first) {
-        // Focus moving to the first invalid field announces its error directly.
         clearAnnouncement();
         flushSync(() => setAttempted(true));
         first.focus();

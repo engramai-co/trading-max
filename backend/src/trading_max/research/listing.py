@@ -25,8 +25,6 @@ class ReceiptTerms(NamedTuple):
     source: str
 
 
-# US broker bindings use a country-level ID. Receipt terms apply only on the
-# reviewed venue, so disambiguate it before issuing that ID.
 BP_LISTING_SOURCE = (
     "https://www.bp.com/investors/shareholder-and-dividend-information/share-listing-information"
 )
@@ -98,7 +96,6 @@ def resolved_quote_listing(
         ):
             return None
         return listing
-    # KOSDAQ shares the Korean trading calendar but has its own listing MIC.
     mic = next(iter(venue.venues)) if len(venue.venues) == 1 else None
     if calendar and local_venue_symbol(code, mic or calendar) != code:
         return f"{calendar}:{code}"

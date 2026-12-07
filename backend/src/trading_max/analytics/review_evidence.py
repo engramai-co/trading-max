@@ -50,7 +50,6 @@ class SessionMoveVolatility(DomainModel):
 
 class ReviewRules(DomainModel):
     session_move_share: float
-    # None identifies the fixed-threshold rule in pre-upgrade snapshots.
     session_move_volatility: SessionMoveVolatility | None = None
     cash_share: float
     cash_min_sessions: int
@@ -187,8 +186,6 @@ class _ListingMarks:
         close = _positive(self.nominal.get(day))
         if close is None:
             return None
-        # Before the next close, a known split has already changed units when
-        # the listing opened. The preceding close is still the cached mark.
         if index + 1 < len(self.schedule):
             next_session = self.schedule.iloc[index + 1]
             if next_session["open"] <= at:
@@ -244,8 +241,6 @@ class _Replay:
                     holdings[event.identity] += event.quantity
                 cash[event.currency] += event.cash
                 if event.fill_side and at >= start:
-                    # The export carries no sequence for events at identical
-                    # timestamps. A nontrivial tie cannot give a unique split.
                     self.fills.append((event, sum(bool(e.quantity or e.cash) for e in batch) == 1))
                     if event.identity:
                         self.trade_times[event.identity].append(at)
@@ -383,8 +378,6 @@ def _evidence_start(end: pd.Timestamp) -> pd.Timestamp:
 
 
 def review_move_history_start(end: pd.Timestamp) -> pd.Timestamp:
-    # Fetch the preceding close as well as the lookback. Allow two calendar
-    # days per session to cover weekends and exchange holidays.
     return _evidence_start(end) - pd.Timedelta(days=2 * (SESSION_MOVE_LOOKBACK + 1))
 
 
@@ -402,8 +395,6 @@ def build_review_evidence(
 
     end = as_of.tz_convert("UTC").tz_localize(None).normalize()
     start = _evidence_start(end)
-    # A cash streak can start before the observation window. Include the ledger
-    # history for cash so qualifying spans keep their actual start and average.
     history_start = (
         min(start, events[0].timestamp.tz_convert("UTC").tz_localize(None).normalize())
         if events
@@ -482,8 +473,6 @@ def build_review_evidence(
                                 threshold=threshold,
                             )
                         )
-            # Each slot represents a scheduled session, including those with a
-            # missing close. Never bridge a gap or use today's own return.
             prior.append(change if change is not None and math.isfinite(change) else None)
             previous_close = closed
             previous_price = price
@@ -502,8 +491,6 @@ def build_review_evidence(
         result.coverage = "partial"
         return result
 
-    # Account trading days use the London calendar. We sample after the UTC
-    # day ends so completed US closes and that day's final FX can both enter.
     session_days = market_calendar(CASH_CALENDAR, history_start.year, end.year).sessions
     daily = []
     for day in session_days[(session_days >= history_start) & (session_days <= end)]:

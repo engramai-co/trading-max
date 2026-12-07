@@ -29,6 +29,6 @@ def test_indices_and_world_map_share_the_verified_india_clock():
         _, window, prior = _index_clock(INDEX_REGISTRY[key], during)
         assert window == world[-1]
         assert prior == "2026-11-06"
-    unknown = datetime(2026, 12, 31, 19, tzinfo=UTC)  # Already January 1 in Mumbai.
+    unknown = datetime(2026, 12, 31, 19, tzinfo=UTC)
     assert market_windows("in", start, unknown) is None
     assert _index_clock(INDEX_REGISTRY["nifty-50"], unknown)[1:] == (None, None)

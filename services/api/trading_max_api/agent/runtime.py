@@ -42,7 +42,6 @@ from trading_max.llm import ProviderError
 from ..provider_runtime import ProviderRuntimeError
 from .tools import RoleToolset
 
-# Pydantic AI prints a banner when it detects a terminal or a coding agent.
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
 MAX_OUTPUT_TOKENS = 8_192
@@ -92,8 +91,6 @@ class TurnLimits(UsageLimits):
         super().check_before_request(usage)
 
 
-# The sidebar resolves these references against completed tool outputs in this turn.
-# Offline evaluations and other text-only callers use the default prose format.
 SIDEBAR_FORMAT = """
 For this sidebar, output exactly two to four lines of references. Do not write any prose,
 figures, units, dates or coverage yourself. Each factual line is exactly a double-braced

@@ -39,7 +39,6 @@ export function AllocationComposition({ rows, companies = false, remainder, init
   const reduced = useReducedMotion();
   const description = useId();
   const detailId = useId();
-  // The slice or row under the pointer or keyboard focus; the centre shows it until the pointer leaves.
   const [preview, setPreview] = useState<number | null>(null);
   const chart = useRef<ECharts | null>(null);
   const bound = useRef<WeakSet<ECharts>>(new WeakSet());
@@ -79,7 +78,6 @@ export function AllocationComposition({ rows, companies = false, remainder, init
     animation: !reduced,
     animationDuration: 250,
     animationDurationUpdate: 0,
-    // The centre answers for the slice under the pointer, so the ring has no tooltip.
     tooltip: { show: false },
     series: [{
       type: "pie", radius: ["58%", "80%"], center: ["50%", "50%"],
@@ -103,7 +101,6 @@ export function AllocationComposition({ rows, companies = false, remainder, init
     if (event.componentType === "series" && event.seriesType === "pie")
       select(event.dataIndex);
   });
-  // Bound on first approach, so a chart rebuilt after a resize or theme change is bound too.
   const bind = () => {
     const instance = chart.current;
     if (!instance || bound.current.has(instance)) return;
@@ -114,7 +111,6 @@ export function AllocationComposition({ rows, companies = false, remainder, init
     instance.on("mouseout", () => setPreview(null));
     instance.on("globalout", () => setPreview(null));
   };
-  // A row under the pointer or keyboard focus lights its slice and softens the rest.
   const highlight = (index: number | null) => {
     setPreview(index);
     chart.current?.dispatchAction({ type: "downplay", seriesIndex: 0 });

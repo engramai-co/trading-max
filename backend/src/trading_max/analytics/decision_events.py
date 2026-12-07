@@ -25,18 +25,13 @@ from trading_max.analytics.decision_prices import SecurityPrices
 
 EventLoader = Callable[[str], list[dict[str, Any]]]
 
-#: Events this many calendar days before a decision still explain it.
 LEAD_DAYS = 7
-#: Each shown decision carries at most this many events, most telling first.
 MAX_EVENTS = 4
-#: Decisions shown per side, direction and horizon in the review.
 SHOWN_PER_LIST = 5
 RECENT_DECISIONS = 12
 FILING_FORMS = {"8-K", "10-K", "10-Q", "6-K", "20-F", "40-F"}
 RATING_ACTIONS = {"up": "upgrade", "down": "downgrade", "init": "initiate"}
-#: Most telling first: results, then rating changes, filings and news.
 EVENT_ORDER = {"earnings": 0, "downgrade": 1, "upgrade": 1, "initiate": 2, "filing": 3, "news": 4}
-#: Routine filings and headlines are frequent; a few say enough beside a decision.
 KIND_LIMITS = {"filing": 1, "news": 2}
 
 
@@ -163,7 +158,6 @@ class CachedSecurityEvents:
         try:
             events = self.fetch(symbol)
         except Exception:
-            # A provider outage keeps the last known events instead of none.
             return list(cached.get("events") or [])
         if not events and cached.get("events"):
             events = list(cached["events"])
@@ -249,8 +243,6 @@ def attach_decision_events(
             counts[kind] = counts.get(kind, 0) + 1
             kept.append(event)
         row["events"] = sorted(kept[:MAX_EVENTS], key=lambda event: event["date"])
-    # Mark every recorded purchase we can match to an already-loaded earnings
-    # history, including purchases outside the short lists. Unknown stays unknown.
     earnings_by_listing = {
         listing: sorted(
             event["date"]

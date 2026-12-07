@@ -9,11 +9,9 @@ export const priceRanges = [
   "2Y",
   "ALL",
 ];
-/** The compact chart's ranges, in the same order; the full chart offers every range. */
 export const compactPriceRanges = ["1D", "5D", "1M", "3M", "YTD", "1Y", "ALL"];
 export const priceIntervals = ["15m", "60m", "1d", "1wk"];
 
-/** Security OHLC history, independent of the portfolio's ten-minute NAV record. */
 export function defaultPriceInterval(range: string) {
   return range === "1D" || range === "5D"
     ? "15m"
@@ -54,6 +52,5 @@ export function incompletePriceRange(dates: string[], range: string) {
       start.getUTCMonth() -
         ({ "1M": 1, "3M": 3, "6M": 6, "1Y": 12, "2Y": 24 }[range] ?? 3),
     );
-  // Weekends, market holidays and weekly bars can move the first available bar.
   return first > start.getTime() + 7 * 86_400_000;
 }

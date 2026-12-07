@@ -606,8 +606,6 @@ def test_live_alerts_compare_verified_quote_units(
     )
     client = TestClient(app)
     alerts_path = f"/v1/research/{ticker}/alerts"
-    # Without a verified current-session live quote, the live alerts endpoint must not
-    # fall back to the historical snapshot price to emit a support-breach trigger.
     assert not any(a["alertId"].endswith(":support-breach") for a in client.get(alerts_path).json())
     snapshot_support = next(
         a
@@ -647,7 +645,7 @@ def test_published_benchmark_uses_completed_bars_on_both_legs(monkeypatch):
 
     from backend.tests.unit.test_market_research import _history
 
-    now = pd.Timestamp("2026-11-27T17:59:00Z")  # NYSE closes early at 18:00 UTC.
+    now = pd.Timestamp("2026-11-27T17:59:00Z")
 
     class Clock(pd.Timestamp):
         @classmethod

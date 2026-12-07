@@ -72,8 +72,6 @@ def _history(provider: str, messages: list[dict], system: str) -> list[ModelMess
                 elif kind == "toolCall":
                     call_id, _, item_id = part["id"].partition("|")
                     tool_provider = part.get("provider") or message_provider
-                    # Gemini assigns IDs only when the provider itself sent
-                    # them; the generated Pi reference is local bookkeeping.
                     parts.append(
                         ToolCallPart(
                             part["name"],
@@ -147,7 +145,6 @@ def _options(
         settings["max_tokens"] = max(16, max_tokens)
         settings["openai_send_reasoning_ids"] = True
         if is_gpt_6_2_model(model, provider=provider):
-            # GPT-6.2 always reasons and rejects effort "none" and custom temperature.
             settings["openai_reasoning_effort"] = "low"
             settings.pop("temperature", None)
             extra["reasoning"] = {"effort": "low"}
@@ -197,7 +194,6 @@ def _options(
         else:
             settings["anthropic_thinking"] = {"type": "disabled"}
         if tool_choice and tools:
-            # Keep Pi's Anthropic wire dialect, including the legacy tool-choice value.
             extra["tool_choice"] = {"type": tool_choice}
     elif provider == "google":
         settings["thinking"] = False
@@ -207,7 +203,7 @@ def _options(
         if json_output:
             tools, tool_choice = [], None
         elif tool_choice == "required":
-            tool_choice = "auto"  # Pi maps "any" to ANY, and "required" to AUTO.
+            tool_choice = "auto"
     elif provider in _CHAT_COMPLETIONS:
         if json_output:
             extra["response_format"] = {"type": "json_object"}

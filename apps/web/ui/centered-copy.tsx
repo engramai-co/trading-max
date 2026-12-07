@@ -1,7 +1,5 @@
 import type { ReactNode } from "react";
 
-// Remove only the unused space to the right of each mark, leaving the
-// visible glyph and a Han character's typical left bearing (PingFang SC).
 const endMargins: Record<string, number> = {
   "，": -0.67,
   "。": -0.57,

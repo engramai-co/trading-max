@@ -231,7 +231,6 @@ function normalizeTurnContext(raw: unknown): TurnContext | null {
   return hasVisibleContext ? ctx : null;
 }
 
-/** Resolve the exact payload sent to /assistant/chat and the matching per-turn context metadata. */
 export function resolveTurnTarget(
   card: RoleCard | null,
   page: string,
@@ -259,14 +258,12 @@ export function resolveTurnTarget(
   };
 }
 
-/** Read structured per-turn context from UIMessage.metadata; returns null for older turns without one. */
 export function extractTurnContext(message: UIMessage): TurnContext | null {
   const metadata = object(message.metadata);
   if (!("turnContext" in metadata)) return null;
   return normalizeTurnContext(metadata.turnContext);
 }
 
-/** Produce a compact, localized context pill label using existing workspace terms. */
 export function formatTurnContext(
   ctx: TurnContext,
   locale: Locale,

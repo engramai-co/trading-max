@@ -89,7 +89,7 @@ def test_calendar_holidays_dst_and_half_day():
     assert (ts("2026-03-09 00:00"), ts("2026-03-09 08:00")) in night
     assert (ts("2026-03-06 01:00"), ts("2026-03-06 09:00")) in night
     day, night = us_sessions(ts("2026-11-25"), ts("2026-11-28"))
-    assert not any(b == ts("2026-11-26 09:00") for a, b in night)  # Thanksgiving
+    assert not any(b == ts("2026-11-26 09:00") for a, b in night)
     assert (ts("2026-11-27 01:00"), ts("2026-11-27 09:00")) in night
     assert (ts("2026-11-27 09:00"), ts("2026-11-27 22:00")) in day
 
@@ -124,12 +124,11 @@ def test_enhancement_overrides_stale_close_but_keeps_gaps_and_yf_fx(tmp_path):
     values, currency, _ = _combined_marks(hourly, fine, timeline)
     assert currency == "USD"
     assert pd.isna(values.iloc[0]) and values.iloc[1] == 90 and pd.isna(values.iloc[2])
-    assert len(calls) == 2  # feeds cached across intervals and accounts
+    assert len(calls) == 2
     assert loader("EXAMPLE.L", ts("2026-09-10"), ts("2026-09-14"), "1h").currency == "GBX"
     loader("GBPUSD=X", ts("2026-09-10"), ts("2026-09-14"), "1h")
     assert len(calls) == 2
     assert all(json.loads(p.read_text())["adjustment"] == "raw" for p in tmp_path.glob("*.json"))
-    # Process restart reuses the cache without network requests.
     cached = AlpacaEnhancedPriceLoader(
         tmp_path, fallback, Feed(), now=lambda: ts("2026-09-14 08:00")
     )

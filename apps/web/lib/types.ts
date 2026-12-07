@@ -198,7 +198,6 @@ export type RefreshState = Omit<
   research?: Omit<Concrete<ApiSchemas["NightlySchedule"]>, "lastJob"> & {
     lastJob: RefreshJob | null;
   };
-  /** Absent from services that predate the sector board. */
   sectors?: Concrete<ApiSchemas["SectorMonitorState"]> | null;
   alerts: Omit<
     Concrete<ApiSchemas["AlertMonitorState"]>,
@@ -218,7 +217,6 @@ export type RefreshState = Omit<
   };
 };
 
-/** Read-only metrics returned by the durable job queue health probes. */
 export type HealthQueue = {
   queued: number;
   running: number;
@@ -228,16 +226,12 @@ export type HealthQueue = {
   last_success_at: string | null;
 };
 
-/** Build and process identity for a running service component. */
 export type RuntimeComponentStatus = ApiSchemas["RuntimeComponentStatus"];
 
-/** Heartbeat and lease telemetry for a single worker execution lane. */
 export type WorkerLaneHealth = ApiSchemas["WorkerLaneHealth"];
 
-/** Queued/running counts and oldest queued age per worker lane. */
 export type QueueLaneHealth = ApiSchemas["QueueLaneHealth"];
 
-/** Read-only heartbeat information for the embedded or external worker. */
 export type HealthWorker = {
   worker_id: string;
   status: string;
@@ -251,7 +245,6 @@ export type HealthWorker = {
   healthy: boolean;
   live_status?: string | null;
   live_healthy?: boolean | null;
-  /** Absent from services that predate SQLite runtime reporting. */
   sqlite?: SqliteRuntimeStatus | null;
   version?: string | null;
   git_commit?: string | null;
@@ -319,7 +312,6 @@ export type HealthDetails = {
   refresh: RefreshState | null;
   jobs: RefreshJob[];
   latestTerminalJobs?: RefreshJob[];
-  /** Seven days of finished updates; null when the service does not report them. */
   outcomes?: JobOutcomes | null;
   web?: RuntimeComponentStatus | null;
   errors: HealthProbeError[];

@@ -54,7 +54,6 @@ test.describe("desktop surfaces", () => {
       await expect(page.locator("main :is(.mx-loading, [aria-busy=true])")).toHaveCount(0);
       await expect(page.locator(".mx-sidebar")).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      // Colour contrast is only meaningful once entrance transitions have settled.
       await page.evaluate(() => Promise.all(document.getAnimations()
         .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
         .map((animation) => animation.finished.catch(() => undefined))));
@@ -131,7 +130,6 @@ test.describe("desktop surfaces", () => {
     await page.route("**/api/backend/health/details", (route) => route.fulfill({ json: data }));
     await page.goto("/desktop/activity");
     await expect(page.getByRole("button", { name: /查看原因|View issue/ })).toBeVisible();
-    // The auxiliary window has no MaxAI workspace, so it offers no diagnosis entry.
     await expect(page.getByRole("button", { name: /✦\s*(为什么|Why)/ })).toHaveCount(0);
     await page.getByRole("button", { name: /查看原因|View issue/ }).click();
     await page.getByRole("dialog").getByText(/技术详情|Technical details/).click();
@@ -163,8 +161,6 @@ test.describe("desktop surfaces", () => {
     await page.goto(process.env.DESKTOP_IMPORT_QA_URL + "/desktop/activity?scope=cfd");
     await expect(page.locator(".mx-activity-controls")).toHaveAttribute("open", "");
     await expect(page.getByRole("link", { name: /继续设置账户|Continue account setup/ })).toBeVisible();
-    // A ready workspace can prepare CFD recomputation; an empty workspace must
-    // retain the first-sync gate instead of manufacturing account NAV history.
     await page.goto("/desktop/activity?scope=cfd");
     await expect(page.getByRole("combobox", { name: /更新范围|Update scope/ })).toHaveText(/CFD/);
   });
@@ -222,8 +218,6 @@ test.describe("unchanged browser presentation", () => {
         await expect(page.locator(".mx-desktop-tools")).toHaveCount(0);
         await page.evaluate(() => document.fonts.ready);
         structures.push(await page.locator(".mx-sidebar a, .mx-topbar, .mx-page-heading, .mx-tabs, .mx-panel").evaluateAll((nodes) => nodes.map((node) => { const r = node.getBoundingClientRect(); return { tag: node.tagName, href: node.getAttribute("href"), x: r.x, y: r.y, width: r.width, height: r.height }; })));
-        // The chart container is present before ECharts loads its canvas. Mask
-        // that stable boundary so lazy chart creation cannot race the capture.
         shots.push(await page.screenshot({ animations: "disabled", fullPage: false, mask: [page.locator(".mx-freshness"), page.locator(".mx-plot"), page.locator(".mx-company-logo")] }));
         await page.close();
       }

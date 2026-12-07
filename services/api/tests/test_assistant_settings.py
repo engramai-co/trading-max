@@ -370,7 +370,6 @@ def assistant_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             raise ProviderError(provider=connection.provider, code="provider_auth_failed")
 
     monkeypatch.setattr("trading_max.llm.check_connection", connect)
-    # The assistant test also requires a tool call; it has its own probe.
     monkeypatch.setattr(
         "services.api.trading_max_api.routes.settings.check_assistant_connection", connect
     )
@@ -498,7 +497,6 @@ def test_assistant_provider_checks_candidate_before_save_and_keeps_picker_unchan
     assert settings.json()["route"] == f"{provider}/{model}"
     assert settings.json()["enabled"] is True
 
-    # The picker tests this stored route, even for a local server with an optional key.
     probe = client.post(f"{path}/test?saved=true", json={"model": model}, headers=_AUTH)
     assert probe.status_code == 200
     assert probe.json()["validationToken"] is None
@@ -1005,7 +1003,6 @@ def test_queued_tool_result_rechecks_access_at_wire_dispatch(
             assert waiting.wait(8)
             if chat:
                 assert read == [True]
-                # An independent repository has no access to the active run's in-memory token.
                 writer = SettingsRepository(repo.database.path.parent)
                 try:
                     _register(
@@ -1021,7 +1018,6 @@ def test_queued_tool_result_rechecks_access_at_wire_dispatch(
                 client.put(
                     _PREFERENCES, json={"acceptedConsentRevision": None}, headers=_AUTH
                 ).raise_for_status()
-                # Cancelling the probe releases it even if the connection never becomes ready.
                 assert pending.result(timeout=5).status_code == 403
         finally:
             resume.set()
@@ -1295,7 +1291,6 @@ def test_reconnected_freeform_provider_keeps_the_unavailable_complex_override(as
     assert recovered.json()["complexRoute"] == f"{provider}/local/complex"
     assert recovered.json()["acceptedDestination"] == initial.accepted_destination
     ready = client.get(status).json()
-    # App 1.68.0 gates its composer using only these two status fields.
     assert {key: ready[key] for key in ("ready", "code")} == {
         "ready": False,
         "code": "provider_not_configured",
@@ -1329,8 +1324,6 @@ def test_app_1_68_settings_reconstruct_the_active_tested_quick_model(assistant_c
     _enable(repo, "ollama/local/quick")
     updated = client.put(_PREFERENCES, headers=_AUTH, json={"complexRoute": "ollama/local/complex"})
     updated.raise_for_status()
-    # App 1.68.0 reconstructs the freeform choice from integration.model,
-    # while the runtime retains both IDs against the tested connection.
     for payload in (updated.json(), client.get(_PREFERENCES).json()):
         integration = next(item for item in payload["integrations"] if item["provider"] == "ollama")
         assert {

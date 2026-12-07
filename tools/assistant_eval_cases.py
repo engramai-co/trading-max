@@ -30,7 +30,6 @@ class Scenario:
     name: str
     question: str
     tools: tuple[Tool, ...]
-    # One expression per concept; alternatives allow natural paraphrases.
     concepts: tuple[str, ...] = ()
     figures: tuple[str, ...] = ()
     language: Literal["en", "zh"] = "en"

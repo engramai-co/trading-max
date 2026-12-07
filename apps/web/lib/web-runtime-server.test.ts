@@ -50,7 +50,6 @@ describe("web runtime telemetry publisher", () => {
       | undefined;
     expect(typeof sigtermHandler).toBe("function");
 
-    // If a newer web process replaced web-runtime.json, our exit handler must not overwrite it.
     writeFileSync(
       filePath,
       JSON.stringify({ ...payload, pid: process.pid + 100, started_at: "2099-01-01T00:00:00Z" }),
@@ -62,7 +61,6 @@ describe("web runtime telemetry publisher", () => {
     expect(preserved.pid).toBe(process.pid + 100);
     signalSpy.mockRestore();
 
-    // When the file still belongs to us, a clean stop marks it stopped.
     vi.resetModules();
     vi.doMock("./web-build", () => ({
       webBuildId: "build-uuid-123",

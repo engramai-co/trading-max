@@ -20,7 +20,6 @@ describe("overview attention", () => {
     const tickers = ["A", "B", "C", "D"];
     const items = attentionItems({ brokerAsOf: new Date(now).toISOString(), now, refresh });
     expect(items).toEqual([{ kind: "refresh", scope: "accounts", minutes: 900, failures: 3 }]);
-    // A data problem no longer takes a holding's place.
     expect(holdingSignals({ holdings: tickers.map((ticker) => holding(ticker, 100, -70)) })).toHaveLength(4);
   });
 

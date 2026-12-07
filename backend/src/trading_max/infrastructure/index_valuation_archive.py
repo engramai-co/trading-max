@@ -81,7 +81,6 @@ def _facts(data: dict, unit: str, cutoff: date) -> list[_Fact]:
             value = float(row["val"])
         except (TypeError, ValueError, KeyError):
             continue
-        # Companyfacts supplies the filing date without its intraday timestamp.
         if end > cutoff or filed >= cutoff or not isfinite(value):
             continue
         key = start, end
@@ -171,7 +170,6 @@ def bottom_up_valuation(
     eligible = []
     for row in listings:
         cik, close = mapping.get(row.symbol), closes.get(row.symbol)
-        # Do not divide issuer-wide net income by only one listed share class.
         if cik is None or counts[cik] != 1 or close is None or not row.isin.startswith("US"):
             continue
         try:

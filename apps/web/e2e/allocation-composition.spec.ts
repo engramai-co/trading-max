@@ -11,7 +11,6 @@ const countries = [
 test.describe("allocation composition", () => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local preview.");
   test.beforeEach(async ({ page }) => {
-    // Hit-test the final ring geometry rather than its entrance animation.
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     await page.route("**/api/backend/health", (route) => route.fulfill({ json: {
@@ -30,7 +29,6 @@ test.describe("allocation composition", () => {
     } }));
     await page.goto("/holdings?view=lookthrough");
     await page.getByRole("tab", { name: "Countries", exact: true }).click();
-    // Phones label the same choice "Mix".
     await page.getByRole("group", { name: "Allocation chart" }).getByRole("button", { name: /^(Composition|Mix)$/ }).click();
   });
 
@@ -127,8 +125,6 @@ test.describe("allocation composition", () => {
     await expect(details).toContainText("£1,000.00");
     await chart.scrollIntoViewIfNeeded();
     const box = (await chart.boundingBox())!;
-    // The right-hand ring midpoint is within the 70% US slice. Selection
-    // must originate from the chart itself, not merely the companion list.
     const x = box.x + box.width / 2 + Math.min(box.width, box.height) * 0.35;
     const y = box.y + box.height / 2;
     if (isMobile) await page.touchscreen.tap(x, y);
@@ -136,7 +132,6 @@ test.describe("allocation composition", () => {
     await expect(details).toContainText("United States");
     await expect(details).toContainText("£7,000.00");
     await expect(details).toContainText("70.0%");
-    // A click elsewhere on the page keeps the fixed selection.
     await page.getByRole("heading", { name: "Holdings", level: 1, exact: true }).click();
     await expect(details).toContainText("United States");
     await choices.getByRole("button", { name: "Other categories", exact: false }).click();
@@ -173,7 +168,6 @@ test.describe("company composition", () => {
     directValueGbp: 0, indirectValueGbp: valueGbp,
   }));
   const positions = [alpha, ...companies(40, 100)];
-  // More companies than one 100-row page, still within the same invested value.
   const longTail = [alpha, ...companies(140, 25)];
   async function openCompanies(page: Page, rows: typeof positions) {
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -209,7 +203,6 @@ test.describe("company composition", () => {
     await choices.getByRole("button", { name: "Other companies", exact: false }).click();
     await expect(details).toContainText("£2,900.00");
     await expect(details).toContainText("29.0%");
-    // A grouped slice must not add thousands of duplicate company rows to the DOM.
     await expect(details.locator("li")).toHaveCount(0);
     await choices.getByRole("button", { name: "Unresolved & other assets", exact: false }).click();
     await expect(details).toContainText("£1,000.00");
@@ -245,11 +238,9 @@ test.describe("company composition", () => {
     await openCompanies(page, longTail);
     const details = page.getByRole("region", { name: "Selected category details" });
     const search = page.getByRole("searchbox", { name: "Search underlying holdings", exact: true });
-    // Phones page above and below the list, and each pager names its place.
     const pages = page.getByLabel(isMobile ? "Underlying holding pages, below the list" : "Underlying holding pages", { exact: true });
     await expect(pages).toBeVisible();
     await expect(page.getByRole("button", { name: /Synthetic Company 140\b/ })).toHaveCount(0);
-    // Showing all lifts paging over the same rows; paging returns on request.
     await page.getByRole("button", { name: "Show all 141", exact: true }).click();
     await expect(pages).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Synthetic Company 140\b/ })).toBeVisible();

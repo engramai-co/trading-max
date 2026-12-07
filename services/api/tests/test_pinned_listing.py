@@ -310,8 +310,6 @@ def test_published_vienna_segment_identifies_closing_auction(bound):
         "fullExchangeName": "Vienna",
         "instrumentType": "EQUITY",
     }
-    # The actual Yahoo chart and info both omit the segment. Even a future
-    # provider info payload supplying it is currently projected out.
     future_info = {
         "symbol": ticker,
         "exchange": "VIE",

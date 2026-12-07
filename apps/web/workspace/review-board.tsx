@@ -42,7 +42,6 @@ type CashSpan = components["schemas"]["CashSpan"];
 type WeightDrift = components["schemas"]["WeightDrift"];
 type Copy = (zh: string, en: string) => string;
 
-/** The accounts a decision review covers; CFD history has realised results but no decisions. */
 export type DecisionAccount = "A" | "B";
 export type ReviewScope = "all" | AccountCode;
 export type ScopedDecision = TradeDecision & { account: DecisionAccount };
@@ -64,19 +63,16 @@ function isPlainClick(event: MouseEvent) {
   return !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0;
 }
 
-/** Pending label naming the requested account so a slow switch never reads as another scope. */
 export function reviewLoadingLabel(scope: ReviewScope, accountLabel: string, t: Copy) {
   return scope === "all"
     ? t("正在读取账户复盘…", "Loading account reviews…")
     : t("正在读取 {account} 复盘…", "Loading {account} review…").replace("{account}", accountLabel);
 }
 
-/** Read the requested comparison window from the address, regardless of assistant readiness. */
 export function parseReviewWindow(value: string | null | undefined): Horizon | null {
   return value === "to_date" ? "date" : value === "20_sessions" ? "horizon" : null;
 }
 
-/** Route parameters when picking a decision from the timeline at the current horizon. */
 export function decisionSelectionParams(row: ScopedDecision, horizon: Horizon) {
   return {
     account: row.account,
@@ -86,7 +82,6 @@ export function decisionSelectionParams(row: ScopedDecision, horizon: Horizon) {
   };
 }
 
-/** More of a list, opened in place. */
 export function ReviewDisclosure({ label, className, children }: {
   label: string;
   className?: string;
@@ -102,12 +97,10 @@ export function ReviewDisclosure({ label, className, children }: {
   );
 }
 
-/** The review's scope from its address: every account, or one of them. */
 export function reviewScope(value: string | null | undefined, fallback: ReviewScope = "all"): ReviewScope {
   return value === "A" || value === "B" || value === "C" || value === "all" ? value : fallback;
 }
 
-/** Where a decision opens: its account's review, led by that decision. */
 export function decisionHref(
   account: DecisionAccount,
   row: Pick<TradeDecision, "date" | "side" | "ticker" | "reviewOrdinal" | "unpriced">,
@@ -122,10 +115,8 @@ export function decisionHref(
   return "/review?" + query;
 }
 
-/** One account's decisions, each knowing its account. */
 export function scopedDecisions(account: DecisionAccount, review: AccountDecisions | null | undefined): ScopedDecision[] {
   if (review?.status !== "available") return [];
-  // Match the account order used by the decision timing tool, before filtering or ranking.
   const rows = [...(review.decisions ?? []), ...(review.unpricedBasketBuys ?? [])];
   const counts = new Map<string, number>();
   for (const row of rows) {
@@ -141,14 +132,12 @@ export function scopedDecisions(account: DecisionAccount, review: AccountDecisio
   });
 }
 
-/** Both accounts' decisions by date, as the review across accounts plots them. */
 export function allDecisions(reviews: DashboardLens["decisionReviews"]) {
   return (["A", "B"] as const)
     .flatMap((account) => scopedDecisions(account, reviews?.[account]))
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/** Round trips across accounts, in the shape one account reports them. */
 export function combinedRoundTrips(reviews: Array<AccountDecisions | null | undefined>) {
   return reviews.reduce((total, review) => {
     const one = roundTripVerdict(review?.status === "available" ? review.roundTripSummary : undefined);
@@ -160,7 +149,6 @@ type Shares = FillEffect["before"];
 type ShareKey = keyof Shares & ("largestHolding" | "cash" | "usdExposure");
 export type ShareShift = { key: ShareKey; before: number; after: number };
 
-/** A day's decisions in one account, the side effects of their fills, and what was left alone. */
 export type JournalEntry =
   | { kind: "trade"; key: string; date: string; account: DecisionAccount; rows: ScopedDecision[]; shifts: ShareShift[] }
   | { kind: "moves"; key: string; date: string; account: DecisionAccount; rows: HoldingMove[] }
@@ -168,18 +156,11 @@ export type JournalEntry =
   | { kind: "drift"; key: string; date: string; account: DecisionAccount; row: WeightDrift };
 
 const SHARE_KEYS: ShareKey[] = ["largestHolding", "cash", "usdExposure"];
-/** A side effect worth a line: a share that moved at least a percentage point. */
 const NOTABLE_SHIFT = 0.01;
 const DAY = 86_400_000;
 
-/**
- * How a day's fills moved the account's shares: the first fill's before and the last fill's after,
- * for each share that moved at least a percentage point, largest first, at most two.
- */
 export function shareShifts(fills: FillEffect[]): ShareShift[] {
   if (!fills.length) return [];
-  // Broker timestamps carry up to six fractional digits. Keep the sub-millisecond
-  // remainder separately so offsets still compare chronologically on older WebKit.
   const ordered = fills.map((fill) => {
     const [, seconds, fraction, zone] = /^(.*?)\.(\d+)(Z|[+-]\d{2}:?\d{2})$/i.exec(fill.filledAt) ?? [];
     return {
@@ -191,7 +172,6 @@ export function shareShifts(fills: FillEffect[]): ShareShift[] {
   const firstEntry = ordered[0];
   const lastEntry = ordered[ordered.length - 1];
   const sameTime = (a: typeof firstEntry, b: typeof firstEntry) => a.time === b.time && a.fraction === b.fraction;
-  // Simultaneous boundary fills have no unique first or last allocation.
   if (!Number.isFinite(firstEntry.time) || !Number.isFinite(lastEntry.time) ||
       (ordered.length > 1 && (sameTime(firstEntry, ordered[1]) || sameTime(lastEntry, ordered[ordered.length - 2])))) return [];
   const first = firstEntry.fill.before;
@@ -205,11 +185,6 @@ export function shareShifts(fills: FillEffect[]): ShareShift[] {
 
 const ORDER = { trade: 0, moves: 1, drift: 2, cash: 3 } as const;
 
-/**
- * The review's recent record, newest first: each day's decisions in an account as one entry with
- * the side effects of their fills, the holdings that moved with nothing done, weights that drifted
- * and cash that sat. A fill belongs to the decision for its ticker and side nearest its own day.
- */
 export function journalEntries(
   decisions: ScopedDecision[],
   evidence: Evidence | null | undefined,
@@ -256,7 +231,6 @@ export function journalEntries(
     b.date.localeCompare(a.date) || ORDER[a.kind] - ORDER[b.kind] || a.account.localeCompare(b.account) || a.key.localeCompare(b.key));
 }
 
-/** A day's decisions as one figure: the effects to date of those with an outcome, or none yet. */
 export function tradeEffect(rows: TradeDecision[]) {
   const scored = rows.filter((row) => decisionEffect(row, "date") != null);
   return scored.length ? scored.reduce((total, row) => total + (decisionEffect(row, "date") ?? 0), 0) : null;
@@ -266,7 +240,6 @@ function shareLabel(key: ShareKey, t: Copy) {
   return key === "cash" ? t("现金", "Cash") : key === "usdExposure" ? t("美元敞口", "USD exposure") : t("最大持仓", "Largest holding");
 }
 
-/** A verdict as the review leads with it: the word, then the amount, coloured by what it did. */
 function Verdict({ label, side, summary }: {
   label: string;
   side: "buy" | "sell" | "trip";
@@ -289,7 +262,6 @@ function Verdict({ label, side, summary }: {
   );
 }
 
-/** The review's lead: what buying, selling and round trips did, then where they happened. */
 export function ReviewLead({ rows, horizon, days, combinedScope, trips, children }: {
   rows: TradeDecision[];
   horizon: Horizon;
@@ -327,7 +299,6 @@ const accountDetail = "review-accounts-compact:row-start-2 review-accounts-compa
 const accountStatLabel = "mx-review-account-stat-label absolute [inline-size:1px] [block-size:1px] [clip-path:inset(50%)] overflow-hidden";
 const accountDetailLabel = cn(accountStatLabel, "review-accounts-compact:static review-accounts-compact:[clip-path:none] review-accounts-compact:text-muted-foreground");
 
-/** Each account's verdicts in one row; a row opens that account's review. */
 export function ReviewAccounts({ accounts, horizon, onOpen }: {
   accounts: Array<{ code: DecisionAccount; rows: TradeDecision[]; review: AccountDecisions | null | undefined; twr?: number | null }>;
   horizon: Horizon;
@@ -390,7 +361,6 @@ export function ReviewAccounts({ accounts, horizon, onOpen }: {
 const decisionLine = rowLinkClass + " mx-review-line grid grid-cols-[minmax(0,1fr)_auto_20px] gap-x-mx-md phone-viewport:gap-x-(--mx-space-items)";
 const decisionArrow = "[justify-self:end] text-muted-foreground";
 
-/** One decision in a short list: the security, what was done and when, and what it did since. */
 function DecisionLine({
   row,
   horizon,
@@ -436,7 +406,6 @@ function DecisionLine({
     </div>{open && expansion.reading}</div>;
 }
 
-/** The decisions that helped and cost the most at the review's horizon, buys and sells together. */
 export function DecisionExtremes({
   rows,
   horizon,
@@ -452,7 +421,6 @@ export function DecisionExtremes({
   const { data: profile } = useWorkspaceProfile();
   const { helped, cost } = decisionExtremes(rows, horizon);
   const linkContext: DecisionLinkContext = expansion ?? { horizon };
-  // Keys never depend on a security's display name, so a name correction keeps the row and its focus.
   const list = (items: ScopedDecision[], empty: string) => {
     const keys = decisionKeys(items);
     return items.length ? items.map((row, index) => (
@@ -623,10 +591,6 @@ function JournalItem({
   );
 }
 
-/**
- * What happened lately, as one record: decisions with the side effects of their fills, holdings
- * that moved with nothing done, weights that drifted and cash that sat.
- */
 export function RecentJournal({ decisions, evidence, accounts, showAccount, expansion, filter }: {
   expansion?: DecisionExpansion;
   filter?: "trades" | "falls" | null;
@@ -690,7 +654,6 @@ export function RecentJournal({ decisions, evidence, accounts, showAccount, expa
   );
 }
 
-/** Every account, or one of them: the review's scope, as a switch beside its title. */
 export function ScopeSwitch({ value, onChange }: { value: ReviewScope; onChange: (value: ReviewScope) => void }) {
   const t = useCopy();
   const { locale } = useLocale();

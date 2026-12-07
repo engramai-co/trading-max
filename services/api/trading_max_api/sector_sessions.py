@@ -50,17 +50,10 @@ MARKETS: dict[SectorMarketCode, MarketCalendar] = {
     "au": MarketCalendar("XASX", "Australia/Sydney"),
 }
 
-# Closing auctions finish within minutes; a board fetched this long after the
-# close carries official closing prices and is complete.
 COMPLETE_AFTER = timedelta(minutes=30)
-# Yahoo's Hong Kong schedule includes the closing auction after the cash session.
 CLOSING_AUCTION = timedelta(minutes=15)
-# The first slot after a midday break begins still captures the morning's last prints.
 BREAK_TAIL = timedelta(minutes=10)
-# A session whose prices never arrive is retried until this long after its close.
 GIVE_UP_AFTER = timedelta(hours=3)
-# A market without any board fills it from its latest session this many times
-# after that window, then waits for the next session.
 BACKFILL_ATTEMPTS = 3
 
 
@@ -93,9 +86,6 @@ def calendar_known(name: str, timezone: str, now: datetime) -> bool:
     return True
 
 
-# TWSE's published 2027 schedule adds these closures to the library.
-# TPEx's 2026 cash-equity calendar matches TWSE's 2026 schedule. The
-# separate venue identity permits its own future or extraordinary notices.
 _TWSE_CLOSURES = {date(2027, 2, 2), date(2027, 2, 3), date(2027, 4, 6), date(2027, 12, 24)}
 
 
@@ -105,10 +95,8 @@ def exchange_sessions(
 ) -> tuple[SectorSessionWindow, ...]:
     if name in INDIAN_EXCHANGES:
         return india_sessions(name, start, end)
-    # exchange_calendars has no standalone Taipei Exchange calendar.
     name = "XTAI" if name == "ROCO" else name
     if name == "XSHG":
-        # The usual year buffer would exceed Shanghai's published holidays.
         calendar = xcals.get_calendar(name, start=XSHG_START, end=XSHG_END)
     else:
         calendar = market_calendar(name, start.year, end.year, buffer_years=buffer_years)
@@ -222,7 +210,6 @@ def provider_session_close(
         ),
         default=None,
     )
-    # Reject a rolled schedule that still carries only the previous day's quotes.
     if last is None:
         return None
     if series.full_day_price is not None:

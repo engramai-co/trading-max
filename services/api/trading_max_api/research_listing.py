@@ -94,7 +94,6 @@ class PinnedListing:
 
         def checked(block, inherited):
             observed = row_claims(self.ticker, block)
-            # Most dated items inherit their parent's listing without any claims of their own.
             has_evidence = any(
                 claim.source not in {"identity", "symbol"}
                 or claim.value != self.ticker

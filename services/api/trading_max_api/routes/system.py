@@ -158,8 +158,6 @@ def _review_evidence(
         for code in accounts
     }
     if saved.rules.session_move_volatility is None:
-        # Carried-forward rows used the fixed floor alone. Preserve other
-        # observations but wait for a replay before showing new move evidence.
         selected = {
             code: evidence.model_copy(update={"holding_moves": [], "coverage": "partial"})
             for code, evidence in selected.items()
@@ -361,8 +359,6 @@ def _event_health(store, latest):
                 rows = {}
             for name in ref.warnings:
                 row = rows.get(name, {})
-                # Health is available before login. A failed news listing must
-                # never expose a holding or watchlist symbol here.
                 label = (
                     "Yahoo Finance"
                     if kind == "news"
@@ -635,7 +631,6 @@ def _dashboard_manifest(request: Request, run_id: str | None) -> SnapshotManifes
     if run_id is None:
         return latest_or_503(request)
     try:
-        # Retention can prune a cached publication in the separate worker process.
         return app_service(request, "store").load_manifest(run_id, require_retained=True)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="snapshot not found") from None
@@ -889,7 +884,6 @@ def dashboard_lens(
             policy=dashboard_data.policy,
         )
     if view == "review" or (view == "account-analysis" and account != "C"):
-        # Reserve the habits row with the first review response, without checking credentials.
         try:
             preferences = app_service(request, "settings_repository").get_assistant_preferences()
             base["review_habits_consented"] = (
@@ -897,11 +891,9 @@ def dashboard_lens(
                 and preferences.accepted_consent_revision == ASSISTANT_CONSENT_REVISION
             )
         except sqlite3.Error:
-            pass  # A preferences failure must not delay or hide published decisions.
+            pass
 
     if view == "review":
-        # The review needs each account's verdict, how many decisions still wait for
-        # a close, and every decision for its timeline.
         reviews = {
             code: _review_index(review)
             for code, review in _decision_reviews(request, manifest.run_id).items()
@@ -911,8 +903,6 @@ def dashboard_lens(
             manifest.run_id,
             [item.code for item in dashboard_data.accounts if item.code in {"A", "B"}],
         )
-        # A later lightweight snapshot can carry this review forward. Its
-        # readings still stop at the account observations used in the replay.
         as_of = min(
             (row.as_of for row in evidence.accounts.values() if row.as_of is not None),
             default=None,

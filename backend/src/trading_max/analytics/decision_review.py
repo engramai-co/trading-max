@@ -44,10 +44,7 @@ CALCULATION_VERSION = "decisions-v8"
 HORIZON_DAYS = 20
 MAX_DECISIONS = 2_000
 MAX_ROUND_TRIPS = 500
-#: Fills must sit inside the day's range, give or take costs and FX spread, for
-#: that range to describe the same quotes; otherwise the range is not shown.
 RANGE_TOLERANCE = 0.1
-#: The exchange calendar of the benchmark the stage supplies (SPY, in New York).
 BENCHMARK_CALENDAR = "XNYS"
 
 
@@ -131,7 +128,6 @@ def _hindsight(
         dividends = dividends[(dividends.index > opening) & (dividends.index <= end)]
     if prices.isna().any() or (prices <= 0).any() or dividends.isna().any():
         return None
-    # Include non-session ex-dates, and only payments after a candidate entry.
     paid = dividends.reindex(days.union(dividends.index), fill_value=0).cumsum().loc[days]
     if side == "buy":
         outcomes = (prices.iloc[-1] + paid.iloc[-1] - paid) / prices
@@ -204,7 +200,6 @@ def _campaigns(
                 "best_exit_date": held.idxmax().date().isoformat(),
                 "worst_close_gbp": _round(worst),
                 "worst_close_date": held.idxmin().date().isoformat(),
-                # What the trade left on the table against its best close.
                 "given_back_gbp": _round(max(best - float(actual), 0.0)),
             }
         )
@@ -245,8 +240,6 @@ def build_decision_review(
     )
     fills["AmountGBP"] = pd.to_numeric(fills.get("TotalGBP"), errors="coerce").abs()
     fills["SharesN"] = pd.to_numeric(fills.get("Shares"), errors="coerce").abs()
-    # Count separate purchase orders before netting round trips. Sales carry the
-    # purchase basis forward without changing it, including on sale-only dates.
     purchases = fills["AmountGBP"].where(fills["Side"] == "buy")
     order_sizes = (
         fills.assign(
@@ -265,8 +258,6 @@ def build_decision_review(
     means = (running["purchase_value"] / running["purchases"]).where(
         running["missing_purchase"] == 0
     )
-    # An untraded fall is an observation, never a broker fill. Measure a hypothetical
-    # purchase at that close using only this account's purchases through that day.
     identities = {}
     for identity, security in prices.items():
         identities.setdefault(security.ticker, []).append(identity)
@@ -298,7 +289,6 @@ def build_decision_review(
             if end is not None and end > day and end in security.final_days:
                 change, _ = _window(security, start, close, end)
                 setattr(move, field, _round(basis * change) if change is not None else None)
-    # Basket membership is a ledger fact, independent of listing resolution or prices.
     net_shares = fills["SharesN"].where(fills["Side"] == "buy", -fills["SharesN"])
     net_buys = net_shares.groupby([fills["SecurityIdentity"], fills["BusinessDate"]]).sum(
         min_count=1
@@ -377,11 +367,9 @@ def build_decision_review(
                         "buy_average_gbp": _round(buy_price, 4),
                         "sell_average_gbp": _round(sell_price, 4),
                         "result_gbp": _round(matched * (sell_price - buy_price)),
-                        # The most the same shares could take within the day's range.
                         "range_gbp": _round(matched * (high - low)) if plausible else None,
                     }
                 )
-                # Only the shares bought or sold beyond the round trip are a decision.
                 legs = (
                     {"buy": ((buy_shares - matched) * buy_price, buy_shares - matched)}
                     if buy_shares > matched
@@ -394,8 +382,6 @@ def build_decision_review(
         quoted, final = security.quoted, security.final_days
         following = security.closes_after(day_of)
         own = quoted[quoted <= day_of]
-        # Until the decision's own close is final or settled in pounds there is
-        # nothing to measure from: it is observing, like one made today.
         valued = len(own) > 0 and own[-1] in final
         observed = int((following <= final[-1]).sum()) if valued else 0
         horizon_day = following[HORIZON_DAYS - 1] if len(following) >= HORIZON_DAYS else None
@@ -406,8 +392,6 @@ def build_decision_review(
             latest_return, paid_to_date = _window(security, position, close, final[-1])
         market_horizon = market_to_date = None
         if market is not None and sessions is not None and valued:
-            # Both windows run between the security's own closes, not the days
-            # its last close is carried across.
             opening = _market_close(market, sessions, own[-1])
             if opening is not None:
                 if latest_return is not None:
@@ -464,19 +448,14 @@ def build_decision_review(
                     "effect_to_date_gbp": None
                     if latest_return is None
                     else _round(sign * amount * latest_return),
-                    # The dividend part of each effect, already included above.
                     "dividend_horizon_gbp": None
                     if paid_horizon is None
                     else _round(sign * amount * paid_horizon / close),
                     "dividend_to_date_gbp": None
                     if paid_to_date is None
                     else _round(sign * amount * paid_to_date / close),
-                    # The benchmark's change over the same window, in GBP.
                     "market_return_horizon": _round(market_horizon, 6),
                     "market_return_to_date": _round(market_to_date, 6),
-                    # Quoted closes after the decision's own, through the latest
-                    # final one: an unchanged price after several days is still an
-                    # outcome, a repeated one is not.
                     "observed_days": observed,
                     "horizon_complete": horizon_return is not None,
                     "hindsight_horizon": hindsight_20,

@@ -293,7 +293,7 @@ class TaxonomyWorkflowManager:
                     self.catalog_path,
                     catalog.model_dump(mode="json", by_alias=True),
                 )
-            except Exception as exc:  # audit failures rather than lose pending state
+            except Exception as exc:
                 decision = self._failure_decision(
                     decision_id=decision_id,
                     instrument=instrument,

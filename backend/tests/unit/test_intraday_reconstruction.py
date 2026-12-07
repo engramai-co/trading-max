@@ -629,7 +629,6 @@ def test_extended_cache_refetches_regular_only_history_and_keeps_short_pre_bar(
     assert len(calls) == 1 and calls[0]["prepost"] is True
     assert quotes.close.loc["2026-09-04T13:30Z"] == 11
     assert quotes.close.loc["2026-09-04T14:30Z"] == 12
-    # A new process can reuse the extended cache, including shortened boundaries.
     again = module.CachedIntradayPriceLoader(tmp_path)("TEST", start, end, "1h")
     pd.testing.assert_series_equal(again.close, quotes.close, check_names=False)
     assert len(calls) == 1

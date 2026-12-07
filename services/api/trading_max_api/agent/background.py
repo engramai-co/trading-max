@@ -55,7 +55,6 @@ class BriefWriter:
             return
         roles = role_registry().values()
         for job in reversed(recent):
-            # Only a recently completed update starts a publication-triggered role.
             if not job.finished_at or not now - timedelta(hours=1) <= job.finished_at <= now:
                 continue
             if job.status != "succeeded" or job.trigger in {"intraday", "live", "performance"}:
@@ -81,8 +80,6 @@ class BriefWriter:
         if local.weekday() != 5 or local.hour < 2:
             return
         fold = local.replace(hour=2, minute=0, second=0, microsecond=0)
-        # Saturday 02:00 may have no coincident refresh. Use the latest
-        # completed scheduled publication before the fold, including Friday's.
         cutoff = next(
             (
                 j

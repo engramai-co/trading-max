@@ -28,7 +28,6 @@ class PackedReadCache:
             if cache_key in self.blocks:
                 continue
             encoded = compressor.compress(raw[offset : offset + size])
-            # Include a conservative allowance for Python keys, tuples and maps.
             cost = len(encoded) + len(key.encode()) + 512
             if cost > self.max_bytes:
                 continue

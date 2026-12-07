@@ -23,7 +23,6 @@ const panelClass = [
   "[inset:0_0_0_auto] dock-viewport:[inset-block:var(--assistant-viewport-top,0px)_auto] dock-viewport:[block-size:var(--assistant-viewport-height,100%)]",
   "[html[data-desktop-chrome=overlay]_&]:[inset-block-start:28px]",
   "desktop:[html[data-desktop-chrome=overlay]_.mx-desktop-app:has(.mx-topbar_:is(.mx-assistant-trigger,.mx-tag))_&]:top-(--shell-topbar-height)",
-  // Keep the default below the focus utilities already on individual controls.
   "[&_:where(button,a,textarea,summary,[tabindex]):where(:focus-visible)]:[outline:2px_solid_var(--ring)]",
   "[&_:where(button,a,textarea,summary,[tabindex]):where(:focus-visible)]:outline-offset-2",
   "compact-viewport:z-(--z-dialog) compact-viewport:w-[min(100%,var(--mx-assistant-dock-width))]",
@@ -35,7 +34,6 @@ const panelClass = [
   "landscape-dock:data-keyboard:[&_.mx-assistant-composer]:grid-cols-[minmax(0,1fr)_auto_auto] landscape-dock:data-keyboard:[&_.mx-assistant-composer]:items-center",
   "landscape-dock:data-keyboard:[&_.mx-assistant-composer]:mb-1 landscape-dock:data-keyboard:[&_.mx-assistant-composer]:py-1",
   "landscape-dock:data-keyboard:[&_:is(.mx-assistant-input,.mx-assistant-composer-tools)]:col-span-full",
-  // Leave room for the touch controls and the scope row, including any draft actions.
   "landscape-dock:data-keyboard:[--assistant-draft-max:max(36px,calc(var(--assistant-viewport-height)-118px))]",
   "[transition:transform_var(--motion-slow),opacity_var(--motion-slow)]",
   "[&:is([data-starting-style],[data-ending-style])]:opacity-0",
@@ -78,8 +76,6 @@ export function AssistantPanel({ page, scopeLabel, searchOpen, overlay }: { over
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, []);
-  // A new opening requires confirmation. An already visible thread can keep its
-  // draft editable while readiness refreshes. A consent signal immediately clears ready.
   const [thread, setThread] = useState<"unvisited" | "hidden" | "visible">("unvisited");
   if (open && ready && !pending && thread !== "visible") setThread("visible");
   else if ((!open || !ready) && thread === "visible") setThread("hidden");
@@ -103,7 +99,6 @@ export function AssistantPanel({ page, scopeLabel, searchOpen, overlay }: { over
         surface.removeAttribute("data-short-keyboard");
         return;
       }
-      // The transcript can give up its height. The hidden heading keeps its size outside the flex flow.
       const spare = transcript.getBoundingClientRect().height + thread.getBoundingClientRect().bottom
         - form.getBoundingClientRect().bottom - parseFloat(getComputedStyle(form).marginBlockEnd);
       const required = surface.hasAttribute("data-short-keyboard") ? heading.getBoundingClientRect().height : 0;
@@ -163,13 +158,10 @@ export function AssistantPanel({ page, scopeLabel, searchOpen, overlay }: { over
     }
     const active = document.activeElement;
     if (showThread && active && active !== document.body) wasInsidePanel.current = Boolean(panel.current?.contains(active));
-    // An explicit open can precede the lazy composer. A non-modal panel leaves background focus alone.
     if (!needsOpeningFocus.current) {
       if (active instanceof HTMLElement && active !== document.body && canFocusAssistantControl(active)) return;
-      // Tab can legitimately leave the dock while readiness is being checked.
       if (!overlay && !showThread && !pending) return;
     }
-    // The lazy thread can mount its Close button one render before its composer ref arrives.
     if (focusComposer && showThread && !composer && (keyboardOpen.current || needsOpeningFocus.current)) return;
     const focusPanel = () => {
       const dismiss = panel.current?.querySelectorAll<HTMLElement>("[data-assistant-dismiss]") ?? [];

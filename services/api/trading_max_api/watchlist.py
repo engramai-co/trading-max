@@ -96,9 +96,6 @@ def _canonical_ticker(value: str) -> str:
 
 
 def _may_match_listing_names(query: str) -> bool:
-    # OpenFIGI listing names are Latin script; a query such as 台积电 can only be
-    # resolved by the entity resolver, and a rate-limited name search must not
-    # fail the request before the resolver runs.
     return any(char.isascii() and char.isalnum() for char in query)
 
 
@@ -599,10 +596,6 @@ class WatchlistStore:
             state.categories.sort(key=lambda category: (category.order, category.id))
             state.research_themes = [category.model_copy() for category in state.categories]
             item.taxonomy_status = decision.status
-            # A no-provider decision is an auditable absence, not a completed
-            # judgment at the current taxonomy version. Keeping its version unset
-            # lets a later configured provider retry exactly once against the
-            # current catalog without inventing a special queue category.
             item.taxonomy_version = (
                 None
                 if decision.status != "assigned"
@@ -792,7 +785,6 @@ class SecuritySearchService:
         )
 
     def _enrich_result(self, result: SecuritySearchResult) -> SecuritySearchResult:
-        # A refresh can update the catalog without restarting the API process.
         self.security_master = CatalogSecurityMaster.from_state_root(self.watchlist.path.parent)
         resolved = self.security_master.resolve(
             SecurityDescriptor(
@@ -869,9 +861,6 @@ class SecuritySearchService:
             self._index = (time.monotonic(), entries)
             return entries
         except Exception:
-            # Previously downloaded entries remain useful for suggestions when
-            # SEC is unavailable. Every suggestion still needs live identity
-            # verification. Retry the index later, rather than waiting a week.
             self._index = (time.monotonic() - self.index_ttl + min(60, self.index_ttl), entries)
             return entries
 
@@ -979,7 +968,6 @@ class SecuritySearchService:
                 timeout=min(self.timeout, 5),
             ).quotes
         except Exception:
-            # This is an optional alias source, not an identity authority.
             return []
 
     def _verify_candidates(
@@ -1037,23 +1025,16 @@ class SecuritySearchService:
                 (candidate.score, item)
                 for item in results
                 if (
-                    # The ticker is the identity. Its OpenFIGI listing name is
-                    # abbreviated ("EXAMPLE SEMICONDUCTOR-SP ADR") and only has
-                    # to name the same issuer.
                     item.ticker == candidate.ticker and same_issuer(item.name, candidate.name)
                     if candidate.ticker
-                    # Without a ticker the name is the only identity evidence.
                     else company_key(item.name) == company_key(candidate.name)
                 )
             )
         if failures and not ranked:
-            # Rate limits/outages are retryable errors, not an empty match.
             raise failures[0]
         return ranked
 
     def _fuzzy_results(self, query: str) -> list[tuple[float, SecuritySearchResult]]:
-        # Alias discovery and the local spelling index are independent. A weak
-        # spelling match must never prevent looking up a former company name.
         with ThreadPoolExecutor(max_workers=2) as pool:
             quotes = pool.submit(self._quote_search, query)
             index = pool.submit(self._load_equity_index)
@@ -1061,8 +1042,6 @@ class SecuritySearchService:
             entries = index.result()
         candidates = index_candidates(query, entries)
         for suggestion in suggestions:
-            # Resolve a provider's current name to its US listings. This also
-            # preserves separate share classes, such as GOOG and GOOGL.
             peers = [
                 SearchCandidate(ticker, name, suggestion.score, ticker)
                 for name, ticker in entries
@@ -1158,8 +1137,6 @@ class SecuritySearchService:
         try:
             ranked.extend(self._fuzzy_results(normalized))
             if not ranked and _may_match_listing_names(normalized):
-                # OpenFIGI name search is a fallback; its public rate limit is
-                # much lower than batching verified ticker mapping jobs.
                 ranked.extend(
                     (score, item)
                     for item in self._openfigi_results(normalized, limit)
@@ -1182,7 +1159,6 @@ class SecuritySearchService:
                 if ranked:
                     corrected_query = resolution.company_name
 
-        # Deduplicate listings, not issuers: GOOG and GOOGL remain two choices.
         combined: dict[str, SecuritySearchResult] = {}
         for _, item in sorted(ranked, key=lambda row: (-row[0], row[1].ticker)):
             combined.setdefault(item.ticker, item)
@@ -1193,7 +1169,5 @@ class SecuritySearchService:
             results=list(combined.values()),
         )
         with self._lock:
-            # Store the candidate pool; a request for one row must not poison
-            # the subsequent three-candidate response, or vice versa.
             self._cache[cache_key] = (time.monotonic(), response)
         return self._present(response, normalized, limit)

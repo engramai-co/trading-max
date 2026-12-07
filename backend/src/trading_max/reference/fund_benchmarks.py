@@ -180,7 +180,6 @@ FUND_BENCHMARKS = {
     )
 }
 
-# Only the exchange-qualified US registry may resolve a listing to this ISIN.
 US_FUND_ISINS = {row.ticker: row.isin for row in FUND_BENCHMARKS.values() if row.domicile == "US"}
 
 

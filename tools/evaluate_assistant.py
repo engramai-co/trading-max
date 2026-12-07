@@ -1,6 +1,5 @@
 """Run MaxAI-Bench (offline zero-cost or budgeted real-model) or legacy assistant evals."""
 
-# The CLI accepts a file path as well as python -m tools.evaluate_assistant.
 # ruff: noqa: E402
 from __future__ import annotations
 
@@ -136,11 +135,6 @@ from tools.assistant_eval_checks import (
 from tools.assistant_eval_fixture import EvalWorkspace
 
 ALL_BENCH_ITEMS: tuple[BenchEvalItem, ...] = (*BENCH_DEV_ITEMS, *BLIND_BENCH_ITEMS)
-
-
-# ---------------------------------------------------------------------------
-# Legacy direct-agent scenario runner (preserved for backwards compatibility)
-# ---------------------------------------------------------------------------
 
 
 async def run_turn(
@@ -391,11 +385,6 @@ def _print_report(summary: dict) -> None:
             f"{name} {passed}/{len(rows)}" for name, passed in summary["evaluator_passes"].items()
         )
     )
-
-
-# ---------------------------------------------------------------------------
-# MaxAI-Bench selectors & helpers
-# ---------------------------------------------------------------------------
 
 
 def dev_offline_model_for(case_input: BenchCaseInput, workspace: EvalWorkspace) -> Model:
@@ -656,7 +645,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.max_output_tokens < 1 or args.judge_max_output_tokens < 1:
         parser.error("--max-output-tokens and --judge-max-output-tokens must be >= 1")
 
-    # ---- Mode 0: Establish an approved initial baseline (zero model calls) ----
     if args.establish_baseline is not None:
         if args.baseline is not None or args.explained_regressions is not None:
             parser.error(
@@ -681,7 +669,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 0
 
-    # ---- Mode 1: Merge blind human review decisions (zero model calls) ----
     if args.apply_review is not None:
         if baseline_out is not None and (
             args.baseline is not None or args.explained_regressions is not None
@@ -724,7 +711,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(format_bench_report(merged))
         return int(not merged["release_rule"]["release_ready"])
 
-    # ---- Mode 2: Offline zero-cost MaxAI-Bench CI gate ----
     if args.offline:
         if args.split in {"blind", "all"} or args.allow_blind:
             parser.error(
@@ -799,7 +785,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(format_bench_report(summary))
         return int(not summary["release_rule"]["ci_gate_passed"])
 
-    # ---- Mode 3: Explicit budgeted shared 3-class judge calibration ----
     if args.calibrate_judge:
         if not args.provider or not args.model:
             parser.error("--provider and --model are required for --calibrate-judge")
@@ -911,7 +896,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return int(not cal_report["judge_gate_eligible"])
 
-    # ---- Mode 4: Explicit budgeted real-model MaxAI-Bench run ----
     if args.bench:
         if not args.provider or not args.model:
             parser.error("--provider and --model are required for --bench")
@@ -1148,7 +1132,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(format_bench_report(summary))
         return int(not summary["release_rule"]["release_ready"])
 
-    # ---- Legacy direct-agent scenario mode (kept compatible with test_assistant_evals.py) ----
     if not args.provider or not args.model:
         parser.error("--provider and --model are required unless --offline is set")
 

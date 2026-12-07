@@ -32,7 +32,6 @@ export type ChartLine = {
   markers?: Array<{ date: string; name: string }>;
 };
 
-/** A history line's stroke; its reading row and cursor dot use the same colour. */
 export function historyLineColour(colours: ChartColours, line: Pick<ChartLine, "colour">, index: number) {
   return colours[line.colour ?? (index === 0 ? "brand" : index === 1 ? "accent" : "secondary")];
 }
@@ -91,8 +90,6 @@ export function HistoryChart({
   const yearOf = (date: string | number) =>
     formatDate(date, locale, { year: "numeric", timeZone: axisZone });
   const latestYear = yearOf(categories.at(-1)!);
-  // The year appears only on dates outside the latest year shown, so it marks
-  // the boundary instead of repeating on every label.
   const formatAxisDate = (date: string | number) => {
     if (intraday && !multipleDays)
       return formatDate(date, locale, { hour: "2-digit", minute: "2-digit", timeZone });
@@ -114,7 +111,6 @@ export function HistoryChart({
   });
   const positions = [...observations.keys()];
   const granularity: ReadingGranularity = intraday ? (multipleDays ? "intraday" : "clock") : "day";
-  // Returns and drawdowns, and pound results, carry a sign and tone; other levels stay in ink.
   const figure = (value: number | null): Pick<ReadingItem, "value" | "tone"> =>
     percentage ? { value: signedPercent(value), tone: readingTone((value ?? 0) * 100) }
       : currencyTick ? { value: signedPounds(value), tone: readingTone(value) }
@@ -133,7 +129,6 @@ export function HistoryChart({
     const [first, ...rest] = lines.map((line, index) => ({ line, index })).filter(({ line }) => line.values[row] != null);
     if (!first) return { time };
     const item = ({ line, index }: typeof first): ReadingItem => ({ label: line.name, key: key(line, index), ...figure(line.values[row]) });
-    // One line needs no label: the panel title already names it.
     return { time, primary: lines.length === 1 ? figure(first.line.values[row]) : item(first), ...(rest.length ? { groups: [rest.map(item)] } : {}) };
   };
   const latest = read(positions.at(-1)!);
@@ -331,7 +326,6 @@ export function Bars({
       height={height ?? Math.max(190, labels.length * 38 + 36)}
       option={(c) => ({
         grid: { top: 10, bottom: 20, left: 112, right: 70 },
-        // Each bar carries its own label; a tooltip would only repeat it.
         tooltip: { show: false },
         xAxis: {
           type: "value",

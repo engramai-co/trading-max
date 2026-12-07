@@ -146,8 +146,6 @@ def decision_facts(read: RoleTools, context: DecisionContext):
             )
         )
     if len(before) == 3:
-        # Price, return and hindsight share this exact decision result. Each event
-        # keeps its own source and link within the four-line reading.
         after.zh += " " + last.zh
         after.en += " " + last.en
         return [*before, after]

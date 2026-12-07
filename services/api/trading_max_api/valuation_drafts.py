@@ -76,11 +76,9 @@ def check_draft_preview(view: ValuationPreview) -> None:
 
 class DraftInput(DomainModel):
     preview_id: str = Field(min_length=1, max_length=64)
-    # None follows the editor's automatic family, including a saved predecessor.
     requested_family: Family | None = None
     horizon: Literal[5, 10]
     scenarios: dict[Scenario, ScenarioInputs] = Field(min_length=3, max_length=3)
-    # MaxAI receives no candidate for these fields and cannot propose them.
     locked_inputs: list[LockedInput] = Field(default_factory=list, max_length=27)
 
 
@@ -129,7 +127,6 @@ class DraftSelection(DomainModel):
     id: UUID
     proposals: list[Proposal]
     origins: dict[str, DraftOrigin]
-    # Only cited rows appear in the review interface.
     evidence: dict[EvidenceId, EvidenceItem]
 
     @model_validator(mode="after")
@@ -196,7 +193,6 @@ class DraftEvent(DomainModel):
 class DraftRecord(DomainModel):
     result: DraftResult
     evidence: FrozenValuationEvidence
-    # A maintenance run starts from the saved version the editor opened.
     prompt_version: Literal["valuation-draft-v1", "valuation-maintenance-v1"] = "valuation-draft-v1"
     formula_version: FormulaVersion
     horizon: Literal[5, 10]
@@ -261,8 +257,6 @@ class ValuationDraftStore:
 def verify_decisions(
     draft: DraftRecord, review: DraftReview, scenarios: dict[Scenario, ScenarioInputs]
 ) -> None:
-    # Pending/rejected suggestions leave the original value in place. A manual edit
-    # is recorded explicitly, including edits after an initial acceptance.
     expected = {(p.scenario, p.field) for p in draft.result.proposals}
     actual = {(s, f) for s, fields in review.decisions.items() for f in fields}
     if actual != expected or set(scenarios) != set(draft.original):

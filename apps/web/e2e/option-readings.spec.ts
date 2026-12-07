@@ -1,6 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-// A synthetic current chain around a spot of 100: two expirations, calls and puts at three strikes.
 const expiries = ["2026-11-20", "2026-12-18"];
 const contracts = expiries.flatMap((expiry, e) => [90, 100, 110].flatMap((strike) => (["call", "put"] as const).map((side) => ({
   expiry, side, strike, multiplier: 100, currency: "USD",
@@ -18,7 +17,6 @@ const chain = {
   contracts,
 };
 const ISO = /\d{4}-\d{2}-\d{2}/;
-// Seven captured expirations, two more than a chart can draw apart.
 const seven = ["2026-11-20", "2026-11-27", "2026-12-04", "2026-12-11", "2026-12-18", "2027-01-15", "2027-02-19"];
 const sevenChains = {
   ...chain,
@@ -28,7 +26,6 @@ const sevenChains = {
   contracts: seven.flatMap((expiry) => contracts.filter((c) => c.expiry === expiries[0]).map((c) => ({ ...c, expiry }))),
 };
 
-/** The spoken reading beside the plot, and the card (desktop) or strip (phone) that shows it. */
 function reading(page: Page, chart: Locator, isMobile: boolean) {
   return {
     spoken: chart.locator("xpath=../../..").locator("[data-chart-reading]"),
@@ -88,7 +85,6 @@ test.describe("option and rating charts read through the reading card", () => {
     await expect(spoken).not.toContainText(ISO);
     await expect(spoken).not.toContainText("USD");
     await expect(shown).toBeVisible();
-    // The first expiration leads in a solid key; the second is keyed dashed, as its line is drawn.
     await expect(shown.locator(".mx-reading-key")).toHaveCount(2);
     await expect(shown.locator(".mx-reading-key[data-dashed]")).toHaveCount(1);
     await chart.press("End");
@@ -191,7 +187,6 @@ test.describe("option and rating charts read through the reading card", () => {
   test("native paste and cut support undo and redo", async ({ page }) => {
     const fee = await openPayoffEditor(page);
     const premium = page.getByRole("textbox", { name: /^Assumed premium/ });
-    // Seed each baseline through a controlled step so WebKit has no setup typing transaction to undo.
     await fee.fill("76");
     await fee.press("ArrowUp");
     await expect(fee).toHaveValue("77");
@@ -210,7 +205,6 @@ test.describe("option and rating charts read through the reading card", () => {
     await fee.press("ArrowUp");
     await expect(fee).toHaveValue("123");
     await fee.evaluate(async (input: HTMLInputElement) => {
-      // Select after NumericFormat's post-render caret correction for the step.
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
       input.setSelectionRange(0, 1);
     });
@@ -221,7 +215,6 @@ test.describe("option and rating charts read through the reading card", () => {
     await fee.press("ControlOrMeta+Shift+Z");
     await expect(fee).toHaveValue("23");
 
-    // Copy external comma-decimal text from a plain field so paste runs the normalizer.
     const external = page.getByTestId("clipboard-source");
     await page.evaluate(() => {
       const source = document.createElement("input");
@@ -271,7 +264,6 @@ test.describe("option and rating charts read through the reading card", () => {
     await expect(fee).toHaveValue("1234567890.5");
     const feeBox = (await fee.boundingBox())!;
     expect(feeBox.x + feeBox.width).toBeLessThanOrEqual(page.viewportSize()!.width);
-    // Typing and pasting comma-decimal values match Mantine NumberInput (thousandSeparator unset).
     await fee.click();
     await fee.press("ControlOrMeta+A");
     await fee.pressSequentially("1,25");
@@ -297,11 +289,9 @@ test.describe("option and rating charts read through the reading card", () => {
     const chart = page.getByRole("group", { name: "Hypothetical expiration P/L" });
     await expect(chart).toHaveAttribute("data-tm-chart-ready", "true");
     const { spoken, shown } = reading(page, chart, isMobile);
-    // Fee 1.234 on top of the 420.00 premium yields +4,578.77 at expiry 150.00 (not +3,346.00 from 1,234).
     await expect(spoken).toContainText("+4,578.77");
     await pasteInto("1,25");
     await expect(fee).toHaveValue("1.25");
-    // Fee 1.25 on top of the 420.00 premium yields +4,578.75 at expiry 150.00 (not +4,455.00 from 125).
     await expect(spoken).toContainText("+4,578.75");
     await fee.fill("1234567890123456");
     await expect(fee).toHaveValue("1234567890123456");
@@ -309,14 +299,12 @@ test.describe("option and rating charts read through the reading card", () => {
     await expect(fee).toHaveValue("1234567890123455");
     await fee.press("ArrowUp");
     await expect(fee).toHaveValue("1234567890123456");
-    // Flush NumericFormat's 0ms caret-patch timer so fill()'s select-all isn't collapsed before insertText.
     await fee.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
     await fee.fill("0");
     await fee.press("ArrowUp");
     await expect(fee).toHaveValue("1");
     await fee.press("ArrowDown");
     await expect(fee).toHaveValue("0");
-    // The premium is the mid quote, 4.20 on 100 shares: below the strike the call loses 420.00.
     await chart.press("Home");
     await expect(spoken).toContainText("Underlying at expiry 0.00");
     await expect(spoken).toContainText("\u2212420.00");
@@ -342,7 +330,6 @@ test.describe("option and rating charts read through the reading card", () => {
     const months = page.getByRole("list", { name: "Analyst counts by rating category" });
     await expect(months).toBeHidden();
     await history.press("Enter");
-    // The current month leads; each bar is read with every rating, zeros included, and ends on its total.
     const rows = months.getByRole("listitem");
     await expect(rows).toHaveCount(2);
     await expect(rows.first()).toContainText("Current");
@@ -351,7 +338,6 @@ test.describe("option and rating charts read through the reading card", () => {
     await expect(rows.nth(1)).toContainText("1 month ago");
     await expect(rows.nth(1)).not.toContainText("1 months");
     await expect(rows.nth(1).getByRole("img")).toHaveAccessibleName("Strong buy 5, Buy 18, Hold 15, Sell 1, Strong sell 2");
-    // Only ratings with analysts take a share of the bar, and no chart is drawn for them.
     await expect(rows.first().locator(".mx-rating-history-bar > span")).toHaveCount(4);
     await expect(page.getByRole("group", { name: "Analyst counts by rating category" })).toHaveCount(0);
     await page.getByRole("button", { name: "Rating counts", exact: true }).press("Space");
@@ -363,12 +349,10 @@ test.describe("option and rating charts read through the reading card", () => {
       const response = await route.fetch();
       await route.fulfill({ response, json: { ...(await response.json()), options: sevenChains } });
     });
-    // A link asking for six keeps the first five.
     await page.goto("/research?ticker=AAPL&view=options&optionView=gamma&expiries=" + seven.slice(0, 6).join(","));
     const field = page.getByRole("combobox", { name: "Select captured expirations" });
     const picked = page.locator('[data-slot="picker"]').filter({ has: field }).locator('[data-slot="picker-chip-label"]');
     await expect(picked).toHaveText([/^20 Nov( 2026)?$/, /^27 Nov( 2026)?$/, /^4 Dec( 2026)?$/, /^11 Dec( 2026)?$/, /^18 Dec( 2026)?$/]);
-    // The keyboard opens the list; the pills cover most of the field.
     await field.focus();
     await page.keyboard.press("ArrowDown");
     await expect(page.getByRole("option")).toHaveCount(7);
@@ -377,7 +361,6 @@ test.describe("option and rating charts read through the reading card", () => {
     await expect(unavailable.first()).toHaveAccessibleName(/^15 Jan 2027, limit of 5 expirations reached$/);
     await expect(page.getByRole("option", { name: /^20 Nov( 2026)?$/ })).toBeEnabled();
     await page.keyboard.press("Escape");
-    // Five lines, five strokes: every key the reading shows is drawn differently.
     const chart = page.getByRole("group", { name: "Spot scenarios for selected expirations" });
     await expect(chart).toHaveAttribute("data-tm-chart-ready", "true");
     const { spoken, shown } = reading(page, chart, isMobile);
@@ -429,7 +412,6 @@ test.describe("option and rating charts read through the reading card", () => {
     await page.goto("/research?ticker=AAPL&view=options&expiries=" + expiries.join(","));
     const content = page.locator(".mx-research-content");
     const views = page.getByRole("group", { name: "Options analysis" });
-    // The chain names its expiration above the strike column.
     await expect(content.getByRole("columnheader", { name: /^20 Nov( 2026)?$/ })).toBeVisible();
     await expect(content).not.toContainText(ISO);
     await views.getByRole("button", { name: "Implied volatility" }).click();

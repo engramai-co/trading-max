@@ -16,8 +16,6 @@ from trading_max.domain import DomainModel
 from .facts import fingerprint
 from .valuation_maintenance import EstimateChange, Restating
 
-# Consensus moves count in whole steps from the value recorded at the save:
-# fiscal-year EPS by 5% of that value, revenue growth by two percentage points.
 EPS_STEP = 0.05
 GROWTH_STEP = 0.02
 
@@ -27,7 +25,6 @@ EvidenceKind = Literal["statements", "restatement", "estimate"]
 class EvidenceNoticeItem(DomainModel):
     key: str
     kind: EvidenceKind
-    # The newer statement period, or the saved period that was restated.
     period_id: str | None = None
     metric: Literal["consensusEps", "consensusRevenueGrowth"] | None = None
     period_end: date | None = None
@@ -45,7 +42,6 @@ def estimate_step(change: EstimateChange) -> int:
         moved = (change.current - change.saved) / abs(change.saved) / EPS_STEP
     else:
         moved = (change.current - change.saved) / GROWTH_STEP
-    # Rounded first, so 13% → 15% is one step despite binary fractions.
     return int(round(moved, 9))
 
 

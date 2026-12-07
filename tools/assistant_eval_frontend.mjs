@@ -1,14 +1,3 @@
-/**
- * Execute the production web citation verifier (`chat-reply.ts`, `evidence.ts`,
- * `turn-state.ts`) directly in Node without requiring `apps/web/node_modules`.
- *
- * Protocol: newline-delimited JSON requests on stdin, newline-delimited JSON
- * responses on stdout. One Node process serves an entire evaluation run.
- *
- * Optional `--override-dir <dir>` lets mutation tests substitute temporary
- * copies of specific web modules without modifying `apps/web/`.
- */
-
 import { existsSync } from "node:fs";
 import { registerHooks } from "node:module";
 import path from "node:path";

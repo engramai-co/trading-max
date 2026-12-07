@@ -713,7 +713,6 @@ def configure_logging(
             extra={"directory": str(directory)},
         )
 
-    # Route uvicorn loggers through our managed redacting handlers instead of uvicorn's defaults.
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access", "uvicorn.asgi"):
         logger = logging.getLogger(name)
         logger.handlers.clear()

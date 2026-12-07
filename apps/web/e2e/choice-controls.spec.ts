@@ -62,8 +62,6 @@ test("shortcut keycaps retain a four-pixel radius with large text", async ({ pag
 
 async function stylesAtFractionalPhoneWidth(target: Locator, properties: string[]) {
   return target.evaluate(async (element, names) => {
-    // The test browsers round iframe viewports to whole pixels. Double pixel-based media
-    // widths and the fixture viewport to evaluate the same 767.5px boundary in CSS.
     const frame = document.createElement("iframe");
     frame.style.cssText = "position:fixed;left:-2000px;width:1535px;height:600px;border:0";
     document.body.append(frame);
@@ -79,7 +77,6 @@ async function stylesAtFractionalPhoneWidth(target: Locator, properties: string[
       ));
       fixture.head.append(style);
       fixture.body.append(element.cloneNode(true));
-      // WebKit can report innerWidth as 0 until parent/frame layout settles on an initial animation frame.
       for (let attempt = 0; attempt < 20 && viewport.innerWidth !== 1535; attempt += 1) {
         frame.getBoundingClientRect();
         if (viewport.innerWidth === 1535) break;
@@ -213,15 +210,12 @@ test("sliding indicators animate through mid-flight reselections and snap in red
       tab.click();
     });
 
-    // Let the initial ResizeObserver notification run before the first selection.
     await nextFrame();
     const initial = indicator.getBoundingClientRect();
     const first = await select(items[4]);
     if (first.length !== 1 || !(first[0].effect instanceof KeyframeEffect)) {
       throw new Error(`Expected one initial indicator animation, found ${first.length}`);
     }
-    // Seek the real animation to a fixed point in its flight. Waiting a frame alone can
-    // sample time zero or a completed animation, depending on the browser's frame timing.
     first[0].currentTime = Number(first[0].effect.getComputedTiming().duration) / 4;
     await nextFrame();
     await nextFrame();

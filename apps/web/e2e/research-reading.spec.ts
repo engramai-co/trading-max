@@ -30,7 +30,6 @@ async function analystFixture(page: Page) {
   } }));
 }
 
-/** Wide readings start with the index closed; these cases navigate with it pinned. */
 async function openSectionIndex(page: Page) {
   await page.addInitScript(() => {
     localStorage.setItem("mx-research-index-open", "true");
@@ -84,7 +83,6 @@ test.describe("research section navigation", () => {
 
     const header = table.locator("thead");
     const pinnedCell = header.locator("th").first();
-    // WebKit computes table sections as static even when they are positioned.
     await expect(header).toHaveCSS("position", browserName === "webkit" ? "static" : "relative");
     await expect(pinnedCell).toHaveCSS("position", "sticky");
     await page.emulateMedia({ media: "print" });
@@ -202,7 +200,6 @@ test.describe("research section navigation", () => {
     await expect(page.locator("#research-forecast h2").first()).toBeFocused();
     await expect(forecast).toHaveAttribute("aria-current", "location");
     if (isMobile) {
-      // Bookmarks land below both the current mobile shell bar and the section rail.
       const section = page.locator("#research-forecast");
       await expect.poll(() => section.evaluate((node) => Math.round(
         node.getBoundingClientRect().top
@@ -220,7 +217,6 @@ test.describe("research section navigation", () => {
     await page.keyboard.press("End");
     await expect(index.getByRole("link", { name: "Institutional actions" })).toHaveAttribute("aria-current", "location");
     await expect(forecast).not.toHaveAttribute("aria-current", "location");
-    // The index stays operable after scrolling, including when a side panel takes space.
     if (!isMobile) {
       await page.locator(".mx-reading-container").evaluate((section) => { section.style.maxWidth = "760px"; });
       await expect(index).toHaveCSS("display", "flex");
@@ -294,7 +290,6 @@ test.describe("research section navigation", () => {
       if (lens && lens !== "technical") lenses.push(lens);
     });
     const entries = await page.evaluate(() => history.length);
-    // Arrows, Home and End only move focus: no other lens loads and the address stays.
     await price.press("ArrowRight");
     await expect(estimates).toBeFocused();
     await page.keyboard.press("ArrowRight");
@@ -307,7 +302,6 @@ test.describe("research section navigation", () => {
     await expect(page).toHaveURL(/view=technical/);
     expect(lenses).toEqual([]);
     expect(await page.evaluate(() => history.length)).toBe(entries);
-    // Enter opens the focused lens, once; the tab and its panel name each other.
     await estimates.focus();
     await page.keyboard.press("Enter");
     await expect(estimates).toHaveAttribute("aria-selected", "true");
@@ -316,7 +310,6 @@ test.describe("research section navigation", () => {
     await expect(estimates).toHaveAttribute("aria-controls", (await panel.getAttribute("id"))!);
     await expect(panel).toHaveAttribute("aria-labelledby", (await estimates.getAttribute("id"))!);
     expect(await page.evaluate(() => history.length)).toBe(entries + 1);
-    // Space does the same, and Back returns to the lens before.
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press(" ");
     await expect(valuation).toHaveAttribute("aria-selected", "true");
@@ -334,33 +327,26 @@ test.describe("research section navigation", () => {
     const tabs = page.getByRole("tablist", { name: "Research perspectives" });
     const estimates = tabs.getByRole("tab", { name: /Estimates/ });
     const onTab = () => page.evaluate(() => document.activeElement?.getAttribute("role") === "tab");
-    // The reading has rendered, so the elements around the list stay put while focus moves.
     await expect(page.getByRole("link", { name: "Ratings & targets" })).toHaveAttribute("aria-current", "location");
-    // Charts mount as the reader approaches them. Mount the first one, so focus leaving the list
-    // cannot bring a new focusable chart in between.
     await page.locator(".mx-target-chart").scrollIntoViewIfNeeded();
     const chart = page.getByRole("group", { name: /^Historical prices and analyst target range/ });
     await expect(chart).toHaveAttribute("data-tm-chart-ready", "true");
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
     await estimates.focus();
-    // Before the open lens: the tab stop follows focus, so Tab leaves the list forwards.
     await page.keyboard.press("Home");
     await expect(tabs.getByRole("tab").first()).toBeFocused();
     await expect(tabs.getByRole("tab").first()).toHaveAttribute("tabindex", "0");
     await expect(estimates).toHaveAttribute("tabindex", "-1");
     await page.keyboard.press("Tab");
     expect(await onTab()).toBe(false);
-    // Coming back lands on the open lens.
     await page.keyboard.press("Shift+Tab");
     await expect(estimates).toBeFocused();
-    // After it: Shift+Tab leaves the list backwards, and Tab comes back to the open lens.
     await page.keyboard.press("End");
     await expect(tabs.getByRole("tab").last()).toBeFocused();
     await page.keyboard.press("Shift+Tab");
     expect(await onTab()).toBe(false);
     await page.keyboard.press("Tab");
     await expect(estimates).toBeFocused();
-    // Nothing opened on the way.
     await expect(estimates).toHaveAttribute("aria-selected", "true");
     await expect(page).toHaveURL(/view=analyst/);
   });
@@ -380,16 +366,12 @@ test.describe("research section navigation", () => {
     });
     await page.goto("/research?ticker=AAPL&view=analyst&analystView=forecast");
     const estimates = page.locator(".mx-panel").filter({ has: page.getByRole("heading", { name: "Earnings & revenue estimates" }) });
-    // Every amount carries its currency, so no code stands alone in the panel. Phones read the same
-    // figures as records, and browsers differ only in the suffix.
     await expect(estimates).toContainText(/US\$120(bn|B)/);
     await expect(estimates.getByText("USD", { exact: true })).toHaveCount(0);
-    // The table writes a beat or miss as the chart's reading does: signed, and green or red.
     await page.getByRole("button", { name: "Quarterly readings", exact: true }).press("Space");
     const readings = page.getByRole("region", { name: "Quarterly EPS details" });
     await expect(readings.locator(".mx-up")).toHaveText(["+0.10", "+5.56%"]);
     await expect(readings.locator(".mx-down")).toHaveText(["\u22120.05", "\u22122.86%"]);
-    // The 90-day revision is coloured the same way.
     await page.getByRole("button", { name: "Readings and basis", exact: true }).press("Enter");
     await expect(page.getByText("90-day EPS estimate change").locator(".mx-up")).toHaveText("+0.7%");
   });
@@ -418,7 +400,6 @@ test.describe("research section navigation", () => {
     const events = nav.getByRole("link", { name: "Earnings events" });
     const ratings = page.locator("#research-ratings");
     const pageEndGap = () => page.evaluate(() => document.documentElement.scrollHeight - scrollY - innerHeight);
-    // Model an earlier section shrinking after a clamped jump.
     await ratings.evaluate((section) => { section.style.paddingBottom = "80px"; });
     await events.click();
     await expect(page.locator("#research-events h2")).toBeFocused();
@@ -431,10 +412,7 @@ test.describe("research section navigation", () => {
     const beforeResize = await page.evaluate(() => document.documentElement.scrollHeight);
     await ratings.evaluate((section) => { section.style.paddingBottom = ""; });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThan(beforeResize);
-    // The browser clamps scrollY to the new bottom when the earlier section shrinks.
     await expect.poll(pageEndGap).toBeLessThanOrEqual(1);
-    // Grow the final section so the same viewport is above the bottom and above the Events
-    // scroll-tracking threshold. A cleared pin would now select an earlier section.
     const unpinnedSection = await page.evaluate(async () => {
       const events = document.querySelector<HTMLElement>("#research-events")!;
       document.documentElement.style.overflowAnchor = "none";
@@ -450,7 +428,6 @@ test.describe("research section navigation", () => {
     expect(unpinnedSection).toBeDefined();
     expect(unpinnedSection).not.toBe("research-events");
     await expect(events).toHaveAttribute("aria-current", "location");
-    // A real reader gesture ends the pinned jump and resumes normal scroll tracking.
     await page.mouse.wheel(0, -160);
     await expect(events).not.toHaveAttribute("aria-current", "location");
     await page.keyboard.press("Home");
@@ -519,7 +496,6 @@ test.describe("research section navigation", () => {
         const badge = summary.getByText("Price comparison unavailable");
         await expect(badge).toHaveAttribute("data-slot", "badge");
         await expect(badge).toHaveCSS("max-inline-size", "100%");
-        // The target aligns with the last verified close, even though the later spot comparison is unavailable.
         await expect(page.getByText("Forward target snapshot")).toBeVisible();
         await expect(page.locator(".mx-target-chart-heading time")).toHaveAttribute("datetime", days[0]);
         await expect(page.locator(".mx-target-dateline")).toContainText("£4.25");
@@ -595,8 +571,6 @@ test.describe("research section navigation", () => {
     covered = false;
     firmTarget = 460;
     const pricesOnly = await draw();
-    // Changing only the unverified snapshot, then only the unverified firm target,
-    // must leave the price scale, range, labels and scatter pixels identical.
     median = 1500;
     expect.soft(await draw()).toBe(pricesOnly);
     firmTarget = 50;
@@ -785,7 +759,6 @@ test.describe("research section navigation", () => {
     const chart = page.locator(".mx-target-chart");
     await chart.scrollIntoViewIfNeeded();
     await expect(chart.getByRole("group", { name: /^Historical prices/ })).toHaveAttribute("data-tm-chart-ready", "true");
-    // Only the closing-price stroke uses cobalt inside the middle of the historical plot.
     await expect.poll(() => chart.locator("canvas").first().evaluate((canvas: HTMLCanvasElement) => {
       const x = Math.floor(canvas.width * 0.4);
       const pixels = canvas.getContext("2d")!.getImageData(x, 0, 1, canvas.height).data;
@@ -1112,7 +1085,6 @@ test.describe("research section navigation", () => {
     await index.getByRole("link", { name: "All reported rows" }).click();
     await expect(page.locator("#research-full h2").first()).toBeFocused();
     await expect.poll(() => full).toBeGreaterThan(0);
-    // A former mode link opens its section, with the shared reporting controls above.
     await page.goto("/research?ticker=AAPL&view=fundamentals&financialMode=cash&frequency=ttm");
     await expect(page.locator("#research-cash h2").first()).toBeFocused();
     await expect(index.getByRole("link", { name: "Cash flow" })).toHaveAttribute("aria-current", "location");
@@ -1166,7 +1138,6 @@ test.describe("research section index", () => {
     const pin = page.getByRole("button", { name: "Pin sections" });
     const reading = page.locator(".mx-reading-sections");
     if (isMobile) {
-      // Phones keep the index as the sticky strip.
       await expect(index.getByRole("link", { name: "Seasonality" })).toBeVisible();
       await expect(toggle).toBeHidden();
       const outlineBox = (await index.boundingBox())!;
@@ -1179,7 +1150,6 @@ test.describe("research section index", () => {
     const width = (await reading.boundingBox())!.width;
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    // Floating: the outline uses the shared popover surface and keeps the same reading width.
     await expect(pin).toHaveAttribute("aria-pressed", "false");
     expect((await reading.boundingBox())!.width).toBe(width);
     await expect(page.locator(".mx-section-panel")).toHaveCSS("border-radius", "22px");
@@ -1191,12 +1161,10 @@ test.describe("research section index", () => {
     await index.getByRole("link", { name: "Seasonality" }).click();
     await expect(page.locator("#research-seasonality h2").first()).toBeFocused();
     await expect(index.getByRole("link", { name: "Seasonality" })).toHaveAttribute("aria-current", "location");
-    // The floating index works from the keyboard too, and marks one place at a time.
     await index.getByRole("link", { name: "Technical diagnosis" }).press("Enter");
     await expect(page.locator("#research-data h2").first()).toBeFocused();
     await expect(index.getByRole("link", { name: "Technical diagnosis" })).toHaveAttribute("aria-current", "location");
     await expect(index.locator('[aria-current="location"]')).toHaveCount(1);
-    // Pinned: the index takes its own column and the reading narrows.
     await pin.click();
     await expect(pin).toHaveAttribute("aria-pressed", "true");
     await expect.poll(async () => (await reading.boundingBox())!.width).toBeLessThan(width);
@@ -1239,7 +1207,6 @@ test("opening MaxAI at 1440 keeps all 12 seasonality months on one row", async (
   expect(rowMetrics.spread).toBeLessThanOrEqual(1);
   expect(rowMetrics.columnGap).toBe("4px");
 
-  // Restored viewport breakpoints still wrap cleanly at <= 1100px (6 cols, 8px gap) and <= 767px (4 cols).
   await page.setViewportSize({ width: 1100, height: 900 });
   await expect.poll(() =>
     calendar.evaluate((el) => {

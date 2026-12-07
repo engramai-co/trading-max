@@ -25,7 +25,6 @@ export const analystSections = [
   ["actions", "机构行动", "Institutional actions"],
 ] as const;
 
-// Ids keep the former sub-tab values, so existing links open the same content.
 export const technicalSections = [
   ["price", "走势", "Price"],
   ["data", "技术诊断", "Technical diagnosis"],
@@ -79,7 +78,6 @@ export function ResearchReading({ sections, parameter, children, before, initial
   parameter: "analystView" | "valuationView" | "technicalView" | "financialMode";
   children: ReactNode;
   before?: ReactNode;
-  /** The section a legacy route opens when it names none. */
   initial?: string;
 }) {
   const t = useCopy();
@@ -99,8 +97,6 @@ export function ResearchReading({ sections, parameter, children, before, initial
   const pending = useRef<string | null>(null);
   const pinned = useRef<string | null>(null);
   const focusedHeading = useRef<HTMLElement | null>(null);
-  // Wide layouts give the reading the full width: the index is hidden or floats over the page
-  // unless the reader pins it to its own column.
   const [indexOpen, setIndexOpen] = useLocalStorage({ key: "mx-research-index-open", defaultValue: false });
   const [indexPinned, setIndexPinned] = useLocalStorage({ key: "mx-research-index-pinned", defaultValue: false });
   const indexMode = !indexOpen ? "closed" : indexPinned ? "pin" : "float";
@@ -120,11 +116,7 @@ export function ResearchReading({ sections, parameter, children, before, initial
     return true;
   }, []);
 
-  // A route can arrive before its section (for example the model worksheet).
-  // A later preview may change the available sections without requesting another jump.
   useEffect(() => {
-    // Tabs and filters keep their focus. Opening the same URL as a bookmark
-    // has no local history state and focuses the requested section.
     pending.current = window.history.state?.focusResearchSection === false ? null : requested || null;
     pinned.current = null;
     focusedHeading.current = null;
@@ -142,8 +134,6 @@ export function ResearchReading({ sections, parameter, children, before, initial
       }
       if (pinned.current) {
         settledScrollY.current = window.scrollY;
-        // The first heading may be replaced or move behind the loaded results.
-        // Follow it only if the reader still has focus on the original heading.
         const previous = focusedHeading.current;
         if (previous && (document.activeElement === previous ||
           (!previous.isConnected && document.activeElement === document.body))) {
@@ -167,7 +157,6 @@ export function ResearchReading({ sections, parameter, children, before, initial
       setActive(current.id.slice("research-".length));
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
-    // Scroll anchoring and a shorter document can change scrollY without reader input.
     const resumeTracking = () => {
       pinned.current = null;
       pending.current = null;
@@ -176,7 +165,6 @@ export function ResearchReading({ sections, parameter, children, before, initial
     };
     const noteInput = (direction: number, fromCompositor = false) => {
       const y = window.scrollY;
-      // Compositor-threaded wheel or touch scrolling can update scrollY before the passive listener runs.
       if (
         fromCompositor &&
         pinned.current &&
@@ -189,7 +177,6 @@ export function ResearchReading({ sections, parameter, children, before, initial
         return;
       }
       const max = document.documentElement.scrollHeight - window.innerHeight;
-      // A gesture against the page boundary cannot cause a later layout scroll.
       inputScrollY = (direction < 0 && y <= 0) || (direction > 0 && y >= max - 1) ? null : y;
     };
     const keyIntent = (event: KeyboardEvent) => {
@@ -300,11 +287,9 @@ export function ResearchReading({ sections, parameter, children, before, initial
   </div>;
 }
 
-/** Reserve the plot's space until the reader approaches it, including inside disclosures. */
 export function DeferredPlot({ initiallyEager = false, includeInPrint = false, printing = false, ...props }: ComponentProps<typeof Plot> & {
   initiallyEager?: boolean;
   includeInPrint?: boolean;
-  /** The parent can first mount this plot during beforeprint. */
   printing?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -324,7 +309,6 @@ export function DeferredPlot({ initiallyEager = false, includeInPrint = false, p
     if (!includeInPrint || !container) return;
     const resize = () => controller.current?.resize({ animation: { duration: 0 } });
     const beforePrint = () => {
-      // Print layout can begin after this event. Render at the paper width before it draws the canvas.
       container.setAttribute("data-print-sizing", "");
       flushSync(() => setVisible(true));
       resize();
@@ -349,7 +333,6 @@ export function DeferredPlot({ initiallyEager = false, includeInPrint = false, p
   );
 }
 
-/** True once the section approaches the viewport, or at once when a link asks for it. */
 export function useApproached(requested: boolean) {
   const box = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState(false);

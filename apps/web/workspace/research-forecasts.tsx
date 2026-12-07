@@ -14,7 +14,6 @@ import { Empty, Panel, Segments, Tip, useCopy } from "./foundation";
 import { estimateGroups, shortForecastPeriod } from "./research-display";
 import { useRouteState } from "./route-state";
 
-/** A compact amount with its currency's symbol, as the EPS cells carry theirs: US$1564亿, US$156.4bn. */
 function compactMoney(value: unknown, code: string, locale: Locale) {
   const n = numeric(value);
   if (n == null) return "—";
@@ -27,7 +26,6 @@ function compactMoney(value: unknown, code: string, locale: Locale) {
   }
 }
 
-/** Fiscal periods always carry their year, so neighbouring columns read alike. */
 export function forecastPeriodLabel(
   analyst: Record<string, unknown>,
   value: unknown,
@@ -100,7 +98,6 @@ export function AnalystEstimates({ data }: { data: ResearchLensSnapshot }) {
           const rows =
             estimateGroups(measure.rows).find((group) => group.key === period)
               ?.rows ?? [];
-          // Every amount carries its currency; a row without one says so in its heading.
           const format = (value: unknown, code: string) =>
             numeric(value) == null
               ? "—"

@@ -34,8 +34,6 @@ describe("gaps at the selected display cadence", () => {
       expect(point.value[1]).toBe(values[timeline.rowIndexes[index]!]);
     }
 
-    // Even when financial evidence is absent (rather than an entire row), a
-    // completely empty bucket must have dashes anchored at real observations.
     const missingValues = values.map((value, i) => i >= stride && i < stride * 2 ? null : value);
     const allRows = { ...timeline, rowIndexes: dates.map((_, i) => i) };
     const outage = historySeries(dates, missingValues, true, allRows);
@@ -113,7 +111,6 @@ describe("observable gaps and one accounting cutoff", () => {
     const gap = series.find((line) => line.silent);
     expect(gap).toMatchObject({ symbol: "none", tooltip: { show: false }, lineStyle: { type: "dotted" } });
     expect(gap?.areaStyle).toBeUndefined();
-    // Readings come from observations: the connector's ends read, the interval it crosses does not.
     expect([...timelineRows(dates, layers, calendar).keys()]).toEqual([0, 1, 4, 5, 6, 7, 8]);
     expect(timelineGaps(option.series)).toEqual([[1, 4]]);
   });
@@ -134,7 +131,6 @@ describe("observable gaps and one accounting cutoff", () => {
     expect(fill.data.at(-1)?.value).toEqual([8, null]);
     expect(fill.data.filter((point) => point.value[1] != null).map((point) => point.value)).toEqual([[1, 0], [4, -4], [5, 5], [7, 7]]);
     expect(values).toEqual(original);
-    // Only observed rows read; the fill never supplies a reading of its own.
     const readable = timelineRows(dates, layers, calendar);
     expect([...readable.keys()]).toEqual([1, 4, 5, 7]);
     expect(timelineReadout({ rows: readable, layers, colours: {} as ChartColours, time: String }).read(4)?.primary?.value).toBe("\u2212£4.00");

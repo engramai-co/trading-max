@@ -1,11 +1,5 @@
-/**
- * Chinese names for look-through countries and GICS classifications. Providers
- * report English names; Chinese reads them through one dictionary so every page
- * uses the same words. Unknown names pass through unchanged.
- */
 type Locale = "zh" | "en";
 
-/** English country names reported by fund issuers and the security master. */
 const countryCodes: Record<string, string> = {
   argentina: "AR",
   australia: "AU",
@@ -73,7 +67,6 @@ const countryCodes: Record<string, string> = {
   "united states of america": "US",
   uruguay: "UY",
 };
-/** Shorter Chinese names than the CLDR defaults, as used elsewhere in the app. */
 const zhCountries = new Map<string, string>([
   ["HK", "香港"],
   ["MO", "澳门"],
@@ -97,7 +90,6 @@ function regions(locale: Locale) {
   return names;
 }
 
-/** ISO code for a reported country name, so "Taiwan" and "Taiwan Region" are one place. */
 export function countryCode(name: string | null | undefined) {
   return name ? (countryCodes[name.trim().toLowerCase()] ?? null) : null;
 }
@@ -114,7 +106,6 @@ export function countryName(name: string | null | undefined, locale: Locale) {
   }
 }
 
-/** GICS sectors, industry groups, industries and sub-industries (2023 structure). */
 const gics = new Map<string, string>([
   ["energy", "能源"],
   ["materials", "原材料"],
@@ -348,13 +339,11 @@ const gics = new Map<string, string>([
   ["real estate operating companies", "房地产经营公司"],
   ["real estate development", "房地产开发"],
   ["real estate services", "房地产服务"],
-  // Yahoo sector names used where GICS is unavailable.
   ["basic materials", "原材料"],
   ["consumer cyclical", "非日常生活消费品"],
   ["consumer defensive", "日常消费品"],
   ["healthcare", "医疗保健"],
   ["technology", "信息技术"],
-  // Look-through residuals.
   ["pending classification", "待分类"],
   ["not gics applicable", "不适用 GICS"],
   ["unclassified", "未分类"],
@@ -362,7 +351,6 @@ const gics = new Map<string, string>([
   ["other industries", "其他行业"],
 ]);
 
-/** A GICS sector, industry or sub-industry name, or a look-through residual. */
 export function industryName(name: string | null | undefined, locale: Locale) {
   if (!name) return "—";
   return locale === "zh" ? (gics.get(name.trim().toLowerCase()) ?? name) : name;

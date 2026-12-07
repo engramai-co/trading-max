@@ -26,7 +26,6 @@ describe("sector map layout", () => {
       expect(tile.x + tile.w).toBeLessThanOrEqual(box.w + 1e-6);
       expect(tile.y + tile.h).toBeLessThanOrEqual(box.h + 1e-6);
     }
-    // Squarified rows keep tiles readable rather than slivers.
     const worst = Math.max(...tiles.map((tile) => Math.max(tile.w / tile.h, tile.h / tile.w)));
     expect(worst).toBeLessThan(4);
   });
@@ -78,9 +77,7 @@ describe("market phase", () => {
     expect(phase("2026-11-09T02:00:00Z")).toBe("open");
     expect(phase("2026-11-09T04:30:00Z")).toBe("break");
     expect(phase("2026-11-09T08:00:00Z")).toBe("closed");
-    // Saturday in Hong Kong: Friday's session was the last one.
     expect(phase("2026-11-07T03:00:00Z")).toBe("closed");
-    // Monday 08:00 in Hong Kong, before the 09:30 open.
     expect(phase("2026-11-09T00:00:00Z")).toBe("pre-open");
     expect(marketPhase([], "Asia/Hong_Kong", new Date()).phase).toBe("unknown");
   });
@@ -107,7 +104,6 @@ describe("intraday line and colour", () => {
 
   it("saturates at the scale and stays neutral inside the unchanged band", () => {
     expect(heat(0.0004)).toBe(0);
-    // 6.000 → 5.997 is −0.05% give or take floating-point error: still unchanged.
     expect(heat(5.997 / 6 - 1)).toBe(0);
     expect(heat(0.0006)).toBeGreaterThan(0);
     expect(heat(null)).toBe(0);
@@ -128,7 +124,6 @@ describe("intraday line and colour", () => {
       { key: "a", change: -0.01, ranks: [1, 2] },
       { key: "b", change: 0.02, ranks: [2, 1] },
       { key: "c", change: null, ranks: [3, null] },
-      // One priced name: a big move, but too thin to rank.
       { key: "thin", change: 0.09, ranks: [null, null] },
     ] as SectorGroup[];
     expect(strongestGroup(groups)).toBe("b");

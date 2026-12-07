@@ -31,7 +31,6 @@ export function DashboardRanges({ value, onChange, label, intraday = true, custo
   return <CompactRangeControl label={label} value={value} onChange={onChange} options={options} compact={phone} shortcuts custom={custom} />;
 }
 
-/** Three ranges and a More menu on compact screens, using the same option values. */
 export function CompactRangeControl<T extends string>({ value, onChange, label, options, compact, shortcuts = false, custom = false }: {
   value: T;
   onChange: (range: T) => void;

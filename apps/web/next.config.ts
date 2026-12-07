@@ -35,9 +35,7 @@ function readBuildTimeMetadata(): {
         stamped = parsed as Record<string, unknown>;
         break;
       }
-    } catch {
-      // Optional stamped metadata from release builds.
-    }
+    } catch {}
   }
 
   const stampedVersion = typeof stamped.version === "string" ? stamped.version.trim() : "";
@@ -78,8 +76,6 @@ function readBuildTimeMetadata(): {
 }
 
 export default function nextConfig(phase: string): NextConfig {
-  // Config is evaluated once per build; reuse this exact marker for BUILD_ID
-  // and the bundles. Standalone startup uses the serialized build config.
   const isBuild = phase === PHASE_PRODUCTION_BUILD;
   const isDev = phase === PHASE_DEVELOPMENT_SERVER;
   const buildId = isBuild ? randomUUID() : "";
@@ -87,8 +83,6 @@ export default function nextConfig(phase: string): NextConfig {
   const devVersion = isDev ? readPackageVersion() : "";
   return {
     agentRules: false,
-    // Overview is the cold entry. Keep its shared dependencies together when
-    // optional chat and chart features introduce additional async chunks.
     experimental: { turbopackChunking: { minChunkSize: 100_000 } },
     allowedDevOrigins: ["127.0.0.1"],
     env: {

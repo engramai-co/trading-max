@@ -38,8 +38,6 @@ def resolve_complex_assistant_route(quick: LLMRoute, override: str | None) -> LL
                 "select an eligible complex model from the same assistant provider",
             )
         return route
-    # The first eligible curated model is the floor. A quick model above it
-    # retains its capability for complex runs, including when no override is saved.
     if not eligible or quick.model in eligible:
         return quick
     return LLMRoute(quick.provider, eligible[0])

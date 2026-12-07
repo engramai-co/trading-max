@@ -13,10 +13,6 @@ if [[ -f "$ENV_FILE" ]]; then
   set +a
 fi
 
-# Keep an older host configuration deployable after the filesystem fallback
-# removal. The API remains loopback-only; the token is inherited from the API
-# service's existing production credential when the web-specific alias is
-# absent.
 export PORTFOLIO_BACKEND_URL="${PORTFOLIO_BACKEND_URL:-http://127.0.0.1:8421}"
 export PORTFOLIO_BACKEND_TOKEN="${PORTFOLIO_BACKEND_TOKEN:-${TRADING_MAX_API_TOKEN:-}}"
 export TRADING_MAX_DEPLOYMENT_MODE="${TRADING_MAX_DEPLOYMENT_MODE:-personal_tailnet}"
@@ -29,7 +25,6 @@ export PORT="3413"
 if [[ -x "$SERVICE_ROOT/app/.node-runtime/node" ]]; then
   NODE_BIN="$SERVICE_ROOT/app/.node-runtime/node"
 else
-  # Compatibility for a host provisioned before releases retained their runtime.
   NODE_BIN="$(command -v node || true)"
 fi
 if [[ -z "$NODE_BIN" ]]; then

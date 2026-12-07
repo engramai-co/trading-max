@@ -133,10 +133,8 @@ export function useRoleReading(request: ReadingRequest, enabled: boolean, onLine
     queryFn: ({ signal }) => fetchReading(request, signal, undefined, onLines),
     enabled: active, refetchInterval: query => request.cachedOnly && (request.latest || request.role === "habits" && !query.state.data) ? 30_000 : false,
     refetchIntervalInBackground: false,
-    // A saved reading can outlive the publication that supports its citation.
     refetchOnMount: request.snapshotId ? "always" : true,
     staleTime: request.latest ? 60_000 : Infinity, retry: false,
   });
-  // A disabled query with no cache has TanStack's pending status but no work.
   return { ...query, isPending: active && query.isPending };
 }

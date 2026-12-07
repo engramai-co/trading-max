@@ -86,7 +86,6 @@ export function HoldingDetail({ holding, account, positionAsOf, runId, today, no
   ]);
   const day = holding.dayChangeClosedOn ?? holding.dayChangeDate;
   const dayDate = day && formatCalendarDate(day, locale, now);
-  // The numeric move uses the account's date; a closure uses the exchange's date.
   const dayLabel = !dayDate ? t("当日变动", "Day change") : day === today
     ? t("今日", "Today")
     : locale === "zh" ? `${dayDate}变动` : `${dayDate} change`;

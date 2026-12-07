@@ -42,7 +42,6 @@ from .store import SqliteConversationStore
 from .tools import Lens, PageRange, Ticker
 
 LOGGER = logging.getLogger("trading_max.assistant")
-# The browser runs AI SDK 7, whose UI message stream is the same wire as SDK 6.
 SDK_VERSION = 7
 RUN_TIMEOUT_SECONDS = 300.0
 CONVERSATION_SCOPE = "workspace"
@@ -55,7 +54,6 @@ PageHint = Literal[
 ]
 DEFAULT_TIMEZONE = "Europe/London"
 LIST_LIMIT = 100
-# Runs are billed by the provider: never two at once in one conversation, and few overall.
 MAX_ACTIVE_RUNS = 2
 
 
@@ -233,7 +231,6 @@ def _check_conversation_id(conversation_id: str) -> None:
 def _context(body: dict[str, Any], request: Request) -> ChatContext:
     raw = body.get("context")
     if raw is None:
-        # Query parameters remain for clients that cannot add body fields.
         raw = {
             key: value
             for key, value in (
@@ -390,8 +387,6 @@ class AssistantService:
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     check_ready: Callable[[], Awaitable[dict[str, Any]]] | None = None
     bind_background_model: Callable[[], Awaitable[BoundModel]] | None = None
-    # conversation id -> start time; an entry outlives its run only if a response
-    # was abandoned before streaming began, so expire it after the run timeout.
     _active: dict[str, float] = field(default_factory=dict, init=False, repr=False)
 
     def release(self, conversation_id: str) -> None:
@@ -448,8 +443,6 @@ class AssistantService:
         zone = _timezone(context.timezone)
         deps = self.deps_for_run(context.page, zone.key)
         if context.snapshot_id:
-            # The authenticated workspace owns this store. Require the pinned
-            # publication to remain on disk even when it is still the latest.
             try:
                 deps = replace(
                     deps,
@@ -473,7 +466,6 @@ class AssistantService:
         def cancelled(exc: RunCancelled) -> None:
             _log_run("timed_out" if isinstance(exc, RunTimedOut) else "cancelled", started, model)
 
-        # Entering the model makes it own its HTTP client until the stream ends.
         snapshot_id = getattr(deps, "snapshot_id", None)
         turn_context = _turn_context_metadata(context, snapshot_id)
         await model.__aenter__()

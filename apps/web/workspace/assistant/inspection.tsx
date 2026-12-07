@@ -108,9 +108,7 @@ export type InspectionProps = {
   onUpdate?: () => void;
   unavailable?: boolean;
   returnFocusRef?: RefObject<HTMLElement | null>;
-  /** The page address a follow-up keeps, when the reading's object alone does not name it. */
   search?: string;
-  /** Leave the page's own opening card in the sidebar. */
   register?: boolean;
 };
 

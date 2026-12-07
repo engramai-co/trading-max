@@ -287,7 +287,6 @@ def test_scan_cache_is_bounded_and_cleared_after_failure(tmp_path):
         raise RuntimeError("interrupted")
     assert store._scan_cache is None
     assert not store._cache
-    # A record larger than the cache's accounting budget remains readable.
     with store.scan_reads(max_bytes=1):
         assert store.read("0") == bytes(1000)
         assert store._scan_cache.bytes == 0

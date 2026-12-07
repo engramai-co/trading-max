@@ -18,7 +18,6 @@ import { volume } from "./reading-format";
 import { TechnicalScoreCard } from "./research-technical";
 import { Empty, Panel, Pending, QueryError, QueryReadStatus, UpdateFailure, useCopy } from "./foundation";
 
-/** A fixed three-month daily preview. Analytical controls live in Technical. */
 export function PricePreview({ ticker, query, summary, pending = false }: {
   ticker: string;
   query: ReturnType<typeof useOverviewPrices>;

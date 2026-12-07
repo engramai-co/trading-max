@@ -16,7 +16,6 @@ export async function fetchHistory<T>(
   return response.json() as Promise<T>;
 }
 
-/** Openings name the attributions a "what moved" strip explains; the answer carries their exact P&L. */
 export function usePortfolioHistory(selection: HistorySelection, enabled = true, openings: readonly string[] = [], retained = false) {
   return useQuery({
     queryKey: retained ? [...portfolioHistoryKey(selection, openings), "retained"] : portfolioHistoryKey(selection, openings), enabled,

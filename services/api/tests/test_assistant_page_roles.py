@@ -650,7 +650,6 @@ def page_figure_outputs(tmp_path):
         assert result["data"], (name, result)
         if tool is market_roles.sector_headline:
             result["data"]["items"][0]["evidence_id"] = "ev_synthetic_headline"
-        # Keep the fixture independent of temporary manifest IDs and source hashes.
         outputs[tool.__name__] = {
             k: v
             for k, v in result.items()

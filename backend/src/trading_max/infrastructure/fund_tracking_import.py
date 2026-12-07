@@ -131,9 +131,6 @@ def _insert[T](rows: dict[date, T], day: date, value: T) -> None:
 
 
 def _ishares(data: bytes, mapping: FundBenchmark) -> list[DailyTrackingPoint]:
-    # Some official Excel XML files contain a bare ampersand in text cells.
-    # Recover the syntax, disable all entity resolution, and verify the sheet,
-    # exact share class, currency and paired return benchmark independently.
     root = etree.fromstring(
         data, parser=etree.XMLParser(recover=True, resolve_entities=False, no_network=True)
     )
@@ -266,8 +263,6 @@ def _summarize(points: list[DailyTrackingPoint]) -> DailyTrackingSummary | None:
             previous = None
         rolling.append(delta)
         if delta is not None and len(rolling) >= 252:
-            # A missing comparison date invalidates its adjacent daily returns.
-            # Keep the time window fixed and disclose coverage in the summary.
             valid = [value for value in rolling[-252:] if value is not None]
             if len(valid) >= 225:
                 point.rolling_tracking_error = stdev(valid) * sqrt(252)

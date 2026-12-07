@@ -146,8 +146,6 @@ def test_intraday_publication_advances_each_account_independently_without_market
         second["account/nav/cash_flows_b.json"].payload["covered_until"] == "2026-09-17T09:20:01Z"
     )
     assert artifacts.get_json(a.ref.artifact_id).payload == a.payload
-    # A full refresh has its own freshly reconciled flow artifacts. The
-    # intraday stage must not replace those with evidence from an older snapshot.
     refreshed = collect(25, scope="accounts")
     assert set(refreshed) == {"account/nav/valuation_history.json", "account/nav/market_data.json"}
     assert refreshed["account/nav/market_data.json"].payload["baseline"] == "yahoo"
@@ -349,5 +347,4 @@ def test_intraday_publication_reconciles_a_live_deposit_for_that_account_only(
     assert invest.payload["covered_until"] == "2026-09-17T09:10:00Z"
     assert [event["amount_gbp"] for event in invest.payload["events"]] == [100, 50]
     assert "1 live broker deposit or withdrawal" in invest.ref.quality.coverage
-    # The ISA cash changed without a matching movement: it waits for the ledger.
     assert "account/nav/cash_flows_b.json" not in published

@@ -38,5 +38,4 @@ def selected_accounts(
             continue
         profiles = artifacts.get_json(artifact_id).payload.get("profiles")
         return accounts_for_profiles(profiles)
-    # Legacy snapshots and explicit stage fixtures predate the selection artifact.
     return default

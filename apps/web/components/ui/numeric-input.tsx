@@ -22,11 +22,6 @@ function countTrailingDigits(value: string, from: number): number {
   return count;
 }
 
-/**
- * Normalises clipboard text using the same separator rules as
- * Mantine's NumberInput: when thousandSeparator is unset, a single comma is a decimal
- * separator ("1,234" -> "1.234", "1 234,567" -> "1 234.567").
- */
 export function normalizeNumericText(
   value: string,
   {
@@ -89,10 +84,6 @@ function decimalPlaces(input: number | string): number {
   return Math.max(0, (match[1]?.length ?? 0) - (match[2] ? Number(match[2]) : 0));
 }
 
-/**
- * Steps a numeric value by one increment using exact safe-integer arithmetic for integers
- * and decimal-place rounding for fractional steps, without corrupting 16-digit safe integers.
- */
 export function stepNumericValue(
   value: number | string,
   direction: 1 | -1,
@@ -207,7 +198,6 @@ export function NumericInput({
           thousandsGroupStyle,
         });
         if (normalized !== pasted) {
-          // The native editing command keeps undo history and delivers the input to NumericFormat.
           event.preventDefault();
           event.currentTarget.ownerDocument.execCommand("insertText", false, normalized);
         }

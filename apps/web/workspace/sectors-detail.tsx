@@ -68,7 +68,6 @@ export function SectorDetail({ group, board, sessions, kind, openSubgroup, focus
   sessions: ReadonlyArray<SectorSessionWindow>;
   kind: SectorGroupingKind;
   openSubgroup: string | null;
-  /** A phone step takes focus, since the row that opened it is gone. */
   focusOnOpen?: boolean;
   indexFacts?: ReactNode;
   context?: ReactNode;
@@ -186,7 +185,6 @@ function SectorSpark({ group, board, session, omitEmpty }: { group: SectorGroup;
   const start = session?.open ?? board.times[0];
   const end = session?.close ?? board.times.at(-1);
   const tone = changeTone(line.last?.value ?? group.change);
-  // The session's best point whatever its sign: on a down day the high is still worth knowing.
   const high = line.peak;
   const highTone = changeTone(high?.value);
   if (!line.path) {
@@ -255,11 +253,9 @@ function SectorSpark({ group, board, session, omitEmpty }: { group: SectorGroup;
 function Subgroups({ group, openSubgroup }: { group: SectorGroup; openSubgroup: string | null }) {
   const t = useCopy();
   const { locale } = useLocale();
-  // A tile click remounts the list (keyed by the group it opened) with that group expanded.
   const [open, setOpen] = useState<string | null>(openSubgroup);
   return (
     <ul className={sectorSubgroupsClass}>
-      {/* Industry groups by their move; the unclassified rest closes the list. */}
       {group.subgroups.toSorted((a, b) => Number(a.key === "") - Number(b.key === "") || byChange(a, b)).map((subgroup) => {
         const name = subgroup.key ? industryName(subgroup.name, locale) : t("其他", "Other");
         const expanded = open === subgroup.key;
@@ -317,9 +313,7 @@ export function SectorList({ groups, board, sessions, kind, focusKey, onFocused,
   board: SectorDetailBoard;
   sessions: ReadonlyArray<SectorSessionWindow>;
   kind: SectorGroupingKind;
-  /** The row a closed sector returns focus to. */
   focusKey: string | null;
-  /** The return target is spent once focus lands, so a later market switch moves nothing. */
   onFocused: () => void;
   hrefFor: (key: string) => string;
   onOpen: (event: MouseEvent<HTMLAnchorElement>) => void;

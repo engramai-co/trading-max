@@ -29,12 +29,10 @@ from itertools import product
 
 MAX_LENGTH = 200
 MIN_CHINESE = 4
-# Letters of the sentence, beyond the names the line keeps, per required Han character.
 LETTERS_PER_HAN = 10
 
 _HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 _LATIN = "A-Za-z\u00c0-\u024f"
-# A Latin-script word or name, including names with digits (5G, A17) or dots (Amazon.com).
 _WORD = re.compile(rf"[{_LATIN}0-9]+(?:['’&+.-][{_LATIN}0-9]+)*")
 _PERCENT_MARK = "\ue000"
 _ALLOWED = re.compile(
@@ -43,7 +41,6 @@ _ALLOWED = re.compile(
 )
 _LINK_OR_MARKUP = re.compile(r"https?:|www\.|[<>{}\[\]\\`*#|]", re.IGNORECASE)
 _LINE_BREAK = re.compile(r"[\r\n\u2028\u2029]")
-# Full-width punctuation that NFKC would make ASCII stays a Chinese separator.
 _CHINESE_PUNCTUATION = str.maketrans(dict.fromkeys("，：；！？（）", "、"))
 
 
@@ -66,10 +63,6 @@ def _letters(word: str) -> int:
     return sum(char.isalpha() for char in word)
 
 
-# Currencies --------------------------------------------------------------------
-
-# Currencies by identity. A bare $, ¥ or 元 names no particular currency, and "?" is
-# one the check does not know.
 _CODES = {
     code: code
     for code in [
@@ -202,9 +195,6 @@ def _same_currency(source: str | None, line: str | None) -> bool:
     return line == source and line != "?"
 
 
-# Signs -------------------------------------------------------------------------
-
-# A sign or a word of decline written just before a quantity is part of it.
 _EN_NEGATIVE = re.compile(
     r"(?:(?<![0-9A-Za-z])[-−–—]"
     r"|\b(?:minus|negative|fell|declined|decreased|dropped|down|(?:decline|decrease|drop|fall) of)"
@@ -216,9 +206,6 @@ _ZH_NEGATIVE = re.compile(
     rf"(?:(?<![0-9{_LATIN}])[-−–—]|负|减少|减|降低|下降|降|下跌|跌)\s*了?\s*"
     r"(?:约|近|逾|超过|大约|将近|达|至|到)?$"
 )
-
-
-# English -----------------------------------------------------------------------
 
 _UNITS = {
     word: value
@@ -274,7 +261,6 @@ _ORDINALS = {
         start=1,
     )
 }
-# Numbers without an exact value: the sentence states a quantity the check cannot read.
 _VAGUE = {"hundreds", "thousands", "millions", "billions", "trillions", "dozens", "tens", "scores"}
 _PARTS = {"half", "halves", "thirds", "quarter", "quarters", "fourths", "fifths", "dozen"}
 _MONTHS = {
@@ -425,12 +411,11 @@ def english_quantities(sentence: str) -> tuple[list[Quantity], bool]:
         negative = bool(_EN_NEGATIVE.search(before[:cut].rstrip()))
         found.append(Quantity(Decimal(value), negative, percent, currency))
 
-    # Words such as million that belong to a number written in digits.
     read: list[tuple[int, int]] = []
     for match in _EN_DIGITS.finditer(sentence):
         start, end = match.span()
         if re.search(r"[A-Za-z]-$", sentence[:start]):
-            continue  # Part of a name such as COVID-19.
+            continue
         value = _number(match.group())
         if value is None:
             unreadable = True
@@ -440,7 +425,7 @@ def english_quantities(sentence: str) -> tuple[list[Quantity], bool]:
             if suffix in _ABBREVIATED:
                 value *= _ABBREVIATED[suffix]
             elif suffix not in ("st", "nd", "rd", "th", "s"):
-                continue  # Part of a name such as 5G.
+                continue
             end += letters.end()
         if scale := _EN_SCALE.match(sentence, end):
             value *= _SCALE_WORDS[scale.group(1).lower()]
@@ -462,9 +447,9 @@ def english_quantities(sentence: str) -> tuple[list[Quantity], bool]:
             if value is None:
                 value = _ORDINALS.get(head)
             if any(_numeric(part) for part in rest):
-                unreadable = True  # one-third, twenty-first
+                unreadable = True
             elif value is not None:
-                add(value, *match.span())  # three-year, second-largest
+                add(value, *match.span())
             index += 1
             continue
         if word in _VAGUE:
@@ -494,8 +479,6 @@ def english_quantities(sentence: str) -> tuple[list[Quantity], bool]:
     return found, unreadable
 
 
-# Chinese -----------------------------------------------------------------------
-
 _DIGITS = {
     "零": 0,
     "〇": 0,
@@ -510,9 +493,7 @@ _DIGITS = {
     "九": 9,
 }
 _DIGIT_NAMES = "零一二三四五六七八九"
-# Financial, traditional and colloquial numerals the check does not read.
 _VARIANT_NUMERALS = frozenset("壹贰貳叁參叄弎肆伍陆陸柒捌玖拾佰仟萬億兩廿卅卌皕幺俩倆仨")
-# Words containing numeral characters that state no quantity.
 _ZH_NOT_QUANTITIES = (
     "一系列",
     "一站式",
@@ -567,7 +548,6 @@ _ZH_NUMBER = re.compile(
     r"(?P<digits>\d+(?:,\d{3}(?!\d))*(?:\.\d+)?)(?P<scale>\s*[十百千万亿]+)?"
     r"|(?P<han>[零〇一二两三四五六七八九十百千万亿]+)"
 )
-# Approximate numerals such as 十几, 几百 or 数十.
 _ZH_VAGUE = re.compile(r"几|数\s*[十百千万亿个家种项名位款座所条]")
 
 
@@ -587,7 +567,7 @@ def _spellings(value: int, initial: bool) -> set[str]:
         if digit == 2 and unit in ("千", "百"):
             names.append("两")
         if digit == 1 and unit == "十" and initial and not started:
-            names.append("")  # 十二 as well as 一十二
+            names.append("")
         zero = "零" if skipped else ""
         places.append([zero + name + unit for name in names])
         started, skipped = True, False
@@ -634,7 +614,6 @@ def chinese_number(text: str) -> int | None:
 
 
 def _han_number(numeral: str, after: str) -> int | None:
-    # A year may be written digit by digit, as in 二〇〇七年.
     if len(numeral) == 4 and after.startswith("年") and all(char in _DIGITS for char in numeral):
         return int("".join(str(_DIGITS[char]) for char in numeral))
     return chinese_number(numeral)
@@ -644,7 +623,6 @@ def chinese_quantities(text: str) -> list[Quantity] | None:
     """Quantities in a Chinese line, or None when any of them cannot be read exactly."""
     if any(char in _VARIANT_NUMERALS for char in text):
         return None
-    # Digits inside a Latin-script name such as 5G belong to the name.
     blank = _WORD.sub(
         lambda match: " " * len(match.group()) if _letters(match.group()) else match.group(),
         text,
@@ -711,9 +689,6 @@ def _quantities_agree(text: str, sentence: str) -> bool:
     return all(any(_same_quantity(source, quantity) for source in english) for quantity in chinese)
 
 
-# Names -------------------------------------------------------------------------
-
-# Words that a sentence in sentence case keeps in lower case after its first word.
 _FUNCTION_WORDS = frozenset(
     [
         "an",
@@ -748,9 +723,7 @@ _FUNCTION_WORDS = frozenset(
         "with",
     ]
 )
-# Lower-case words that may join two parts of a name, as in Bank of America.
 _CONNECTORS = frozenset({"and", "of", "the", "de", "du", "des", "der", "la", "le", "van", "von"})
-# Company suffixes that a comma may separate from the name, as in Example, Inc.
 _SUFFIXES = frozenset(
     {
         "Inc",
@@ -818,7 +791,6 @@ def name_spans(sentence: str) -> list[list[str]]:
     def close() -> None:
         nonlocal span, pending
         named = [word for word in span if _letters(word)]
-        # A sentence capitalises its first word, which alone is no evidence of a name.
         if named and (
             not opens
             or len(named) > 1
@@ -841,7 +813,7 @@ def name_spans(sentence: str) -> list[list[str]]:
             pending = []
             span.append(word)
         elif span and not _letters(word) and not pending:
-            span.append(word)  # Microsoft 365, January 2007
+            span.append(word)
         elif span and word in _CONNECTORS:
             pending.append(word)
         else:
@@ -874,8 +846,6 @@ def _within(run: list[str], span: list[str]) -> bool:
     return any(span[start : start + len(run)] == run for start in range(len(span) - len(run) + 1))
 
 
-# A description never advises. Advice or a rating in the line rejects it, unless the
-# sentence itself speaks of recommendations, ratings or targets.
 _ZH_ADVICE = re.compile(
     r"建议|推荐|买入|卖出|增持|减持|评级|目标价|看好|看空|看涨|看跌|值得(?:投资|买)"
 )

@@ -42,8 +42,6 @@ def contract_terms(
         and exchange in {"NMS", "NGM", "NCM", "NYQ", "ASE", "PCX", "BATS"}
         and asset_type in {"EQUITY", "ETF"}
     )
-    # These liquid ETF classes trade until 16:15; do not generalize that to
-    # every fund or any cash-settled index contract.
     supported = normal and (asset_type == "EQUITY" or underlying in {"SPY", "QQQ", "IWM"})
     instant = expiry_instant(expiry, extended=asset_type == "ETF") if supported else None
     return {
@@ -72,7 +70,6 @@ def treasury_rate(as_of_day: str) -> dict[str, Any]:
         stamp, raw = values.index[-1], float(values.iloc[-1])
         if not math.isfinite(raw) or raw < 0 or raw > 30:
             raise ValueError("invalid Treasury observation")
-        # Convert the 13-week bank-discount quote to an annual continuous rate.
         maturity = 91
         discount = raw / 100
         rate = -math.log(1 - discount * maturity / 360) * 365 / maturity
@@ -110,13 +107,9 @@ def chain_availability(
     for row in expiries:
         value = row.get("expiryInstant")
         try:
-            if value and datetime.fromisoformat(value.replace("Z", "+00:00")) > now:
-                active.append(row["expiry"])
-            elif (
+            if (value and datetime.fromisoformat(value.replace("Z", "+00:00")) > now) or (
                 not value and allow_unverified_future and date.fromisoformat(row["expiry"]) > today
             ):
-                # A later session is still open interest, but with no verified
-                # cutoff we don't classify same-day expiries or model Greeks.
                 active.append(row["expiry"])
         except (ValueError, TypeError, KeyError):
             continue

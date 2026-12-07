@@ -3,7 +3,6 @@ import { join } from "node:path";
 import type { components } from "../lib/api-schema";
 import type { ResearchLensSnapshot } from "../lib/types";
 
-// These cases read with the wide section index pinned; it starts closed for a new reader.
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem("mx-research-index-open", "true");
@@ -11,13 +10,10 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-// Synthetic research desk: a held security whose broker price moves from 100 to
-// 120 while its assumptions are being edited, and a second, unheld security.
 const scenarios = ["bear", "base", "bull"] as const;
 const defaults = { revenueCagr: 0.1, targetFcfMargin: 0.15, discountRate: 0.1, exitFcfMultiple: 15, shareCagr: 0 };
 type Inputs = typeof defaults;
 
-/** A complete synthetic preview; the figures only need to move with the spot and inputs. */
 function preview(ticker: string, spot: number, asOf: string, held: boolean, inputs: Record<string, Inputs>) {
   const value = (scenario: Inputs) => 100 * (1 + scenario.revenueCagr * 5);
   return {
@@ -66,7 +62,6 @@ function instrument(ticker: string, order: number, held: boolean, broker: { pric
     ticker, name: `${ticker} Synthetic`, exchange: "NYSE", website: "", bloombergTicker: "", figi: "",
     categoryId: "", researchThemeId: null, taxonomyStatus: "unclassified", taxonomyLabelZh: null,
     taxonomyLabelEn: null, taxonomyVersion: null, taxonomyDecisionId: null, gics: null, order,
-    // A running update keeps the shell polling, so the header follows the broker.
     status: held ? "running" : "ready", lastRunId: "synthetic-run", lastError: null,
     hasMarket: true, hasTechnical: true, hasOptions: false, hasValuation: true, hasEarnings: false, hasFundamentals: true,
     held, exposureGbp: held ? 1000 : 0, directValueGbp: held ? 1000 : 0,
@@ -159,7 +154,6 @@ async function peScreenshot(page: Page, scenario: string, project: string) {
   const dir = process.env.PE2_QA_SCREENSHOTS_DIR;
   if (!dir) return;
   const section = page.locator(".mx-pe-history");
-  // Centre above the fixed phone dock before capturing the chart's x-axis.
   await section.evaluate((element) => element.scrollIntoView({ block: "center", behavior: "instant" }));
   await section.screenshot({ path: join(dir, `${project}-${scenario}.png`) });
 }
@@ -553,7 +547,6 @@ test.describe("valuation refresh", () => {
     const inputBox = (await growth.boundingBox())!;
     const labelBox = (await page.locator(".mx-assumption-edit > label").boundingBox())!;
     expect(Math.abs(inputBox.y + inputBox.height / 2 - labelBox.y - labelBox.height / 2)).toBeLessThanOrEqual(2);
-    // Comma-decimal typing and pasting match Mantine NumberInput (thousandSeparator unset), never 100x or 1,000x.
     await growth.click();
     await growth.press("ControlOrMeta+A");
     await growth.pressSequentially("1,25");
@@ -578,7 +571,6 @@ test.describe("valuation refresh", () => {
     await growth.fill("20");
     await expect.poll(() => state.posts.at(-1)?.scenarios.base.revenueCagr).toBe(0.2);
 
-    // The broker price moves to 120 and its revaluation fails.
     state.defaultsDown = true;
     state.broker = { price: 120, asOf: "2026-11-04T15:50:00Z" };
     await expect(page.locator(".mx-security-price")).toContainText("120.00");
@@ -588,7 +580,6 @@ test.describe("valuation refresh", () => {
     await expect(growth).toHaveValue("20%");
     await expect(page.getByText("Matching statements, a quote and verified listing shares are required")).toHaveCount(0);
 
-    // A successful retry revalues the edited assumptions at 120 and keeps them.
     state.defaultsDown = false;
     const posts = state.posts.length;
     await failure.getByRole("button", { name: "Retry" }).click();
@@ -598,7 +589,6 @@ test.describe("valuation refresh", () => {
     await expect.poll(() => state.posts.length).toBeGreaterThan(posts);
     expect(state.posts.at(-1)?.scenarios.base.revenueCagr).toBe(0.2);
 
-    // Another security never shows this one's preview while its own loads.
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await expect(page).toHaveURL(/ticker=OTHR/);
     await expect(page.locator(".mx-security-header h2")).toContainText("OTHR");
@@ -734,7 +724,6 @@ test.describe("valuation refresh", () => {
     await expect(reading).toContainText("Price 31.00");
     await expect.soft(reading).toContainText("Forward EPS (unit unverified) 200.00", { timeout: 1000 });
     await section.locator(".mx-info").first().click();
-    // Phones open the same help as a sheet.
     const help = page.locator(":is(.mx-help-popover, .mx-help-sheet)");
     await expect(help).toContainText("Price currency: GBP.");
     await expect(help).not.toContainText("Price and EPS currency");
@@ -757,15 +746,12 @@ test.describe("valuation refresh", () => {
     await chart.focus();
     await chart.press("Home");
     for (let i = 0; i < 132; i++) await chart.press("ArrowRight");
-    // The chart speaks its reading in the live region beside it.
     const reading = section.locator(".mx-chart-readout-values");
     await expect(reading).toHaveAttribute("data-chart-reading", "selected");
     await expect(reading).toContainText("Not meaningful");
     await expect(reading).toContainText("EPS (TTM) −0.25");
-    // A gap has no percentile; sources and units stay out of the reading.
     await expect(reading).not.toContainText("Percentile");
     await expect(reading).not.toContainText("USD");
-    // On phones the reading strip sits over the panel's controls; close it before switching the band.
     await chart.press("Escape");
     const deviation = section.getByRole("button", { name: "Mean ±1σ" });
     await deviation.click();
@@ -946,7 +932,6 @@ test.describe("valuation refresh", () => {
     if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     const state = await synthetic(page, false);
-    // A break and its recovery, a growth-phase climb to about 300×, then EPS near zero (800×).
     state.trailingPe = withheldHistory([[2, 30], [20, 10, "segmentJump"], [2.1, 10, "segmentJump"], [2.2, 20],
       [0.5, 10], [0.133, 10], [0.05, 5, "aboveCap"]]);
     await page.goto("/research?ticker=SYNT&view=valuation");
@@ -965,7 +950,6 @@ test.describe("valuation refresh", () => {
     for (let i = 0; i < 35; i++) await chart.press("ArrowRight");
     await expect(reading).toContainText("Jumped over 5×");
     await expect(reading).toContainText("EPS (TTM) 20.00");
-    // About 300× reads as a multiple.
     for (let i = 0; i < 50; i++) await chart.press("ArrowRight");
     await expect(reading.locator("span").filter({ hasText: /^(29|30)\d(\.\d{1,2})?×$/ })).toHaveCount(1);
     await expect(reading).not.toContainText("Not meaningful");
@@ -998,7 +982,6 @@ test.describe("valuation refresh", () => {
   test("P/E time axes name the month or the year, never a bare day", async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem("trading_max-locale", "en");
-      // ECharts draws axis labels on its canvas; keep what each canvas draws.
       const drawn: { text: string; canvas: HTMLCanvasElement }[] = [];
       const fill = CanvasRenderingContext2D.prototype.fillText;
       CanvasRenderingContext2D.prototype.fillText = function (text: string, x: number, y: number, maxWidth?: number) {
@@ -1012,20 +995,16 @@ test.describe("valuation refresh", () => {
     state.forwardPe = forwardHistory(true);
     const timeLabels = () => page.evaluate(() => {
       const drawn = (window as unknown as { drawnText: { text: string; canvas: HTMLCanvasElement }[] }).drawnText;
-      // Multiples carry ×, the latest point its percentile; the rest are dates.
       const labels = drawn.filter(({ canvas, text }) => canvas.isConnected && canvas.closest(".mx-pe-history") && !/×|^P\d/.test(text));
       return [...new Set(labels.map(({ text }) => text))];
     });
     await page.goto("/research?ticker=SYNT&view=valuation");
     const section = page.locator(".mx-pe-history");
     await expect(section.getByRole("group", { name: /^Trailing P\/E history/ })).toHaveAttribute("data-tm-chart-ready", "true");
-    // About eighteen months: months, with the year on January and before it.
     await expect.poll(timeLabels).toContain("2025");
-    // en-GB writes September as "Sept".
     for (const label of await timeLabels()) expect(label).toMatch(/^([A-Z][a-z]{2,3}( \d{4})?|\d{4})$/);
     await section.getByRole("group", { name: "Historical valuation basis" }).getByRole("button", { name: /^NTM/ }).click();
     await expect(section.getByRole("group", { name: /^NTM P\/E history/ })).toHaveAttribute("data-tm-chart-ready", "true");
-    // Five archive days: each label names its day and month.
     await expect.poll(async () => (await timeLabels()).filter((label) => / Aug/.test(label)).length).toBeGreaterThan(1);
     const days = (await timeLabels()).filter((label) => !/^([A-Z][a-z]{2,3}( \d{4})?|\d{4})$/.test(label));
     for (const label of days) expect(label).toMatch(/^\d{1,2} [A-Z][a-z]{2,3}( \d{4})?$/);
@@ -1042,7 +1021,6 @@ test.describe("valuation refresh", () => {
     await page.goto("/research?ticker=SYNT&view=valuation&valuationView=scenario");
     const source = page.locator("#valuation-assumptions .mx-assumption-source");
     await expect(source).toHaveText("Sector scenario template · Power & industrials");
-    // In the panel header, never only inside the collapsed sources.
     await expect(source).toBeVisible();
     await page.locator("#valuation-assumption-sources summary").click();
     await expect(page.locator("#valuation-assumption-sources")).toContainText("Sector scenario template");
@@ -1050,7 +1028,6 @@ test.describe("valuation refresh", () => {
 
 });
 
-/** Daily closes near 40, one EPS reading per segment, and the API's reason where it withholds a multiple. */
 function withheldHistory(segments: [eps: number, count: number, reason?: "aboveCap" | "segmentJump"][]): ResearchLensSnapshot["trailingPeHistory"] {
   const dates = Array.from({ length: 400 }, (_, index) => new Date(Date.UTC(2025, 0, 2 + index)))
     .filter((date) => date.getUTCDay() % 6 !== 0)
@@ -1067,7 +1044,6 @@ function withheldHistory(segments: [eps: number, count: number, reason?: "aboveC
   return { currency: "USD", points, earnings, distribution: null };
 }
 
-/** NYSE sessions in winter (UTC), weekdays only. */
 function nyseSessions(from: string, to: string) {
   const sessions = [];
   for (let day = Date.parse(from + "T00:00:00Z"); day <= Date.parse(to + "T00:00:00Z"); day += 86_400_000) {
@@ -1077,8 +1053,6 @@ function nyseSessions(from: string, to: string) {
   return sessions;
 }
 
-/** An analyst lens priced on Wednesday 18 November at 16:00 UTC, with daily closes through `lastClose`.
- * The held line is quoted at its broker price, so the broker reports at that time as well. */
 async function expectations(page: Page, lastClose: string) {
   const state = await synthetic(page, false);
   state.broker = { price: 101, asOf: "2026-11-18T16:00:00Z" };
@@ -1278,7 +1252,6 @@ for (const locale of ["en", "zh"] as const) {
         await page.keyboard.press("Enter");
       }
       for (const cached of [false, true]) {
-        // The dark cases exercise the reader scrolling away with the selector still focused.
         let readerScroll: number | undefined;
         if (locale === "en" && scheme === "light" && !cached) {
           await select.focus();
@@ -1311,7 +1284,6 @@ for (const locale of ["en", "zh"] as const) {
           await expect(select).toBeInViewport();
         }
         await page.keyboard.press("Tab");
-        // The scenario selector is a single keyboard stop in both engines.
         await expect(firstScenario).toBeFocused();
         await page.keyboard.press("Tab");
         await expect(roe).toBeFocused();
@@ -1703,8 +1675,6 @@ async function reviewDraft(page: Page) {
   return {state, editor, entry, calls:() => calls};
 }
 
-// Locate the painted stroke between its endpoint dots, in CSS pixels. Exclude the
-// left-hand labels and inspect each settled row near the centre of its category.
 async function settledStroke(plot: Locator, scenario: "bear" | "bull") {
   return plot.locator("canvas").first().evaluate((canvas: HTMLCanvasElement, key) => {
     const ratio = canvas.width / canvas.clientWidth;
@@ -1855,7 +1825,6 @@ test.describe("frozen draft review", () => {
     await accept.click();
     const first = await bear.promise;
     await editor.getByRole("button", {name:"Base", exact:true}).click();
-    // Deliver Bear after the Base edit but before its debounce switches requests.
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
     await accept.press("Enter");
     const delivered = page.waitForResponse(response => response.request() === first.request());
@@ -1959,7 +1928,6 @@ test.describe("frozen draft review", () => {
   });
 
   test("proposal rows keep the grid stable and name the staged chart series", async ({page, isMobile}) => {
-    // At this width the short pending caption fits but the longer review caption can force a second line.
     if (!isMobile) await page.setViewportSize({ width: 1424, height: 900 });
     const {editor, entry} = await reviewDraft(page);
     await page.emulateMedia({reducedMotion:"reduce"});
@@ -2361,7 +2329,6 @@ test.describe("research notes", () => {
     await expect(dialog).toHaveCount(0);
     await expect(newNote).toBeFocused();
 
-    // Drafts stay scoped per ticker for the session.
     await page.goto("/research?ticker=OTHR&view=ledger&notebook=notes");
     await page.getByRole("button", { name: "New note" }).click();
     await expect(title).toHaveValue("");
@@ -2373,7 +2340,6 @@ test.describe("research notes", () => {
     await expect(title).toHaveValue("Draft SYNT title");
     await expect(thesis).toHaveValue("Draft SYNT thesis updated");
 
-    // Explicit discard throws away the draft and closes the editor.
     await dialog.getByRole("button", { name: "Discard draft" }).click();
     await expect(dialog).toHaveCount(0);
     await expect(newNote).toBeFocused();

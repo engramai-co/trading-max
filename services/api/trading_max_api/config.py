@@ -85,10 +85,7 @@ class Settings:
     alert_monitor_enabled: bool = False
     alert_held_interval_seconds: int = 300
     alert_watchlist_interval_seconds: int = 900
-    # Sector boards follow the research schedule; running services enable the
-    # monitor through from_env, embedded and test apps opt in.
     sector_monitor_enabled: bool = False
-    # Running services enable this through from_env; embedded/test apps opt in.
     dashboard_prewarm_seconds: float = 0.0
     embedded_worker: bool = False
     worker_lease_seconds: int = 300
@@ -279,9 +276,6 @@ class Settings:
             "opencode",
         }:
             raise RuntimeError("TRADING_MAX_LLM_PROVIDER must name a supported provider or fake")
-        # Provider secrets may live in the OS credential store and are loaded
-        # by provider_runtime.py for each task. Bootstrap env keys remain a
-        # migration fallback, not a startup requirement.
         host = self.api_host.strip("[]").lower()
         try:
             is_loopback = ip_address(host).is_loopback

@@ -770,7 +770,6 @@ def _assistant_settings(
     provider, _, quick_model = (preferences.route or "").partition("/")
     integration = integrations.get(provider)
     if integration is not None and quick_model in integration.assistant_models:
-        # Older App clients reconstruct the freeform picker from this single field.
         integrations[provider] = integration.model_copy(update={"model": quick_model})
     return AssistantSettingsResponse(
         **preferences.model_dump(by_alias=False),
@@ -848,8 +847,6 @@ def _assistant_candidate(
 
 
 def _assistant_candidate_digest(request: Request, candidate: AssistantIntegrationCandidate) -> str:
-    # Bind receipts to the assistant settings flow without exposing a secret digest
-    # that someone could use to test candidate keys offline.
     payload = candidate.model_dump_json(by_alias=True).encode()
     return hmac.digest(
         request.app.state.validation_secret, b"assistant\0" + payload, "sha256"

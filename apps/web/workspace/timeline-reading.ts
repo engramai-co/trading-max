@@ -7,15 +7,11 @@ import { timelineLineColour, type TimelineLayer } from "./timeline-option";
 
 export type TimelineFigures = Pick<Reading, "primary" | "groups" | "more">;
 export type TimelineReadingContext = {
-  /** The pane being read; absent for keyboard readings. */
   grid?: number;
-  /** The stroke of a layer's line, for the row that names it. */
   key: (layer: number, line?: number) => ReadingKey;
 };
-/** A surface's own figures for one observation row; the chart supplies its time, exception word and dots. */
 export type TimelineReading = (row: number, context: TimelineReadingContext) => TimelineFigures;
 
-/** Chart position → observation row for every position with a plotted value; gap markers have none. */
 export function timelineRows(dates: string[], layers: TimelineLayer[], calendar?: CalendarTimeline) {
   const rows = new Map<number, number>();
   const hasValues = (row: number) => layers.some((layer) => layer.lines.some((line) => line.values[row] != null));
@@ -25,7 +21,6 @@ export function timelineRows(dates: string[], layers: TimelineLayer[], calendar?
   return rows;
 }
 
-/** The [start, end] positions each dotted gap connector crosses, read from the chart's own gap series. */
 export function timelineGaps(series: SeriesOption[]) {
   return series.flatMap((item) => {
     if (item.id !== "history-gap:0:0" || !("data" in item) || !Array.isArray(item.data)) return [];
@@ -36,14 +31,12 @@ export function timelineGaps(series: SeriesOption[]) {
   });
 }
 
-/** A pound or percentage figure; P&L, drawdown and return layers carry a sign and tone, levels do not. */
 export function timelineItem(layer: TimelineLayer, value: number | null | undefined) {
   const signed = layer.zeroBaseline || layer.drawdown || layer.percentage;
   if (!signed) return { value: pounds(value) };
   return { value: layer.percentage ? signedPercent(value) : signedPounds(value), tone: readingTone(layer.percentage ? (value ?? 0) * 100 : value) };
 }
 
-/** Every plotted line at the row: one line has no label; with several, the first leads and each row keys its line. */
 export function defaultTimelineFigures(layers: TimelineLayer[]): TimelineReading {
   return (row, { key }) => {
     const entries = layers.flatMap((layer, l) => layer.lines.map((line, i) => ({ layer, l, line, i })));
@@ -70,16 +63,12 @@ export function timelineReadout({
   gap,
   records,
 }: {
-  /** Chart position → observation row, in ascending position order. */
   rows: Map<number, number>;
   layers: TimelineLayer[];
   colours: ChartColours;
-  /** The reading's time for a row, with any marker name. */
   time: (row: number) => string;
-  /** One exception word for a row, if its basis differs from the panel's. */
   flag?: (row: number, position: number) => string | undefined;
   reading?: TimelineReading;
-  /** A known missing interval, where the chart shows no reading. */
   gap?: (position: number) => boolean;
   records?: ChartReadout["records"];
 }): ChartReadout {

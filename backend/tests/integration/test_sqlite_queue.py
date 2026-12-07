@@ -539,7 +539,6 @@ def test_verified_account_checks_survive_restart_until_covered(tmp_path: Path, m
         queue.enqueue("accounts", trigger="performance", account_checks=checks)
     assert queue.pending_account_checks() == checks
 
-    # An earlier reconciliation cannot clear evidence that appeared during its export wait.
     queue.complete(
         running.job_id,
         "main-lane",
@@ -611,7 +610,6 @@ def test_published_job_retries_completion_without_republishing(
             if row["status"] == "succeeded" and len(completion_attempts) < busy_attempts:
                 completion_attempts.append(row["snapshot_run_id"])
                 assert snapshots.latest().manifest.run_id == row["snapshot_run_id"]
-                # Contention rolls back both the success transition and this evidence write.
                 assert (
                     connection.execute(
                         "SELECT artifact_id FROM pending_account_check WHERE account_code = 'A'"
@@ -698,7 +696,6 @@ def test_worker_recovers_visible_intent_after_acknowledgement_is_lost(
     assert queue.get(job.job_id).stages[-1].status == StageStatus.RUNNING
     assert queue.pending_account_checks() == {}
     if recovery != "intent":
-        # Model the previous WAL durability gap independently of the fsynced pointer.
         with queue.database.transaction(immediate=True) as connection:
             connection.execute(
                 "UPDATE jobs SET snapshot_run_id = NULL WHERE job_id = ?", (job.job_id,)
@@ -707,7 +704,6 @@ def test_worker_recovers_visible_intent_after_acknowledgement_is_lost(
 
     current = store.latest()
     if recovery != "missing_current":
-        # A newer publication replaces the same artifact key before the lease is reclaimed.
         current = SnapshotStore(tmp_path).publish(
             scope="accounts", source="intervening", artifacts=[new]
         )
@@ -726,7 +722,6 @@ def test_worker_recovers_visible_intent_after_acknowledgement_is_lost(
     assert not finished.cancel_requested
     assert store.latest().manifest == current.manifest
     if recovery == "pruned":
-        # Even with no surviving proof, a stale job cannot overwrite the successor.
         assert finished.status == (JobStatus.INTERRUPTED if cancelled else JobStatus.FAILED)
         if not cancelled:
             assert finished.error_code == "snapshot.superseded"

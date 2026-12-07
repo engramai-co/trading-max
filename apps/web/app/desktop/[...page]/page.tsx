@@ -16,7 +16,6 @@ export default async function Page({ params, searchParams }: {
 }) {
   const { page } = await params;
   if (page.length !== 1 || page[0] !== "account-analysis") notFound();
-  // An account's review is the review in that account's scope; earlier links keep working.
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(await searchParams)) {
     for (const item of Array.isArray(value) ? value : value == null ? [] : [value]) query.append(key, item);

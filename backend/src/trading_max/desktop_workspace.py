@@ -89,8 +89,6 @@ def read_manifest(root: Path) -> dict:
 
 def inspect_workspace(root: Path) -> dict:
     value = read_manifest(root)
-    # All writable state stays within the selected directory. Do not follow a
-    # transplanted state/log/database symlink into another installation.
     for current, directories, files in os.walk(root, followlinks=False):
         for name in directories + files:
             if (Path(current) / name).is_symlink():
@@ -102,7 +100,6 @@ def inspect_workspace(root: Path) -> dict:
                 )
     database = root / "trading_max.db"
     if database.exists():
-        # Read-only compatibility check: no WAL activation, migration or table writes.
         try:
             with sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True) as connection:
                 versions = {
@@ -153,7 +150,6 @@ def create_workspace(parent: Path, name: str) -> dict:
             _text("请选择这台 Mac 上已有的文件夹。", "Choose an existing folder on this Mac.")
         )
     parent = parent.resolve()
-    # Never nest state under another workspace or a checkout/application bundle.
     for ancestor in (parent, *parent.parents):
         if (
             (ancestor / MANIFEST).exists()
@@ -169,7 +165,7 @@ def create_workspace(parent: Path, name: str) -> dict:
             )
     root = parent / name
     try:
-        root.mkdir(mode=0o700)  # Atomic no-overwrite, including an empty existing directory.
+        root.mkdir(mode=0o700)
     except FileExistsError as exc:
         raise WorkspaceError(
             _text(
@@ -192,7 +188,6 @@ def create_workspace(parent: Path, name: str) -> dict:
             output.flush()
             os.fsync(output.fileno())
     except Exception:
-        # Only the directory exclusively created above belongs to this attempt.
         (root / MANIFEST).unlink(missing_ok=True)
         root.rmdir()
         raise

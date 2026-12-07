@@ -1,4 +1,3 @@
-/** The Trading Max symbol; its colours follow the active colour scheme. */
 export function BrandMark({ size, className }: { size: number; className?: string }) {
   return (
     <svg

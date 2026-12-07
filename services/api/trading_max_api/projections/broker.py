@@ -41,7 +41,6 @@ def _verified_live_positions(account: JsonObject) -> list[JsonObject] | None:
     ):
         return None
 
-    # The metrics producer has already moved embedded pie cash out of investments.
     investments = nullable_number(account.get("investments_value_gbp"))
     if investments is None or not isfinite(investments):
         return None
@@ -90,8 +89,6 @@ def overlay_live_broker_snapshot(
             continue
 
         account = dict(raw_canonical)
-        # Live totals can be newer than the positions kept below, so positions
-        # carry their own observation time for any price quoted from them.
         account["positions_observed_at"] = positions_observed_at(raw_canonical)
         account.pop("pie_cash_in_investments_gbp", None)
         for key in (
@@ -114,8 +111,6 @@ def overlay_live_broker_snapshot(
         if live_positions is not None:
             account["positions"] = live_positions
             account["positions_observed_at"] = positions_observed_at(raw_live)
-            # When live positions are absent or fail reconciliation, deliberately
-            # leave the previous canonical verified positions in place.
         merged_accounts[code] = account
         overlaid = True
 

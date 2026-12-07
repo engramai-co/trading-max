@@ -97,8 +97,6 @@ def local_workspace(request: Request) -> LocalWorkspaceStatus:
         ),
         default=None,
     )
-    # A published old snapshot, research-only success or failed/partial refresh
-    # cannot be presented as successful account enrollment.
     can_confirm = bool(
         accounts
         and state.status == "ready"

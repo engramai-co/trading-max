@@ -118,7 +118,6 @@ def test_prices_deal_symbols_round_robin_into_batches_of_twenty() -> None:
     assert len(series) == 45
     assert [len(batch) for batch in requests] == [15, 15, 15]
     assert all(len(batch) <= BATCH_SIZE for batch in requests)
-    # The largest listings come first, so each batch starts with one of them.
     assert [batch[0] for batch in requests] == ["S00", "S01", "S02"]
 
 

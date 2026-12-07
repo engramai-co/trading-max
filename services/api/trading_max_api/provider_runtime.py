@@ -113,7 +113,6 @@ def assistant_provider_credentials(
                 "assistant_settings_changed", "the saved key does not match the selected connection"
             )
         return key, None
-    # OAuth grants rotate independently of integration metadata at the provider's pinned origin.
     try:
         return None, vault.credential_source(select_oauth_reference)
     except CredentialStoreError:
@@ -172,7 +171,6 @@ def resolve_assistant_connection(
                     "assistant_consent_required", "review the selected assistant destination"
                 )
         elif requested_route is not None:
-            # A saved tool test can probe either active model.
             if requested_route == quick.route_id:
                 route = quick
             elif requested_route == complex_route.route_id:
@@ -182,8 +180,6 @@ def resolve_assistant_connection(
                     "assistant_consent_required", "review the selected assistant destination"
                 )
         elif for_readiness and not quick_available:
-            # Both tiers share a connection. Check its credentials once even
-            # when only the explicitly selected complex model is available.
             route = complex_route
         integration, base_url = validate_assistant_integration(
             route, integration, allow_unregistered_model=registering
@@ -216,7 +212,6 @@ def resolve_assistant_connection(
                 "assistant_settings_changed", "start a new turn with the current settings"
             )
 
-    # A credential lookup can block while another request changes the endpoint.
     before_request()
     key, codex_credentials = (
         (None, None)
@@ -243,8 +238,6 @@ def resolve_assistant_connection(
         base_url=base_url,
         api_key=key,
         codex_credentials=codex_credentials,
-        # Quick selection and restatement are bounded tasks. Leave their reasoning
-        # at the provider default and apply the saved effort to complex runs.
         reasoning=normalize_reasoning_for_model(
             route.route_id,
             current.reasoning
@@ -333,8 +326,6 @@ def make_provider_factory(
         if spec.auth_method == "oauth":
             vault = OAuthCredentialVault(settings.data_root, credentials)
             select_reference = partial(preferences.selected_credential_reference, route.provider)
-            # Startup can construct the manager before its lifespan is active.
-            # Defer a contended credential to a strict lookup in the worker.
             read_credential = partial(vault.read_selected, select_reference, stop=stop, wait=strict)
         else:
             read_credential = partial(credentials.get, spec.credential_ref)

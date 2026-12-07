@@ -31,7 +31,6 @@ def test_proxies_and_unavailable_histories_are_explicit() -> None:
 
 
 def test_index_quotes_never_come_from_listing_symbols():
-    # Yahoo uses these ordinary-looking symbols for the indices themselves.
     verified_china_indices = {
         "csi-300": "000300.SS",
         "sse-composite": "000001.SS",

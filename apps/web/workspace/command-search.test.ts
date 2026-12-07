@@ -73,7 +73,6 @@ describe("workspace command search", () => {
   it("offers the research finder only for text that could name a listing outside the list", () => {
     expect(findsSecurity("Tesla", instruments)).toBe(true);
     expect(findsSecurity("TSLA", instruments)).toBe(true);
-    // A listed ticker is already in the list, a lens query moves within it, and one letter is too short.
     expect(findsSecurity("arm", instruments)).toBe(false);
     expect(findsSecurity("UNKNOWN technical", instruments)).toBe(false);
     expect(findsSecurity("估值", instruments)).toBe(false);
@@ -90,11 +89,9 @@ describe("workspace command search", () => {
     const find = (query: string) => searchWorkspace({ query, pages, instruments, indices, recent: [], locale: "zh" });
     expect(find("spx")).toContainEqual({ href: "/research?type=index&index=sp-500", label: "标普 500", detail: "^GSPC", group: "research" });
     expect(find("纳斯达克")).toContainEqual({ href: "/research?type=index&index=nasdaq-100", label: "纳斯达克 100", detail: "^NDX", group: "indices" });
-    // The empty palette previews the list, indices included; unlisted indices wait for a query.
     const preview = find("");
     expect(preview.some((item) => item.href === "/research?type=index&index=sp-500")).toBe(true);
     expect(preview.some((item) => item.group === "indices")).toBe(false);
-    // Lens shortcuts stay with stocks and funds.
     expect(find("标普 技术面").some((item) => item.href.includes("type=index"))).toBe(false);
   });
   it("groups the research list in one run, stocks and funds before indices", () => {

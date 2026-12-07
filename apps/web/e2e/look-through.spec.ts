@@ -85,7 +85,6 @@ test.describe("look-through companies", () => {
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await country.click();
     await page.getByRole("option", { name: "United States", exact: true }).click();
-    // A filter returns to the first page and is counted on the control.
     await expect(above).toContainText("1 / 2");
     await expect(page.getByRole("button", { name: "Filters (1 active)", exact: true })).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: "40 / 60" })).toBeVisible();
@@ -94,7 +93,6 @@ test.describe("look-through companies", () => {
     await toggle.click();
     await expect(country).toBeHidden();
     await expect(page.getByRole("status").filter({ hasText: "40 / 60" })).toBeVisible();
-    // Clearing from the keyboard keeps focus on the filter control.
     await page.getByRole("button", { name: "Clear filters", exact: true }).focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("button", { name: "Filters", exact: true })).toBeFocused();
@@ -228,7 +226,6 @@ test.describe("look-through companies", () => {
     const drawer = page.getByRole("dialog", { name: "Underlying exposure" });
     await expect(drawer.getByText("Total exposure", { exact: true })).toBeVisible();
     if (!isMobile) {
-      // Keyboard activation opens the sheet without warming the hover preview's cache.
       const close = drawer.getByRole("button", { name: "Close underlying exposure" });
       await expect(close).toBeFocused();
       await expect(drawer).not.toContainText(/Market quote|Market close|\+4\.17%/);
@@ -265,7 +262,6 @@ for (const { height, title } of [
         }
         const sort = page.getByRole("combobox", { name: zh ? "敞口排序" : "Sort exposure", exact: true });
         const views = page.getByRole("group", { name: zh ? "公司视图" : "Company view", exact: true }).getByRole("button");
-        // Phones use the compact label, so sort and the view switch share one row.
         await expect(views).toHaveText(zh ? ["排名", "组成"] : ["Rank", "Mix"], { useInnerText: true });
         const centre = async (control: typeof sort) => { const box = (await control.boundingBox())!; return box.y + box.height / 2; };
         expect(Math.abs((await centre(sort)) - (await centre(views.first())))).toBeLessThan(2);
@@ -334,7 +330,6 @@ test.describe("look-through 5,100 companies", () => {
     await expect(rowLocator.last()).not.toBeInViewport();
 
     if (browserName === "chromium") {
-      // Inspect the browser accessibility tree from the top, before Find scrolls.
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Accessibility.enable");
       const { root } = await cdp.send("DOM.getDocument");
@@ -376,13 +371,11 @@ test.describe("look-through 5,100 companies", () => {
     const nextButton = isMobile ? nextRow : nextRow.getByRole("button", { name: /L0002/ });
     await expect(nextButton).toBeVisible();
     await firstButton.focus();
-    // Safari's full page traversal includes clickable controls with Option-Tab.
     await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
     await expect(nextButton).toBeFocused();
   });
 
   test("expanded results preserve sorting, filtering and pagination", async ({ page, isMobile }) => {
-    // Exercise several batches while keeping the tracing overhead for repeated DOM actions bounded.
     const holdings = [...largePositions.slice(0, 259), largePositions[5099]];
     await open(page, "en", undefined, holdings);
     const footer = page.locator(".mx-exposure-paging").last();
@@ -413,13 +406,11 @@ test.describe("look-through 5,100 companies", () => {
     await expect(rowLocator.first()).toContainText("L0250");
 
     await collapse.click();
-    // Move the pointer clear of the table so expanding 100 rows cannot trigger SecurityPeek hover under it.
     await page.mouse.move(0, 0);
     await expect(search).toHaveValue("L0250");
     await search.fill("");
     await expect(pager).toBeVisible();
     await expect(expand).toBeVisible();
-    // Clearing the search remounts the footer, which fades in even with reduced motion.
     await expect(footer).toHaveCSS("opacity", "1");
     await expect(page.locator("[data-company-retired]")).toHaveCount(0, { timeout: 20_000 });
     await expect(page.locator('[data-slot="hover-card-content"]')).toHaveCount(0);
@@ -541,7 +532,6 @@ test("printing immediately after Show all includes every batch and reopening yie
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Set PLAYWRIGHT_BASE_URL to an isolated local web build.");
   await open(page, "en", undefined, largePositions.slice(0, 120));
 
-  // Keep the next batch pending until beforeprint so this covers smaller expanded lists too.
   await page.evaluate(() => {
     Object.defineProperty(window, "scheduler", {
       configurable: true,
@@ -559,7 +549,6 @@ test("printing immediately after Show all includes every batch and reopening yie
   const firstPageSize = isMobile ? 25 : 100;
   expect(counts).toEqual({ before: firstPageSize, onPrint: 120 });
 
-  // Emulate a paper width on the opposite side of the screen's layout breakpoint.
   const screenViewport = page.viewportSize()!;
   await page.emulateMedia({ media: "print" });
   await page.setViewportSize({ ...screenViewport, width: isMobile ? 840 : 640 });

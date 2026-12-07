@@ -70,7 +70,6 @@ def test_move_uses_actual_consecutive_exchange_closes_and_checks_all_trades_that
     events = [
         event("2026-04-01 08:00", 2000),
         event("2026-04-01 09:00", -1000, A, 10, "buy"),
-        # Both fills net to zero, but this close-to-close move is still traded.
         event("2026-04-08 10:30", -40, A, 0.4, "buy"),
         event("2026-04-08 11:00", 40, A, -0.4, "sell"),
     ]
@@ -81,7 +80,6 @@ def test_move_uses_actual_consecutive_exchange_closes_and_checks_all_trades_that
         terminal_cash=1000,
     )
     assert result.coverage == "complete"
-    # Good Friday and Easter Monday were not London sessions.
     assert [(str(x.date), x.change) for x in reversed(result.holding_moves)] == [
         ("2026-04-07", pytest.approx(0.05)),
         ("2026-04-09", pytest.approx(110 / 119 - 1)),
@@ -97,7 +95,6 @@ def test_cash_spans_count_london_sessions_and_report_peak_and_average():
         terminal_cash=100,
     )
     [span] = result.cash_spans
-    # 30 Mar–14 Apr inclusive: ten sessions, excluding weekends and two holidays.
     assert (str(span.start), str(span.end), span.sessions) == ("2026-03-30", "2026-04-14", 10)
     assert span.peak_share == pytest.approx(100 / 910)
     assert span.average_share == pytest.approx((4 * 0.10 + 6 * (100 / 910)) / 10)
@@ -135,7 +132,6 @@ def test_drift_never_uses_endpoints_more_than_thirty_calendar_days_apart():
         terminal_cash=1000,
         end="2026-06-01 14:00",
     )
-    # Each step moves less than 3pp, but the two together would exceed it.
     assert not result.weight_drifts
 
 
@@ -271,14 +267,11 @@ def test_move_uses_own_prior_sixty_returns_and_excludes_the_session_being_tested
         event("2026-04-07 09:01", -100, B, 1, "buy"),
     ]
     calm, volatile = listing(), listing()
-    # Two distinct listings can share one exchange calendar.
     volatile = ReviewListing("VOL", "GBP", "VOL.L", "GBP", volatile.frame)
     target = pd.Timestamp("2026-07-08")
     prior_days = calm.frame.index[calm.frame.index < target]
     assert len(prior_days) > 61
     for market, amplitude in [(calm, 0.002), (volatile, 0.05)]:
-        # Very early observations are deliberately volatile. They cannot
-        # contribute to the threshold, even if present in the provider frame.
         price = 100.0
         for i, day in enumerate(prior_days):
             step = amplitude if day in prior_days[-60:] else 0.25
@@ -316,8 +309,6 @@ def test_short_history_falls_back_until_twenty_usable_returns_including_gaps():
     )
     [move] = result.holding_moves
     assert move.basis == "short_history"
-    # Good Friday, Easter Monday and weekends are absent; a missing close
-    # removes the return on that day and on the following trading session.
     assert move.prior_returns == 17
     assert move.threshold == 0.05
 
@@ -374,8 +365,6 @@ def test_session_being_tested_cannot_raise_its_own_threshold():
         terminal_holdings={A: 1},
         terminal_cash=1900,
     )
-    # 6% exceeds 2.5× the prior sample volatility (~5.9%), but adding
-    # today's 6% to the sample would push the threshold above 6%.
     [move] = result.holding_moves
     assert move.prior_returns == 20
     assert move.basis == "volatility"

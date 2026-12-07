@@ -37,7 +37,6 @@ def official_reader():
     with httpx.Client(**options) as client:
 
         def request(client, url):
-            # The verified MPB attachment redirects to a short-lived URL on the bank’s file host.
             original = httpx.URL(url)
             target = original
             for _ in range(3):
@@ -78,9 +77,6 @@ def official_reader():
                 cause = exc
                 while cause is not None and not isinstance(cause, ssl.SSLCertVerificationError):
                     cause = cause.__cause__ or cause.__context__
-                # C&SD resolves to rotating CDN addresses. Retry this specific
-                # handshake failure once via fresh DNS, retaining normal SNI,
-                # CA trust and hostname verification on the same official URL.
                 if url != HK_URL or getattr(cause, "verify_code", None) != 62:
                     raise
                 with httpx.Client(**options) as fresh:
@@ -98,8 +94,6 @@ def parse(source, content, today):
 
 
 def _bok_rollover(source, content):
-    # The English table can lag behind the announced annual dates. The
-    # publisher's 2027 announcement links this specific attachment.
     page = PdfReader(BytesIO(content)).pages[0].extract_text(extraction_mode="layout")
     if "meeting dates for 2027" not in " ".join(page.split()):
         raise ValueError("unrecognised MPB schedule")
@@ -223,8 +217,6 @@ def refresh_calendar(previous, now, fetch, *, catalog=sources):
     active_sources = sources_for_instant(now) if catalog is sources else catalog(today)
     for source in active_sources:
         saved[source.key] = refresh(source)
-        # Secondary pages have their own clock; a missing annual attachment
-        # cannot suppress the current year's successful official table.
         supplement = saved[source.key].get("supplement")
         source_today = publisher_local_date(now, getattr(source, "zone", None))
         if source.key == "bok" and supplement == BOK_2027:

@@ -161,7 +161,6 @@ test.describe("dashboard readings", () => {
     await expect(label).toBeVisible();
     await expect(switcher).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    // ResizeObserver sizes the touch cells from the loaded option labels.
     await expect.poll(() => switcher.evaluate(track => {
       const labels = [...track.querySelectorAll(".mx-segment-label")];
       const measured = track.style.getPropertyValue("--mx-segment-label");

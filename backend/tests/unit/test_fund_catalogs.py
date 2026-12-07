@@ -241,7 +241,6 @@ def test_hsbc_snapshots_parsed_before_the_share_class_parser_are_read_again(tmp_
     current = parse_hsbc_profile([], ISIN, "Fixture fund", source)
     assert {item.parser_version for item in current.evidence.values()} == {HSBC_VERSION}
     assert provider._is_fresh(cached(current))
-    # Issuers without a newer parser keep their cached snapshot until max_age.
     assert provider._is_fresh(cached(empty_profile(ISIN, "VanEck", source, "Fixture fund")))
 
 

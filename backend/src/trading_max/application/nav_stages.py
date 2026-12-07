@@ -319,7 +319,6 @@ class _HistoricalObservationLookup:
         if not dates_by_key:
             return
         if self._manifest_index is None:
-            # Share one streaming pass across remaining selected accounts.
             for other_code, other_profile in self._accounts:
                 if other_profile == profile or other_profile in self._completed_profiles:
                     continue
@@ -465,9 +464,6 @@ class AccountNavStage:
             and producer_version.startswith("nav-v")
             and producer_version != cls.version
         ):
-            # A new NAV adapter version changes historical attribution, not
-            # merely the latest point. Rebuild even an otherwise eligible old
-            # ledger so corrected symbol/FX handling is actually published.
             return True
         try:
             rows = list(csv.DictReader(io.StringIO(previous.decode("utf-8-sig"))))
@@ -483,9 +479,6 @@ class AccountNavStage:
             in {"missing_dated_cash_events", "unverified_broker_observation_time"}
             for row in rows
         ):
-            # Retry reconstructions produced by an older adapter.  This is
-            # required when a newer release learns how to reconcile an
-            # omitted wallet event or settlement currency.
             return True
         return len(rows) == 1 and (
             not str(rows[0].get("DailyReturn") or "").strip()
@@ -574,9 +567,6 @@ class AccountNavStage:
                     and current_time >= prior_flows.covered_until
                     and prior_flows.account_state_digest == state_digest
                 )
-                # A legacy value-only ledger is not evidence that its dated cash
-                # history can be replayed. Preserve that established append path;
-                # only extend already eligible reconstructions between upgrades.
                 can_extend_flows = previous_bytes is not None and any(
                     row.get("PerformanceStatus") == "eligible"
                     for row in csv.DictReader(io.StringIO(previous_bytes.decode("utf-8-sig")))
@@ -763,8 +753,6 @@ class AccountNavStage:
             flow_history = (
                 reconstruction.cash_flows if reconstruction is not None else item["prior_flows"]
             )
-            # Mark-only refreshes use the same reconciled ledger and unchanged
-            # cash/quantities. Reuse that evidence without re-fetching all prices.
             if flow_history is not None and (
                 reconstruction is not None or item["flow_coverage_current"]
             ):
@@ -867,11 +855,6 @@ class AccountIntradayNavStage:
                 retention_days=self.retention_days,
             )
         except AnchorTimingError as exc:
-            # A full refresh syncs one account after another; slow broker
-            # exports can leave its snapshots too far apart, or behind the
-            # live points collected meanwhile. Live collection keeps adding
-            # value points, so publish the reconciled accounts without one
-            # instead of discarding the whole refresh.
             if context.scope == "intraday" or previous is None:
                 raise StageExecutionError("account.intraday_nav_invalid", str(exc)) from exc
             series = IntradayAnchorSeries.model_validate(previous.payload)
@@ -987,8 +970,6 @@ class AccountIntradayNavStage:
                     dependency_artifact_ids=dependencies,
                 ).ref
             )
-        # Full refreshes publish newly reconciled flows in AccountNavStage.
-        # Only live collection may reuse the previous snapshot's evidence.
         flow_refs = (
             live_cash_flow_refs(
                 self.artifacts,
@@ -1018,7 +999,6 @@ DAY_BASELINE_KEY = "account/attribution/day_baseline.json"
 DAY_ATTRIBUTION_KEY = "account/attribution/day.json"
 WINDOW_BASELINES_KEY = "account/attribution/window_baselines.json"
 WINDOW_ATTRIBUTION_KEY = "account/attribution/window.json"
-#: Openings rebuilt from raw broker snapshots try this many observations per day.
 OPENING_CANDIDATES = 12
 
 
@@ -1046,7 +1026,6 @@ def broker_share_movements(path: Path, modified_ns: int, size: int) -> ShareMove
                 quantity if quantity.is_finite() else Decimal(0),
             )
         )
-    # Broker exports can timestamp both split legs at the same instant.
     return {
         key: tuple(sorted(moves, key=lambda m: (m.observed_at, m.action == "split_open")))
         for key, moves in result.items()
@@ -1112,7 +1091,6 @@ class AccountDayAttributionStage:
             for prefix in prefixes:
                 for path in folder.glob(prefix + "*.json"):
                     try:
-                        # Both lane filenames start with the UTC fetch time.
                         moment = datetime.strptime(path.name[9:24] + "+0000", "%Y%m%dT%H%M%S%z")
                     except ValueError:
                         continue
@@ -1171,8 +1149,6 @@ class AccountDayAttributionStage:
         except (KeyError, TypeError, ValueError) as exc:
             raise StageExecutionError("account.day_attribution_invalid", str(exc)) from exc
         missing = set(accounts) - set(attribution.accounts)
-        # An account still on an earlier trading day waits for its first observation
-        # of this one; any other missing account lacks reconciled positions.
         behind = sorted(code for code in missing if observed_day(accounts[code]) != attribution.day)
         reasons = {
             "day attribution unavailable without reconciled positions": sorted(

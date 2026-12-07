@@ -80,7 +80,6 @@ describe("breakpoints single source of truth", () => {
     const lengths: Record<string, string> = {};
     for (const [token, value] of Object.entries(parseLengthDeclarations(css, "px"))) lengths[token] = `${value}px`;
     for (const [token, value] of Object.entries(parseLengthDeclarations(css, "em"))) lengths[token] = `${value}em`;
-    // Each shared variant is defined once, so a later copy cannot silently override it.
     const definition = (name: string) => {
       const definitions = css.split(new RegExp(`@custom-variant ${name}[ ({]`, "u")).slice(1);
       expect(definitions, name).toHaveLength(1);

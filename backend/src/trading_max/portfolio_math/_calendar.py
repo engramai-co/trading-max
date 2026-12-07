@@ -77,8 +77,6 @@ def timeline_coverage(
     gaps: list[CoverageRange] = []
     ranges: list[CoverageRange] = []
 
-    # Include leading gaps but leave trailing unobserved buckets out of the
-    # gap spans. Coverage.status still discloses trailing gaps.
     if last is not None:
         start = 0
         while start <= last:

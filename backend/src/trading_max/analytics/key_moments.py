@@ -45,7 +45,6 @@ def key_moments(bars: list[dict], events: Iterable[dict], start: str, end: str) 
                 z = (volume - fmean(window)) / deviation
         readings.append({"date": day, "move_fraction": move, "volume_z_score": z})
 
-    # Ordinal ranks put a percentage move and a standardised volume on comparable scales.
     fields = ("move_fraction", "volume_z_score")
     magnitudes = {
         key: sorted(-abs(r[key]) for r in readings if r[key] is not None) for key in fields

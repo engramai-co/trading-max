@@ -66,7 +66,6 @@ export function reconcileModelRoutingDraft(
   committed: LLMRoutePolicy,
 ): ModelRoutingDraft | undefined {
   if (!current || current.baseRevision !== submitted.expectedRevision) return current;
-  // Older services can return another writer's policy if it won a race with the response.
   if (committed.revision !== submitted.expectedRevision + 1) return undefined;
 
   const overrides = { ...committed.overrides };

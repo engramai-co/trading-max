@@ -1,6 +1,5 @@
 import { expect, type Page } from "@playwright/test";
 
-// Sixty synthetic companies: forty in the United States, so a phone filter still spans two 25-row pages.
 export const positions = Array.from({ length: 60 }, (_, i) => ({
   entityId: `synthetic-${i + 1}`,
   ticker: `SYN${String(i + 1).padStart(2, "0")}`,
@@ -25,9 +24,7 @@ export async function openLookThrough(
 ) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript((value) => localStorage.setItem("trading_max-locale", value), locale);
-  // No write leaves the page.
   await page.route("**/*", (route) => route.request().method() === "GET" ? route.fallback() : route.abort());
-  // Every backend request is answered here, so no real service is reached.
   await page.route("**/api/backend/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/health")) return route.fulfill({ json: {

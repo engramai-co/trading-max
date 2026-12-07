@@ -24,13 +24,10 @@ export function DrawdownReading({ episode, dates, basis }: {
 }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
-  // Daily series (date-only or midnight UTC stamps) read as calendar days, never "00:00".
   const daily = dates.every((value) => !value.includes("T") || /T00:00(?::00(?:\.0+)?)?(?:Z|\+00:00)$/.test(value));
   const displayDate = (value: string) => daily
     ? formatCalendarDate(value.slice(0, 10), locale) : formatDateTime(value, locale, timeZone);
   const marks = drawdownMarks(episode, dates, t);
-  // Daily labels count calendar days in UTC. Instant series count elapsed 24-hour
-  // intervals rounded up, so a daylight-saving change cannot shift the result.
   const durationDate = (value: string) => Date.parse(daily ? value.slice(0, 10) : value);
   const days = episode?.recovery != null
     ? Math.ceil((durationDate(dates[episode.recovery]) - durationDate(dates[episode.peak])) / millisecondsPerDay) : null;

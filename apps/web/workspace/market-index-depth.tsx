@@ -41,7 +41,6 @@ export function IndexBreadthPanel({ history, stale, phone }: {
   ] as const;
   const rows = history.points;
   const latest = rows.find((row) => row.date === history.asOf);
-  // The 50-day line is solid ink and the 200-day line dashed grey, on the chart and in the reading.
   const lineColour = (i: number) => i === 0 ? colours.text : colours.axis;
   const readout: ChartReadout = {
     positions: rows.map((_, position) => position),

@@ -88,7 +88,6 @@ def close_and_reopen(
             realised += result
             if side == "buy":
                 position["walletImpact"]["totalCost"] = total
-    # Reconcile the complete chronological wallet, including overlapping trades.
     balance = 0.0
     for row in sorted(events, key=lambda r: str(r["Time (UTC)"])):
         balance += (-1 if "buy" in str(row["Action"]).lower() else 1) * float(row["Total"])
@@ -213,8 +212,6 @@ def extend_preview(state: Path, fixture: dict) -> None:
             )
             if destination.exists():
                 raise ValueError("mock report destination already exists")
-        # Validate both accounts before changing any managed input; old exports
-        # and snapshots remain available for rollback. Preferences are untouched.
         for profile, payload, content, reconciliation, first_day in prepared:
             managed = ManagedAccountStore(profile, data_root=state / "trading212")
             destination = managed.export_destination(

@@ -109,8 +109,6 @@ class NightlyScheduler:
         due = [slot for slot in self._slots_for_day(now.date()) if slot <= now]
         if due:
             return due[-1]
-        # Catch up yesterday's final daily reconciliation after a restart
-        # before the first research slot. Older missed slots are never replayed.
         return self._slots_for_day(now.date() - timedelta(days=1))[-1]
 
     def _next_future_slot(self, now: datetime) -> datetime:

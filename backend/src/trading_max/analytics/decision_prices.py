@@ -58,16 +58,8 @@ from trading_max.research.calendar import (
 from trading_max.research.venues import VenueClaim, VenueConflict, row_claims, yahoo_venue_metadata
 
 TRADE_ACTIONS = r"buy|sell"
-#: Same acceptance limit as the NAV: a listing whose quotes sit more than 35%
-#: away from the broker's fills is the wrong instrument or the wrong unit.
 MAX_LOG_DISTANCE = math.log(1.35)
-#: A session's close, or a business day's exchange rate, that the provider has
-#: not published stays pending for this many later sessions of its calendar;
-#: then it settles on the last final value before it.
 GAP_SESSIONS = 3
-#: Cache rows carry date, close, split, dividend, high and low, for completed bars
-#: only, beside the listing's exchange. Older caches can hold a bar that was still
-#: forming when it was fetched, and are fetched again once.
 CACHE_FORMAT = 4
 CACHE_COLUMNS = ["Close", "Stock Splits", "Dividends", "High", "Low"]
 
@@ -82,31 +74,14 @@ class SecurityPrices:
     ticker: str
     name: str
     symbol: str
-    #: One GBP close per business day and session through the review day. A day
-    #: that is not a session (a holiday, or today before the close) or a pending
-    #: session repeats the close before it, so every window can read a price.
     closes: pd.Series
-    #: GBP per share on each ex-date, on the same split basis as the closes; NaN
-    #: on a pending day, whose exchange rate is still to come.
     dividends: pd.Series = field(default_factory=_empty)
-    #: GBP daily high and low as quoted that day (before later splits), comparable
-    #: with the broker's fills; used for the most a same-day round trip could take.
     highs: pd.Series = field(default_factory=_empty)
     lows: pd.Series = field(default_factory=_empty)
-    #: The days in ``closes`` that are the listing's regular sessions, closed by
-    #: the review; ``None`` when all of them are. Only these are closes a
-    #: decision can be judged by.
     quote_days: pd.DatetimeIndex | None = None
-    #: The sessions whose close or exchange rate is still to come, at most
-    #: ``GAP_SESSIONS`` sessions old; ``None`` when there are none. They still
-    #: count as sessions, so counting closes does not shift when they arrive.
     pending_days: pd.DatetimeIndex | None = None
-    #: The raw marks and accepted unit used to resolve this listing. The
-    #: evidence review needs actual closes rather than carried GBP returns.
     listing_currency: str | None = None
     market_frame: pd.DataFrame | None = field(default=None, compare=False, repr=False)
-
-    # Genuine provider closes with a verified GBP conversion; accounting series can carry values.
     observed_closes_gbp: pd.Series = field(default_factory=_empty, compare=False, repr=False)
 
     @property
@@ -163,7 +138,6 @@ def _closed_since(name: str | None, fetched_at: datetime, now: datetime, through
     if until <= after:
         return False
     if name is None:
-        # Without a calendar, a bar completes when its UTC day is over.
         return after.date() < min(until.date(), through + timedelta(days=1))
     closes = market_calendar(name, after.year, until.year).closes
     closed = closes[(closes > after) & (closes <= until)]
@@ -175,7 +149,6 @@ def _last_closed_session(name: str | None, at: datetime, through: date) -> date 
 
     when = _utc(at)
     if name is None:
-        # Without a calendar, a weekday's bar completes when its UTC day is over.
         last = min(pd.Timestamp(through), pd.Timestamp(when.date()) - pd.Timedelta(days=1))
         return pd.offsets.BDay().rollback(last).date()
     closes = market_calendar(name, when.year, when.year).closes
@@ -421,13 +394,10 @@ def final_rate_on(rates: pd.Series, days: pd.DatetimeIndex, now: pd.Timestamp) -
     span = pd.date_range(min(rates.index.min(), days.min()), max(days.max(), today), freq="D")
     due = fx_rate_due(span)
     own = rates.reindex(span).where(due)
-    # Business days over by now; a missing rate settles once enough have followed it.
     over = due & np.asarray(span < today)
     later = np.cumsum(over[::-1])[::-1] - over
     settled = over & own.isna().to_numpy() & (later >= GAP_SESSIONS)
     value = own.fillna(own.ffill().where(settled))
-    # A day with no rate due takes the last final rate before it, passing over a
-    # business day still pending, which waits for its own rate or settles.
     return value.where(due, value.ffill()).reindex(days)
 
 
@@ -459,7 +429,6 @@ def _sessions(calendar: str | None, start: pd.Timestamp, now: pd.Timestamp) -> p
     when = _utc(now)
     closes = None
     if calendar is not None:
-        # A calendar that cannot cover these dates falls back to weekdays too.
         with suppress(Exception):
             closes = market_calendar(calendar, start.year, when.year).closes
     if closes is None:
@@ -492,8 +461,6 @@ def session_closes(
     bars = closes.reindex(sessions)
     recent = np.arange(len(sessions)) >= len(sessions) - GAP_SESSIONS
     rate = divisor if isinstance(divisor, float) else divisor.reindex(sessions).to_numpy()
-    # Each session at its own day's rate; a recent gap is pending, an older one
-    # carries the last close before it.
     values = (bars.ffill() / rate).mask(bars.isna().to_numpy() & recent)
     return values[values.index <= end]
 
@@ -586,7 +553,6 @@ def resolve_decision_prices(
             gbpusd=gbpusd,
             history_loader=history_loader,
         )
-    # Each currency's final rate on every day, NaN while one is pending.
     calendar_days = pd.date_range(start_day, end_day, freq="D")
     published_rates = {"USD": usd_rates}
     final_fx = {"USD": final_rate_on(usd_rates, calendar_days, now)}
@@ -651,8 +617,6 @@ def resolve_decision_prices(
                 verified_mode = "GBX" if units == 100 else provider_currency
                 modes = [mode for mode in modes if mode == verified_mode]
             elif allow_missing_usd and gbpusd.isna().all() and currency not in {"GBP", "GBX"}:
-                # An unavailable dollar cross does not erase sterling results,
-                # but a foreign listing still needs its own conversion to match.
                 modes = [mode for mode in modes if mode == currency]
             for mode in dict.fromkeys(modes):
                 candidate = _converted(nominal, mode, cash_fx, gbpusd)
@@ -680,7 +644,6 @@ def resolve_decision_prices(
             end=end_day,
             now=now,
         )
-        # A pending session, like a day that is not one, repeats the close before it.
         closes = values.dropna().reindex(values.index.union(days)).sort_index().ffill()
         closes = closes[(closes.index >= start_day) & (closes.index <= end_day)].dropna()
         if closes.empty:

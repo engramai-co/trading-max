@@ -66,7 +66,6 @@ EUROPE = frozenset(
         "Sweden",
     ]
 )
-# MSCI market classification: Hong Kong is developed; Korea and Taiwan are emerging.
 EMERGING = frozenset(
     {
         "Brazil",
@@ -107,7 +106,6 @@ LOCATIONS: dict[GlobalRowMarket, frozenset[str]] = {
     "hk": frozenset({"Hong Kong"}),
     "em": EMERGING,
 }
-# Each map market's own share of the ACWI; everything else is the rest of the world.
 MAP_LOCATIONS: dict[GlobalMapMarket, frozenset[str]] = {
     **{market: LOCATIONS[market] for market in ("us", "ca", "uk", "eu", "ch", "jp", "au", "hk")},
     "kr": frozenset({"South Korea", "Korea (South)"}),
@@ -125,7 +123,6 @@ CALENDARS = {
     "us": ("XNYS", "America/New_York"),
     "ca": ("XTSE", "America/Toronto"),
     "uk": ("XLON", "Europe/London"),
-    # Regular core-European cash sessions.
     "eu": ("XPAR", "Europe/Paris"),
     "ch": ("XSWX", "Europe/Zurich"),
     "jp": ("XTKS", "Asia/Tokyo"),
@@ -220,9 +217,6 @@ def _close_candidate(
     if not run:
         return
     at, value = run[0]
-    # Two identical consecutive five-minute prices alone are ordinary trading.
-    # A dated historical close is authoritative; otherwise require the feed's
-    # closing carry pattern (15-minute marks) or a rolled previous-close value.
     settled = (
         sum(
             timedelta(minutes=14) <= right[0] - left[0] <= timedelta(minutes=16)
@@ -332,8 +326,6 @@ def _market_move(
         if level is None and stamp >= expected - timedelta(minutes=5 if complete else 35):
             level = value
         if market == "cn":
-            # Some China indices lack daily history. A dated daily baseline
-            # takes precedence over Spark's previous close, which can lag.
             base = base or provider_previous_close(intraday, window)
         elif (
             base is None
@@ -385,7 +377,6 @@ def read_global_contribution(
     now: datetime,
     clock: GlobalReference | None = None,
 ) -> GlobalMarketContribution:
-    # Read the main listings together; no other index in the regional tabs is needed.
     clock = clock or read_global_reference(prices, now)
     reference, windows = clock.reference, clock.sessions
     symbols = {

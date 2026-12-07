@@ -20,7 +20,6 @@ import { Sparkline } from "./sparks";
 export type PeekPosition = { valueGbp?: number | null; weightPct?: number | null; label?: string };
 export type PeekQuote = HoldingPeekQuote;
 type PeekSession = { label: string; share: number | null; closed?: boolean; price: number | null; currency: string; asOf?: string | null };
-/** The price path a card previews: the latest trading session, or three months of closes. */
 export type PeekRange = "1D" | "3M";
 
 type Bar = { date: string; close: number | null };
@@ -28,14 +27,9 @@ function hasClose(point: Bar): point is { date: string; close: number } {
   return point.close != null && Number.isFinite(point.close);
 }
 
-/** Hover or keyboard focus opens a card after 400 ms; leaving closes it after 100 ms. */
 export const PEEK_OPEN_DELAY = 400;
 export const PEEK_CLOSE_DELAY = 100;
 
-/**
- * The latest session's closes, led by the close before it, from intraday bars dated in exchange time. The
- * reference close makes the line and the change start where the session's move does.
- */
 export function latestSession(points: Bar[]) {
   const bars = points.filter(hasClose);
   const lastBar = bars.at(-1);
@@ -49,15 +43,10 @@ export function latestSession(points: Bar[]) {
     lastDate: lastBar?.date ?? null,
     closes: reference != null ? [reference, ...session] : session,
     change: reference && last != null ? last / reference - 1 : null,
-    /** Bars inside the session; a daily fallback has one, which draws no path. */
     bars: session.length,
   };
 }
 
-/**
- * Attributes broker snapshot quotes separately from intraday market paths, and provides market-reading
- * timestamps when a preview opens from aggregated exposure rather than a single broker position.
- */
 export function dayPeekBasis({
   quote,
   marketDay,
@@ -123,10 +112,6 @@ export function dayPeekBasis({
   };
 }
 
-/**
- * A preview of a security's recent price path and the reader's holding, for pointer and keyboard.
- * Touch keeps the plain tap target; prices are requested only once the card opens.
- */
 export function SecurityPeek({
   ticker,
   priceTicker,
@@ -172,8 +157,6 @@ function Peek({ ticker, priceTicker, position, session, quote, range, portalCont
     }, open ? PEEK_OPEN_DELAY : PEEK_CLOSE_DELAY);
   };
   useEffect(() => cancel, []);
-  // The card previews what the row's own link or button already leads to, so it
-  // opens on that element's keyboard focus and closes when focus moves on.
   useEffect(() => {
     const host = target.current?.closest<HTMLElement>("a[href], button, [tabindex]");
     if (!host) return;
@@ -185,7 +168,6 @@ function Peek({ ticker, priceTicker, position, session, quote, range, portalCont
       host.removeEventListener("focus", focus);
       host.removeEventListener("blur", blur);
     };
-    // schedule only reads refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
@@ -200,7 +182,6 @@ function Peek({ ticker, priceTicker, position, session, quote, range, portalCont
       else host.removeAttribute("aria-describedby");
     };
   }, [description, opened]);
-  // The existing row owns activation. The preview stays anchored to its name.
   return (
     <HoverCard open={opened} onOpenChange={(open) => { cancel(); setOpened(open); }}>
       <div ref={target} className="mx-peek-target min-w-0"
@@ -224,11 +205,9 @@ const peekFactsClass = "[&>div]:px-0 [&>div]:py-mx-xs";
 
 function positionFact(position: PeekPosition | undefined, label: string): Array<[string, ReactNode]> {
   if (position?.valueGbp == null || position.valueGbp <= 0) return [];
-  // The row already carries the weight; the card adds the holding's value.
   return [[position.label ?? label, currency(position.valueGbp)]];
 }
 
-/** Code and price; a 6px warning dot marks a price whose source or time differs from the row's. */
 function PeekHead({ ticker, price, note }: { ticker: string; price: string; note?: string | null }) {
   return (
     <div className="flex items-baseline justify-between gap-[12px] text-[12px] text-(color:--mx-muted)">
@@ -256,10 +235,6 @@ function SessionPeek({ ticker, session, position }: { ticker: string; session: P
   );
 }
 
-/**
- * Market quote, session move and timestamp for an aggregated exposure detail sheet,
- * matching the facts DayPeek previews on hover/focus.
- */
 export function MarketQuoteBasis({ ticker, priceTicker }: { ticker?: string | null; priceTicker?: string | null }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
@@ -307,10 +282,6 @@ export function MarketQuoteBasis({ ticker, priceTicker }: { ticker?: string | nu
   );
 }
 
-/**
- * The latest session's path from fifteen-minute bars. The last 160 bars span several sessions, so they carry the
- * close before it; without intraday prices the endpoint answers with daily closes, and only the move shows.
- */
 function DayPeek({ ticker, priceTicker, position, quote }: { ticker: string; priceTicker?: string | null; position?: PeekPosition; quote?: PeekQuote }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
@@ -325,7 +296,6 @@ function DayPeek({ ticker, priceTicker, position, quote }: { ticker: string; pri
   });
   const { day, lastDate, closes, change, bars } = latestSession(query.data?.points ?? []);
   const last = closes.at(-1);
-  // A held row carries its own account's broker price and move; aggregated exposure reads the market series.
   const moveDay = quote ? quote.moveDay : day;
   const move = quote ? quote.move : change;
   const label = !moveDay || moveDay.slice(0, 10) === today ? t("今日", "Today") : formatCalendarDate(moveDay.slice(0, 10), locale, now);
@@ -344,7 +314,6 @@ function DayPeek({ ticker, priceTicker, position, quote }: { ticker: string; pri
   return (
     <>
       <PeekHead ticker={ticker} price={price} note={basis.note} />
-      {/* The path takes the tone of the move shown beside it, so the two never disagree in colour. */}
       {query.isPending ? <div className={peekSkeletonClass} /> : bars > 1 && <Sparkline values={closes} className={peekSparkMargin + " mx-" + tone(move)} />}
       <Facts
         className={peekFactsClass}

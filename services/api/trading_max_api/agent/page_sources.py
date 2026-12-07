@@ -23,7 +23,6 @@ class PageSources:
 
 
 def published_page_sources(indices, jobs) -> PageSources:
-    # The lifetime of each memo is one request, including the cache-version check.
     @lru_cache(maxsize=2)
     def weights(dimension: str):
         try:
@@ -38,7 +37,6 @@ def published_page_sources(indices, jobs) -> PageSources:
 
     @lru_cache(maxsize=1)
     def published_job(job_id: str):
-        # Match the workspace's public refresh history. Internal queue jobs never enter model context.
         return jobs.get(job_id, include_system=False)
 
     return PageSources(

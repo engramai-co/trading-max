@@ -67,7 +67,6 @@ function groupsFor(options: Options): OptionGroup[] {
   return groups;
 }
 
-// Keep only the committed selections as options are refreshed or temporarily unavailable.
 function useSelectedOptions(items: Option[], values: readonly string[]) {
   const [previous, setPrevious] = useState<Option[]>([]);
   const selected = values.flatMap(value => {
@@ -145,7 +144,6 @@ export function SelectPicker({
         onOpenChange={(open, details) => { if (open && (readOnly || !items.length)) details.cancel(); }}
         onValueChange={(next, details) => {
           if (onSelect && next !== null && details.reason === "item-press") {
-            // Base UI can focus the option during this click. Return focus before the model changes the layout.
             queueMicrotask(() => {
               if (!trigger.current) return;
               trigger.current.focus({ preventScroll: true });
@@ -228,7 +226,6 @@ export function SearchPicker({
     function rememberHistory(event: InputEvent) {
       if ((event.inputType === "historyUndo" || event.inputType === "historyRedo") &&
           event.currentTarget !== input?.ownerDocument.activeElement) {
-        // A document-wide undo can briefly return focus here to replay an old edit.
         replayingOtherField.current = true;
         clearTimeout(reset);
         reset = setTimeout(() => { replayingOtherField.current = false; }, 0);

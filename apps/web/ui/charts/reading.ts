@@ -4,7 +4,6 @@ import { createContext, useCallback, useContext, useLayoutEffect, useRef, useSta
 
 export const ReadingBoundary = createContext<((token: symbol, active: boolean) => void) | null>(null);
 
-/** A portfolio can hold a complete snapshot while a chart or its records are being read. */
 export function useReadingBoundary() {
   const readers = useRef(new Set<symbol>());
   const [active, setActive] = useState(false);

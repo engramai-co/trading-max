@@ -245,8 +245,6 @@ def canonical_security_type(
     normalized_quote = normalize_security_type(quote_type)
     normalized_market_sector = normalize_security_type(market_sector)
 
-    # Raw security types attached to an exact identifier are stronger evidence
-    # than a quote type discovered through ticker/name search.
     if is_fund_instrument(
         provider_security_type=provider_security_type,
         provider_security_type2=provider_security_type2,
@@ -258,8 +256,6 @@ def canonical_security_type(
     ):
         return "EQUITY"
 
-    # Fall back to the independently resolved market profile only when the
-    # exact-identity provider did not supply a decisive instrument type.
     if is_fund_instrument(quote_type=quote_type):
         return "ETF"
     if is_issuer_equity(
@@ -532,9 +528,6 @@ class CatalogSecurityMaster:
                 for value in (*record.isins, *(listing.isin for listing in record.listings))
                 if value.strip()
             }
-            # A familiar ticker cannot prove that a newly observed ISIN belongs
-            # to this issuer. Exact issuer-name evidence below can still join
-            # another share class; otherwise enrichment must resolve it first.
             return not observed_isin or not known_isins or observed_isin in known_isins
 
         ticker = _identifier(security.ticker)

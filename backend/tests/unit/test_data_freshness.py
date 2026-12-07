@@ -101,7 +101,6 @@ def test_interval_source_records_not_due_due_stale_and_never_succeeded_separatel
     assert stale.failed is True
     assert stale.reason_codes == ["interval_missed"]
 
-    # With default grace_seconds=0, missing the expected interval immediately fails.
     strict_spec = SourceFreshnessSpec(
         source_id="strict_feed",
         channel="live",
@@ -171,7 +170,6 @@ def test_synthetic_calendar_holiday_half_day_midday_break_and_reopen_grace() -> 
     provider = StaticSessionCalendarProvider(
         {
             "XSYN": [
-                # Wednesday regular day with a midday break 12:00-13:00 UTC.
                 ExchangeSessionWindow(
                     calendar="XSYN",
                     session_date="2026-11-25",
@@ -180,8 +178,6 @@ def test_synthetic_calendar_holiday_half_day_midday_break_and_reopen_grace() -> 
                     break_start=datetime(2026, 11, 25, 12, 0, tzinfo=UTC),
                     break_end=datetime(2026, 11, 25, 13, 0, tzinfo=UTC),
                 ),
-                # Thursday 2026-11-26 is omitted -> synthetic weekday holiday.
-                # Friday 2026-11-27 is a half day closing at 13:00 UTC.
                 ExchangeSessionWindow(
                     calendar="XSYN",
                     session_date="2026-11-27",
@@ -204,7 +200,6 @@ def test_synthetic_calendar_holiday_half_day_midday_break_and_reopen_grace() -> 
     )
     wed_quote = datetime(2026, 11, 25, 11, 58, tzinfo=UTC)
 
-    # Midday break on Wednesday is closed, not stale.
     midday = datetime(2026, 11, 25, 12, 30, tzinfo=UTC)
     res_break = evaluate_source_freshness(
         spec,
@@ -225,7 +220,6 @@ def test_synthetic_calendar_holiday_half_day_midday_break_and_reopen_grace() -> 
     assert res_break.reason_codes == ["market_break"]
     assert res_break.due_at == datetime(2026, 11, 25, 13, 0, tzinfo=UTC)
 
-    # Weekday holiday (Thursday) is closed, not stale.
     holiday = datetime(2026, 11, 26, 11, 0, tzinfo=UTC)
     res_holiday = evaluate_source_freshness(
         spec,
@@ -244,7 +238,6 @@ def test_synthetic_calendar_holiday_half_day_midday_break_and_reopen_grace() -> 
     assert res_holiday.failed is False
     assert "holiday" in res_holiday.reason_codes
 
-    # Friday right after open (09:02) with Wednesday quote is due, not yet stale.
     just_opened = datetime(2026, 11, 27, 9, 2, tzinfo=UTC)
     res_open_due = evaluate_source_freshness(
         spec,
@@ -262,7 +255,6 @@ def test_synthetic_calendar_holiday_half_day_midday_break_and_reopen_grace() -> 
     assert res_open_due.status == "due"
     assert res_open_due.failed is False
 
-    # Friday 09:06 (past the first 300s interval) without a Friday quote IS stale.
     missed_open = datetime(2026, 11, 27, 9, 6, tzinfo=UTC)
     res_open_stale = evaluate_source_freshness(
         spec,
@@ -281,7 +273,6 @@ def test_synthetic_calendar_holiday_half_day_midday_break_and_reopen_grace() -> 
     assert res_open_stale.failed is True
     assert "interval_missed" in res_open_stale.reason_codes
 
-    # Friday 14:00 (after 13:00 early close) is closed, not stale.
     after_half_day = datetime(2026, 11, 27, 14, 0, tzinfo=UTC)
     res_half_closed = evaluate_source_freshness(
         spec,
@@ -303,20 +294,17 @@ def test_synthetic_calendar_holiday_half_day_midday_break_and_reopen_grace() -> 
 def test_real_exchange_calendars_cover_holidays_half_days_and_dst() -> None:
     provider = DefaultSessionCalendarProvider()
 
-    # US Thanksgiving holiday (2026-11-26) -> closed holiday.
     thanksgiving = classify_market_clock(
         "XNYS", datetime(2026, 11, 26, 16, 0, tzinfo=UTC), provider
     )
     assert thanksgiving.is_open is False
     assert thanksgiving.is_holiday is True
 
-    # US Black Friday half day (2026-11-27): open at 17:30Z, closed at 18:30Z (early close 18:00Z).
     bf_open = classify_market_clock("XNYS", datetime(2026, 11, 27, 17, 30, tzinfo=UTC), provider)
     bf_closed = classify_market_clock("XNYS", datetime(2026, 11, 27, 18, 30, tzinfo=UTC), provider)
     assert bf_open.is_open is True and bf_open.is_early_close is True
     assert bf_closed.is_open is False and bf_closed.is_early_close is True
 
-    # US spring-forward DST (2026-03-08): 14:00Z is closed on Fri Mar 6 (EST), open Mon Mar 9 (EDT).
     assert (
         classify_market_clock("XNYS", datetime(2026, 3, 6, 14, 0, tzinfo=UTC), provider).is_open
         is False
@@ -325,7 +313,6 @@ def test_real_exchange_calendars_cover_holidays_half_days_and_dst() -> None:
         classify_market_clock("XNYS", datetime(2026, 3, 9, 14, 0, tzinfo=UTC), provider).is_open
         is True
     )
-    # 20:30Z is open on Fri Mar 6 (closes 21:00Z), closed Mon Mar 9 (closes 20:00Z).
     assert (
         classify_market_clock("XNYS", datetime(2026, 3, 6, 20, 30, tzinfo=UTC), provider).is_open
         is True
@@ -335,7 +322,6 @@ def test_real_exchange_calendars_cover_holidays_half_days_and_dst() -> None:
         is False
     )
 
-    # US fall-back DST (2026-11-01): 14:00Z is open Fri Oct 30 (EDT), closed Mon Nov 2 (EST).
     assert (
         classify_market_clock("XNYS", datetime(2026, 10, 30, 14, 0, tzinfo=UTC), provider).is_open
         is True
@@ -345,7 +331,6 @@ def test_real_exchange_calendars_cover_holidays_half_days_and_dst() -> None:
         is False
     )
 
-    # London Christmas Eve early close (12:30Z) and Christmas holiday.
     lon_eve_closed = classify_market_clock(
         "XLON", datetime(2026, 12, 24, 13, 0, tzinfo=UTC), provider
     )
@@ -365,7 +350,6 @@ def test_local_times_schedule_handles_uk_dst_spring_forward_and_fall_back() -> N
         local_times=["06:30", "12:00", "17:30", "22:30"],
     )
 
-    # Spring-forward 2026-03-29: 22:30 GMT -> 06:30 BST is 7h (22:30Z -> 05:30Z).
     sat_night_spring = datetime(2026, 3, 28, 22, 30, tzinfo=UTC)
     before_bst = evaluate_source_freshness(
         spec,
@@ -382,12 +366,11 @@ def test_local_times_schedule_handles_uk_dst_spring_forward_and_fall_back() -> N
     )
     assert after_bst.status == "stale" and after_bst.failed is True
 
-    # Fall-back 2026-10-25: 22:30 BST -> 06:30 GMT is 9h (21:30Z -> 06:30Z).
     sat_night_fall = datetime(2026, 10, 24, 21, 30, tzinfo=UTC)
     still_fresh = evaluate_source_freshness(
         spec,
         [SourceLineObservation(key="SYNT", last_success_at=sat_night_fall)],
-        datetime(2026, 10, 25, 5, 45, tzinfo=UTC),  # 8h15m elapsed, still before 06:30 GMT
+        datetime(2026, 10, 25, 5, 45, tzinfo=UTC),
     )
     missed_gmt = evaluate_source_freshness(
         spec,
@@ -409,7 +392,6 @@ def test_macro_calendar_distinguishes_unpublished_next_month_from_404_regression
 
     fedmonth_body = (FIXTURES / "fedmonth.html").read_bytes()
 
-    # 1. Next-month page returning 404 before January with no prior success -> not_yet_published.
     first = refresh_calendar(
         {},
         dec_now,
@@ -427,7 +409,6 @@ def test_macro_calendar_distinguishes_unpublished_next_month_from_404_regression
     assert jan_row["ever_succeeded"] is False
     assert first["sources"]["fedmonth-2026-december"]["availability"] == "available"
 
-    # 2. A non-404 error (HTTP 500) on a next-month page IS a real failure.
     err_500 = refresh_calendar(
         {},
         dec_now,
@@ -438,7 +419,6 @@ def test_macro_calendar_distinguishes_unpublished_next_month_from_404_regression
     assert err_500["sources"]["fedmonth-2027-january"]["error"] == "HTTPStatusError"
     assert err_500["sources"]["fedmonth-2027-january"]["http_status"] == 500
 
-    # 3. Once the next-month page publishes successfully and later returns 404 -> missing_after_available.
     published_at = datetime(2026, 12, 20, 10, 0, tzinfo=UTC)
     published = refresh_calendar(
         first,
@@ -467,8 +447,6 @@ def test_macro_calendar_distinguishes_unpublished_next_month_from_404_regression
     assert regressed_jan["error"] == "HTTPStatusError"
     assert regressed_jan["as_of"] == published_at.isoformat()
 
-    # 4. If next-month page was STILL never published when January begins in New York (EST = UTC-5),
-    # cache is bypassed and 404 fails; before NY midnight it stays not_yet_published.
     jan_1_est = datetime(2027, 1, 1, 5, 0, tzinfo=UTC)
     still_missing_dec31 = refresh_calendar(
         {},
@@ -521,7 +499,6 @@ def test_fedmonth_month_rollover_uses_new_york_local_date_in_winter_and_summer()
     )
     fedmonth_body = (FIXTURES / "fedmonth.html").read_bytes()
 
-    # Winter EST (UTC-5): 2026-12-01 00:05Z is 2026-11-30 19:05 in New York.
     winter_before = datetime(2026, 12, 1, 0, 5, tzinfo=UTC)
     winter_edge = datetime(2026, 12, 1, 4, 59, tzinfo=UTC)
     winter_after = datetime(2026, 12, 1, 5, 0, tzinfo=UTC)
@@ -549,7 +526,6 @@ def test_fedmonth_month_rollover_uses_new_york_local_date_in_winter_and_summer()
     assert dec_row["error"] is None
     assert dec_row["zone"] == "America/New_York"
 
-    # Still before NY midnight -> 20h cache applies (no refetch of 2026-december) & evaluator agrees.
     winter_calls.clear()
     w2 = refresh_calendar(w1, winter_edge, winter_fetch)
     assert not any("2026-december" in url for url in winter_calls)
@@ -572,7 +548,6 @@ def test_fedmonth_month_rollover_uses_new_york_local_date_in_winter_and_summer()
     assert eval_w_before.failed is False
     assert eval_w_before.due_at == winter_after
 
-    # At NY midnight (05:00Z): cache invalidated -> refetches & fails; evaluator also flips.
     winter_calls.clear()
     w3 = refresh_calendar(w2, winter_after, winter_fetch)
     assert any("2026-december" in url for url in winter_calls)
@@ -596,7 +571,6 @@ def test_fedmonth_month_rollover_uses_new_york_local_date_in_winter_and_summer()
     assert eval_w_after.failed is True
     assert "http_404_never_available" in eval_w_after.reason_codes
 
-    # Summer EDT (UTC-4): 2026-07-01 03:59Z is 2026-06-30 23:59 EDT; rolls at 04:00Z.
     summer_before = datetime(2026, 7, 1, 0, 5, tzinfo=UTC)
     summer_edge = datetime(2026, 7, 1, 3, 59, tzinfo=UTC)
     summer_after = datetime(2026, 7, 1, 4, 0, tzinfo=UTC)
@@ -674,14 +648,11 @@ def test_xses_out_of_coverage_calendar_is_unknown_not_holiday() -> None:
     bounds = provider.coverage_bounds("XSES")
     assert bounds == (date(1986, 1, 1), date(2026, 12, 31))
 
-    # Within published coverage: Christmas Day 2026 in Singapore is a true weekday holiday.
     christmas = classify_market_clock("XSES", datetime(2026, 12, 25, 4, 0, tzinfo=UTC), provider)
     assert christmas.coverage_known is True
     assert christmas.is_open is False
     assert christmas.is_holiday is True
 
-    # Beyond 2026-12-31 (both within 14 days of year-end and on 2027-01-18):
-    # coverage is unknown and MUST NOT be misclassified as a holiday.
     for probe in (
         datetime(2027, 1, 4, 4, 0, tzinfo=UTC),
         datetime(2027, 1, 18, 4, 0, tzinfo=UTC),
@@ -717,7 +688,6 @@ def test_xses_out_of_coverage_calendar_is_unknown_not_holiday() -> None:
         assert "unknown_exchange" in line.reason_codes
         assert "holiday" not in line.reason_codes
 
-    # Bounded synthetic provider behaves identically outside its declared coverage window.
     bounded = StaticSessionCalendarProvider(
         {"XSYN": []},
         timezones={"XSYN": "UTC"},

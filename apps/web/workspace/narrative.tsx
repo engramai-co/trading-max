@@ -23,7 +23,6 @@ type NarrativeProps = {
   snapshot?: string;
 };
 
-// Keep analysis panels unmounted while the AI experience is being redesigned.
 const SHOW_AI_ANALYSIS = false;
 
 export function Narrative(props: NarrativeProps) {

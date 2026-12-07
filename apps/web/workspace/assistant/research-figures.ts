@@ -35,7 +35,6 @@ function basisName(basis: unknown, locale: Locale) {
   return words[locale === "zh" ? 0 : 1];
 }
 
-/** Return undefined for tools owned by the general renderer, null for an unsupported research field. */
 export function researchFigure(ref: Evidence, output: Json, path: string, locale: Locale, timeZone: string): ResearchFigure | null | undefined {
   const { tool } = ref;
   const eventsTool = tool === "news_and_events" || tool === "upcoming_events";
@@ -55,7 +54,6 @@ export function researchFigure(ref: Evidence, output: Json, path: string, locale
     return calendarObservation(ref, output, path, locale, timeZone);
   }
   if (tool === "company_profile") {
-    // A sentence of the company's own English description, quoted as written.
     const match = /^\/data\/sentences\/(0|[1-9]\d?)$/.exec(path);
     const sentence = match && Array.isArray(data.sentences) ? str(data.sentences[Number(match[1])]) : "";
     return sentence ? figure([sentence], "disclosure", {lens:"overview", sentence:match![1], sentenceId:sentenceId(sentence)}) : null;

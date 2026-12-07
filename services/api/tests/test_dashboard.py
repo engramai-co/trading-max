@@ -304,9 +304,6 @@ def test_holdings_carry_the_day_change_measured_at_their_own_observation(
 ) -> None:
     store = ArtifactStore(tmp_path / "runtime")
     typed_fixture(research_root, store)
-    # Measured at the fixture's Saturday 19:00 observation, which belongs to
-    # Friday's trading day; ISA positions did not reconcile. The fixture's
-    # holdings carry no broker listing, so the one BE contribution joins by ticker.
     _publish_day_attribution(store, _measured_day([("BE", "BE_US_EQ", "5", "960.00", "1000.00")]))
 
     payload = build_dashboard_data(store)
@@ -337,10 +334,8 @@ def test_holdings_name_every_fund_the_look_through_met(
     lookthrough = json.loads(lookthrough_path.read_text())
     lookthrough["positions"][0]["securityType"] = "EQUITY"
     if issuer_holdings == "recorded":
-        # Current look-throughs list every fund position by the broker's identifiers.
         lookthrough["fundPositions"] = [{"ticker": "XUSE", "isin": None}]
     elif issuer_holdings == "unavailable":
-        # Older ones: a source row for issuer holdings that could not be fetched.
         lookthrough["sources"] = [
             {
                 "ticker": "XUSE",
@@ -355,9 +350,6 @@ def test_holdings_name_every_fund_the_look_through_met(
             }
         ]
     else:
-        # Older ones: issuer weights that sum to 98% left the fund as direct
-        # exposure without a source row. Until the look-through runs again it
-        # stays unnamed rather than guessed from a ticker.
         lookthrough["sources"] = []
         lookthrough["positions"].append(
             {
@@ -402,7 +394,6 @@ def test_a_fund_sharing_a_ticker_does_not_make_a_company_a_fund(
     snapshot_path.write_text(json.dumps(snapshot))
     lookthrough_path = report / "lookthrough_metrics.json"
     lookthrough = json.loads(lookthrough_path.read_text())
-    # A fund elsewhere listed as BE: same ticker, its own ISIN.
     fund = {"ticker": "BE", "isin": "IE0000000BE1"}
     if recorded:
         lookthrough["fundPositions"] = [fund]
@@ -548,9 +539,6 @@ def test_dashboard_overlays_live_totals_and_only_reconciled_positions(
                     "position_value_gbp": 0,
                     "position_delta_gbp": -750,
                     "position_tolerance_gbp": 0.375,
-                    # Even a malformed payload that claims verification must
-                    # not let an incorrect empty live list erase the last
-                    # verified canonical holding.
                     "positions_status": "verified",
                     "checks": {"positions_match_investments": True},
                     "positions": [],
@@ -762,8 +750,6 @@ def test_cfd_and_household_money_lenses_keep_internal_transfers_out_of_household
     assert latest["cfdPnlDrawdownGbp"] == -15
     assert latest["cfdOvernightInterestGbp"] == -12
     assert latest["household"] == 265
-    # The CFD account contains a £20 internal transfer, but only its true £50
-    # external deposit contributes to the household capital base.
     assert latest["householdNetContributionsGbp"] == 250
     assert latest["householdNetPnlGbp"] == 15
 
@@ -978,12 +964,9 @@ def test_technical_readings_expose_real_observations_and_preserve_missing():
 @pytest.mark.parametrize(
     ("opening", "observed", "closed_markets"),
     [
-        # A whole weekend window, and a Saturday that is still Friday in New York.
         ("2026-11-28T13:00:00Z", "2026-11-28T17:30:00Z", {"US", "LSE"}),
         ("2026-11-28T00:15:00Z", "2026-11-28T01:00:00Z", {"LSE"}),
-        # Friday's actual session remains part of the carried-forward weekend day.
         ("2026-11-27T16:00:00Z", "2026-11-28T17:30:00Z", set()),
-        # London is ahead of New York, but the prior NY regular session had ended.
         ("2026-11-26T00:15:00Z", "2026-11-26T17:30:00Z", {"US"}),
         ("2026-08-31T00:15:00Z", "2026-08-31T17:30:00Z", {"LSE"}),
         ("2026-11-25T10:00:00Z", "2026-11-25T10:00:00Z", set()),

@@ -39,7 +39,6 @@ from .valuation_preview import (
 )
 
 SCENARIOS: tuple[Scenario, ...] = ("bear", "base", "bull")
-# Four quarters and the fiscal year ending on the same day disagree beyond this share.
 CONFLICT_TOLERANCE = 0.005
 _ORDINARY_FIELDS = frozenset(METRICS["ordinaryShares"])
 
@@ -53,7 +52,6 @@ FigureMetric = Literal[
     "listingShares",
 ]
 RestatementCheck = Literal["unchanged", "restated", "unavailable"]
-# Why some or all of the saved period could not be compared with the current statements.
 RestatementGap = Literal["period-missing", "metrics-incomplete", "currency-changed"]
 
 
@@ -118,8 +116,6 @@ class SourceConflict(DomainModel):
     fiscal_year: float | None = None
     unit: Literal["currency", "shares"]
     currency: str | None = None
-    # Conflicting rows in the fiscal year the four quarters are checked against:
-    # that check cannot run for this figure.
     blocks_comparison: bool = False
 
 
@@ -150,13 +146,11 @@ class ValuationMaintenance(DomainModel):
     currency: str
     saved: BasisPoint
     current: BasisPoint
-    # False when the reporting currency changed: the rate then moves with the statements.
     fx_separated: bool
     scenarios: dict[Scenario, ScenarioWalk]
     figures: list[FigureChange]
     restatement_check: RestatementCheck
     restatement_gap: RestatementGap | None = None
-    # Figures of the saved period that the current statements no longer report.
     unchecked_figures: list[FigureMetric] = Field(default_factory=list)
     restatements: list[Restatement]
     conflicts: list[SourceConflict]
@@ -165,7 +159,6 @@ class ValuationMaintenance(DomainModel):
     locked_inputs: list[LockedInput]
     new_statements: bool
     new_estimates: bool
-    # The keys of the new evidence shown, as notices of new evidence name them.
     evidence_keys: list[str] = Field(default_factory=list)
 
 
@@ -224,7 +217,6 @@ def period_figures(
         if values.get("cash") is not None and values["cash"] >= 0:
             figures["cash"] = values["cash"]
     else:
-        # The same precedence as the desk: common earnings, then net income.
         income = values.get("commonIncome", values.get("netIncome"))
         if income is not None:
             figures["earnings"] = income
@@ -291,8 +283,6 @@ def restate(saved: FrozenValuationBasis, facts: FinancialFacts | None) -> Restat
     if unchecked:
         return Restating(None, changes, "restated", gap, unchecked)
     fx = saved.fx_rate
-    # Only a share count from the period's balance sheet can be restated. A quoted
-    # count stays; a change of its source belongs to the new financial base.
     shares = after["listingShares"] if "listingShares" in before else saved.shares
     update: dict[str, float] = {"shares": shares}
     if "revenue" in before:
@@ -454,7 +444,6 @@ def source_conflicts(
         if period.kind == "ttm"
         else None
     )
-    # The precedence of the basis: available common earnings, then net income.
     income = "commonIncome" if available(period.id, "commonIncome") else "netIncome"
     for metric in _CONFLICT_METRICS[family] if annual else ():
         if metric in {"commonIncome", "netIncome"} and metric != income:

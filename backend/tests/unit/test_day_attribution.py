@@ -86,7 +86,6 @@ def test_later_observation_attributes_price_change_of_shares_held_all_day():
         {"A": _account("2026-11-02T15:40:00Z", ("NVDA", "10", "1426.00"), ("AAPL", "4", "812.00"))},
     )
     assert _contributions(attribution) == {"NVDA": Decimal("-74.00"), "AAPL": Decimal("12.00")}
-    # Largest absolute contribution first.
     assert [row.ticker for row in attribution.accounts["A"].contributions] == ["NVDA", "AAPL"]
 
 
@@ -99,13 +98,11 @@ def test_shares_traded_during_the_day_stay_out_of_the_position_contribution():
             )
         },
     )
-    # Bought 5 more NVDA (value per share 150 -> 140) and sold all SOFI.
     _, attribution = update_day_attribution(
         opening.model_dump(mode="json", by_alias=False),
         {"A": _account("2026-11-02T15:40:00Z", ("NVDA", "15", "2100.00"))},
         share_movements={"A": {"NVDA": (_fill("buy", 5),)}},
     )
-    # Only the 10 shares held since the open count: 10 x (140 - 150).
     assert _contributions(attribution) == {"NVDA": Decimal("-100.00")}
 
 
@@ -122,8 +119,6 @@ def test_contribution_carries_the_opening_value_of_the_shares_it_covers():
         "NVDA": Decimal("1500.00"),
         "SOFI": Decimal("500.00"),
     }
-    # Bought 5 more NVDA and sold 20 SOFI: only the shares held all day count,
-    # valued at the opening price, so the change reads as that price move.
     _, attribution = update_day_attribution(
         opening.model_dump(mode="json", by_alias=False),
         {
@@ -170,7 +165,6 @@ def test_weekend_keeps_fridays_baseline_like_the_1d_chart():
 
 
 def test_london_midnight_decides_the_day_in_summer_time():
-    # 23:30 UTC on 1 September is 00:30 on 2 September in London.
     _, attribution = update_day_attribution(
         None, {"A": _account("2026-09-01T23:30:00Z", ("NVDA", "1", "150.00"))}
     )
@@ -184,7 +178,6 @@ def test_unreconciled_positions_neither_open_nor_attribute_an_account():
         {"A": unreconciled, "B": _account("2026-11-02T07:10:00Z", ("EQGB", "9", "5300.00"))},
     )
     assert "A" not in attribution.accounts and "A" not in baseline.accounts
-    # A later reconciled observation opens account A at its own time.
     baseline, attribution = update_day_attribution(
         baseline.model_dump(mode="json", by_alias=False),
         {
@@ -200,14 +193,12 @@ def test_an_account_still_on_friday_opens_monday_at_its_own_first_monday_observa
     friday, _ = update_day_attribution(
         None, _two_accounts("2026-11-06T08:00:00Z", "100.00", "2026-11-06T08:00:00Z", "50.00")
     )
-    # B reaches Monday while A still shows Friday's last observation.
     monday, attribution = update_day_attribution(
         _saved(friday),
         _two_accounts("2026-11-06T16:00:00Z", "100.00", "2026-11-09T08:00:00Z", "52.00"),
     )
     assert attribution.day.isoformat() == "2026-11-09"
     assert set(monday.accounts) == set(attribution.accounts) == {"B"}
-    # A's first Monday observation opens A's Monday: Friday's £100 is no basis for it.
     monday, attribution = update_day_attribution(
         _saved(monday),
         _two_accounts("2026-11-09T08:10:00Z", "110.00", "2026-11-09T08:10:00Z", "53.00"),
@@ -227,7 +218,6 @@ def test_weekend_observations_stay_on_friday_until_each_account_reaches_monday()
     friday, _ = update_day_attribution(
         None, _two_accounts("2026-11-06T08:00:00Z", "100.00", "2026-11-06T08:00:00Z", "50.00")
     )
-    # B's Saturday observation and A's last Friday one share Friday's trading day.
     weekend, attribution = update_day_attribution(
         _saved(friday),
         _two_accounts("2026-11-06T20:00:00Z", "104.00", "2026-11-07T10:00:00Z", "49.00"),
@@ -235,8 +225,6 @@ def test_weekend_observations_stay_on_friday_until_each_account_reaches_monday()
     assert attribution.day.isoformat() == "2026-11-06"
     assert _contributions(attribution) == {"NVDA": Decimal("4.00")}
     assert _contributions(attribution, "B") == {"EQGB": Decimal("-1.00")}
-    # B's first Monday observation opens Monday; A's Sunday observation still
-    # belongs to Friday, so A waits for its own.
     _, attribution = update_day_attribution(
         _saved(weekend),
         _two_accounts("2026-11-08T12:00:00Z", "104.00", "2026-11-09T00:10:00Z", "49.50"),
@@ -247,8 +235,6 @@ def test_weekend_observations_stay_on_friday_until_each_account_reaches_monday()
 
 
 def test_an_opening_stored_under_a_later_trading_day_never_opens_it():
-    # Written before openings were kept per account: A's Friday observation stored
-    # as its Monday opening beside B's real one.
     legacy = {
         "schema_version": 1,
         "day": "2026-11-09",
@@ -334,16 +320,13 @@ def test_window_days_are_the_five_weekdays_ending_on_the_trading_day():
 
 def test_window_chains_daily_openings_across_days():
     state, _ = _window(None, {"A": _account("2026-11-02T07:10:00Z", ("NVDA", "10", "1500.00"))})
-    # Bought 10 more NVDA on Monday; Tuesday opens with 20 shares at 145.
     state, _ = _window(state, {"A": _account("2026-11-03T00:10:00Z", ("NVDA", "20", "2900.00"))})
     state, window = _window(
         state,
         {"A": _account("2026-11-03T15:00:00Z", ("NVDA", "20", "3000.00"))},
         share_movements={"A": {"NVDA": (_fill("buy", 10),)}},
     )
-    # Monday segment: 10 shares x (145 - 150) = -50; Tuesday: 20 x (150 - 145) = +100.
     assert _contributions(window) == {"NVDA": Decimal("50.00")}
-    # A chained total has no single opening to compare it with.
     assert window.accounts["A"].contributions[0].opening_value_gbp is None
     assert window.start_day.isoformat() == "2026-10-28"
     assert window.accounts["A"].since.isoformat().startswith("2026-11-02T07:10")
@@ -354,7 +337,6 @@ def test_window_drops_openings_older_than_five_trading_days():
     state, window = _window(
         state, {"A": _account("2026-11-03T07:10:00Z", ("NVDA", "10", "1500.00"))}
     )
-    # 27 October is outside 28 October to 3 November; only today's opening remains.
     assert [day["day"] for day in state["window"]["days"]] == ["2026-11-03"]
     assert _contributions(window) == {"NVDA": Decimal("0.00")}
 
@@ -374,7 +356,6 @@ def test_window_backfills_missing_openings_from_history():
         {"A": _account("2026-11-03T15:00:00Z", ("NVDA", "10", "1500.00"))},
         history=history,
     )
-    # 28 Oct -> 30 Oct -> 3 Nov opening -> now: 10 x (150 - 140) in total.
     assert _contributions(window) == {"NVDA": Decimal("100.00")}
     assert window.accounts["A"].since.isoformat().startswith("2026-10-28T00:10")
 
@@ -386,12 +367,9 @@ def test_window_chains_an_account_still_on_friday_up_to_its_own_observation():
     state, window = _window(
         state, _two_accounts("2026-11-06T16:00:00Z", "104.00", "2026-11-09T08:00:00Z", "52.00")
     )
-    # Monday holds no opening for A, whose chain ends at its own Friday observation.
     assert "A" not in state["window"]["days"][-1]["accounts"]
     assert window.accounts["A"].as_of.isoformat().startswith("2026-11-06T16:00")
     assert _contributions(window) == {"NVDA": Decimal("4.00")}
-    # A's first Monday observation becomes its Monday opening. The 5D window spans
-    # Friday and Monday, so the move between them still counts there.
     state, window = _window(
         state, _two_accounts("2026-11-09T08:10:00Z", "110.00", "2026-11-09T08:10:00Z", "53.00")
     )
@@ -404,8 +382,6 @@ def test_window_never_starts_from_an_opening_stored_under_another_trading_day():
     def stored(day: str, captured_at: str, value: str):
         return {"day": day, "accounts": {"A": _stored_opening(captured_at, "NVDA", value)}}
 
-    # Written before openings were kept per account: A's observation of Monday
-    # 2 November stored as its opening of Tuesday 3 November, the window's first day.
     previous = {
         "day": stored("2026-11-06", "2026-11-06T08:00:00Z", "100.00"),
         "window": {
@@ -418,7 +394,6 @@ def test_window_never_starts_from_an_opening_stored_under_another_trading_day():
     state, window = _window(
         previous, {"A": _account("2026-11-09T10:00:00Z", ("NVDA", "1", "110.00"))}
     )
-    # Friday's opening starts the chain: 100 to 110, not 90 from before the window.
     assert window.accounts["A"].since.isoformat().startswith("2026-11-06T08:00")
     assert _contributions(window) == {"NVDA": Decimal("10.00")}
     assert {
@@ -446,7 +421,6 @@ def test_fx_effect_reconciles_to_position_contribution_for_held_shares_and_chain
     _, window = update_window_attribution(_saved(saved), second, last, share_movements=fills)
     row = daily.accounts["B"].contributions[0]
     assert (row.local_price_effect_gbp, row.fx_effect_gbp, row.contribution_gbp) == (90, 66, 156)
-    # First segment's ten held shares gained £70 on price and lost £100 in FX.
     chained = window.accounts["B"].contributions[0]
     assert (chained.local_price_effect_gbp, chained.fx_effect_gbp, chained.contribution_gbp) == (
         160,

@@ -60,7 +60,6 @@ describe("company comparison returns", () => {
 
   it("adds the gap in percentage points when two companies are compared", () => {
     const reading = compareReading(["AAPL", "MSFT"], dates, returns.slice(0, 2), chartColours, 2, "zh")!;
-    // The gap closes the comparison rows, as in every other comparison reading.
     expect(reading.groups![0].at(-1)).toEqual({ label: "相差", value: "+30.54 pp", tone: "up" });
   });
 

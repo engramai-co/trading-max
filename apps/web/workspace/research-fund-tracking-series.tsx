@@ -64,7 +64,6 @@ function RawSeries({ dates, values, title }: { dates: string[]; values: (number 
   const colours = useChartColours();
   const singleObservation = values.filter((value) => value != null).length === 1;
   const value = (i: number) => minus(formatNumber(values[i], locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-  // One line per chart, so the reading is its date and level; the title carries the currency.
   const readout: ChartReadout = {
     positions: dates.map((_, i) => i),
     read: (i) => i in dates ? { time: formatCalendarDate(dates[i], locale), primary: { value: value(i) } } : null,

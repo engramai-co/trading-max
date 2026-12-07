@@ -7,7 +7,6 @@ export type SearchResult = {
   detail?: string;
   group: "recent" | "pages" | "research" | "indices";
 };
-/** An index from the catalogue; those in the research list sit with its stocks and funds. */
 export type SearchIndex = { id: string; label: string; detail?: string; aliases: string; listed: boolean };
 type Instrument = Pick<ResearchShell["instruments"][number], "ticker" | "name">;
 type Locale = "zh" | "en";
@@ -22,7 +21,6 @@ export const pageAliases: Record<string, string> = Object.fromEntries(Object.ent
   "/holdings": ["持仓", "穿透", "配置", "holdings", "positions", "allocation", "look-through"],
   "/analytics": ["收益", "绩效", "performance", "analytics", "returns"],
   "/sectors": ["市场", "板块", "行业", "行情", "主题", "markets", "sectors", "industries", "themes"],
-  // "ETF" stays with ETF look-through; funds are found here by name.
   "/research": ["研究", "研究清单", "股票", "个股", "基金", "指数", "证券", "research", "research list", "watchlist", "stocks", "funds", "index", "indices"],
   "/review": ["投资", "复盘", "交易", "review", "history", "trades"],
   "/health": ["数据", "状态", "同步", "活动", "health", "data status", "sync", "activity"],
@@ -96,8 +94,6 @@ export function searchWorkspace({ query, pages, instruments, indices = [], recen
     .filter((page) => !match || matches(page.label + " " + page.aliases + " " + page.href, match))
     .map((page): SearchResult => ({ href: page.href, label: page.label, group: "pages" }));
   const target = lensQuery(match);
-  // A bare lens only applies to the explicit current security. Never pick the
-  // first directory entry or add/refresh a security on the user's behalf.
   const security = target?.security || (target && currentTicker ? normalise(currentTicker) : match);
   const foundInstruments = (target && !target.security && !currentTicker ? [] : instruments)
     .filter((item) => !security || matches(item.ticker + " " + item.name, security))
@@ -109,7 +105,6 @@ export function searchWorkspace({ query, pages, instruments, indices = [], recen
       detail: item.name,
       group: "research",
     }));
-  // Lens shortcuts such as "ARM 技术面" apply to stocks and funds only.
   const matchingIndices = target ? [] : indices
     .filter((item) => !match || matches(item.label + " " + (item.detail ?? "") + " " + item.aliases, match));
   const indexResult = (item: SearchIndex): SearchResult => ({
@@ -120,7 +115,6 @@ export function searchWorkspace({ query, pages, instruments, indices = [], recen
   });
   const listedIndices = matchingIndices.filter((item) => item.listed).map(indexResult);
   const otherIndices = match ? matchingIndices.filter((item) => !item.listed).slice(0, 5).map(indexResult) : [];
-  // Without a query the list previews its first eight entries, stocks and funds first.
   const research = [...foundInstruments, ...listedIndices].slice(0, match ? undefined : 8);
   const foundRecent = match ? [] : recent;
   const seen = new Set<string>();
@@ -138,17 +132,11 @@ export function needsSecurity(query: string, currentTicker?: string | null) {
   return Boolean(target && !target.security && !currentTicker);
 }
 
-/**
- * Whether the research finder should be offered for a query: text that could name a listing
- * outside the research list. A lens query moves within the list, and a listed ticker is already there.
- */
 export function findsSecurity(query: string, instruments: readonly Instrument[]) {
   const match = normalise(query);
   return match.length >= 2 && !lensQuery(match) && !instruments.some((item) => normalise(item.ticker) === match);
 }
 
-// Allowlisted navigation only: no search text, balances, tokens, or arbitrary
-// query parameters are retained. Recent visits live in the mounted shell only.
 export function recentVisit(
   pathname: string,
   params: URLSearchParams,
@@ -187,8 +175,6 @@ export function rememberVisit(recent: readonly SearchResult[], visit: SearchResu
   return [visit, ...recent.filter((item) => item.href !== visit.href)].slice(0, 6);
 }
 
-// Full-width ASCII folds one code unit at a time, so match offsets still point
-// to the displayed text, including queries echoed verbatim in an action.
 function foldWidth(text: string) {
   return text.replace(/[\u3000\uFF01-\uFF5E]/g, (character) => character.normalize("NFKC"));
 }

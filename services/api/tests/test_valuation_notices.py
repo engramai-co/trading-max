@@ -118,15 +118,12 @@ def test_new_evidence_is_announced_once_and_never_drafts_or_saves(desk):
     assert (eps["saved"], eps["current"], eps["currency"]) == (2.5, 2.7, "USD")
     growth = items["estimate", "consensusRevenueGrowth"]
     assert (growth["saved"], growth["current"]) == (0.15, 0.31)
-    # The same evidence is one notice, however often it is asked for.
     assert notices(client)["notices"] == [notice]
-    # The comparison names the same evidence, so opening it settles exactly these keys.
     view, body = inputs(client)
     shown = client.post(
         REVIEW, json={"modelId": model_id, "horizon": 5, "scenarios": body["scenarios"]}
     )
     assert sorted(shown.json()["evidenceKeys"]) == sorted(item["key"] for item in notice["items"])
-    # An unreadable journal of another security leaves this notice in place.
     (state.research_journal.root / "unreadable.json").write_text("{")
     assert notices(client)["notices"] == [notice]
 
@@ -134,18 +131,15 @@ def test_new_evidence_is_announced_once_and_never_drafts_or_saves(desk):
     opened = client.post(NOTICES + "/SYNM/seen", json={"modelId": model_id, "keys": keys})
     assert opened.status_code == 200, opened.text
     assert opened.json()["notices"] == []
-    # Publishing the same evidence again announces nothing.
     _publish(state.store, restated, inject=next_report)
     assert notices(client)["notices"] == []
 
-    # A further step of the EPS consensus is new evidence; nothing else repeats.
     state.estimate_history.add(datetime.now(UTC), 2.95)
     _publish(state.store, restated, inject=next_report)
     [later] = notices(client)["notices"]
     assert [(i["kind"], i["saved"], i["current"]) for i in later["items"]] == [
         ("estimate", 2.5, 2.95)
     ]
-    # A notice only reads: no draft, no model call and no new version.
     assert client.get(PATH + "/journal").json()["models"] == journal["models"]
     assert not list(state.valuation_drafts.root.glob("*.json")) and not bound
 
@@ -158,7 +152,6 @@ def test_only_the_newest_version_carries_a_notice(desk):
     _publish(state.store, MATURE, inject=next_report)
     [notice] = notices(client)["notices"]
     assert notice["modelId"] == first
-    # A version saved on the new statements has nothing new to show.
     view, body = inputs(client)
     second = save(client, view, body["scenarios"])["models"][0]["id"]
     assert second != first and notices(client)["notices"] == []
@@ -178,8 +171,6 @@ def test_a_new_version_records_the_consensus_it_was_saved_against(desk):
     _publish(state.store, MATURE, inject=next_report)
     [notice] = notices(client)["notices"]
     assert "consensusRevenueGrowth:2027-12-31::8" in [item["key"] for item in notice["items"]]
-    # Saved again on the new evidence, the version inherits the 15% reference as an
-    # assumption source but records the 31% it was saved against: nothing is new.
     view, body = inputs(client)
     assert [(ref["source"], ref["value"]) for ref in view["references"]] == [
         ("yahoo-finance-consensus", 0.15)
@@ -220,7 +211,6 @@ def test_an_older_period_after_an_incomplete_publication_is_not_a_new_report(des
     model_id = save(client, view, body["scenarios"])["models"][0]["id"]
 
     def without_the_new_quarter(batches):
-        # The same consensus as at the save, but statements that end a quarter earlier.
         analyst = batches["research/analyst.json"]["rows"][0]["analyst"]
         analyst["revenueEstimate"][0]["growth"] = 0.31
 
@@ -253,7 +243,6 @@ def test_review_finds_the_version_saved_by_the_end_of_a_decision_day(desk):
         return response.json()["model"]
 
     assert at("2026-08-02") is None
-    # A decision's day is the broker's UTC trade day, so a late save that day counts.
     assert at("2026-08-03")["id"] == older.id
     assert at("2026-08-04")["id"] == older.id
     version = at("2026-08-05")

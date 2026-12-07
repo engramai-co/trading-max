@@ -48,8 +48,6 @@ def freeze_basis(
     legacy_reasons: bool = False,
 ) -> FrozenValuationBasis:
     period, values = statement_basis(facts, family, listing)
-    # A class or receipt can require a share count in the same period. A complete
-    # book and earnings period without that count keeps the missing-shares reason.
     if (
         family == "residual-income"
         and not period
@@ -213,7 +211,6 @@ def scenario_template_inputs(
             "ramp_years": ramp,
         }
         if basis.family == "residual-income":
-            # Reported annualised common earnings divided by period-end common equity.
             roe = basis.common_earnings / (basis.book_per_share * basis.shares)
             fields = {
                 "discount_rate": fields["discount_rate"],

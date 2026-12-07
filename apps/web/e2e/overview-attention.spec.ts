@@ -14,7 +14,6 @@ const failing = { checkedAt, issues: [{
 }] };
 const history = prepareHistory({ ...fixture, dataRevision: "synthetic" }, { range: "1D", scope: "total" }).chart;
 
-/** Phones keep language in the top bar's single menu; wider screens show the globe. */
 async function switchToEnglish(page: Page) {
   const globe = page.getByRole("button", { name: "Switch to English" });
   if (await globe.isVisible()) return globe.click();

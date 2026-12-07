@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.20] - 2026-12-07
+
+### Changed
+
+- The product behaves exactly as before. About 6,100 code comments were removed across the Hub, the web app, tests, tools and deployment scripts. The decisions they recorded now live as 111 numbered records under `docs/adr/`, and the shortcuts they excused are tracked for fixing. The comment check keeps new comments out.
+
 ## [1.97.19] - 2026-12-06
 
 ### Added

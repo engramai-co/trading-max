@@ -6,8 +6,6 @@ import { forwardRef, type ComponentProps } from "react";
 import { useBuildNavigation } from "@/ui/publication-provider";
 import { presentationLink } from "./desktop-routing";
 
-// The same business components serve the browser and desktop presentation.
-// Crossing a desktop surface uses a normal link, never a native IPC command.
 const Link = forwardRef<HTMLAnchorElement, ComponentProps<typeof NextLink>>(function WorkspaceLink(props, ref) {
   const pathname = usePathname();
   const navigateBuild = useBuildNavigation();

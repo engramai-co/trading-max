@@ -14,8 +14,6 @@ const IDLE: AnalysisRunState = {
   error: null,
 };
 
-// Module-level state keeps an in-flight analysis alive when its panel
-// unmounts, so switching tabs or tickers never cancels or hides the run.
 const states = new Map<string, AnalysisRunState>();
 const listeners = new Set<() => void>();
 const refreshHandlers = new Set<() => void>();

@@ -2,22 +2,16 @@ import type { DashboardLens, Holding, RefreshAttention } from "@/lib/types";
 import { findETF, type ETFReading } from "./etf-data";
 import { combinedHoldingPnl, finite, groupHoldings, holdingTechnical, holdingValuation, isFundHolding, type HoldingGroup } from "./holding-groups";
 
-/** One reading that crossed an attention threshold for a held security. */
 export type AttentionFact = { kind: "score" | "rsi" | "upside" | "loss" | "tracking"; value: number; severity: number };
 
-/** Account data that stopped arriving: the overview says so before any figure. */
 export type AttentionItem =
   | { kind: "refresh"; scope: "accounts" | "performance"; minutes: number; failures: number }
   | { kind: "stale"; hours: number };
 
-/** A held security whose readings crossed a threshold; the holdings table marks the affected cells. */
 export type HoldingSignal = { ticker: string; facts: AttentionFact[]; href: string; severity: number };
 
-/** Cap flagged holdings across both asset classes; keep all their crossed readings. */
 export const SIGNAL_LIMIT = 4;
-/** Where a reading starts to deserve a flag, inclusive. Score and RSI are points; upside and loss are shares. */
 export const THRESHOLD = { score: 30, rsiHigh: 75, rsiLow: 25, upside: -0.2, loss: -0.2, trackingPp: -0.50 } as const;
-/** Broker data normally refreshes every few minutes; six hours means updates stopped. */
 export const STALE_AFTER_MS = 6 * 60 * 60 * 1000;
 
 function factsFor(
@@ -60,10 +54,6 @@ function hrefFor(ticker: string, lead: AttentionFact) {
   return lead.kind === "upside" ? base + "&view=valuation" : base + "&view=technical&technicalView=data";
 }
 
-/**
- * Data problems that deserve a look before any figure: repeated update
- * failures, then account data that stopped arriving.
- */
 export function attentionItems({
   brokerAsOf,
   refresh,
@@ -74,8 +64,6 @@ export function attentionItems({
   now: number;
 }): AttentionItem[] {
   const items: AttentionItem[] = [];
-  // One actionable link for a full-sync outage, even if it also broke the
-  // downstream performance job. A performance success cannot hide that outage.
   const issue = refresh?.issues?.find((item) => item.scope === "accounts") ?? refresh?.issues?.[0];
   if (issue) {
     const elapsed = Date.parse(refresh!.checkedAt) - Date.parse(issue.failingSince);
@@ -88,11 +76,6 @@ export function attentionItems({
   return items;
 }
 
-/**
- * Rank securities by signal severity across both asset classes. Readings merge
- * per ticker across accounts; each flagged holding keeps every crossed reading.
- * Its link opens the lens for its strongest reading.
- */
 export function holdingSignals({
   holdings,
   technical,

@@ -81,8 +81,6 @@ def _new_credential_service(state_root: Path) -> str:
     """Return a stable namespace choice for a newly initialized state root."""
 
     if state_root == default_state_root().expanduser().resolve():
-        # Preserve the historical namespace for the one conventional local
-        # installation. Custom state roots are independent installations.
         return DEFAULT_CREDENTIAL_SERVICE
     return f"{DEFAULT_CREDENTIAL_SERVICE}.{secrets.token_hex(16)}"
 
@@ -106,10 +104,6 @@ def _bootstrap_defaults(
         "TRADING_MAX_ALLOWED_ORIGINS": ("http://127.0.0.1:3413,http://localhost:3413"),
         "TRADING_MAX_LLM_PROVIDER": "fake",
         "TRADING_MAX_LLM_MODEL": DEFAULT_OPENAI_MODEL,
-        # Build the security catalog incrementally on a new workstation.  A
-        # later refresh reuses durable records and advances through deferred
-        # ETF constituents instead of blocking first-run onboarding on the
-        # entire look-through universe.
         "TRADING_MAX_SECURITY_PROFILE_REQUEST_BUDGET": "48",
         "TRADING_MAX_NIGHTLY_ENABLED": "false",
         "TRADING_MAX_INTRADAY_ENABLED": "false",
@@ -136,8 +130,6 @@ def setup(state_root: Path) -> int:
         credential_service=credential_service,
     )
     values = {**defaults, **existing}
-    # The two sides authenticate with one internal token. If either key was
-    # missing, fill it without changing an explicitly configured existing one.
     values.setdefault("TRADING_MAX_API_TOKEN", token)
     values.setdefault("PORTFOLIO_BACKEND_TOKEN", token)
     if values != existing:
@@ -189,11 +181,6 @@ def _migration_versions(database_path: Path) -> list[str]:
             metadata.st_ctime_ns,
         )
 
-    # SQLite mode=ro can still create -wal/-shm files in a writable state
-    # directory. immutable=1 avoids that but ignores uncheckpointed WAL data.
-    # A private diagnostic copy lets SQLite read that WAL without modifying
-    # the installation. Fail closed if a writer changes either input while
-    # the copy is being made.
     wal_path = database_path.with_name(f"{database_path.name}-wal")
     journal_path = database_path.with_name(f"{database_path.name}-journal")
     paths = (database_path, wal_path, journal_path)
@@ -202,8 +189,6 @@ def _migration_versions(database_path: Path) -> list[str]:
         if before[journal_path] is not None and before[journal_path][1] > 0:
             raise _InspectionLimited("an active rollback journal prevents a read-only schema check")
         if before[wal_path] is None or before[wal_path][1] == 0:
-            # No uncheckpointed frames exist. Validate the observation after
-            # querying so a concurrent writer cannot silently invalidate it.
             versions = _read_migration_versions(database_path, immutable=True)
             if before != {path: signature(path) for path in paths}:
                 raise _InspectionLimited(

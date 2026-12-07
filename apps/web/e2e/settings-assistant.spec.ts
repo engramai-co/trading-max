@@ -224,7 +224,6 @@ for (const locale of ["en", "zh"] as const) {
       await expect(confirm).toHaveCSS("border-top-width", "1px");
       await expect(confirm).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       await confirmation.getByRole("button", { name: locale === "en" ? "Cancel" : "取消", exact: true }).click();
-      // Check the opening frame deterministically, even on a busy device.
       await page.addStyleTag({ content: ".mx-tabs ~ * { animation-delay: 60s !important; animation-fill-mode: backwards !important; }" });
       for (const reducedMotion of ["reduce", "no-preference"] as const) {
         await page.emulateMedia({ reducedMotion, colorScheme });

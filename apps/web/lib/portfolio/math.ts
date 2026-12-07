@@ -1,4 +1,3 @@
-/** Missing observations stay missing; they never reset the previous high. */
 export function drawdowns(
   values: Array<number | null>,
   compounded = false,

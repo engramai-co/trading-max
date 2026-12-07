@@ -27,8 +27,6 @@ class SnapshotFlowDiagnostics:
             except (OSError, TypeError, ValueError, ArtifactIntegrityError):
                 return SnapshotFlowVerification()
             if manifest is None:
-                # ArtifactStore also returns None for an invalid latest pointer.
-                # Only an absent pointer means this installation has no snapshot.
                 try:
                     self.store.immutable_snapshots.latest_path.stat()
                 except FileNotFoundError:
@@ -39,8 +37,6 @@ class SnapshotFlowDiagnostics:
             if self._cached is not None and self._cached.flow_snapshot_run_id == manifest.run_id:
                 return self._cached.model_copy()
             result = self._read(manifest)
-            # Cache only a successful immutable read. Missing/corrupt files may
-            # be restored without changing the manifest, so retry those reads.
             if result.flow_verification_status == "available":
                 self._cached = result
             return result
@@ -72,8 +68,6 @@ class SnapshotFlowDiagnostics:
                 flows.append(CashFlowTimeline(payload))
         except (OSError, TypeError, ValueError, ArtifactIntegrityError):
             return unavailable
-        # Match the dashboard's effective flowStatus: newer reconciled flow
-        # artifacts can verify an older raw anchor that still says unverified.
         unverified = sum(
             point.flow_status != "verified"
             and (

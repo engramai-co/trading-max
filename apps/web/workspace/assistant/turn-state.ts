@@ -63,9 +63,7 @@ export function failureCode(message: string, httpStatus?: number): string {
   try {
     const code = JSON.parse(message).detail?.code;
     if (typeof code === "string" && /^[a-z_]{1,64}$/.test(code)) return code;
-  } catch {
-    // Non-JSON error bodies use the HTTP status fallback.
-  }
+  } catch {}
   if (/^[a-z_]{1,64}$/.test(message) && (httpStatus ?? 200) < 400) return message;
   if (httpStatus === 429) return "provider_rate_limited";
   if (httpStatus === 409) return "assistant_busy";
@@ -201,12 +199,10 @@ export function settleTurnAttempt(
   return finishTurn(store, attemptId, announcement, assistantMessage, snapshotId);
 }
 
-/** Restore the submitted prompt only when the composer is still untouched. */
 export function shouldRestoreDraftOnStop(currentDraft: string, edited = false): boolean {
   return !edited && currentDraft.length === 0;
 }
 
-/** Group consecutive assistant parts with their preceding user turn. */
 export function pairConversationTurns(messages: UIMessage[]): ConversationExchange[] {
   const turns = displayTurns(messages);
   const exchanges: ConversationExchange[] = [];

@@ -20,7 +20,6 @@ test("indeterminate first sync keeps its native progress cycle under reduced mot
   await expect(progress).toBeVisible();
   await expect(progress).not.toHaveAttribute("value");
 
-  // Browser CSSOM exposes the authored vendor rules even when computed style cannot read the internal progress fill.
   const pseudo = browserName === "firefox" ? "::-moz-progress-bar" : "::-webkit-progress-value";
   for (const [reducedMotion, duration] of [["no-preference", "1.5s"], ["reduce", "10s"]] as const) {
     await page.emulateMedia({ reducedMotion });
@@ -116,7 +115,6 @@ for (const trigger of ["retry", "reconnect"] as const) {
     if (trigger === "retry") {
       await retry.click();
     } else {
-      // Reconnect is automatic. Observe it separately from the manual retry callback.
       await context.setOffline(true);
       await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
       await context.setOffline(false);

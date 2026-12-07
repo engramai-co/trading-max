@@ -208,7 +208,6 @@ def test_full_refresh_never_falls_back_to_an_older_snapshot(tmp_path: Path) -> N
 def test_window_attribution_rebuilds_missing_openings_from_raw_snapshots(
     tmp_path: Path,
 ) -> None:
-    # The opening on 28 October exists only as a raw broker snapshot.
     _write_snapshot(tmp_path, "invest", "100", fetched_at="2026-10-28T00:10:00Z")
     _write_snapshot(tmp_path, "isa", "200", fetched_at="2026-10-28T00:10:00Z")
     _write_snapshot(tmp_path, "invest", "110", fetched_at="2026-11-03T15:00:00Z")
@@ -242,7 +241,6 @@ def test_window_attribution_rebuilds_missing_openings_from_raw_snapshots(
 def test_day_attribution_waits_for_an_account_still_on_an_earlier_trading_day(
     tmp_path: Path,
 ) -> None:
-    # The ISA has reached Monday; the invest account's latest snapshot is Friday's.
     _write_snapshot(tmp_path, "invest", "100", fetched_at="2026-11-06T16:00:00Z")
     _write_snapshot(tmp_path, "isa", "200", fetched_at="2026-11-09T08:00:00Z")
     artifacts = ContentAddressedArtifactStore(tmp_path / "artifacts")

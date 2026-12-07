@@ -22,8 +22,6 @@ DAILY_BRIEF_LIMIT = 12
 
 
 class Selection(BaseModel):
-    # The model selects the most relevant observations. Each figure, wording and
-    # source travel together and cannot be rewritten into a different claim.
     indices: list[int] = Field(min_length=2, max_length=4)
 
 
@@ -37,7 +35,6 @@ class Restatement(BaseModel):
 
 
 class Restatements(BaseModel):
-    # Each line restates one numbered source sentence. Its English text stays the source's own.
     items: list[Restatement] = Field(min_length=2, max_length=4)
 
 
@@ -174,8 +171,6 @@ class ReadingService:
             tools = role.reader(deps, context)
             version = deps.snapshot_id
             as_of = deps.manifest.created_at if deps.manifest else None
-            # A material-data digest belongs to the displayed statements or estimates.
-            # A scheduled digest for a previous revision cannot describe a new result.
             material = role.data_version is not None and (not latest or match_data_version)
             if not latest and role.record_anchor:
                 anchor = await asyncio.to_thread(role.record_anchor, tools, context)
@@ -285,7 +280,6 @@ class ReadingService:
             ):
                 emitted: list[ReadingLine] = []
                 async for partial in stream.stream_output():
-                    # Only send complete, valid tool-backed lines to the browser.
                     complete = _chosen(role, facts, _settled(role, partial))
                     if complete is not None and complete != emitted:
                         if not permitted():

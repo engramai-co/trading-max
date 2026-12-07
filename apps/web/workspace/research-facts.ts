@@ -43,7 +43,6 @@ export const metricNames: Record<string, [string, string]> = {
 
 export type EvidenceRef = components["schemas"]["EvidenceRef"];
 
-// Provider statement rows the backend reads, keyed back to the metric they feed.
 const evidenceRows: Record<string, string> = {
   "Total Revenue": "revenue",
   "Operating Revenue": "revenue",
@@ -59,7 +58,6 @@ const evidenceSources: Record<string, string> = {
   "yahoo-finance-financials": "Yahoo Finance",
 };
 
-/** One readable row per input instead of one raw provider path per quarter. */
 export function evidenceGroups(evidence: EvidenceRef[]) {
   const groups = new Map<string, { metric: string; source: string; links: { url: string; date: string | null }[] }>();
   for (const ref of evidence) {

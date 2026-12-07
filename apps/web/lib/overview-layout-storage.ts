@@ -38,7 +38,6 @@ const layoutBounds = {
   ranges: PORTFOLIO_RANGES as readonly string[],
 };
 
-/** This function is embedded in the head script too. Pass all dependencies explicitly. */
 function validateLayout(raw: string | null | undefined, bounds: typeof layoutBounds): OverviewLayout | undefined {
   if (!raw || raw.length > bounds.length) return;
   try {
@@ -50,7 +49,6 @@ function validateLayout(raw: string | null | undefined, bounds: typeof layoutBou
     if (count > bounds.rows) return;
     const { ledger, ledgerWidth, reading, sectors, brief } = layout;
     const size = (value: number, max: number) => Number.isFinite(value) && value > 0 && value <= max;
-    // Allow for wrapped rows at enlarged text sizes and a fixed amount for headings and the donut.
     const maxLedger = Math.min(bounds.ledgerCeiling, bounds.ledgerBase + bounds.ledgerPerRow * count);
     const valid: OverviewLayout = { rows: { stocks, funds } };
     if (dateTagged !== undefined && Number.isSafeInteger(dateTagged) && dateTagged > 0 && dateTagged <= count) {
@@ -81,14 +79,12 @@ export function parseOverviewLayout(raw: string | null | undefined) {
   return validateLayout(raw, layoutBounds);
 }
 
-/** Shared with the head script. Limit the cache to the current workspace's 30 supported keys. */
 function prepareStorage(
   storage: Storage, legacy: Storage | undefined, prefix: string, workspace: string, previousWorkspace: string, key: string | undefined,
   validate: typeof validateLayout, bounds: typeof layoutBounds, generationSuffix: string,
 ) {
   const belongs = (name: string, owner = workspace) => name.startsWith(owner) &&
     /^(total|invest|isa):(zh|en):(narrow-phone|phone|tablet|compact|desktop)$/.test(name.slice(owner.length));
-  // Counts are independent of the old spacing. The current ledger probe recalculates dimensions.
   const migrateRows = (source: Storage) => {
     for (const name of Object.keys(source)) {
       if (!belongs(name, previousWorkspace)) continue;
@@ -101,14 +97,11 @@ function prepareStorage(
   };
   migrateRows(storage);
   if (legacy) {
-    try { migrateRows(legacy); } catch {
-      // Continue clearing outdated entries if tab storage is unavailable.
-    }
+    try { migrateRows(legacy); } catch {}
   }
   for (const name of Object.keys(storage)) {
     const layoutKey = name.endsWith(generationSuffix) ? name.slice(0, -generationSuffix.length) : name;
     if (!name.startsWith(prefix) || belongs(layoutKey)) continue;
-    // Later tabs may still have v2 session rows from before a confirmed clear.
     if (name !== layoutKey && belongs(layoutKey, previousWorkspace)) {
       const target = workspace + name.slice(previousWorkspace.length);
       const generation = storage.getItem(name);
@@ -126,9 +119,7 @@ function prepareStorage(
         }
         legacy.removeItem(name);
       }
-    } catch {
-      // Continue reading persisted entries if tab storage is unavailable.
-    }
+    } catch {}
   }
   if (key === undefined) return;
   const raw = storage.getItem(key);
@@ -155,7 +146,6 @@ export function prepareOverviewLayoutStorage(workspace: string, key: string) {
     validateLayout, layoutBounds, OVERVIEW_LAYOUT_GENERATION_SUFFIX);
 }
 
-/** Apply the same persistent layout the Overview will read after hydration. */
 export function overviewLayoutInitScript(scope: string) {
   if (!/^[a-f0-9]{64}$/.test(scope)) return "";
   const config = JSON.stringify({

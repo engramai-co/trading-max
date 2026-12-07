@@ -10,7 +10,6 @@ import {
 
 export const ASSISTANT_MAX_REQUEST_BYTES = 1_000_000;
 const FORWARDED_QUERY = ["page", "tz", "format"] as const;
-// Forward stream framing and the workspace publication pinned by the API.
 const FORWARDED_RESPONSE_HEADERS = [
   "content-type", "x-vercel-ai-ui-message-stream", "x-assistant-snapshot-id",
 ] as const;
@@ -41,10 +40,6 @@ async function boundedBody(
   return body;
 }
 
-/**
- * Pass the assistant's event stream through untouched: no buffering, no
- * compression. Closing the browser request aborts the backend run.
- */
 export async function proxyAssistantChat(request: Request, path = "/v1/assistant/chat"): Promise<Response> {
   const incoming = new URL(request.url);
   const query = new URLSearchParams();

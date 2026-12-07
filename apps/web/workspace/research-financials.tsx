@@ -47,7 +47,6 @@ import { SelectPicker } from "./picker";
 
 let bridgeLabelContext: CanvasRenderingContext2D | null | undefined;
 
-/** Use the canvas font to decide whether a complete amount fits in its label space. */
 function fitsBridgeLabel(text: string, font: string, available: number) {
   bridgeLabelContext ??= document.createElement("canvas").getContext("2d");
   if (!bridgeLabelContext) return false;
@@ -65,11 +64,9 @@ export function FinancialWorkbench({
 }: {
   data: ResearchLensSnapshot;
   initialMode?: string;
-  /** The route's listing, which also requests the complete statements. */
   ticker?: string;
   revision?: string | null;
   preview?: boolean;
-  /** The earnings brief opens the page, ahead of the reporting-period controls. */
   earningsBrief?: ReactNode;
 }) {
   const t = useCopy();
@@ -93,7 +90,6 @@ export function FinancialWorkbench({
         </Panel>
       </>
     );
-  // Segments read the same parameter and keep an annual view when TTM is selected.
   const frequency = [
     "annual",
     "quarterly",
@@ -165,7 +161,6 @@ export function FinancialWorkbench({
   const activeDetail =
     detail ??
     (params.get("fact") ? (selected(params.get("fact")!) ?? null) : null);
-  // Readings name the period as the axis does; the panel carries the currency once.
   const lineChart = ratio || chart === "shares";
   const historyColours = [colours.brand, colours.secondary, colours.accent];
   const historyKey = (line: number): ReadingKey => ({ colour: historyColours[line], kind: lineChart ? "line" : "bar" });
@@ -179,14 +174,12 @@ export function FinancialWorkbench({
       const [lead, ...rest] = chartMetrics.map((key, line) => ({ label: label(key), value: historyValue(get(at.id, key)?.value), key: historyKey(line) }));
       return { time: at.label, primary: lead, groups: [rest] };
     },
-    // Lines get a dot where they are read; a bar is already marked by the cursor band.
     marks: lineChart ? (index) => chartMetrics.flatMap((key, line) => {
       const value = periods[index] ? get(periods[index].id, key)?.value : null;
       return value == null ? [] : [{ value, colour: historyColours[line] }];
     }) : undefined,
     latest: periods.length ? historyValue(get(periods.at(-1)!.id, chartMetrics[0])?.value) : "—",
   };
-  // The point reader and the records keep all steps when the labels need more room.
   const bridgeAmount = (amount: number, total: boolean, exact = false) => {
     const value = exact ? number(amount, 2) : chartNumber(amount, locale);
     return (!total && amount > 0 ? "+" : "") + minus(value);
@@ -220,7 +213,6 @@ export function FinancialWorkbench({
       return {
         time: at.label,
         primary: { value: value == null ? "—" : shown(value) },
-        // A supporting row stays in ink; only the step's own amount takes a tone.
         groups: changeText ? [[{ label: t("较上期", "vs previous"), value: changeText }]] : undefined,
       };
     },
@@ -235,7 +227,6 @@ export function FinancialWorkbench({
     balance: t("资产负债表", "Balance sheet"),
     cash: t("现金流量表", "Cash flow statement"),
   };
-  // Statements need a complete period; the other sections read their own records.
   const sections = period
     ? financialSections
     : financialSections.filter(([id]) => !(id in statementTitles));
@@ -295,7 +286,6 @@ export function FinancialWorkbench({
             <h2>{t("经营分析", "Operating analysis")}</h2>
             <Panel
               className="mx-period-summary [&>.mx-panel-heading]:mb-2 [&>.mx-panel-heading]:flex-row [&>.mx-panel-heading]:justify-end phone-viewport:[&>.mx-panel-heading]:mb-[var(--mx-space-heading)]"
-              // The period picker above already shows the period; the heading keeps it for assistive technology.
               title={<span className="sr-only">{period.label}</span>}
               action={
                 <span className={researchUnitClass}>
@@ -307,7 +297,6 @@ export function FinancialWorkbench({
                 {["revenue", "revenueGrowth", "netMargin", "freeCashflow"].map((key) => {
                   const value = selected(key)?.value ?? null;
                   const revenue = selected("revenue")?.value ?? null;
-                  // Each figure carries the comparison that gives it meaning.
                   const note =
                     key === "revenue" && previous && prior(key) != null
                       ? t("上期 ", "Prior ") + format(get(previous.id, key))
@@ -512,7 +501,6 @@ export function FinancialWorkbench({
                 </Disclosure>
               </Panel>
               {bridge.length > 0 && (
-                // The summary above carries the currency once; each step's reading adds its share of revenue.
                 <ChartRecords>
                 <Panel title={t("从营收到净利润", "Revenue to net income")}
                   action={<ChartRecordsTrigger label={t("查看各步读数", "Values by step")} placement="heading" />}>
@@ -563,7 +551,6 @@ export function FinancialWorkbench({
                             const narrow = api.getWidth() <= 540;
                             const endpoint = i === 0 || i === bridge.length - 1;
                             const font = api.font({ fontSize: 12, fontFamily: FONT_STACK });
-                            // Give isolated endpoint labels more room without clipping a number.
                             const room = band * (narrow ? 1.8 : 1) - 4;
                             const showLabel = (!narrow || endpoint) && fitsBridgeLabel(amountLabel, font, room);
                             return {
@@ -585,7 +572,6 @@ export function FinancialWorkbench({
                                         : c.positive,
                                   },
                                 },
-                                // Keep every value in the point reader and records when narrow.
                                 ...(showLabel ? [{
                                   type: "text" as const,
                                   style: {
@@ -782,7 +768,6 @@ export function FinancialWorkbench({
   );
 }
 
-/** Every reported row loads as the reader approaches it, or at once when a link opens it. */
 function CompleteStatements({ ticker, revision, preview, frequency }: {
   ticker: string;
   revision?: string | null;

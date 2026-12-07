@@ -384,7 +384,6 @@ for (const language of ["zh","en"]) for (const theme of ["light","dark"] as cons
     await expect(plot).toHaveCSS("overflow-y", "hidden");
     await expect(page.locator(".mx-event-track button").filter({hasText:"B"})).not.toHaveClass(/mx-track-moment/);
     await track.click(); await expect(card.locator(".mx-reading-line")).toHaveCount(2);
-    // Reopening rechecks the saved reading against its retained publication.
     expect(reads.filter(r=>r==="key-moment")).toHaveLength(2);
     await card.locator(".mx-reading-actions button").first().click();
     const composer = page.locator(".mx-assistant-composer textarea");
@@ -443,7 +442,6 @@ for (const language of ["zh","en"]) for (const theme of ["light","dark"] as cons
     await page.goto("/research?ticker=SYNT&view=fundamentals");
     await expect(digest.locator(".mx-digest-toggle")).toHaveAttribute("aria-expanded","true");
     await expect(digest).toBeVisible();
-    // Without statements the brief still opens the lens, above its empty state.
     expect(await digest.evaluate(el => el === el.parentElement?.firstElementChild)).toBe(true);
     await shot("financials");
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(isMobile?390:1440);
@@ -933,7 +931,6 @@ for (const theme of ["light", "dark"] as const) {
     await expect(english).toHaveAttribute("lang", "en");
     const trigger = page.getByRole("button", {name:"✦ 中文摘要"});
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
-    // Nothing is written until the summary is asked for.
     expect(summaries).toEqual([]);
     if (process.env.ASSISTANT_SCREENSHOTS) {
       await trigger.scrollIntoViewIfNeeded();
@@ -975,7 +972,6 @@ for (const theme of ["light", "dark"] as const) {
     await profile(page);
     await page.goto("/research?ticker=SYNT");
     await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", theme);
-    // The two-sentence excerpt does not contain the third sentence.
     await expect(page.locator(".mx-business-excerpt")).not.toContainText("Exampleton");
     await page.getByRole("button", {name:"✦ 中文摘要"}).click();
     const reading = page.locator(isMobile ? ".mx-reading-sheet" : ".mx-inline-reading");
@@ -988,7 +984,6 @@ for (const theme of ["light", "dark"] as const) {
     await expect(sentence).toBeInViewport();
     await expect(page.locator("#main-content")).not.toContainText("12 markets");
     if (isMobile) {
-      // Following the citation leaves the sheet, its backdrop and its focus trap.
       await expect(page.locator(".mx-reading-sheet")).toHaveCount(0);
       await expect(page.locator(".tm-drawer-backdrop")).toHaveCount(0);
     }

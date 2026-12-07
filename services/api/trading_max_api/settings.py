@@ -110,7 +110,6 @@ class SettingsRepository:
         self.database = SqliteDatabase(data_root / "trading_max.db", migrations_dir=MIGRATIONS)
         self._assistant_access = CancellationToken()
         self._background_access = CancellationToken()
-        # Dispatch reads one row without waiting for a writer or sharing its transaction.
         self._dispatch_reader = sqlite3.connect(
             self.database.path.as_uri() + "?mode=ro",
             uri=True,
@@ -522,7 +521,6 @@ class SettingsRepository:
         previous.cancel()
 
     def _cancel_assistant_access(self) -> None:
-        # Called under the same writer lock as the preferences and integration changes.
         self._cancel_background_access()
         previous, self._assistant_access = self._assistant_access, CancellationToken()
         previous.cancel()
@@ -640,8 +638,6 @@ class SettingsRepository:
                     else None
                 )
                 if requires_connection:
-                    # A tested explicit complex model can keep the consented provider
-                    # usable while its quick model is unavailable.
                     available_route = (
                         complex_route
                         if effective_route_id == previous.route
@@ -954,8 +950,6 @@ class SettingsRepository:
         )
         with ExitStack() as completion, transaction as connection:
             if publish is not None:
-                # Enter only after SQLite admits this writer. Keep publication
-                # serialized with cancellation until the transaction commits.
                 completion.enter_context(publish)
             previous = connection.execute(
                 "SELECT * FROM integration_settings WHERE integration_id = ?",
@@ -975,7 +969,6 @@ class SettingsRepository:
                 and previous["credential_ref"] == (credential_ref or integration_id)
                 and previous["credential_fingerprint"] == credential_fingerprint
             ):
-                # A second tested model shares the existing destination and credentials.
                 previous_models = json.dumps(
                     [saved for saved in self._summary(previous).assistant_models if saved != model]
                 )
@@ -1010,7 +1003,6 @@ class SettingsRepository:
                 ),
             )
             if spec is not None and spec.local:
-                # A replacement endpoint needs fresh consent even if the model ID stays the same.
                 connection.execute(
                     """UPDATE assistant_preferences SET enabled = 0, accepted_consent_revision = NULL,
                        accepted_destination = NULL, accepted_at = NULL

@@ -1,6 +1,5 @@
 import { proxyToBackend } from "@/lib/backend-proxy";
 export const dynamic = "force-dynamic";
-/** The dated analyst-estimate archive for one listing, oldest first. */
 export async function GET(
   request: Request,
   context: { params: Promise<{ ticker: string }> },

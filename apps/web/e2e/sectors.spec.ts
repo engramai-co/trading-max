@@ -7,7 +7,6 @@ import { devices, expect, test, webkit, type Locator, type Page } from "@playwri
 import { backendFixture } from "../tests/loading/fixtures";
 import { installProbe, scenarios, type Sample } from "../tests/loading/milestones";
 
-// Entirely synthetic market data: invented tickers, weights and moves.
 const SECTORS: Array<[string, string, number, number]> = [
   ["45", "Information Technology", 0.31, 0.0145],
   ["40", "Financials", 0.13, -0.0059],
@@ -60,7 +59,6 @@ function fixture(code = "us", now = Date.now()) {
     const members = Array.from({ length: 6 }, (_, member) => ({
       symbol: "SYN" + key + member,
       name: "SYNTHETIC COMPANY " + key + member,
-      // The last member has no industry group, so each sector also lists "Other".
       subgroup: member === 5 ? "" : key + (!oneIndustry && member % 2 ? "20" : "10"),
       change: change + (member - 2.5) * 0.004,
       weight: weight / 6,
@@ -141,7 +139,6 @@ async function open(page: Page) {
   });
   await page.route("**/api/backend/sectors**", async (route) => {
     const code = new URL(route.request().url()).searchParams.get("market") ?? "us";
-    // Hong Kong answers slowly, so a switch can be watched mid-flight.
     if (code === "hk") await new Promise((resolve) => setTimeout(resolve, 800));
     await route.fulfill({ json: fixture(code) });
   });
@@ -204,7 +201,6 @@ test.describe("sector map", () => {
     await expect(selected).toHaveAttribute("data-key", "45");
     await expect(page.locator(".mx-sector-detail h2")).toHaveText(/信息技术|Information Technology/);
     await selected.focus();
-    // At the top-left edge, pressing ArrowLeft or a modified arrow must not trap navigation or change selection.
     const edgeHandled = await selected.evaluate((el) => {
       const ev = new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true });
       el.dispatchEvent(ev);
@@ -216,7 +212,6 @@ test.describe("sector map", () => {
     await page.keyboard.press("ArrowRight");
     await expect(map.locator('.mx-sector-block[aria-pressed="true"]')).not.toHaveAttribute("data-key", "45");
     await expect(map.locator(".mx-sector-block:focus")).toHaveAttribute("aria-pressed", "true");
-    // Forced colours must keep a real keyboard focus outline on treemap tiles (not box-shadow-only).
     await page.emulateMedia({ forcedColors: "active" });
     const focusOutline = await map.locator(".mx-sector-block:focus").evaluate((el) => {
       const style = getComputedStyle(el);
@@ -228,10 +223,8 @@ test.describe("sector map", () => {
     await map.locator('[data-key="30"]').click();
     await expect(page.locator(".mx-sector-detail h2")).toHaveText(/日常消费品|Consumer Staples/);
     await expect(page).toHaveURL(/sector=30/);
-    // A tile click opens its industry group in the detail.
     await map.locator('[data-key="45"] [data-subgroup="4510"]').click();
     await expect(page.locator('.mx-sector-subgroup[aria-expanded="true"]')).toHaveCount(1);
-    // So does the "Other" tile, whose key is empty.
     await map.locator('[data-key="45"] [data-subgroup=""]').click();
     await expect(page.locator('.mx-sector-subgroup[aria-expanded="true"]')).toHaveText(/其他|Other/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -255,18 +248,15 @@ test.describe("sector map", () => {
     let served = 0;
     await page.route("**/api/backend/sectors**", async (route) => {
       served += 1;
-      // The first answer arrives; every later refresh fails.
       if (served === 1) await route.fulfill({ json: fixture("us") });
       else await route.fulfill({ status: 503, json: { detail: "synthetic outage" } });
     });
     await page.clock.install();
     await page.goto("/sectors?market=us");
     await expect(page.locator(".mx-sector-block")).toHaveCount(11);
-    // Selecting a sector names the market in the URL; the board it came from stays.
     await page.locator('.mx-sector-map [data-key="30"]').click();
     await expect(page).toHaveURL(/market=us/);
     await expect(page.locator(".mx-sector-block")).toHaveCount(11);
-    // The next minute's refresh fails (with its one retry); the board stays and the clock says so.
     await page.clock.runFor(65_000);
     await page.clock.runFor(5_000);
     await expect(page.locator(".mx-sectors-clock")).toContainText(/刷新失败|Refresh failed/);
@@ -281,7 +271,6 @@ test.describe("sector map", () => {
       const code = new URL(route.request().url()).searchParams.get("market") ?? "us";
       if (code === "hk" && !hongKongUp) await route.fulfill({ status: 503, json: { detail: "synthetic outage" } });
       else {
-        // Hong Kong's recovery is held back so the retry can be watched in flight.
         if (code === "hk") await held;
         await route.fulfill({ json: fixture(code) });
       }
@@ -292,12 +281,10 @@ test.describe("sector map", () => {
     await selectMarket(page, /港股|Hong Kong/, true);
     const retry = page.locator(".mx-sectors-retry");
     await expect(retry).toBeVisible();
-    // The US board stays, under its own name, and the switch says so.
     await expect(page.locator(".mx-sector-map")).toHaveAttribute("aria-label", /美股|US/);
     await expect(markets.getByRole("button", { name: /美股|US/ })).toHaveAttribute("aria-pressed", "true");
     hongKongUp = true;
     await retry.click();
-    // While the retry is in flight the fallback stays, and asking again waits for it.
     await expect(retry).toHaveAttribute("aria-disabled", "true");
     await expect(page.locator(".mx-sector-map")).toHaveAttribute("aria-label", /美股|US/);
     await expect(page.locator(".mx-sector-block")).toHaveCount(11);
@@ -316,10 +303,8 @@ test.describe("sector map", () => {
     await page.goto("/sectors?market=us");
     const rows = page.locator(".mx-sector-list > li");
     await expect(rows).toHaveCount(11);
-    // A link into a Hong Kong sector arrives while Hong Kong is unavailable.
     await page.evaluate(() => window.history.pushState(null, "", "/sectors?market=hk&sector=45"));
     await expect(page.locator(".mx-sectors-retry")).toBeVisible();
-    // The US list stays, with the market switch, rather than opening a US sector under the link's name.
     await expect(page.locator(".mx-sector-detail")).toHaveCount(0);
     await expect(rows).toHaveCount(11);
     await expect(page.getByRole("combobox", { name: /^(市场|Market)$/ })).toHaveValue(/美股|US/);
@@ -339,18 +324,15 @@ test.describe("sector map", () => {
     await page.locator(".mx-sector-back").tap();
     await expect(rows).toHaveCount(11);
     await expect(rows.first().getByRole("link")).toBeFocused();
-    // Forward reopens the sector, and the page's Back still returns to the list behind it.
     await page.goForward();
     await expect(page.locator(".mx-sector-detail h2")).toHaveText(/信息技术|Information Technology/);
     await page.locator(".mx-sector-back").tap();
     await expect(rows).toHaveCount(11);
     await expect(page).not.toHaveURL(/sector=/);
-    // The browser's Back also returns focus to the row that opened the sector.
     await rows.nth(2).getByRole("link").tap();
     await expect(page.locator(".mx-sector-detail h2")).toBeFocused();
     await page.goBack();
     await expect(rows.nth(2).getByRole("link")).toBeFocused();
-    // The focus target is spent: switching markets afterwards moves focus nowhere.
     await selectMarket(page, /英股|UK/);
     await expect(page.locator(".mx-sector-list a:focus")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -373,7 +355,6 @@ test.describe("sector map", () => {
     await expect(tile).toHaveAttribute("data-trigger-disabled", "");
     await expect(page.getByRole("tooltip")).toHaveCount(0);
 
-    // Narrowing below the label fit width enables the tooltip without remounting the button or dropping focus.
     await page.setViewportSize({ width: 820, height: 640 });
     await expect(tile).not.toHaveAttribute("data-trigger-disabled");
     await expect(tile).toBeFocused();
@@ -789,7 +770,6 @@ test.describe("market index layer", () => {
     await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", colorScheme);
     if (!mobile) {
       await expect(china).toHaveAccessibleName(/2.3%/);
-      // Overview sector/world tiles keep a real keyboard focus outline in forced colours.
       await page.emulateMedia({ forcedColors: "active" });
       await china.focus();
       await page.keyboard.press("Tab");
@@ -803,7 +783,6 @@ test.describe("market index layer", () => {
       expect(outline.style).not.toBe("none");
       expect(outline.width).toBeGreaterThanOrEqual(2);
       await page.emulateMedia({ forcedColors: "none" });
-      // The map can finish measuring after the pointer arrives and move another block under it; hover again then.
       await expect(async () => {
         await china.hover();
         await expect(page.getByRole("tooltip")).toContainText(/沪深 300|CSI 300/, { timeout: 1500 });
@@ -944,9 +923,7 @@ test.describe("market index layer", () => {
     await expect(page.locator(".mx-index-legend strong")).toHaveCount(2);
     await expect(page.locator(".mx-index-legend strong").first()).toContainText("%");
     await page.getByRole("button", { name: "GBP", exact: true }).click();
-    // The chart help names the displayed series; it keeps USD until the GBP history arrives.
     const basis = page.locator(".mx-index-history").getByRole("button", { name: /指数数据与口径|Index data and basis/ });
-    // Phones read help in a bottom sheet, wider windows in a popover.
     const seriesLine = page.locator(":is(.mx-help-popover, .mx-help-sheet) .mx-help-body p").first();
     await basis.click();
     await expect(seriesLine).toHaveText(/· USD$/);
@@ -1002,14 +979,12 @@ test.describe("market index layer", () => {
       .and(page.locator('a[href*="/sectors"]')).click();
     await expect(page).toHaveURL(/market=ch&index=smi/);
     await expect(page.getByRole("heading", { name: /瑞士市场指数|SMI/ })).toBeVisible();
-    // One research entry per Markets view: the selected index's title row, not a link under every card.
     await expect(page.locator('.mx-index-detail a[href="/research?type=index&index=smi"]')).toHaveAccessibleName(/查看研究|View research/);
     await expect(page.locator('a[href^="/research?type=index"]')).toHaveCount(1);
     expect(requests).toBe(0);
   });
 
   test("Global keeps Retry on one line beside an unavailable contribution estimate", async ({ page }) => {
-    // Without a residual there is no estimate: the explanation fills the row and Retry must not shrink.
     await mockIndices(page, { global: { ...globalFixture, residual: null } });
     await page.goto("/sectors?market=global");
     const status = page.locator(".mx-global-ranking .mx-global-status");
@@ -1041,7 +1016,6 @@ test.describe("market index layer", () => {
     await expect(panel.locator(".mx-global-lead")).toContainText(/部分报价不可用|Partial quote coverage/);
     await expect(ranking).toContainText(/汇率与其他|Currency and other/);
     await expect(page.locator(".mx-index-global .mx-index-stamp")).toContainText(/已收盘|Closed/);
-    // A finished day is named by its MSCI date alone; the publication clock is another day's in London.
     await expect(page.locator('.mx-index-global time[datetime="2026-11-12"]')).toHaveText(/^(11月12日|12 Nov)$/);
     await expect(ranking.getByRole("link", { name: /英国.*未开盘.*0.00 pp|UK.*Not open.*0.00 pp/ })).toBeVisible();
     await expect(map.getByRole("link", { name: /英国.*未开盘|UK.*Not open/ })).toHaveAttribute("data-neutral", "true");
@@ -1148,7 +1122,6 @@ test.describe("market index layer", () => {
         await row.scrollIntoViewIfNeeded();
         const documentTop = () => row.evaluate((link) => link.getBoundingClientRect().top + window.scrollY);
         const beforePress = await documentTop();
-        // Give WebKit a render between the start of the touch and the tap.
         await row.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: true, bubbles: true });
         await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
         expect(await documentTop()).toBeCloseTo(beforePress, 0);
@@ -1258,7 +1231,6 @@ test.describe("market index layer", () => {
   test("the desktop demo serves only its seeded Europe sector data", async ({ page }) => {
     const demo = process.env.DESKTOP_DEMO_QA_URL;
     test.skip(!demo?.startsWith("http://127.0.0.1:"), "Requires the isolated desktop demo.");
-    // The portable seed is tested separately; this isolates the demo presentation.
     await page.route("**/api/backend/sectors?market=eu", (route) => route.fulfill({ json: fixture("eu") }));
     await page.goto(new URL("/desktop/sectors?market=eu", demo).href);
     await expect(page.locator(".mx-sector-block:visible, .mx-sector-list a:visible").first()).toBeVisible();
@@ -1346,9 +1318,7 @@ test.describe("market index layer", () => {
   test("research can open an index by its provider ticker", async ({ page }) => {
     await mockIndices(page);
     await page.goto("/research");
-    // The toolbar is server-rendered; a press before hydration opens nothing. The header is client-only.
     await expect(page.locator(".mx-research-page .mx-security-header")).toBeVisible();
-    // Research shares the workspace search, which knows an index by its provider ticker.
     await page.getByRole("banner").getByRole("button", { name: /^(搜索|Search)$/ }).click();
     await page.getByRole("combobox", { name: /^(搜索|Search)$/ }).fill("^GSPC");
     await page.getByRole("option", { name: /标普 500|S&P 500/ }).first().click();
@@ -1455,7 +1425,6 @@ test.describe("market index layer", () => {
     const breadth = page.getByRole("heading", { name: /成分篮子宽度历史|Constituent basket breadth/ });
     await expect(breadth).toBeVisible();
     await expect(page.getByText(/站上 200 日线|Above 200-day average/).first()).toBeVisible();
-    // The chart's spoken reading repeats the count, so read it from the summary.
     await expect(page.locator(".mx-index-depth-metrics").getByText("488/503")).toBeVisible();
     await expect(page.getByText(/18\.37 (点|pts)/)).toBeVisible();
     await expect(page.getByText("58%")).toBeVisible();
@@ -1585,21 +1554,18 @@ test.describe("market index layer", () => {
     await mockIndices(page);
     await page.setViewportSize({ width: 820, height: 1000 });
 
-    // Global flat map must keep calc(100dvh - 336px) = 664px instead of the regional 50vh (500px) override.
     await page.goto("/sectors?view=sectors");
     const globalMap = page.locator(".mx-sector-map");
     await expect(globalMap.locator(".mx-sector-block")).toHaveCount(11);
     const globalHeight = (await globalMap.boundingBox())!.height;
     expect(globalHeight).toBeGreaterThan(640);
 
-    // Regional map uses the narrow-screen 50vh (500px) height.
     await page.goto("/sectors?market=us");
     const usMap = page.locator(".mx-sector-map");
     await expect(usMap.locator(".mx-sector-block")).toHaveCount(11);
     const usHeight = (await usMap.boundingBox())!.height;
     expect(usHeight).toBeCloseTo(500, 0);
 
-    // Sector headers must carry full name + two-decimal precision in accessible name, with explicit aria-label on compact headers.
     await expect(usMap.locator('.mx-sector-block[data-key="50"]')).toHaveAccessibleName(/Communication Services \+0\.43%/);
     const compactBlocks = usMap.locator(".mx-sector-block:not([data-roomy])");
     expect(await compactBlocks.count()).toBeGreaterThan(0);
@@ -1608,7 +1574,6 @@ test.describe("market index layer", () => {
       /^.+ (?:[+-]\d+\.\d% \([+-]\d+\.\d{2}%\)|[+-]\d+\.\d{2}%)$/,
     );
 
-    // At 20px root font, no non-none compact block or inner tile may clip vertically inside its padding box.
     const clippedCompact = await usMap.locator('.mx-sector-block:not([data-roomy])[data-label-tier]:not([data-label-tier="none"]) .mx-sector-head, .mx-sector-tile[data-label-tier]:not([data-label-tier="none"])').evaluateAll((els) =>
       els.filter((el) => {
         const cs = getComputedStyle(el);
@@ -1618,7 +1583,6 @@ test.describe("market index layer", () => {
       }).length);
     expect(clippedCompact).toBe(0);
 
-    // A roomy !narrow block whose name clips beside its move keeps inspection enabled and shows the tooltip.
     const twoBlockBoard = fixture("us");
     twoBlockBoard.board.groupings[0].groups = [
       { ...twoBlockBoard.board.groupings[0].groups[0], weight: 0.75 },
@@ -1634,7 +1598,6 @@ test.describe("market index layer", () => {
     await clippedBlock.hover();
     await expect(page.getByRole("tooltip")).toContainText("Communication Services");
 
-    // Compact narrow headers lead with their visible reading and append full precision only when rounding changes it.
     const roundedCompactBoard = fixture("us");
     roundedCompactBoard.board.groupings[0].groups = [
       { ...roundedCompactBoard.board.groupings[0].groups[0], weight: 0.89 },

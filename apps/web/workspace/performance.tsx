@@ -106,7 +106,6 @@ export function PerformanceContent({
   const chartToolbar = useRef<HTMLDivElement>(null);
   const periodTrigger = useRef<HTMLElement>(null);
   const bindRiskRangeTrigger = useCallback((button: HTMLElement | null) => {
-    // An updated history can remove Read range while its reading sheet is open.
     rangeTrigger.current = button ?? riskTab.current;
   }, []);
   const [phoneRange,setPhoneRange] = useState<string | null>(null);
@@ -148,8 +147,6 @@ export function PerformanceContent({
       citedMoneyAmount(historyQuery.data.money, citedMoneyField) == null))));
   const runtime = useChartRuntime();
   const colours = useChartColours();
-  // A single commit point: figures, dates, records and plots all consume this pair.
-  // Neither half can overwrite a complete prior selection on its own.
   const current = useMemo(() => (incoming || pinnedMoney) && (view !== "money" || historyQuery.data) ? {
     data: incoming, history: historyQuery.data, range: requestedRange, scope: requestedScope,
     view, updatedAt: Math.max(summary.dataUpdatedAt, historyQuery.dataUpdatedAt),
@@ -341,8 +338,6 @@ export function PerformanceContent({
     returnDrawdowns,
   ), [view, t, moneyUnit, money, periodPnls, points, scope, moneyDrawdownPercents, moneyDrawdown, returnLines, returnEpisode, returnDates, returnDrawdowns]);
   const percentUnit = moneyUnit === "percent";
-  // Money: one leading figure, then the drawdown and the two value lines, each keyed to its stroke.
-  // Returns: the pane being read leads; the comparison and, for returns, the difference follow.
   const timelineReading: TimelineReading = useMemo(() => view === "returns"
     ? (row, { grid, key }) => {
         const pane = grid === 1 ? 1 : 0;
@@ -428,7 +423,6 @@ export function PerformanceContent({
         <>
           <Panel className="mx-performance-chart [scroll-margin-block-start:var(--shell-anchor-gap)]">
             {ready && <h2 className="sr-only" data-citation-ready={Boolean(shown && !waiting) || undefined}>{view === "money" ? t("资金与盈亏","Money and P&L") : t("收益对比","Return comparison")}</h2>}
-            {/* The tab names the view; the chart's controls share one row. */}
             <div className={toolbarClass + " mx-chart-toolbar [:where(&)]:mb-mx-lg phone-viewport:[:where(.mx-page_&)]:mb-(--mx-space-heading) rounded-xl focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring forced-colors:focus-visible:outline-[Highlight]"}
               ref={chartToolbar} tabIndex={view === "returns" ? -1 : undefined}
               role={view === "returns" ? "group" : undefined} aria-label={view === "returns" ? t("收益对比", "Return comparison") : undefined}>
@@ -467,7 +461,6 @@ export function PerformanceContent({
               )}
               <div className={periodControlClass + " max-phone:w-full max-phone:[&>.mx-dashboard-ranges]:w-full"} onClickCapture={event => {
                 const button = event.target instanceof Element ? event.target.closest("button") : null;
-                // The More menu is portalled. Keep its persistent opener when a menu item is chosen.
                 if (button && event.currentTarget.contains(button)) rangeTrigger.current = button;
               }}>
                 <div className={customRange ? "flex flex-wrap items-baseline gap-x-2" : "contents"}>

@@ -26,7 +26,6 @@ class OperatingBasis(DomainModel):
     data_version: str
     currency: str
     spot: float = Field(gt=0)
-    # Held securities are valued against the broker price the holdings page shows.
     spot_source: Literal["quote", "broker"] = "quote"
     spot_as_of: str | None = None
     revenue: float = Field(gt=0)

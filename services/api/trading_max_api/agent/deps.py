@@ -32,7 +32,6 @@ type MarkerReader = Callable[
     [SnapshotManifest, str, str], tuple[list[ResearchTradeMarker], dict[str, set[str]] | None]
 ]
 
-# A missing key leaves an argument to the caller. A bound null is an explicit selection.
 type ToolBindings = dict[str, dict[str, str | int | bool | None]]
 
 
@@ -150,8 +149,6 @@ class AssistantDepsFactory:
         pin_listing = None
         listing_error = None
         if self.bind_price_series is not None:
-            # An unreadable watchlist prevents safe chart routing for this run.
-            # The other tools read their own immutable snapshot artifacts.
             try:
                 price_series, pin_listing = self.bind_price_series()
             except (OSError, ValueError):

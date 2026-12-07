@@ -17,7 +17,6 @@ export function PositionReading(props: ComponentProps<typeof Position>) {
     ? <Suspense fallback={null}><LazyPosition {...props} /></Suspense> : null;
 }
 
-/** The first deterministic render decides where a later publication can appear. */
 export function useEarningsBrief(ticker: string, lens: string, snapshotId: string | undefined, eligible: boolean, initial?: ResearchLensSnapshot) {
   const assistant = useAssistant();
   const profile = useWorkspaceProfile();

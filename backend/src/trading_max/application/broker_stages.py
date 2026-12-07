@@ -85,9 +85,6 @@ class BrokerSyncStage:
 
     @staticmethod
     def _window(*, now: datetime | None = None) -> tuple[date, date]:
-        # Trading 212 export intervals are UTC. Around local midnight in a
-        # timezone ahead of UTC, date.today() can already be tomorrow while the
-        # broker still considers that end date to be in the future.
         today = (now or datetime.now(UTC)).astimezone(UTC).date()
         configured = os.environ.get("TRADING_MAX_BROKER_EXPORT_START", "")
         if configured:

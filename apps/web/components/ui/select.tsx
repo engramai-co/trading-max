@@ -45,7 +45,6 @@ function SelectContent({ anchor, children, container, intrinsic, "aria-label": l
             const last = options[options.length - 1];
             const up = event.key === "ArrowUp";
             if ((up ? first : last) !== event.target) return;
-            // Preserve the previous wrap at the ends; Base UI handles navigation inside the list.
             event.preventDefault();
             event.preventBaseUIHandler();
             const list = event.currentTarget.querySelector<HTMLElement>('[role="listbox"]');

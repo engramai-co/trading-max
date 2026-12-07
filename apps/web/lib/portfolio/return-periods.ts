@@ -37,8 +37,6 @@ export function returnPeriods(points: NavPoint[], scope: Scope, asOf?: string) {
   }
   const years = [...new Set(months.map((month) => month.key.slice(0, 4)))].reverse();
   const compound = (key: string, entries: ReturnPeriod[], expected: number) => {
-    // A quarter or year compounds only contiguous, complete calendar
-    // months. An internal missing month does not become a zero return.
     const complete = entries.filter((entry) => entry.value != null && !entry.partial);
     const contiguous = complete.every((entry, i) => i === 0 || entry.start === complete[i - 1].end);
     const bounds = contiguous && complete.length ? complete : entries;

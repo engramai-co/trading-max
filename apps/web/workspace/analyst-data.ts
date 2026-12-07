@@ -39,7 +39,6 @@ export function ratingSummary(rows: Json[]) {
     (sum, count) => sum + (count ?? 0),
     0,
   );
-  // An incomplete distribution cannot support a consensus score.
   const score =
     complete && knownTotal > 0
       ? counts.reduce<number>(
@@ -50,16 +49,13 @@ export function ratingSummary(rows: Json[]) {
   return { counts, complete, knownTotal, score, period: str(row?.period) };
 }
 
-/** Analyst targets arrive in the listing's native quote unit. */
 export function targetUnitScale(unit: string | null | undefined, currency: string | null | undefined) {
   if (!currency) return null;
-  // Older snapshots may lack the native unit. A GBP quote alone is ambiguous.
   if (!unit) return currency === "GBP" ? null : 1;
   const native = quoteUnit(unit);
   return native.currency === currency ? 1 / native.divisor : null;
 }
 
-/** A target announced on the split date is already quoted per new share. */
 export function targetSplitScale(
   series: Pick<ResearchPriceSeries, "events" | "points"> | undefined,
 ) {
@@ -75,7 +71,6 @@ export function targetSplitScale(
   return (day: string, through: string, scale: number | null) => {
     if (!day || !through || day > through || scale == null) return null;
     if (day === through) return scale;
-    // A partial history cannot rule out a split between two dated observations.
     if (!first || !last || day < first || through > last) return null;
     for (const [splitDay, ratio] of splits) {
       if (splitDay <= day || splitDay > through) continue;
@@ -135,18 +130,12 @@ export function estimateChange90(row: Json | undefined) {
   return now != null && before != null && before > 0 ? now / before - 1 : null;
 }
 
-/** The smallest round step of 1, 2, 2.5 or 5 times a power of ten that covers a raw step. */
 function roundStep(raw: number) {
   const power = 10 ** Math.floor(Math.log10(raw));
   const unit = raw / power;
   return (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 2.5 ? 2.5 : unit <= 5 ? 5 : 10) * power;
 }
 
-/**
- * The value axis of an estimate's revisions. It spans at least 4% of the estimate, so a revision
- * of a tenth of a per cent stays a small move, and more when the estimates move further. The ends
- * and ticks fall on round steps. Estimates close to zero keep a span of at least 0.01.
- */
 export function revisionAxis(values: Array<number | null | undefined>) {
   const shown = values.filter((value): value is number => value != null && Number.isFinite(value));
   if (!shown.length) return null;
@@ -163,7 +152,6 @@ export function revisionAxis(values: Array<number | null | undefined>) {
   };
 }
 
-/** The lens's conclusion: consensus, target, estimate direction, and the next report. */
 export function analystVerdict(analyst: Json, price: unknown, today: string) {
   const summary = ratingSummary(objects(analyst.recommendations));
   const median = targetSnapshot(object(analyst.priceTargets), price).rows.find((row) => row.key === "median");
@@ -190,12 +178,6 @@ export function analystVerdict(analyst: Json, price: unknown, today: string) {
   };
 }
 
-/**
- * The one next report date every lens shows, never one whose day has ended in
- * the quote exchange's time zone. The service decides when it sends
- * `nextEarningsDate` (null included); older services fall back to the same
- * rule here: provider events first, then the calendar.
- */
 export function nextEarningsDate(
   data: {
     nextEarningsDate?: string | null;
@@ -206,7 +188,6 @@ export function nextEarningsDate(
   now: Date,
 ) {
   const today = exchangeDate(now, data.context?.quote?.timezone);
-  // A lens left open past the exchange's midnight still names its report.
   if (data.nextEarningsDate !== undefined)
     return data.nextEarningsDate && data.nextEarningsDate >= today ? data.nextEarningsDate : null;
   const upcoming = (dates: string[]) => dates.filter((date) => date >= today).sort()[0];

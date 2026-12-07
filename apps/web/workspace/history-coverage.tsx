@@ -10,7 +10,6 @@ import { Freshness, Help, Tag, useCopy } from "./foundation";
 import { DataBasis } from "./reading-card";
 import type { PortfolioHistory } from "@/lib/portfolio/history";
 
-/** Estimates change the conclusion when they set an endpoint or dominate the period. */
 export const MATERIAL_ESTIMATE_SHARE = 0.25;
 
 export function estimateCoverage(points: Array<Pick<NavPoint, "valuationSource">>) {
@@ -21,7 +20,6 @@ export function estimateCoverage(points: Array<Pick<NavPoint, "valuationSource">
   return { estimated, share, opening, closing, material: opening || closing || share >= MATERIAL_ESTIMATE_SHARE };
 }
 
-/** The dates a period figure actually covers, e.g. "7月28日 – 10月28日". */
 export function periodSpan(points: Array<Pick<NavPoint, "date">>, locale: Locale, timeZone: string) {
   const first = points[0]?.date;
   const last = points.at(-1)?.date;
@@ -43,11 +41,6 @@ export function PeriodSpan({ points, reserve = false }: { points: Array<Pick<Nav
     : null;
 }
 
-/**
- * Estimates are marked once, beside the period figure, with the chart's dashed stroke.
- * The tag takes the warning tone and is the figure's only help trigger: it opens the
- * estimate note followed by the figure's own explanation, for keyboard and touch as well.
- */
 export function EstimateTag({ points, children }: { points: Array<Pick<NavPoint, "valuationSource">>; children?: ReactNode }) {
   const t = useCopy();
   const coverage = estimateCoverage(points);
@@ -81,7 +74,6 @@ export function EstimateTag({ points, children }: { points: Array<Pick<NavPoint,
   );
 }
 
-/** Pending cash flows are the one coverage exception written out; estimates are tagged beside the figure. */
 export function HistoryCoverage({ history }: { history: PortfolioHistory }) {
   const t = useCopy();
   if (!history.pendingCashFlows) return null;
@@ -96,7 +88,6 @@ export function HistoryCoverage({ history }: { history: PortfolioHistory }) {
 
 type Cutoff = Pick<PortfolioHistory, "pendingCashFlows" | "cashFlowCutoffAt">;
 
-/** "Through 09:00" for a figure that stops at its cash-flow cutoff, in the display time zone. */
 export function cutoffLabel(history: Cutoff, locale: Locale, timeZone: string) {
   if (!history.pendingCashFlows) return null;
   const at = history.cashFlowCutoffAt;
@@ -105,14 +96,12 @@ export function cutoffLabel(history: Cutoff, locale: Locale, timeZone: string) {
   return (locale === "zh" ? "截至 " : "Through ") + time;
 }
 
-/** The amber cutoff beside a short-range figure; the figure's own help explains it. */
 export function CutoffTag({ history }: { history: Cutoff }) {
   const { locale, timeZone } = useLocale();
   const label = cutoffLabel(history, locale, timeZone);
   return label ? <Tag tone="warn">{label}</Tag> : null;
 }
 
-/** The basis line every portfolio history help ends with: where values come from and how gaps are filled. */
 export function HistoryBasis() {
   const t = useCopy();
   return (

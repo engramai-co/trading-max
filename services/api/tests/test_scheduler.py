@@ -75,7 +75,7 @@ def test_research_scheduler_coalesces_last_slot_into_daily_reconciliation(
 ) -> None:
     store = ArtifactStore(tmp_path / "runtime")
     jobs = TypedJobManager(store, WatchlistStore(tmp_path / "runtime"))
-    now = datetime(2026, 8, 2, 22, 0, tzinfo=UTC)  # 23:00 London
+    now = datetime(2026, 8, 2, 22, 0, tzinfo=UTC)
     scheduler = NightlyScheduler(
         jobs,
         enabled=True,

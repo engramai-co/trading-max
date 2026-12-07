@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Upgrade a local Trading Max checkout to a release tag with SQLite-consistent backup and rollback.
 set -euo pipefail
 
 APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -2134,7 +2133,6 @@ check_git_and_tag() {
   local py
   py="$(resolve_python)"
 
-  # Detect canonical engramai-co/trading-max remote using strict authenticated URL parsing.
   local remote_info
   remote_info="$("$py" - "$APP_ROOT" <<'PY'
 import json
@@ -2277,7 +2275,6 @@ PY
     die 65 "release tag '$TARGET_TAG' does not point to a commit"
   fi
 
-  # Verify cryptographic tag signature if present or explicitly requested.
   local tag_body
   tag_body="$(git -C "$APP_ROOT" cat-file tag "refs/tags/${TARGET_TAG}" 2>/dev/null || true)"
   if [[ "$tag_body" == *"BEGIN PGP SIGNATURE"* || "$tag_body" == *"BEGIN SSH SIGNATURE"* || "${TRADING_MAX_VERIFY_TAG_SIGNATURE:-0}" == "1" ]]; then
@@ -2287,7 +2284,6 @@ PY
     fi
   fi
 
-  # Verify VERSION inside the target commit matches the tag.
   local expected_ver="${TARGET_TAG#v}"
   if ! TARGET_VERSION="$(git -C "$APP_ROOT" show "${TARGET_COMMIT}:VERSION" 2>/dev/null | tr -d '[:space:]')"; then
     die 65 "release tag '$TARGET_TAG' is missing VERSION file"
@@ -2302,7 +2298,6 @@ PY
     CURRENT_VERSION=""
   fi
 
-  # Refuse downgrades and check database schema compatibility before touching anything.
   local db_path="$STATE_ROOT/trading_max.db"
   if ! "$py" - "$APP_ROOT" "$TARGET_COMMIT" "$CURRENT_VERSION" "$TARGET_VERSION" "$db_path" <<'PY'
 import shutil
@@ -2531,7 +2526,7 @@ pid_alive() {
 }
 
 _inspect_processes_py() {
-  local mode_arg="$1" # foreground | service | verify_stopped
+  local mode_arg="$1"
   local extra_json="${2:-}"
   if [[ -z "$extra_json" ]]; then
     extra_json="{}"
@@ -3160,7 +3155,7 @@ verify_no_active_writers() {
 }
 
 backup_state_root() {
-  local kind="$1" # "online" or "upgrade"
+  local kind="$1"
   local backup_root_raw="${TRADING_MAX_BACKUP_ROOT:-$HOME/Backups/Trading Max}"
   local custom_root_set=0
   if [[ -n "${TRADING_MAX_BACKUP_ROOT:-}" ]]; then
@@ -3800,7 +3795,7 @@ save_existing_plists() {
 }
 
 restore_saved_plists_subset() {
-  local subset="$1" # space-separated service names
+  local subset="$1"
   if ! is_macos; then
     warn "macOS login-service operations require macOS"
     return 1
@@ -3906,7 +3901,6 @@ stop_service_agents() {
           return 1
         fi
       fi
-      # Record unloaded service immediately after bootout succeeds so signal/exit reconciliation tracks it.
       if [[ "$name" != "backup" ]]; then
         STOPPED_SERVICES="${STOPPED_SERVICES:+$STOPPED_SERVICES }$name"
       fi
@@ -4894,7 +4888,6 @@ rollback() {
   warn "Rolling back from $TARGET_TAG toward $PREVIOUS_LABEL ($PREVIOUS_COMMIT)"
   write_journal "rolling_back" "$failure_reason"
 
-  # 1. Stop all new writers/services FIRST and fail closed if anything stays running.
   local stop_ok=1
   if [[ "$MODE" == "service" ]]; then
     if ! stop_service_agents; then
@@ -4922,7 +4915,6 @@ rollback() {
     return 1
   fi
 
-  # 2. Check whether STATE_ROOT remained backward-compatible with PREVIOUS_COMMIT.
   local compatible=0
   if check_backward_compatible_state; then
     compatible=1
@@ -4954,7 +4946,6 @@ rollback() {
     return 1
   fi
 
-  # 3. Safe backward-compatible code + runtime rollback and restart.
   if ! restore_previous_git_and_runtime; then
     warn "Failed to restore checkout/runtime for $PREVIOUS_LABEL"
     write_journal "rollback_failed" "$failure_reason; failed to restore previous code/runtime"
@@ -5037,7 +5028,6 @@ _resolve_and_reconcile_journals() {
   local py
   py="$(resolve_python)"
 
-  # 1. Inspect checkout journal FIRST so we never default to a different state root or mode!
   local cj_probe=""
   if [[ -f "$CHECKOUT_JOURNAL_FILE" ]]; then
     if ! cj_probe="$("$py" - "$CHECKOUT_JOURNAL_FILE" "$APP_ROOT" "$CALLER_SET_STATE_ROOT" "${EXPLICIT_STATE_ROOT:-${TRADING_MAX_STATE_ROOT:-}}" <<'PY'
@@ -5138,7 +5128,6 @@ PY
         die 65 "upgrade journal requires macOS login-service mode, which is unsupported on $(uname -s)"
       fi
     else
-      # Verify NO installed or loaded LaunchAgent conflicts with this checkout, mode, or state_root.
       if ! verify_launch_agents_ownership "$MODE" "$STATE_ROOT"; then
         die 65 "installed LaunchAgent state conflicts with checkout upgrade journal"
       fi
@@ -5151,7 +5140,6 @@ PY
         fi
       done
       if [[ "$present_count" -gt 0 ]]; then
-        # Read node binary from plists belonging to this checkout.
         PLIST_NODE_BINARY="$("$py" - "$agents_dir" "$LABEL_PREFIX" "$APP_ROOT" <<'PY'
 from __future__ import annotations
 
@@ -5180,7 +5168,6 @@ PY
   acquire_lock_file "$STATE_EXT_LOCK_FILE" "state-ext" STATE_EXT_LOCK_PID
 
   local resuming_missing_state=0
-  # For --restore-backup, allow resuming even when STATE_ROOT was already moved aside between rename 1 and rename 2.
   if [[ "$ACTION" == "restore" ]]; then
     if [[ -L "$STATE_ROOT" ]]; then
       die 64 "state directory is a symlink: $STATE_ROOT"
@@ -5252,7 +5239,6 @@ PY
     acquire_lock_file "$STATE_ROOT/runtime/upgrade.lock" "state" STATE_LOCK_PID
   fi
 
-  # Reconcile both journals under both locks.
   local reconciled
   if ! reconciled="$("$py" - "$CHECKOUT_JOURNAL_FILE" "$STATE_JOURNAL_FILE" "$APP_ROOT" "$STATE_ROOT" "$MODE" "$allow_no_journal" <<'PY'
 from __future__ import annotations
@@ -5516,7 +5502,6 @@ recover_from_journal() {
   local phase="$RECOVER_PHASE"
   log "Recovering interrupted upgrade transaction $TX_ID (phase: $phase, mode: $MODE, state: $STATE_ROOT, previous: $PREVIOUS_LABEL, target: $TARGET_TAG)"
 
-  # Verify no subprocesses from the interrupted transaction are still running.
   if ! verify_recorded_subprocesses_exited "$ACTIVE_SUBPROCESSES_JSON" "$TX_STARTED_EPOCH"; then
     die 65 "cannot recover while subprocesses from transaction $TX_ID are still running"
   fi
@@ -5590,8 +5575,6 @@ recover_from_journal() {
     return 0
   fi
 
-  # For checkout/building/migrating/starting/verifying/rolling_back/rollback_failed or diverged journals:
-  # Preserve FOREGROUND_WAS_RUNNING from the journal when inspecting live verification/orphan processes!
   if [[ "$MODE" == "foreground" ]]; then
     check_foreground_state 1 || return 1
     if [[ -n "$FOREGROUND_TARGETS_JSON" ]]; then
@@ -5634,7 +5617,6 @@ restore_from_backup() {
     ACTIVE_SUBPROCESSES_JSON="[]"
   fi
 
-  # 1. Verify LaunchAgent ownership (macOS only) and that all writers and services are completely stopped.
   if is_macos; then
     if ! verify_launch_agents_ownership "$MODE" "$STATE_ROOT"; then
       die 65 "installed LaunchAgent conflicts with restore target"
@@ -5660,7 +5642,6 @@ restore_from_backup() {
   local fp_lib="$TMP_WORK_DIR/tm_fp_lib.py"
   _write_fingerprint_lib "$fp_lib"
 
-  # 2. Validate backup directory strictly (identity, default final-only, committed manifest/digests, read-only DB + migrations + snapshot).
   local expected_commit_for_migrations="$PREVIOUS_COMMIT"
   if [[ -z "$expected_commit_for_migrations" ]]; then
     expected_commit_for_migrations="$(git -C "$APP_ROOT" rev-parse HEAD)"
@@ -5959,7 +5940,6 @@ PY
   validated_manifest="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1])["manifest_path"])' "$validated_info")"
   validated_kind="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1])["backup_kind"])' "$validated_info")"
 
-  # 3. Restore code & runnable environment to PREVIOUS_COMMIT first if checkout is still on target.
   local cur_head=""
   cur_head="$(git -C "$APP_ROOT" rev-parse HEAD 2>/dev/null || true)"
   if [[ "$has_journal" -eq 1 && -n "$PREVIOUS_COMMIT" && "$cur_head" != "$PREVIOUS_COMMIT" ]]; then
@@ -5969,7 +5949,6 @@ PY
     fi
   fi
 
-  # 4. Stage backup copy (or resume interrupted swap idempotently) under run_supervised with streaming hashing.
   local swap_script="$TMP_WORK_DIR/restore-swap.py"
   local swap_result_file="$TMP_WORK_DIR/restore-swap-result.json"
   rm -f "$swap_result_file"
@@ -6411,7 +6390,6 @@ PY
   local audit_details
   audit_details="$("$py" -c 'import json,sys; print(json.dumps({"backup_dir": sys.argv[1], "backup_kind": sys.argv[2], "preserved_failed_state": sys.argv[3], "swap_id": sys.argv[4]}))' "$validated_backup" "$validated_kind" "$failed_copy" "$swap_id")"
   append_audit_record "restored_from_backup" "$audit_details" || die 1 "failed to record restore audit entry"
-  # Persist durable terminal 'restored' journal FIRST, then clear swap intent, then delete fallback evidence.
   write_journal "restored" "restored verified backup $validated_backup" || die 1 "failed to close upgrade journal after restore"
 
   "$py" - "$RESTORE_SWAP_FILE" <<'PY'
@@ -6521,7 +6499,6 @@ main() {
     die 1 "failed post-stop quiescent backup of $STATE_ROOT; online backup kept at $ONLINE_BACKUP_DIR"
   fi
 
-  # Re-verify no incompatible migration snuck in right before stop.
   if ! "$py" - "$APP_ROOT" "$TARGET_COMMIT" "$QUIESCENT_FINGERPRINT_FILE" <<'PY'
 import json, subprocess, sys
 from pathlib import Path
@@ -6618,7 +6595,6 @@ PY
     log "Upgraded to $TARGET_TAG. Login services are running and /ready is healthy"
   fi
 
-  # Persist durable 'completed' terminal state BEFORE deleting fallback runtime, plists, or fingerprints.
   write_journal "completed" "" || die 1 "upgrade succeeded, but failed to persist completed journal"
   append_audit_record "upgraded" "$( "$py" -c 'import json,sys; print(json.dumps({"backup_dir": sys.argv[1], "online_backup_dir": sys.argv[2]}))' "$BACKUP_DIR" "$ONLINE_BACKUP_DIR" )" || true
   cleanup_transaction_artifacts

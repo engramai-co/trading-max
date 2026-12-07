@@ -34,7 +34,6 @@ vi.mock("./current-day", () => ({ useCurrentDay: () => ({ today: day, now: Date.
 vi.mock("./holdings-layout", () => ({ useCompactRecords: () => recordLayout.compact }));
 vi.mock("@/ui/pointer", () => ({ useFinePointer: () => true }));
 vi.mock("@/components/ui/hover-card", () => ({
-  // Mount the preview inline for this server render. Playwright checks the live portal.
   HoverCard: ({ children }: { children: ReactNode }) => el("div", null, children),
   HoverCardContent: ({ children }: { children: ReactNode }) => el("div", null, children),
 }));

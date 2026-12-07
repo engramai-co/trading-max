@@ -46,7 +46,6 @@ export const currency = (value: unknown, code = "GBP", digits = 0) => {
   }
   return format.format(rounded);
 };
-/** Use the mathematical minus for readings while keeping the existing currency layout elsewhere. */
 export const signedCurrency = (value: unknown, code = "GBP", digits = 0) =>
   minus(currency(value, code, digits));
 export const percent = (value: unknown, signed = false, digits = 1) => {
@@ -56,16 +55,10 @@ export const percent = (value: unknown, signed = false, digits = 1) => {
     ? "—"
     : (signed && rounded! > 0 ? "+" : "") + minus(rounded!.toFixed(digits)) + "%";
 };
-// Large figures in the reader's units. English keeps the en-GB short scale
-// ("3.8bn", "518.3m"); Chinese counts in 万, 亿 and 万亿 to four significant
-// digits ("38.12亿", "5.183亿", "1.2万"). Research passes the reader's locale;
-// without one the English form is kept (overview and analytics charts).
 const compactFigures: Record<Locale, Intl.NumberFormat> = {
   en: new Intl.NumberFormat("en-GB", { notation: "compact", maximumFractionDigits: 1 }),
   zh: new Intl.NumberFormat("zh-CN", { notation: "compact", maximumSignificantDigits: 4 }),
 };
-// Axis ticks are round steps, so Chinese ticks keep every digit they carry
-// (up to four decimals of their unit) and close ticks never share a label.
 const compactTicks: Record<Locale, Intl.NumberFormat> = {
   en: compactFigures.en,
   zh: new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 4 }),
@@ -74,7 +67,6 @@ export const compact = (value: unknown, locale: Locale = "en") => {
   const n = numeric(value);
   return n == null ? "—" : compactFigures[locale].format(n);
 };
-/** Chart axis labels; figures, tooltips and data labels use compact. */
 export const compactTick = (value: unknown, locale: Locale = "en") => {
   const n = numeric(value);
   return n == null ? "—" : compactTicks[locale].format(n);
@@ -89,8 +81,6 @@ export type ApiValidationIssue = {
   type: string;
   bounds: Partial<Record<"gt" | "ge" | "lt" | "le", number>>;
 };
-// Keep field locations and numeric constraints, never rejected inputs or arbitrary
-// server context. Forms translate the known fields into their own labels/units.
 function validationIssues(detail: unknown): ApiValidationIssue[] {
   return objects(Array.isArray(detail) ? detail : object(detail).errors)
     .filter((issue) => Array.isArray(issue.loc))
@@ -143,7 +133,6 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (response.status === 204) return undefined as T;
   return response.json();
 }
-/** Bound slow research reads without turning navigation cancellation into a timeout. */
 export function readApi<T>(path: string, signal: AbortSignal, priority?: RequestInit["priority"]) {
   return withTimeoutSignal(signal, 20_000, (combined) => api<T>(path, { signal: combined, priority }));
 }

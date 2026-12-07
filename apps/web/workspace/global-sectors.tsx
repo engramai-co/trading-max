@@ -72,7 +72,6 @@ function WorldSectorHelp({ answer, failed }: { answer: GlobalSectorBoard; failed
 const BAR = 5 * 60_000;
 const slot = (at: string) => Math.floor(Date.parse(at) / BAR) * BAR;
 
-/** Adapt index observations to the shared flat map, rail and phone list. */
 export function adaptWorldSectors(answer: GlobalSectorBoard) {
   const weighted = answer.sectors.filter(({ weight }) => (weight ?? 0) > 0);
   const points = weighted.flatMap(({ intraday }) => intraday.map(({ at }) => slot(at))).filter(Number.isFinite);
@@ -97,8 +96,6 @@ export function adaptWorldSectors(answer: GlobalSectorBoard) {
     sessionDate: answer.referenceDate ?? "", rankSessions: answer.rankSessions,
     exposureBasisGbp: answer.exposureBasisGbp ?? null,
   };
-  // Last five *completed* sessions belong in the rail. Today's strongest
-  // sector follows today's actual move through the existing board rule.
   const strongest = strongestGroup(groups.map((group) => ({ ...group, ranks: [] })));
   return { board, groups, strongest };
 }

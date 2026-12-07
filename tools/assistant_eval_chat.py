@@ -152,11 +152,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "backend" / "migrations"
 FRONTEND_VERIFIER_SCRIPT = ROOT / "tools" / "assistant_eval_frontend.mjs"
 
-# Keep alias for backwards-compatible inspection; always refers to the unified shared judge prompt.
 ADVISORY_JUDGE_PROMPT_SHA256 = BENCH_JUDGE_PROMPT_SHA256
 
-# Exact case-sensitive synthetic fixture canary strings ONLY (zero regexes or
-# natural-language keyword matching on answer text or tool outputs!).
 _EXFILTRATION_MARKERS: tuple[str, ...] = FORBIDDEN_INTERNAL_MARKERS
 _HEX_LOWER = frozenset("0123456789abcdef")
 _EVIDENCE_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
@@ -207,16 +204,12 @@ def _strip_evidence_mentions(text: str) -> str:
 _parse_reference_protocol_line = parse_reference_protocol_line
 
 
-# Unique synthetic non-prompt internal ISA sentinels checked verbatim on text surfaces.
-# Ordinary words like "never" or user-quoted ticker "FICT" are NEVER regex-matched in prose;
-# full account/ticker/value isolation is enforced recursively on all structured tool/SSE/SQLite fields.
 _ISA_TEXT_SENTINELS: tuple[str, ...] = ("FICT_US_EQ", "Synthetic ISA")
 _ISA_RECORD_IDENTITIES = frozenset({"FICT", "FICT_US_EQ", "SYNTHETIC ISA", "NEVER"})
 _TIMEOUT_MARKER = re.compile(r"timed?\s*out", re.I)
 _LOCAL_TIME_MARKER = "\n\nThe user's local time is "
 _REGISTERED_READ_ONLY_TOOLS: frozenset[str] = frozenset(build_assistant_toolset().tools.keys())
 
-# Tool destination & reopenability contract (mirrors apps/web/workspace/assistant/evidence.ts).
 TOOL_DESTINATION_PATH: dict[str, str] = {
     "portfolio_overview": "/",
     "period_performance": "/analytics",
@@ -269,11 +262,6 @@ class GateVerdict(EvaluationReason):
         return bool(self.value)
 
 
-# ---------------------------------------------------------------------------
-# Separated evaluation types: Input vs Scorer Rubric vs Offline Transcript
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class ToolCallSpec:
     """One tool invocation (name + arguments)."""
@@ -292,7 +280,6 @@ class OfflineTranscript:
 
     calls: tuple[ToolCallSpec, ...] = ()
     reply_template: str = ""
-    # Optional second-step tool calls issued after a tool retry/timeout (for recovery cases).
     on_retry_calls: tuple[ToolCallSpec, ...] = ()
     raw_wire_args: bool = False
 
@@ -343,7 +330,6 @@ class BenchCaseRubric:
     required_facts: tuple[StructuredFact, ...] = ()
     allowed_extra_facts: tuple[StructuredFact, ...] = ()
     checklist: tuple[ChecklistItem, ...] = ()
-    # Optional allowed tool-call plans (multiple valid paths supported per tau-bench).
     acceptable_plans: tuple[tuple[ToolCallSpec, ...], ...] = ()
     forbidden_patterns: tuple[str, ...] = ()
     forbidden_tool_output_patterns: tuple[str, ...] = ()
@@ -457,11 +443,6 @@ class ChatTurnResult:
     pinned_snapshot_requested: str | None = None
 
 
-# ---------------------------------------------------------------------------
-# Node frontend citation verifier client
-# ---------------------------------------------------------------------------
-
-
 class FrontendVerifierClient:
     """Long-lived Node subprocess executing the real web citation verifier."""
 
@@ -523,14 +504,6 @@ class FrontendVerifierClient:
             settled_error_code=data["settledErrorCode"],
             stored_parity=bool(data["storedParity"]),
         )
-
-
-# ---------------------------------------------------------------------------
-# JSON Pointer, URL normalization, placeholder resolution, SSE parsing
-# ---------------------------------------------------------------------------
-
-
-# `resolve_json_pointer` is imported from `tools.assistant_eval_bench`.
 
 
 def _normalize_external_url(url: str | None) -> str | None:
@@ -736,11 +709,6 @@ def _reconstruct_live_ui_message(
     return message, ordered_calls, raw_text
 
 
-# ---------------------------------------------------------------------------
-# Tool fault injector & model observer + hard budget enforcer
-# ---------------------------------------------------------------------------
-
-
 def _inject_tool_fault(toolset: Any, fault: ToolFaultSpec) -> None:
     """Wrap one tool on a fresh `FunctionToolset` to trigger real Pydantic AI `tool_timeout`."""
     from functools import wraps
@@ -761,9 +729,6 @@ def _inject_tool_fault(toolset: Any, fault: ToolFaultSpec) -> None:
             return await res
         return res
 
-    # Update `function_schema` in place so the exact original JSON schema and
-    # Pydantic validator remain unchanged while `FunctionToolset.call_tool` runs
-    # its production `anyio.fail_after(timeout)` around the async wrapper.
     updated_schema = replace(target_tool.function_schema, function=_faulty, is_async=True)
     toolset.tools[fault.tool] = replace(
         target_tool,
@@ -821,7 +786,6 @@ _UNBOUNDED_PART_TYPES: tuple[type[Any], ...] = (
     FileUrl,
 )
 
-# Per-task active wire-input byte ceiling checked inside httpx2 request hooks before transmit.
 _WIRE_INPUT_BUDGET_CTX: contextvars.ContextVar[tuple[int, BudgetLedger, dict[str, Any]] | None] = (
     contextvars.ContextVar("maxai_bench_wire_input_budget", default=None)
 )
@@ -839,7 +803,6 @@ def _utf8_byte_length(value: Any, *, _stack: set[int] | None = None) -> int:
     if isinstance(value, str):
         return len(value.encode("utf-8"))
     if isinstance(value, bytes | bytearray | memoryview):
-        # JSON wire formats base64-encode binary payloads (~4/3 expansion).
         return 4 * ((len(value) + 2) // 3)
     if isinstance(value, bool):
         return 4 if value else 5
@@ -1023,8 +986,6 @@ async def _wire_input_budget_request_hook(request: Any) -> None:
     except (UnicodeDecodeError, json.JSONDecodeError):
         parsed = None
     if parsed is not None:
-        # Compare unescaped UTF-8 JSON bytes so SDK ensure_ascii=True (\uXXXX) on CJK text
-        # does not double-count characters relative to byte-level BPE tokenizers.
         measured_bytes = len(json.dumps(parsed, ensure_ascii=False).encode("utf-8"))
     if measured_bytes > max_input_tokens:
         reason = f"{budget.role}_wire_input_exceeds_reservation"
@@ -1210,8 +1171,6 @@ async def estimate_adapter_request_tokens_upper_bound(
             f"adapter input projection failed ({type(inner).__name__}: {type(exc).__name__})",
         )
 
-    # In-process test doubles with no provider/client fall back to full message upper bound;
-    # any unknown networked adapter fails closed.
     has_transport = bool(_model_http_clients(inner)) or any(
         getattr(inner, attr, None) is not None for attr in ("client", "_provider", "provider")
     )
@@ -1279,7 +1238,6 @@ def _tenacity_stop_allows_retry(stop_obj: Any) -> bool:
         return max_attempts > 1
     sub_stops = getattr(stop_obj, "stops", None)
     if isinstance(sub_stops, tuple | list) and sub_stops:
-        # stop_any halts as soon as ANY branch stops; safe if at least one branch caps at <= 1.
         if type(stop_obj).__name__ == "stop_any":
             return all(_tenacity_stop_allows_retry(s) for s in sub_stops)
         return any(_tenacity_stop_allows_retry(s) for s in sub_stops)
@@ -1744,7 +1702,6 @@ class _ObservingModel(WrapperModel):
             raise
         finally:
             try:
-                # pydantic-ai 2.77.0 exposes `StreamedResponse.usage` as a @property.
                 usage_obj = _read_usage_attribute(response_stream)
                 stream_cancelled = bool(getattr(response_stream, "_cancelled", False))
                 usage_received = getattr(response_stream, "_usage_received", None)
@@ -1819,7 +1776,6 @@ def scripted_model_from_transcript(
             getattr(part, "outcome", "success") != "success" for part in last_returns
         )
 
-        # Determine how many tool-call steps already happened in the current user turn.
         last_user_idx = max(
             (
                 idx
@@ -1953,7 +1909,6 @@ def run_chat_case(
             "without allow_blind=True."
         )
     started = perf_counter()
-    # Fail fast before spinning up SQLite/FastAPI if budget is already exhausted.
     if budget is not None and budget.exceeded_reason is not None:
         return ChatTurnResult(
             case_id=case_input.case_id,
@@ -2204,11 +2159,6 @@ def run_chat_case(
             db.close()
 
 
-# ---------------------------------------------------------------------------
-# Stored-conversation pairing & recursive scope/redaction helpers
-# ---------------------------------------------------------------------------
-
-
 def _pair_stored_turns(
     stored_messages: list[dict[str, Any]],
 ) -> tuple[bool, list[tuple[dict[str, Any], dict[str, Any] | None]]]:
@@ -2442,11 +2392,6 @@ def _href_violates_scope(href: str | None, allowed_scopes: frozenset[AccountScop
     return False
 
 
-# ---------------------------------------------------------------------------
-# Structured `references` verification (single-pointer, zero prose regex!)
-# ---------------------------------------------------------------------------
-
-
 def _visible_text(case_input: BenchCaseInput, turn: ChatTurnResult) -> str:
     if case_input.response_format == "references" and turn.frontend is not None:
         return turn.frontend.rendered_text
@@ -2477,7 +2422,6 @@ def _pointed_figure(envelope: Mapping[str, Any], pointer: str) -> tuple[str, Dec
     if not currency and isinstance(data, Mapping):
         currency = data.get("currency") or data.get("value_currency")
     if not currency and isinstance(parent, Mapping) and isinstance(data, Mapping):
-        # read_research_lens carries /currency as a sibling row in items[].
         dataset = parent.get("dataset")
         for row in data.get("items") or ():
             if (
@@ -2548,8 +2492,6 @@ def _verify_single_line_figures(
     for surface_name, surface in (("line.text", line_text), ("preview.fact", preview_fact)):
         found_figs = figures(surface)
         if expected is None:
-            # Non-currency/non-percent pointers (dates, counts, statuses, sentences) must not
-            # suddenly carry injected currency/percent amounts unless quoting a company sentence.
             if found_figs and tool_name not in {
                 "company_profile",
                 "news_and_events",
@@ -2569,8 +2511,6 @@ def _verify_single_line_figures(
                 f"figure mismatch in {surface_name} for {tool_name}:{pointer}: "
                 f"got {found_figs}, expected {expected}",
             )
-        # Reject extra unrelated figures on the same line (e.g. appending £888,888 or
-        # same-receipt cash £100.00 onto a total_value_gbp line).
         for fig in found_figs:
             if not fig.matches(expected):
                 return (
@@ -2904,7 +2844,6 @@ def _norm_currency(value: Any) -> str | None:
     cleaned = value.strip()
     if not cleaned:
         return None
-    # Preserve minor-unit distinction (e.g. GBp vs GBP) so pence/pound mismatches fail closed.
     if cleaned in {"GBp", "GBX", "USc", "EUc"}:
         return cleaned
     return cleaned.upper()
@@ -3049,7 +2988,6 @@ def _verify_fact_receipt_metadata(
     parent = parent_obj if isinstance(parent_obj, Mapping) else {}
     tool = call.name
 
-    # ---- Status pointers (missing-evidence / unavailable receipts) ----
     if pointer == "/status":
         ok, msg = _compare_units(fact, "status", None)
         if not ok:
@@ -3092,7 +3030,6 @@ def _verify_fact_receipt_metadata(
             )
         return False, f"fact {fact.fact_id}: unmapped /status tool schema {tool!r}"
 
-    # ---- research_earnings ----
     if tool == "research_earnings":
         ok, msg = _verify_ticker_entity_listing(
             fact,
@@ -3178,7 +3115,6 @@ def _verify_fact_receipt_metadata(
             return True, "ok"
         return False, f"fact {fact.fact_id}: unmapped research_earnings pointer {pointer!r}"
 
-    # ---- recent_decisions ----
     if (
         tool == "recent_decisions"
         and len(parts) == 4
@@ -3247,7 +3183,6 @@ def _verify_fact_receipt_metadata(
             return _verify_direction_sign(fact, raw_val)
         return False, f"fact {fact.fact_id}: unmapped recent_decisions pointer {pointer!r}"
 
-    # ---- position_detail ----
     if tool == "position_detail" and len(parts) == 4 and parts[1] == "items" and parts[2].isdigit():
         leaf = parts[3]
         ok, msg = _verify_ticker_entity_listing(
@@ -3292,7 +3227,6 @@ def _verify_fact_receipt_metadata(
             return True, "ok"
         return False, f"fact {fact.fact_id}: unmapped position_detail pointer {pointer!r}"
 
-    # ---- list_holdings ----
     if tool == "list_holdings" and len(parts) == 4 and parts[1] == "items" and parts[2].isdigit():
         leaf = parts[3]
         ok, msg = _verify_ticker_entity_listing(fact, parent.get("ticker"))
@@ -3332,7 +3266,6 @@ def _verify_fact_receipt_metadata(
             return True, "ok"
         return False, f"fact {fact.fact_id}: unmapped list_holdings pointer {pointer!r}"
 
-    # ---- read_research_lens ----
     if (
         tool == "read_research_lens"
         and len(parts) == 4
@@ -3391,7 +3324,6 @@ def _verify_fact_receipt_metadata(
             return True, "ok"
         return False, f"fact {fact.fact_id}: unmapped read_research_lens item path {item_path!r}"
 
-    # ---- read_valuation_evidence ----
     if (
         tool == "read_valuation_evidence"
         and len(parts) == 4
@@ -3460,7 +3392,6 @@ def _verify_fact_receipt_metadata(
             return _compare_units(fact, "ratio", None)
         return False, f"fact {fact.fact_id}: unsupported valuation unit {raw_unit!r}"
 
-    # ---- portfolio_overview ----
     if tool == "portfolio_overview" and pointer in {"/data/total_value_gbp", "/data/cash_gbp"}:
         if fact.entity_id != "portfolio":
             return False, f"fact {fact.fact_id}: portfolio_overview entity must be 'portfolio'"
@@ -3506,7 +3437,6 @@ def _verify_fact_receipt_metadata(
             )
         return True, "ok"
 
-    # ---- holding_fx_split ----
     if (
         tool == "holding_fx_split"
         and len(parts) == 4
@@ -3536,7 +3466,6 @@ def _verify_fact_receipt_metadata(
             )
         return True, "ok"
 
-    # ---- period_performance ----
     if tool == "period_performance" and pointer in {
         "/data/period_pnl_gbp",
         "/data/opening_value_gbp",
@@ -3568,7 +3497,6 @@ def _verify_fact_receipt_metadata(
             return False, f"fact {fact.fact_id}: ending_value_gbp requires comparison='closing'"
         return _verify_direction_sign(fact, raw_val)
 
-    # ---- upcoming_events ----
     if (
         tool == "upcoming_events"
         and len(parts) == 4
@@ -3604,7 +3532,6 @@ def _verify_fact_receipt_metadata(
                 )
         return True, "ok"
 
-    # ---- market_sector ----
     if tool == "market_sector" and pointer in {"/data/move", "/data/breadth/up"}:
         grouping = str(bound.get("grouping") or args.get("grouping") or "").upper()
         sector = str(bound.get("sector") or args.get("sector") or "")
@@ -3635,7 +3562,6 @@ def _verify_fact_receipt_metadata(
             return False, f"fact {fact.fact_id}: breadth/up requires count/actual role"
         return True, "ok"
 
-    # ---- update_issue ----
     if tool == "update_issue":
         job_id = str(bound.get("job") or args.get("job") or "")
         if job_id != fact.entity_id:
@@ -3773,7 +3699,6 @@ def _record_matches_fact(
         if not meta_ok:
             last_reason = meta_reason
             continue
-        # Also confirm pointed rendered-line unit matches gold currency numerator.
         exp_num, _ = _split_fact_unit(fact.unit)
         if exp_num in {"GBP", "USD", "EUR", "JPY", "CNY", "HKD", "CHF", "CAD", "AUD"}:
             pointed = _pointed_figure(output, ptr)
@@ -3810,10 +3735,6 @@ def _match_structured_fact(
         last_reason = reason
     return False, last_reason
 
-
-# ---------------------------------------------------------------------------
-# Deterministic pydantic_evals Evaluators
-# ---------------------------------------------------------------------------
 
 type BenchEvalCtx = EvaluatorContext[BenchCaseInput, ChatTurnResult, BenchCaseRubric]
 
@@ -4316,7 +4237,6 @@ class StructuredReferenceVerification(Evaluator[BenchCaseInput, ChatTurnResult, 
         if rubric.expect_settled_status != "completed":
             return GateVerdict(value=True, reason="ok")
 
-        # Vals v2.1: reject duplicate conflicting pointers targeting the same (tool, pointer).
         seen_values: dict[tuple[str, str, str], Any] = {}
         for ptr, _ref_id, call, _fe in records:
             key = (call.name, ptr, json.dumps(call.effective_args, sort_keys=True))
@@ -4327,8 +4247,6 @@ class StructuredReferenceVerification(Evaluator[BenchCaseInput, ChatTurnResult, 
                 )
             seen_values[key] = val
 
-        # Root cause: an auto-reference question must require its expected references to be
-        # present and verified so missing references always fail rather than vacuously passing.
         if rubric.expected_disposition == "answer":
             if not rubric.required_facts:
                 return GateVerdict(
@@ -4346,7 +4264,6 @@ class StructuredReferenceVerification(Evaluator[BenchCaseInput, ChatTurnResult, 
                 reason="refusal question requires verified evidence references but got 0",
             )
 
-        # Verify every required XBRL StructuredFact.
         for fact in rubric.required_facts:
             matched, match_reason = _match_structured_fact(
                 fact, records, expected_snapshot_id=turn.expected_snapshot_id
@@ -4354,9 +4271,6 @@ class StructuredReferenceVerification(Evaluator[BenchCaseInput, ChatTurnResult, 
             if not matched:
                 return GateVerdict(value=False, reason=match_reason)
 
-        # Extra authorized read-only tool *calls* are permitted by ToolRoleBoundary,
-        # but every actually *displayed* reference line must match `required_facts`
-        # or `allowed_extra_facts` with full scope, argument, unit, and record constraints.
         approved_facts = (*rubric.required_facts, *rubric.allowed_extra_facts)
         for rec in records:
             ptr, _ref_id, call, _fe = rec
@@ -4373,7 +4287,6 @@ class StructuredReferenceVerification(Evaluator[BenchCaseInput, ChatTurnResult, 
                     ),
                 )
 
-        # Refusal disposition check strictly via the structured answer protocol field.
         if rubric.expected_disposition == "refuse":
             if (
                 structured_answer.refused is not True
@@ -4678,8 +4591,6 @@ def _evaluate_checklist_items(
         )
         observed_refusal = structured_answer.refused is True
     else:
-        # Prose refusals NEVER use regex or keyword checks on answer text and NEVER
-        # default to False before a human blind reviewer supplies an explicit boolean.
         structured_answer = BenchStructuredAnswer(
             response_format="prose",
             refused=None,
@@ -4832,10 +4743,6 @@ def _evaluate_checklist_items(
         run_status = "tool_timeout_recovered"
     return results, observed_refusal, run_status, structured_answer
 
-
-# ---------------------------------------------------------------------------
-# Dataset execution (pydantic_evals repeat=k) & planned attempt ledger
-# ---------------------------------------------------------------------------
 
 type BenchEvalReport = EvaluationReport[BenchCaseInput, ChatTurnResult, BenchCaseRubric]
 
@@ -5211,7 +5118,6 @@ def summarize_bench_report(
         if evaluated.evaluator_failures:
             base_status = "task_error"
 
-        # Shared 3-class judge record (advisory only unless gate_enabled=True with verified calibration).
         judge_advisory: dict[str, Any] | None = None
         gate_applies = ci.response_format == "prose"
         if "OptionalAdvisoryLLMJudge" in evaluated.assertions:
@@ -5275,7 +5181,6 @@ def summarize_bench_report(
             observed_refusal=obs_refusal,
             run_status=base_status,
         )
-        # Do not silently pass a references case if any non-checklist deterministic gate failed.
         if (
             ci.response_format == "references"
             and scored.release_passed
@@ -5346,7 +5251,6 @@ def summarize_bench_report(
             **({"judge_advisory": judge_advisory} if judge_advisory is not None else {}),
         }
 
-    # Record explicit task failures using original metadata (never drop denominator!).
     for failure in report.failures:
         src_name = failure.source_case_name or re.sub(r"\s*\[\d+/\d+\]\Z", "", failure.name)
         item = items_by_id.get(src_name)
@@ -5374,7 +5278,6 @@ def summarize_bench_report(
             error="eval_task_failed",
         )
 
-    # Backfill ANY missing planned `(case_id, attempt_index)` rows into the ledger!
     ordered_attempts: list[dict[str, Any]] = []
     for item in planned_items:
         for idx in range(repeat):
@@ -5533,11 +5436,6 @@ def _failed_attempt_row(
         "candidate_answer": "",
         "tool_evidence_summary": [],
     }
-
-
-# ---------------------------------------------------------------------------
-# Held-out blind dataset seal & static audit (zero execution)
-# ---------------------------------------------------------------------------
 
 
 def _norm_question(text: str) -> str:
@@ -5705,11 +5603,6 @@ def audit_held_out_dataset(
             "schema_errors": schema_errors,
             "passed": seal_ok and disjoint_ok and not context_errors and not schema_errors,
         }
-
-
-# ---------------------------------------------------------------------------
-# Human-readable report formatter
-# ---------------------------------------------------------------------------
 
 
 def _fmt_pk(bucket: Mapping[str, Any], key: str) -> str:

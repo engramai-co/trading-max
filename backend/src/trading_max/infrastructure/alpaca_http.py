@@ -32,8 +32,6 @@ class AlpacaRateBudget:
 
     @contextmanager
     def _locked(self, *, wait: bool):
-        # Lock a separate inode: the state is atomically replaced and contains
-        # only request times, never keys, ticker symbols, or request contents.
         self._path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         fd = os.open(self._path.with_suffix(".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "rb") as lock:

@@ -21,7 +21,6 @@ def release_multiples(
     output = []
     for filing in sorted(filings, key=lambda f: f["publishedAt"]):
         filed = str(filing["publishedAt"])[:10]
-        # Unknown publication time is not midnight: use the NEXT observed session.
         price = next((p for p in prices if p["date"][:10] > filed), None)
         if (
             not price
@@ -55,7 +54,6 @@ def release_multiples(
             "url": filing["url"],
             "sourceVersion": filing["version"],
         }
-        # Several documents on the same date do not manufacture extra samples.
         if not output or (output[-1]["publishedAt"], output[-1]["periodEnd"]) != (
             filed,
             point["periodEnd"],
@@ -83,8 +81,6 @@ def release_sales_multiples(
     day = date.fromisoformat
     for filing in sorted(filings, key=lambda f: f["publishedAt"]):
         if filing.get("form", "").removesuffix("/A") not in {"10-K", "10-Q"}:
-            # Foreign ordinary shares cannot be divided into an ADR quote without
-            # a historical conversion ratio.
             continue
         filed = str(filing["publishedAt"])[:10]
         end = filing.get("periodEnd")
@@ -174,5 +170,4 @@ def release_sales_multiples(
                 "shareEvidence": outstanding,
             }
         )
-    # Duplicate/amended releases remain in original files, not extra percentile samples.
     return list({r["periodEnd"]: r for r in result}.values())

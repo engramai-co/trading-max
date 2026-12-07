@@ -216,7 +216,6 @@ class PriceMoments(BaseModel):
     items: list[Moment]
 
 
-# Query strings serialise integers as text. The assistant's JSON arguments stay strict.
 class DailyQuery(insights.DailyArgs):
     model_config = ConfigDict(strict=False)
 

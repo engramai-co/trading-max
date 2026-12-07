@@ -7,7 +7,6 @@ export type ETFPortfolio = components["schemas"]["ETFPortfolio"];
 export type ETFDetail = components["schemas"]["ETFDetail"];
 export type FundEvidence = components["schemas"]["FundEvidence"];
 export type Copy = (zh: string, en: string) => string;
-/** Formats an evidence date (YYYY-MM-DD) or instant for hover text and accessible names. */
 export type EvidenceTime = (value: string) => string;
 
 export function etfPortfolioQuery(runId: string, account = "total") {
@@ -40,10 +39,6 @@ export function signedPoints(value: number) {
   return (rounded > 0 ? "+" : rounded < 0 ? "−" : "") + Math.abs(rounded).toFixed(2);
 }
 
-/**
- * The one-year tracking reading for a fund. Hover text and the accessible name name the basis, issuer, index,
- * period and fetch time in the reader's locale; the source document stays a link on the fund's research page.
- */
 export function trackingDisplay(
   reading: Pick<ETFReading, "tracking" | "issuer" | "indexName"> | undefined, t: Copy, when: EvidenceTime, short = false,
 ) {

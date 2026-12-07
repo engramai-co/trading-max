@@ -15,7 +15,6 @@ const record = (value: unknown): value is Record<string, unknown> =>
 
 export type SnapshotCacheEntry = { key: QueryKey; data: unknown; updatedAt: number };
 
-/** Only the exact successful GET contracts below may cross the persistence boundary. */
 export function isSnapshotEntry(value: unknown, now: number): value is SnapshotCacheEntry {
   if (!record(value) || !Array.isArray(value.key) || !record(value.data) ||
       typeof value.updatedAt !== "number" || value.updatedAt <= now - snapshotCacheMaxAge ||
@@ -50,9 +49,7 @@ export function readSnapshotCache(raw: string | null, scope: string, now = Date.
         Array.isArray(cached.entries) && cached.entries.length <= maxEntries) {
       return cached.entries.filter((entry) => isSnapshotEntry(entry, now));
     }
-  } catch {
-    // Old, partial or corrupted storage is a cold start.
-  }
+  } catch {}
   return [];
 }
 

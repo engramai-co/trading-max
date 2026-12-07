@@ -161,7 +161,6 @@ def test_sidebar_fixture_matches_the_completed_review_tools(tmp_path):
             for i, event in enumerate(result["data"]["items"][0]["prior_events"]):
                 if event["kind"] != "news":
                     assert event["record_id"].startswith("ev_")
-                    # Row IDs include this test run's immutable publication ID.
                     event["record_id"] = f"ev_{i + 1:016x}"
         assert all(
             result[key] == expected[name][key] for key in ("status", "scope", "data", "quality")

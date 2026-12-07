@@ -723,8 +723,6 @@ def evaluate_line_freshness(
     if not spec.enabled:
         return SourceLineFreshness(**base, status="disabled", reason_codes=["disabled"])
 
-    # Distinguish a not-yet-published future-period resource from a 404 regression
-    # on a page that was previously available or whose period has already started.
     if availability == "not_yet_published" and not ever_succeeded:
         local_today = publisher_local_date(now_utc, line.publish_timezone)
         due_at = (
@@ -759,8 +757,6 @@ def evaluate_line_freshness(
             ),
         )
 
-    # Exchange-calendar gate: closed markets (weekends, holidays, after early close,
-    # pre-open, midday breaks) never count as stale.
     if clock is not None and not clock.is_open:
         in_settlement = False
         if (
@@ -823,7 +819,6 @@ def evaluate_line_freshness(
                 reason_codes=_dedupe_reasons([*_closed_reasons(clock), skew_reason]),
             )
 
-    # Configured local-clock schedule window (non-exchange-calendar interval sources).
     if (
         spec.schedule_kind == "interval"
         and spec.window_start is not None
@@ -850,7 +845,6 @@ def evaluate_line_freshness(
     if clock_unknown and "unknown_exchange" not in explicit_failures:
         explicit_failures = _dedupe_reasons([*explicit_failures, "unknown_exchange"])
 
-    # Opening grace right after the exchange bell (when no failure occurred yet).
     if (
         clock is not None
         and clock.is_open
@@ -874,7 +868,6 @@ def evaluate_line_freshness(
                 reason_codes=_dedupe_reasons(["not_yet_due", skew_reason]),
             )
 
-    # Previously available resource now returning HTTP 404 is always a failure.
     if availability == "missing_after_available":
         return SourceLineFreshness(
             **base,
@@ -887,7 +880,6 @@ def evaluate_line_freshness(
             reason_codes=_dedupe_reasons([*explicit_failures, skew_reason]),
         )
 
-    # Never succeeded.
     if last_success is None:
         first_due = _as_utc(line.first_due_at) if line.first_due_at else None
         if (
@@ -916,7 +908,6 @@ def evaluate_line_freshness(
             reason_codes=_dedupe_reasons([*explicit_failures, "never_succeeded"]),
         )
 
-    # Compute due_at and deadline_at from the last successful observation.
     current_session = clock.current_session if (clock is not None and clock.is_open) else None
     prior_session_only = False
     if spec.schedule_kind == "local_times" and spec.timezone and spec.local_times:
@@ -944,7 +935,6 @@ def evaluate_line_freshness(
         due_at = last_success + timedelta(seconds=interval)
         deadline_at = due_at + timedelta(seconds=grace)
 
-    # An explicit failure on the latest attempt after last_success counts as stale/failed.
     if explicit_failures and (last_attempt is None or last_attempt >= last_success):
         missed = now_utc > deadline_at
         return SourceLineFreshness(
@@ -1079,8 +1069,6 @@ def evaluate_source_freshness(
     failed_active = [item for item in active if item.failed]
     coverage_ratio = round(len(good_active) / len(active), 4) if active else None
 
-    # Whole-source last_success_at requires every active line to have succeeded.
-    # A single succeeding line never hides a never-succeeded peer.
     if active:
         active_successes = [item.last_success_at for item in active]
         last_success_at = (

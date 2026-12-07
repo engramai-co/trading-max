@@ -22,8 +22,6 @@ class DiagnosisContext(RoleContext):
         return self
 
 
-# Public job labels and errors may contain provider details. Only stable stage names
-# are mapped into assistant text.
 STAGES = {
     "broker.sync": ("券商同步", "Broker sync"),
     "accounts.snapshot": ("账户快照", "Account snapshot"),

@@ -95,7 +95,6 @@ class FrozenValuationBasis(DomainModel):
     data_version: str
     currency: str
     spot: float = Field(gt=0)
-    # Held securities are valued against the broker price the holdings page shows.
     spot_source: Literal["quote", "broker"] = "quote"
     spot_as_of: str | None = None
     family: Family = "cash-flow"
@@ -181,7 +180,6 @@ class ValuationPreview(DomainModel):
     default_source: (
         Literal["saved-model", "configured-scenarios", "sector-template", "user-input"] | None
     ) = None
-    # Present only when the editor's defaults come from a saved version.
     saved_model: SavedModelReference | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -225,7 +223,6 @@ def project(
             )
             earnings = book * roe
             residual_income = earnings - inputs.discount_rate * book
-            # Only positive earnings pay dividends. Losses reduce book in full.
             dividend = max(earnings, 0) * inputs.payout
             discounted_dividends += dividend * discount
             book += earnings - dividend
@@ -268,8 +265,6 @@ def project(
             financing = max(0, burn - cash)
             cash = max(0, cash - burn)
             shares += financing / basis.spot
-        # New subscribers fund the uncovered deficit. Their proceeds offset
-        # that portion of the loss; their shares dilute subsequent distributions.
         per_share = (flow + financing) / shares
         years.append(
             ProjectionYear(
@@ -293,7 +288,6 @@ def project(
     )
     terminal_pv = terminal * years[-1].discount_factor
     premium_pv = (inputs.terminal_pb - 1) * book * years[-1].discount_factor if residual else None
-    # The clean-surplus identity avoids cancellation between book and the terminal premium.
     raw_value = (discounted_dividends if residual else operating) + terminal_pv
     value = max(raw_value, 0)
     return ScenarioProjection(
@@ -320,14 +314,10 @@ def _financed_margin(basis: FrozenValuationBasis, base: ScenarioInputs, horizon:
         return project(basis, base.model_copy(update={"target_fcf_margin": margin}), horizon)
 
     low, high = -1.0, 1.0
-    # Revenue is fixed in this reverse reading. Each year's flow is affine
-    # in target margin. Split first where flow changes sign.
     knots = {low, high}
     for a, b in zip(projection(low).years, projection(high).years, strict=True):
         if a.free_cashflow < 0 < b.free_cashflow:
             knots.add(low - a.free_cashflow * (high - low) / (b.free_cashflow - a.free_cashflow))
-    # Between these knots cumulative burn is also affine. Each crossing of
-    # opening cash changes which year's loss is covered by share issuance.
     for left, right in pairwise(sorted(knots)):
         cash_a = cash_b = basis.opening_cash
         for a, b in zip(projection(left).years, projection(right).years, strict=True):
@@ -345,9 +335,6 @@ def _financed_margin(basis: FrozenValuationBasis, base: ScenarioInputs, horizon:
             if y.year == horizon:
                 pv_a += a.terminal_present_value
                 pv_b += b.terminal_present_value
-            # Within a regime each PV term is affine divided by positive
-            # affine shares. Its extremes and derivative extremes are at the
-            # ends. Summing them bounds both value and slope throughout.
             lower_pv += min(pv_a, pv_b)
             upper_pv += max(pv_a, pv_b)
             delta = pv_b - pv_a
@@ -410,8 +397,6 @@ def preview(basis: FrozenValuationBasis, request: ValuationPreviewRequest) -> Va
         "implied_growth": None,
     }
     if basis.family != "residual-income" and basis.revenue == 0:
-        # Pure reverse reading: no interim payouts, positive year-five margin
-        # and terminal multiple. All the market value is backed by terminal earnings.
         if None in (base.target_fcf_margin, base.exit_fcf_multiple, base.share_cagr):
             raise ValueError("target-margin-multiple-and-share-change-required")
         multiple_margin = base.target_fcf_margin * base.exit_fcf_multiple

@@ -82,7 +82,6 @@ export function stepStatusLabel(status: WorkStepStatus, locale: Locale): string 
   return locale === "en" ? words[1] : words[0];
 }
 
-/** Only the recorded work item contributes its displayed scope. */
 export function toolStepDetail(args: unknown, result: unknown, locale: Locale, timeZone: string) {
   const output = object(result);
   const data = object(output.data);
@@ -103,10 +102,6 @@ export function toolStepDetail(args: unknown, result: unknown, locale: Locale, t
   ].filter(Boolean).join(" · ");
 }
 
-/**
- * Map stream or persisted tool parts into user-facing work steps.
- * Raw tool names, inputs, payloads, and provider internals never enter the result.
- */
 export function extractWorkSteps(
   message: UIMessage | null | undefined,
   streaming: boolean,

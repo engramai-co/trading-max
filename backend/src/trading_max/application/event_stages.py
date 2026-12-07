@@ -72,8 +72,6 @@ class EventSourceStage:
         if "research_symbols" in payload:
             content["research_symbols"] = payload["research_symbols"]
         warnings = [key for key, row in rows.items() if row.get("error")]
-        # Oldest good observation is the coverage clock, even after a failed
-        # attempt publishes fresh diagnostics.
         as_of = min((r["as_of"] for r in rows.values() if r.get("as_of")), default=None)
         quality = ArtifactQuality(status="warning" if warnings else "verified", warnings=warnings)
         content_ref = refs.get(self.key)

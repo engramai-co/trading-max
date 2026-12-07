@@ -135,8 +135,6 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
         clearNoteDraft(data.ticker, id);
         setNoteError(id);
       }
-      // Refetch after each write so overlapping saves of different notes cannot
-      // replace the journal with an older response.
       await client.invalidateQueries({ queryKey: journalKey });
     },
     onError: (error, { id, action }) => {
@@ -259,7 +257,6 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
         <ModelVersions journal={query.data} />
       ) : (
         <Panel>
-          {/* The 研究笔记 segment names this list; the heading stays for assistive technology. */}
           <h2 className="sr-only">{t("研究笔记", "Research notes")}</h2>
           <div className="mx-notes-bar flex flex-wrap items-center justify-end gap-3 [&>p]:mr-auto [&>p]:text-muted-foreground">
             {!notes.length && (
@@ -480,8 +477,6 @@ export function ResearchNotebook({ data, fund = false }: { data: ResearchLensSna
               ? t("请输入完整有效的复核日期。", "Enter a complete and valid review date.") : undefined}
             onInput={({ currentTarget }) => {
               const { validity, value } = currentTarget;
-              // Native date controls expose partial edits as an empty value.
-              // Keep the last complete draft date until the entry is valid.
               setInvalidReviewDate(validity.valid ? null : value);
               if (validity.valid) updateDraft({ reviewDate: value || null });
             }}

@@ -42,9 +42,6 @@ MARKETS = {
     "au": {"AUS"},
 }
 SCALE = 143
-# Keep the Pacific edges on narrow screens, where labels use separate callouts.
-# The wide frame crops the dateline margins outside Alaska and New Zealand.
-# Both frames use uniform scaling and end south of the major inhabited land.
 WORLD_VIEWBOX = "12 8 774 348"
 WIDE_WORLD_VIEWBOX = "104 12 656 342"
 
@@ -80,7 +77,6 @@ def paths(feature: dict) -> str:
     )
     result = []
     for polygon in polygons:
-        # Antarctica is outside the geographic frame. Keep offshore islands.
         if max(lat for _, lat in polygon[0]) < -60:
             continue
         for ring in polygon:
@@ -103,7 +99,6 @@ def main() -> None:
     args = parser.parse_args()
     countries = load("ne_110m_admin_0_countries.geojson", args.source_dir)
     land = load("ne_110m_land.geojson", args.source_dir)
-    # French Guiana is part of France in this dataset but not in the European region.
     for feature in countries:
         if feature["properties"]["ADM0_A3"] == "FRA":
             feature["geometry"]["coordinates"] = [

@@ -28,9 +28,6 @@ export function percentileBand(
   return low == null || high == null ? undefined : { low, high, middle: median };
 }
 
-/** Overlay statistics already calculated from the original observations. The
- * invisible extent series keeps the whole band inside the y axis without
- * adding navigable observations. Other series and marks pass through. */
 export function PercentileBand({ option, distribution, level = "P25–P75", extent, ...plot }: ComponentProps<typeof Plot> & {
   distribution?: PercentileDistribution | null;
   level?: Level;

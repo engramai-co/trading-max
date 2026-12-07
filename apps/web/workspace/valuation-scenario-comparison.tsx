@@ -37,8 +37,6 @@ export function ValuationScenarioComparison({ preview, selected, onSelect, befor
     SCENARIO_NAMES[key](t) + (pendingScenarios.includes(key) ? t(" · 待计算", " · Pending")
       : stagedScenarios.includes(key) ? t(" · 草稿", " · Draft") : ""), [pendingScenarios, stagedScenarios, t]);
   const name = (key: ScenarioKey) => SCENARIO_NAMES[key](t);
-  // The cards above already carry each value and gap, so the chart has no tooltip:
-  // a line under the pointer lights its card, and a card under the pointer or focus lights its line.
   const [hovered, setHovered] = useState<ScenarioKey | null>(null);
   const chart = useRef<ECharts | null>(null);
   const bound = useRef<WeakSet<ECharts>>(new WeakSet());
@@ -48,7 +46,6 @@ export function ValuationScenarioComparison({ preview, selected, onSelect, befor
     bound.current.add(instance);
     instance.on("mouseover", (event) => {
       if (event.componentType !== "series") return;
-      // A line body reports its index. Hidden pending lines change the active series order.
       const series = event.seriesId ? undefined : instance.getOption().series;
       const id = event.seriesId ?? (Array.isArray(series) ? series[event.seriesIndex ?? -1]?.id : null);
       setHovered(KEYS.find(key => key === id) ?? null);
@@ -62,14 +59,10 @@ export function ValuationScenarioComparison({ preview, selected, onSelect, befor
     if (key) chart.current?.dispatchAction({ type: "highlight", seriesId: key });
   };
   const visibleExtent = Math.max(0.25, Math.ceil(Math.max(0, ...plotted.map((key) => Math.abs(preview.scenarios[key].upside))) / 0.25) * 0.25);
-  // Keep the scale during recalculation unless a newly settled line needs more room.
   const extent = useRetainedResult(visibleExtent, Object.is,
     (next, previous) => pendingScenarios.length === 0 || next >= previous) ?? visibleExtent;
-  // Unlevered equity cannot lose more than 100%, so the downside scale never extends below -100%.
   const minBound = -Math.min(1, extent);
   const maxBound = extent;
-  // Hovering only lights a card; the option is rebuilt only when its data changes,
-  // since a new option resets the chart and would drop the line's highlight.
   const option = useCallback((c: ChartColours) => ({
     animation: false,
     grid: { left: stagedScenarios.length ? 94 : 54, right: 38, top: 32, bottom: 28 },
@@ -86,7 +79,6 @@ export function ValuationScenarioComparison({ preview, selected, onSelect, befor
     tooltip: { show: false },
     series: plotted.map((key, i) => ({
       id: key, name: seriesName(key), type: "line" as const, symbol: "circle", symbolSize: selected === key ? 10 : 7,
-      // The whole line answers the pointer, not only its two dots.
       triggerLineEvent: true,
       data: [[0, KEYS.indexOf(key)], [preview.scenarios[key].upside, KEYS.indexOf(key)]],
       lineStyle: { color: selected === key ? c.brand : c.comparison, width: selected === key ? 2 : 1.5 },

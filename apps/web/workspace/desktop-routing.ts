@@ -1,5 +1,3 @@
-// Explicit URL presentation. Ordinary browser routes never opt in via cookies,
-// user-agent detection or a persistent preference.
 const pages = new Set(["", "holdings", "analytics", "sectors", "research", "review", "account-analysis", "settings", "activity", "imports"]);
 export function desktopPage(pathname: string): string | null {
   if (pathname !== "/desktop" && !pathname.startsWith("/desktop/")) return null;

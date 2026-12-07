@@ -79,7 +79,6 @@ def fetch_vaneck(client: httpx.Client, spec: FundSpec) -> FundSnapshot:
                 asset_class=asset,
             )
         )
-    # VanEck reports the security count separately from its cash row.
     securities = sum(1 for row in holdings if row.normalized_asset_class != "CASH")
     if securities != int(data["TotalAmount"]):
         raise ValueError(f"{spec.ticker}: incomplete VanEck holdings")
@@ -119,8 +118,6 @@ def parse_spdr_workbook(content: bytes, spec: FundSpec) -> FundSnapshot:
             continue
         security_isin = isin(row.get("ISIN"))
         weight = text(row.get(weight_key))
-        # Disclaimers are not data rows. A table row has a share quantity or an
-        # identifier, even when the issuer supplies '-' instead of a weight.
         quantity = row.get("Number of Shares" if ucits else "Shares Held")
         if not weight and quantity is None:
             continue

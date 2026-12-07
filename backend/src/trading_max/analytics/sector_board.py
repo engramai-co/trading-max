@@ -23,12 +23,10 @@ from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 
 FLAT_BAND = 0.0005
-# Float error must not turn a move of exactly the band into a rise or a fall.
 FLAT_TOLERANCE = 1e-9
 MIN_RANK_COVERAGE = 0.5
 TOP_RANK = 3
 BUCKET = timedelta(minutes=5)
-# Closing auctions print after the scheduled close; Hong Kong's runs ten minutes.
 LATE_PRINTS = timedelta(minutes=15)
 
 
@@ -180,8 +178,6 @@ def member_session(
     if latest is None:
         return None
     times = tuple(sorted(buckets))
-    # A bucket start before the close carries that bucket's closing price; a
-    # live or closing print carries its own time.
     observed = latest + BUCKET if latest == _bucket(latest) and latest < session_close else latest
     return MemberSession(base, times, tuple(buckets[time] for time in times), observed)
 
@@ -492,7 +488,6 @@ def build_grouping(
                 members=results,
             )
         )
-        # Before the close this is every priced member, and the rank follows the change.
         settled = [
             (member, session)
             for member, session in priced
@@ -513,8 +508,6 @@ def build_grouping(
             _session_returns(group_members, history_source, daily_sessions, min_priced)
         )
 
-    # Rank every session at once: earlier sessions from daily closes, the
-    # board's own session from its latest (after the close, closing) prices.
     columns: list[dict[str, float | None]] = [
         {group.key: history[index] for group, history in zip(groups, histories, strict=True)}
         for index in range(max(len(daily_sessions) - 1, 0))

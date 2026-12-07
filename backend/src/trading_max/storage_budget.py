@@ -46,7 +46,7 @@ def usage(roots: dict[str, Path]) -> dict:
                 try:
                     info = path.lstat()
                 except FileNotFoundError:
-                    continue  # Concurrent atomic publication; the next census observes it.
+                    continue
                 if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) in seen:
                     continue
                 seen.add((info.st_dev, info.st_ino))
@@ -66,8 +66,6 @@ def usage(roots: dict[str, Path]) -> dict:
 
 
 def installation_roots(service: Path, state: Path, logs: Path, legacy: Path) -> dict[str, Path]:
-    # More specific roots precede their parent. The inode set prevents counting
-    # releases/backups a second time in serviceOther without omitting other files.
     return {
         "businessState": state,
         "backups": service / "backups",
@@ -176,8 +174,6 @@ def bound_filing_cache(
             info.st_ctime_ns,
         ):
             continue
-        # These are publicly retrievable URL-keyed filing documents or derived
-        # parser/results caches. Broker source artifacts and snapshots are excluded.
         path.unlink()
         removed += 1
         freed += size

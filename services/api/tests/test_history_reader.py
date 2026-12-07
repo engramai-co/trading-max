@@ -121,7 +121,6 @@ def test_corrupt_row_never_becomes_a_changed_balance(indexed):
         payload = point("2026-09-18T12:10Z", 999999).model_dump_json().encode()
         con.execute("UPDATE observations SET payload=?", (zlib.compress(payload),))
     assert reader.read(manifest(), "6M", "total") == expected
-    # Evidence of the cache failure is retained; immutable originals are untouched.
     assert reader.path.exists()
 
 
@@ -216,7 +215,6 @@ def test_analytics_lens_pins_nav_and_prices_and_rechecks_retention(
             (p["date"], p.get("isaTwr")) for p in original["nav"]
         ]
         assert cited["benchmarkSeries"] == original["benchmarkSeries"]
-        # The retention worker and API have independent, warm manifest caches.
         monkeypatch.setenv("TRADING_MAX_SNAPSHOT_KEEP_MONTHLY", "0")
         assert run in store.prune_snapshots(keep_recent=1)
         assert client.get(pinned_url).status_code == 404
@@ -439,7 +437,6 @@ def test_scoped_cache_rebuilds_when_another_ledger_adds_a_date(tmp_path):
         "account/nav/daily_nav_b.csv": header + "2026-01-28,100,100\n",
     }
     earlier = publication(store, with_cfd=False, extra_files=ledgers)
-    # A CFD-only date changes the calendar without changing either broker ledger.
     ledgers["account/nav/daily_nav_c.csv"] = "Date,RealisedCashEquityProxyGBP\n2026-01-29,5000\n"
     later = publication(store, with_cfd=False, extra_files=ledgers)
     publication(store)

@@ -1,7 +1,6 @@
 export type ColorScheme = "light" | "dark" | "auto";
 export type ResolvedColorScheme = "light" | "dark";
 
-// Retain the key used by existing installations to store their appearance preference.
 export const COLOR_SCHEME_STORAGE_KEY = "mantine-color-scheme-value";
 export const COLOR_SCHEME_ATTRIBUTE = "data-tm-color-scheme";
 export const DEFAULT_COLOR_SCHEME: ColorScheme = "dark";

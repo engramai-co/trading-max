@@ -26,7 +26,6 @@ describe("range and trading-day helpers", () => {
   it("keeps weekends on Friday and follows the London calendar", () => {
     expect(tradingDay("2026-11-07T10:00:00Z")).toBe("2026-11-06");
     expect(tradingDay("2026-11-02T23:30:00Z")).toBe("2026-11-02");
-    // 23:30 UTC on a summer Sunday is already Monday 00:30 in London.
     expect(tradingDay("2026-07-05T23:30:00Z")).toBe("2026-07-06");
     expect(tradingDay(null)).toBeNull();
     expect(tradingDay("not a date")).toBeNull();
@@ -262,8 +261,6 @@ describe("visible observation gaps", () => {
     expect(history.points).toEqual(records);
     const visible = series.filter((p) => p.value[1] != null);
     const stride = minutes / 10;
-    // The London day starts at 23:00 UTC in September; the first 2h/4h
-    // bucket therefore ends at 23:50, consistently across range/DST changes.
     const firstEnd = minutes >= 120 ? 5 : stride - 1;
     const expected = [...new Set([0, ...Array.from({ length: Math.ceil((144 - firstEnd) / stride) }, (_, i) => Math.min(143, firstEnd + i * stride)), 143])];
     expect(visible.map((p) => history.timeline.rowIndexes[Number(p.value[0])])).toEqual(expected);

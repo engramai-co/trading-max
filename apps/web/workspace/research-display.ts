@@ -1,15 +1,12 @@
 import { numeric } from "@/lib/numeric";
 import { object, objects, percent, str, type Json } from "@/workspace/data";
 
-/** The solver returns sentinel values outside its search bounds, not estimates. */
 export function impliedGrowthLabel(value: unknown, bound: unknown) {
   if (bound === "above-80%") return "> 80%";
   if (bound === "below--30%") return "< −30%";
   return percent(value);
 }
 
-/** Use the provider's fiscal year end for quarters, including 52/53-week years.
- * Without a matching year end, retain the actual period end. */
 export function shortForecastPeriod(analyst: Json, value: unknown) {
   const periods = objects(analyst.fiscalPeriods);
   const end = str(periods.find((row) => row.period === value)?.endDate).slice(0, 10);
@@ -25,7 +22,6 @@ export function shortForecastPeriod(analyst: Json, value: unknown) {
   return end;
 }
 
-/** Keep quarter and fiscal-year estimates separate; they are different durations. */
 export function estimateGroups(rows: Json[]) {
   const groups = [
     { key: "quarter", periods: ["0q", "+1q"] },
@@ -48,7 +44,6 @@ export function estimateGroups(rows: Json[]) {
   ].filter((group) => group.rows.length);
 }
 
-/** Pair by source index before dropping missing observations. Never shift a price to another input. */
 export function sensitivityPoints(source: unknown, base: unknown) {
   const row = object(source);
   const anchor = numeric(base);

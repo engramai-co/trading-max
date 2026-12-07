@@ -41,8 +41,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 SERVICES = ("api", "web", "worker")
-# Releases up to 1.97.15 also installed a backup agent. Backups were removed in
-# 1.97.16, so every deployment unloads that agent and deletes its plist.
 LEGACY_BACKUP_SERVICE = "backup"
 LOGGER = logging.getLogger(__name__)
 LLM_PROVIDERS = ("deepseek", "opencode", "openai", "openai-codex", "anthropic", "google")
@@ -77,14 +75,6 @@ _UNSUPPORTED_SWAP_ERRNOS = frozenset(
     if code is not None
 )
 
-# Audited per-package allowlists for explicit `npm rebuild` after `npm ci --ignore-scripts`.
-# Audited against committed lockfiles on Apple Silicon macOS:
-# - apps/web: fsevents@2.3.3 (optional devDep of vite; prebuilt fsevents.node, no install script),
-#   unrs-resolver@1.12.2 (eslint devDep; napi-postinstall fallback only, darwin-arm64
-#   optionalDependency already present, unused by next build), sharp@0.35.5 (no install script;
-#   prebuilt @img/sharp-darwin-arm64 + libvips optionalDependencies), esbuild (absent).
-# - backend/src/trading_max/synthesis/_pi: @google/genai@2.21.0 (no-op preinstall echo) and
-#   protobufjs@7.6.6 (stderr version-scheme warning postinstall).
 WEB_NPM_REBUILD_ALLOWLIST: tuple[str, ...] = ()
 SIGNIN_HELPER_NPM_REBUILD_ALLOWLIST: tuple[str, ...] = ()
 
@@ -155,7 +145,7 @@ def capture_llm_settings(database: Path, destination: Path) -> None:
 def restore_llm_settings(database: Path, source: Path) -> None:
     """Restore only model metadata; keep account records, jobs and Keychain intact."""
     if not source.exists():
-        return  # Recovery records from older deployers have no model snapshot.
+        return
     saved = json.loads(source.read_text())
     with sqlite3.connect(f"{database.as_uri()}?mode=rw", uri=True) as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -174,7 +164,6 @@ def restore_llm_settings(database: Path, source: Path) -> None:
                 names = ",".join('"' + name.replace('"', '""') + '"' for name in row)
                 placeholders = ",".join("?" for _ in row)
                 connection.execute(
-                    # Table is fixed; identifiers are checked against SQLite's schema above.
                     f"INSERT INTO {table} ({names}) VALUES ({placeholders})",  # noqa: S608
                     tuple(row.values()),
                 )
@@ -539,7 +528,6 @@ def _error_code(exc: BaseException) -> str:
 
 
 def _tighten_dir_fd(dir_fd: int, *, uid: int, label: str = "private") -> None:
-    # Log fixed text and error codes only: names inside the credential directory are not logged.
     del label
     try:
         st = os.fstat(dir_fd)
@@ -728,7 +716,6 @@ class _PlanEntry:
 def _is_dir_case_sensitive(dir_fd: int) -> bool:
     if sys.platform != "darwin":
         return True
-    # macOS <sys/unistd.h> defines _PC_CASE_SENSITIVE = 11 (not exposed in os.pathconf_names).
     try:
         return os.fpathconf(dir_fd, 11) == 1
     except OSError:
@@ -1418,9 +1405,6 @@ def _defer_termination_signals():
         yield
         return
 
-    # Blocking on the current thread protects single-threaded runs at the kernel level,
-    # while wrapping the main thread's Python handlers also defers process-directed
-    # signals delivered via another thread (e.g. background pools).
     old_handlers: dict[int, object] = {}
     deferred_signals: list[tuple[int, object]] = []
     is_main = threading.current_thread() is threading.main_thread()
@@ -1896,9 +1880,6 @@ def _rotate_single_log_in_dir(
         summary["skipped"].append(f"{label}: atomic swap unsupported")
         return
 
-    # 1. Create and verify the empty placeholder under the deterministic temporary name in dir_fd.
-    # 2. Atomically swap active <-> tmp_name before deleting or shifting any generation.
-    # 3. Only after swap succeeds, drop .keep, shift .i -> .(i+1), and rename tmp_name -> .1.
     active_id = (st.st_dev, st.st_ino)
     rotated_mode = stat.S_IMODE(st.st_mode) & 0o777
     try:
@@ -2433,8 +2414,6 @@ class Deployment:
         origin = self.run(
             "git", "remote", "get-url", "origin", cwd=self.active, capture=True
         ).stdout.strip()
-        # A standalone clone retains its own object database when the first
-        # in-place checkout is moved to the previous-release directory.
         self.run("git", "clone", "--no-hardlinks", "--no-checkout", self.active, self.candidate)
         self.run("git", "remote", "set-url", "origin", origin, cwd=self.candidate)
         self.run("git", "checkout", "--detach", self.target, cwd=self.candidate)
@@ -2644,9 +2623,6 @@ class Deployment:
         self.save_record("built")
 
     def stop(self) -> None:
-        # Unloading KeepAlive jobs prevents an old worker from restarting in
-        # the middle of the pointer change. The legacy backup agent wrote to the
-        # state root, so it stops first and its plist is removed for good.
         for service in (LEGACY_BACKUP_SERVICE, *reversed(SERVICES)):
             domain = f"gui/{self.uid}/com.engram.trading-max-{service}"
             status = self.run("launchctl", "print", domain, capture=True, check=False)
@@ -2780,8 +2756,6 @@ class Deployment:
         }:
             self.tighten_secrets()
         self.stop()
-        # A failed initial rename can leave app unchanged. Never move/delete it
-        # just to simulate a rollback that is already at the previous release.
         if self.previous.exists():
             point_app(self.app, self.previous)
         elif self.app.resolve() != self.active:
@@ -2906,7 +2880,6 @@ def main() -> int:
                     "this recovery record was retired by retention; use a retained rollback record"
                 )
             if data["phase"] == "preflight-backup":
-                # Releases before 1.97.16 wrote this phase before stopping any service.
                 LOGGER.info("record stopped before cutover; the previous release is still active")
                 return 0
             if data["phase"] not in {
@@ -2946,7 +2919,6 @@ def main() -> int:
             loaded = data["loadedServices"]
             if not set(loaded).issubset({*SERVICES, LEGACY_BACKUP_SERVICE}):
                 parser.error("record contains unknown services")
-            # Records written before 1.97.16 may list the backup agent. It is not restored.
             deployment.started_services = [service for service in loaded if service in SERVICES]
             deployment.phase = data["phase"]
             deployment.environment = {

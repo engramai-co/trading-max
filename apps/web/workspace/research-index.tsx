@@ -60,7 +60,6 @@ export function IndexResearchWorkspace() {
   const { params, update } = useRouteState("push");
   const [finder, setFinder] = useState(false);
   const [finderQuery, setFinderQuery] = useState("");
-  // Search hands over a security that is not in the research list; the index stays open beneath.
   const handover = useSearchHandover((text) => {
     setFinderQuery(text);
     setFinder(true);
@@ -209,7 +208,6 @@ export function IndexResearchWorkspace() {
         closeRef={rememberListSheet}
         finalFocus={() => {
           const focus = document.activeElement;
-          // The exiting sheet may finish after the user has focused a different control.
           if (focus && focus !== document.body && !listSheet.current?.contains(focus)) return false;
           return indexHeading.current?.querySelector("button") ?? listTrigger.current;
         }}
@@ -240,7 +238,6 @@ export function IndexResearchWorkspace() {
   );
 }
 
-/** The same list action as a stock or fund: add it, or remove it from the ··· menu. */
 function IndexListActions({ id }: { id: string }) {
   const t = useCopy();
   const listed = useListedIndices();

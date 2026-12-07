@@ -1,4 +1,3 @@
-/** URL values from saved calendar citations, including the original ex-dividend spelling. */
 export function citedEventKind(event: string | null | undefined) {
   switch (event) {
     case "earnings":

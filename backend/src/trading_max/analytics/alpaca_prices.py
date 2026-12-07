@@ -60,7 +60,6 @@ class AlpacaHistoricalClient:
                         value = float(row["c"])
                         if stamp.tzinfo is None or not math.isfinite(value) or value <= 0:
                             raise ValueError("invalid bar")
-                        # A bar's close is available at its end, never its start.
                         available = stamp.tz_convert("UTC") + pd.Timedelta(
                             minutes=1 if feed == "boats" else 5
                         )
@@ -79,7 +78,6 @@ class AlpacaHistoricalClient:
 
     def test(self, now: pd.Timestamp | None = None) -> None:
         end = (now or pd.Timestamp.now(tz="UTC")) - pd.Timedelta(minutes=16)
-        # Both feeds must be authorized, even if a holiday has no trades.
         for feed in ("sip", "boats"):
             self.bars("AAPL", end - pd.Timedelta(days=4), end, feed)
 
@@ -94,13 +92,11 @@ def us_sessions(start: pd.Timestamp, end: pd.Timestamp):
     for day in days:
         local = pd.Timestamp(day.date()).tz_localize(NY)
         pre = local + pd.Timedelta(hours=4)
-        # After-hours ends at 17:00 ET on NYSE half days, otherwise 20:00.
         close = calendar.session_close(day).tz_convert(NY)
         post_hour = 17 if close.hour < 16 else 20
         daytime.append(
             (pre.tz_convert("UTC"), (local + pd.Timedelta(hours=post_hour)).tz_convert("UTC"))
         )
-        # Use local calendar dates, not a 24-hour UTC subtraction across DST.
         prior = pd.Timestamp(day.date()) - pd.Timedelta(days=1)
         night_start = (prior + pd.Timedelta(hours=20)).tz_localize(NY).tz_convert("UTC")
         overnight.append((night_start, pre.tz_convert("UTC")))
@@ -173,7 +169,6 @@ class AlpacaEnhancedPriceLoader:
                     "reason": format_exception_summary(exc),
                 }
             else:
-                # Replace the fetched overlap, including an explicitly empty response.
                 old = pd.concat(
                     [old[old.index < fetch_start] if not old.empty else old, fresh]
                 ).sort_index()
@@ -188,7 +183,6 @@ class AlpacaEnhancedPriceLoader:
                     "bars": [[t.isoformat(), v] for t, v in old.items()],
                 }
                 self.feeds[key] = cached
-                # A cache filesystem failure must not discard valid fetched prices.
                 with suppress(OSError):
                     self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
                     temporary = path.with_suffix(".tmp")
@@ -214,7 +208,6 @@ class AlpacaEnhancedPriceLoader:
             baseline = self.fallback(symbol, start, end, interval)
         except Exception:
             baseline = IntradayPrices(pd.Series(dtype=float), "", 3600 if interval == "1h" else 300)
-        # Unqualified US symbols only. FX and foreign venues retain their YF path.
         if not re.fullmatch(r"[A-Z]{1,6}(?:-[A-Z])?", symbol) or baseline.currency not in {
             "",
             "USD",
@@ -226,7 +219,6 @@ class AlpacaEnhancedPriceLoader:
         if cutoff > start:
             for feed, sessions, seconds in (("sip", day, 300), ("boats", night, 60)):
                 series = self._feed(symbol.replace("-", "."), start, cutoff, feed)
-                # Feed timestamps must agree with the calendar, not only the ticker.
                 if not series.empty:
                     valid = pd.Series(False, index=series.index)
                     for a, b in sessions:
@@ -241,8 +233,6 @@ class AlpacaEnhancedPriceLoader:
             baseline.cadence_seconds,
             tuple(sorted(set(baseline.sessions) | set(day) | set(night))),
             quote_cadence_seconds=merged["cadence"],
-            # Sparse overnight trades get at most ten minutes, regardless of the
-            # older YF hourly fallback's much longer normal-session allowance.
             freshness_windows=tuple((a, b, 600) for a, b in night),
         )
         self.memory[memo] = result

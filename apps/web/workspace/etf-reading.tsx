@@ -7,7 +7,6 @@ import { Help, Tag } from "./foundation";
 import { etfReadingClass } from "./research-styles";
 import type { EvidenceTime } from "./etf-data";
 
-/** Evidence dates read as calendar days and instants in the reader's time zone, never as raw ISO strings. */
 export function useEvidenceTime(): EvidenceTime {
   const { locale, timeZone } = useLocale();
   return useCallback((value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value.trim())

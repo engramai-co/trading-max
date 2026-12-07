@@ -4,7 +4,6 @@ import { textLinkClass } from "@/ui/workspace-primitives";
 import { type KeyboardEvent } from "react";
 import { isImeComposing } from "./shortcut-platform";
 
-/** Shared Luma Tailwind classes for Settings surfaces (replacing the Settings sections of 05 and 07 CSS). */
 export const settingsConnectionGridClass =
   "grid grid-cols-2 gap-[18px] max-[767px]:grid-cols-1 max-[767px]:gap-x-3 max-[767px]:gap-y-0";
 
@@ -65,7 +64,6 @@ export const settingsBrokerKeyHelpClass =
 export const settingsDetailsBodyClass =
   "[&_p]:my-2 [&_p]:text-xs [&_p]:leading-[1.7] [&_p]:text-muted-foreground [&_a]:text-xs [&_a]:text-link";
 
-/** Stops Safari's IME confirmation keydown from reaching an implicit submit. */
 export function guardSettingsFormEnter(event: KeyboardEvent<HTMLFormElement>) {
   if (event.key === "Enter" && isImeComposing(event)) event.preventDefault();
 }

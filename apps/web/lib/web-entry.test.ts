@@ -271,7 +271,6 @@ describe("host allowlist policy and fail-open behavior", () => {
         });
       }
 
-      // CONNECT is still rejected with 403 even in fail-open mode.
       expect(
         evaluateHostRequest({
           method: "CONNECT",
@@ -332,7 +331,6 @@ describe("host allowlist policy and fail-open behavior", () => {
         status: 403,
       });
       if (env.TRADING_MAX_TAILNET_HOSTS) {
-        // Desktop modes ignore tailnet host injection.
         expect(evaluateHostRequest({ hostHeader: TAILNET_DNS, policy }).allowed).toBe(false);
       }
     }
@@ -402,7 +400,6 @@ describe("Next.js proxy and standalone HTTP guard", () => {
     const port = (server.address() as AddressInfo).port;
 
     try {
-      // Forged absolute-URI authority even when Host header is 127.0.0.1 -> 403 before downstream runs.
       const evilAbs = await sendRawSocketRequest(
         port,
         `GET http://attacker.example:${port}/api/backend/health HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`,
@@ -410,28 +407,24 @@ describe("Next.js proxy and standalone HTTP guard", () => {
       expect(evilAbs).toContain("HTTP/1.1 403 Forbidden");
       expect(evilAbs).toContain("host_not_allowed");
 
-      // Duplicate Host headers -> 403 before downstream runs.
       const dupHost = await sendRawSocketRequest(
         port,
         `GET /api/backend/health HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nHost: attacker.example:${port}\r\nConnection: close\r\n\r\n`,
       );
       expect(dupHost).toContain("HTTP/1.1 403 Forbidden");
 
-      // Protocol-relative request-target -> 403.
       const protoRel = await sendRawSocketRequest(
         port,
         `GET //attacker.example/api/desktop HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`,
       );
       expect(protoRel).toContain("HTTP/1.1 403 Forbidden");
 
-      // WebSocket upgrade with forged Host -> 403 before upgrade listener runs.
       const forgedUpgrade = await sendRawSocketRequest(
         port,
         `GET /_next/webpack-hmr HTTP/1.1\r\nHost: attacker.example:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: synthetic-key\r\n\r\n`,
       );
       expect(forgedUpgrade).toContain("HTTP/1.1 403 Forbidden");
 
-      // HTTP CONNECT with forged, mismatched, or allowed Host -> always 403 without creating a tunnel.
       const forgedConnect = await sendRawSocketRequest(
         port,
         "CONNECT attacker.example:443 HTTP/1.1\r\nHost: attacker.example:443\r\n\r\n",
@@ -462,7 +455,6 @@ describe("Next.js proxy and standalone HTTP guard", () => {
 
       expect(downstreamHits).toBe(0);
 
-      // Fail-open mode also answers CONNECT with 403 and never runs the connect listener.
       vi.stubEnv("TRADING_MAX_TAILNET_HOSTS", "");
       vi.stubEnv("TRADING_MAX_TAILNET_DISCOVERY_ERROR", "tailscale BackendState is Starting");
       const failOpenConnect = await sendRawSocketRequest(
@@ -475,7 +467,6 @@ describe("Next.js proxy and standalone HTTP guard", () => {
       vi.stubEnv("TRADING_MAX_TAILNET_HOSTS", `${TAILNET_DNS}.,${TAILNET_IPV4},${TAILNET_IPV6}`);
       vi.stubEnv("TRADING_MAX_TAILNET_DISCOVERY_ERROR", "");
 
-      // Allowed absolute-URI authority -> normalized path forwarded to downstream -> 200.
       const allowedAbs = await sendRawSocketRequest(
         port,
         `GET http://${TAILNET_DNS}.:${port}/api/desktop HTTP/1.1\r\nHost: ${TAILNET_DNS}:${port}\r\nConnection: close\r\n\r\n`,
@@ -483,7 +474,6 @@ describe("Next.js proxy and standalone HTTP guard", () => {
       expect(allowedAbs).toContain("HTTP/1.1 200 OK");
       expect(allowedAbs).toContain('"/api/desktop"');
 
-      // Direct inspectRawHttpRequest check on allowed vs rejected requests.
       expect(
         inspectRawHttpRequest(
           { method: "PUT", url: "/api/backend/settings/assistant", rawHeaders: ["Host", "attacker.example:3413"] },
@@ -530,7 +520,6 @@ describe("tailscale status derivation and run-web.sh integration", () => {
       ),
     ).toMatchObject({ hosts: [], error: expect.stringContaining("BackendState") });
 
-    // Incomplete / invalid combinations must return empty hosts and a clear error:
     const incompleteCases: Array<{ label: string; self: Record<string, unknown>; expectedError: string }> = [
       {
         label: "DNS only (no TailscaleIPs)",
@@ -600,8 +589,6 @@ describe("tailscale status derivation and run-web.sh integration", () => {
     });
   });
 
-  // run-web.sh is a macOS zsh launcher. CI runs on Linux without zsh, where the
-  // status parsing above still covers the policy.
   it.skipIf(!existsSync("/bin/zsh"))("enforces complete discovery and fails open on Starting, missing CLI, or incomplete status (with and without aliases) in deploy/macos/run-web.sh", () => {
     const root = mkdtempSync(path.join(tmpdir(), "tm-run-web-"));
     tempRoots.push(root);
@@ -623,7 +610,6 @@ describe("tailscale status derivation and run-web.sh integration", () => {
     execFileSync("cp", [path.join(repoRoot, "deploy/local/standalone-http-guard.cjs"), path.join(serviceApp, "apps/web/.next/standalone/standalone-http-guard.cjs")]);
     chmodSync(path.join(serviceApp, "deploy/macos/run-web.sh"), 0o755);
 
-    // Symlink real node into .node-runtime/node so run-web.sh uses the current Node 22 executable.
     execFileSync("ln", ["-s", process.execPath, path.join(serviceApp, ".node-runtime", "node")]);
     writeFileSync(
       path.join(serviceApp, "apps/web/.next/standalone/server.js"),
@@ -741,7 +727,6 @@ server.listen(0, "127.0.0.1", async () => {
       };
     };
 
-    // 1. Complete discovery enforces tailnet + aliases + loopback and rejects unknown hosts + CONNECT.
     const completeOut = runCase({
       extraAliases: "alias.example.net",
       statusJson: {
@@ -766,7 +751,6 @@ server.listen(0, "127.0.0.1", async () => {
       connectHits: 0,
     });
 
-    // 2. Non-Running (Starting) and missing CLI fail open both WITHOUT and WITH TRADING_MAX_ALLOWED_HOSTS.
     for (const extraAliases of [undefined, "alias.example.net"]) {
       const startingOut = runCase({
         extraAliases,
@@ -805,8 +789,6 @@ server.listen(0, "127.0.0.1", async () => {
       expect(missingCliOut.connectHits).toBe(0);
     }
 
-    // 3. Incomplete or invalid Running discovery (DNS only, IPs only, IPv4 missing, IPv6 missing, invalid IP)
-    // must warn clearly and allow all hosts.
     const incompleteStartupCases: Array<{
       label: string;
       self: Record<string, unknown>;

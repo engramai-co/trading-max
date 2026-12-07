@@ -234,8 +234,6 @@ def test_china_map_reads_csi_300_in_the_main_batch_and_keeps_its_move_over_lunch
     assert not china.not_open
     assert china.move == pytest.approx(0.03)
 
-    # A date rollover can leave old marks in Yahoo's response, but its
-    # previous close must not be used against the older session.
     tape = intraday([])["000300.SS"]
     rolled = replace(tape, session_start=int((start + timedelta(days=3)).timestamp()))
     reference = Reference(
@@ -281,7 +279,7 @@ def test_weekend_preserves_completed_day_despite_newer_carry_prints():
     assert answer.reference_date.isoformat() == FRIDAY
     assert answer.as_of == at(FRIDAY, "21:04")
     assert answer.acwi_move == pytest.approx(98.8 / 99 - 1)
-    assert "us" not in rows  # Thursday's return was not replayed.
+    assert "us" not in rows
     assert rows["em"].contribution == pytest.approx(0.10 * (197.8 / 198 - 1))
 
 

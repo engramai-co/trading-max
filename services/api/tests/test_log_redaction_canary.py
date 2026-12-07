@@ -201,10 +201,8 @@ def test_leak_canary_across_api_uvicorn_http_clients_and_stderr(
         log_filename="trading-max-api.jsonl",
     )
 
-    # 1. App logger
     _emit_all_canaries_to_logger(api_logger)
 
-    # 2. uvicorn.access (pre-formatted string and tuple args matching uvicorn runtime)
     access_logger = logging.getLogger("uvicorn.access")
     prev_access_level = access_logger.level
     monkeypatch.setattr(access_logger, "disabled", False)
@@ -234,7 +232,6 @@ def test_leak_canary_across_api_uvicorn_http_clients_and_stderr(
     finally:
         access_logger.setLevel(prev_access_level)
 
-    # 3. HTTP client loggers (direct logs + real httpx.Client with MockTransport)
     logging.getLogger("httpx").info(
         'HTTP Request: GET https://export.example.invalid/report.csv?%s&%s&%s "HTTP/1.1 200 OK"',
         CANARIES["presigned_signature"],
@@ -305,7 +302,6 @@ def test_leak_canary_across_api_uvicorn_http_clients_and_stderr(
         for rec in httpx_records
     )
 
-    # Every line emitted to JSONL and stderr is valid single-line JSON.
     for sink_text in (file_text, stderr_text):
         for line in sink_text.splitlines():
             if not line.strip():
@@ -434,7 +430,6 @@ def test_task_diagnostics_redact_all_seven_canary_classes(
             f"{CANARIES['ticker_inline']}"
         )
 
-        # Direct queue fail / set_stage / outcomes
         direct_job = queue.enqueue("live", trigger="live", stages=[("broker.sync", "1")])
         claimed = queue.claim("worker-canary", lease_seconds=60)
         assert claimed is not None and claimed.record.job_id == direct_job.job_id
@@ -459,7 +454,6 @@ def test_task_diagnostics_redact_all_seven_canary_classes(
         outcomes = queue.outcomes(datetime.now(UTC) - timedelta(days=1))
         _assert_zero_canaries(json.dumps(outcomes, default=str), sink_label="job_outcomes")
 
-        # Worker unhandled exception -> reduced to stable error code and type only
         class CrashingStage:
             name = "stage.crash"
             version = "1"
@@ -502,7 +496,6 @@ def test_task_diagnostics_redact_all_seven_canary_classes(
     finally:
         db.close()
 
-    # Alert monitor lastError -> reduced to error_code + error_type
     store = ArtifactStore(tmp_path / "runtime")
     typed_fixture(research_root, store)
     live = LiveAlertStore(tmp_path / "runtime")
@@ -530,7 +523,6 @@ def test_task_diagnostics_redact_all_seven_canary_classes(
     assert alert_state["lastError"] == "fetch_error"
     _assert_zero_canaries(json.dumps(alert_state), sink_label="alert_monitor_state")
 
-    # Legacy job log reader redacts pre-typed files on read; remove temp fixture after check.
     jobs = TypedJobManager(store, watchlist)
     log_file = store.logs_root / "jobs" / "canary-job.log"
     try:
@@ -555,7 +547,6 @@ def test_task_diagnostics_redact_all_seven_canary_classes(
         log_file.unlink(missing_ok=True)
         jobs.close()
 
-    # Diagnostic payload & event reuse hooks drop unknown/sensitive keys by default
     diag = redact_diagnostic_payload(
         {
             "job_id": "j-1",
@@ -613,7 +604,6 @@ def test_reusable_redaction_hooks_and_exception_allowlist() -> None:
     assert redact_route("/health?foo=bar") == "/health"
     assert "account A:" in redact_text("account A: timeout")
 
-    # Formatter also handles pre-populated exc_text without leaking its body
     rec = logging.LogRecord("app", logging.ERROR, __file__, 1, "boom", (), None)
     rec.exc_text = f"Traceback (most recent call last):\nValueError: {CANARIES['exception_text']}"
     parsed = json.loads(JsonFormatter().format(rec))
@@ -622,7 +612,6 @@ def test_reusable_redaction_hooks_and_exception_allowlist() -> None:
     assert CANARIES["exception_text"] not in json.dumps(parsed)
     assert parsed.get("exception") is None
 
-    # Unknown benign extra is masked to REDACTED string (preserves caller contract)
     rec_extra = logging.LogRecord("app", logging.INFO, __file__, 1, "ok", (), None)
     rec_extra.custom_field = CANARIES["account_id"]
     parsed_extra = json.loads(JsonFormatter().format(rec_extra))
@@ -666,11 +655,9 @@ def test_log_permissions_launchers_plists_and_release_manager(tmp_path: Path) ->
         assert created is True
         assert stat.S_IMODE(log_dir.stat().st_mode) == 0o700
         assert stat.S_IMODE(target.stat().st_mode) == 0o600
-        # Calling again never overwrites or removes existing content.
         target.write_bytes(b"existing-line\n" * 20)
         assert manager.ensure_private_log_file(target) is False
         assert target.read_bytes() == b"existing-line\n" * 20
-        # Rotation of a 0600 log keeps 0600 on both active replacement and .1.
         summary = manager.rotate_launchd_logs(log_paths=(target,), threshold_bytes=16, keep=3)
         assert summary["rotated"] == [str(target)]
         assert stat.S_IMODE(target.stat().st_mode) == 0o600
@@ -695,7 +682,6 @@ def test_log_permissions_launchers_plists_and_release_manager(tmp_path: Path) ->
         installer._ensure_private_log_file(local_log)
         assert stat.S_IMODE(local_log.stat().st_mode) == 0o600
 
-        # Finding 6: existing 0644 product standard-stream log tightens via O_NOFOLLOW fd and rotates as 0600.
         upgrade_dir = tmp_path / "upgrade-logs"
         upgrade_dir.mkdir(mode=0o755)
         legacy_worker_err = upgrade_dir / "worker.error.log"
@@ -712,7 +698,6 @@ def test_log_permissions_launchers_plists_and_release_manager(tmp_path: Path) ->
         assert stat.S_IMODE(legacy_worker_err.stat().st_mode) == 0o600
         assert stat.S_IMODE((upgrade_dir / "worker.error.log.1").stat().st_mode) == 0o600
 
-        # Deployment.tighten_product_logs() tightens oversized 0644 product logs before rotation.
         deploy_dir = tmp_path / "deploy-upgrade-logs"
         deploy_dir.mkdir(mode=0o755)
         pre_err = deploy_dir / "worker.error.log"
@@ -732,7 +717,6 @@ def test_log_permissions_launchers_plists_and_release_manager(tmp_path: Path) ->
         assert stat.S_IMODE(pre_err.stat().st_mode) == 0o600
         assert stat.S_IMODE((deploy_dir / "worker.error.log.1").stat().st_mode) == 0o600
 
-        # Non-product existing file and symlink target remain untouched by ensure_private_log_file.
         other_log = upgrade_dir / "third-party.log"
         other_log.write_bytes(b"keep-mode\n")
         other_log.chmod(0o644)
@@ -747,7 +731,6 @@ def test_log_permissions_launchers_plists_and_release_manager(tmp_path: Path) ->
         assert manager.ensure_private_log_file(symlink_log) is False
         assert stat.S_IMODE(ext_target.stat().st_mode) == 0o644
 
-        # Local installer also tightens existing 0644 owned local product log.
         local_worker_err = upgrade_dir / "com.engram.trading-max.local.worker.err.log"
         local_worker_err.write_bytes(b"local-existing\n")
         local_worker_err.chmod(0o644)
@@ -874,7 +857,6 @@ def test_broker_http_400_reconciliation_and_cancel_stay_clean_in_sqlite_tables(
     db = SqliteDatabase(tmp_path / "queue.db", migrations_dir=MIGRATIONS)
     queue = SqliteJobQueue(db)
     try:
-        # 1. Real Trading212Client with synthetic 400 JSON response containing secret & money
         bad_payload = {
             "secret": CANARIES["message_secret"],
             "detail": CANARIES["exception_text"],
@@ -895,7 +877,6 @@ def test_broker_http_400_reconciliation_and_cancel_stay_clean_in_sqlite_tables(
         assert str(http_exc.value) == "Trading 212 returned HTTP 400"
         _assert_zero_canaries(str(http_exc.value), sink_label="t212_http_error")
 
-        # Even if a Trading212HTTPError manually holds raw body text, BrokerSyncStage drops it.
         raw_body_exc = Trading212HTTPError(
             400,
             f"Trading 212 returned HTTP 400: {json.dumps(bad_payload)}",
@@ -909,7 +890,6 @@ def test_broker_http_400_reconciliation_and_cancel_stay_clean_in_sqlite_tables(
         assert "HTTP 400" in str(stage_err_400.value)
         _assert_zero_canaries(str(stage_err_400.value), sink_label="broker_stage_400")
 
-        # 2. Real validate_broker_snapshot failure with large deltas
         snapshot = BrokerSnapshot(
             profile="invest",
             environment="demo",
@@ -939,7 +919,6 @@ def test_broker_http_400_reconciliation_and_cancel_stay_clean_in_sqlite_tables(
         )
         with pytest.raises(Trading212ReconciliationError) as recon_exc:
             validate_broker_snapshot(snapshot, require_positions_match=True)
-        # redact_text preserves field names and strips delta numbers too
         scrubbed_recon = redact_text(str(recon_exc.value))
         assert "position_delta_gbp=[REDACTED]" in scrubbed_recon
         assert "account_total_delta_gbp=[REDACTED]" in scrubbed_recon
@@ -958,7 +937,6 @@ def test_broker_http_400_reconciliation_and_cancel_stay_clean_in_sqlite_tables(
         assert "123456.78" not in str(stage_err_recon.value)
         assert "9876.54" not in str(stage_err_recon.value)
 
-        # 3. Network error and rate-limit preserve failure_kind
         net_cause = httpx.ConnectError(f"dial failed {CANARIES['exception_text']}")
         net_err = Trading212Error(f"GET failed {CANARIES['exception_text']}")
         net_err.__cause__ = net_cause
@@ -981,7 +959,6 @@ def test_broker_http_400_reconciliation_and_cancel_stay_clean_in_sqlite_tables(
         assert "HTTP 429" in str(stage_err_rl.value)
         assert failure_kind(str(stage_err_rl.value)) == "rate_limit"
 
-        # 4. Write all raw errors through real queue fail/set_stage and inspect SQLite tables directly
         cases = [
             ("job-400", "broker.sync_failed", f"invest: {raw_body_exc}", None, "HTTP 400"),
             (
@@ -1011,7 +988,6 @@ def test_broker_http_400_reconciliation_and_cancel_stay_clean_in_sqlite_tables(
             assert expected_token in (rec.error_message or "")
             assert failure_kind(rec.error_message) == expected_kind
 
-        # 5. Cancellation reason and event JSON for both queued and running jobs
         secret_reason = (
             f"stop {CANARIES['exception_text']} {CANARIES['presigned_signature']} "
             f"{CANARIES['amount_gbp']} {CANARIES['account_id']}"
@@ -1025,7 +1001,6 @@ def test_broker_http_400_reconciliation_and_cancel_stay_clean_in_sqlite_tables(
         assert queue.claim("worker-sqlite", lease_seconds=60) is not None
         queue.cancel("cancel-running", reason=secret_reason)
 
-        # Direct SQLite queries across jobs, job_stages, and job_events
         with db.read() as conn:
             job_msgs = [
                 row["error_message"] or ""
@@ -1068,7 +1043,6 @@ def test_health_and_ready_reduce_bootstrap_exceptions_while_keeping_empty_store_
     """Finding 3: /health and /ready keep only fixed empty-store text; other errors drop message."""
     monkeypatch.setenv("TRADING_MAX_LOG_DIR", str(tmp_path / "logs"))
 
-    # 1. Arbitrary RuntimeError during lifespan bootstrap
     app_err = create_app(
         Settings(
             data_root=tmp_path / "state-err",
@@ -1100,12 +1074,10 @@ def test_health_and_ready_reduce_bootstrap_exceptions_while_keeping_empty_store_
         _assert_zero_canaries(json.dumps(h_json), sink_label="health_bootstrap_error")
         _assert_zero_canaries(json.dumps(r_json), sink_label="ready_bootstrap_error")
 
-        # Publishing a snapshot must NOT clear a genuine bootstrap failure.
         typed_fixture(research_root, ArtifactStore(tmp_path / "state-err"))
         assert client.get("/health").json()["bootstrapError"] == "runtime_error (RuntimeError)"
         assert client.get("/ready").json()["status"] == "not_ready"
 
-    # 2. Non-empty-store FileNotFoundError also reduces to code + type
     app_fnf = create_app(
         Settings(
             data_root=tmp_path / "state-fnf",
@@ -1124,7 +1096,6 @@ def test_health_and_ready_reduce_bootstrap_exceptions_while_keeping_empty_store_
         )
         assert client.get("/ready").json()["bootstrapError"] == "file_not_found (FileNotFoundError)"
 
-    # 3. Fixed empty-store FileNotFoundError keeps exact string and recovers after first publish
     empty_root = tmp_path / "state-empty"
     app_empty = create_app(
         Settings(data_root=empty_root, api_token="synthetic-secret", embedded_worker=True)
@@ -1149,7 +1120,6 @@ def test_service_entrypoints_guard_direct_fd_stdout_stderr_warnings_and_startup_
         "PYTHONDONTWRITEBYTECODE": "1",
     }
 
-    # 1. Worker normal execution with third-party print(), sys.stderr.write(), and warnings.warn()
     run_log_dir = tmp_path / "worker-run-logs"
     run_script = """
 import sys, warnings
@@ -1201,7 +1171,6 @@ worker_main.main()
         if line.strip()
     )
 
-    # 2. Real unmocked startup failure before runtime (invalid integer env carrying canary)
     for module_name, env_key, log_prefix in (
         (
             "services.api.trading_max_api.worker_main",
@@ -1262,7 +1231,6 @@ def test_http_client_debug_logs_strip_individual_symbols_dicts_and_chart_paths(
 
     yf_logger = logging.getLogger("yfinance")
     yf_logger.setLevel(logging.DEBUG)
-    # Exact format emitted by yfinance/data.py:416-419
     yf_logger.debug(f"url=https://query1.finance.yahoo.com/v8/finance/chart/{symbols[3]}")
     yf_logger.debug("url=https://query1.finance.yahoo.com/v7/finance/spark")
     yf_logger.debug(
@@ -1313,7 +1281,6 @@ def test_http_client_debug_logs_strip_individual_symbols_dicts_and_chart_paths(
     )
     assert any(rec.get("event") == "send_request_headers.started" for rec in records)
 
-    # Direct redact_text checks for bare comma lists, dict forms, and chart paths
     bare = redact_text(f"symbols={symbols[0]},{symbols[1]},{symbols[2]}")
     dict_str = redact_text(f"{{'symbols': '{symbols[0]},{symbols[1]}', 'range': '5d'}}")
     json_list = redact_text(f'{{"symbols": ["{symbols[0]}", "{symbols[1]}"]}}')
@@ -1331,7 +1298,6 @@ def test_included_router_static_and_dynamic_routes_resolve_on_both_loggers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Finding 7: FastAPI _IncludedRouter static and dynamic routes never collapse to /unmatched."""
-    # Standalone APIRouter + nested APIRouter test matching FastAPI 0.141 _IncludedRouter layout
     mini = FastAPI()
     nested = APIRouter(prefix="/nested")
 
@@ -1357,7 +1323,6 @@ def test_included_router_static_and_dynamic_routes_resolve_on_both_loggers(
     assert resolve_route_template("/v1/nested/items/42") == "/v1/nested/items/{item_id}"
     assert resolve_route_template("/v1/unknown/ACC-SYNTHETIC-0001") == UNMATCHED_ROUTE
 
-    # Full production create_app() across BOTH trading-max-api middleware and uvicorn.access
     monkeypatch.setenv("TRADING_MAX_LOG_DIR", str(tmp_path))
     monkeypatch.setenv("TRADING_MAX_STDERR_LOG_LEVEL", "ERROR")
     app = create_app(
@@ -1429,7 +1394,6 @@ def test_maxai_token_counts_operational_codes_and_quoted_json_keys() -> None:
     for dropped in ("access_token", "token", "api_token"):
         assert dropped not in parsed
 
-    # None token counts (when usage is absent) remain allowed; strings/bools/negatives are dropped.
     none_event = redact_event({"input_tokens": None, "output_tokens": None})
     assert none_event == {"input_tokens": None, "output_tokens": None}
     bad_event = redact_event(
@@ -1442,12 +1406,10 @@ def test_maxai_token_counts_operational_codes_and_quoted_json_keys() -> None:
     )
     assert bad_event == {}
 
-    # Lowercase snake_case operational identifiers are not masked by account-code regex.
     assert redact_text("account_sync_failed during refresh") == "account_sync_failed during refresh"
     assert redact_text("ACC-SYNTHETIC-0001") == REDACTED
     assert redact_text("acc-12345") == REDACTED
 
-    # Quoted JSON keys for money and secrets are masked.
     quoted_json = (
         '{"amount": 123456.78, "balance": "9876.54", "totalValue": 50000.00, '
         '"secret": "synthetic-secret", "api_key": "synthetic-secret", '
@@ -1457,7 +1419,6 @@ def test_maxai_token_counts_operational_codes_and_quoted_json_keys() -> None:
     for forbidden in ("123456.78", "9876.54", "50000.00", "synthetic-secret", "ACC-SYNTHETIC-0001"):
         assert forbidden not in scrubbed_json
 
-    # Every allow-listed field must survive redact_mapping with a valid sample value.
     sample_values: dict[str, object] = {}
     int_fields = {
         "input_tokens",
@@ -1509,7 +1470,6 @@ def test_uvicorn_lifespan_startup_and_shutdown_failures_redact_tracebacks_on_dis
         await lifespan.shutdown()
         return lifespan
 
-    # 1. Bare FastAPI lifespan startup failure (no app middleware; tests uvicorn.error boundary)
     stderr_startup = tmp_path / "startup.err.log"
     logs_startup = tmp_path / "logs-startup"
     with stderr_startup.open("w", encoding="utf-8") as err_fh:
@@ -1559,7 +1519,6 @@ def test_uvicorn_lifespan_startup_and_shutdown_failures_redact_tracebacks_on_dis
             for rec in recs
         ), f"missing startup failure signal in {label}: {recs}"
 
-    # 2. Bare FastAPI lifespan shutdown failure
     stderr_shutdown = tmp_path / "shutdown.err.log"
     logs_shutdown = tmp_path / "logs-shutdown"
     with stderr_shutdown.open("w", encoding="utf-8") as err_fh:
@@ -1607,7 +1566,6 @@ def test_uvicorn_lifespan_startup_and_shutdown_failures_redact_tracebacks_on_dis
             for rec in recs
         )
 
-    # 3. Full production create_app() failure outside bootstrap try/except (scheduler.start & close)
     prod_err = tmp_path / "prod-lifespan.err.log"
     prod_logs = tmp_path / "logs-prod-lifespan"
     monkeypatch.setenv("TRADING_MAX_LOG_DIR", str(prod_logs))
@@ -1685,7 +1643,6 @@ def test_uvicorn_lifespan_startup_and_shutdown_failures_redact_tracebacks_on_dis
         prod_stop_state = asyncio.run(_run_shutdown_failure(app_stop_fail))
         assert prod_stop_state.shutdown_failed is True
 
-        # Plain non-traceback lifespan message and uvicorn.error plain exception logs
         async def raw_asgi(scope, receive, send):
             await receive()
             await send({"type": "lifespan.startup.failed", "message": "syntheticsignature"})
@@ -1763,7 +1720,6 @@ def test_yfinance_regular_error_redacts_ticker_and_exception_via_real_sdk(
         )
         assert ticker_http._fetch_ticker_tz(timeout=1) is None
 
-        # Routine yfinance INFO/WARNING carrying ticker symbols stay suppressed on stderr and fixed in JSONL
         yf_logger.info("Subscribed to symbols: ['SYNTHETICTZ', 'SYNTHETICHTTP']")
         yf_logger.warning("$SYNTHETICTZ: possibly delisted; no price data found")
         _flush_managed_handlers()
@@ -1932,7 +1888,6 @@ worker_main.main()
     assert "worker-run-before-rotate" in jsonl_text
     assert "worker-run-after-rotate" in jsonl_text
 
-    # Non-integer SystemExit message must never print verbatim to restored fd 2
     sysexit_out = tmp_path / "sysexit.out"
     sysexit_err = tmp_path / "sysexit.err"
     sysexit_script = """
@@ -2059,7 +2014,6 @@ worker_main.main()
     assert "worker-exit-before-rotate" in worker_jsonl
     assert "worker-exit-after-rotate" in worker_jsonl
 
-    # API entrypoint (__main__.main) keeps the same exit-time fd guard
     api_log_dir = tmp_path / "api-logs"
     api_out = api_log_dir / "api.log"
     api_err = api_log_dir / "api.error.log"
@@ -2108,7 +2062,6 @@ api_main.main()
     _assert_zero_canaries(api_jsonl, sink_label="api_exit_jsonl")
     assert "api-exit-warning" in api_jsonl
 
-    # Error exit preserves non-zero exit code while keeping fd 1/2 guarded through exit
     fail_out = tmp_path / "fail-exit.out"
     fail_err = tmp_path / "fail-exit.err"
     fail_script = """
@@ -2151,7 +2104,6 @@ worker_main.main()
     assert fail_records[0]["level"] == "CRITICAL"
     assert fail_records[0]["error_type"] == "RuntimeError"
 
-    # Default restorable context mode still restores fd 1/2 and sys streams for in-process callers
     restore_out = tmp_path / "restore.out"
     restore_err = tmp_path / "restore.err"
     restore_script = """
@@ -2294,7 +2246,6 @@ def test_legacy_sqlite_rows_and_unlisted_cancel_reasons_are_sanitized(tmp_path: 
                 ),
             )
 
-        # outcomes() preserves failure_kind while scrubbing all legacy last_message values
         outcomes = queue.outcomes(now - timedelta(days=1))
         outcomes_json = json.dumps(outcomes, default=str)
         _assert_zero_canaries(outcomes_json, sink_label="legacy_outcomes")
@@ -2313,7 +2264,6 @@ def test_legacy_sqlite_rows_and_unlisted_cancel_reasons_are_sanitized(tmp_path: 
             == "isa: Trading 212 returned HTTP 429 (broker.rate_limited)"
         )
 
-        # queue.get() and typed_jobs._api_record() both scrub legacy job and stage rows
         plain_rec = queue.get("leg-plain")
         assert plain_rec.error_message == "invest: broker.sync_failed"
         assert plain_rec.stages[0].error_message == "invest: broker.sync_failed"
@@ -2323,7 +2273,6 @@ def test_legacy_sqlite_rows_and_unlisted_cancel_reasons_are_sanitized(tmp_path: 
         assert api_rec.error == "invest: broker.sync_failed"
         assert api_rec.stages[0].error == "invest: broker.sync_failed"
 
-        # Defense-in-depth: _api_record() also scrubs a directly constructed DomainJobRecord
         direct_domain = DomainJobRecord(
             job_id="direct-legacy",
             scope="live",
@@ -2364,14 +2313,12 @@ def test_legacy_sqlite_rows_and_unlisted_cancel_reasons_are_sanitized(tmp_path: 
         assert direct_api.stages[0].error == "invest: broker.sync_failed"
         _assert_zero_canaries(direct_api.model_dump_json(), sink_label="direct_api_record")
 
-        # Historical SQLite row was NOT rewritten in place
         with db.read() as conn:
             stored = conn.execute(
                 "SELECT error_message FROM jobs WHERE job_id = 'leg-plain'"
             ).fetchone()["error_message"]
         assert stored == raw_legacy_msg
 
-        # Unlisted lowercase cancel reasons (including exact canary 'syntheticsignature') fall back
         for jid, raw_reason in (
             ("c-sig", "syntheticsignature"),
             ("c-words", "arbitrary lowercase words"),
@@ -2391,7 +2338,6 @@ def test_legacy_sqlite_rows_and_unlisted_cancel_reasons_are_sanitized(tmp_path: 
             assert raw_reason not in row_msg
             assert raw_reason not in ev_json
 
-        # Explicitly allow-listed cancel reason is preserved
         assert "cancelled during shutdown" in ALLOWED_CANCEL_REASONS
         queue.enqueue("live", trigger="live", stages=[("broker.sync", "1")], job_id="c-allowed")
         queue.cancel("c-allowed", reason="  Cancelled During Shutdown  ")

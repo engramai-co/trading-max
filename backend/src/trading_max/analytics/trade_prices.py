@@ -26,7 +26,6 @@ def _quoted_prices(fill: dict) -> dict[str, float]:
     wallet, wallet_divisor = major_quote_unit(fill.get("currency") or "")
     rate = _positive(fill.get("exchange_rate"))
     if wallet and wallet != quote and rate is not None:
-        # Trading 212 reports quote units per settlement unit.
         prices[wallet] = price / rate / wallet_divisor
     return prices
 
@@ -54,7 +53,6 @@ def _chart_price(fill: dict, currency: str) -> float | None:
     direct = _quoted_prices(fill)
     if target in direct:
         return direct[target] * divisor
-    # Crosses use only the observations published for this execution.
     rates = {"GBP": 1.0}
     for code, quote in (fill.get("price_fx") or {}).items():
         if rate := _positive(quote.get("native_per_gbp")):
@@ -76,7 +74,6 @@ def average_fill_price(fills: list[dict], side: str, currency: str) -> float | N
         if fill["side"] != side or quantity <= 0:
             continue
         if "price" not in fill:
-            # Older publications have no evidence for the unit of their side average.
             return None
         if fill["price"] is None:
             continue

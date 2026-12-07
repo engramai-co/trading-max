@@ -56,7 +56,6 @@ def test_member_session_buckets_prices_and_keeps_the_latest_print_in_a_bucket() 
     assert priced.times == (at(0), at(5))
     assert priced.closes == (100.0, 103.0)
     assert priced.change == pytest.approx(0.03)
-    # A live print reports its own time.
     assert priced.observed_at == at(7.5)
 
 
@@ -106,7 +105,7 @@ def test_breadth_counts_moves_beyond_the_flat_band() -> None:
 def test_breadth_treats_a_move_of_exactly_the_band_as_flat_despite_float_error() -> None:
     up_by_band = 100.05 / 100 - 1
     down_by_band = 99.95 / 100 - 1
-    assert up_by_band != 0.0005 or down_by_band != -0.0005  # float error is real
+    assert up_by_band != 0.0005 or down_by_band != -0.0005
     exact = breadth([up_by_band, down_by_band, 0.0005, -0.0005])
     assert (exact.up, exact.flat, exact.down) == (0, 4, 0)
     beyond = breadth([0.0005 + 2e-9, -0.0005 - 2e-9])
@@ -153,15 +152,15 @@ def test_board_as_of_reads_a_closing_auction_print_as_the_close() -> None:
 
 def test_build_grouping_weights_paths_breadth_leaders_and_subgroups() -> None:
     sessions = {
-        "AAA": session(100.0, (0, 101.0), (5, 102.0)),  # +2%
-        "BBB": session(50.0, (5, 49.0)),  # -2%, first trade in the second bucket
-        "CCC": session(10.0, (0, 10.0)),  # unchanged
+        "AAA": session(100.0, (0, 101.0), (5, 102.0)),
+        "BBB": session(50.0, (5, 49.0)),
+        "CCC": session(10.0, (0, 10.0)),
     }
     members = [
         BoardMember("AAA", "Alpha", "45", 3.0, subgroup="4530", exposure_gbp=120.0),
         BoardMember("BBB", "Beta", "45", 1.0, subgroup="4520", research_ticker="BBB"),
         BoardMember("CCC", "Gamma", "40", 4.0, exposure_gbp=5.0),
-        BoardMember("DDD", "Delta", "40", 2.0),  # never priced
+        BoardMember("DDD", "Delta", "40", 2.0),
     ]
     times = board_times(sessions.values())
 
@@ -179,7 +178,6 @@ def test_build_grouping_weights_paths_breadth_leaders_and_subgroups() -> None:
     assert technology.change == pytest.approx((3 * 0.02 + 1 * -0.02) / 4)
     assert technology.weight == pytest.approx(0.4)
     assert financials.weight == pytest.approx(0.6)
-    # The path averages each member's latest price, unchanged before its first trade.
     assert technology.path == pytest.approx([3 * 0.01 / 4, technology.change])
     assert technology.path[-1] == pytest.approx(technology.change)
     assert (technology.breadth.up, technology.breadth.flat, technology.breadth.down) == (1, 0, 1)
@@ -193,7 +191,6 @@ def test_build_grouping_weights_paths_breadth_leaders_and_subgroups() -> None:
     ]
     assert technology.subgroups[1].change == pytest.approx(0.02)
     assert technology.subgroups[1].weight == pytest.approx(0.3)
-    # An unpriced member counts toward membership and weight, not breadth.
     assert financials.member_count == 2
     assert financials.change == pytest.approx(0.0)
     assert (financials.breadth.up, financials.breadth.flat, financials.breadth.down) == (0, 1, 0)
@@ -303,12 +300,11 @@ def test_rankable_needs_half_the_weight_and_enough_members() -> None:
 def test_thinly_priced_groups_are_not_ranked_in_any_session() -> None:
     daily_sessions = ["2026-11-04", "2026-11-05"]
     daily = {
-        # Only the light member of "thin" has closes; "deep" is fully covered.
         "T2": {"2026-11-04": 10.0, "2026-11-05": 13.0},
         "D1": {"2026-11-04": 10.0, "2026-11-05": 10.1},
     }
     sessions = {
-        "T2": session(10.0, (0, 13.0)),  # +30%, but a tenth of its group
+        "T2": session(10.0, (0, 13.0)),
         "D1": session(10.0, (0, 10.1)),
     }
     grouping = build_grouping(
@@ -326,7 +322,7 @@ def test_thinly_priced_groups_are_not_ranked_in_any_session() -> None:
     )
 
     thin, deep = grouping.groups
-    assert thin.change == pytest.approx(0.3)  # still shown
+    assert thin.change == pytest.approx(0.3)
     assert thin.ranks == [None, None]
     assert thin.streak == 0
     assert deep.ranks == [1, 1]
@@ -349,17 +345,15 @@ def test_theme_history_needs_three_members_with_closes() -> None:
         min_priced=3,
     )
     ranks = {group.key: group.ranks for group in grouping.groups}
-    # Two of three members with closes cover the weight, but not the member rule.
     assert ranks == {"abc": [None, 1], "xyz": [1, 1]}
 
 
 def test_after_the_close_only_closing_prices_rank_a_group() -> None:
     sessions = {
-        # Energy stopped printing at the open, up 10%.
         "E1": session(10.0, (0, 11.0)),
         "E2": session(10.0, (0, 11.0)),
-        "T1": session(10.0, (0, 10.0), (390, 10.2)),  # a print at the close
-        "F1": session(10.0, (385, 9.9)),  # the last bucket before it
+        "T1": session(10.0, (0, 10.0), (390, 10.2)),
+        "F1": session(10.0, (385, 9.9)),
     }
     labels = [GroupLabel("10", "Energy"), GroupLabel("45", "IT"), GroupLabel("40", "Fin")]
     members = [
@@ -375,15 +369,14 @@ def test_after_the_close_only_closing_prices_rank_a_group() -> None:
 
     final = build_grouping("gics", labels, members, sessions, times=times, final_close=CLOSE)
     energy, technology, financials = final.groups
-    assert energy.change == pytest.approx(0.1)  # still shown
+    assert energy.change == pytest.approx(0.1)
     assert (energy.ranks, energy.streak) == ([None], 0)
     assert (technology.ranks, financials.ranks) == ([1], [2])
 
-    # Themes need three members priced at the close, whatever weight two cover.
     theme_sessions = {
         "A": session(10.0, (390, 10.3)),
         "B": session(10.0, (390, 10.1)),
-        "C": session(10.0, (0, 12.0)),  # stopped at the open
+        "C": session(10.0, (0, 12.0)),
         **{name: session(10.0, (390, 10.2)) for name in ("X", "Y", "Z")},
     }
     themes = build_grouping(
@@ -401,8 +394,8 @@ def test_after_the_close_only_closing_prices_rank_a_group() -> None:
 
 def test_after_the_close_a_group_ranks_on_its_closing_return_alone() -> None:
     sessions = {
-        "A1": session(10.0, (390, 10.1)),  # 85% of its group, +1% at the close
-        "A2": session(10.0, (0, 11.0)),  # a stale opening quote, +10%
+        "A1": session(10.0, (390, 10.1)),
+        "A2": session(10.0, (0, 11.0)),
         "B1": session(10.0, (390, 10.2)),
         "C1": session(10.0, (390, 10.15)),
         "D1": session(10.0, (390, 10.12)),
@@ -417,14 +410,12 @@ def test_after_the_close_a_group_ranks_on_its_closing_return_alone() -> None:
     ]
     times = board_times(sessions.values())
 
-    # During the session the latest prices rank, the stale quote included.
     live = build_grouping("gics", labels, members, sessions, times=times)
     assert [group.ranks for group in live.groups] == [[1], [2], [3], [4]]
 
     final = build_grouping("gics", labels, members, sessions, times=times, final_close=CLOSE)
     a, b, _, _ = final.groups
-    assert a.change == pytest.approx(0.85 * 0.01 + 0.15 * 0.10)  # shown as before
-    # Ranked on its closing +1%, below the groups closing +2%, +1.5% and +1.2%.
+    assert a.change == pytest.approx(0.85 * 0.01 + 0.15 * 0.10)
     assert [group.ranks for group in final.groups] == [[4], [1], [2], [3]]
     assert (a.streak, b.streak) == (0, 1)
 
@@ -441,7 +432,7 @@ def test_partly_classified_groups_list_the_rest_as_other() -> None:
         [
             BoardMember("A", "A", "45", 2.0, subgroup="4530", exposure_gbp=5.0),
             BoardMember("B", "B", "45", 6.0, exposure_gbp=7.0),
-            BoardMember("U", "U", "45", 2.0),  # unclassified and unpriced
+            BoardMember("U", "U", "45", 2.0),
             BoardMember("C", "C", "40", 1.0),
             BoardMember("D", "D", "20", 1.0, subgroup="2010"),
         ],
@@ -462,19 +453,19 @@ def test_partly_classified_groups_list_the_rest_as_other() -> None:
     assert (other.breadth.up, other.breadth.flat, other.breadth.down) == (0, 0, 1)
     assert other.exposure_gbp == 7.0
     assert sum(sub.weight for sub in technology.subgroups) == pytest.approx(technology.weight)
-    assert financials.subgroups == []  # nothing classified
-    assert [sub.key for sub in industrials.subgroups] == ["2010"]  # nothing unclassified
+    assert financials.subgroups == []
+    assert [sub.key for sub in industrials.subgroups] == ["2010"]
 
 
 def test_settle_ends_a_session_on_the_official_close() -> None:
-    intraday = session(100.0, (0, 101.0), (380, 104.0))  # bars stop at 20:50
+    intraday = session(100.0, (0, 101.0), (380, 104.0))
     assert not closes_at_close(intraday, CLOSE)
 
     settled = settle(intraday, 103.0, 99.0, session_close=CLOSE)
     assert settled is not None
     assert settled.times == (at(0), at(380), CLOSE)
     assert settled.closes == (101.0, 104.0, 103.0)
-    assert settled.previous_close == 100.0  # the intraday base stands
+    assert settled.previous_close == 100.0
     assert settled.change == pytest.approx(0.03)
     assert settled.observed_at == CLOSE
     assert closes_at_close(settled, CLOSE)

@@ -17,7 +17,6 @@ export type EvidenceColumn<T> = {
   compactSecondary?: boolean | ((row: T) => boolean);
 };
 
-/** Paginated, keyboard-readable alternatives to charts and dense detail lists. */
 export function EvidenceTable<T>({
   rows,
   columns,
@@ -39,10 +38,8 @@ export function EvidenceTable<T>({
   pageSize?: number;
   rowHeaderIndex?: number;
   totalRows?: number;
-  /** False when the surrounding layout already states the count, such as a disclosure summary. */
   showCount?: boolean;
   compactRecords?: boolean;
-  /** Lead compact records with the pager and disclose columns flagged as secondary. */
   compactDetailsLabel?: string;
   chart?: boolean;
   rowKey?: (row: T) => Key;

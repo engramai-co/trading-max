@@ -50,7 +50,6 @@ const optionStrikeClass = "mx-strike sticky inset-x-0 z-1 min-w-[96px] border-x 
 type Chain = NonNullable<ResearchLensSnapshot["options"]>;
 type Contract = Chain["contracts"][number];
 const baseColumns = ["bid", "ask", "iv", "oi", "volume"];
-/** Column names read in the reader's language; the table keeps its classic layout. */
 function chainColumns(t: (zh: string, en: string) => string): Record<string, string> {
   return {
     bid: t("买价", "Bid"),
@@ -74,17 +73,12 @@ function sum(values: (number | null | undefined)[]) {
   return valid.length ? valid.reduce((n, v) => n + v, 0) : null;
 }
 
-/** Calls and puts keep one colour each on bars, lines, legends and reading keys. */
 const SIDES = ["call", "put"] as const;
 type Side = (typeof SIDES)[number];
 export function sideStroke(side: Side, colours: ChartColours) {
   return side === "call" ? colours.comparison : colours.accent;
 }
 
-/**
- * Expirations on one chart: the first selected leads in cobalt and solid, the others in ink and
- * grey, dashed or dotted, as comparison lines are elsewhere. Line, legend, dot and key share it.
- */
 const EXPIRY_LINES = [
   { colour: "brand", dash: "solid", width: 2 },
   { colour: "text", dash: "dashed", width: 1.6 },
@@ -96,10 +90,8 @@ export function expiryStroke(colours: ChartColours, index: number) {
   const line = EXPIRY_LINES[Math.min(index, EXPIRY_LINES.length - 1)];
   return { colour: colours[line.colour], dashed: line.dash === "dashed", dotted: line.dash === "dotted", width: line.width };
 }
-/** One stroke per selected expiration, so no two lines on a chart share one. */
 export const MAX_EXPIRIES = EXPIRY_LINES.length;
 
-/** Open interest summed by strike, calls then puts. */
 export function interestByStrike(contracts: ReadonlyArray<Pick<Contract, "strike" | "side" | "openInterest">>) {
   const byStrike = new Map<number, Record<Side, number | null>>();
   for (const { strike, side, openInterest } of contracts) {
@@ -113,7 +105,6 @@ export function interestByStrike(contracts: ReadonlyArray<Pick<Contract, "strike
   return { strikes, counts: SIDES.map((side) => strikes.map((strike) => byStrike.get(strike)![side])) };
 }
 
-/** Each side's bars take its colour, so the legend swatch and the reading's key match them. */
 export function interestSeries(colours: ChartColours, names: Record<Side, string>,
   counts: ReadonlyArray<ReadonlyArray<number | null>>): BarSeriesOption[] {
   return SIDES.map((side, s) => ({
@@ -125,7 +116,6 @@ export function interestSeries(colours: ChartColours, names: Record<Side, string
   }));
 }
 
-/** One strike's open interest: a whole-contract count per side, keyed to its bars. */
 export function interestRows(colours: ChartColours, names: Record<Side, string>,
   counts: ReadonlyArray<ReadonlyArray<number | null>>, index: number): ReadingItem[] {
   return SIDES.flatMap((side, s) => counts[s][index] == null ? [] : [{
@@ -133,10 +123,8 @@ export function interestRows(colours: ChartColours, names: Record<Side, string>,
   }]);
 }
 
-/** One expiration's net gamma per 1% move across spot scenarios, named as its legend entry. */
 export type GammaLine = { name: string; profile: ReadonlyArray<{ spot: number; netGex: number }> };
 
-/** One line per expiration in its own stroke; the first also draws the chart's single zero line. */
 export function gammaSeries(colours: ChartColours, lines: readonly GammaLine[]): LineSeriesOption[] {
   return lines.map((line, index) => {
     const stroke = expiryStroke(colours, index);
@@ -163,7 +151,6 @@ export function gammaSeries(colours: ChartColours, lines: readonly GammaLine[]):
 }
 
 const gexFormats = new Map<Locale, Intl.NumberFormat>();
-/** Net gamma in the axis's compact units to four significant digits, finer than its round ticks. */
 export function gexFigure(value: number, locale: Locale) {
   let format = gexFormats.get(locale);
   if (!format) {
@@ -177,10 +164,6 @@ function gammaAt(line: GammaLine, spot: number) {
   return line.profile.find((p) => p.spot === spot)?.netGex ?? null;
 }
 
-/**
- * One spot scenario. A single expiration needs no label; several lead with the first and key
- * every row to its line. Net gamma is not a gain or loss, so it stays in ink.
- */
 export function gammaReading(colours: ChartColours, lines: readonly GammaLine[], spot: number, locale: Locale, unit: string): Reading | null {
   const rows = lines.flatMap((line, index): ReadingItem[] => {
     const net = gammaAt(line, spot);
@@ -204,7 +187,6 @@ export function gammaMarks(colours: ChartColours, lines: readonly GammaLine[], s
   });
 }
 
-/** The cobalt payoff line, with a quiet zero line: the chart's one series. */
 export function payoffSeries(colours: ChartColours, name: string, points: ReadonlyArray<readonly [number, number]>): LineSeriesOption[] {
   return [{
     name,
@@ -224,21 +206,15 @@ export function payoffSeries(colours: ChartColours, name: string, points: Readon
   }];
 }
 
-/** A hypothetical result at one underlying price: signed and toned, pounds as £, other currencies as the axis names them. */
 export function payoffReading(atExpiry: string, price: number, result: number, currencyCode: string): Reading {
   return {
     time: atExpiry + " " + quoteValue(price, currencyCode, { style: "figure" }),
     primary: { value: currencyCode === "GBP" ? signedPounds(result) : signedNumber(result, 2), tone: readingTone(result, 2) },
   };
 }
-/**
- * Before the market opens a contract can have neither bid nor ask. Its implied
- * volatility and greeks are then provider placeholders, so the chain shows "—".
- */
 function quoted(c: Contract) {
   return (c.bid ?? 0) > 0 || (c.ask ?? 0) > 0;
 }
-/** One rule for the table and the volatility charts: a quoted contract with a real IV. */
 function usableIv(c: Contract) {
   return quoted(c) && c.impliedVolatility != null && c.impliedVolatility > 0.0001;
 }
@@ -264,11 +240,6 @@ function cell(c: Contract | undefined, key: string, unit: string, style: "figure
   );
 }
 
-/**
- * Opens the chain at the money: when the table is wider or taller than its region,
- * the strike column is centred between calls and puts and the row nearest spot is
- * centred vertically. It runs once per mount; the region is keyed by expiry and columns.
- */
 function centreChain(region: HTMLDivElement | null) {
   if (!region) return;
   const calls = region.querySelector<HTMLTableCellElement>("thead tr:first-child th");
@@ -373,7 +344,6 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
   const nearest = nearMoneyStrikes(all, options.spot, 1)[0];
   const activeSummary = options.expiries.find((e) => e.expiry === active);
   const sideNames: Record<Side, string> = { call: t("看涨", "Calls"), put: t("看跌", "Puts") };
-  // Open interest by strike across the selected expirations; a reading names the strike as the axis does.
   const interest = mode === "interest" && dates.length
     ? interestByStrike(filtered) : { strikes: [], counts: [] };
   const interestAt = (i: number) => interestRows(colours, sideNames, interest.counts, i);
@@ -384,7 +354,6 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
       : { time: t("行权价", "Strike") + " " + quoteValue(interest.strikes[i], cc, { style: "code", digits: 8 }), groups: [interestAt(i)] },
     latest: interestNearest >= 0 ? interestAt(interestNearest).map((row) => row.label + " " + row.value).join(" · ") : "—",
   };
-  // Net gamma per 1% move across spot scenarios, one line per selected expiration.
   const gammaLines: GammaLine[] = mode === "gamma" && dates.length
     ? options.expiries
       .filter((e) => selected.includes(e.expiry))
@@ -463,7 +432,6 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
           {dates.length > 0 && (
             <MultiPicker
               removeLabel={(option) => t("移除到期日 ", "Remove expiration ") + option.label}
-              // Once five are chosen the rest are disabled, and their names say why. Chosen ones keep the check.
               optionName={(option) => option.disabled ? option.label + t("，", ", ") + fullReason : option.label}
               aria-label={t("选择已采集到期日", "Select captured expirations")}
               options={dates.map((date) => ({
@@ -887,7 +855,6 @@ function Volatility({
         put: atm.find((c) => c.side === "put")?.impliedVolatility ?? null,
       };
     });
-  // Calls and puts keep one colour each across the line, its dot, the legend and the reading's key.
   const sides = SIDES;
   const sideName = (side: Side) => side === "call" ? t("看涨", "Calls") : t("看跌", "Puts");
   const sideColour = (side: Side, c: ChartColours = colours) => sideStroke(side, c);
@@ -1074,7 +1041,6 @@ function Payoff({
     (l) =>
       l.premium !== null && eligible.some((c) => c.contractSymbol === l.symbol),
   );
-  // Every leg is priced before the line is drawn, so the reading never meets a missing premium.
   const atExpiry = t("到期标的价", "Underlying at expiry");
   const payoffReadout: ChartReadout | undefined = legs.length && complete ? {
     positions: points,

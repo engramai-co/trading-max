@@ -171,8 +171,6 @@ class _KeychainCodexCredentialSource(OpenAICodexCredentialSource):
         try:
             async with _async_credential_lock(self._lock_path):
                 reference = await anyio.to_thread.run_sync(self._selected_reference)
-                # Once a grant starts, cancellation cannot strand a rotated
-                # token before the native provider saves it.
                 token = self._refresh_reference.set(reference)
                 try:
                     with anyio.CancelScope(shield=True), anyio.fail_after(25):
@@ -256,14 +254,10 @@ class OAuthCredentialVault:
         with _credential_lock(self.lock_path, stop):
             previous = preferences.selected_credential_reference(PROVIDER)
             self._clear_unselected(previous, stop)
-            # Keep the selected slot intact until SQLite commits. The inactive
-            # slot is always discoverable for cleanup after a process exit.
             reference = ALTERNATE_REFERENCE if previous == REFERENCE else REFERENCE
             if stop is not None and stop.is_set():
                 raise InterruptedError("OAuth login cancelled")
             self.credentials.put(reference, encoded)
-            # Only SQLite publishes a credential to readers. No native store
-            # call holds the settings connection lock.
             preferences.save_integration(
                 provider=PROVIDER,
                 profile=None,
@@ -346,7 +340,6 @@ class OAuthLoginManager:
             return self._session.model_copy()
 
     def start_cleanup(self) -> None:
-        # Staging opens this file before touching the native credential store.
         if not self.vault.lock_path.is_file():
             return
         with self._workers_lock:
@@ -443,8 +436,6 @@ class OAuthLoginManager:
         with self._workers_lock:
             workers = list(self._workers.values())
 
-        # Give all helpers one termination window, reserving time for killing,
-        # reaping, and joining after the window expires.
         terminate_until = min(time.monotonic() + 2, self._shutdown_deadline - 0.05)
         for worker in workers:
             process = worker.process
@@ -497,7 +488,6 @@ class OAuthLoginManager:
             process.stdin.write(json.dumps({"provider": PROVIDER, "operation": "login"}))
             process.stdin.close()
             for line in process.stdout:
-                # Pipe is private. Never log a line: final messages contain credentials.
                 event = json.loads(line)
                 with self._lock:
                     if stop.is_set() or self.status(session_id).state not in {
@@ -506,7 +496,6 @@ class OAuthLoginManager:
                     }:
                         return
                     if event.get("type") == "device_code":
-                        # The SDK's fixed device-verification origin is the only browser destination.
                         if event.get("verificationUri") != "https://auth.openai.com/codex/device":
                             raise ValueError("invalid verification URL")
                         code = event.get("userCode")

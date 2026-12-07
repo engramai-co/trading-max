@@ -43,7 +43,6 @@ class AttributionContext(RoleContext):
 def matches(since: str | None, as_of: str | None, context: AttributionContext):
     if not since or not as_of:
         return False
-    # Daily NAV rows expose a trading date without a valuation instant.
     for raw, selected in ((since, context.start), (as_of, context.end)):
         observed, anchor = datetime.fromisoformat(raw), datetime.fromisoformat(selected)
         if observed.utcoffset() is None or anchor.utcoffset() is None or observed != anchor:
@@ -61,7 +60,6 @@ def _selected_rows(read, args, *, include_total_accounts=False):
     source, keys = loaded
     scope = tools._math_scope(args.scope)
     if args.view == "money" or len(args.start) > 10 or len(args.end) > 10:
-        # Use the history projection for verified flows and the household CFD proxy.
         history = select_portfolio_history(
             range=args.range,
             scope=scope,
@@ -122,7 +120,6 @@ def selected_daily(ctx: tools.Context, args: AttributionContext):
     data = result.get("data") or {}
     if data.get("window_start") != args.start or data.get("window_end") != args.end:
         return read.missing("daily_endpoints_unavailable")
-    # Pagination restricts the accompanying daily rows, never the summary calculation.
     return {
         **result,
         "data": {k: v for k, v in data.items() if k != "next_cursor"},

@@ -7,7 +7,6 @@ import { exactInstant, historyPage, pnlsAt, type HistorySelection } from "@/lib/
 
 export const dynamic = "force-dynamic";
 
-/** At most one opening per investable account. */
 const MAX_OPENINGS = 2;
 
 export async function GET(request: Request) {
@@ -16,8 +15,6 @@ export async function GET(request: Request) {
   const range = params.get("range") ?? "3M";
   const scope = params.get("scope") ?? "total";
   const page = params.get("page");
-  // A chart request may name the openings of the attributions it explains, each an
-  // exact instant with its offset, so no answer depends on the server's time zone.
   const openings = params.getAll("opening");
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(runId)
     || !PORTFOLIO_RANGES.some((value) => value === range)

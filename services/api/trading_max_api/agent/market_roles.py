@@ -277,7 +277,6 @@ def map_facts(read: RoleTools, context: RegionalMapContext):
         variant = read.for_variant(selection).read(global_map, {})
         if markets := (variant.get("data") or {}).get("markets"):
             variants[market] = (markets[0], variant)
-    # Each selected editorial angle covers every market in the inspected map.
     facts = []
     for section in ("contribution", "move"):
         item = line(
@@ -328,7 +327,6 @@ def map_facts(read: RoleTools, context: RegionalMapContext):
                     }
                 ),
             )
-        # The model sees the observations behind both editorial angles in one run.
         item.en += ". " + " ".join(
             f"{market.upper()}: {value.en}" for market, value in item.variants.items()
         )

@@ -48,18 +48,15 @@ API_BASE_URLS = {
     "live": "https://live.trading212.com/api/v0",
 }
 EXPORT_POST_PATH = "/equity/history/exports"
-# Even pacing from the Trading 212 public API (v0) per-endpoint quotas:
-# https://docs.trading212.com/_bundle/api.json?download=
-# Stricter runtime headers can override these minimum intervals.
 _REQUEST_INTERVALS = {
-    ("GET", "/equity/account/summary"): 5.0,  # 1 / 5s
-    ("GET", "/equity/positions"): 1.0,  # 1 / 1s
-    ("GET", "/equity/orders"): 5.0,  # 1 / 5s
-    ("GET", "/equity/history/dividends"): 3.0,  # 20 / minute
-    ("GET", "/equity/history/orders"): 3.0,  # 20 / minute
-    ("GET", "/equity/history/transactions"): 3.0,  # 20 / minute
-    ("GET", EXPORT_POST_PATH): 60.0,  # 1 / minute
-    ("POST", EXPORT_POST_PATH): 30.0,  # 1 / 30s
+    ("GET", "/equity/account/summary"): 5.0,
+    ("GET", "/equity/positions"): 1.0,
+    ("GET", "/equity/orders"): 5.0,
+    ("GET", "/equity/history/dividends"): 3.0,
+    ("GET", "/equity/history/orders"): 3.0,
+    ("GET", "/equity/history/transactions"): 3.0,
+    ("GET", EXPORT_POST_PATH): 60.0,
+    ("POST", EXPORT_POST_PATH): 30.0,
 }
 _MAX_REQUEST_ATTEMPTS = 4
 _MAX_REQUEST_WAIT = 65.0
@@ -208,8 +205,6 @@ def _keychain_credentials(profile: str) -> tuple[str, str] | None:
             if api_key and api_secret:
                 return api_key, api_secret
     except Exception:  # noqa: S110 -- credential-store exceptions may contain secrets
-        # The explicit macOS fallback below keeps existing installs readable;
-        # a production host still fails closed when neither store is usable.
         pass
 
     for service, account in keyring_locations:
@@ -263,9 +258,6 @@ class Trading212Credentials(DomainModel):
         if keychain is not None:
             key, secret = keychain
         elif legacy_credential_lookup_enabled():
-            # Environment credentials remain supported for the historical
-            # default installation. Isolated state roots never inherit ambient
-            # shell credentials from another local instance.
             key = os.environ.get(f"T212_{token}_API_KEY", "").strip()
             secret = os.environ.get(f"T212_{token}_API_SECRET", "").strip()
         if not key or not secret:
@@ -331,9 +323,6 @@ class BrokerAccountSummary(DomainModel):
     investments_cost: Decimal
     realized_profit_loss: Decimal
     unrealized_profit_loss: Decimal
-    # Trading 212's total includes cash held for pending orders, which
-    # ``availableToTrade`` leaves out. Uninvested pie cash is reported
-    # separately and may already be included in the reported investments.
     cash_reserved_for_orders: Decimal = Decimal("0")
     cash_in_pies: Decimal = Decimal("0")
 
@@ -515,8 +504,6 @@ class Trading212RateLimiter:
                     self._next_request.get(endpoint, 0.0), now + reset_delay
                 )
             if cooldown is not None:
-                # Treat a broker 429 as account-wide for the cooldown: a fresh
-                # sync must not replay its earlier endpoints during that window.
                 self._cooldown_until = max(self._cooldown_until, now + cooldown)
 
     def retry_wait(self, endpoint: tuple[str, str], now: float) -> float:
@@ -606,7 +593,6 @@ class Trading212Client:
         reset = _nonnegative_header_number(headers.get("x-ratelimit-reset"))
         if reset is None:
             return None
-        # The documented value is a Unix timestamp; accept milliseconds too.
         if reset >= 1_000_000_000_000:
             reset /= 1000
         return max(0.0, reset - self._wall_clock())
@@ -645,9 +631,6 @@ class Trading212Client:
         canonical = self._canonical_path(path)
         endpoint = (method, canonical)
         url = self._api_url(path)
-        # The only allowlisted POST creates a read-only CSV export. A 429
-        # means the broker rejected it; a transport error or 5xx could mean
-        # it was accepted, so those outcomes are never replayed here.
         retryable_statuses = {429} if method == "POST" else {408, 429, 500, 502, 503, 504}
         remaining_wait = _MAX_REQUEST_WAIT
         not_before = 0.0
@@ -695,7 +678,6 @@ class Trading212Client:
                             floor=max(5.0, min(30.0, self._rate_limiter.interval(endpoint))),
                         )
                     )
-                # Even Retry-After: 0 cannot bypass endpoint pacing.
                 cooldown = max(cooldown, sent_at + self._rate_limiter.interval(endpoint) - now)
 
             self._rate_limiter.observe(
@@ -877,8 +859,6 @@ class Trading212Client:
         destination.parent.mkdir(parents=True, exist_ok=True)
         temporary = destination.with_suffix(destination.suffix + ".part")
         try:
-            # Signed links can point to a different storage host; never leak
-            # Trading 212 Basic Auth to that host.
             with self._http.stream(
                 "GET", download_link, auth=None, follow_redirects=True
             ) as response:
@@ -888,11 +868,6 @@ class Trading212Client:
                     for chunk in response.iter_bytes():
                         handle.write(chunk)
             if not temporary.read_bytes().strip():
-                # Trading 212 returns an empty HTTP 200 body for a completed
-                # report window that predates the account. Normalize that
-                # valid zero-row result into the same typed CSV boundary as a
-                # non-empty export. Non-empty malformed files still fail the
-                # strict schema check below.
                 with temporary.open("w", newline="", encoding="utf-8") as handle:
                     csv.writer(handle).writerow(sorted(REQUIRED_EXPORT_COLUMNS))
             inspect_export_csv(temporary)
@@ -938,13 +913,9 @@ def _validated_export_rows(reader: csv.DictReader) -> Iterable[dict[str, str]]:
 
 
 def _nonempty_export_values(row: Mapping[str, object]) -> dict[str, object]:
-    # Official cash-only exports omit unused security columns. Empty columns in
-    # an overlapping wider report are equivalent, but different amounts are not.
     return {key: value for key, value in row.items() if value not in (None, "")}
 
 
-# Labels the broker can revise on an existing transaction without changing it:
-# instrument display names and card-processor merchant metadata.
 DESCRIPTIVE_EXPORT_COLUMNS = ("Name", "Merchant name", "Merchant category")
 
 
@@ -1040,8 +1011,6 @@ class ManagedAccountStore:
         timestamp = str(payload.get("fetched_at_utc", "")).replace(":", "").replace("-", "")
         if not timestamp:
             timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        # Keep both observations when reconciliation and live collection fetch
-        # within the same second. The live filename sorts last on a tie.
         suffix = "_live" if intraday else ""
         path = self.snapshots_dir / f"snapshot_{timestamp}{suffix}.json"
         _write_private_json(path, payload)
@@ -1331,8 +1300,6 @@ def broker_snapshot_reconciliation(
     )
     account = snapshot.account
     cash = account.cash_total
-    # If the total doesn't count positive pie cash separately, it's already
-    # in investments.currentValue. The position list only values filled shares.
     pie_cash_in_investments = (
         account.cash_in_pies
         if account.cash_in_pies > 0
@@ -1538,11 +1505,6 @@ def reconcile_positions(
     for identity in sorted(set(ledger) | set(actual)):
         ledger_quantity = ledger.get(identity, Decimal("0"))
         api_quantity = actual.get(identity, Decimal("0"))
-        # A bounded export can legitimately contain only the sale of a
-        # position opened before the window. If that instrument is now absent
-        # from the live portfolio, its negative rolling-ledger balance does not
-        # contradict current positions. Positive residuals and every live
-        # position still require an exact match.
         if api_quantity == 0 and ledger_quantity < 0:
             continue
         delta = api_quantity - ledger_quantity

@@ -101,7 +101,6 @@ def foreground_host(tmp_path: Path):
         except subprocess.TimeoutExpired:
             process.kill()
             process.communicate()
-    # Only synthetic PID files created by this fixture are touched.
     for path in [*state.glob("*.pid"), *state.glob("*.child")]:
         with suppress(ProcessLookupError):
             os.kill(int(path.read_text()), signal.SIGKILL)
@@ -140,7 +139,6 @@ def test_start_ignores_stale_init_lock_dir_and_respects_upgrade_journal(foregrou
     launch, state = foreground_host
     runtime = state / "runtime"
     runtime.mkdir(parents=True, exist_ok=True)
-    # Leftover empty lock directory from an earlier crash must not block startup.
     (runtime / ".start.init.lock").mkdir()
 
     process = launch()
@@ -149,7 +147,6 @@ def test_start_ignores_stale_init_lock_dir_and_respects_upgrade_journal(foregrou
     assert process.returncode == 128 + signal.SIGTERM
     assert_components_stopped(state)
 
-    # Blocked or unfinished upgrade journal must stop foreground startup cleanly.
     journal = runtime / "upgrade-journal.json"
     journal.write_text(json.dumps({"phase": "stopped_incompatible"}), encoding="utf-8")
     blocked = subprocess.run(
@@ -312,7 +309,6 @@ def test_start_sigkill_during_npm_ci_prevents_late_write_once_locks_acquired(tmp
         parts = npm_paused.read_text(encoding="utf-8").strip().split()
         npm_pid, sub_pid = int(parts[0]), int(parts[1])
 
-        # SIGKILL ONLY the start.sh main Bash process (reviewer counterexample).
         os.kill(proc.pid, signal.SIGKILL)
         proc.wait(timeout=5)
 
@@ -342,7 +338,6 @@ def test_start_sigkill_during_npm_ci_prevents_late_write_once_locks_acquired(tmp
             time.sleep(0.03)
         assert len(held_fds) == 3, "timed out acquiring all three upgrade locks after SIGKILL"
 
-        # With all three exclusive locks held simultaneously, release the npm block marker.
         npm_block.unlink(missing_ok=True)
         time.sleep(0.5)
         assert not late_write.exists(), "leftover npm wrote while all three upgrade locks were held"

@@ -249,7 +249,6 @@ describe("HealthRuntimePanel", () => {
     expect(html).toContain("9s");
     expect(html).toContain("30 min");
     expect(html).toContain("420s");
-    // Global queue backlog appears once per lane across desktop table + mobile compact list (2 occurrences total).
     expect(html.match(/2 \/ 0/g)?.length).toBe(2);
     expect(html.match(/0 \/ 1/g)?.length).toBe(2);
     expect(html.match(/1 \/ 0/g)?.length).toBe(2);

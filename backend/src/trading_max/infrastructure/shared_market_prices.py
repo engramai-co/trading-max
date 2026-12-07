@@ -30,8 +30,6 @@ from .sector_prices import (
 
 CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/"
 RATE_LIMIT_SECONDS = 30 * 60
-# Reserve capacity for the opening and official closing reads. Limits apply
-# across all market surfaces, including chart calls and failed requests.
 REQUEST_BUDGET = ((60, 64, 96), (86400, 3200, 4000))
 _priority = ContextVar("market_price_priority", default=False)
 
@@ -160,8 +158,6 @@ class SharedMarketPrices:
                 try:
                     rows = load(source, batch)
                 except AlpacaDataError:
-                    # No waiting for Alpaca's budget and no replay of a failed
-                    # page. Yahoo receives the remaining symbols.
                     for symbol in missing[start:]:
                         self._alpaca_cache[kind, symbol] = (time.monotonic() + 15, None)
                     break
@@ -177,7 +173,6 @@ class SharedMarketPrices:
                 self._alpaca_cache = {
                     key: item for key, item in self._alpaca_cache.items() if item[0] > now
                 }
-            # Settings can change while the HTTP calls are in flight.
             return result if self._alpaca() is source else {}
 
     def _read(
@@ -204,7 +199,6 @@ class SharedMarketPrices:
             return alpaca
         if not alpaca or _fallback.get() is not None:
             return alpaca | self._read_yahoo(kind, missing, ttl, load, not_before=not_before)
-        # Keep successful Alpaca names even if the Yahoo fallback is paused.
         with market_price_fallback():
             return alpaca | self._read_yahoo(kind, missing, ttl, load, not_before=not_before)
 
@@ -341,10 +335,8 @@ class SharedMarketPrices:
             )
             start, interval, ttl = int(prior_month.timestamp()), "60m", 20 * 60
         elif window == "1Y":
-            # Extra days cover a leap year and the NY date boundary.
             start, interval, ttl = int((now - timedelta(days=370)).timestamp()), "60m", 4 * 3600
         else:
-            # Yahoo's range=max can silently coarsen even an explicit 1wk request.
             start, interval, ttl = 0, "1wk", 4 * 3600
         return self._chart(
             window,
@@ -394,7 +386,6 @@ class SharedMarketPrices:
                         symbol,
                         timestamps,
                         closes,
-                        # chartPreviousClose refers to the beginning of the whole range.
                         previous_close=_price(meta.get("previousClose")),
                         timezone=meta.get("exchangeTimezoneName"),
                         provider_symbol=meta.get("symbol"),

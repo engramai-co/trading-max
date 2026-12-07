@@ -99,7 +99,6 @@ def _position_metrics(position: BrokerPosition) -> AccountPositionMetrics:
         and position.quantity > 0
         and position.current_value_gbp > 0
     ):
-        # Price effect at today's rate; the remainder is the revaluation of the cost basis.
         local_effect = position.current_value_gbp * (
             1 - position.average_price_paid / position.current_price
         )
@@ -157,8 +156,6 @@ def account_snapshot_metrics(
         fetched_at=normalized.fetched_at,
         source=str(source) if source is not None else None,
         total_value_gbp=normalized.account.total_value,
-        # NAV reconciles cash against the ledger and uses it to detect deposits.
-        # An unfilled order still holds cash, even when the broker reports it as invested.
         cash_gbp=normalized.account.cash_total + pie_cash,
         investments_value_gbp=normalized.account.investments_value - pie_cash,
         position_value_gbp=reconciliation.position_value_gbp.quantize(Decimal("0.01")),

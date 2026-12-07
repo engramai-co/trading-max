@@ -69,7 +69,6 @@ def test_withdrawal_changes_nav_but_not_intraday_pnl_or_return_certification():
     assert [point["totalNetContributionsGbp"] for point in points] == [200, 170]
     assert [point["totalNetPnlGbp"] for point in points] == [20, 20]
     assert all(point["totalTwr"] is None for point in points)
-    # The complete API response validates each point, not just its calculations.
     assert all(NavPoint.model_validate(point).flow_status == "verified" for point in points)
     uncovered = intraday_nav_points(payload)
     assert all(point["totalNetPnlGbp"] is None for point in uncovered)

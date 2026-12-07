@@ -21,7 +21,6 @@ from trading_max.domain import DomainModel, InstrumentId
 
 THEME_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
 UNCLASSIFIED_THEME_ID = ""
-# Import-compatible alias; deliberately not a catalog theme.
 DEFAULT_THEME_ID = UNCLASSIFIED_THEME_ID
 
 TaxonomyWorkflowStatus = Literal["classifying", "assigned", "needs-review", "unclassified"]
@@ -177,7 +176,6 @@ class GrowingTaxonomy:
             raise ValueError("min_new_theme_confidence must be between 0 and 1")
         self.catalog = catalog or TaxonomyCatalog()
         self.min_new_theme_confidence = min_new_theme_confidence
-        # Drop the legacy queue-as-theme representation.
         self.catalog.themes = [theme for theme in self.catalog.themes if theme.id != "new-ideas"]
         self.catalog.assignments = [
             assignment

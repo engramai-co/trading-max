@@ -15,7 +15,6 @@ import { useRouteState } from "./route-state";
 
 type PublishedEvent = components["schemas"]["CitedHoldingEvent"];
 
-/** Reopen a single published event even if the ticker has left the current research list. */
 export function CitedResearchEvent({ recorded = false }: { recorded?: boolean }) {
   const {params, update} = useRouteState("push");
   const {locale, timeZone} = useLocale();
@@ -24,7 +23,6 @@ export function CitedResearchEvent({ recorded = false }: { recorded?: boolean })
   const snapshot = params.get("snapshotId") ?? "";
   const rating = recorded && ["ratings","actions"].includes(params.get("analystView") ?? "");
   const kind = rating ? "rating_change" : recorded ? "earnings" : citedEventKind(params.get("event"));
-  // Calendar and news citations name the published row; research-lens citations name the event.
   const rowId = params.get("calendarEventId") ??
     (!recorded && params.get("evidence") !== "read_research_lens" ? params.get("eventId") : null);
   const researchId = recorded ? null : params.get("eventId");

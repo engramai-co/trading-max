@@ -1116,7 +1116,6 @@ def test_legacy_export_code_matches_one_published_listing(bound, code, ticker):
         SecuritySearchResult(ticker="SYN", name="US", exchange="NYSE", bloomberg_ticker="", figi="")
     )
     store = app.state.store
-    # The original publisher uppercased the export code when a holding had no known alias.
     rows = broker_markers([("SYNl_EQ", "Market buy", 1, 30)])
     rows[0].pop("fills")
     rows[0]["ticker"] = code
@@ -1156,12 +1155,11 @@ def test_legacy_marker_checks_broker_listing_even_when_only_one_chart_exists(bou
 def test_mixed_publication_never_reuses_another_listings_price_or_account(bound):
     app, _ = distinct_listing_events(bound)
     store = app.state.store
-    # A v3 publisher can keep fills from several listings in one daily marker.
     rows = broker_markers([("SYNl_EQ", "Market buy", 2, 30), ("SYNl_EQ", "Market sell", 1, 31)])
     extra = broker_markers([("SYN_US_EQ", "Market buy", 3, 40)])[0]["fills"][0]
     rows[0]["fills"].append({**extra, "account": "invest"})
     for fill in rows[0]["fills"]:
-        fill.pop("price", None)  # The earlier publication supplied only unitless side averages.
+        fill.pop("price", None)
         fill.pop("price_currency", None)
     rows[0].update(buy_orders=2, buy_quantity=5, buy_average_price=36, accounts=["isa", "invest"])
     ref = store.immutable_artifacts.put_json(
@@ -1232,7 +1230,6 @@ def test_key_moments_attach_events_only_to_their_published_listing(bound):
 
 def test_listing_news_and_dividends_only_reach_their_own_price_series(bound):
     app, _ = distinct_listing_events(bound)
-    # Friday after the London close precedes both the US close and a weekend.
     friday, monday, tuesday = DATES[-3:]
     article = {
         "id": "provider-story",
@@ -1325,7 +1322,7 @@ def test_listing_news_and_dividends_only_reach_their_own_price_series(bound):
 def test_timed_news_requires_a_known_exchange_and_observes_early_closes(bound, monkeypatch):
     _, _, deps = bound
     ticker = "TEST"
-    date = "2026-11-27"  # New York closes at 13:00 local after Thanksgiving.
+    date = "2026-11-27"
     args = ins.MomentsArgs(scope="invest", ticker=ticker, start=date, end="2026-11-30")
     read = tools._Read(deps, "price_key_moments", args, args.scope)
     series = deps.price_series(ticker, deps.manifest)
@@ -1584,7 +1581,6 @@ def test_exposure_storage_coalesces_repeated_publications_and_preserves_pins(tmp
     assert len(set(early_ids)) == 1
     assert len(refs) == 37
     assert usage({"artifacts": artifacts.root})["allocatedBytes"] == source_bytes
-    # Include all 480 immutable manifests, even the ones outside the latest window.
     assert usage({"state": store.data_root})["allocatedBytes"] - source_bytes < 12 * 1024 * 1024
     assert store.read_json(first, PREFIX + "2026-01-01.json")["brokerAsOf"].startswith(
         "2026-01-01T08"

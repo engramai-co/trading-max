@@ -76,8 +76,6 @@ function resolveInBrowser(value: string): Channels | undefined {
     probe = canvas.getContext("2d", { willReadFrequently: true });
   }
   if (!probe) return undefined;
-  // The canvas setter ignores invalid values. Probe against two colours so
-  // a valid keyword that serializes to either sentinel still resolves.
   probe.fillStyle = rgb([1, 2, 3, 1]);
   const first = probe.fillStyle;
   probe.fillStyle = value;
@@ -95,7 +93,6 @@ function resolveInBrowser(value: string): Channels | undefined {
   return [r, g, b, a / 255];
 }
 
-/** The CSS cascade resolves aliases. ZRender needs the resulting colour in legacy sRGB syntax. */
 export function toCanvasColour(computed: string): string {
   const value = computed.trim();
   if (!value || value.startsWith("var(")) return "";
@@ -109,7 +106,6 @@ export function withCanvasAlpha(colour: string, alpha: number): string {
   return channels ? rgb([channels[0], channels[1], channels[2], clamp(channels[3] * alpha)]) : colour;
 }
 
-/** The overlay token defines x, y and blur in px followed by the shadow colour. */
 export function canvasShadow(token: string) {
   const [x, y, blur, colour] = /^(-?[\d.]+)(?:px)?\s+(-?[\d.]+)(?:px)?\s+([\d.]+)(?:px)?\s+(.+)$/.exec(token.trim())?.slice(1) ?? [];
   if (!colour) return {};

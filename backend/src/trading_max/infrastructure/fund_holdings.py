@@ -375,8 +375,6 @@ def fetch_invesco(client: httpx.Client, spec: FundSpec) -> FundSnapshot:
     asset_type = str((profile.get("investmentStrategy") or {}).get("assetType") or "Equity")
 
     def breakdown(kind, normalize):
-        # Without the product and asset type, Invesco answers 200 with an empty
-        # object, which silently left whole funds unclassified.
         params = {
             "idType": "isin",
             "breakdown": kind,
@@ -757,8 +755,6 @@ class FundFetchBackoff(RuntimeError):
     """An issuer failed and the next refresh is already rate limited."""
 
 
-# Issuers whose share-class parser changed after snapshots were cached. A snapshot
-# parsed by an earlier parser is read again on the next refresh, not after max_age.
 PROFILE_PARSERS = {"HSBC Asset Management": HSBC_VERSION}
 
 
@@ -834,10 +830,7 @@ class OfficialFundHoldingsProvider:
             cached = None
         if cached is not None and expected_isin:
             cached_isin = cached.fund_isin or (legacy.isin if legacy else "")
-            if cached_isin and cached_isin != expected_isin:
-                cached = None
-            elif not cached_isin:
-                # A ticker-only file cannot establish an observed ISIN.
+            if not cached_isin or cached_isin != expected_isin:
                 cached = None
         if cached is not None and self._is_fresh(cached):
             return cached.model_copy(update={"ticker": normalized})

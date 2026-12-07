@@ -2,7 +2,6 @@ import type { NavPoint } from "@/lib/types";
 import type { ChartLine } from "./charts";
 import { navNumber, type Scope } from "@/lib/portfolio/nav";
 
-/** Account value in ink and its net-deposit baseline as a grey dash, in pounds or relative to opening value. */
 export function portfolioValueLines(
   points: NavPoint[], scope: Scope, t: (zh: string, en: string) => string,
   percentage = false,

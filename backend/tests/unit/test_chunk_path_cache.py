@@ -35,7 +35,7 @@ def test_shared_history_paths_are_checked_once_per_scan_and_fresh_on_the_next(
     with pytest.raises(ValueError, match="symlink"):
         history.paths(descriptor, path_cache=ChunkPathCache())
     with pytest.raises(ValueError, match="symlink"):
-        history.paths(descriptor)  # Interactive/default readers are never cached.
+        history.paths(descriptor)
 
 
 def test_cache_is_bounded_and_does_not_mix_chunk_roots(tmp_path, monkeypatch):

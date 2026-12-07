@@ -40,10 +40,8 @@ import { DataBasis } from "./reading-card";
 
 export function useCopy() {
   const { locale } = useLocale();
-  // Stable for a locale, so memoised chart options do not rebuild on every render.
   return useCallback((zh: string, en: string) => (locale === "zh" ? zh : en), [locale]);
 }
-// Continue from the indicator's rendered position when the selection changes mid-flight.
 function useSelectionIndicator(
   host: RefObject<HTMLDivElement | null>,
   selector: string,
@@ -67,7 +65,6 @@ function useSelectionIndicator(
       }
       const box = list.getBoundingClientRect();
       const rect = active.getBoundingClientRect();
-      // Use unscaled layout offsets during a parent entrance transform.
       const exact = Math.abs(box.width - list.offsetWidth) < 1;
       const next: IndicatorTarget = {
         x: exact ? rect.left - box.left - list.clientLeft + list.scrollLeft : active.offsetLeft,
@@ -96,7 +93,6 @@ function useSelectionIndicator(
     };
     const selectionChanged = selectionRef.current !== selection;
     selectionRef.current = selection;
-    // Label-only changes wait for ResizeObserver so background transitions avoid forced styles.
     if (selectionChanged || typeof ResizeObserver !== "function") {
       place(selectionChanged && targetRef.current !== null);
     }
@@ -106,10 +102,6 @@ function useSelectionIndicator(
     return () => observer.disconnect();
   }, [host, selector, selection, relayoutKey]);
 }
-/**
- * Touch layouts tile segments in equal cells as wide as the longest label
- * (11-touch-bento.css); a row that cannot hold them all wraps into equal rows.
- */
 function useSegmentCells(host: RefObject<HTMLDivElement | null>, labels: string) {
   useLayoutEffect(() => {
     const list = host.current;
@@ -128,14 +120,12 @@ function useSegmentCells(host: RefObject<HTMLDivElement | null>, labels: string)
       list.toggleAttribute("data-overlong-label", widest > listWidth - padding + 1);
     };
     if (typeof ResizeObserver !== "function") measure();
-    // Fonts and window changes can affect the label or the space it may use.
     const observer = new ResizeObserver(measure);
     observer.observe(list);
     spans.forEach((span) => observer.observe(span));
     return () => observer.disconnect();
   }, [host, labels]);
 }
-/** Counts changes to a text value after the first render, so only real updates animate. */
 function useChangeCount(value: string | null) {
   const [seen, setSeen] = useState({ value, count: 0 });
   if (seen.value !== value) {
@@ -145,9 +135,6 @@ function useChangeCount(value: string | null) {
   }
   return seen.count;
 }
-// Open overlays, most recent last. One capture listener closes only the topmost
-// layer, wherever focus is: on its trigger before focus has moved in, inside it,
-// or on the page after a pointer opened it.
 const escapeLayers: Array<{ dismiss(): void; scope: RefObject<Element | null> }> = [];
 let escapeListening = false;
 function closeTopLayer(event: KeyboardEvent) {
@@ -160,7 +147,6 @@ function closeTopLayer(event: KeyboardEvent) {
   event.stopPropagation();
   layer.dismiss();
 }
-/** While opened, Escape closes this overlay first. dismiss returns focus to the overlay's trigger. */
 export function useEscapeLayer(opened: boolean, scope: RefObject<Element | null>, dismiss: () => void) {
   const onDismiss = useEffectEvent(dismiss);
   useEffect(() => {
@@ -178,7 +164,6 @@ export function useEscapeLayer(opened: boolean, scope: RefObject<Element | null>
   }, [opened, scope]);
 }
 
-/** Supplemental text shares one delay and one collision-aware portal. */
 export function Tip({
   children, label, describes = true, decorative = false, disabled, position = "top", offset = 8, portalContainer,
 }: {
@@ -235,11 +220,9 @@ const tagHelpTouch = [
   "phone-viewport:pointer-coarse:in-[.mx-page]:after:inset-[min(0px,calc(50%-22px))]",
 ].join(" ");
 const infoTouch = [
-  // The larger target stays out of the heading's intrinsic width.
   "mx-info w-[40px] min-h-[40px] -mx-[4px] -my-[9px] pointer-coarse:size-[44px] pointer-coarse:-my-[11px]",
 ].join(" ");
 
-/** Phones read help in a bottom drawer; wider windows read it beside the trigger. */
 export const helpPopoverClass = [
   "mx-help-popover flex flex-col overflow-hidden w-[320px] pt-3 px-4 pb-4",
   "[max-inline-size:min(calc(100vw-32px),var(--available-width,calc(100vw-24px)))]",
@@ -251,11 +234,8 @@ export function Help({
   label, children, tag, basis, anchor, triggerContent, triggerLabel,
 }: {
   label: ReactNode;
-  /** At most three short paragraphs. No live figures: they belong to the panel. */
   children: ReactNode;
-  /** A caveat tag beside a figure; it opens the explanation in place of the "?" button. */
   tag?: ReactNode;
-  /** Source, method, frequency and as-of: always the last section, under 数据口径 / Data basis. */
   basis?: ReactNode;
   anchor?: HTMLElement | null;
   triggerContent?: ReactNode;
@@ -394,11 +374,9 @@ export function Page({
 }: {
   eyebrow?: string;
   title: ReactNode;
-  /** Keep the heading for assistive technology when the layout names the page. */
   titleHidden?: boolean;
   headingRef?: RefObject<HTMLHeadingElement | null>;
   description?: ReactNode;
-  /** A switch between the page's own scopes, beside its title. */
   nav?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
@@ -467,16 +445,13 @@ export function Panel({
   title?: ReactNode;
   description?: ReactNode;
   help?: ReactNode;
-  /** The help's name when the title is a control rather than plain text. */
   helpLabel?: string;
-  /** The help's closing 数据口径 / Data basis section. */
   helpBasis?: ReactNode;
   helpAnchor?: HTMLElement | null;
   action?: ReactNode;
   children: ReactNode;
   className?: string;
   id?: string;
-  /** A cell inside a Bento surface: same heading, no box of its own. */
   bare?: boolean;
 }) {
   const parentHasTitle = useContext(PanelHeadingScope);
@@ -502,7 +477,6 @@ export function Panel({
     </Card>
   );
 }
-/** One surface whose sections are separated by hairlines instead of separate boxes. */
 export function Bento({ children, className = "" }: { children: ReactNode; className?: string }) {
   return <Card as="div" className={[
     "mx-bento grid grid-cols-2 gap-px overflow-hidden bg-border p-0 tablet-viewport:grid-cols-1",
@@ -512,7 +486,6 @@ export function Bento({ children, className = "" }: { children: ReactNode; class
   ].join(" ")}>{children}</Card>;
 }
 const metricLabelClass = [
-  // Help and caveats move down when the label fills the row.
   "mx-metric-label flex flex-wrap items-center wrap-break-word gap-[5px] text-(color:--mx-muted) text-[0.75rem] leading-[1.65]",
   "phone-viewport:in-[.mx-page]:gap-(--mx-space-tight) phone-viewport:in-[.mx-page]:text-(length:--mx-text-label) phone-viewport:in-[.mx-page]:font-medium phone-viewport:in-[.mx-page]:leading-[1.5]",
   "phone-viewport:[.mx-review-lead>.mx-metric-lead_&]:wrap-anywhere",
@@ -540,9 +513,7 @@ export function Metric({
   tone?: ChangeTone;
   large?: boolean;
   help?: ReactNode;
-  /** Names the help when the label carries more than text, such as an estimate tag. */
   helpLabel?: string;
-  /** The help's closing 数据口径 / Data basis section. */
   helpBasis?: ReactNode;
 }) {
   const changes = useChangeCount(typeof value === "string" || typeof value === "number" ? String(value) : null);
@@ -602,7 +573,6 @@ export function Empty({
   action,
 }: {
   title: ReactNode;
-  /** Override the inferred level when the view supplies its own heading outside Panel. */
   headingLevel?: 2 | 3;
   description?: ReactNode;
   action?: ReactNode;
@@ -618,7 +588,6 @@ export function Empty({
   );
 }
 
-/** Start empty even when a newly mounted panel is already in an error state. */
 export function StatusMessage({ message, className = "sr-only", currentOnly = false }: {
   message?: string; className?: string; currentOnly?: boolean;
 }) {
@@ -644,7 +613,6 @@ function useReadFailure(error?: unknown) {
     : t("暂时无法读取数据", "Data is temporarily unavailable");
 }
 
-/** Only the owner knows whether the fetched reading satisfies its display contract. */
 export function QueryReadStatus({ failed, ready, error, label, refreshFailed = false, refreshFailureMessage }: {
   failed: boolean;
   ready: boolean;
@@ -663,7 +631,6 @@ export function QueryReadStatus({ failed, ready, error, label, refreshFailed = f
     ready={ready} recovered={[scope, recovered].filter(Boolean).join(" · ")} />;
 }
 
-/** Keep this mounted beside the affected reading through loading, error and recovery. */
 export function ReadStatus({ failure, ready, recovered }: { failure?: string; ready: boolean; recovered: string }) {
   const [lastFailure, setLastFailure] = useState<string>();
   const [recovery, setRecovery] = useState<string>();
@@ -704,7 +671,6 @@ const loadingBackground = {
   generic: "",
   compact: "",
   chart: "[background:repeating-linear-gradient(to_bottom,transparent_0_calc(25%-1px),var(--mx-placeholder)_calc(25%-1px)_25%)]",
-  // Overview supplies its own geometry and gradient before the first read settles.
   summary: "[&:not(.mx-overview-read_*)]:[background:linear-gradient(var(--mx-placeholder)_0_0)_0_28px/min(50%,230px)_48px_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_100%_34px/32%_34px_no-repeat]",
   review: tablePlaceholderClass,
   holdings: tablePlaceholderClass,
@@ -757,7 +723,6 @@ export function UpdateFailure({ updatedAt, retry, showRetry = false }: {
   const label = updateFailureLabel(updatedAt, locale, timeZone);
   if (!retry) return <Badge tone="warn">{label}</Badge>;
   const action = label + " · " + t("重试", "Retry");
-  // The tooltip adds what to check, so it also describes the button.
   return <Tip label={detail}>
     <Badge tone="warn" className="mx-update-failure relative border-0 cursor-pointer after:absolute after:[inset-block:min(0px,calc(50%-var(--mx-action-size)/2))] after:[inset-inline:min(0px,calc(50%-var(--mx-action-size)/2))] focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[Highlight]" render={<button type="button" />}
       aria-label={action} onClick={() => void retry()}>{showRetry ? action : label}</Badge>
@@ -854,26 +819,17 @@ export function Segments<T extends string>({
 }: {
   value: T;
   onChange: (value: T) => void;
-  /** `short` is the phone label, so a switch keeps its row beside other controls; the name follows what shows. */
   options: Array<{
     value: T;
     label: string;
     short?: string;
-    /** A responsive toolbar may move this option into a menu, without removing its shortcut. */
     compact?: boolean;
-    /** A live state worth a dot, such as an open market; the text is read to assistive technology. */
     marker?: string;
   }>;
   label: string;
-  /**
-   * ⌥1–⌥9 on Apple devices and Alt+1–9 on Windows pick an option by position; one
-   * control per page. Where the browser or system owns those keys, nothing is bound,
-   * hinted or announced.
-   */
   shortcuts?: boolean;
   compact?: boolean;
   fullWidth?: boolean;
-  /** Radio-group semantics make arrow keys move selection immediately instead of needing a second press. */
   selection?: "toggle" | "radio";
 }) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -885,8 +841,6 @@ export function Segments<T extends string>({
   const labels = visibleOptions.map((option) => option.label).join("\u0000");
   useSegmentCells(listRef, labels);
   useSelectionIndicator(listRef, radio ? '[aria-checked="true"]' : '[aria-pressed="true"]', value, labels);
-  // A modifier keeps typing, speech input and screen-reader keys from switching
-  // the view by accident (WCAG 2.1.4), and leaves fields and dialogs alone.
   const pick = useEffectEvent((event: KeyboardEvent) => {
     if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat || isImeComposing(event) || event.defaultPrevented) return;
     const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code)?.[1];
@@ -940,7 +894,6 @@ export function Segments<T extends string>({
     ) : (
       <ToggleGroupItem key={option.value} {...itemProps}>{labelContent}</ToggleGroupItem>
     );
-    // A stable wrapper keeps the buttons mounted once the platform is known.
     return position ? (
       <Tip
         key={option.value}
@@ -991,7 +944,6 @@ export function TabsScope<T extends string>({
       "[&:not(.mx-settings-page>*)>.mx-tabs~.mx-tab-content>:not(.mx-data-body)]:animate-[mx-fade_var(--tm-tab-fade-duration,120ms)_ease-out]",
       "[&>.mx-toolbar:has(>.mx-tabs)~.mx-tab-content>:not(.mx-data-body)]:animate-[mx-fade_var(--tm-tab-fade-duration,120ms)_ease-out]",
       "motion-reduce:[--tm-tab-fade-duration:160ms]",
-      // Loading bodies skip the regular entrance but retain the reduced-motion fade.
       "motion-reduce:[&:not(.mx-settings-page>*)>.mx-tabs~.mx-tab-content>.mx-data-body]:animate-[mx-fade_160ms]",
       "motion-reduce:[&>.mx-toolbar:has(>.mx-tabs)~.mx-tab-content>.mx-data-body]:animate-[mx-fade_160ms]",
       "[&>.mx-tab-panel:focus-visible]:[outline:2px_solid_var(--ring)] [&>.mx-tab-panel:focus-visible]:outline-offset-2",
@@ -1014,7 +966,6 @@ function revealTab(list: HTMLElement, tab: HTMLElement) {
   const bounds = list.getBoundingClientRect();
   const rect = tab.getBoundingClientRect();
   const inset = 4;
-  // Retain page scroll, including when a different tab is selected by Back.
   if (rect.left < bounds.left + inset) list.scrollLeft += rect.left - bounds.left - inset;
   else if (rect.right > bounds.right - inset) list.scrollLeft += rect.right - bounds.right + inset;
 }
@@ -1121,7 +1072,6 @@ export function Facts({ rows, className }: { rows: Array<[ReactNode, ReactNode]>
     </dl>
   );
 }
-/** The listing's logo; an ISIN, when known, identifies it before the ticker does. */
 export function companyLogoSrc(ticker: string, isin?: string | null) {
   return "/api/company-logo/" + encodeURIComponent(ticker) + (isin ? "?isin=" + encodeURIComponent(isin) : "");
 }
@@ -1156,7 +1106,6 @@ export function Instrument({
   small?: boolean;
   listing?: string;
   detail?: ReactNode;
-  /** Identifies the logo when the ticker is ambiguous, as fund tickers often are. */
   isin?: string | null;
 }) {
   return (

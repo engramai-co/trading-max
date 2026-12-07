@@ -79,9 +79,7 @@ function storedPreference(key: string) {
 function rememberPreference(key: string, value: string) {
   try {
     window.localStorage.setItem(key, value);
-  } catch {
-    // The preference still applies to this document.
-  }
+  } catch {}
 }
 
 function subscribe(listener: () => void) {

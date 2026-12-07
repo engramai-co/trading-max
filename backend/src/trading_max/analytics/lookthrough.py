@@ -382,8 +382,6 @@ class LookthroughService:
                     ),
                 )
             except Exception as exc:
-                # One unavailable issuer must not suppress other funds and
-                # direct positions in the portfolio's look-through result.
                 warnings.append(f"{ticker}: constituent fetch failed: {type(exc).__name__}")
                 snapshot = None
                 fund_failures.add((ticker, isin))
@@ -439,8 +437,6 @@ class LookthroughService:
             ticker = resolved.canonical_ticker or ticker.strip().upper()
             name = resolved.entity_name or name
             country = resolved.country_of_risk or country
-            # A company row may represent multiple instruments, so an ISIN is
-            # only retained for unresolved single-security exposure.
             isin = isin if resolved.method == "unresolved" else ""
             record = exposures.setdefault(
                 key,
@@ -807,8 +803,6 @@ class LookthroughService:
             ),
             "positions": output_positions,
             "sources": sources,
-            # Every broker position treated as a fund, by the broker's own identifiers, whether
-            # its issuer holdings verified, were unavailable or did not reconcile.
             "fundPositions": [
                 {"ticker": ticker or None, "isin": isin or None}
                 for ticker, isin in sorted(fund_position_keys)

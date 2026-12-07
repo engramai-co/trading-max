@@ -38,8 +38,6 @@ LOGGER = logging.getLogger(__name__)
 
 
 def _cells(row):
-    # An ODS can represent many empty columns as a single repeated cell.
-    # The current register has fewer than ten populated columns.
     cells = []
     for cell in row:
         if cell.tag not in {_TABLE + "table-cell", _TABLE + "covered-table-cell"}:
@@ -95,8 +93,6 @@ def parse_reporting_ods(payload: bytes) -> dict[str, list[ReportingPeriod]]:
                     if ceased is not None and ceased < effective:
                         raise ValueError("invalid reporting fund period")
                 except ValueError:
-                    # Retain a positive identity even when HMRC did not supply
-                    # a usable period. Do not classify it as absent.
                     periods.setdefault(identity, [])
                     continue
                 period = ReportingPeriod(effective_from=effective, ceased_on=ceased)
@@ -184,7 +180,6 @@ class HMRCReportingSource:
                 return previous
         except (ValueError, OSError, KeyError, TypeError):
             pass
-        # Bound attempts even if a worker is interrupted mid-download.
         _atomic_json(clock, {"nextAt": (now + RETRY).isoformat()})
         client = self.client or httpx.Client(
             timeout=httpx.Timeout(15), headers={"User-Agent": "Trading Max reporting funds"}

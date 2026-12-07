@@ -3,13 +3,7 @@ import { pnlsAt, prepareHistory } from "../lib/portfolio/prepared";
 import type { NavPoint } from "../lib/types";
 import { selectedRange } from "./dashboard-ranges";
 
-/**
- * Phones: the overview's day drivers wrap at every phone width and its statistics share rows, so each control needs
- * a 44px hit area that never meets another control's and each figure needs room of its own. Synthetic half-hourly
- * valuations of account A over five weekdays.
- */
 const days = ["2026-10-28", "2026-10-29", "2026-10-30", "2026-11-02", "2026-11-03"];
-/** With estimated, one of today's valuations is a reconstruction, so an estimate tag sits beside today's figure. */
 const nav = (estimated: boolean) => days.flatMap((day, index) => Array.from({ length: 15 }, (_, step): NavPoint => {
   const value = 50_000 + index * 400 + step * 40;
   return {
@@ -27,7 +21,6 @@ const prepared = (range: "1D" | "1W", estimated = false) => prepareHistory(
   { runId: "synthetic-phone", dataRevision: "synthetic", brokerAsOf, intradayNav: nav(estimated) },
   { range, scope: "invest" },
 );
-// Three named positions, the rest and an unattributed share: four entries and a tag, more than a phone line holds.
 const contributions = [
   { ticker: "NVDA", name: "Synthetic Nvidia", contributionGbp: -1234.56 },
   { ticker: "EQGB", name: "Synthetic Nasdaq ETF", contributionGbp: 845.12 },
@@ -38,10 +31,6 @@ const attribution = (range: "1D" | "1W") => {
   const { points, endDay } = prepared(range).chart.history;
   return { day: endDay!, accounts: { A: { since: points[0].date, asOf: points.at(-1)!.date, contributions } } };
 };
-/**
- * Large values: seven- and eight-figure statistics that cannot share a 320px row. One researched holding fills the
- * holdings ledger without crossing an attention threshold.
- */
 const lens = (large: boolean) => ({
   view: "overview", generatedAt: brokerAsOf, researchAsOf: "",
   runId: "synthetic-phone", brokerAsOf,
@@ -61,7 +50,6 @@ const lens = (large: boolean) => ({
   windowAttribution: { ...attribution("1W"), startDay: days[0] },
 });
 const failing = { checkedAt: brokerAsOf, issues: [{ scope: "accounts", consecutiveFailures: 3, failingSince: "2026-11-03T06:00:00Z" }] };
-/** Synthetic US sectors mid-session: eleven blocks, each a link of its own, the largest a double one. */
 const SECTORS: Array<[string, string, number, number]> = [
   ["45", "Information Technology", 0.31, 0.0145],
   ["40", "Financials", 0.13, -0.0059],
@@ -98,11 +86,9 @@ const sectors = {
   },
 };
 
-/** Answers every backend request with the synthetic account, so any layout can load the overview. */
 async function prepare(page: Page, locale: "zh" | "en", { estimated = false, large = false, loss = 0 } = {}) {
   await page.clock.install({ time: new Date(brokerAsOf) });
   await page.addInitScript((value) => localStorage.setItem("trading_max-locale", value), locale);
-  // No write leaves the page, and every backend request is answered here.
   await page.route("**/*", (route) => route.request().method() === "GET" ? route.fallback() : route.abort());
   await page.route("**/api/backend/**", (route) => {
     const url = new URL(route.request().url());
@@ -131,8 +117,6 @@ async function prepare(page: Page, locale: "zh" | "en", { estimated = false, lar
 async function open(page: Page, locale: "zh" | "en", { estimated = false, large = false, range = "1W" } = {}) {
   await prepare(page, locale, { estimated, large });
   await page.goto("/?scope=invest&range=" + range);
-  // The period figure lists its movers: today's under 1D, the five days' under 5D. On phones the move and its two
-  // largest movers lead the summary; the panel keeps its own list for wider windows.
   await expect(page.locator(".mx-overview-history .mx-day-drivers a")).toHaveCount(3);
   await expect(page.locator(".mx-overview-lead .mx-day-drivers a")).toHaveCount(2);
   await expect(page.locator(".mx-attention a")).toHaveCount(1);
@@ -148,7 +132,6 @@ async function resize(page: Page, width: number) {
   expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `overflow at ${width}px`).toBeLessThanOrEqual(0);
 }
 
-/** Each control in main with the area a tap reaches: its box and positioned pseudo-elements, cut by clipping ancestors. */
 function hitAreas() {
   type Box = { left: number; top: number; right: number; bottom: number };
   const cut = (a: Box, b: Box): Box => ({
@@ -171,7 +154,6 @@ function hitAreas() {
     return out;
   };
   const selector = "main :is(a[href], button, [role=button], [role=tab], summary, input:not([type=hidden]), select)";
-  // A closed disclosure's content keeps layout boxes in some engines but cannot be reached; its summary can.
   const reachable = (el: Element) => {
     const closed = el.closest("details:not([open])");
     return !closed || el.closest("summary")?.parentElement === closed;
@@ -208,7 +190,6 @@ function hitAreas() {
     });
 }
 
-/** The statistics' cells and where each figure's text ends, with the lead figure against its panel. */
 function statistics() {
   const textRight = (el: Element) => {
     const range = document.createRange();
@@ -592,12 +573,10 @@ test("publishes an Overview run only after its history arrives and the chart rea
   await page.clock.runFor(1_100);
   await expect(page.getByRole("button", { name: /Update failed · last success.*Retry/ })).toBeVisible();
 
-  // Catch up with the same marker after the failed history, without disturbing a reading.
   failRange = false;
   await chart.evaluate((element) => element.focus({ preventScroll: true }));
   await page.keyboard.press("End");
   await expect(chart).toBeFocused();
-  // The shell reveals the focused chart on the next animation frame.
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
   const scroll = await page.evaluate(() => scrollY);
   await page.clock.fastForward(60_000);

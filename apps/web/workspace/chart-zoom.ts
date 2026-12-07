@@ -21,8 +21,6 @@ export function changeZoom(chart: ECharts | null, range: ZoomRange) {
   chart?.dispatchAction({ type: "dataZoom", ...range });
 }
 
-/** The browser owns vertical touch scrolling. Only horizontal movement or a
- * two-finger scale beyond the threshold claims the pointer stream. */
 export function useChartGestures(chart: () => ECharts | null, enabled: boolean) {
   const state = useRef({
     pointers: new Map<number, Point>(),

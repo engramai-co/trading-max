@@ -161,8 +161,6 @@ class HistoricalFxResolver:
         try:
             loader = self.history_loader
             if loader is None:
-                # Keep provider behavior consistent with the daily NAV adapter;
-                # import lazily to avoid coupling its ledger parser to FX setup.
                 from .historical_nav import _default_history
 
                 loader = _default_history
@@ -174,9 +172,6 @@ class HistoricalFxResolver:
                 for stamp, value in frame["Close"].items():
                     close_date = pd.Timestamp(stamp).date()
                     if not request_start <= close_date <= end:
-                        # Providers may include the still-forming current
-                        # daily candle. Never persist it as a completed close
-                        # that could become eligible after an offline restart.
                         continue
                     rate = Decimal(str(value))
                     if not rate.is_finite() or rate <= 0:
@@ -191,8 +186,6 @@ class HistoricalFxResolver:
                         )
                     )
         except Exception:
-            # Provider unavailability is a local metric-coverage result. The
-            # caller records missing FX and retains the native ledger intact.
             return old
         quotes = {quote.observed_at: quote for quote in [*old, *fresh]}
         result = sorted(quotes.values(), key=lambda quote: quote.observed_at)

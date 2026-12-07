@@ -141,8 +141,6 @@ class SecCompanyFacts:
         cik = self._ticker_map().get(ticker)
         if not cik:
             return []
-        # Filings change a few times a quarter. Reuse a day's result instead of
-        # downloading the full companyfacts document on every research run.
         cache = self.root / f"sec-eps-{cik:010d}-{ticker}.json"
         with suppress(OSError, ValueError, KeyError, TypeError):
             if time.time() - cache.stat().st_mtime < FILINGS_TTL_SECONDS:
@@ -162,8 +160,6 @@ class SecCompanyFacts:
     def _fetch_filings(self, cik: int, ticker: str, *, since: date) -> list[EpsFiling]:
         stem = f"CIK{cik:010d}"
         data = _get_json(f"https://data.sec.gov/submissions/{stem}.json")
-        # Require an exact listed symbol: never equate a US receipt with foreign
-        # ordinary EPS, or map an unverified symbol alias into a filing series.
         if ticker not in data.get("tickers", []):
             return []
         facts = _get_json(f"https://data.sec.gov/api/xbrl/companyfacts/{stem}.json")

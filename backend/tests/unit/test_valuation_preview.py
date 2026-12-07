@@ -132,7 +132,6 @@ def test_flat_operating_model_golden(family):
     reading = preview(
         basis, ValuationPreviewRequest(scenarios=dict.fromkeys(("bear", "base", "bull"), params))
     )
-    # Five payments of ten per share followed by a terminal hundred.
     assert reading.scenarios["base"].value == pytest.approx(100)
     assert reading.sensitivity[12].value == pytest.approx(100)
 

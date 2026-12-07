@@ -10,7 +10,6 @@ export function fetchLocalWorkspaceStatus(signal?: AbortSignal) {
   return api<LocalWorkspaceStatus>("/local-workspace", { signal });
 }
 
-/** Record balance confirmation and reset only the live overview summary lens so historical snapshots stay cached. */
 export function applyLocalWorkspaceConfirmation(client: QueryClient, data: LocalWorkspaceStatus) {
   client.setQueryData(LOCAL_ONBOARDING_QUERY_KEY, data);
   return client.resetQueries({

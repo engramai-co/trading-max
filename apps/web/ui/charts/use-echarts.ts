@@ -151,7 +151,6 @@ export function useECharts(
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     const runtime = runtimes[profile].module;
-    // A callback ref runs during commit, before its element reaches state.
     if (!canvas || canvas !== canvasEl || !hasOption || !runtime || status !== "ready") return;
     const initialize = () => {
       if (chartRef.current || !latest.current || !canvas.clientWidth || !canvas.clientHeight) return;
@@ -202,8 +201,6 @@ export function useECharts(
   useLayoutEffect(() => {
     const themeChanged = themedOption?.darkMode !== lastApplied.current?.darkMode || lastColours.current !== colours;
     if ((!locked || updateWhileReading || themeChanged) && themedOption && chartRef.current && lastApplied.current !== themedOption) {
-      // Replace the option on the existing canvas. ECharts treats notMerge as a
-      // new model, so animationDurationUpdate alone wouldn't prevent replay.
       const next = themeChanged
         ? withPreservedZoom(chartRef.current, { ...themedOption, animation: false })
         : { ...themedOption, animation: false };

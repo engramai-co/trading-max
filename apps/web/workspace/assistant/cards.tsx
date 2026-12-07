@@ -18,7 +18,6 @@ import { readingLineClass, readingTitleClass } from "./reading-classes";
 
 const readingActionClass = "appearance-none rounded-(--radius-checkbox) border-0 px-mx-sm py-mx-xs hover:bg-(--ghost-hover)";
 
-/** A bottom sheet that opts in closes when one of its citations is followed, so the page can take focus. */
 const FollowCitation = createContext<(() => void) | null>(null);
 
 export type LiveBoardRecord = {
@@ -60,7 +59,6 @@ function canOpenLiveBoardRecord(evidence: Evidence, liveRecord: LiveBoardRecord)
   const args = evidence.arguments;
   if (!liveRecord.heading.current || !args?.boardRecord || args.observed !== liveRecord.observed) return false;
   try {
-    // Parse the API's JSON so numeric formatting differences do not affect exact value comparison.
     return JSON.stringify(JSON.parse(args.boardRecord)) === JSON.stringify(liveRecord.figures);
   } catch {
     return false;
@@ -94,7 +92,6 @@ export function FollowUps({ card, onContinue, inDrawer }: { card: RoleCard; onCo
 }
 type ReadingContainerProps = {
   card: RoleCard; children?: ReactNode; onClose?: () => void; focusClose?: boolean; returnFocusRef?: RefObject<HTMLElement | null>;
-  /** On phones, close the sheet when a citation inside it is followed. */
   closeOnCitation?: boolean;
   onFollowCitation?: () => void;
   showInline?: boolean;
@@ -118,7 +115,6 @@ function ReadingSheet({ card, children, onClose, focusClose, returnFocusRef, clo
       if (element.isConnected && (!dialog || dialog.contains(element))) element.focus({preventScroll:true});
     });
   }
-  // The full-screen sidebar owns the phone screen; the sheet returns when it closes.
   if (open) return null;
   return <WorkspaceDrawer open onClose={dismiss} onPendingCancel={onClose} title={<span className={readingTitleClass}><span aria-hidden="true">✦</span>{card.title + " · " + card.object}</span>}
     finalFocus={false} closeRef={closeButton} closeLabel={t("关闭解读", "Close reading")}
@@ -136,7 +132,6 @@ export function InlineReading({ card, children, onClose, focusClose, returnFocus
     ? <ReadingSheet card={card} onClose={onClose} focusClose={focusClose} returnFocusRef={returnFocusRef} closeOnCitation={closeOnCitation} onFollowCitation={onFollowCitation}>{children}</ReadingSheet>
     : <ReadingContent card={card}>{children}</ReadingContent>;
 }
-/** Mount beside a selected point in its positioned inspection surface. */
 export function AnchoredReading({ card, onClose, children, closeOnCitation, onFollowCitation }: ReadingContainerProps & {onClose: () => void}) {
   const t = useCopy();
   const { ready } = useAssistant();

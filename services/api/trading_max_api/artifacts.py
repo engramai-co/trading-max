@@ -77,9 +77,6 @@ class ArtifactStore:
             if self._latest_cache is not None and self._latest_signature == signature:
                 return self._latest_cache
             try:
-                # A manifest is an authenticated index. Reading it must not
-                # reconstruct unrelated historical payloads on every new run.
-                # Payload readers still validate the content they actually use.
                 latest = self.immutable_snapshots.latest(verify_artifacts=False)
             except (FileNotFoundError, SnapshotIntegrityError):
                 return None
@@ -167,8 +164,6 @@ class ArtifactStore:
             artifacts=artifacts,
         )
         manifest = self._api_manifest(published.manifest)
-        # A concurrent publisher may already own latest.json. Only a pointer
-        # read can populate the latest cache; this manifest is known by ID.
         with self._manifest_lock:
             self._remember_manifest(manifest)
         return manifest

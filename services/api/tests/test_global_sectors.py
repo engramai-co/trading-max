@@ -80,7 +80,7 @@ class WorldPrices(Prices):
                     [
                         (at("2026-11-11", "05:00"), latest * 0.98),
                         (at(THURSDAY, "05:00"), latest),
-                        (at(FRIDAY, "05:00"), latest * 1.2),  # Indicative, never a completed mark.
+                        (at(FRIDAY, "05:00"), latest * 1.2),
                     ],
                 )
         return {key: value for key, value in result.items() if value.timestamps}

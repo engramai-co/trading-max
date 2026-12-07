@@ -19,7 +19,6 @@ import { briefEmptyClass } from "./reading-classes";
 type Point = { date: string; category: string; high: number };
 type Mark = NumberedMoment & { x: number; y: number; high: number };
 
-/** ECharts supplies the coordinates after layout, including log scales, zoom and pane resizing. */
 export function MomentOverlay({ moments, chart, points, name, range }: {
   moments: Moments; chart: RefObject<ECharts | null>; points: Point[]; name?: string; range?: string;
 }) {
@@ -51,7 +50,6 @@ export function MomentOverlay({ moments, chart, points, name, range }: {
     function schedule() { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure); }
     const observer = new ResizeObserver(schedule);
     observer.observe(el);
-    // The lazy chart runtime may finish after the candidates.
     const ready = new MutationObserver(schedule);
     if (el.parentElement) ready.observe(el.parentElement, { attributes: true, subtree: true, attributeFilter: ["data-tm-chart-ready"] });
     schedule();

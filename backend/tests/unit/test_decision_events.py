@@ -67,7 +67,6 @@ def test_shown_decisions_are_the_largest_effects_and_the_latest() -> None:
         for value in range(-10, 11)
     ] + [{"side": "sell", "effect_horizon_gbp": None, "effect_to_date_gbp": None}] * 20
     shown = shown_decisions(rows)
-    # The five largest gains and losses among buys, plus the twelve latest rows.
     assert {0, 1, 2, 3, 4, 16, 17, 18, 19, 20} <= set(shown)
     assert set(range(len(rows) - 12, len(rows))) <= set(shown)
     assert 8 not in shown
@@ -88,18 +87,17 @@ def test_shown_decisions_carry_the_events_of_their_window() -> None:
         ],
     }
     catalog = [
-        {"date": "2026-09-30", "kind": "filing", "form": "8-K"},  # before the 7-day lead
+        {"date": "2026-09-30", "kind": "filing", "form": "8-K"},
         {"date": "2026-10-06", "kind": "news", "title": "Guidance raised"},
         {"date": "2026-10-20", "kind": "downgrade", "firm": "B. Riley", "to_grade": "Neutral"},
         {"date": "2026-10-21", "kind": "earnings", "surprise_pct": 8.2},
         {"date": "2026-10-22", "kind": "filing", "form": "10-Q"},
         {"date": "2026-10-23", "kind": "initiate", "firm": "Citi"},
-        {"date": "2026-12-01", "kind": "earnings", "surprise_pct": 1.0},  # after the window
+        {"date": "2026-12-01", "kind": "earnings", "surprise_pct": 1.0},
     ]
     read = attach_decision_events(review, {"LITE": _listing("LITE", closes)}, lambda _: catalog)
     events = review["decisions"][0]["events"]
     assert read == 1
-    # At most four: the most telling kinds are kept (the news drops), shown by date.
     assert [event["kind"] for event in events] == ["downgrade", "earnings", "filing", "initiate"]
 
 
@@ -119,8 +117,6 @@ def test_routine_filings_do_not_crowd_out_other_events() -> None:
 
 
 def test_a_window_ends_on_the_horizon_close_that_scored_it() -> None:
-    # London did not quote Monday 31 Aug 2026, so the 20th close after Friday
-    # 28 Aug is 28 Sep, and an event that day is inside the decision's window.
     days = pd.bdate_range("2026-08-17", "2026-10-09")
     prices = _listing(
         "VOD", pd.Series(100.0, index=days), quote_days=days.drop(pd.Timestamp("2026-08-31"))
@@ -131,14 +127,13 @@ def test_a_window_ends_on_the_horizon_close_that_scored_it() -> None:
     }
     catalog = [
         {"date": "2026-09-28", "kind": "earnings", "surprise_pct": 3.0},
-        {"date": "2026-09-29", "kind": "initiate", "firm": "Citi"},  # after the horizon
+        {"date": "2026-09-29", "kind": "initiate", "firm": "Citi"},
     ]
     attach_decision_events(review, {"VOD": prices}, lambda symbol: catalog)
     assert [event["date"] for event in review["decisions"][0]["events"]] == ["2026-09-28"]
 
 
 def test_an_open_window_reaches_the_review_day_before_its_close() -> None:
-    # Viewed on 4 Nov before New York closes: today's news is still beside the decision.
     days = pd.bdate_range("2026-10-19", "2026-11-04")
     prices = _listing("NVDA", pd.Series(125.0, index=days), quote_days=days[:-1])
     review = {

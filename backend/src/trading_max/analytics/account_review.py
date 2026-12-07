@@ -231,9 +231,6 @@ def _strategy_section(strategy_risk: Mapping[str, Any] | None) -> dict[str, Any]
         for key, value in metrics.items()
         if value is None
     }
-    # Information ratio is benchmark-relative and therefore optional when no
-    # aligned benchmark series was supplied. Its absence must not downgrade a
-    # section whose cash-flow-neutral return and core risk metrics are intact.
     core_metric_names = {
         "twr_total_return",
         "annualized_return",
@@ -368,9 +365,6 @@ def _trade_quality(
             [],
         )
 
-    # These statistics depend only on the completed campaigns above. An open
-    # position with missing FX must not invalidate an independently verified
-    # closed campaign; account-wide turnover has its own availability gate.
     established = summarize_campaigns(list(campaigns), pd.DataFrame({"TotalN": []}))
     values = [float(trade["net_result_gbp"]) for trade in trades]
     durations = [float(trade["duration_days"]) for trade in trades]

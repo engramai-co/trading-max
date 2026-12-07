@@ -165,8 +165,6 @@ class AnalysisRunRepository:
                     updated_at.isoformat(),
                 ),
             )
-            # Keep the V1 page pointer current during the compatibility window so
-            # older deployments can roll back without losing the newest artifact.
             connection.execute(
                 "INSERT INTO analysis_latest("
                 "snapshot_run_id, page, ticker, artifact_id, input_hash, updated_at"

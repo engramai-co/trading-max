@@ -33,8 +33,6 @@ export function moneyEquation({ opening, ending, contributions, pnl }: {
   pnl: number | null;
 }) {
   if (opening == null || ending == null || contributions == null || pnl == null) return null;
-  // Reconcile the underlying figures; a separately rounded penny can make
-  // the displayed amounts approximate.
   return {
     opening: gbp(opening),
     contributions: moneyTerm(contributions),
@@ -46,20 +44,13 @@ export function moneyEquation({ opening, ending, contributions, pnl }: {
 
 type Values = Array<number | null | undefined>;
 
-/**
- * The money page's reading: period net P&L leads with its share of the opening value; the
- * P&L drawdown follows when there is one, then account value and cumulative net deposits,
- * each keyed to its stroke. Constants (the opening value) and zero flows stay out.
- */
 export function moneyTimelineReading({ pnls, pnlPercents, drawdowns, drawdownPercents, flows, valueLines, percentage, valueLayer, t }: {
   pnls: Values;
   pnlPercents: Values;
   drawdowns: Values;
   drawdownPercents: Values;
-  /** Net deposits within the period up to each row. */
   flows: Values;
   valueLines: Array<{ name: string; values: Values }>;
-  /** Figures relative to the opening value instead of pounds. */
   percentage: boolean;
   valueLayer: number;
   t: (zh: string, en: string) => string;
@@ -79,7 +70,6 @@ export function moneyTimelineReading({ pnls, pnlPercents, drawdowns, drawdownPer
       label: line.name,
       key: key(valueLayer, index),
       value: percentage ? signedPercent(line.values[row]) : pounds(line.values[row], 0),
-      // Net deposits within the period appear only when money moved.
       ...(index === 1 && !percentage && readingTone(flow) ? { detail: t("区间", "Period") + " " + moved } : {}),
     }]);
     const groups = [drawdown, values].filter((group) => group.length);

@@ -74,9 +74,7 @@ function writeWebRuntimeFile(
   } finally {
     try {
       unlinkSync(tempPath);
-    } catch {
-      // Temp file was already renamed or never created.
-    }
+    } catch {}
   }
 }
 
@@ -111,9 +109,7 @@ export function startWebRuntimeTelemetry(): void {
         build_time: status.buildTime ?? null,
         build_id: status.buildId ?? null,
       });
-    } catch {
-      // Runtime telemetry must never interrupt or crash the web server.
-    }
+    } catch {}
   };
 
   publish("running");

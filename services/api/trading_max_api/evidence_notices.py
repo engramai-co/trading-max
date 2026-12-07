@@ -60,7 +60,6 @@ class EvidenceNoticeStore:
     def __init__(self, state_root: Path) -> None:
         self.path = state_root / "evidence-notices.json"
         self.lock = threading.RLock()
-        # Evidence depends only on the publication and the saved version.
         self.evidence: SingleFlightCache[tuple[str, str, str], list[EvidenceNoticeItem]] = (
             SingleFlightCache(capacity=512)
         )
@@ -78,6 +77,5 @@ class EvidenceNoticeStore:
         with self.lock:
             seen = self.seen()
             kept = seen.get(ticker.upper(), {}).get(model_id, [])
-            # An older version's keys go: only the newest version carries a notice.
             seen[ticker.upper()] = {model_id: sorted({*kept, *keys})}
             _atomic_write(self.path, {"schemaVersion": 1, "seen": seen})

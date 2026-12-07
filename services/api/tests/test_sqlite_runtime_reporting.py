@@ -207,29 +207,23 @@ def test_worker_health_reports_unknown_when_state_file_missing_stale_or_unwritab
     assert set(written["workers"]) == {"worker-main", "worker-main-live"}
     assert queue.worker_health()["sqlite"] == worker_info.to_dict()
 
-    # Stale PID mismatch -> unknown, never falls back to API SQLite.
     stale_pid = json.loads(state_file.read_text(encoding="utf-8"))
     stale_pid["workers"]["worker-main"]["pid"] = 9999
     state_file.write_text(json.dumps(stale_pid), encoding="utf-8")
     assert queue.worker_health()["sqlite"] is None
 
-    # Stale start-time mismatch -> unknown.
     stale_started = json.loads(state_file.read_text(encoding="utf-8"))
     stale_started["workers"]["worker-main"]["pid"] = 1001
     stale_started["workers"]["worker-main"]["started_at"] = "2020-01-01T00:00:00+00:00"
     state_file.write_text(json.dumps(stale_started), encoding="utf-8")
     assert queue.worker_health()["sqlite"] is None
 
-    # Corrupt file -> unknown, does not raise.
     state_file.write_text("{corrupt", encoding="utf-8")
     assert queue.worker_health()["sqlite"] is None
 
-    # Missing file -> unknown, API stays ready.
     state_file.unlink()
     assert queue.worker_health()["sqlite"] is None
 
-    # Unwritable directory (even if holding an earlier valid file) -> registration succeeds,
-    # stale prior record does not match new registration, and API reports unknown without failing.
     queue.register_worker(
         "worker-main",
         worker_version="durable-worker-v1",
@@ -317,7 +311,6 @@ def test_worker_health_returns_sqlite_only_while_live_and_fresh(
         assert live_ready["status"] == "ready"
         assert live_ready["worker"]["sqlite"] == _api_sqlite_payload(worker_info)
 
-        # Real expiry past the 120s window while the matching state file stays intact.
         now = now + timedelta(seconds=121)
         assert state_file.read_bytes() == saved_state
         expired = queue.worker_health()
@@ -331,7 +324,6 @@ def test_worker_health_returns_sqlite_only_while_live_and_fresh(
         assert stale_ready["status"] == "not_ready"
         assert stale_ready["worker"]["sqlite"] is None
 
-        # Refresh back inside the freshness window, then test normal unregister.
         queue.heartbeat_worker("separate-worker", status="idle")
         assert queue.worker_health()["sqlite"] == worker_info.to_dict()
         assert client.get("/ready").json()["status"] == "ready"
@@ -388,7 +380,6 @@ def test_worker_sqlite_state_prunes_stopped_history_and_preserves_primary_past_l
     secondary_info = evaluate_sqlite_version("3.50.4", AFFECTED_SOURCE_ID)
     state_file = tmp_path / "runtime" / "worker-sqlite.json"
 
-    # Simulate 120 worker lifecycles with fresh 3-lane IDs (> 64 KiB if retained unpruned).
     for round_idx in range(120):
         base = f"ephemeral-run-{round_idx:03d}"
         for suffix in ("", "-live", "-analysis"):
@@ -404,7 +395,6 @@ def test_worker_sqlite_state_prunes_stopped_history_and_preserves_primary_past_l
         for suffix in ("", "-live", "-analysis"):
             queue.unregister_worker(base + suffix)
 
-    # Also register an expired (un-unregistered) worker to ensure expiry pruning works.
     queue.register_worker(
         "abandoned-worker",
         worker_version="durable-worker-v1",
@@ -413,8 +403,6 @@ def test_worker_sqlite_state_prunes_stopped_history_and_preserves_primary_past_l
     )
     now = now + timedelta(seconds=121)
 
-    # Now start the active primary worker and verify its identity survives across secondary lanes
-    # and even when > 350 simultaneous live workers push total size past 64 KiB.
     queue.register_worker(
         "worker-primary",
         worker_version=job_queue.LIVE_LANE_WORKER_VERSION,
@@ -486,18 +474,15 @@ def test_worker_telemetry_decode_and_parse_failures_degrade_to_unknown_without_h
     queue.heartbeat_worker("worker-main", status="idle")
     state_file = runtime_root / "runtime" / "worker-sqlite.json"
 
-    # 1. Real deeply nested JSON triggering RecursionError in json.loads (< 64 KiB).
     state_file.write_text("[" * 2000 + "]" * 2000, encoding="utf-8")
     assert queue.worker_health()["sqlite"] is None
 
-    # 2. Overlong numeric integer field triggering int_max_str_digits ValueError in json.loads.
     state_file.write_text(
         '{"schema":1,"workers":{"worker-main":{"pid":' + "9" * 5000 + "}}}",
         encoding="utf-8",
     )
     assert queue.worker_health()["sqlite"] is None
 
-    # 3. Overlong numeric version field inside matching entry -> unknown, never raises.
     valid_row = queue.worker_health()
     state_file.write_text(
         json.dumps(
@@ -518,8 +503,6 @@ def test_worker_telemetry_decode_and_parse_failures_degrade_to_unknown_without_h
     )
     assert queue.worker_health()["sqlite"] is None
 
-    # 4. Fault-injected RecursionError on job_queue.json.loads at read, startup/register,
-    # health and /ready (without mutating stdlib json for unrelated callers).
     real_json = json
     with monkeypatch.context() as patched:
         patched.setattr(
@@ -551,7 +534,6 @@ def test_worker_telemetry_decode_and_parse_failures_degrade_to_unknown_without_h
         assert health.json()["worker"]["sqlite"] is None
         assert ready.json()["worker"]["sqlite"] is None
 
-        # Registration succeeds and writes worker_heartbeats even when existing file fails decode.
         queue.register_worker(
             "worker-second",
             worker_version="durable-worker-v1",
@@ -565,11 +547,9 @@ def test_worker_telemetry_decode_and_parse_failures_degrade_to_unknown_without_h
             ).fetchone()
         assert row is not None and row["pid"] == 7002
 
-    # Once decoder fault clears, the newly written file is valid and readable again.
     assert queue.worker_health()["worker_id"] == "worker-second"
     assert queue.worker_health()["sqlite"] == worker_info.to_dict()
 
-    # 5. Fault-injected RecursionError during job_queue.json.dumps at write -> registration commits.
     with monkeypatch.context() as patched:
         patched.setattr(
             job_queue,
@@ -591,7 +571,6 @@ def test_worker_telemetry_decode_and_parse_failures_degrade_to_unknown_without_h
     assert queue.worker_health()["worker_id"] == "worker-third"
     assert queue.worker_health()["sqlite"] is None
 
-    # 6. Fault-injected error inside evaluate_sqlite_version at read -> unknown, not 500.
     state_file.write_text(
         json.dumps(
             {
@@ -617,7 +596,6 @@ def test_worker_telemetry_decode_and_parse_failures_degrade_to_unknown_without_h
         )
         assert queue.worker_health()["sqlite"] is None
 
-    # 7. Real SQLite business errors must still surface rather than being hidden.
     with db.transaction(immediate=True) as conn:
         conn.execute("DROP TABLE worker_heartbeats")
     with pytest.raises(sqlite3.OperationalError):

@@ -125,7 +125,6 @@ export function reviewFieldLocation(tool: string, output: Json, pointer: string)
   };
 }
 
-/** Only the cited, completed tool result can supply the subject, amount and coverage. */
 export function renderReviewField(tool: string, output: Json, pointer: string, locale: Locale) {
   const t: Copy = (zh, en) => (locale === "en" ? en : zh);
   const data = object(output.data);
@@ -176,8 +175,6 @@ export function renderReviewField(tool: string, output: Json, pointer: string, l
     .join(" · ");
 }
 
-
-/** A chat sentence about the same verified review row, with its account and date window. */
 export function reviewReturnReply(output: Json, pointer: string, locale: Locale) {
   const match = /^\/data\/items\/(0|[1-9]\d{0,4})\/security_return$/.exec(pointer);
   const data = object(output.data);

@@ -36,8 +36,6 @@ export function SnapshotCacheProvider({ scope, desktop, children }: {
     for (const { key, data, updatedAt } of restored) {
       if (updatedAt <= (client.getQueryState(key)?.dataUpdatedAt ?? 0)) continue;
       client.setQueryData(key, data, { updatedAt });
-      // Preserve when the response was originally received, and revalidate on
-      // mount even for immutable history keys whose normal stale time is infinite.
       void client.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
     }
     let active = true;
@@ -57,7 +55,6 @@ export function SnapshotCacheProvider({ scope, desktop, children }: {
         entries.clear();
         for (const entry of readSnapshotCache(packed, scope)) entries.set(hashKey(entry.key), entry);
       } catch {
-        // Storage may be disabled or full. The live query cache works as usual.
         entries.clear();
       }
     };

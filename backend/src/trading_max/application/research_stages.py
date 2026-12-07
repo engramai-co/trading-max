@@ -241,8 +241,6 @@ def _fund_listings(
             or (listing.symbol in requested and not us_fund(listing.symbol))
         ):
             listings.setdefault(listing.ticker, []).append(listing)
-    # Only use the broker-qualified listing for a held fund, or an exact
-    # catalog symbol for a separately saved fund.
     for ticker in requested - listings.keys():
         if us_fund(ticker) or (
             not any(ticker == item.symbol for item in holdings) and known_fund(catalog, ticker)
@@ -369,8 +367,6 @@ class MarketSnapshotStage:
             f"{ticker}: ambiguous fund listing"
             for ticker in sorted(listings.keys() - set(fund_tickers))
         ]
-        # Respect a qualified US reference even when the same letters appear
-        # on a broker-held London listing (for example SMH and SMH.L).
         held_symbols = fund_symbols | {item.symbol for item in funds if not us_fund(item.symbol)}
         equities = tuple(
             ticker
@@ -387,7 +383,6 @@ class MarketSnapshotStage:
                 etf_options.update(peer.fund.ticker for peer in fund_peers(listing.isin))
                 if us_fund_listing(listing):
                     etf_options.add(ticker)
-        # Watchlisted US ETFs can have their own chains even before a direct position exists.
         etf_options.update(
             ticker
             for ticker in requested
@@ -424,7 +419,6 @@ class MarketSnapshotStage:
                 str(exc),
                 retryable=True,
             ) from exc
-        # Also recognize funds identified by the price provider on a first refresh.
         discovered = {
             row.ticker
             for row in technical.rows
@@ -432,8 +426,6 @@ class MarketSnapshotStage:
         }
         equities = tuple(ticker for ticker in equities if ticker not in discovered)
         technical.warnings.extend(fund_warnings)
-        # One scheduled chain capture per day, plus a deliberately requested
-        # refresh. Other research slots retain the last successful ETF rows.
         if etf_options and context.trigger != "research":
             self.service.extend_fund_options(options, etf_options)
         warnings = list(dict.fromkeys(technical.warnings + options.warnings))
@@ -1320,7 +1312,6 @@ class TypedPublishSnapshotStage:
             try:
                 dependency = self.artifacts.get_ref(artifact_id)
                 if dependency.key == ref.key:
-                    # Older merged artifacts link to the previous attribution ref.
                     pending.extend(dependency.dependency_artifact_ids)
                 elif dependency.key in account_keys:
                     payload = self.artifacts.get_json(artifact_id).payload
@@ -1411,8 +1402,6 @@ class TypedPublishSnapshotStage:
             if openings(selected_base, code) == openings(baseline, code):
                 accounts[code] = selected_row
             elif observation is not None:
-                # The winning mark was calculated from another opening. Reuse
-                # the regular attribution pipeline with the winning evidence.
                 share_movements, _ = load_share_movements(self.snapshots.root, {code: profile})
                 if is_window:
                     today = next(
@@ -1505,7 +1494,6 @@ class TypedPublishSnapshotStage:
             if previous_ref is None:
                 reconciled.append(ref)
             elif is_live and ref.key in legacy_raw_keys:
-                # A resumed live job may carry the old shared raw key.
                 reconciled.append(previous_ref)
             elif ref.key == VALUATION_HISTORY_KEY:
                 reconciled.append(
@@ -1606,7 +1594,6 @@ class TypedPublishSnapshotStage:
                         producer_version="etf-journal-v2",
                         dependency_artifact_ids=[current_etf.artifact_id],
                     ).ref
-                # ETF evidence is a complete set for the current account selection.
                 refs_by_key = {
                     key: ref
                     for key, ref in refs_by_key.items()
@@ -1675,11 +1662,8 @@ class TypedPublishSnapshotStage:
                     )
                 )
             except Exception:
-                # The archive is additive; preserve the complete research publication.
                 LOGGER.exception("estimate history append failed")
         if self.on_snapshot_published is not None and context.trigger not in {"intraday", "live"}:
-            # Synthesis is additive. A provider or queue outage must not
-            # invalidate an otherwise complete portfolio snapshot.
             with suppress(Exception):
                 self.on_snapshot_published(published, context.trigger)
         return StageResult(metadata={"snapshot_run_id": published.manifest.run_id})

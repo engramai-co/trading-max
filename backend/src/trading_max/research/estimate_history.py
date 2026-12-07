@@ -257,8 +257,6 @@ class EstimateHistory:
         ]
 
     def chart_revision(self, ticker: str, listing: str, *, cutoff: datetime) -> tuple[int, int]:
-        # Pin the read to an append watermark as well as the publication time.
-        # PE-0 appends just after publication; a first request can race that write.
         with self.database.read() as connection:
             row = connection.execute(
                 "SELECT coalesce(max(id), 0), count(*) FROM research_estimate_history "
@@ -334,8 +332,6 @@ def _recoverable_observations(
     ][:_RECOVERY_PUBLICATION_LIMIT]
     previous = None
     for manifest in reversed(manifests):
-        # A publication must own both fetches. Other publications can inherit
-        # the same immutable objects, even when their publication time changes.
         observed_at = manifest.created_at
         lower_bound = previous or (observed_at - timedelta(days=1))
         previous = observed_at

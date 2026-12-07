@@ -1,8 +1,5 @@
 import type { CalendarTimeline } from "@/lib/portfolio/history";
 
-/** Numeric trading-time positions retain spacing and let ECharts snap across
- * display buckets. A category axis only matches within half a ten-minute slot,
- * which hides tooltips between downsampled observations. */
 export function timelineAxis(timeline: CalendarTimeline, formatDay: (time: number) => string, maxLabels = 7) {
   const labels = timeline.categories.map((stamp) => formatDay(Date.parse(stamp)));
   const uniqueLabels = labels.flatMap((label, index) => index === 0 || label !== labels[index - 1] ? [index] : []);

@@ -15,11 +15,6 @@ from typing import Any, Literal
 MINIMUM_SAFE_SQLITE_VERSION: tuple[int, int, int] = (3, 51, 3)
 MINIMUM_SAFE_SQLITE_VERSION_TEXT = "3.51.3"
 
-# Upstream SQLite fixed the WAL-reset data-race corruption bug in 3.51.3+ and
-# issued official backports in 3.44.6 and 3.50.7
-# (https://www.sqlite.org/wal.html#wal_reset_bug).
-# Map only verified exact `SELECT sqlite_source_id()` values here to a concise
-# provenance label. Anything unlisted below 3.51.3 fails closed.
 FIXED_BACKPORT_SOURCE_IDS: dict[str, str] = {
     "2026-03-05 01:38:19 863c171b76cd36e0c71662d4a50d84da531cc7fbead893d02459577febdf6396": (
         "SQLite 3.44.6 official WAL-reset backport (https://sqlite.org/src/info/863c171b76cd36e0)"

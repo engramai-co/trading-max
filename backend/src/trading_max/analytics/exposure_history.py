@@ -77,9 +77,6 @@ def record_exposure(
     key = f"{PREFIX}{day.isoformat()}.json"
     if key in refs:
         return
-    # Manifest keys are lookup names. The digest continues to identify the
-    # original look-through envelope, so even a retained snapshot or backup
-    # adds no duplicate dated blobs and never needs cross-store deletion.
     refs[key] = current.model_copy(update={"key": key})
     dated = {date.fromisoformat(k[len(PREFIX) : -5]): k for k in refs if k.startswith(PREFIX)}
     for expired in dated.keys() - retained_dates(list(dated)):

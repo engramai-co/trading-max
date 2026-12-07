@@ -2,7 +2,6 @@ import { proxyJsonRequest } from "@/lib/backend-proxy";
 
 export const dynamic = "force-dynamic";
 
-// A pure comparison: it neither saves a model nor contacts MaxAI.
 export async function POST(
   request: Request,
   context: { params: Promise<{ ticker: string }> },

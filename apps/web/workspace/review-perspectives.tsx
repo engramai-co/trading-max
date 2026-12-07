@@ -495,7 +495,6 @@ export function Phases({ data, focusPhase }: { data: Json; focusPhase?: string }
   const start = printing ? 0 : screenStart;
   const end = Math.min(visible.end, rows.length);
   useLayoutEffect(() => {
-    // The shortcut mounts only its batch on screen. Print includes the history leading to it.
     let restoreEarlierFocus = false;
     const beforePrint = () => {
       restoreEarlierFocus ||= earlierButton.current === document.activeElement;
@@ -579,7 +578,6 @@ export function Phases({ data, focusPhase }: { data: Json; focusPhase?: string }
                 "[:where(&_p)]:text-[12px] [:where(&_p)]:leading-[1.9] [:where(&_p)]:text-(color:--mx-muted) [:where(&_p)]:mt-[7px]",
                 "relative [border-left:1px_solid_var(--mx-border)] ml-[5px] pl-6 pb-[27px] last:pb-0 scroll-mt-[var(--shell-anchor-gap)]",
                 "before:absolute before:top-[4px] before:-left-[4px] before:size-[7px] before:rounded-[50%] before:bg-(--mx-brand)",
-                // Phase headings, including empty-state titles inside a phase, keep the timeline's type.
                 "[&.mx-timeline-entry_h3]:text-[13px] [&.mx-timeline-entry_h3]:leading-[1.7] [&.mx-timeline-entry_h3]:font-[550]",
                 "phone-viewport:[&.mx-timeline-entry_h3]:font-semibold",
               ].join(" ")}

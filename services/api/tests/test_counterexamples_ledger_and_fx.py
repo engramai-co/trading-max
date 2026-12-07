@@ -308,11 +308,6 @@ def _assert_fx_anomaly_evidence(
     )
 
 
-# ---------------------------------------------------------------------------
-# AUD-4.3: Negative position without a source buy + documented opening control
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.xfail(
     strict=True,
     raises=KnownDefectFailure,
@@ -804,11 +799,6 @@ def test_invest_sell_with_documented_opening_buy_publishes_realized_and_twr(
         )
 
 
-# ---------------------------------------------------------------------------
-# AUD-4.4: Point-in-time FX (no future backfill, age limit, settlement priority)
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.xfail(
     strict=True,
     raises=KnownDefectFailure,
@@ -1098,7 +1088,6 @@ def test_stale_prior_fx_beyond_age_limit_suspends_performance(
             date(2026, 1, 21): Decimal("100.00"),
         }
     }
-    # 2026-01-02 is 13 days before 2026-01-15 (inside 14-day fetch window, > 7-day age limit)
     fx_series = {
         date(2026, 1, 2): Decimal("1.25"),
         date(2026, 1, 19): Decimal("1.50"),
@@ -1459,11 +1448,6 @@ def test_broker_settlement_fx_precedes_market_fx_in_pipeline(
         )
 
 
-# ---------------------------------------------------------------------------
-# AUD-4.5: Dividend labels, return of capital, and unknown cash actions
-# ---------------------------------------------------------------------------
-
-
 def test_standard_dividend_label_publishes_exact_nav(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1816,7 +1800,6 @@ def test_unknown_dividend_label_isolates_interval_without_failing_account(
         assert acct["twr"] is expected.twr
         assert hist["nav"][-1].get("investTwr") is None
 
-        # Prior clean segment must remain intact and hand-verifiable (+10%)
         assert expected.daily[1].nav_gbp is not None
         assert expected.daily[1].daily_return is not None
         assert expected.daily[1].twr_wealth is not None
@@ -1830,7 +1813,6 @@ def test_unknown_dividend_label_isolates_interval_without_failing_account(
             jan5_csv["DailyReturn"], expected.daily[1].daily_return, tol=Decimal("1e-9")
         )
 
-        # Affected interval is isolated as pending verification with blank DailyReturn
         assert expected.daily[2].performance_eligible is False
         assert expected.daily[2].daily_return is None
         assert jan6["flowStatus"] != "daily_official"
@@ -1958,7 +1940,6 @@ def test_unknown_cash_action_not_counted_as_investment_return(
         assert acct["twr"] is expected.twr
         assert hist["nav"][-1].get("investTwr") is None
 
-        # Prior clean segment must remain intact (+10%)
         assert expected.daily[1].nav_gbp is not None
         assert expected.daily[1].daily_return is not None
         assert expected.daily[1].twr_wealth is not None
@@ -1972,7 +1953,6 @@ def test_unknown_cash_action_not_counted_as_investment_return(
             jan5_csv["DailyReturn"], expected.daily[1].daily_return, tol=Decimal("1e-9")
         )
 
-        # Affected interval is isolated as pending verification with blank DailyReturn
         assert expected.daily[2].performance_eligible is False
         assert expected.daily[2].daily_return is None
         assert jan6["flowStatus"] != "daily_official"
@@ -1994,7 +1974,6 @@ def test_return_of_capital_publishes_nav_and_conserves_cash_and_cost(
 ) -> None:
     rows = [
         invest_row("Deposit", "2026-01-02 09:00:00", "200.00", rid="D1"),
-        # Open campaign AAA: buy 10 for 100 -> RoC 10 (cost 90) -> sell 5 for 45 (cost 45, P&L 0)
         invest_row(
             "Market buy",
             "2026-01-03 10:00:00",
@@ -2030,7 +2009,6 @@ def test_return_of_capital_publishes_nav_and_conserves_cash_and_cost(
             price_currency="GBP",
             exchange_rate="1",
         ),
-        # Closed campaign BBB: buy 10 for 100 -> RoC 10 (cost 90) -> sell all 10 for 90 (P&L 0)
         invest_row(
             "Market buy",
             "2026-01-03 11:00:00",
@@ -2166,8 +2144,6 @@ def test_return_of_capital_publishes_nav_and_conserves_cash_and_cost(
         assert close_decimal(acct["investedGbp"], expected.market_value_gbp)
         assert close_decimal(acct["totalValueGbp"], expected.nav_gbp)
 
-        # Verify reconstructed cost, distributions separation, and realized P&L artifacts
-        # (never relying on fake broker snapshot total_cost_gbp / realized_pnl)
         aaa_holding = next(h for h in dash["holdings"] if h["ticker"] == "AAA")
         assert close_decimal(
             aaa_holding["dilutedCostGbp"], expected.open_cost_basis_gbp["isin:US0000000001"]

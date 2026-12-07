@@ -159,7 +159,6 @@ describe("the recent record", () => {
           fillEffects: [
             fill("2026-11-13T08:00:00Z", "EQGB", shares(0.235, 0.06, 0.33), shares(0.235, 0.04, 0.33)),
             fill("2026-11-13T08:01:00Z", "XUSE", shares(0.235, 0.04, 0.33), shares(0.24, 0.02, 0.33)),
-            // An Invest ticker's fill never lands on an ISA day.
             fill("2026-11-13T09:00:00Z", "MU", shares(0.3, 0.2, 0.9), shares(0.4, 0.1, 0.95)),
           ],
         },
@@ -199,7 +198,6 @@ describe("the recent record", () => {
     ]);
     const moves = entries[1];
     expect(moves.kind === "moves" && moves.rows.map((row) => row.ticker)).toEqual(["MU", "SEMI"]);
-    // Another account's decisions stay out of this account's record.
     expect(journalEntries([scoped("B", decision("2026-11-12", "XUSE"))], evidence, ["A"]).map((entry) => entry.kind))
       .toEqual(["moves", "drift", "cash"]);
   });

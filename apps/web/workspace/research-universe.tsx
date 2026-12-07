@@ -29,7 +29,6 @@ const watchlistItemClass = cn(
 
 type ResearchInstrument = ResearchShell["instruments"][number];
 
-/** Filter and order of the research list; the visible order also drives previous/next. */
 export function useResearchUniverse(instruments: ResearchInstrument[]) {
   const [filter, setFilter] = useState("");
   const [heldOnly, setHeldOnly] = useState(false);
@@ -132,7 +131,6 @@ export function UniverseList({
   categories: ResearchShell["watchlistCategories"];
   instruments: ResearchInstrument[];
   ticker: string;
-  /** The index open beside the list, if any. */
   indexId?: string;
   onSelect: (ticker: string) => void;
   onNavigateToIndex: () => void;
@@ -148,7 +146,6 @@ export function UniverseList({
   const inList = listed.ids
     .map((id) => catalog.data?.find((index) => index.id === id))
     .filter((index): index is IndexIdentity => index !== undefined);
-  // Listed indices sit in the list like stocks and funds; a filter also finds other indices.
   const indices = !showIndices ? []
     : isIndexCategory && !query ? indexDirectory(catalog.data, listed.ids)
     : query ? matchIndices(catalog.data, query).slice(0, isIndexCategory ? 60 : 5 + inList.length)

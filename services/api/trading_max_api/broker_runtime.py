@@ -10,7 +10,7 @@ def broker_profiles_loader(preferences):
         ]
         configured = [item for item in integrations if item.configured]
         if not configured and not os.environ.get("TRADING_MAX_DESKTOP_WORKSPACE_ID"):
-            return ("invest", "isa")  # Existing source/Keychain installations.
+            return ("invest", "isa")
         return tuple(
             sorted(item.profile for item in configured if item.enabled and not item.needs_secret)
         )

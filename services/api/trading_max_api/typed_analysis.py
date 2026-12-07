@@ -113,8 +113,6 @@ DEFINITIONS: dict[AnalysisLens, AnalysisDefinition] = {
     ),
 }
 
-#: Lenses the owner generates explicitly from their page. They run whenever a real
-#: model route is configured, independently of the automatic analysis switch.
 ON_DEMAND_LENSES: frozenset[AnalysisLens] = frozenset({"decision_review"})
 
 
@@ -328,9 +326,6 @@ class TypedAnalysisManager:
         try:
             self._validate_submission_routes(selected_lenses)
         except Exception:
-            # A research snapshot must still enter the durable queue so the
-            # taxonomy workflow can record an auditable no-provider decision.
-            # Every other analysis submission keeps strict route admission.
             if selected_lenses != ["watchlist_opportunity_map"]:
                 raise
         run = AnalysisRunRecord(
@@ -446,12 +441,6 @@ class TypedAnalysisManager:
                         taxonomy_provider = None
                     context = self.contexts.build(manifest, lens, run.ticker)
                     if lens == "watchlist_opportunity_map":
-                        # Taxonomy is a separate audited side effect. Execute it before
-                        # ordinary synthesis so a schema/provider failure in the legacy
-                        # opportunity-map lens can never leave a watchlist item stuck in
-                        # ``classifying``. Its immutable decision artifacts deliberately
-                        # do not enter AnalysisRunRecord.artifact_ids: those IDs are
-                        # reserved for AnalysisArtifact payloads returned by get_artifact.
                         try:
                             self.taxonomy_workflow.execute(context, taxonomy_provider)
                         except Exception as exc:
@@ -556,8 +545,6 @@ class TypedAnalysisManager:
             raise FileNotFoundError("no snapshot has been published")
         artifact_id = self._latest_id(manifest.run_id, lens, ticker)
         if artifact_id is None and lens in ON_DEMAND_LENSES and snapshot_run_id is None:
-            # A generated review stays readable after newer snapshots; its
-            # artifact carries the snapshot and time it was written for.
             artifact_id = self.repository.recent_id(lens=lens, ticker=ticker)
         if artifact_id is None:
             raise FileNotFoundError(f"no {lens} analysis for snapshot {manifest.run_id}")

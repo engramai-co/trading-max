@@ -53,8 +53,6 @@ export function NavigationIcon({ icon: Glyph }: { icon: LucideIcon }) {
   </span>;
 }
 
-// Share one interruptible background across the vertical rail and mobile dock.
-// Measure only the active link, never charts or every scroll frame.
 export function NavigationGroup({ activeHref, children, dock = false }: { activeHref?: string; children: ReactNode; dock?: boolean }) {
   const group = useRef<HTMLDivElement>(null);
   const indicator = useRef<HTMLSpanElement>(null);
@@ -118,8 +116,6 @@ export function NavigationGroup({ activeHref, children, dock = false }: { active
       : "mx-nav-group group/nav relative flow-root"} ref={group}
     onClickCapture={(event) => {
       const link = (event.target as HTMLElement).closest("a");
-      // Reduced motion never arms the slide. Deciding here, before the route
-      // renders, keeps the measurement below from starting it.
       pointerRoute.current = Boolean(link && !link.hasAttribute("aria-current") && event.detail > 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey)
         && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (pointerRoute.current) event.currentTarget.dataset.motion = "pointer";

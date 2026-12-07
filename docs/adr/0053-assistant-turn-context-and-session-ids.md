@@ -1,0 +1,20 @@
+# ADR-0053: MaxAI Turn Context, Tap Guards, and Non-TLS Conversation IDs
+
+## Status
+
+Accepted
+
+## Context
+
+Loopback HTTP workspaces run outside TLS secure contexts where `crypto.randomUUID()` is unavailable, and tapping the shared Stop/Send control as a stream finishes risks sending a draft unintentionally.
+
+## Decision
+
+- Keep retained page selections in turn context across reloads, isolate unsent from sent handoffs, separate opening-card from composer targets, and downgrade expired-publication retries via `withoutPublication` ([context.tsx](../../apps/web/workspace/assistant/context.tsx), [sidebar.tsx](../../apps/web/workspace/assistant/sidebar.tsx)).
+- Dismiss mobile sheets when following citations, guard popover focus restoration (`restoring.current`) against immediate reopening, and keep WebKit CJK orphan-prevention wrapping on sidebar prose ([cards.tsx](../../apps/web/workspace/assistant/cards.tsx), [citation.tsx](../../apps/web/workspace/assistant/citation.tsx), [shell.tsx](../../apps/web/workspace/assistant/shell.tsx)).
+- Call `preventDefault()` across the Stop → Send transition so releasing a tap on Stop never submits a draft.
+- Generate conversation IDs with `crypto.getRandomValues` instead of `crypto.randomUUID` for plain HTTP loopback workspaces ([sidebar.tsx](../../apps/web/workspace/assistant/sidebar.tsx#L94-L96)).
+
+## Consequences
+
+- Retries after publication expiry trade strict snapshot pinning for request completion.

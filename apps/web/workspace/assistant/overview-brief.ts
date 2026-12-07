@@ -1,6 +1,5 @@
 import type { Scope } from "@/lib/portfolio/nav";
 
-/** Keep the household brief's scope visible beside its timestamp when the page filters to one account. */
 export function overviewBriefHeadline({
   scope,
   objectLabel,

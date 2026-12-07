@@ -111,7 +111,6 @@ describe("snapshot-pinned history queries", () => {
     for (const query of [
       "", "runId=..%2Fsecret", "runId=abc&scope=unknown", "runId=abc&range=2Y", "runId=abc&page=0", "runId=abc&page=1.5",
       "runId=abc&opening=yesterday", "runId=abc&opening=2026-10-29", `runId=abc&page=1&${at}`, `runId=abc&${at}&${at}&${at}`,
-      // No offset, so the server's own zone would decide; an impossible date; 24:00; an impossible offset.
       "runId=abc&opening=2026-11-02T08%3A10%3A00", "runId=abc&opening=2026-02-30T08%3A10%3A00Z",
       "runId=abc&opening=2026-11-02T24%3A00%3A00Z", "runId=abc&opening=2026-11-02T08%3A10%3A00%2B25%3A00",
     ]) {
@@ -142,7 +141,6 @@ describe("snapshot-pinned history queries", () => {
     expect((await GET(new Request("http://localhost/?runId=page-revision&page=2"))).status).toBe(404);
   });
   it("answers named openings with the exact P&L read from every observation", async () => {
-    // Ten-minute syncs, each £1 up on £1,000 contributed; the 5D chart keeps one reading per 30 minutes.
     const intradayNav = Array.from({ length: 37 }, (_, step) => {
       const value = 1000 + step;
       return { date: new Date(Date.parse("2026-10-29T00:00:00Z") + step * 600_000).toISOString(), intraday: true,
@@ -158,12 +156,10 @@ describe("snapshot-pinned history queries", () => {
     params.append("opening", "2026-10-29T00:12:00Z");
     const chart = await (await GET(new Request(`http://localhost/?${params}`))).json();
     expect(chart.history.points.map((point: { date: string }) => point.date)).not.toContain("2026-10-29T00:10:00.000Z");
-    // 00:10 was thinned off the chart but is still read exactly; nothing was taken within a sync of 00:12.
     expect(chart.openings).toEqual({ "2026-10-29T00:10:00Z": 1, "2026-10-29T00:12:00Z": null });
     fetchMock.mockResolvedValue(new Response(null,{status:204}));
     const plain = await (await GET(new Request("http://localhost/?runId=opening-revision&range=1W&scope=total"))).json();
     expect(plain).not.toHaveProperty("openings");
-    // The same 00:10 sync, named with explicit offsets either side of UTC.
     const offsets = new URLSearchParams({ runId: "opening-revision", range: "1W", scope: "total" });
     offsets.append("opening", "2026-10-29T01:10:00+01:00");
     offsets.append("opening", "2026-10-28T19:10:00-05:00");

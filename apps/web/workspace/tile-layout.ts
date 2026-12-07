@@ -2,15 +2,6 @@
 
 import { useCallback, useLayoutEffect, useState, type RefObject } from "react";
 
-/**
- * Shared heat-tile label sizing rules for every treemap (Overview sectors/world, Markets sector map
- * & constituent tiles, Research index constituent heatmap).
- *
- * Invariant: any tier other than `"none"` is chosen ONLY when `width >= padX * 2` and
- * `height >= padY * 2` and every visible line fits inside the inner box. When nothing fits at the
- * 12px typography floor, `"none"` is returned with zero padding so narrow tiles (e.g. 8px wide)
- * can never be inflated past their laid-out box by padding.
- */
 export type TileTier = "roomy" | "compact" | "tight" | "none";
 
 export type TileTierSpec = {
@@ -31,9 +22,7 @@ export type TileLayoutBudgets = {
 export const TILE_TIERS: TileTierSpecs = {
   roomy: { padX: 10, padY: 8, size: 13, line: 18 },
   compact: { padX: 6, padY: 5, size: 12, line: 16 },
-  /** Narrowest horizontal padding before a block drops its move, keeping the 12px type floor. */
   tight: { padX: 3, padY: 5, size: 12, line: 16 },
-  /** Unlabelled tile: zero padding so CSS box-sizing cannot widen the tile past its layout rect. */
   none: { padX: 0, padY: 0, size: 12, line: 16 },
 };
 
@@ -46,11 +35,6 @@ export const DEFAULT_TILE_BUDGETS: TileLayoutBudgets = {
   gapStack: 2,
 };
 
-/**
- * Partition items inside a normalised 100×100 square (matching the historical percentage treemap)
- * so landscape containers preserve the exact split order, then convert the rectangles to whole
- * pixel coordinates with `gap` seams whose outer edges align with `size`.
- */
 export function partitionNormalisedTreemap<T extends { weight: number }>(
   items: ReadonlyArray<T>,
   rect: TileRect = { x: 0, y: 0, w: 100, h: 100 },
@@ -118,11 +102,9 @@ export type TileLabelFit = {
   wrap: boolean;
   inline: boolean;
   tier: TileTier;
-  /** True only when the full name and full change are both rendered verbatim on the tile. */
   complete: boolean;
 };
 
-/** Padding + typography Tailwind classes for each tier. `none` guarantees zero padding. */
 export const TILE_TIER_PADDING: Record<TileTier, string> = {
   roomy: "px-2.5 py-2",
   compact: "px-1.5 py-[5px]",
@@ -137,7 +119,6 @@ export const TILE_TIER_TEXT: Record<TileTier, string> = {
   none: "text-xs leading-4",
 };
 
-/** Rough rendered width fallback when no 2D canvas is available (SSR / JSDOM). */
 export function estimateTextWidth(text: string, size: number) {
   return [...text].reduce((width, glyph) => width + (/[\u2e80-\u9fff\uff00-\uffef]/.test(glyph) ? size : size * 0.58), 0);
 }
@@ -145,7 +126,6 @@ export function estimateTextWidth(text: string, size: number) {
 let canvas: CanvasRenderingContext2D | null | undefined;
 const widths = new Map<string, number>();
 
-/** Rendered width of a semibold label in the page's own font; falls back to estimate without canvas. */
 export function measureTileText(text: string, size: number, family: string) {
   if (canvas === undefined) {
     canvas = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
@@ -161,7 +141,6 @@ export function measureTileText(text: string, size: number, family: string) {
   return width;
 }
 
-/** Lines a name needs at a width: Latin names break between words; single tokens / CJK stay on one line. */
 function lineCount(name: string, room: number, size: number, measure: TileMeasure) {
   if (room <= 0) return Infinity;
   if (measure(name, size) <= room) return 1;
@@ -183,17 +162,6 @@ function lineCount(name: string, room: number, size: number, measure: TileMeasur
   return lines;
 }
 
-/**
- * Decide which labels and padding tier fit inside a `(width, height)` heat tile.
- *
- * Order of preference:
- * 1. Stacked (name over move) trying roomy -> compact, full -> short -> tiny name, full -> rounded move.
- * 2. Inline (name beside move) for wide, short tiles.
- * 3. Wrapped (two-line name over move) for tall, narrow Latin tiles.
- * 4. Tight horizontal padding (3px at 12px floor) for both name and move.
- * 5. Name alone (the wash already communicates direction), or change alone when `allowChangeOnly`.
- * 6. `"none"` with zero padding: tooltip and accessible name carry the full reading.
- */
 export function fitTileLabel({
   names,
   change,
@@ -259,7 +227,6 @@ export function fitTileLabel({
         changeFits: false,
       };
     }
-    // Account for the inter-line gap between rows so stacked lines never clip vertically.
     const rows = Math.floor((innerH + gapY + 1e-9) / (spec.line + gapY));
     const lines = name ? lineCount(name, room, spec.size, measure) : Infinity;
     const moveWidth = move ? measure(move, spec.size) : 0;
@@ -367,7 +334,6 @@ export function fitTileLabel({
   };
 }
 
-/** Derive rem-aware tile budgets from the root font size when live CSS utilities aren't mounted (SSR / Node tests). */
 export function scaledTileBudgets(rootFontSize: number): TileLayoutBudgets {
   const scale = Number.isFinite(rootFontSize) && rootFontSize > 0 ? rootFontSize / 16 : 1;
   return {
@@ -392,7 +358,6 @@ function budgetsEqual(a: TileLayoutBudgets, b: TileLayoutBudgets) {
   return true;
 }
 
-/** Measure rendered tier paddings, font sizes, line heights and flex gaps from computed styles on `host`. */
 export function measureTileBudgets(host: HTMLElement): TileLayoutBudgets {
   const rootFont = parseFloat(getComputedStyle(document.documentElement).fontSize);
   const fallback = scaledTileBudgets(rootFont);
@@ -460,7 +425,6 @@ export function measureTileBudgets(host: HTMLElement): TileLayoutBudgets {
   }
 }
 
-/** Evaluate whether a roomy sector header's name, move and optional streak chip fit without clipping. */
 export function fitRoomySectorHeader({
   name,
   change,
@@ -496,7 +460,6 @@ export function fitRoomySectorHeader({
   return { showChip, nameFits };
 }
 
-/** Measure a graphic container's live pixel box, computed font family and rendered tile budgets. */
 export function useMeasuredBox(ref: RefObject<HTMLElement | null>) {
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [family, setFamily] = useState("");

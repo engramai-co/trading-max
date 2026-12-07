@@ -18,9 +18,6 @@ export function SettingsLoading({ section, desktop = false, onboarding = false }
     : t("正在读取数据…", "Loading data…");
   const chinese = useLocale().locale === "zh";
 
-  // Match the section heights of the configured Settings layout: connected accounts keep a test row, so that panel
-  // reserves it and the not-yet-connected hint may grow it. Connected providers, imported rows and other
-  // data-dependent states can add content after the first read.
   function panel(height: string, children: React.ReactNode) {
     return (
       <Skeleton className={`${panelClass} ${height}`}>

@@ -284,7 +284,6 @@ def history(ticker: str, period: str = "3y", *, minimum_rows: int = 65) -> pd.Da
     ):
         raise MarketDataError("price provider returned conflicting listing evidence")
     quote_currency = str(metadata.get("currency") or "")
-    # Provider GBp/GBX prices are pence. Normalize every OHLC column together.
     currency, divisor = major_quote_unit(quote_currency)
     frame.attrs["ticker"] = ticker
     frame.attrs["provider_venue"] = yahoo_venue_metadata(metadata)
@@ -416,7 +415,6 @@ def _adx_dmi(
 def _relative_stats(
     close: pd.Series, benchmark: pd.Series, sessions: int
 ) -> dict[str, float | str | None]:
-    # Compare trading dates, including when listings have different time zones.
     def by_session(series: pd.Series, name: str) -> pd.Series:
         return series.rename(name).set_axis(series.index.tz_localize(None).normalize())
 

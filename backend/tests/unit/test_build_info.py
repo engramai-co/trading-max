@@ -65,7 +65,6 @@ def test_build_info_reads_release_and_desktop_stamped_files_and_env_overrides(
         build_time="2026-12-03T07:15:00Z",
     )
 
-    # Stamped files take precedence over runtime env vars so env cannot spoof a built release.
     monkeypatch.setenv("TRADING_MAX_BUILD_VERSION", "9.9.9")
     monkeypatch.setenv("TRADING_MAX_BUILD_COMMIT", "aaaa1111")
     monkeypatch.setenv("TRADING_MAX_BUILD_TIME", "1999-01-01T00:00:00Z")
@@ -80,7 +79,6 @@ def test_build_info_reads_release_and_desktop_stamped_files_and_env_overrides(
         build_time="2026-12-03T07:15:00Z",
     )
 
-    # Without a stamp file, runtime environment vars act as an explicit fallback.
     unstamped_root = tmp_path / "unstamped"
     unstamped_root.mkdir()
     assert get_runtime_build_info(root=unstamped_root) == RuntimeBuildInfo(

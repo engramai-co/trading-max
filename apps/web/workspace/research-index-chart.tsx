@@ -153,7 +153,6 @@ export function ResearchIndexChart({ index, catalogue, snapshotId, preview = fal
     : formatCalendarDate(at, locale);
   const valueText = (value: number | null | undefined) => value == null ? "—"
     : fundPrice ? quoteValue(value, priceUnit, { style: "number" }) : formatNumber(value, locale, { maximumFractionDigits: 2 });
-  // The index is the one solid primary line; comparisons are an ink dash and a grey dot.
   const strokes: ReadingKey[] = [
     { colour: colours.brand },
     { colour: colours.text, dashed: true },
@@ -208,7 +207,6 @@ export function ResearchIndexChart({ index, catalogue, snapshotId, preview = fal
       {tools && <div className={[
         "mb-3.5 flex flex-wrap items-start justify-between gap-x-[22px] gap-y-2.5",
         "[&_.tm-picker]:min-w-[164px] [&_.tm-picker]:max-w-[380px] research-index-phone:[&_.tm-picker]:max-w-[min(310px,100%)]",
-        // Nine ranges keep two balanced rows on touch phones, in their existing order.
         index.ranges.length === 9 ? [
           "phone-viewport:pointer-coarse:[&>.mx-segments]:grid",
           "phone-viewport:pointer-coarse:[&>.mx-segments]:w-full",
@@ -295,10 +293,6 @@ export function ResearchIndexChart({ index, catalogue, snapshotId, preview = fal
   );
 }
 
-/**
- * A small daily percentage chart read through the reading card: the date as a calendar day,
- * one figure in the line's colour, signed and toned when `signed` (drawdown, differences).
- */
 export function RiskChart({ dates, values, title, primary = false, signed = false }: {
   dates: string[]; values: (number | null)[]; title: string; primary?: boolean; signed?: boolean;
 }) {

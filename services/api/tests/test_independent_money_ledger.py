@@ -86,7 +86,6 @@ def test_independent_ledger_point_in_time_fx_rejects_future_backfill() -> None:
             date(2025, 12, 30): Decimal("100"),
         }
     }
-    # Case 1: prior quote Dec 24 = 1.25 exists; changing Dec 29 future FX must NOT alter Dec 25 flow
     fx_a = {"USD": {date(2025, 12, 24): Decimal("1.25"), date(2025, 12, 29): Decimal("1.50")}}
     fx_b = {"USD": {date(2025, 12, 24): Decimal("1.25"), date(2025, 12, 29): Decimal("2.00")}}
     res_a = replay_invest_or_isa_csv(
@@ -108,7 +107,6 @@ def test_independent_ledger_point_in_time_fx_rejects_future_backfill() -> None:
     assert res_a.daily[0].nav_gbp == Decimal("80.00")
     assert res_b.daily[0].nav_gbp == Decimal("80.00")
 
-    # Case 2: NO prior quote before Dec 25 -> cannot backfill from Dec 29
     fx_future_only = {"USD": {date(2025, 12, 29): Decimal("1.50")}}
     res_missing = replay_invest_or_isa_csv(
         [csv_text],
@@ -426,7 +424,6 @@ def test_independent_household_aggregator_keeps_missing_fx_flow_unverified_after
         date(2026, 1, 6),
         date(2026, 1, 7),
     ]
-    # Jan 5: missing FX on ISA deposit -> valuation unavailable and flows incomplete
     assert combined[0].aligned is True
     assert combined[0].valuation_available is False
     assert combined[0].flows_complete is False
@@ -434,7 +431,6 @@ def test_independent_household_aggregator_keeps_missing_fx_flow_unverified_after
     assert combined[0].total_net_contributions is None
     assert combined[0].flow_status == "unverified"
 
-    # Jan 6 & Jan 7: valuation recovers (£100 + £80), but cumulative net contributions stay unverified
     for row in combined[1:]:
         assert row.aligned is True
         assert row.valuation_available is True
@@ -445,7 +441,6 @@ def test_independent_household_aggregator_keeps_missing_fx_flow_unverified_after
         assert row.total_net_contributions is None
         assert row.flow_status == "unverified"
 
-    # Replay with Jan 5 FX evidence restores daily_official and £180 cumulative contributions
     isa_with_day1_fx = replay_invest_or_isa_csv(
         [isa_csv],
         as_of=as_of,
@@ -487,7 +482,6 @@ def test_independent_household_aggregator_flags_pre_start_and_internal_gaps() ->
             performance_eligible=True,
         )
 
-    # Case 1: explicit both accounts; ISA misses Jan 5 (pre-start) and Jan 7 (internal)
     invest_full = [
         _val(date(2026, 1, 5), "100.00", "100.00"),
         _val(date(2026, 1, 6), "100.00", "0.00"),
@@ -509,24 +503,20 @@ def test_independent_household_aggregator_flags_pre_start_and_internal_gaps() ->
         date(2026, 1, 7),
         date(2026, 1, 8),
     ]
-    # Jan 5 before ISA's first date must not be marked aligned when both accounts are required
     assert res[0].aligned is False
     assert res[0].valuation_available is False
     assert res[0].flows_complete is False
     assert res[0].total is None
     assert res[0].total_net_contributions is None
     assert res[0].flow_status == "unverified"
-    # Jan 6 aligned and verified
     assert res[1].aligned is True
     assert res[1].total == Decimal("600.00")
     assert res[1].total_net_contributions == Decimal("600.00")
     assert res[1].flow_status == "daily_official"
-    # Jan 7 missing internally inside ISA
     assert res[2].aligned is False
     assert res[2].valuation_available is False
     assert res[2].flows_complete is False
     assert res[2].flow_status == "unverified"
-    # Jan 8 recovers alignment and valuation, while cumulative flows across the Jan 7 gap stay unverified
     assert res[3].aligned is True
     assert res[3].valuation_available is True
     assert res[3].flows_complete is False
@@ -534,7 +524,6 @@ def test_independent_household_aggregator_flags_pre_start_and_internal_gaps() ->
     assert res[3].total_net_contributions is None
     assert res[3].flow_status == "unverified"
 
-    # Case 2: both tables omit the same internal business day (2026-01-06)
     invest_missing_jan6 = [
         _val(date(2026, 1, 5), "100.00", "100.00"),
         _val(date(2026, 1, 7), "100.00", "0.00"),
@@ -580,7 +569,6 @@ def test_independent_broker_snapshot_baseline_verification() -> None:
     assert baseline.investments_gbp == Decimal("100.00")
     assert baseline.total_gbp == Decimal("500.00")
 
-    # Layout 1: totalValue explicitly adds uninvested inPies (£400 + £10 + £100 = £510)
     pie_counted_payload = {
         "fetched_at_utc": "2026-01-06T20:00:00Z",
         "account_summary": {
@@ -598,7 +586,6 @@ def test_independent_broker_snapshot_baseline_verification() -> None:
     assert pie_counted.investments_gbp == Decimal("100.00")
     assert pie_counted.total_gbp == Decimal("510.00")
 
-    # Layout 2a: totalValue omits separate inPies because it is embedded inside investments
     pie_embedded_payload = {
         "fetched_at_utc": "2026-01-06T20:00:00Z",
         "account_summary": {
@@ -616,7 +603,6 @@ def test_independent_broker_snapshot_baseline_verification() -> None:
     assert pie_embedded.investments_gbp == Decimal("100.00")
     assert pie_embedded.total_gbp == Decimal("510.00")
 
-    # Layout 2b: totalValue omits inPies and investments matches filled positions (£500)
     pie_omitted_payload = {
         "fetched_at_utc": "2026-01-06T20:00:00Z",
         "account_summary": {

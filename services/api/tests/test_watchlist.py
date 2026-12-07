@@ -719,7 +719,6 @@ def test_resolved_foreign_issuer_is_verified_through_its_depositary_receipt(tmp_
     assert [item.ticker for item in result.results] == ["NSM"]
     assert result.results[0].security_type == "Depositary Receipt"
     assert result.corrected_query == "Northstar Microchip Manufacturing Company Limited"
-    # OpenFIGI names are Latin script: no name search can match this query.
     assert requests == [("mapping", ["NSM", "1234.TW"])]
 
 

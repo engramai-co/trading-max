@@ -89,10 +89,6 @@ class SnapshotStore:
         if depths is None:
             depths = {}
             _LOCK_STATE.depths = depths
-        # The pointer itself is replaced by rename. Lock a stable inode shared
-        # by API, worker and CLI processes, including separate store instances.
-        # A per-root RLock serializes threads in the same process and makes
-        # nested acquisitions on one thread reentrant without re-entering flock.
         with self._process_lock:
             depth = depths.get(self.root, 0)
             if depth > 0:
@@ -157,8 +153,6 @@ class SnapshotStore:
             "published_at": now.isoformat(),
         }
         with self.publication_lock():
-            # Preserve proof of visibility before another run can supersede
-            # the pointer. The current run needs no receipt until that happens.
             try:
                 previous = self.latest(verify_artifacts=False)
             except SnapshotIntegrityError:
@@ -175,8 +169,6 @@ class SnapshotStore:
                 _atomic_write(final, stored)
                 _atomic_write(self.latest_path, _canonical_json(pointer) + b"\n")
             except BaseException:
-                # A process crash can leave this marker behind. History also
-                # checks for visibility before exposing a marked manifest.
                 if not self.was_published(run_id):
                     final.unlink(missing_ok=True)
                     pending.unlink(missing_ok=True)
@@ -316,13 +308,9 @@ class SnapshotStore:
             if not path.name.startswith(".") and path.is_dir()
         )
         if scan_limit is not None:
-            # Typed run IDs sort by publication time, bounding manifest reads.
             directories = iter(nlargest(scan_limit, directories, key=lambda path: path.name))
         for directory in directories:
             try:
-                # History listings are index reads. Verifying every artifact of
-                # every historical snapshot here re-hashes the entire store on
-                # each call; readers validate the payloads they actually load.
                 snapshots.append(self.load(directory.name, verify_artifacts=False))
             except (FileNotFoundError, SnapshotIntegrityError):
                 continue

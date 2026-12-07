@@ -1,7 +1,6 @@
 import type { LookthroughData } from "@/lib/types";
 import type { AllocationSlice } from "./allocation-composition";
 
-/** Preserve the backend's invested-asset denominator, including uncovered value. */
 export function companyAllocation(data: Pick<LookthroughData, "positions" | "nonSecurityValueGbp" | "investedValueGbp">) {
   const rows: AllocationSlice[] = data.positions
     .map((position) => ({
@@ -15,8 +14,6 @@ export function companyAllocation(data: Pick<LookthroughData, "positions" | "non
       indirectValue: position.indirectValueGbp,
     }))
     .sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0));
-  // ETF cash/non-security assets and incomplete look-through are not companies.
-  // A separate slice avoids silently expanding the known companies to 100%.
   const coveredWeight = rows.reduce((sum, row) => sum + (row.weight ?? 0), 0);
   const remainderValue = data.nonSecurityValueGbp;
   const remainder = Number.isFinite(remainderValue) && remainderValue > 0.05

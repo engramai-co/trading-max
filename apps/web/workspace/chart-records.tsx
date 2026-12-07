@@ -8,7 +8,6 @@ import { createContext, useContext, useState, type ReactElement, type ReactNode 
 
 const OpenedRecords = createContext(false);
 
-/** Let the trigger share the chart's existing controls while the data opens below the plot. */
 export function ChartRecords({ children, render }: { children: ReactNode; render?: ReactElement }) {
   const [opened, setOpened] = useState(false);
   return <Collapsible render={render} className={render ? undefined : "contents"} onOpenChange={(open) => { if (open) setOpened(true); }}>
@@ -26,7 +25,6 @@ export function ChartRecordsTrigger({ label, placement = "row" }: {
       {label}
     </CollapsibleTrigger>;
   }
-  // Short chart headings share part of the plot's top edge with the touch target.
   return <CollapsibleTrigger
     aria-label={label}
     data-chart-records-heading={placement === "heading" || undefined}
@@ -38,7 +36,6 @@ export function ChartRecordsTrigger({ label, placement = "row" }: {
   </CollapsibleTrigger>;
 }
 
-/** Mount data on first use and retain pagination if the reader collapses it. */
 export function ChartRecordsPanel({ children, bordered = true }: { children: ReactNode; bordered?: boolean }) {
   const opened = useContext(OpenedRecords);
   return <CollapsibleContent keepMounted data-chart-records-panel className={bordered ? chartDataClass + " min-w-0" : "min-w-0"}>

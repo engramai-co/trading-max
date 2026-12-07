@@ -135,7 +135,6 @@ def daily_data(deps: AssistantDeps, args: DailyArgs) -> Json:
     scope = _math_scope(args.scope)
     if scope in {"household", "cfd"}:
         return read.result("not_applicable", reason="cfd_proxy_has_no_twr")
-    # The Returns page opens a 3M daily chart when entered with the money view's 1D range.
     window = "3M" if args.range == "1D" else args.range
     if args.start:
         window = "ALL"
@@ -146,8 +145,6 @@ def daily_data(deps: AssistantDeps, args: DailyArgs) -> Json:
     if not codes:
         return read.missing("history_unavailable", keys=keys)
     try:
-        # Use the dashboard's NAV construction, scoped before it carries other
-        # accounts forward. A CFD-only or ISA-only date cannot create an Invest close.
         daily = nav_series(
             *(
                 deps.store.read_text(deps.snapshot_id, HISTORY_KEYS[i]) if code in codes else ""
@@ -156,8 +153,6 @@ def daily_data(deps: AssistantDeps, args: DailyArgs) -> Json:
             include_daily_returns=True,
         )
         if window != "ALL":
-            # Returns cuts the full published calendar before selecting the
-            # investment scope. Other accounts supply dates, never returns.
             calendar = {p["date"] for p in daily}
             for code, key in zip("ABC", HISTORY_KEYS[:3], strict=True):
                 if code not in codes and (code == "C" or code in accounts) and read.ref(key):
@@ -204,7 +199,6 @@ def daily_data(deps: AssistantDeps, args: DailyArgs) -> Json:
                 "benchmark_return_fractions": benchmarks,
             }
         )
-    # Official daily returns are published to twelve fractional decimal places.
     ranks = sorted(round(row["return_fraction"], 12) for row in rows)
     for row in rows:
         row["worst_rank"] = 1 + bisect_left(ranks, round(row["return_fraction"], 12))
@@ -236,7 +230,6 @@ def daily_data(deps: AssistantDeps, args: DailyArgs) -> Json:
             },
             "observed_intervals": len(rows),
             "total_intervals": len(daily) - 1,
-            # Rows are chronological. A tie at the published precision selects the earliest interval.
             "largest_move": max(rows, key=lambda row: abs(round(row["return_fraction"], 12))),
             "worst_day": min(rows, key=lambda row: row["return_fraction"]),
             "window_start": daily[0]["date"],
@@ -494,7 +487,6 @@ def review_data(deps: AssistantDeps, args: ReviewArgs) -> Json:
         return read.missing("decision_history_unavailable", keys=[DECISIONS])
     keys = [DECISIONS]
     if args.ordinal is not None and rows:
-        # A selected decision can expose only its own listing's verified pre-trade evidence.
         row = rows[0]
         row["prior_events"] = prior_decision_events(
             read, row["listing"], row["date"], row["first_fill_at"]
@@ -639,7 +631,6 @@ def dated_events(
     ):
         issues.append("trade_listing_unresolved")
     for row in markers:
-        # The chart resolves listing identity. Limit its marker to the authorised accounts.
         kinds = {"B" if f.side == "buy" else "S" for f in row.fills if f.account in scopes}
         kinds.update(
             kind for accounts, kind in row.aggregate_sides if accounts and accounts <= scopes
@@ -785,8 +776,6 @@ def moments_data(deps: AssistantDeps, args: MomentsArgs) -> Json:
         issues=issues,
     )
 
-    # Keep references intact, including long publisher URLs. Drop supporting
-    # rows before dropping a ranked session that has only one reference left.
     while _bytes(result) > MAX_RESULT_BYTES:
         if "result_byte_limit" not in result["quality"]["issues"]:
             result["status"] = "partial"

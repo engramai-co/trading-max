@@ -61,7 +61,6 @@ describe("recoverable interruption and per-turn terminal state", () => {
     );
     expect(turnStatusText("stopped", undefined, true, zh)).toBe("已停止 · 仅保留已核实内容");
 
-    // Late stream completion or error for the stopped attempt is ignored and announces nothing.
     const lateFinish = settleTurnAttempt(stopped.store, {
       attemptId: 1,
       assistantMessage: {
@@ -79,7 +78,6 @@ describe("recoverable interruption and per-turn terminal state", () => {
     expect(lateFinish.announcement).toBeNull();
     expect(lateFinish.store.turns.u1.frozenAssistant?.parts).toHaveLength(2);
 
-    // Duplicate Stop also produces no second announcement.
     const secondStop = stopTurnAttempt(stopped.store, 1, partialVerifiedAssistant);
     expect(secondStop.announcement).toBeNull();
   });
@@ -115,7 +113,6 @@ describe("recoverable interruption and per-turn terminal state", () => {
       card: null,
     });
 
-    // Stream closed without finish or abort -> disconnected (not completed).
     const dropped = settleTurnAttempt(started, {
       attemptId: 1,
       assistantMessage: partialVerifiedAssistant,
@@ -145,7 +142,6 @@ describe("recoverable interruption and per-turn terminal state", () => {
       expect(failed.store.turns.u1.status).toBe("failed");
       expect(failed.store.turns.u1.frozenAssistant?.parts).toHaveLength(2);
     }
-    // Rate-limited response (HTTP 429 or explicit code).
     expect(failureCode('{"detail":{"code":"provider_rate_limited"}}')).toBe("provider_rate_limited");
     expect(failureCode("Too Many Requests", 429)).toBe("provider_rate_limited");
     expect(failureCode('{"detail":{"code":"provider_not_configured"}}', 409)).toBe("provider_not_configured");
@@ -165,7 +161,6 @@ describe("recoverable interruption and per-turn terminal state", () => {
       "服务繁忙，稍后重试。",
     );
 
-    // Explicit finish publishes completed state and announces verified reply once.
     const completed = settleTurnAttempt(started, {
       attemptId: 1,
       assistantMessage: partialVerifiedAssistant,

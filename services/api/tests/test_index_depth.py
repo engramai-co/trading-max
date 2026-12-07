@@ -165,7 +165,6 @@ def test_depth_reuses_settlement_and_refreshes_only_revised_long_series(tmp_path
     assert len(prices.full) == 1
     prices.now += timedelta(days=3)
     prices.revised = True
-    # Simulate a restart: the daily source bars and computed snapshots survive.
     depth = IndexDepth(tmp_path, prices, _Universes())
     refresh()
     assert prices.full[-1] == ["SYNC"]
@@ -268,8 +267,6 @@ def test_breadth_bootstrap_resumes_persisted_batches_after_budget_deferral(tmp_p
         depth.refresh("us", now, settled=lambda _: {}, check_active=lambda: None)
 
     depth = IndexDepth(tmp_path, prices, Universes())
-    # Hold the ordinary token on multiple consecutive ticks. These are scheduling
-    # deferrals and must not use up the day's three actual refresh attempts.
     for _ in range(4):
         prices.daily(["OTHER"])
         refresh(depth, NOW + timedelta(seconds=clock[0] - 500))
@@ -280,7 +277,6 @@ def test_breadth_bootstrap_resumes_persisted_batches_after_budget_deferral(tmp_p
     refresh(depth, NOW + timedelta(seconds=clock[0] - 500))
     assert len(source.full) == 1 and depth.breadth(SP) is None
     clock[0] += 600
-    # A process restart must not redownload the completed batch.
     depth = IndexDepth(tmp_path, Prices(source), Universes())
     refresh(depth, NOW + timedelta(seconds=clock[0] - 500))
     assert len(source.full) == 2

@@ -20,7 +20,6 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
     const checkNow = page.getByRole("button", { name: "Check now", exact: true });
     await expect(checkNow).toBeVisible();
 
-    // Keyboard focus via Tab shows one outline ring (2px, offset 2px) and no box-shadow ring.
     await page.keyboard.press("Tab");
     await checkNow.focus();
     const ring = await checkNow.evaluate((el) => {
@@ -136,7 +135,6 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     const minBox = isMobile ? 43.5 : 39.5;
 
-    // Holdings search clear button.
     await page.goto("/holdings");
     const filter = page.getByRole("searchbox", { name: "Filter holdings" });
     await filter.fill("a");
@@ -150,7 +148,6 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
       expect(filterFontSize).toBeGreaterThanOrEqual(16);
     }
 
-    // Help popover close button (desktop) or bottom-sheet close button (mobile).
     await page.goto("/");
     const infoBtn = page.locator(".mx-info").first();
     await expect(infoBtn).toBeVisible();
@@ -239,7 +236,6 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
     await expect(dialog.getByRole("button", { name: "Waiting for authorisation" }).locator("[data-slot=button-spinner]")).toBeVisible();
     const idleWidth = (await copyBtn.boundingBox())!.width;
 
-    // Live region sits outside the button.
     await expect(copyBtn.locator("[role=status]")).toHaveCount(0);
     await copyBtn.click();
     await expect(copyBtn).toHaveAttribute("data-copied", "");
@@ -247,13 +243,11 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
     expect(Math.abs((await copyBtn.boundingBox())!.width - idleWidth)).toBeLessThanOrEqual(0.5);
     await expect(dialog.getByRole("status").filter({ hasText: "One-time code copied" })).toHaveCount(1);
 
-    // Inline external Sign-in help TextLink preserves external security attributes.
     const helpLink = dialog.getByRole("link", { name: "Sign-in help" });
     await expect(helpLink).toHaveAttribute("href", "https://learn.chatgpt.com/docs/auth");
     await expect(helpLink).toHaveAttribute("target", "_blank");
     await expect(helpLink).toHaveAttribute("rel", /noopener/);
 
-    // Clipboard failure shows explicit failure state rather than silent Copied.
     await page.evaluate(() => {
       (window as unknown as { __setCopyFail: (v: boolean) => void }).__setCopyFail(true);
       document.execCommand = () => false;
@@ -285,7 +279,6 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
 
     await page.goto("/");
-    // The loading picker is replaced when the market data resolves.
     const market = page.getByRole("button", { name: "Choose market, now: US sectors", exact: true });
     await expect(market).toBeVisible();
     const marketBox = (await market.boundingBox())!;
@@ -301,7 +294,6 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
       expect(box.height).toBeGreaterThanOrEqual(43.5);
     }
 
-    // Connection drawer close button and PasswordInput visibility toggle clear 44x44.
     await page.goto("/settings?tab=accounts");
     await page.getByRole("button", { name: /Manage connection|Connect account/ }).first().click();
     const dialog = page.getByRole("dialog");
@@ -318,7 +310,6 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
     expect(passwordFontSize).toBeGreaterThanOrEqual(16);
     await page.keyboard.press("Escape");
 
-    // Global markets ETF price proxies summary clears 44px.
     await page.goto("/sectors?market=global");
     const proxySummary = page.locator(".mx-global-proxy > summary");
     if (await proxySummary.count()) {
@@ -351,7 +342,6 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
     await page.goto("/research?ticker=AAPL&view=options");
     const row = page.locator(".mx-option-chain tbody tr").first();
     await expect(row).toBeVisible();
-    // Exactly 2 buttons for the strike row: one Call target and one Put target.
     const buttons = row.locator("button.mx-cell-button");
     await expect(buttons).toHaveCount(2);
     const box = (await buttons.first().boundingBox())!;
@@ -419,7 +409,6 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
       return;
     }
 
-    // Desktop width (1440x900, fine pointer): buttons live inside table rows and stay 32px.
     const wideForecastBtn = forecasts.getByRole("table").getByRole("button", { name: "Use as model reference" }).first();
     const wideEventBtn = events.getByRole("table").getByRole("button", { name: "View price" }).first();
     await expect(wideForecastBtn).toBeVisible();
@@ -433,7 +422,6 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
     expect(wideEventHeight).toBeGreaterThanOrEqual(31.5);
     expect(wideEventHeight).toBeLessThanOrEqual(32.5);
 
-    // Narrow fine-pointer width (700x900, not isMobile): tables hide and compact cards use 40px default buttons.
     await page.setViewportSize({ width: 700, height: 900 });
     await expect(wideForecastBtn).toBeHidden();
     await expect(wideEventBtn).toBeHidden();

@@ -1,5 +1,3 @@
-/** Where a listing's logo can come from, most specific first. */
-
 export const MAX_LOGO_BYTES = 512_000;
 export const MAX_LOGO_REDIRECTS = 3;
 
@@ -38,10 +36,6 @@ export function safeDomain(value: string | null | undefined) {
     : null;
 }
 
-/**
- * An ISIN names one security, so it finds a fund's issuer mark where a short ticker can belong to another
- * company. The ticker follows, then the company's own site icon.
- */
 export function logoCandidates(ticker: string, isin?: string | null, domain?: string | null) {
   return [
     ...(isin ? [`https://assets.parqet.com/logos/isin/${isin}?format=png`] : []),
@@ -50,13 +44,11 @@ export function logoCandidates(ticker: string, isin?: string | null, domain?: st
   ];
 }
 
-/** Accept only explicit raster image media types so upstream SVG never runs on the app origin. */
 export function allowedLogoContentType(headerValue: string | null | undefined): string | null {
   const mediaType = headerValue?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   return ALLOWED_RASTER_TYPES.has(mediaType) ? mediaType : null;
 }
 
-/** Reject an advertised Content-Length that is malformed or exceeds the size bound. */
 export function exceedsLogoSizeLimit(
   contentLengthHeader: string | null | undefined,
   maxBytes = MAX_LOGO_BYTES,
@@ -69,7 +61,6 @@ export function exceedsLogoSizeLimit(
   return !Number.isSafeInteger(bytes) || bytes > maxBytes;
 }
 
-/** Restrict upstream requests and redirects to trusted HTTPS logo origins. */
 export function isAllowedLogoUrl(candidate: string | URL): boolean {
   let url: URL;
   try {
@@ -91,8 +82,8 @@ const RIFF_MAGIC = [0x52, 0x49, 0x46, 0x46] as const;
 const WEBP_MAGIC = [0x57, 0x45, 0x42, 0x50] as const;
 const FTYP_MAGIC = [0x66, 0x74, 0x79, 0x70] as const;
 const AVIF_BRANDS = [
-  [0x61, 0x76, 0x69, 0x66], // "avif"
-  [0x61, 0x76, 0x69, 0x73], // "avis"
+  [0x61, 0x76, 0x69, 0x66],
+  [0x61, 0x76, 0x69, 0x73],
 ] as const;
 
 function matchesBytesAt(bytes: Uint8Array, offset: number, expected: readonly number[]): boolean {
@@ -117,7 +108,6 @@ function isAvifSignature(bytes: Uint8Array): boolean {
   return false;
 }
 
-/** Verify that response bytes begin with the magic signature for the declared raster type. */
 export function matchesLogoSignature(
   bytes: Uint8Array,
   contentTypeHeader: string | null | undefined,
@@ -136,7 +126,6 @@ export function matchesLogoSignature(
   }
 }
 
-/** Plain response headers for validated raster logo bytes. */
 export function logoHeadersForUpstream(contentTypeHeader: string | null | undefined): Record<string, string> | null {
   const contentType = allowedLogoContentType(contentTypeHeader);
   if (!contentType) return null;

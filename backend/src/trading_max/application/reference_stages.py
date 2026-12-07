@@ -121,7 +121,6 @@ class SecurityMasterEnrichmentStage:
             ):
                 candidates.append(candidate)
                 continue
-            # Keep the broker's ISIN and listing through issuer discovery.
             ticker = candidate.security.ticker or resolved.canonical_ticker
             try:
                 snapshot = fetch_fund_snapshot(self.fund_provider, candidate.security)
@@ -161,16 +160,9 @@ class SecurityMasterEnrichmentStage:
         account_candidates = self._account_candidates(accounts)
         warnings: list[str] = []
         try:
-            # Phase 1 discovers security type and canonical identity for every
-            # broker position. Phase 2 expands funds and classifies the actual
-            # economic equity exposure, including ETF constituents.
             self.enricher.enrich(account_candidates, exhaustive=True)
             candidates, fund_warnings = self._economic_exposure_candidates(account_candidates)
             warnings.extend(fund_warnings)
-            # Do not turn the target coverage threshold into a permanent
-            # classification ceiling. The request budget protects the online
-            # provider per run; cached progress lets later runs converge over
-            # the full dynamically discovered equity universe.
             report = self.enricher.enrich(candidates, exhaustive=True)
         except Exception as exc:
             raise StageExecutionError(

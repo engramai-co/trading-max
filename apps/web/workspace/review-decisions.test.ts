@@ -48,7 +48,6 @@ const row = (side: "buy" | "sell", ticker: string, horizon: number | null, toDat
 });
 
 describe("stepVisibleMark", () => {
-  // Buys are series 0, sells series 1, in date order.
   const marks = [{ seriesIndex: 0 }, { seriesIndex: 1 }, { seriesIndex: 0 }, { seriesIndex: 1 }];
   const both = new Set([0, 1]);
   const buysOnly = new Set([0]);
@@ -65,7 +64,6 @@ describe("stepVisibleMark", () => {
     expect(stepVisibleMark(marks, buysOnly, null, "End")).toBe(2);
     expect(stepVisibleMark(marks, buysOnly, 0, "ArrowRight")).toBe(2);
     expect(stepVisibleMark(marks, buysOnly, 2, "ArrowLeft")).toBe(0);
-    // A step on a now hidden decision restarts from the visible ends.
     expect(stepVisibleMark(marks, buysOnly, 1, "ArrowRight")).toBe(0);
   });
 
@@ -80,7 +78,6 @@ describe("followDecision", () => {
     ({ ...row("sell", "SYND.AS", null, 0), account, amountGbp, ...(reviewOrdinal == null ? {} : { reviewOrdinal }) });
 
   it("keeps the account's own sale when two accounts share a name", () => {
-    // Both accounts may carry the same display name; only their codes tell them apart.
     const pinned = sale("B", 75);
     const refetched = [sale("A", 300), sale("B", 75)];
     expect(followDecision(refetched, pinned)?.account).toBe("B");
@@ -163,7 +160,6 @@ describe("decision verdicts", () => {
     const nvda = { ...row("buy", "NVDA", 200, 450), observedDays: 30, horizonComplete: true };
     expect(observing(today)).toBe(true);
     expect(observing(nvda)).toBe(false);
-    // To date it is not scored at all, so it neither helps nor counts against a side.
     expect(sideVerdict([today, nvda], "buy", "date")).toEqual({ count: 2, evaluated: 1, favourable: 1, effect: 450 });
     expect(decisionContext(today, "date", (zh) => zh, "zh")).toEqual([]);
   });
@@ -178,7 +174,6 @@ describe("decision verdicts", () => {
   it("reads older artifacts without the close count as observed unless they have no return", () => {
     expect(observing(row("buy", "OLD", null, 0))).toBe(false);
     expect(observing({ ...row("buy", "OLD", null, 0), returnToDate: null, effectToDateGbp: null })).toBe(true);
-    // The horizon falls back to whether its effect exists.
     expect(windowObserved(row("sell", "OLD", null, 80), "horizon")).toBe(false);
     expect(windowObserved(row("sell", "OLD", 120, 80), "horizon")).toBe(true);
   });
@@ -193,7 +188,6 @@ describe("decision verdicts", () => {
     };
     expect(decisionContext(roundAgain, "horizon", (zh) => zh, "zh")).toEqual(["标普 500 同期 +3.0%"]);
     expect(decisionContext(roundAgain, "date", (zh) => zh, "zh")).toEqual(["标普 500 同期 +1.0%"]);
-    // A window that has not closed shows no benchmark, while a closed one does.
     const young = { ...roundAgain, observedDays: 5, horizonComplete: false, marketReturnHorizon: null };
     expect(decisionContext(young, "horizon", (zh) => zh, "zh")).toEqual([]);
     expect(decisionContext(young, "date", (zh) => zh, "zh")).toEqual(["标普 500 同期 +1.0%"]);
@@ -203,14 +197,12 @@ describe("decision verdicts", () => {
     const zh = (chinese: string) => chinese;
     expect(verdictWord("buy", 649, zh)).toBe("赚");
     expect(verdictWord("buy", -376, zh)).toBe("亏");
-    // Positive always means the decision helped: a sale before a fall avoided a loss.
     expect(verdictWord("sell", 98, zh)).toBe("少亏");
     expect(verdictWord("sell", -302, zh)).toBe("少赚");
     expect(verdictWord("sell", 0.4, zh)).toBe("");
   });
 
   it("puts the market move first, then each event with its date", () => {
-    // Dates in the current year show without the year.
     const june = new Date().getFullYear() + "-06-02";
     const decision = {
       ...row("sell", "ANET", -127, -150),
@@ -234,7 +226,6 @@ describe("the review index", () => {
   });
 
   it("counts every observing decision and still lists the latest with an outcome", () => {
-    // The lens kept eight of twelve observing decisions beside an older scored one.
     const kept = Array.from({ length: 8 }, (_, index) => decision("2026-11-03", "T" + index, 0));
     const index = latestDecisions({
       A: { status: "available", observingCount: 12, decisions: [decision("2026-10-01", "OLD", 24), ...kept] },
@@ -318,7 +309,6 @@ describe("the decision a link opens", () => {
     ]) {
       expect(parseDecisionParam(value)).toBeNull();
     }
-    // Space around the whole value, as from a pasted link, is not part of it.
     expect(parseDecisionParam(" 2024-02-29.sell.MU ")).toEqual({ date: "2024-02-29", side: "sell", ticker: "MU" });
   });
 
@@ -327,7 +317,6 @@ describe("the decision a link opens", () => {
     const holdings = { ...row("sell", "ABC", 10, 20), name: "ABC Holdings" };
     const mining = { ...row("sell", "ABC", -5, 3), name: "ABC Mining" };
     expect(linkedDecision([holdings, row("buy", "ABC", 1, 1)], ref)).toBe(holdings);
-    // Two securities share the ticker: the link could mean either, so it opens neither.
     expect(linkedDecision([holdings, mining], ref)).toBeUndefined();
     expect(linkedDecision([], ref)).toBeUndefined();
     expect(linkedDecision(undefined, ref)).toBeUndefined();
@@ -357,7 +346,6 @@ describe("a decision without an outcome yet", () => {
     const young = { ...row("sell", "MU", null, 12), observedDays: 5, horizonComplete: false };
     expect(pendingOutcome(young, "horizon", 20, zh, "zh")).toBe("5 / 20 个交易日");
     expect(pendingOutcome(young, "horizon", 20, en, "en")).toBe("5 of 20 trading days");
-    // To date it already has an outcome.
     expect(pendingOutcome(young, "date", 20, zh, "zh")).toBeNull();
   });
 
@@ -368,13 +356,11 @@ describe("a decision without an outcome yet", () => {
   });
 
   it("says the data is pending once the closes are there but the result is not", () => {
-    // A late exchange rate: 21 closes, yet the 20-day result is not out.
     const late = { ...row("buy", "LATE", null, 30), observedDays: 21, horizonComplete: false };
     expect(pendingOutcome(late, "horizon", 20, zh, "zh")).toBe("等待数据");
     expect(pendingOutcome(late, "horizon", 20, en, "en")).toBe("Awaiting data");
     const unpublished = { ...row("sell", "GAP", null, 8), observedDays: 25, horizonComplete: true };
     expect(pendingOutcome(unpublished, "horizon", 20, zh, "zh")).toBe("等待数据");
-    // To date, a missing result is pending whatever the count.
     const today = { ...row("buy", "TODAY", null, 0), effectToDateGbp: null, observedDays: 3, horizonComplete: false };
     expect(pendingOutcome(today, "date", 20, zh, "zh")).toBe("等待数据");
     expect(pendingOutcome(today, "horizon", 20, zh, "zh")).toBe("3 / 20 个交易日");
@@ -435,7 +421,6 @@ describe("a timeline point's reading", () => {
 
 describe("the decision timeline", () => {
   const on = (date: string, side: "buy" | "sell", ticker: string) => ({ ...row(side, ticker, 10, 10), date });
-  // A busy day of five decisions between two quieter ones.
   const decisions = [
     on("2026-05-29", "sell", "EARLY"),
     on("2026-06-01", "buy", "B1"),
@@ -520,7 +505,6 @@ describe("keys for a list of decisions", () => {
     const mu = { ...row("buy", "MU", 1, 2), name: "Micron" };
     const corrected = { ...mu, name: "Micron Technology" };
     expect(decisionKeys([mu])).toEqual(decisionKeys([corrected]));
-    // Nor do other rows, added or reordered by a refetch, change it.
     expect(decisionKeys([row("sell", "NVDA", 3, 4), corrected])[1]).toBe(decisionKeys([mu])[0]);
   });
 

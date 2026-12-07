@@ -69,8 +69,6 @@ def publication(tmp_path):
 
 
 def _call(deps, function, args):
-    # Direct calls let the assertions inspect projected data without involving
-    # the model; separate tests drive the same functions through the toolset.
     return function(
         RunContext(
             deps=deps,
@@ -280,7 +278,6 @@ def test_scope_pin_and_broker_position_reconciliation(publication):
 
 
 def test_published_decimal_strings_are_read_as_amounts(tmp_path):
-    # The worker publishes broker money as decimal strings, e.g. "116686.0631".
     store = ArtifactStore(tmp_path)
     account = {
         "fetched_at": "2026-02-03T16:00:00Z",
@@ -463,8 +460,6 @@ def _hash_state(root: Path):
 
 def test_real_agent_reads_every_tool_without_network_or_refresh(publication, monkeypatch):
     store, _, deps = publication
-    # The older publication can still answer a decision reading, but predates
-    # habit membership. Give this tool-loop fixture a published habit projection.
     from services.api.tests.test_assistant_insights import republish
 
     decisions = store.read_json(deps.snapshot_id, tools.DECISIONS)

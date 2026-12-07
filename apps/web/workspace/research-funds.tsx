@@ -407,7 +407,6 @@ function FundPeers({ data, separate }: { data: ResearchLensSnapshot; separate: b
   const when = useEvidenceTime();
   const query = useQuery(fundQuery(data.ticker, data.runId, "peers"));
   const comparison = query.data?.peerComparison;
-  // Public peers responses carry identity only. The profile is the issuer-evidence source.
   const evidenceProfile = useQuery({
     ...fundQuery(data.ticker, data.runId, "profile"),
     enabled: Boolean(query.isSuccess && !comparison && !query.data?.sourceUrl),

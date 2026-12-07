@@ -67,7 +67,6 @@ def _other_ledger_dates(
             continue
         if scope == account or (scope == "total" and code != "C"):
             continue
-        # A missing sibling removes its calendar contribution, never the selected ledger.
         with suppress(FileNotFoundError):
             for row in csv_rows(store.read_text(manifest.run_id, key)):
                 if row.get("Date"):
@@ -246,7 +245,6 @@ class HistoryReader:
         ]
         if scope == "cfd":
             return daily, []
-        # Preserve the first record, first broker boundary and last record before windowing.
         anchors = []
         for clause in (
             "ORDER BY o.stamp LIMIT 1",
@@ -277,7 +275,6 @@ class HistoryReader:
     def read(
         self, manifest: SnapshotManifest, range_name: HistoryRange, scope: HistoryScope
     ) -> HistorySnapshot:
-        # Every daily ledger can contribute dates, even when its balances are out of scope.
         keys = {_BROKER_KEY, *_KEYS[:3]}
         if scope != "cfd":
             keys.update(_KEYS[3:5])
@@ -310,15 +307,11 @@ class HistoryReader:
                     )
                 daily, intraday = self._query(con, revision, as_of, range_name, scope)
                 if self.path.stat().st_size > self.byte_limit:
-                    # This is an expendable index only; originals remain in immutable
-                    # storage. FULL auto-vacuum returns its freed pages immediately.
                     with con:
                         con.execute("DELETE FROM members")
                         con.execute("DELETE FROM observations")
                         con.execute("DELETE FROM datasets")
         except (sqlite3.DatabaseError, zlib.error, ValidationError, CorruptHistoryCache):
-            # A derived-cache failure cannot change a balance or make original
-            # records unavailable. Preserve the damaged file for diagnosis.
             logging.getLogger(__name__).warning(
                 "History query index unavailable; reading immutable source"
             )

@@ -36,7 +36,6 @@ describe("overview holdings ledger", () => {
       { ticker: "J", colour: 8, facts, href: "/research?ticker=J&view=technical" },
       { ticker: "K", colour: 9, facts, href: "/research?ticker=K&view=technical" },
     ]);
-    // The neutral segment is the listed holdings without a colour.
     expect(ledger.rest).toMatchObject({ count: 1, value: 600 });
     expect(ledger.rows.reduce((sum, row) => sum + row.weight, 0)).toBeCloseTo(1);
   });
@@ -68,7 +67,6 @@ describe("overview holdings ledger", () => {
   it("weights the day's move by the openings the API measured, not by today's position", () => {
     const ledger = holdingsLedger({
       holdings: [
-        // Both accounts gained 10% on the shares held all day; B bought more during the session.
         holding("A", 110, { dayChangeGbp: 10, dayChangePct: 0.1, dayChangeDate: "2026-11-10" }),
         holding("A", 210, { account: "B", dayChangeGbp: 10, dayChangePct: 0.1, dayChangeDate: "2026-11-10" }),
         holding("B", 99, { dayChangeGbp: -1, dayChangePct: -0.01, dayChangeDate: "2026-11-09" }),
@@ -196,7 +194,6 @@ describe("overview holdings availability state", () => {
     expect(overviewHoldingsState({ waiting: false, hasData: false, isError: false, count: 0 })).toBe("pending");
     expect(overviewHoldingsState({ waiting: false, hasData: true, isError: false, count: 0 })).toBe("empty");
     expect(overviewHoldingsState({ waiting: false, hasData: true, isError: false, count: 2 })).toBe("ready");
-    // A refetch failure retains the prior snapshot instead of replacing it with an error or empty state.
     expect(overviewHoldingsState({ waiting: false, hasData: true, isError: true, count: 2 })).toBe("ready");
     expect(overviewHoldingsState({ waiting: false, hasData: true, isError: true, count: 0 })).toBe("empty");
   });

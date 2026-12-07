@@ -91,7 +91,7 @@ function AssistantControls({ settings, openModels }: { settings: AssistantSettin
     client.setQueryData<UserProfile>(workspaceProfileKey, previous => previous && ({
       ...previous, assistantEnabled: next.enabled && next.acceptedConsentRevision === next.consentRevision,
     }));
-    try { localStorage.setItem(assistantSettingsChange, String(next.revision)); } catch { /* Restricted browser storage. */ }
+    try { localStorage.setItem(assistantSettingsChange, String(next.revision)); } catch {}
     setDialog(null);
   }
 

@@ -3,7 +3,6 @@ import { Input as InputPrimitive } from "@base-ui/react/input"
 import { cn } from "@/lib/utils"
 import { fieldControlVariants } from "./field-control-styles"
 
-// Keep the native date segments and their selection highlight aligned as before.
 const nativeDateFieldClass = [
   "[&::-webkit-datetime-edit]:[display:revert] [&::-webkit-datetime-edit]:[padding-block:revert]",
   "[&::-webkit-datetime-edit-fields-wrapper]:[padding:revert]",

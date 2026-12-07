@@ -18,7 +18,6 @@ def ical(source, content, today):
     blocks = re.findall(r"BEGIN:VEVENT\s*(.*?)\s*END:VEVENT", text, flags=re.S)
     if not blocks:
         raise ValueError("empty iCalendar")
-    # Next week becomes confirmed on Friday in Luxembourg.
     confirmed_to = today + timedelta(
         days=(6 - today.weekday()) + (7 if today.weekday() >= 4 else 0)
     )
@@ -34,8 +33,6 @@ def ical(source, content, today):
         raw = fields["DTSTART"]
         clock = None
         if source.key == "eurostat":
-            # Published all-day dates have no release time. Export UIDs change
-            # between downloads, so they cannot identify revisions.
             day = date.fromisoformat(raw)
             status = "provisional" if day > confirmed_to else "finalised"
             identity = None
@@ -101,7 +98,6 @@ def ons(source, content, today):
             else "provisional"
         )
         day, end = local.date(), None
-        # The index publishes clocks for provisional and revised dates too.
         clock = (
             local.time()
             if not d.get("cancelled") and time.min not in (local.time(), instant.time())

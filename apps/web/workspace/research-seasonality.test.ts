@@ -36,7 +36,6 @@ describe("seasonStroke", () => {
       const years = [0, 1, 2, 3, 4];
       const benchmarks = years.map((year) => drawn(year, true));
       expect(new Set(benchmarks).size).toBe(years.length);
-      // A benchmark never draws like a year's own path either.
       const own = new Set(years.map((year) => drawn(year, false)));
       expect(benchmarks.filter((stroke) => own.has(stroke))).toEqual([]);
     });

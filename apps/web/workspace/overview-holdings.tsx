@@ -26,16 +26,11 @@ import { ledgerWidthClass, observeLedgerReservation } from "@/lib/overview-ledge
 import { SecurityPeek } from "./security-peek";
 import { cn } from "@/lib/utils";
 
-/**
- * What the donut's centre shows while something is pointed at. A row lights itself; a segment lights
- * the rows inside it.
- */
 type Focus = { segment: string; label: string; weight: number };
 
 const OUTER = 100;
 const INNER = 63;
-/** Seam between segments, in radians. */
-const SEAM = 0.014;
+const SEAM_RADIANS = 0.014;
 const REST = "rest";
 
 const ledgerLayout = cn(
@@ -53,7 +48,6 @@ const ledgerChart = cn(
 );
 const ledgerDonut = "mx-ledger-donut sticky top-[88px] aspect-square w-[224px] compact-viewport:w-[184px] tablet-viewport:relative tablet-viewport:top-auto";
 
-// Preserve the ledger reservation before the first holdings read settles.
 const ledgerPending = [
   "mx-ledger-pending relative [--mx-ledger-rows:5] [--mx-ledger-groups:1]",
   "[[data-layout-bootstrap]_&]:[--mx-ledger-fallback-rows-size:var(--mx-boot-ledger-rows-size)]",
@@ -76,7 +70,6 @@ const ledgerRowsPlaceholder = [
   "[html[data-mx-boot-ledger=empty]_[data-layout-bootstrap]_.mx-ledger-pending_&]:h-full",
 ].join(" ");
 
-// The hidden sizing sample uses the same tracks, cells and row geometry as the ledger.
 const ledgerTable = cn(
   "mx-ledger-table w-full table-fixed border-collapse tabular-nums [--mx-ledger-figure-width:104px] compact-viewport:[--mx-ledger-figure-width:84px]",
   "[&_:is(th,td)]:pl-[18px] [&_:is(th,td)]:pr-0 [&_:is(th,td)]:text-right [&_:is(th,td)]:whitespace-nowrap",
@@ -126,14 +119,12 @@ function point(angle: number, radius: number) {
   return (100 + radius * Math.sin(angle)).toFixed(2) + " " + (100 - radius * Math.cos(angle)).toFixed(2);
 }
 
-/** One ring segment from `start` to `end`, clockwise from twelve o'clock. */
 function arc(start: number, end: number) {
   const large = end - start > Math.PI ? 1 : 0;
   return "M" + point(start, OUTER) + "A" + OUTER + " " + OUTER + " 0 " + large + " 1 " + point(end, OUTER)
     + "L" + point(end, INNER) + "A" + INNER + " " + INNER + " 0 " + large + " 0 " + point(start, INNER) + "Z";
 }
 
-/** Gain or loss colour for a change, none for one that rounds to zero at the digits shown. */
 function changeClass(value: number | null, digits: number) {
   return value == null || Math.abs(value) < 0.5 * 10 ** -(digits + 2) ? undefined : "mx-" + tone(value);
 }
@@ -246,7 +237,6 @@ export function OverviewHoldings({
   const groupLabel = (kind: LedgerGroup["kind"]) => kind === "funds" ? t("基金", "Funds") : t("股票", "Stocks");
   const restLabel = locale === "zh" ? `其余 ${ledger.rest.count} 只` : `${ledger.rest.count} more`;
   const countLabel = locale === "zh" ? `${ledger.count} 只` : `${ledger.count} ${ledger.count === 1 ? "holding" : "holdings"}`;
-  // A neutral row lights the shared segment; the centre still names the row and its own weight.
   const segmentOf = (row: LedgerRow) => (row.colour === null ? REST : row.ticker);
   const rowFocus = (row: LedgerRow): Focus => ({ segment: segmentOf(row), label: row.ticker, weight: row.weight });
   const lit = (row: LedgerRow) => (focus?.segment === segmentOf(row) ? "" : undefined);
@@ -256,8 +246,6 @@ export function OverviewHoldings({
   );
   const pointer = (next: Focus) => ({ onPointerEnter: () => setFocus(next), onPointerLeave: () => setFocus(null) });
   const keys = (next: Focus) => ({ onFocus: () => setFocus(next), onBlur: () => setFocus(null) });
-  // A row opens what its holding's link opens; the link stays the one control for keys and new tabs. Portalled
-  // content such as the security preview bubbles through the row in React without being inside it.
   const open = (event: MouseEvent<HTMLTableRowElement>) => {
     if (!event.currentTarget.contains(event.target as Node)) return;
     if ((event.target as HTMLElement).closest("a, button") || window.getSelection()?.toString()) return;
@@ -327,7 +315,6 @@ export function OverviewHoldings({
               </TableBody>;
             })}
           </Table>
-          {/* Phones keep name and weight above the figures; each group introduces its own columns. */}
           <div className={"mx-ledger-list " + compactTableClass}>
             {ledger.groups.map(({ kind, rows }) => {
               const headingId = ledgerId + "-phone-" + kind;
@@ -406,7 +393,6 @@ function LedgerPlaceholder({ rows, savedHeight, savedWidth }: { rows?: LedgerRow
   </div>;
 }
 
-// The middle row measures the date badge without a group-end border.
 function LedgerSizingSample() {
   const kinds = ["stocks", "funds"] as const;
   const samples = [false, true, false];
@@ -472,8 +458,7 @@ function Donut({ ledger, palette, focus, setFocus, title, countLabel, restLabel 
     const size = total > 0 ? (segment.weight / total) * Math.PI * 2 : 0;
     const start = angle;
     angle += size;
-    // A lone segment closes the ring in two halves; otherwise each segment gives up half a seam at both ends.
-    const seam = segments.length > 1 && size > SEAM * 2 ? SEAM / 2 : 0;
+    const seam = segments.length > 1 && size > SEAM_RADIANS * 2 ? SEAM_RADIANS / 2 : 0;
     const d = segments.length === 1 ? arc(0, Math.PI) + arc(Math.PI, Math.PI * 2) : arc(start + seam, start + size - seam);
     return { ...segment, d };
   });

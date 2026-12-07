@@ -24,11 +24,6 @@ import { comparisonFigures, readingTone, signedPercent } from "./reading-format"
 import { useRouteState } from "./route-state";
 import { SearchMultiPicker, SelectPicker } from "./picker";
 
-/**
- * Up to four lines: the researched company in cobalt and solid, the others in ink and grey, dashed
- * or dotted, as comparison lines are everywhere else.
- * The legend swatch, the hover dot and the reading key all take the line's own stroke from here.
- */
 const COMPARE_LINES = [
   { colour: "brand", dash: "solid", width: 2 },
   { colour: "text", dash: "dashed", width: 1.6 },
@@ -41,7 +36,6 @@ export function compareStroke(colours: ChartColours, index: number) {
   return { colour: colours[line.colour], dashed: line.dash === "dashed", dotted: line.dash === "dotted", width: line.width };
 }
 
-/** Returns from a common start, one line per company, dates as the reader writes them. */
 export function compareReturnsOption(colours: ChartColours, tickers: string[], dates: string[],
   returns: Array<Array<number | null>>, locale: Locale): EChartsOption {
   return {
@@ -69,10 +63,6 @@ export function compareReturnsOption(colours: ChartColours, tickers: string[], d
   };
 }
 
-/**
- * One date's returns, read as every comparison is: the researched company leads, the others follow
- * by return keyed to their strokes, and two companies add the gap in percentage points.
- */
 export function compareReading(tickers: string[], dates: string[], returns: Array<Array<number | null>>,
   colours: ChartColours, index: number, locale: Locale): Reading | null {
   if (!dates[index]) return null;
@@ -353,7 +343,6 @@ export function ResearchComparison({
                     name: "×",
                     axisLabel: { formatter: (v: number) => number(v, 1) + "×" },
                   },
-                  // Each point already carries its multiple as a label.
                   tooltip: { show: false },
                   series: [
                     {

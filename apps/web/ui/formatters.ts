@@ -22,8 +22,6 @@ export function formatDate(
 ) {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.valueOf())) return "—";
-  // Dense chart timelines reuse a small set of formats across thousands of
-  // timestamps. Avoid constructing an Intl formatter for every label.
   const key = JSON.stringify([locale, options]);
   let formatter = dateFormatters.get(key);
   if (!formatter) {
@@ -40,9 +38,6 @@ export function formatDateTime(
   timeZone = DEFAULT_DISPLAY_TIME_ZONE,
   now: Date | number = Date.now(),
 ) {
-  // The display time zone is the reader's own setting, so it is not repeated
-  // on every timestamp. Today reads as "今日 22:00"; the year appears only
-  // when it differs from the current one.
   const zone = isValidTimeZone(timeZone) ? timeZone : DEFAULT_DISPLAY_TIME_ZONE;
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.valueOf())) return "—";
@@ -60,7 +55,6 @@ export function formatDateTime(
   }) + " " + time;
 }
 
-/** Formats a YYYY-MM-DD calendar date in the reader's locale, omitting the year when it matches the current year. */
 export function formatCalendarDate(
   value: string | null | undefined,
   locale: Locale,
@@ -82,8 +76,6 @@ export function formatCalendarDate(
 
 export type ReadingGranularity = "clock" | "intraday" | "day";
 
-/** A chart reading's time, never an ISO string: "14:30" within one day, "11月10日 14:30" / "10 Nov, 14:30"
- * across days, and the date alone for three months and longer, with the year only outside the current one. */
 export function formatReadingTime(
   value: string | number | Date,
   locale: Locale,
@@ -121,7 +113,6 @@ const EXCHANGE_CITIES: Record<string, readonly [string, string]> = {
   "Australia/Sydney": ["悉尼", "Sydney"],
 };
 
-/** An intraday bar on its exchange's own clock: "纽约 09:30", or "11月10日 纽约 09:30" / "10 Nov, New York 09:30" across days. */
 export function formatExchangeTime(
   value: string,
   exchangeTimeZone: string | null | undefined,
@@ -149,12 +140,6 @@ export function formatExchangeTime(
   return withDay ? day + (locale === "zh" ? " " : ", ") + place : place;
 }
 
-/**
- * A scheduled event's time on the reader's clock, without a zone name (the
- * zone is the reader's own setting): "21:30" on the event's listed day, or
- * "11月19日 01:00" / "19 Nov, 01:00" when that clock has already turned to
- * another day.
- */
 export function formatEventTime(
   value: string | number | Date,
   eventDay: string | null | undefined,
@@ -170,7 +155,6 @@ export function formatEventTime(
   return formatReadingTime(date, locale, zone, local === eventDay?.slice(0, 10) ? "clock" : "intraday", now);
 }
 
-/** Formats a start–end calendar span such as "8月3日 – 10月30日" or "2025年8月29日 – 2026年11月1日". */
 export function formatDateSpan(
   start: string | null | undefined,
   end: string | null | undefined,

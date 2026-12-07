@@ -9,7 +9,6 @@ import pytest
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    # Importing the API during collection creates its default app and opens its log.
     scratch = TemporaryDirectory(prefix="trading-max-pytest-")
     config.add_cleanup(scratch.cleanup)
     root = Path(scratch.name)

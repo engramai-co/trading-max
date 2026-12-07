@@ -145,8 +145,6 @@ def option_rows(raw: JsonObject) -> list[JsonObject]:
     embedded = raw.get("options")
     entries = embedded.values() if isinstance(embedded, dict) else raw.get("rows") or []
     for entry in entries:
-        # A legacy combined artifact can fall back to technical rows. Only
-        # project records with option-specific observations.
         if not isinstance(entry, dict) or not ({"spot", "expiry_count"} & entry.keys()):
             continue
         aggregate = entry.get("aggregate") or {}

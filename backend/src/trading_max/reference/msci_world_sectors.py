@@ -35,7 +35,6 @@ WORLD_INDUSTRY_INDICES = (
     WorldIndustryIndex("45", 106803),
     WorldIndustryIndex("50", 106804),
     WorldIndustryIndex("55", 106805),
-    # MSCI discontinued the old industry-group-derived series (106824) in 2023.
     WorldIndustryIndex("60", 132085),
     WorldIndustryIndex("1010", 106806),
     WorldIndustryIndex("1510", 106807),
@@ -60,7 +59,6 @@ WORLD_INDUSTRY_INDICES = (
     WorldIndustryIndex("5010", 106827),
     WorldIndustryIndex("5020", 106816),
     WorldIndustryIndex("5510", 106828),
-    # No verified Yahoo USD price series for either current Real Estate group.
     WorldIndustryIndex("6010", None),
     WorldIndustryIndex("6020", None),
 )

@@ -5,7 +5,6 @@ export function ledgerWidthClass(node: HTMLElement): LedgerWidth | undefined {
   return width === "wide" || width === "stacked" ? width : undefined;
 }
 
-/** Measure the real row styles, including the browser's table-border rounding. */
 export function observeLedgerReservation(
   probe: HTMLElement,
   style: CSSStyleDeclaration,
@@ -39,7 +38,6 @@ export function observeLedgerReservation(
     const sample = tableHeight ||
       (stock?.getBoundingClientRect().height ?? 0) + (fund?.getBoundingClientRect().height ?? 0) +
       (stock && fund ? parseFloat(getComputedStyle(fund).marginBlockStart) : 0);
-    // Each sample group contains two ordinary rows, one date-badged row and its header.
     const height = sample + (stocks + funds - dateTagged - groups * 2) * step + (dateTagged - groups) * taggedStep;
     style.setProperty(prefix + "-rows-size", Math.max(0, height) + "px");
     style.setProperty(prefix + "-row-step", step + "px");

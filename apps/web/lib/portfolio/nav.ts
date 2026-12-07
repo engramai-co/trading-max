@@ -54,7 +54,6 @@ export function navNumber(
   return point ? numeric(point[(scope + metric) as keyof NavPoint]) : null;
 }
 
-/** Trim only empty boundaries; missing observations inside the range stay visible. */
 export function observedNav(data: NavPoint[], scope: Scope, metric = "") {
   const rows = data.filter((point) => !point.intraday);
   const first = rows.findIndex((point) => navNumber(point, scope, metric) != null);

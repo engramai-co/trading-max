@@ -209,7 +209,6 @@ def _estat_labels(group, title):
             (f"{month_name[int(monthly[1])]} {year[1]}", f"{year[1]}年{int(monthly[1])}月")
         )
     else:
-        # Preserve uncommon publisher labels such as retrospective rebasing.
         stage.append((title, title))
     return ", ".join(en for en, _ in stage), "，".join(zh for _, zh in stage)
 
@@ -367,8 +366,6 @@ def parse_html(source, content):
     tree = html.fromstring(content.decode("utf-8-sig"), parser=html.HTMLParser(no_network=True))
     rows = list(PARSERS[source.parser](source, tree))
     if not rows:
-        # An official monthly calendar or scoped release list may legitimately
-        # contain no policy meeting or release in the requested window.
         if (
             source.parser == "fedmonth"
             and tree.xpath("//title[contains(.,'Calendar:')]")

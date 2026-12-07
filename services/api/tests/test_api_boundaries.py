@@ -546,8 +546,6 @@ def test_us_fund_reference_lenses_are_exact_and_do_not_leak_option_rows(
 
     from trading_max.infrastructure import shared_market_prices
 
-    # The close-only request may return a different symbol or a contradictory
-    # venue even when the preferred OHLC request failed for the right symbol.
     for observed in (
         {"symbol": "SMH", "exchangeName": "LSE"},
         {"symbol": "SMH", "exchangeName": "NMS", "mic": "XLON"},

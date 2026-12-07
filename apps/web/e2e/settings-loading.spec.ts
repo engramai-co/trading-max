@@ -4,7 +4,6 @@ import type { IntegrationOverview, IntegrationSummary } from "../lib/types";
 type Scope = "web" | "app";
 type Locale = "en" | "zh";
 
-/** Loads a Settings tab with its data held, then measures the tab panel while it loads and once it has settled. */
 async function reservedPanel(page: Page, isMobile: boolean, scope: Scope, tab: string, locale: Locale, respond: (route: Route) => Promise<void>) {
   await page.setViewportSize(scope === "app" ? { width: 1280, height: 820 } :
     isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
@@ -48,7 +47,6 @@ function expectReserved(before: number, after: number, panels: number[]) {
   expect(Math.abs(before - after), `loading=${before}px, loaded=${after}px, sections=${panels.join(",")}`).toBeLessThanOrEqual(6);
 }
 
-/** Both Trading 212 accounts connected, as the desktop migration leaves them, with or without a connection test. */
 function connectedAccounts(lastTestAt: string | null): IntegrationSummary[] {
   return (["invest", "isa"] as const).map((profile) => ({
     integrationId: `synthetic-${profile}`, provider: "trading212", profile, enabled: true, configured: true,
@@ -79,7 +77,6 @@ for (const tested of ["untested", "tested"] as const) {
         test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a synthetic web preview.");
         test.skip(Boolean(process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID), "Compare the standard Settings workspace.");
         test.skip(scope === "app" && (isMobile || !process.env.DESKTOP_DEMO_QA_URL), "Requires the desktop preview.");
-        // The seeded overview keeps its other providers; only the two accounts change.
         const overview = await (await request.get("/api/backend/settings/integrations")).json() as IntegrationOverview;
         overview.integrations = [
           ...overview.integrations.filter((item) => item.provider !== "trading212"),

@@ -34,13 +34,6 @@ function warnOnce(message) {
   console.warn(message);
 }
 
-/**
- * Extract the Host header strictly from rawHeaders, flagging duplicate
- * occurrences so split/smuggled Host headers fail closed.
- * @param {readonly string[] | undefined} rawHeaders
- * @param {Record<string, string | string[] | undefined>} [fallbackHeaders]
- * @returns {string | symbol | null}
- */
 function extractRawHostHeader(rawHeaders, fallbackHeaders) {
   if (Array.isArray(rawHeaders)) {
     let found = null;
@@ -56,13 +49,6 @@ function extractRawHostHeader(rawHeaders, fallbackHeaders) {
   return typeof host === "string" ? host : null;
 }
 
-/**
- * Inspect an incoming HTTP/1.x request-target and Host header before Next.js
- * routing, slash normalization, or static serving runs.
- * @param {{ method?: string; url?: string; rawHeaders?: readonly string[]; headers?: Record<string, string | string[] | undefined> }} req
- * @param {Record<string, string | undefined>} [env]
- * @param {(message: string) => void} [onWarning]
- */
 function inspectRawHttpRequest(req, env = process.env, onWarning = warnOnce) {
   const policy = resolveHostPolicy(env);
   if (policy.warning) {
@@ -77,10 +63,6 @@ function inspectRawHttpRequest(req, env = process.env, onWarning = warnOnce) {
   });
 }
 
-/**
- * @param {http.RequestListener} listener
- * @returns {http.RequestListener}
- */
 function wrapRequestListener(listener) {
   return function guardedRequestListener(req, res) {
     const decision = inspectRawHttpRequest(req);
@@ -150,13 +132,6 @@ function wrapServerUpgrade(server) {
   return server;
 }
 
-/**
- * Explicitly answer HTTP CONNECT with 403 and close the socket without ever
- * opening a tunnel. Registers a listener so Node's HTTP/1 parser dispatches
- * the "connect" event instead of closing the socket silently.
- * @param {http.Server} server
- * @returns {http.Server}
- */
 function wrapServerConnect(server) {
   if (connectGuardedServers.has(server)) {
     return server;

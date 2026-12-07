@@ -143,8 +143,6 @@ def catalog_vaneck(client: httpx.Client) -> list[FundSpec]:
             continue
         result.append(
             FundSpec(
-                # Display ticker may collide with a US fund; dynamic matching here
-                # requires an ISIN, never the unqualified catalogue ticker.
                 ticker="",
                 isin=row["ISIN"],
                 name=row["FundName"],

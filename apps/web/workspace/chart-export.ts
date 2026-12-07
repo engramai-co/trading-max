@@ -14,7 +14,6 @@ export type ChartRecord = {
 
 const escape = (value: string | number) => {
   if (typeof value === "number") return String(value);
-  // Free text may originate with a provider. It must not become a spreadsheet formula.
   const literal = /^[\s]*[=+\-@]/.test(value) ? "'" + value : value;
   return '"' + literal.replaceAll('"', '""') + '"';
 };

@@ -1,8 +1,6 @@
 import type { Page } from "@playwright/test";
 import { join } from "node:path";
 
-// A synthetic research desk shared by the valuation specs: a saved valuation version of one
-// security reopened after a new report. Every backend response is fabricated here.
 export const scenarios = ["bear", "base", "bull"] as const;
 export type Key = (typeof scenarios)[number];
 export type Inputs = { revenueCagr: number; targetFcfMargin: number; discountRate: number; exitFcfMultiple: number;
@@ -44,7 +42,6 @@ export function preview(inputs: Record<Key, Inputs>) {
   };
 }
 
-/** Saved → new statements → price and FX → proposal: synthetic parts that add up. */
 export function maintenance(body: { scenarios: Record<Key, Inputs>; lockedInputs: unknown[] }) {
   const walk = Object.fromEntries(scenarios.map((key) => {
     const priceFx = worth(saved[key]);
@@ -78,7 +75,6 @@ export function maintenance(body: { scenarios: Record<Key, Inputs>; lockedInputs
         savedAsOf: "2026-08-02T21:00:00Z", currentAsOf: "2026-11-03T21:00:00Z" },
     ],
     assumptions: changes, lockedInputs: body.lockedInputs, newStatements: true, newEstimates: true,
-    // The evidence above as notices name it: the new period, the restatement and two consensus steps.
     evidenceKeys: ["statements:ttm:2026-09-30", "restated:synthetic", "consensusRevenueGrowth:2027-09-30::2",
       "consensusEps:2027-09-30:USD:1"],
   };
@@ -104,7 +100,6 @@ export type Review = ReturnType<typeof maintenance>;
 export async function desk(page: Page, { assistant = false, amend = (review: Review): object => review, notices, journal }: {
   assistant?: boolean;
   amend?: (review: Review) => object;
-  /** The evidence notices the service reports; opening their evidence settles them. */
   notices?: { enabled: boolean; runId: string | null; notices: object[] };
   journal?: object;
 } = {}) {

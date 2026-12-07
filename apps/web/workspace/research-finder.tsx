@@ -17,11 +17,6 @@ import { researchIndexHref, matchIndices, useIndexCatalog } from "./market-indic
 import { useRouteState } from "./route-state";
 import { isImeComposing } from "./shortcut-platform";
 
-/**
- * Text that Search hands to this page's finder through the address. The finder opens on it once and
- * the address drops it again in place, so the page keeps its view, filters, scroll and edits. A
- * finder closed without a choice returns focus to Search, where the reader started.
- */
 export function useSearchHandover(open: (text: string) => void) {
   const { params, update } = useRouteState("replace");
   const text = params.get("find");
@@ -50,11 +45,6 @@ export function useSearchHandover(open: (text: string) => void) {
   };
 }
 
-/**
- * One search for stocks, ETFs and indices. Indices come from the local catalogue
- * as the text changes; listings are looked up when the search is submitted,
- * because each lookup calls rate-limited listing providers.
- */
 export function SecurityFinder({
   opened,
   onClose,

@@ -50,7 +50,6 @@ export function TechnicalScoreCard({ data, quote, compact = false, pending = fal
       : "[@media(max-width:1000px)]:grid [@media(max-width:1000px)]:grid-cols-2 [@media(max-width:1000px)]:gap-x-8 [@media(max-width:1000px)]:gap-y-0 [@media(max-width:700px)]:block",
   )}>
     <div className="mx-tech-heading flex items-center gap-2 [&_h2]:m-0 [&_h2]:text-[16px]"><h2>{compact
-      // On the overview the title opens the full diagnosis.
       ? <button type="button" className={rankingLinkClass} onClick={() => update({ view: "technical", technicalView: "data" })}>{title}<ArrowRight size={16} aria-hidden="true" /></button>
       : title}</h2>
       <Help label={title}>
@@ -59,7 +58,6 @@ export function TechnicalScoreCard({ data, quote, compact = false, pending = fal
         {breakdown && <p>{t("可用评分依据", "Available scoring inputs")} {breakdown.availableSignals}/{breakdown.totalSignals} · {t("缺失项不计分", "Missing inputs add no points")}</p>}
       </Help>
     </div>
-    {/* The latest session is the normal state; an older score names its date. */}
     {scoreDate && <time className="mx-tech-asof mt-2.5 block text-[12px] text-muted-foreground [@media(max-width:1000px)]:col-start-1" dateTime={asOf}>{scoreDate}</time>}
     {pending && !data ? <Pending /> : <>
       <div className={cn(
@@ -96,7 +94,6 @@ function TechnicalDiagnosis({ data }: { data: ResearchLensSnapshot }) {
       const summary = g.factors.filter((f) => f.contribution != null && f.contribution !== 0)
         .sort((a, b) => Math.abs(b.contribution!) - Math.abs(a.contribution!))[0];
       return <section key={g.key} className="mx-tech-group border-b border-border" data-open={open}>
-        {/* Accordion pattern: the heading holds the button, never the other way round. */}
         <h3 className="mx-tech-group-heading m-0 [font:inherit]"><Button variant="ghost" className="mx-tech-toggle [&>strong]:text-[20px] [&>strong]:tabular-nums w-full justify-start gap-4 whitespace-normal px-0 py-2.5 text-start max-[700px]:gap-3" aria-expanded={open} aria-controls={id} onClick={() => setOpened(open ? null : g.key)}>
           <span className="mx-tech-group-copy min-w-0 flex-1 wrap-anywhere"><span className="mx-tech-group-name block text-[15px] font-semibold">{t(...technicalGroups[g.key])}</span>
             {!open && summary && <span className="mx-tech-reason mt-1 block text-[13px] leading-[1.5] text-muted-foreground">{factorMeaning(summary, t)}</span>}</span>
@@ -120,7 +117,6 @@ function TechnicalDiagnosis({ data }: { data: ResearchLensSnapshot }) {
 
 export function TechnicalWorkspace({ ticker, runId, snapshotId, data, pending, error, retry, seasonality }: {
   ticker: string; runId: string; snapshotId?: string; data?: ResearchLensSnapshot; pending: boolean; error: boolean; retry: () => void;
-  /** A security's monthly seasonality, read below its diagnosis. */
   seasonality?: ReactNode;
 }) {
   const t = useCopy();
@@ -136,7 +132,6 @@ export function TechnicalWorkspace({ ticker, runId, snapshotId, data, pending, e
   </ResearchReading>;
 }
 
-/** Prefetch after the summary commits. Keep the screen reading deferred until the reader approaches. */
 export function SeasonalitySection({ ticker, revision, preview, summaryReady, summaryRunId }: {
   ticker: string; revision?: string | null; preview: boolean; summaryReady: boolean; summaryRunId?: string;
 }) {
@@ -148,7 +143,6 @@ export function SeasonalitySection({ ticker, revision, preview, summaryReady, su
   const [printing, setPrinting] = useState(false);
   const benchmark = params.get("seasonBenchmark") ?? "none";
   const benchmarkRevision = revision ?? summaryRunId;
-  // The idle fetch shares this observer's lifetime. Other charts keep their own observers.
   useQuery({
     ...seasonalityBenchmarkQuery(benchmark, benchmarkRevision),
     enabled: false,
@@ -175,7 +169,6 @@ export function SeasonalitySection({ ticker, revision, preview, summaryReady, su
 
   useLayoutEffect(() => {
     if (near || !canPrint) return;
-    // Native print snapshots the DOM synchronously. Use the already-cached reading.
     const beforePrint = () => flushSync(() => setPrinting(true));
     const afterPrint = () => setPrinting(false);
     window.addEventListener("beforeprint", beforePrint);

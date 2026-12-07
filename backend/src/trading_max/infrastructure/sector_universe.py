@@ -41,7 +41,6 @@ GICS_SECTORS: dict[str, str] = {
 }
 SECTOR_ALIASES = {"Communication": "Communication Services"}
 FIELDS = ("ticker", "issueName", "isin", "exchange", "sectorName", "holdingPercent", "assetClass")
-# Percent of the fund. Every live constituent of these indices weighs far more.
 RESIDUAL_WEIGHT_PCT = 0.001
 _TICKER = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)*")
 
@@ -122,7 +121,6 @@ UNIVERSES: dict[str, UniverseSpec] = {
             "SIX Swiss Exchange": ".SW",
             "Wiener Boerse Ag": ".VI",
             "Xetra": ".DE",
-            # Some European issuers' primary listings trade in the US.
             "NASDAQ": "",
             "New York Stock Exchange Inc.": "",
         },
@@ -218,8 +216,6 @@ class SectorUniverse(DomainModel):
     excluded: list[ExcludedHolding] = Field(default_factory=list)
 
 
-# Yahoo uses mnemonic symbols for these BSE listings while the issuer uses
-# BSE security codes. These are aliases for the same listings, not NSE prices.
 BSE_YAHOO_CODES = {"534091": "MCX", "532483": "CANBK"}
 
 
@@ -248,7 +244,6 @@ def provider_symbol(spec: UniverseSpec, ticker: str | None, exchange: str | None
     if suffix == ".BO":
         raw = BSE_YAHOO_CODES.get(raw, raw)
     if suffix == ".T":
-        # TSE codes can also carry a letter (e.g. 130A); do not strip it.
         return raw + suffix if re.fullmatch(r"[0-9][0-9A-Z]{3}", raw) else None
     base = re.sub(r"[ .]+", "-", raw.rstrip(".")).strip("-")
     pattern = r"[A-Z0-9]+(?:[-&][A-Z0-9]+)*" if suffix in {".NS", ".BO"} else _TICKER
@@ -279,13 +274,13 @@ def parse_universe(
     excluded: list[ExcludedHolding] = []
     for index in range(length):
         if str(columns["assetClass"][index] or "") != "Equity":
-            continue  # cash, collateral and futures are not constituents
+            continue
         exchange = str(columns["exchange"][index] or "")
         ticker = str(columns["ticker"][index] or "").strip()
         name = " ".join(str(columns["issueName"][index] or ticker).split())
         weight = _number(columns["holdingPercent"][index])
         if exchange and exchange not in spec.exchanges and spec.regional:
-            continue  # another market's listing in a regional fund
+            continue
         sector_name = str(columns["sectorName"][index] or "").strip()
         sector_name = SECTOR_ALIASES.get(sector_name, sector_name)
         symbol = provider_symbol(spec, ticker, exchange or None)

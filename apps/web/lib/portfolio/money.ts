@@ -13,7 +13,6 @@ export type DrawdownEpisode = {
   recovery: DrawdownObservation | null;
 };
 
-/** Locate the worst decline and its first recorded recovery on the full series. */
 function drawdownEpisode(
   points: NavPoint[],
   drawdown: Array<number | null>,
@@ -21,7 +20,6 @@ function drawdownEpisode(
 ): DrawdownEpisode | null {
   if (maximum == null || maximum >= 0) return null;
   const trough = drawdown.indexOf(maximum);
-  // A zero is an observed high. Ties use the last observation at that high.
   const peak = drawdown.lastIndexOf(0, trough - 1);
   const recovery = drawdown.indexOf(0, trough + 1);
   const observation = (index: number) => ({
@@ -31,7 +29,6 @@ function drawdownEpisode(
   return { peak: observation(peak), trough: observation(trough), recovery: recovery < 0 ? null : observation(recovery) };
 }
 
-/** Same cash-flow-adjusted money basis at every valuation cadence. */
 export function portfolioMoney(points: NavPoint[], scope: Scope) {
   const opening = navNumber(points[0], scope);
   const openingFlows = navNumber(points[0], scope, "NetContributionsGbp");

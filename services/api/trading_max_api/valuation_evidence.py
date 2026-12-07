@@ -128,8 +128,6 @@ def _read_row(
         raw = reader.read_json(manifest.run_id, key)
     except FileNotFoundError:
         return None
-    # Only the typed market input contains a public technical quote. The
-    # legacy daily-market projection could contain account-derived fields.
     technical = raw.get("technical")
     if key == CURRENT_MARKET_KEY and not isinstance(technical, dict):
         return None
@@ -156,8 +154,6 @@ def _read_row(
     if row.get("listing") is not None and row["listing"] != binding.listing:
         raise EvidenceScopeError("source listing mismatch")
     if key == "research/valuation.json":
-        # The batch can also contain user scenarios. Do not retain them or
-        # include them in any source version sent with public evidence.
         stored = row.get("assumptions") or {}
         row = {
             "currency": row.get("currency"),
@@ -250,8 +246,6 @@ def _statement(
 ) -> None:
     refs = obs.evidence if obs else []
     stamps = [_instant(ref.published_at) or _day(ref.published_at) for ref in refs]
-    # Keep the latest known component publication for cutoff enforcement. No
-    # timestamp is invented for an unreported or provider-only field.
     published = max(
         (stamp for stamp in stamps if stamp is not None),
         key=lambda stamp: (
@@ -266,7 +260,6 @@ def _statement(
     if not re.fullmatch(r"[A-Za-z0-9_.+() -]{1,100}", locator):
         locator = metric.value
     period_end = _day(period.actual_end or period.provider_end) if period else None
-    # An unavailable period may not disclose future dates at an older cutoff.
     observed_at = row.observed_at if row else capture.publication_time
     if (period_end and period_end > observed_at.date()) or not publication_within(
         published, observed_at
@@ -362,7 +355,6 @@ def _revenue_expectations(capture: _Capture, row: _Row | None) -> None:
                 unit=unit,
                 source="yahoo-finance-consensus",
             )
-    # The existing point-in-time archive tracks EPS, not revenue forecasts.
     capture.add(
         EvidenceGroup.EXPECTATIONS,
         Metric.CONSENSUS_REVENUE_GROWTH_CHANGE,
@@ -656,8 +648,6 @@ def freeze_valuation_evidence(
         (Metric.EV_TO_EBITDA, "enterpriseToEbitda"),
     ):
         eps = metric in {Metric.FORWARD_EPS, Metric.TRAILING_EPS}
-        # Vendor EPS has no documented currency/unit identity in this batch.
-        # Do not attach the quote's currency and silently make it comparable.
         capture.add(
             EvidenceGroup.MARKET,
             metric,
