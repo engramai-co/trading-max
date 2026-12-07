@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
-from trading_max.infrastructure import SqliteDatabase
+from trading_max.infrastructure import SqliteDatabase, default_migrations_dir
 
 from .analysis_lenses import normalize_lens, page_for_lens
 from .models import AnalysisLens, AnalysisRunRecord
 
-MIGRATIONS = Path(__file__).resolve().parents[3] / "backend" / "migrations"
+MIGRATIONS = default_migrations_dir()
 
 
 def _parse(value: str | None) -> datetime | None:

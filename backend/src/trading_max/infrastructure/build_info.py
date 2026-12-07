@@ -10,6 +10,8 @@ from typing import Any
 
 from trading_max import __version__
 
+from .paths import repository_root
+
 ENV_BUILD_VERSION = "TRADING_MAX_BUILD_VERSION"
 ENV_BUILD_COMMIT = "TRADING_MAX_BUILD_COMMIT"
 ENV_BUILD_TIME = "TRADING_MAX_BUILD_TIME"
@@ -60,12 +62,10 @@ def _read_build_info_file(path: Path) -> dict[str, Any]:
 def _candidate_roots(root: Path | str | None) -> tuple[Path, ...]:
     if root is not None:
         return (Path(root),)
-    resolved = Path(__file__).resolve()
     candidates: list[Path] = []
-    if len(resolved.parents) > 4:
-        candidates.append(resolved.parents[4])
-    if len(resolved.parents) > 5:
-        candidates.append(resolved.parents[5])
+    detected = repository_root(Path(__file__))
+    if detected is not None:
+        candidates.append(detected)
     candidates.append(Path.cwd())
     unique: list[Path] = []
     seen: set[Path] = set()

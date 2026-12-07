@@ -11418,7 +11418,7 @@ export interface components {
             name?: string | null;
             /** Scenarios */
             scenarios: {
-                [key: string]: components["schemas"]["ValuationScenario-Input"];
+                [key: string]: components["schemas"]["ValuationScenarioAssumptions"];
             };
             /**
              * Source
@@ -11441,7 +11441,7 @@ export interface components {
             name: string;
             /** Scenarios */
             scenarios?: {
-                [key: string]: components["schemas"]["services__api__trading_max_api__valuation_assumptions__ValuationScenario"];
+                [key: string]: components["schemas"]["ValuationScenarioAssumptions"];
             };
             /**
              * Source
@@ -11658,7 +11658,7 @@ export interface components {
             reportedGrowth: number | null;
             /** Scenarios */
             scenarios: {
-                [key: string]: components["schemas"]["services__api__trading_max_api__dashboard_models__ValuationScenario"];
+                [key: string]: components["schemas"]["ValuationScenarioResult"];
             };
             sensitivity: components["schemas"]["ValuationSensitivity"] | null;
             /** Spot */
@@ -11681,8 +11681,8 @@ export interface components {
             /** Verdict */
             verdict: string;
         };
-        /** ValuationScenario */
-        "ValuationScenario-Input": {
+        /** ValuationScenarioAssumptions */
+        ValuationScenarioAssumptions: {
             /** Discountrate */
             discountRate?: number | null;
             /** Exitfcfmultiple */
@@ -11701,6 +11701,33 @@ export interface components {
             targetFcfMargin?: number | null;
             /** Terminalpb */
             terminalPb?: number | null;
+        };
+        /** ValuationScenarioResult */
+        ValuationScenarioResult: {
+            /** Discountrate */
+            discountRate?: number | null;
+            /** Exitfcfmultiple */
+            exitFcfMultiple?: number | null;
+            /** Gordonmultiple */
+            gordonMultiple?: number | null;
+            /** Initialroe */
+            initialRoe?: number | null;
+            /** Payout */
+            payout?: number | null;
+            /** Rampyears */
+            rampYears?: number | null;
+            /** Revenuecagr */
+            revenueCagr?: number | null;
+            /** Sharecagr */
+            shareCagr?: number | null;
+            /** Targetfcfmargin */
+            targetFcfMargin?: number | null;
+            /** Terminalpb */
+            terminalPb?: number | null;
+            /** Value */
+            value?: number | null;
+            /** Value10 */
+            value10?: number | null;
         };
         /** ValuationSensitivity */
         ValuationSensitivity: {
@@ -11977,54 +12004,6 @@ export interface components {
         WorkspaceConfirmation: {
             /** Runid */
             runId: string;
-        };
-        /** ValuationScenario */
-        services__api__trading_max_api__dashboard_models__ValuationScenario: {
-            /** Discountrate */
-            discountRate?: number | null;
-            /** Exitfcfmultiple */
-            exitFcfMultiple?: number | null;
-            /** Gordonmultiple */
-            gordonMultiple?: number | null;
-            /** Initialroe */
-            initialRoe?: number | null;
-            /** Payout */
-            payout?: number | null;
-            /** Rampyears */
-            rampYears?: number | null;
-            /** Revenuecagr */
-            revenueCagr?: number | null;
-            /** Sharecagr */
-            shareCagr?: number | null;
-            /** Targetfcfmargin */
-            targetFcfMargin?: number | null;
-            /** Terminalpb */
-            terminalPb?: number | null;
-            /** Value */
-            value?: number | null;
-            /** Value10 */
-            value10?: number | null;
-        };
-        /** ValuationScenario */
-        services__api__trading_max_api__valuation_assumptions__ValuationScenario: {
-            /** Discountrate */
-            discountRate?: number | null;
-            /** Exitfcfmultiple */
-            exitFcfMultiple?: number | null;
-            /** Initialroe */
-            initialRoe?: number | null;
-            /** Payout */
-            payout?: number | null;
-            /** Rampyears */
-            rampYears?: number | null;
-            /** Revenuecagr */
-            revenueCagr?: number | null;
-            /** Sharecagr */
-            shareCagr?: number | null;
-            /** Targetfcfmargin */
-            targetFcfMargin?: number | null;
-            /** Terminalpb */
-            terminalPb?: number | null;
         };
     };
     responses: never;

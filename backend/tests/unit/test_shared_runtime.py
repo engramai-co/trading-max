@@ -172,3 +172,22 @@ def test_pool_symlink_escape_is_rejected_and_only_old_unlinked_content_is_eligib
     blob.chmod(0o644)
     with pytest.raises(ValueError, match="corrupt or writable"):
         orphan_dependencies(pool, 1)
+
+
+def test_pi_dependencies_are_shared_in_both_legacy_and_hub_layouts(tmp_path):
+    legacy_release = tmp_path / "legacy"
+    hub_release = tmp_path / "hub"
+    pool = tmp_path / "pool"
+    payload = b"synthetic pi dependency" * 100
+
+    legacy_pi = legacy_release / "backend/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
+    legacy_pi.parent.mkdir(parents=True)
+    legacy_pi.write_bytes(payload)
+
+    hub_pi = hub_release / "hub/backend/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
+    hub_pi.parent.mkdir(parents=True)
+    hub_pi.write_bytes(payload)
+
+    share_dependencies(legacy_release, pool)
+    share_dependencies(hub_release, pool)
+    assert legacy_pi.stat().st_ino == hub_pi.stat().st_ino

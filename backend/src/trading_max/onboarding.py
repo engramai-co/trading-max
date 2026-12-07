@@ -19,6 +19,7 @@ from typing import Any
 
 import httpx
 
+from .infrastructure.paths import repository_root
 from .source_checkout import (
     CANONICAL_REPOSITORY,
     SourceCheckoutError,
@@ -42,10 +43,6 @@ class OnboardingOptions:
     build_web: bool
     service_action: str
     open_browser: bool
-
-
-def repository_root() -> Path:
-    return Path(__file__).resolve().parents[3]
 
 
 def _run(

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import __version__
 from .credentials import DEFAULT_CREDENTIAL_SERVICE
-from .infrastructure import SqliteDatabase
+from .infrastructure import SqliteDatabase, default_migrations_dir
 from .llm_defaults import DEFAULT_OPENAI_MODEL
 from .onboarding import OnboardingError, OnboardingOptions, onboard, repository_root
 from .source_checkout import (
@@ -235,8 +235,12 @@ def _read_migration_versions(database_path: Path, *, immutable: bool = False) ->
         connection.close()
 
 
-def _latest_packaged_migration(app_root: Path) -> str:
-    migrations = sorted((app_root / "backend" / "migrations").glob("*.sql"))
+def _latest_packaged_migration() -> str:
+    try:
+        migrations_dir = default_migrations_dir()
+    except FileNotFoundError as exc:
+        raise ValueError("packaged database migrations are unavailable") from exc
+    migrations = sorted(migrations_dir.glob("*.sql"))
     if not migrations:
         raise ValueError("packaged database migrations are unavailable")
     return migrations[-1].name
@@ -255,7 +259,9 @@ def doctor(
     check_updates: bool = False,
 ) -> int:
     state_root = state_root.expanduser().resolve()
-    app_root = (app_root or repository_root()).expanduser().resolve()
+    resolved_app_root = app_root if app_root is not None else repository_root()
+    if resolved_app_root is not None:
+        resolved_app_root = resolved_app_root.expanduser().resolve()
     database_path = state_root / "trading_max.db"
     bootstrap_path = state_root / "secrets" / "trading_max.env"
     failures: list[str] = []
@@ -265,7 +271,7 @@ def doctor(
     versions: list[str] | None = None
     inspection_limitation: str | None = None
     try:
-        expected_schema = _latest_packaged_migration(app_root)
+        expected_schema = _latest_packaged_migration()
         versions = _migration_versions(database_path)
     except _InspectionLimited as exc:
         inspection_limitation = str(exc)
@@ -329,11 +335,15 @@ def doctor(
             except (OSError, ValueError):
                 failures.append("bootstrap data root is invalid")
 
-    try:
-        source = inspect_source_checkout(app_root)
-    except SourceCheckoutError as exc:
-        failures.append(str(exc))
+    if resolved_app_root is None:
+        failures.append("not a Trading Max source checkout")
         source = None
+    else:
+        try:
+            source = inspect_source_checkout(resolved_app_root)
+        except SourceCheckoutError as exc:
+            failures.append(str(exc))
+            source = None
     update_current: bool | None = None
     if source is not None:
         if source.canonical_remote is None:
@@ -412,7 +422,7 @@ def main(argv: list[str] | None = None) -> int:
         help="check local state, source provenance, and database migrations",
     )
     doctor_parser.add_argument("--state-root", type=Path)
-    doctor_parser.add_argument("--app-root", type=Path, default=repository_root())
+    doctor_parser.add_argument("--app-root", type=Path, default=None)
     doctor_parser.add_argument(
         "--check-updates",
         action="store_true",
@@ -424,7 +434,7 @@ def main(argv: list[str] | None = None) -> int:
         help="install, configure, and verify a local workstation",
     )
     onboard_parser.add_argument("--state-root", type=Path)
-    onboard_parser.add_argument("--app-root", type=Path, default=repository_root())
+    onboard_parser.add_argument("--app-root", type=Path, default=None)
     onboard_parser.add_argument(
         "--non-interactive",
         action="store_true",
@@ -466,8 +476,15 @@ def main(argv: list[str] | None = None) -> int:
             if args.skip_service or not interactive
             else "ask"
         )
+        resolved_app_root = args.app_root if args.app_root is not None else repository_root()
+        if resolved_app_root is None:
+            print(
+                "onboarding failed: could not locate a Trading Max source checkout; pass --app-root",
+                file=sys.stderr,
+            )
+            return 1
         options = OnboardingOptions(
-            app_root=args.app_root,
+            app_root=resolved_app_root,
             state_root=state_root,
             interactive=interactive,
             build_web=not args.skip_build,

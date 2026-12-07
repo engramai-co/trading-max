@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from trading_max import __version__
+from trading_max.infrastructure.sqlite import default_migrations_dir
 
 MANIFEST = "trading-max-workspace.json"
 FORMAT = "trading-max-local-workspace"
@@ -105,10 +106,7 @@ def inspect_workspace(root: Path) -> dict:
                 versions = {
                     row[0] for row in connection.execute("SELECT version FROM schema_migrations")
                 }
-            supported = {
-                path.name
-                for path in (Path(__file__).resolve().parents[2] / "migrations").glob("*.sql")
-            }
+            supported = {path.name for path in default_migrations_dir(Path(__file__)).glob("*.sql")}
             if versions - supported:
                 raise WorkspaceError(
                     _text(

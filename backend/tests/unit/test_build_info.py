@@ -111,3 +111,41 @@ def test_build_info_rejects_symlinks_oversized_and_corrupt_files(
     corrupt_root.mkdir()
     (corrupt_root / ".build-info.json").write_text("{not-json", encoding="utf-8")
     assert get_runtime_build_info(root=corrupt_root).version == __version__
+
+
+def test_build_info_candidate_roots_follow_repository_root_and_wheel_fallback(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import trading_max.infrastructure.build_info as build_info_module
+
+    stamped_repo = tmp_path / "checkout"
+    stamped_repo.mkdir()
+    (stamped_repo / ".build-info.json").write_text(
+        json.dumps(
+            {
+                "version": "1.97.21",
+                "git_commit": "1234567890abcdef1234567890abcdef12345678",
+                "build_time": "2026-12-07T16:00:00Z",
+            }
+        ),
+        encoding="utf-8",
+    )
+    other_cwd = tmp_path / "cwd"
+    other_cwd.mkdir()
+    monkeypatch.chdir(other_cwd)
+    monkeypatch.setattr(build_info_module, "repository_root", lambda _start=None: stamped_repo)
+    assert get_runtime_build_info() == RuntimeBuildInfo(
+        version="1.97.21",
+        git_commit="1234567890abcdef1234567890abcdef12345678",
+        build_time="2026-12-07T16:00:00Z",
+    )
+
+    monkeypatch.delenv("TRADING_MAX_BUILD_VERSION", raising=False)
+    monkeypatch.delenv("TRADING_MAX_BUILD_COMMIT", raising=False)
+    monkeypatch.delenv("TRADING_MAX_BUILD_TIME", raising=False)
+    monkeypatch.setattr(build_info_module, "repository_root", lambda _start=None: None)
+    assert get_runtime_build_info() == RuntimeBuildInfo(
+        version=__version__,
+        git_commit=None,
+        build_time=None,
+    )

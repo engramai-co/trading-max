@@ -9,9 +9,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from trading_max.analytics.intraday import DEFAULT_INTRADAY_RETENTION_DAYS
+from trading_max.infrastructure import repository_root
 from trading_max.llm_defaults import DEFAULT_OPENAI_MODEL
 
-APP_ROOT = Path(__file__).resolve().parents[3]
+APP_ROOT: Path | None = repository_root(Path(__file__))
 DEFAULT_ALLOWED_ORIGINS = (
     "http://127.0.0.1:3412",
     "http://localhost:3412",
@@ -34,11 +35,16 @@ def default_data_root() -> Path:
         if environment == "production" and not raw.is_absolute():
             raise RuntimeError("TRADING_MAX_DATA_ROOT must be an absolute path in production")
         resolved = raw.resolve()
-        if environment == "production" and (resolved == APP_ROOT or APP_ROOT in resolved.parents):
+        if (
+            environment == "production"
+            and APP_ROOT is not None
+            and (resolved == APP_ROOT or APP_ROOT in resolved.parents)
+        ):
             raise RuntimeError("TRADING_MAX_DATA_ROOT must be outside the application checkout")
         return resolved
     if environment != "production":
-        return (APP_ROOT / "runtime").resolve()
+        base_root = APP_ROOT if APP_ROOT is not None else Path.cwd()
+        return (base_root / "runtime").resolve()
     raise RuntimeError("TRADING_MAX_DATA_ROOT must be explicitly configured in production")
 
 
@@ -297,7 +303,9 @@ class Settings:
             data_root = self.data_root.expanduser()
             if not data_root.is_absolute():
                 raise RuntimeError("TRADING_MAX_DATA_ROOT must be an absolute path in production")
-            if data_root.resolve() == APP_ROOT or APP_ROOT in data_root.resolve().parents:
+            if APP_ROOT is not None and (
+                data_root.resolve() == APP_ROOT or APP_ROOT in data_root.resolve().parents
+            ):
                 raise RuntimeError("TRADING_MAX_DATA_ROOT must be outside the application checkout")
             if self.embedded_worker:
                 raise RuntimeError("TRADING_MAX_EMBEDDED_WORKER=true is not allowed in production")

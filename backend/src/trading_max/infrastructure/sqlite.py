@@ -10,12 +10,40 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
-def _default_migrations_dir() -> Path:
-    module = Path(__file__).resolve()
-    packaged = module.parents[1] / "migrations"
-    if packaged.is_dir():
-        return packaged
-    return module.parents[3] / "migrations"
+def _has_sql_migrations(directory: Path) -> bool:
+    return directory.is_dir() and any(directory.glob("*.sql"))
+
+
+def _migration_candidates(anchor: Path | None) -> list[Path]:
+    start = (Path(__file__) if anchor is None else anchor).resolve()
+    package_dir: Path | None = None
+    if anchor is None:
+        if len(start.parents) > 1:
+            package_dir = start.parents[1]
+    else:
+        search_roots = (start, *start.parents) if start.is_dir() else start.parents
+        for candidate in search_roots[:4]:
+            if candidate.name == "trading_max":
+                package_dir = candidate
+                break
+
+    candidates: list[Path] = []
+    if package_dir is not None:
+        candidates.append(package_dir / "migrations")
+        if package_dir.parent.name == "src":
+            candidates.append(package_dir.parent.parent / "migrations")
+    else:
+        base = start if start.is_dir() else start.parent
+        candidates.append(base / "migrations")
+    return candidates
+
+
+def default_migrations_dir(anchor: Path | None = None) -> Path:
+    """Return the directory containing packaged or source SQLite migrations."""
+    for candidate in _migration_candidates(anchor):
+        if _has_sql_migrations(candidate):
+            return candidate
+    raise FileNotFoundError("packaged database migrations are unavailable")
 
 
 class SqliteDatabase:
@@ -23,8 +51,14 @@ class SqliteDatabase:
 
     def __init__(self, path: Path, migrations_dir: Path | None = None) -> None:
         self.path = path.expanduser().resolve()
+        self.migrations_dir = (
+            migrations_dir.expanduser().resolve()
+            if migrations_dir is not None
+            else default_migrations_dir()
+        )
+        if not _has_sql_migrations(self.migrations_dir):
+            raise FileNotFoundError(f"database migrations are unavailable: {self.migrations_dir}")
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.migrations_dir = migrations_dir or _default_migrations_dir()
         self._lock = threading.RLock()
         self.connection = sqlite3.connect(
             self.path,

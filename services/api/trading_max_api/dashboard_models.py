@@ -1028,7 +1028,7 @@ class OptionSnapshot(ApiModel):
     contracts: list[OptionContractSnapshot] = Field(default_factory=list)
 
 
-class ValuationScenario(ApiModel):
+class ValuationScenarioResult(ApiModel):
     ramp_years: int | None = Field(default=None, ge=1, le=10)
     initial_roe: float | None = Field(default=None, ge=-0.8, le=2)
     payout: float | None = Field(default=None, ge=0, le=1)
@@ -1088,7 +1088,7 @@ class ValuationRow(ApiModel):
     implied_growth_bound: str | None
     value_range: dict[str, float | None]
     value_range10: dict[str, float | None]
-    scenarios: dict[str, ValuationScenario]
+    scenarios: dict[str, ValuationScenarioResult]
     terminal_check: TerminalCheck
     sensitivity: ValuationSensitivity | None
 

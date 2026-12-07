@@ -511,3 +511,24 @@ def test_doctor_reports_installation_capacity_without_changing_records(
     assert main(["doctor", "--state-root", str(state_root)]) == expected
     assert "installation storage:" in capsys.readouterr().out
     assert capacity.read_bytes() == before
+
+
+def test_cli_handles_wheel_install_outside_repository_checkout(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    state_root = tmp_path / "state"
+    monkeypatch.setattr(cli, "repository_root", lambda _start=None: None)
+
+    assert main(["setup", "--state-root", str(state_root)]) == 0
+    capsys.readouterr()
+
+    assert main(["doctor", "--state-root", str(state_root)]) == 1
+    doctor_output = capsys.readouterr().out
+    assert "not a Trading Max source checkout" in doctor_output
+    assert "packaged database migrations are unavailable" not in doctor_output
+
+    assert main(["onboard", "--state-root", str(state_root), "--non-interactive"]) == 1
+    onboard_error = capsys.readouterr().err
+    assert "could not locate a Trading Max source checkout" in onboard_error

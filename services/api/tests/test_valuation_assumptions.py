@@ -6,7 +6,7 @@ from pathlib import Path
 from services.api.trading_max_api.valuation_assumptions import (
     ValuationAssumptionsStore,
     ValuationAssumptionsUpsertRequest,
-    ValuationScenario,
+    ValuationScenarioAssumptions,
 )
 
 
@@ -47,8 +47,8 @@ def test_valuation_assumptions_store_seeds_then_persists_edits(
         "BE",
         ValuationAssumptionsUpsertRequest(
             scenarios={
-                "base": ValuationScenario(revenue_cagr=0.20),
-                "bear": ValuationScenario(revenue_cagr=0.05),
+                "base": ValuationScenarioAssumptions(revenue_cagr=0.20),
+                "bear": ValuationScenarioAssumptions(revenue_cagr=0.05),
             },
             source="manual",
         ),
@@ -73,8 +73,8 @@ def test_valuation_assumptions_store_seeds_then_persists_edits(
         "BE",
         ValuationAssumptionsUpsertRequest(
             scenarios={
-                "base": ValuationScenario(revenue_cagr=0.20),
-                "bear": ValuationScenario(revenue_cagr=0.05),
+                "base": ValuationScenarioAssumptions(revenue_cagr=0.20),
+                "bear": ValuationScenarioAssumptions(revenue_cagr=0.05),
             },
             source="manual",
         ),
@@ -86,8 +86,8 @@ def test_valuation_assumptions_store_seeds_then_persists_edits(
         "BE",
         ValuationAssumptionsUpsertRequest(
             scenarios={
-                "base": ValuationScenario(revenue_cagr=0.20),
-                "bear": ValuationScenario(revenue_cagr=0.05),
+                "base": ValuationScenarioAssumptions(revenue_cagr=0.20),
+                "bear": ValuationScenarioAssumptions(revenue_cagr=0.05),
             },
             name="Bloom Energy Corp",
             source="manual",
@@ -101,8 +101,8 @@ def test_valuation_assumptions_store_seeds_then_persists_edits(
         "BE",
         ValuationAssumptionsUpsertRequest(
             scenarios={
-                "base": ValuationScenario(revenue_cagr=0.20),
-                "bear": ValuationScenario(revenue_cagr=0.05),
+                "base": ValuationScenarioAssumptions(revenue_cagr=0.20),
+                "bear": ValuationScenarioAssumptions(revenue_cagr=0.05),
             },
             name="Bloom Energy Corp",
             source="reviewed",

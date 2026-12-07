@@ -40,6 +40,7 @@ from trading_max.infrastructure import (
     SqliteDatabase,
     SqliteJobQueue,
     StoredSnapshot,
+    default_migrations_dir,
     format_task_diagnostic,
     redact_text,
     sanitize_cancel_reason,
@@ -529,10 +530,6 @@ def performance_refresh_needed(
     return False
 
 
-def _migration_dir() -> Path:
-    return Path(__file__).resolve().parents[3] / "backend" / "migrations"
-
-
 def _sanitize_api_error(
     error_code: str | None,
     error_message: str | None,
@@ -838,7 +835,7 @@ class TypedJobManager:
         self._broker_profiles_loader = broker_profiles_loader
         self.database = SqliteDatabase(
             store.data_root / "trading_max.db",
-            migrations_dir=_migration_dir(),
+            migrations_dir=default_migrations_dir(),
         )
         self.queue = SqliteJobQueue(self.database)
         self.estimate_history = EstimateHistory(self.database)
