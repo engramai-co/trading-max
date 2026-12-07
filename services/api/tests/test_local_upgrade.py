@@ -8242,3 +8242,21 @@ def test_bridge_cross_layout_real_offline_npm_ci_preserves_preexisting_target_he
         pause_build.unlink(missing_ok=True)
         build_paused.unlink(missing_ok=True)
         exclude_file.write_text(exclude_orig, encoding="utf-8")
+
+
+def test_state_scan_treats_interrupted_journal_writes_as_transient() -> None:
+    script = (ROOT / "deploy/local/upgrade.sh").read_text(encoding="utf-8")
+    match = re.search(
+        r"^def is_transient\(rel_path: Path\) -> bool:\n(?:    .*\n|\n)+", script, re.M
+    )
+    assert match is not None
+    namespace: dict[str, object] = {"Path": Path}
+    constants = re.search(r"^TRANSIENT_REL_PATHS = \{\n(?:    .*\n)+\}\n", script, re.M)
+    assert constants is not None
+    exec(constants.group(0) + match.group(0), namespace)  # noqa: S102
+    is_transient = namespace["is_transient"]
+    assert is_transient(Path("runtime/.upgrade-journal.json.20048.tmp"))
+    assert is_transient(Path("runtime/upgrade-journal.json"))
+    assert not is_transient(Path("runtime/.upgrade-journal.json.20048.tmp.bak"))
+    assert not is_transient(Path("data/.upgrade-journal.json.20048.tmp"))
+    assert not is_transient(Path("runtime/other.tmp"))

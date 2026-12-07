@@ -1905,6 +1905,12 @@ def is_transient(rel_path: Path) -> bool:
         return True
     if len(rel_path.parts) >= 2 and rel_path.parts[0] == "runtime" and rel_path.parts[1] == ".start.init.lock":
         return True
+    if (
+        rel_path.parent == Path("runtime")
+        and rel_path.name.startswith(".upgrade-journal.json.")
+        and rel_path.name.endswith(".tmp")
+    ):
+        return True
     return False
 
 
