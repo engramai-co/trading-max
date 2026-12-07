@@ -10,7 +10,7 @@ deploy/local/upgrade.sh v1.97.19
 TRADING_MAX_STATE_ROOT=/path/to/trading-max-state deploy/local/upgrade.sh v1.97.19
 deploy/local/upgrade.sh --state-root /path/to/trading-max-state v1.97.19
 # Override checkout root if running a copied upgrade.sh outside the repository:
-TRADING_MAX_APP_ROOT=/path/to/trading-max /path/to/upgrade.sh v1.97.21
+TRADING_MAX_APP_ROOT=/path/to/trading-max /path/to/upgrade.sh v1.97.23
 ```
 
 Preconditions checked before stopping any service:
@@ -45,7 +45,7 @@ Upgrade existing legacy-layout checkouts in two steps:
 
 1. Upgrade to the bridge release first (same legacy layout, dual-layout `upgrade.sh`):
    ```bash
-   deploy/local/upgrade.sh v1.97.21
+   deploy/local/upgrade.sh v1.97.23
    ```
 2. Upgrade from the bridge release to the target `hub/` layout release (set `TARGET_TAG` to the accepted `hub/` layout release tag):
    ```bash

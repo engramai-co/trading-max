@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import io
 import json
 import os
 import plistlib
@@ -14,6 +17,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import tarfile
 import time
 import urllib.request
 from contextlib import closing, suppress
@@ -6695,6 +6699,12 @@ def test_bridge_head_tree_layout_and_symlink_safe_pi_cleanup(upgrade_env: dict) 
     assert same_layout_res.returncode == 0, same_layout_res.stdout + same_layout_res.stderr
     assert (checkout / "VERSION").read_text(encoding="utf-8").strip() == "1.97.17"
     assert exp_pi_marker.read_text(encoding="utf-8") == "do-not-delete\n"
+    same_j = json.loads(
+        (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+    )
+    assert same_j["phase"] == "completed"
+    assert same_j["target_pi_nm_stashed"] is False
+    assert same_j["target_pi_nm_stash_dir"] == ""
 
     shutil.rmtree(checkout / "hub")
     exclude_file.write_text(
@@ -6747,7 +6757,7 @@ def test_bridge_head_tree_layout_and_symlink_safe_pi_cleanup(upgrade_env: dict) 
 def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
     tmp_path: Path, research_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Exercise the real 3-hop chain: released v1.97.20 -> bridge v1.97.21 -> in-place rename v1.97.23 -> hub move v1.97.25."""
+    """Exercise the real 3-hop chain: released v1.97.20 -> bridge v1.97.23 -> in-place rename v1.97.25 -> hub move v1.97.27."""
     released_upgrade_bytes = subprocess.check_output(
         [GIT, "-C", str(ROOT), "show", "v1.97.20:deploy/local/upgrade.sh"],
         timeout=15,
@@ -6812,23 +6822,23 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
     (checkout / "deploy/local/upgrade.sh").chmod(0o755)
     (checkout / "deploy/local/start.sh").write_bytes(bridge_start_bytes)
     (checkout / "deploy/local/start.sh").chmod(0o755)
-    (checkout / "VERSION").write_text("1.97.21\n", encoding="utf-8")
-    _set_package_version(checkout, "1.97.21")
+    (checkout / "VERSION").write_text("1.97.23\n", encoding="utf-8")
+    _set_package_version(checkout, "1.97.23")
     _git("add", "-A", cwd=checkout)
-    _git("commit", "-m", "synthetic bridge v1.97.21", cwd=checkout)
-    _git("tag", "-a", "v1.97.21", "-m", "Synthetic 1.97.21", cwd=checkout)
-    v21_sha = _git("rev-parse", "HEAD", cwd=checkout)
+    _git("commit", "-m", "synthetic bridge v1.97.23", cwd=checkout)
+    _git("tag", "-a", "v1.97.23", "-m", "Synthetic 1.97.23", cwd=checkout)
+    v23_sha = _git("rev-parse", "HEAD", cwd=checkout)
 
-    (checkout / "VERSION").write_text("1.97.22\n", encoding="utf-8")
-    _set_package_version(checkout, "1.97.22")
+    (checkout / "VERSION").write_text("1.97.24\n", encoding="utf-8")
+    _set_package_version(checkout, "1.97.24")
     (checkout / "apps/web/FORCE_WEB_BUILD_FAIL").write_text("fail\n", encoding="utf-8")
     _git("add", "-A", cwd=checkout)
-    _git("commit", "-m", "synthetic broken bridge v1.97.22", cwd=checkout)
-    _git("tag", "-a", "v1.97.22", "-m", "Synthetic 1.97.22", cwd=checkout)
+    _git("commit", "-m", "synthetic broken bridge v1.97.24", cwd=checkout)
+    _git("tag", "-a", "v1.97.24", "-m", "Synthetic 1.97.24", cwd=checkout)
 
-    _git("checkout", "--detach", "refs/tags/v1.97.21", cwd=checkout)
+    _git("checkout", "--detach", "refs/tags/v1.97.23", cwd=checkout)
     (checkout / "services/api/pyproject.toml").write_text(
-        '[project]\nname = "trading-max-api"\nversion = "1.97.23"\nrequires-python = ">=3.12,<3.13"\n',
+        '[project]\nname = "trading-max-api"\nversion = "1.97.25"\nrequires-python = ">=3.12,<3.13"\n',
         encoding="utf-8",
     )
     (checkout / "pyproject.toml").write_text(
@@ -6854,12 +6864,12 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
             ),
             encoding="utf-8",
         )
-    (checkout / "VERSION").write_text("1.97.23\n", encoding="utf-8")
-    _set_package_version(checkout, "1.97.23")
+    (checkout / "VERSION").write_text("1.97.25\n", encoding="utf-8")
+    _set_package_version(checkout, "1.97.25")
     _git("add", "-A", cwd=checkout)
-    _git("commit", "-m", "synthetic in-place import rename v1.97.23", cwd=checkout)
-    _git("tag", "-a", "v1.97.23", "-m", "Synthetic 1.97.23", cwd=checkout)
-    v23_sha = _git("rev-parse", "HEAD", cwd=checkout)
+    _git("commit", "-m", "synthetic in-place import rename v1.97.25", cwd=checkout)
+    _git("tag", "-a", "v1.97.25", "-m", "Synthetic 1.97.25", cwd=checkout)
+    v25_sha = _git("rev-parse", "HEAD", cwd=checkout)
 
     (checkout / "hub").mkdir(exist_ok=True)
     _git("mv", "backend", "hub/backend", cwd=checkout)
@@ -6889,11 +6899,11 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
         + "!hub/backend/src/trading_max/reference/data/*.json\n",
         encoding="utf-8",
     )
-    (checkout / "VERSION").write_text("1.97.24\n", encoding="utf-8")
-    _set_package_version(checkout, "1.97.24")
+    (checkout / "VERSION").write_text("1.97.26\n", encoding="utf-8")
+    _set_package_version(checkout, "1.97.26")
     _git("add", "-A", cwd=checkout)
-    _git("commit", "-m", "synthetic misconfigured hub move v1.97.24", cwd=checkout)
-    _git("tag", "-a", "v1.97.24", "-m", "Synthetic 1.97.24", cwd=checkout)
+    _git("commit", "-m", "synthetic misconfigured hub move v1.97.26", cwd=checkout)
+    _git("tag", "-a", "v1.97.26", "-m", "Synthetic 1.97.26", cwd=checkout)
 
     (checkout / "pyproject.toml").write_text(
         (checkout / "pyproject.toml")
@@ -6909,12 +6919,12 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
         ),
         encoding="utf-8",
     )
-    (checkout / "VERSION").write_text("1.97.25\n", encoding="utf-8")
-    _set_package_version(checkout, "1.97.25")
+    (checkout / "VERSION").write_text("1.97.27\n", encoding="utf-8")
+    _set_package_version(checkout, "1.97.27")
     _git("add", "-A", cwd=checkout)
-    _git("commit", "-m", "synthetic valid hub move v1.97.25", cwd=checkout)
-    _git("tag", "-a", "v1.97.25", "-m", "Synthetic 1.97.25", cwd=checkout)
-    v25_sha = _git("rev-parse", "HEAD", cwd=checkout)
+    _git("commit", "-m", "synthetic valid hub move v1.97.27", cwd=checkout)
+    _git("tag", "-a", "v1.97.27", "-m", "Synthetic 1.97.27", cwd=checkout)
+    v27_sha = _git("rev-parse", "HEAD", cwd=checkout)
 
     _git("checkout", "-B", "main", v20_sha, cwd=checkout)
     shutil.rmtree(checkout / "hub", ignore_errors=True)
@@ -6971,7 +6981,7 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
 
         upgrade = str(checkout / "deploy/local/upgrade.sh")
         bad_hop1 = subprocess.run(
-            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.22"],
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.24"],
             cwd=checkout,
             env=env,
             capture_output=True,
@@ -6986,21 +6996,6 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
         assert web_rb == "synthetic-1.97.20"
 
         hop1 = subprocess.run(
-            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.21"],
-            cwd=checkout,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=120,
-        )
-        assert hop1.returncode == 0, hop1.stdout + hop1.stderr
-        assert _git("rev-parse", "HEAD", cwd=checkout) == v21_sha
-        ready1, web1 = _wait_ready(api_port, web_port)
-        assert ready1["status"] == "ready"
-        assert web1 == "synthetic-1.97.21"
-
-        hop2 = subprocess.run(
             ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.23"],
             cwd=checkout,
             env=env,
@@ -7009,36 +7004,15 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
             check=False,
             timeout=120,
         )
-        assert hop2.returncode == 0, hop2.stdout + hop2.stderr
+        assert hop1.returncode == 0, hop1.stdout + hop1.stderr
         assert _git("rev-parse", "HEAD", cwd=checkout) == v23_sha
-        assert (checkout / "backend/migrations/0001_initial.sql").is_file()
-        assert (checkout / "services/api/trading_max_api/__init__.py").is_file()
-        assert not (checkout / "hub").exists()
-        ready2, web2 = _wait_ready(api_port, web_port)
-        assert ready2["status"] == "ready"
-        assert web2 == "synthetic-1.97.23"
-        fg2_pid = int((state_root / "runtime/start.pid").read_text(encoding="utf-8").strip())
-        desc2, _ = _collect_descendants(fg2_pid)
-        args2 = _ps_args_for_pids([fg2_pid, *desc2])
-        assert any("-m trading_max_api" in cmd for cmd in args2), args2
-        assert not any("services.api.trading_max_api" in cmd for cmd in args2), args2
+        assert (checkout / "deploy/local/upgrade.sh").read_bytes() == bridge_upgrade_bytes
+        assert (checkout / "deploy/local/upgrade.sh").read_bytes() != released_upgrade_bytes
+        ready1, web1 = _wait_ready(api_port, web_port)
+        assert ready1["status"] == "ready"
+        assert web1 == "synthetic-1.97.23"
 
-        bad_hop3 = subprocess.run(
-            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.24"],
-            cwd=checkout,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=120,
-        )
-        assert bad_hop3.returncode != 0
-        assert _git("rev-parse", "HEAD", cwd=checkout) == v23_sha
-        ready_rb3, web_rb3 = _wait_ready(api_port, web_port)
-        assert ready_rb3["status"] == "ready"
-        assert web_rb3 == "synthetic-1.97.23"
-
-        hop3 = subprocess.run(
+        hop2 = subprocess.run(
             ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.25"],
             cwd=checkout,
             env=env,
@@ -7047,8 +7021,46 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
             check=False,
             timeout=120,
         )
-        assert hop3.returncode == 0, hop3.stdout + hop3.stderr
+        assert hop2.returncode == 0, hop2.stdout + hop2.stderr
         assert _git("rev-parse", "HEAD", cwd=checkout) == v25_sha
+        assert (checkout / "backend/migrations/0001_initial.sql").is_file()
+        assert (checkout / "services/api/trading_max_api/__init__.py").is_file()
+        assert not (checkout / "hub").exists()
+        ready2, web2 = _wait_ready(api_port, web_port)
+        assert ready2["status"] == "ready"
+        assert web2 == "synthetic-1.97.25"
+        fg2_pid = int((state_root / "runtime/start.pid").read_text(encoding="utf-8").strip())
+        desc2, _ = _collect_descendants(fg2_pid)
+        args2 = _ps_args_for_pids([fg2_pid, *desc2])
+        assert any("-m trading_max_api" in cmd for cmd in args2), args2
+        assert not any("services.api.trading_max_api" in cmd for cmd in args2), args2
+
+        bad_hop3 = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.26"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert bad_hop3.returncode != 0
+        assert _git("rev-parse", "HEAD", cwd=checkout) == v25_sha
+        ready_rb3, web_rb3 = _wait_ready(api_port, web_port)
+        assert ready_rb3["status"] == "ready"
+        assert web_rb3 == "synthetic-1.97.25"
+
+        hop3 = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.27"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert hop3.returncode == 0, hop3.stdout + hop3.stderr
+        assert _git("rev-parse", "HEAD", cwd=checkout) == v27_sha
         assert (checkout / "hub/backend/migrations/0001_initial.sql").is_file()
         assert (checkout / "hub/api/trading_max_api/__init__.py").is_file()
         assert not (checkout / "backend/migrations").exists()
@@ -7059,7 +7071,7 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
         ).is_file()
         ready3, web3 = _wait_ready(api_port, web_port)
         assert ready3["status"] == "ready"
-        assert web3 == "synthetic-1.97.25"
+        assert web3 == "synthetic-1.97.27"
     finally:
         if fg_proc.poll() is None:
             _stop_pid_tree(fg_proc.pid)
@@ -7071,8 +7083,10 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
 
 
 def test_bridge_readme_two_step_commands_are_copy_paste_valid_shell() -> None:
-    """deploy/local/README.md names v1.97.21 for hop 1 and uses a required shell variable for hop 2 without hardcoded tags or angle-bracket redirections."""
+    """deploy/local/README.md names v1.97.23 for hop 1 and uses a required shell variable for hop 2 without hardcoded tags or angle-bracket redirections."""
     readme = (ROOT / "deploy/local/README.md").read_text(encoding="utf-8")
+    assert "TRADING_MAX_APP_ROOT=/path/to/trading-max /path/to/upgrade.sh v1.97.23" in readme
+    assert "v1.97.21" not in readme
     section_match = re.search(
         r"### Upgrading across the Hub layout move\n(.*?)(?=\n## |\Z)",
         readme,
@@ -7082,7 +7096,7 @@ def test_bridge_readme_two_step_commands_are_copy_paste_valid_shell() -> None:
     section = section_match.group(1)
     bash_blocks = re.findall(r"```bash\n(.*?)```", section, flags=re.DOTALL)
     assert len(bash_blocks) >= 2
-    assert "deploy/local/upgrade.sh v1.97.21" in bash_blocks[0]
+    assert "deploy/local/upgrade.sh v1.97.23" in bash_blocks[0]
     assert "${TARGET_TAG:?" in bash_blocks[1]
     assert not re.search(r"\bv\d+\.\d+\.\d+\b", bash_blocks[1]), bash_blocks[1]
     for snippet in bash_blocks:
@@ -7790,6 +7804,8 @@ def test_bridge_cross_layout_rollback_and_recover_preserve_preexisting_target_he
         assert j1["phase"] == "rolled_back"
         assert j1["target_pi_nm_preexisted"] is True
         assert j1["target_pi_nm_created"] is False
+        assert j1["target_pi_nm_stashed"] is False
+        assert j1["target_pi_nm_stash_dir"] == ""
         assert preexisting_keep.is_file()
         assert preexisting_keep.read_text(encoding="utf-8") == "keep-preexisting-cache\n"
 
@@ -7848,8 +7864,14 @@ def test_bridge_cross_layout_rollback_and_recover_preserve_preexisting_target_he
         assert j2["phase"] == "rolled_back"
         assert j2["target_pi_nm_preexisted"] is True
         assert j2["target_pi_nm_created"] is False
+        assert j2["target_pi_nm_stashed"] is True
+        assert j2["target_pi_nm_stash_dir"] != ""
+        assert not Path(j2["target_pi_nm_stash_dir"]).exists()
         assert preexisting_keep.is_file()
         assert preexisting_keep.read_text(encoding="utf-8") == "keep-preexisting-cache\n"
+        assert not (
+            checkout / "hub/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works"
+        ).exists()
 
         shutil.rmtree(checkout / "hub")
         exclude_file.write_text(exclude_orig, encoding="utf-8")
@@ -7870,6 +7892,8 @@ def test_bridge_cross_layout_rollback_and_recover_preserve_preexisting_target_he
         assert j3["phase"] == "rolled_back"
         assert j3["target_pi_nm_preexisted"] is False
         assert j3["target_pi_nm_created"] is True
+        assert j3["target_pi_nm_stashed"] is False
+        assert j3["target_pi_nm_stash_dir"] == ""
         assert not (checkout / "hub/backend/src/trading_max/synthesis/_pi/node_modules").exists()
     finally:
         uv_path.write_text(orig_uv, encoding="utf-8")
@@ -7880,3 +7904,341 @@ def test_bridge_cross_layout_rollback_and_recover_preserve_preexisting_target_he
         force_web_fail.unlink(missing_ok=True)
         exclude_file.write_text(exclude_orig, encoding="utf-8")
         shutil.rmtree(checkout / "hub", ignore_errors=True)
+
+
+def test_bridge_cross_layout_real_offline_npm_ci_preserves_preexisting_target_helper(
+    upgrade_env: dict,
+) -> None:
+    """Real forced-offline npm ci wipes node_modules, so stashing restores preexisting target helper on rollback/--recover and deletes the stash on success."""
+    real_npm = shutil.which("npm")
+    assert real_npm is not None, "real npm executable is required"
+    real_npm_dir = str(Path(real_npm).parent)
+
+    checkout = upgrade_env["checkout"]
+    bin_dir = upgrade_env["bin_dir"]
+    tmp_path = upgrade_env["tmp_path"]
+    env = upgrade_env["env"]
+    upgrade = str(checkout / "deploy/local/upgrade.sh")
+
+    _create_hub_layout_tags(checkout, bin_dir, env)
+    orig_head = _git("rev-parse", "HEAD", cwd=checkout)
+    branch_probe = subprocess.run(
+        [GIT, "symbolic-ref", "--quiet", "--short", "HEAD"],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    orig_branch = branch_probe.stdout.strip() if branch_probe.returncode == 0 else ""
+
+    _git("checkout", "--detach", "refs/tags/v1.97.22", cwd=checkout)
+    hub_pi_dir = checkout / "hub/backend/src/trading_max/synthesis/_pi"
+    vendor_dir = hub_pi_dir / "vendor"
+    vendor_dir.mkdir(parents=True, exist_ok=True)
+    tgz_path = vendor_dir / "pi-ai-0.0.1.tgz"
+    pkg_bytes = json.dumps(
+        {
+            "name": "@earendil-works/pi-ai",
+            "version": "0.0.1-synthetic-offline",
+            "main": "index.js",
+        },
+        indent=2,
+    ).encode("utf-8")
+    index_bytes = b"export const syntheticOffline = true;\n"
+    with tarfile.open(tgz_path, "w:gz") as tf:
+        for arcname, data in (
+            ("package/package.json", pkg_bytes),
+            ("package/index.js", index_bytes),
+        ):
+            info = tarfile.TarInfo(name=arcname)
+            info.size = len(data)
+            info.mode = 0o644
+            tf.addfile(info, io.BytesIO(data))
+
+    integrity = "sha512-" + base64.b64encode(hashlib.sha512(tgz_path.read_bytes()).digest()).decode(
+        "ascii"
+    )
+    (hub_pi_dir / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "@trading-max/chatgpt-device-login",
+                "private": True,
+                "type": "module",
+                "engines": {"node": ">=22.19.0"},
+                "dependencies": {"@earendil-works/pi-ai": "file:./vendor/pi-ai-0.0.1.tgz"},
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (hub_pi_dir / "package-lock.json").write_text(
+        json.dumps(
+            {
+                "name": "@trading-max/chatgpt-device-login",
+                "lockfileVersion": 3,
+                "requires": True,
+                "packages": {
+                    "": {
+                        "name": "@trading-max/chatgpt-device-login",
+                        "dependencies": {"@earendil-works/pi-ai": "file:./vendor/pi-ai-0.0.1.tgz"},
+                        "engines": {"node": ">=22.19.0"},
+                    },
+                    "node_modules/@earendil-works/pi-ai": {
+                        "version": "0.0.1-synthetic-offline",
+                        "resolved": "file:vendor/pi-ai-0.0.1.tgz",
+                        "integrity": integrity,
+                    },
+                },
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (checkout / "VERSION").write_text("1.97.26\n", encoding="utf-8")
+    _set_package_version(checkout, "1.97.26")
+    _git("add", "-A", cwd=checkout)
+    _git("commit", "-m", "synthetic hub offline npm ci v1.97.26", cwd=checkout)
+    _git("tag", "-a", "v1.97.26", "-m", "Synthetic 1.97.26", cwd=checkout)
+
+    if orig_branch:
+        _git("checkout", "-B", orig_branch, orig_head, cwd=checkout)
+    else:
+        _git("checkout", "--detach", orig_head, cwd=checkout)
+    shutil.rmtree(checkout / "hub", ignore_errors=True)
+    subprocess.run(
+        [str(bin_dir / "npm"), "run", "oauth:install"],
+        cwd=checkout,
+        env=env,
+        check=True,
+        timeout=30,
+    )
+
+    exclude_file = checkout / ".git/info/exclude"
+    exclude_orig = exclude_file.read_text(encoding="utf-8")
+    exclude_file.write_text(exclude_orig + "\nhub/\n", encoding="utf-8")
+
+    preexisting_keep = (
+        checkout / "hub/backend/src/trading_max/synthesis/_pi/node_modules/preexisting/keep.txt"
+    )
+    preexisting_keep.parent.mkdir(parents=True, exist_ok=True)
+    preexisting_keep.write_text("keep-preexisting-cache\n", encoding="utf-8")
+
+    npm_path = bin_dir / "npm"
+    orig_npm = npm_path.read_text(encoding="utf-8")
+    npm_cache_dir = tmp_path / "offline-npm-cache"
+    observe_path = tmp_path / "build-observation.json"
+    force_web_fail = tmp_path / "REAL_NPM_FAIL_WEB_BUILD"
+    pause_build = tmp_path / "REAL_NPM_PAUSE_WEB_BUILD"
+    build_paused = tmp_path / "REAL_NPM_WEB_BUILD_PAUSED"
+
+    oauth_block_old = (
+        "if args == ['run', 'oauth:install']:\n"
+        "    if (CHECKOUT / 'FORCE_OAUTH_FAIL').exists():\n"
+        "        print('forced oauth install failure', file=sys.stderr)\n"
+        "        raise SystemExit(1)\n"
+        "    root_pkg = json.loads((CHECKOUT / 'package.json').read_text(encoding='utf-8'))\n"
+        "    script_cmd = str((root_pkg.get('scripts') or {}).get('oauth:install') or '')\n"
+        "    toks = shlex.split(script_cmd)\n"
+        "    prefix_rel = ''\n"
+        "    for i, tok in enumerate(toks):\n"
+        "        if tok == '--prefix' and i + 1 < len(toks):\n"
+        "            prefix_rel = toks[i + 1]\n"
+        "            break\n"
+        "        if tok.startswith('--prefix='):\n"
+        "            prefix_rel = tok.split('=', 1)[1]\n"
+        "            break\n"
+        "    if not prefix_rel or not (CHECKOUT / prefix_rel / 'package.json').is_file():\n"
+        "        print(f'invalid oauth:install prefix: {prefix_rel!r}', file=sys.stderr)\n"
+        "        raise SystemExit(1)\n"
+        "    pkg = CHECKOUT / prefix_rel / 'node_modules/@earendil-works/pi-ai/package.json'\n"
+        "    pkg.parent.mkdir(parents=True, exist_ok=True)\n"
+        "    pkg.write_text(json.dumps({'version': 'synthetic'}), encoding='utf-8')\n"
+        "    raise SystemExit(0)\n"
+    )
+    assert oauth_block_old in orig_npm
+    oauth_block_new = (
+        "if args == ['run', 'oauth:install']:\n"
+        "    if (CHECKOUT / 'FORCE_OAUTH_FAIL').exists():\n"
+        "        print('forced oauth install failure', file=sys.stderr)\n"
+        "        raise SystemExit(1)\n"
+        "    import os, subprocess\n"
+        "    clean_parts = [p for p in os.environ.get('PATH', '').split(os.pathsep) if p and p != "
+        f"{str(bin_dir)!r}]\n"
+        "    real_env = {\n"
+        "        **os.environ,\n"
+        f"        'PATH': {real_npm_dir!r} + (os.pathsep + os.pathsep.join(clean_parts) if clean_parts else ''),\n"
+        "        'npm_config_offline': 'true',\n"
+        "        'npm_config_prefer_offline': 'true',\n"
+        f"        'npm_config_cache': {str(npm_cache_dir)!r},\n"
+        "        'npm_config_registry': 'http://127.0.0.1:9',\n"
+        "        'npm_config_update_notifier': 'false',\n"
+        "    }\n"
+        f"    res = subprocess.run([{real_npm!r}, 'run', 'oauth:install'], cwd=CHECKOUT, env=real_env, check=False)\n"
+        "    raise SystemExit(res.returncode)\n"
+    )
+    build_hook = (
+        "if 'build' in args:\n"
+        "    _installed_pkg = CHECKOUT / 'hub/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json'\n"
+        "    _target_keep = CHECKOUT / 'hub/backend/src/trading_max/synthesis/_pi/node_modules/preexisting/keep.txt'\n"
+        "    _jpath = CHECKOUT / '.git/trading-max-upgrade-journal.json'\n"
+        "    _jdata = json.loads(_jpath.read_text(encoding='utf-8')) if _jpath.is_file() else {}\n"
+        "    _sdir = str(_jdata.get('target_pi_nm_stash_dir') or '')\n"
+        "    _skeep = (Path(_sdir) / 'node_modules/preexisting/keep.txt') if _sdir else None\n"
+        f"    Path({str(observe_path)!r}).write_text(json.dumps({{\n"
+        "        'installed_pkg_exists': _installed_pkg.is_file(),\n"
+        "        'installed_pkg_version': json.loads(_installed_pkg.read_text(encoding='utf-8')).get('version') if _installed_pkg.is_file() else None,\n"
+        "        'target_keep_exists': _target_keep.exists(),\n"
+        "        'journal_stashed': _jdata.get('target_pi_nm_stashed'),\n"
+        "        'journal_stash_dir': _sdir,\n"
+        "        'stash_keep_text': _skeep.read_text(encoding='utf-8') if (_skeep and _skeep.is_file()) else None,\n"
+        "    }), encoding='utf-8')\n"
+        f"    if Path({str(pause_build)!r}).exists():\n"
+        f"        Path({str(build_paused)!r}).write_text('1', encoding='utf-8')\n"
+        "        __import__('time').sleep(60)\n"
+        f"    if Path({str(force_web_fail)!r}).exists():\n"
+        f"        Path({str(force_web_fail)!r}).unlink()\n"
+        "        print('forced web build failure after real offline npm ci', file=sys.stderr)\n"
+        "        raise SystemExit(1)\n"
+    )
+    patched_npm = orig_npm.replace(oauth_block_old, oauth_block_new, 1).replace(
+        "if 'build' in args:\n", build_hook, 1
+    )
+    assert patched_npm != orig_npm
+
+    try:
+        npm_path.write_text(patched_npm, encoding="utf-8")
+
+        force_web_fail.write_text("1", encoding="utf-8")
+        res_fail = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.26"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert res_fail.returncode != 0
+        assert observe_path.is_file(), res_fail.stdout + res_fail.stderr
+        obs1 = json.loads(observe_path.read_text(encoding="utf-8"))
+        assert obs1["installed_pkg_exists"] is True
+        assert obs1["installed_pkg_version"] == "0.0.1-synthetic-offline"
+        assert obs1["target_keep_exists"] is False
+        assert obs1["journal_stashed"] is True
+        assert obs1["journal_stash_dir"] != ""
+        assert obs1["stash_keep_text"] == "keep-preexisting-cache\n"
+
+        j1 = json.loads(
+            (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+        )
+        assert j1["phase"] == "rolled_back"
+        assert j1["target_pi_nm_preexisted"] is True
+        assert j1["target_pi_nm_created"] is False
+        assert j1["target_pi_nm_stashed"] is True
+        assert j1["target_pi_nm_stash_dir"] == obs1["journal_stash_dir"]
+        assert not Path(j1["target_pi_nm_stash_dir"]).exists()
+        assert _git("rev-parse", "HEAD", cwd=checkout) == orig_head
+        assert preexisting_keep.is_file()
+        assert preexisting_keep.read_text(encoding="utf-8") == "keep-preexisting-cache\n"
+        assert not (
+            checkout / "hub/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works"
+        ).exists()
+
+        observe_path.unlink(missing_ok=True)
+        pause_build.write_text("1", encoding="utf-8")
+        proc = subprocess.Popen(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.26"],
+            cwd=checkout,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        try:
+            deadline = time.monotonic() + 45.0
+            while time.monotonic() < deadline and not build_paused.is_file():
+                assert proc.poll() is None, "upgrade exited before pausing in web build"
+                time.sleep(0.1)
+            assert build_paused.is_file()
+            os.kill(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=15)
+        finally:
+            if proc.poll() is None:
+                _stop_pid_tree(proc.pid)
+        pause_build.unlink(missing_ok=True)
+        build_paused.unlink(missing_ok=True)
+        time.sleep(0.5)
+
+        obs2 = json.loads(observe_path.read_text(encoding="utf-8"))
+        assert obs2["installed_pkg_exists"] is True
+        assert obs2["installed_pkg_version"] == "0.0.1-synthetic-offline"
+        assert obs2["target_keep_exists"] is False
+        assert obs2["journal_stashed"] is True
+        assert obs2["stash_keep_text"] == "keep-preexisting-cache\n"
+
+        rec_res = subprocess.run(
+            ["/bin/bash", upgrade, "--recover"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert rec_res.returncode == 0, rec_res.stdout + rec_res.stderr
+        j2 = json.loads(
+            (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+        )
+        assert j2["phase"] == "rolled_back"
+        assert j2["target_pi_nm_preexisted"] is True
+        assert j2["target_pi_nm_created"] is False
+        assert j2["target_pi_nm_stashed"] is True
+        assert j2["target_pi_nm_stash_dir"] == obs2["journal_stash_dir"]
+        assert not Path(j2["target_pi_nm_stash_dir"]).exists()
+        assert preexisting_keep.is_file()
+        assert preexisting_keep.read_text(encoding="utf-8") == "keep-preexisting-cache\n"
+        assert not (
+            checkout / "hub/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works"
+        ).exists()
+
+        observe_path.unlink(missing_ok=True)
+        res_ok = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.26"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert res_ok.returncode == 0, res_ok.stdout + res_ok.stderr
+        j3 = json.loads(
+            (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+        )
+        assert j3["phase"] == "completed"
+        assert j3["target_pi_nm_preexisted"] is True
+        assert j3["target_pi_nm_created"] is False
+        assert j3["target_pi_nm_stashed"] is True
+        assert j3["target_pi_nm_stash_dir"] != ""
+        assert not Path(j3["target_pi_nm_stash_dir"]).exists()
+        installed_pkg = (
+            checkout
+            / "hub/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json"
+        )
+        assert installed_pkg.is_file()
+        assert (
+            json.loads(installed_pkg.read_text(encoding="utf-8"))["version"]
+            == "0.0.1-synthetic-offline"
+        )
+        assert not preexisting_keep.exists()
+        assert not (checkout / "backend/src/trading_max/synthesis/_pi/node_modules").exists()
+    finally:
+        npm_path.write_text(orig_npm, encoding="utf-8")
+        observe_path.unlink(missing_ok=True)
+        force_web_fail.unlink(missing_ok=True)
+        pause_build.unlink(missing_ok=True)
+        build_paused.unlink(missing_ok=True)
+        exclude_file.write_text(exclude_orig, encoding="utf-8")
