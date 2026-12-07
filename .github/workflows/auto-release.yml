@@ -17,7 +17,7 @@ jobs:
   release:
     name: Tag and dispatch release
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Wait for protected main checks
         if: github.event_name == 'push'
@@ -33,7 +33,7 @@ jobs:
             "Dependency audit"
             "Migration and deployment contracts"
           )
-          deadline=$((SECONDS + 900))
+          deadline=$((SECONDS + 1800))
           while true; do
             runs="$(gh api \
               "repos/${GITHUB_REPOSITORY}/commits/${COMMIT_SHA}/check-runs?per_page=100")"

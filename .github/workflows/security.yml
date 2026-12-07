@@ -53,6 +53,12 @@ jobs:
           python -m pip install --disable-pip-version-check pip-audit
           uv export --all-packages --no-dev --no-emit-workspace --frozen > "$RUNNER_TEMP/python-audit-requirements.txt"
           pip-audit --requirement "$RUNNER_TEMP/python-audit-requirements.txt"
+      - name: Audit admin Python dependencies
+        run: |
+          set -euo pipefail
+          uv lock --check --project admin
+          uv export --project admin --all-groups --no-emit-project --locked > "$RUNNER_TEMP/admin-audit-requirements.txt"
+          pip-audit --requirement "$RUNNER_TEMP/admin-audit-requirements.txt"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22

@@ -199,6 +199,71 @@ jobs:
           npm run build -- --analyze
           npm run check:initial-bundle
 
+  admin:
+    name: Admin (isolated)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Sync, test, and verify admin isolation
+        run: |
+          set -euo pipefail
+          admin_dir="$(cd admin && pwd -P)"
+          member_paths="$(uv workspace list --paths)"
+          while IFS= read -r member_path; do
+            [ -n "$member_path" ] || continue
+            resolved="$(cd "$member_path" && pwd -P)"
+            case "$resolved" in
+              "$admin_dir"|"$admin_dir"/*)
+                echo "root uv workspace must not include admin: $resolved" >&2
+                exit 1
+                ;;
+            esac
+          done <<< "$member_paths"
+          member_names="$(uv workspace list)"
+          if grep -Fxq "trading-max-admin" <<< "$member_names"; then
+            echo "root uv workspace must not include trading-max-admin" >&2
+            exit 1
+          fi
+          admin_workspace_raw="$(uv workspace dir --project admin)"
+          admin_workspace="$(cd "$admin_workspace_raw" && pwd -P)"
+          if [ "$admin_workspace" != "$admin_dir" ]; then
+            echo "admin must resolve as its own uv workspace root, got: $admin_workspace" >&2
+            exit 1
+          fi
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "$workdir"' EXIT
+          cp -R admin "$workdir/admin"
+          rm -rf "$workdir/admin/.venv"
+          cd "$workdir"
+          uv lock --check --project admin
+          uv sync --locked --project admin
+          uv run --no-sync --project admin ruff check admin
+          uv run --no-sync --project admin ruff format --check admin
+          uv run --no-sync --project admin pytest admin/tests
+          uv run --no-sync --project admin python - <<'PY'
+          import importlib.util
+
+          for forbidden in ("trading_max", "trading_max_api"):
+              try:
+                  __import__(forbidden)
+              except ModuleNotFoundError:
+                  pass
+              else:
+                  raise SystemExit(
+                      f"unexpectedly imported {forbidden} in isolated admin environment"
+                  )
+              assert importlib.util.find_spec(forbidden) is None, forbidden
+          PY
+
   operations:
     name: Migration and deployment contracts
     needs: changes

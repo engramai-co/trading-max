@@ -10,6 +10,16 @@ updates:
       python-dependencies:
         patterns: ["*"]
     open-pull-requests-limit: 5
+  - package-ecosystem: uv
+    directory: /admin
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      admin-dependencies:
+        patterns: ["*"]
+    open-pull-requests-limit: 5
   - package-ecosystem: npm
     directory: /apps/web
     schedule:

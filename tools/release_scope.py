@@ -14,8 +14,12 @@ VERSION_SURFACES = {
     "backend/pyproject.toml",
     "backend/src/trading_max/__init__.py",
     "contracts/openapi.json",
+    "hub/api/pyproject.toml",
+    "hub/backend/pyproject.toml",
+    "hub/backend/src/trading_max/__init__.py",
     "package.json",
     "pyproject.toml",
+    "services/api/pyproject.toml",
     "uv.lock",
 }
 
@@ -26,9 +30,13 @@ NON_PRODUCT_PREFIXES = (
     ".cursor/",
     ".github/",
     ".impeccable/",
+    "admin/",
+    "apps/ios/",
     "backend/tests/",
     "design-system/",
     "docs/",
+    "hub/api/tests/",
+    "hub/backend/tests/",
     "research_",
     "services/api/tests/",
     "tools/",
@@ -36,6 +44,7 @@ NON_PRODUCT_PREFIXES = (
 
 NON_PRODUCT_FILES = {
     ".editorconfig",
+    ".git-blame-ignore-revs",
     ".gitattributes",
     ".gitignore",
     "AGENTS.md",
@@ -96,11 +105,20 @@ def normalize_version_surface(path: str, content: str) -> object:
         payload["version"] = "<VERSION>"
         payload["packages"][""]["version"] = "<VERSION>"
         return payload
-    if path in {"pyproject.toml", "backend/pyproject.toml"}:
+    if path in {
+        "pyproject.toml",
+        "backend/pyproject.toml",
+        "hub/backend/pyproject.toml",
+        "hub/api/pyproject.toml",
+        "services/api/pyproject.toml",
+    }:
         payload = tomllib.loads(content)
         payload["project"]["version"] = "<VERSION>"
         return payload
-    if path == "backend/src/trading_max/__init__.py":
+    if path in {
+        "backend/src/trading_max/__init__.py",
+        "hub/backend/src/trading_max/__init__.py",
+    }:
         return re.sub(
             r'(?m)^__version__\s*=\s*"[^"]+"$',
             '__version__ = "<VERSION>"',
@@ -113,7 +131,11 @@ def normalize_version_surface(path: str, content: str) -> object:
     if path == "uv.lock":
         payload = tomllib.loads(content)
         for package in payload.get("package", []):
-            if package.get("name") in {"trading-max", "trading-max-backend"}:
+            if package.get("name") in {
+                "trading-max",
+                "trading-max-backend",
+                "trading-max-api",
+            }:
                 package["version"] = "<VERSION>"
         return payload
     raise ValueError(f"not a known version surface: {path}")

@@ -17,9 +17,16 @@ ALLOWED_BINARY_PREFIXES = (
     "docs/assets/",
 )
 ALLOWED_BINARY_PATHS = {"apps/desktop/src-tauri/icons/icon.png"}
+ALLOWED_IOS_ASSET_SUFFIXES = {".png"}
 ALLOWED_DATA_PREFIXES = ("backend/src/trading_max/reference/data/",)
+ALLOWED_HUB_JSON_DATA_PREFIXES = ("hub/backend/src/trading_max/reference/data/",)
+ALLOWED_ENV_EXAMPLE_PATHS = {
+    ".env.example",
+    "admin/.env.example",
+}
 BLOCKED_ROOTS = (".impeccable/critique/", ".impeccable/live/", "docs/handoffs/")
 BLOCKED_COMPONENTS = {
+    "DerivedData",
     "backups",
     "cache",
     "data",
@@ -29,6 +36,12 @@ BLOCKED_COMPONENTS = {
     "runtime",
     "snapshots",
     "tmp",
+    "xcuserdata",
+}
+BLOCKED_SIGNING_SUFFIXES = {
+    ".cer",
+    ".mobileprovision",
+    ".p12",
 }
 BLOCKED_SUFFIXES = {
     ".csv",
@@ -82,10 +95,21 @@ def historical_paths() -> set[str]:
     return {path for path in output.split("\0") if path}
 
 
+def is_allowed_ios_asset(path: str) -> bool:
+    pure_path = PurePosixPath(path)
+    return (
+        path.startswith("apps/ios/")
+        and "Assets.xcassets" in pure_path.parts
+        and pure_path.suffix.lower() in ALLOWED_IOS_ASSET_SUFFIXES
+    )
+
+
 def path_violations() -> list[str]:
     failures: list[str] = []
     for path in sorted(historical_paths()):
-        if path == ".env.example":
+        pure_path = PurePosixPath(path)
+        suffix = pure_path.suffix.lower()
+        if path in ALLOWED_ENV_EXAMPLE_PATHS:
             continue
         if path == ".env" or path.startswith(".env.") or "/.env" in path:
             failures.append(f"{path}: environment file exists in history")
@@ -93,17 +117,23 @@ def path_violations() -> list[str]:
         if path.startswith(BLOCKED_ROOTS):
             failures.append(f"{path}: private legacy research exists in history")
             continue
+        if suffix in BLOCKED_SIGNING_SUFFIXES:
+            failures.append(f"{path}: signing material exists in history")
+            continue
         if path.startswith(ALLOWED_DATA_PREFIXES):
+            continue
+        if path.startswith(ALLOWED_HUB_JSON_DATA_PREFIXES) and suffix == ".json":
             continue
         if path == "apps/web/app/api/backend/snapshots/[runId]/events/upcoming/route.ts":
             continue
-        if any(component in BLOCKED_COMPONENTS for component in PurePosixPath(path).parts):
+        if any(component in BLOCKED_COMPONENTS for component in pure_path.parts):
             failures.append(f"{path}: runtime or generated material exists in history")
             continue
         if (
-            PurePosixPath(path).suffix.lower() in BLOCKED_SUFFIXES
+            suffix in BLOCKED_SUFFIXES
             and not path.startswith(ALLOWED_BINARY_PREFIXES)
             and path not in ALLOWED_BINARY_PATHS
+            and not is_allowed_ios_asset(path)
         ):
             failures.append(f"{path}: binary or data artifact exists in history")
     return failures

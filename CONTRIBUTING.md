@@ -60,7 +60,7 @@ Product changes require:
 2. aligning Python packages, npm packages/locks, `backend/src/trading_max/__init__.py` `__version__` and `contracts/openapi.json` with `VERSION`;
 3. adding a dated `CHANGELOG.md` entry for that version.
 
-Documentation, screenshots, repository metadata, CI tooling and test-only changes keep `VERSION` unchanged (`tools/release_scope.py` classifies non-product paths and treats unknown paths as product changes). Exceptions:
+Documentation, screenshots, repository metadata, CI tooling, test-only changes and independent `admin/` or `apps/ios/` deliverables keep `VERSION` unchanged (`tools/release_scope.py` classifies non-product paths and treats unknown paths as product changes). Exceptions:
 
 - `hotfix:no-release` label: urgent regression fix keeping version surfaces unchanged, adding categorized notes under `Unreleased`.
 - `release:documentation` label: maintainer-selected substantial `README.md` or `docs/` milestone with zero product changes, one `PATCH` increment, aligned version surfaces and dated `CHANGELOG.md` notes (cannot combine with `hotfix:no-release`).
@@ -100,6 +100,18 @@ Public release maintainers also run:
 ```bash
 uv run python tools/check_release_readiness.py --public
 uv run python tools/check_public_history.py
+```
+
+### Admin checks
+
+`admin/` maintains its own `pyproject.toml` and `uv.lock` outside the root workspace:
+
+```bash
+uv lock --check --project admin
+uv sync --locked --project admin
+uv run --no-sync --project admin ruff check admin
+uv run --no-sync --project admin ruff format --check admin
+uv run --no-sync --project admin pytest admin/tests
 ```
 
 Frontend dependency audit: `npm --prefix apps/web run audit:dependencies`. It temporarily allows dev-only [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) (`picomatch`, no patched release) until `2026-12-18T00:00:00Z`; production dependencies and all other high/critical advisories still fail. Lint regression tests also verify the pinned [braces depth-limit patch](https://github.com/micromatch/braces/pull/72).

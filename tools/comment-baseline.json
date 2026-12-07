@@ -47,6 +47,5 @@
   "tools/assistant_eval_chat.py": 1,
   "tools/check_documentation.py": 1,
   "tools/check_public_history.py": 1,
-  "tools/check_release_scope.py": 2,
   "tools/check_repository_hygiene.py": 1
 }
