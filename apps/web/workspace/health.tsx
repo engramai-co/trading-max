@@ -412,7 +412,6 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
             </div>
             {heroIssue && why(heroIssue,heroIssue==="stale" ? t("快照未更新","Stale snapshot") : scopes.find(item=>item.value===lastFailed.scope)?.label ?? t("更新失败","Update failure"),"hero:")}
             {!diagnosis && <PageInspection role="diagnosis" object={t("数据状态","Data status")} />}
-            {/* Ready and fresh is the normal state: the heading says it, no tag repeats it. */}
             {!(tone === "ready" && !stale) && (
               <Tag tone={tone === "setup" ? "neutral" : "warn"}>
                 {stale && tone === "running"

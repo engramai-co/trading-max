@@ -23,8 +23,6 @@ export type TimelineLayer = {
   markers?: Array<{ date: string; name: string }>;
 };
 
-/** Daily views normally plot the day's last reading. Include an intraday
- * drawdown observation before that reading so every layer shares its cursor. */
 export function includeDailyMarkers(calendar: CalendarTimeline, dates: string[], layers: TimelineLayer[]): CalendarTimeline {
   if (calendar.categories[0]?.includes("T")) return calendar;
   const selected = new Set(calendar.rowIndexes);
@@ -47,12 +45,10 @@ export function includeDailyMarkers(calendar: CalendarTimeline, dates: string[],
   return result;
 }
 
-/** The stroke a timeline line is drawn with; reading keys and cursor dots use the same colour. */
 export function timelineLineColour(colours: ChartColours, layer: number, index: number, line: Pick<ChartLine, "colour">) {
   return colours[line.colour ?? (layer === 0 && index === 0 ? "brand" : index === 0 ? "text" : "axis")];
 }
 
-/** Width and dash pattern for a timeline line, shared by ECharts primary and observed strokes. */
 export function timelineLineStyle(line: Pick<ChartLine, "dashed" | "dash">) {
   return {
     width: line.dash || line.dashed ? 1.5 : 2,
@@ -62,10 +58,8 @@ export function timelineLineStyle(line: Pick<ChartLine, "dashed" | "dash">) {
 
 export type TimelineOptions = {
   display?: TimelineDisplay;
-  /** Which observations were reconstructed; they are drawn dashed. */
   estimated?: boolean[];
   moneyLayout?: ReturnType<typeof moneyTimelineLayout>;
-  /** The canvas height of a single-layer chart. A short chart shrinks its plot to keep its axis labels inside. */
   plotHeight?: number;
   plotWidth?: number;
 };
@@ -84,8 +78,6 @@ export function timelineOption(
   const rowAt = (position: number) => calendar ? calendar.rowIndexes[position] ?? -1 : timestampRows?.get(position) ?? -1;
   const hasEstimates = estimated?.some(Boolean) ?? false;
   const labels = calendar && display ? timelineLabels(calendar.categories, display) : undefined;
-  // Keep every date candidate: resampling an eight-label subset to five
-  // produces uneven 2/2/1/2 strides at the compact breakpoint.
   const calendarAxis = calendar ? labels ? {
     type: "value" as const,
     min: 0,
@@ -99,8 +91,6 @@ export function timelineOption(
     if (labels) return labels.ticks(count);
     const ticks = calendarAxis?.axisLabel.customValues;
     if (!ticks || ticks.length <= count) return ticks;
-    // Space labels evenly along the axis, then snap each to the nearest new
-    // date. Days with many intraday points would otherwise crowd neighbours.
     const first = ticks[0];
     const span = ticks[ticks.length - 1] - first;
     const picked = new Set<number>();
@@ -122,7 +112,6 @@ export function timelineOption(
     axisLabel: { formatter: (value: string | number) => formatDay(typeof value === "string" ? Date.parse(value) : value) },
   };
   const top = (index: number) => moneyLayout?.grids[index]?.top ?? (index === 0 ? 32 : 292 + (index - 1) * 196);
-  // Below a single plot: one line of dates, or two where a label also names its year.
   const years = new Set(times.filter(Number.isFinite).map((time) => new Date(time).getUTCFullYear()));
   const singleHeight = plotHeight && layers.length === 1
     ? Math.min(210, plotHeight - top(0) - (years.size > 1 ? 44 : 30))
@@ -138,8 +127,6 @@ export function timelineOption(
   };
   return {
     useUTC: true,
-    // ECharts evaluates these against the chart container and re-applies them
-    // on resize. The default restores up to eight labels when the panel widens.
     media: [
       { query: { maxWidth: 820 }, option: axisDensity(5) },
       { query: { maxWidth: 540 }, option: axisDensity(4) },
@@ -153,7 +140,6 @@ export function timelineOption(
       top: top(index),
       height: moneyLayout?.grids[index]?.height ?? (index === 0 ? singleHeight : 150),
     })),
-    // Money pane labels are HTML; the return comparison still labels its lower plot here.
     graphic: moneyLayout ? [] : layers.slice(1).map((layer, index) => ({
       type: "text",
       left: 0,
@@ -188,8 +174,6 @@ export function timelineOption(
           return year ? `{date|${date}}\n{year|${year}}` : `{date|${date}}`;
         },
         rich: {
-          // Side padding makes touching labels count as overlapping, so the
-          // month-start tick next to a weekly tick is hidden instead of fused.
           date: { color: colours.axis, fontSize: 12, lineHeight: 18, padding: [0, 6] },
           year: { color: colours.axis, fontSize: 12, lineHeight: 18 },
         },
@@ -241,7 +225,6 @@ export function timelineOption(
           return position < 0 ? [] : [{ coord: [position, line.values[row]!], name }];
         });
         const markPositions = new Set(markPoints.map(({ coord }) => coord[0]));
-        // The same genuine observation anchors both the visible stroke and the marker.
         const plotCalendar = calendar && markPositions.size ? {
           ...calendar,
           anchors: calendar.rowIndexes.map((_, position) => markPositions.has(position) || !!calendar.anchors?.[position]),
@@ -259,8 +242,6 @@ export function timelineOption(
           name: `${layer.label} · ${line.name}`,
           xAxisIndex: axis,
           yAxisIndex: axis,
-          // Keep a complete semantic series for keyboard, touch and hover.
-          // Source-specific strokes below are visual only.
           data,
           z: 3,
           connectNulls: false,
@@ -292,8 +273,6 @@ export function timelineOption(
             data: [{ yAxis: 0 }],
           } : undefined,
         } satisfies SeriesOption;
-        // Fill is a quiet visual silhouette. The solid/dashed strokes retain
-        // observation boundaries; the fill never supplies hover values or rows.
         const area = line.area && line.values.filter((v) => v != null).length >= 3 ? [{
           id: `history-area:${axis}:${index}`,
           type: "line" as const,
@@ -305,7 +284,6 @@ export function timelineOption(
           tooltip: { show: false },
           symbol: "none",
           showSymbol: false,
-          // Only the dotted connector crosses a gap.
           connectNulls: false,
           step: line.step,
           lineStyle: { width: 0, opacity: 0 },
@@ -328,7 +306,6 @@ export function timelineOption(
           data: strokes.observed,
           lineStyle: { color: colour, ...stroke },
         } satisfies SeriesOption] : [];
-        // A lone reconstructed point has no visible dashed stroke.
         const reconstructed = strokes.reconstructed.some((point, index, points) =>
           point.value[1] != null && points[index - 1]?.value[1] != null,
         ) ? [{

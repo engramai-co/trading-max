@@ -87,7 +87,6 @@ import { useCompactRecords } from "./holdings-layout";
 import { useEvidenceTime } from "./etf-reading";
 import { accountName, useWorkspaceProfile } from "./profile";
 
-/** Coverage below this is named; above it the page stays quiet. */
 const COVERAGE_FLOOR = 0.98;
 const PHONE_PAGE_SIZE = 25;
 const DESKTOP_PAGE_SIZE = 100;
@@ -103,7 +102,6 @@ function CompanyInstrument({ ticker, name }: { ticker: string; name: string }) {
   return (
     <div className="mx-instrument mx-instrument-small">
       <span className={"mx-monogram mx-exposure-logo relative isolate " + companyLogoClass} aria-hidden="true">
-        {/* The existing logo endpoint serves a plain lazy image for each record. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {showLogo && <img key={ticker} className="invisible absolute inset-0 data-[loaded]:visible" src={companyLogoSrc(ticker)} alt="" loading="lazy" decoding="async"
           onLoad={event => { event.currentTarget.dataset.loaded = ""; }} />}
@@ -206,7 +204,6 @@ const MobileHoldingCard = memo(function MobileHoldingCard({
   );
 });
 
-// Leave room for input and the browser's remaining style/paint work.
 const BATCH_BUDGET_MS = 4;
 const MAX_TABLE_BATCH_ROWS = 12;
 const MAX_CARD_BATCH_ROWS = 48;
@@ -222,7 +219,6 @@ function scheduleCompanyWork(work: () => void) {
   const run = () => {
     void yieldToMain().then(() => { if (!cancelled) work(); });
   };
-  // A frame boundary leaves the browser time to paint and process input.
   const hidden = document.hidden;
   const frame = hidden ? undefined : requestAnimationFrame(run);
   const timer = hidden ? setTimeout(run, 0) : undefined;
@@ -250,7 +246,6 @@ class KeepCompanyFocus extends Component<{ records: RefObject<HTMLElement | null
     const records = this.props.records.current;
     const button = active.button.isConnected && !active.button.closest("[data-company-inactive]") ? active.button
       : active.key && records ? companyButton(records, active.key) : undefined;
-    // A reorder can move the same company to a different row group.
     button?.focus({ preventScroll: true });
     button?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
@@ -301,8 +296,6 @@ function useCompanyRowGroups(
     let remaining = count;
     const visibleRows = [];
     for (const [index, group] of rows.entries()) {
-      // Stable desktop row groups avoid invalidating the table's last-group
-      // styles every time an existing group fills and another is appended.
       if (remaining <= 0 && !keepEmptyGroups) break;
       const visibleCount = Math.min(remaining, group.length);
       visibleRows.push(<CompanyRowGroup key={index} rows={group} count={visibleCount} phone={phone}
@@ -345,8 +338,6 @@ const CompanyResultView = memo(function CompanyResultView({ result, retired, nex
     if (nextToRemove) return scheduleCompanyWork(() => setCleanUp(true));
   }, [nextToRemove]);
 
-  // The retired table keeps its last render through the result swap.
-  // Keep inactive results mounted until their groups are removed, outside layout and focus.
   return <div ref={container} hidden={retired} inert={retired || undefined} aria-hidden={retired || undefined}
     className={inactiveCompanyResults}
     data-company-result="" data-company-inactive={retired || undefined} data-company-retired={retired || undefined}>
@@ -379,7 +370,6 @@ const UnderlyingHoldings = memo(function UnderlyingHoldings({ resultSets, filter
     setResults(current => ({ ...current, retired: current.retired.filter(set => set.id !== id) }));
   }, []);
 
-  // Newly mounted results start hidden until the owning commit checks the requested filters.
   return <div ref={resultSets} inert data-company-inactive="" data-company-filter-key={filterKey}
     className={inactiveCompanyResults}>{[...results.retired, results.active].map(set => (
     <CompanyResultView key={set.id} result={set} retired={set.id !== results.active.id}
@@ -467,8 +457,6 @@ const CompanyRecords = memo(function CompanyRecords({
 
   useEffect(() => {
     if (!retired) return;
-    // Drain only the oldest retired result set, keeping other filters responsive
-    // even when several result sets were superseded in quick succession.
     return scheduleCompanyWork(() => {
       const limit = phone ? MAX_CARD_BATCH_ROWS : MAX_TABLE_BATCH_ROWS;
       const step = Math.min(retireBatch.current, count);
@@ -534,14 +522,12 @@ const CompanyRecords = memo(function CompanyRecords({
   );
 });
 
-/** Pages of underlying assets; a narrow row shows « ‹ 2 / 44 › » in place of page numbers. */
 function ExposurePager({
   label,
   total,
   value,
   onChange,
 }: {
-  /** Phones show a pager above and below the list, so each names its place. */
   label: string;
   total: number;
   value: number;
@@ -558,10 +544,6 @@ function CompanyCount({ count, countRef }: { count?: string; countRef: RefObject
   </span>;
 }
 
-/**
- * The company list's controls. Desktop keeps every filter inline. Phones keep search with 筛选 on one row and
- * sort with the view switch on the next; country, sector and ownership open under 筛选, which counts those set.
- */
 function CompanyToolbar({
   phone,
   search,
@@ -580,9 +562,7 @@ function CompanyToolbar({
   filters: ReactNode;
   sort: ReactNode;
   view: ReactNode;
-  /** How many of country, sector and ownership are set. */
   active: number;
-  /** A search or a filter is set, so the result count and 清除筛选 apply. */
   filtered: boolean;
   count: string;
   countRef: RefObject<HTMLSpanElement | null>;
@@ -594,7 +574,6 @@ function CompanyToolbar({
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   const panel = useId();
-  // Desktop: filters on the left, the view switch on the right, one row.
   if (!phone)
     return (
       <div className={toolbarClass} style={{ margin: "20px 0" }}>
@@ -644,7 +623,6 @@ function CompanyToolbar({
         {sort}
         {view}
       </div>
-      {/* Mounted while empty, so the first count after a change is announced as well. */}
       <div className="mx-exposure-result data-[filtered]:flex data-[filtered]:items-center data-[filtered]:justify-between data-[filtered]:gap-3 data-[filtered]:text-[12px] data-[filtered]:text-muted-foreground data-[filtered]:tabular-nums [&:not([data-filtered])]:mt-0" data-filtered={filtered || undefined}>
         <CompanyCount count={filtered ? count : undefined} countRef={countRef} />
         {filtered && (
@@ -652,7 +630,6 @@ function CompanyToolbar({
             variant="ghost"
             className="-me-mx-md pointer-coarse:-my-0.5 pointer-coarse:min-h-[44px]"
             onClick={(event) => {
-              // The button leaves with the filters; keyboard focus returns to 筛选 rather than the page.
               const focused = event.currentTarget === document.activeElement;
               onClear();
               if (focused) toggle.current?.focus();
@@ -724,7 +701,6 @@ function Exposure({
     const category=params?.get("category");
     const group=params?.get("group");
     if (!category || !dimensionsByKey[linkedDimension]) return null;
-    // A cited category arrives as its source name; the card titles it as the page lists it.
     const name = linkedCompany?.name ?? (linkedDimension === "country" ? countryName(category, locale)
       : linkedDimension === "company" ? category : industryName(category, locale));
     return {category,name,entityId:params?.get("entityId") ?? undefined, snapshotId: linkedCompany ? snapshot : undefined,
@@ -748,7 +724,6 @@ function Exposure({
   useAssistantPageContext({
     page: "holdings", scope: "broker_total", ticker: selected?.ticker ?? undefined, snapshotId: selection?.snapshotId ?? snapshot,
   });
-  // The first row shown, so a page-size change keeps the same rows in view.
   const [start, setStart] = useState(0);
   const [showAll, setShowAll] = useState(false);
   const phone = useBreakpoint("phone");
@@ -777,8 +752,6 @@ function Exposure({
 
   const filtered = Boolean(search.trim()) || country !== "all" || sector !== "all" || ownership !== "all";
   const activeFilters = [country, sector, ownership].filter((value) => value !== "all").length;
-  // Large pages keep the ranking scannable; "show all" lifts paging with the same filters.
-  // Compact layouts page through 25 cards, with controls above and below.
   const pageSize = compactRecords ? PHONE_PAGE_SIZE : DESKTOP_PAGE_SIZE;
   const pages = showAll ? 1 : Math.max(1, Math.ceil(rows.length / pageSize));
   const currentPage = Math.min(Math.floor(start / pageSize) + 1, pages);
@@ -796,7 +769,6 @@ function Exposure({
       element.toggleAttribute("data-company-inactive", inactive);
     }
   };
-  // A transition can commit after another input event. Check the key again before paint.
   useLayoutEffect(syncCompanyResults);
   const changeCompanyFilters = (updates: Partial<CompanyFilters>) => {
     const next = { ...latestFilters.current, ...updates };
@@ -811,7 +783,6 @@ function Exposure({
       apply();
       return;
     }
-    // Keep the replacement render interruptible by later input.
     startTransition(apply);
   };
   const changePage = (value: number, fromBottom = false) => {
@@ -821,7 +792,6 @@ function Exposure({
       listTop.current?.focus({ preventScroll: true });
       listTop.current?.scrollIntoView({ block: "start" });
     } else if (compactRecords && (value === 1 || value === pages)) {
-      // At the boundary the activated edge button becomes disabled.
       listTop.current?.focus({ preventScroll: true });
     }
   };
@@ -929,7 +899,6 @@ function Exposure({
         />
       </Panel>
     );
-  // "Taiwan" and "Taiwan Region" are one place; filters and totals use the country code.
   const place = lookthroughCountryKey;
   const countryLabel = (name: string | null | undefined) => countryName(name, locale);
   const className = (name: string | null | undefined) => industryName(name, locale);
@@ -956,7 +925,6 @@ function Exposure({
   const changeChart = (value: string) => {setChoice(null); setChart(value);};
   const top = companyComposition.rows.slice(0, 3);
   const concentration = top.reduce((sum, row) => sum + (row.weight ?? 0), 0);
-  // The backend measures resolved securities against total invested value.
   const unresolved = data.investedValueGbp > 0 ? Math.max(0, 1 - data.lookthroughCoveragePct) : null;
   const classificationLow = data.gicsCoveragePct < COVERAGE_FLOOR;
   const dimensions = [
@@ -1015,7 +983,6 @@ function Exposure({
           options={dimensions}
         />
         <TabPanel value={view}>
-        {/* The open dimension heads its section, so the details below sit one level under it. */}
         <h2 className="sr-only">{dimensions.find((d) => d.value === view)?.label}</h2>
         {view === "companies" ? (
           <>
@@ -1094,7 +1061,6 @@ function Exposure({
                   onChange={changeChart}
                   options={[
                     { value: "rank", label: t("排名", "Rank") },
-                    // Phones show "Mix", so sort and the view switch share one row down to 320px.
                     { value: "pie",
                       label: filtered ? t("组成 · 全组合", "Composition · Unfiltered portfolio") : t("组成", "Composition"),
                       short: filtered ? t("全组合", "Unfiltered portfolio") : t("组成", "Mix") },

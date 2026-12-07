@@ -24,8 +24,7 @@ import { chartNumber } from "./research-chart-format";
 import { exportChartCsv, exportChartPng } from "./chart-export";
 import { changeZoom, chartZoom, useChartGestures, zoomRange } from "./chart-zoom";
 
-/** The first index whose position is at or after the target. */
-function after(positions: readonly number[], target: number) {
+function firstIndexAtOrAfter(positions: readonly number[], target: number) {
   let lo = 0, hi = positions.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
@@ -73,7 +72,6 @@ export function Plot({
   readPoint?: (index: number) => string;
   readout?: ChartReadout;
   overlay?: ReactNode;
-  /** A reading the caller pinned from a tap (charts without a readout); shown in the phone strip. */
   pin?: { reading: Reading; onClose: () => void } | null;
   fullscreen?: boolean;
   customGestures?: boolean;
@@ -82,14 +80,12 @@ export function Plot({
   keyboardPanes?: readonly [string, string];
   pointInstructions?: string;
   inlineActions?: ReactNode;
-  /** Portal the chart actions into a caller's stable toolbar. Null waits for that toolbar to mount. */
   actionsContainer?: HTMLElement | null;
   onSelectionChange?: (position: number | null) => void;
 }) {
   const t = useCopy();
   const { locale } = useLocale();
   const pathname = usePathname();
-  // Callers build a new readout each render; the chart's options only depend on whether there is one.
   const hasReadout = Boolean(readout);
   const touchLayout = useBreakpoint("touchLayout");
   const description = useId();
@@ -115,8 +111,6 @@ export function Plot({
   const plotBox = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!expanded) return;
-    // The chart keeps its canvas in an inline portal. Make sibling content inert
-    // so even scripted focus cannot escape the active fullscreen surface.
     const locked: HTMLElement[] = [];
     for (let node: HTMLElement | null = chartPortal; node && node !== document.body; node = node.parentElement) {
       for (const sibling of node.parentElement?.children ?? []) {
@@ -127,7 +121,6 @@ export function Plot({
     }
     return () => { for (const element of locked) element.removeAttribute("inert"); };
   }, [chartPortal, expanded]);
-  // Pointer position inside a missing interval, where the cursor follows the pointer.
   const pointerX = useRef<number | null>(null);
   const hoverPoint = useRef<{ x: number; y: number } | null>(null);
   const latestPointer = useRef<{ x: number; y: number } | null>(null);
@@ -149,15 +142,12 @@ export function Plot({
       window.removeEventListener("pointermove", record, { capture: true });
     };
   }, [readout]);
-  // Escape hides a hover reading until the pointer leaves the plot.
   const suppressed = useRef(false);
   const touchStart = useRef<{ x: number; y: number; scrub: boolean } | null>(null);
-  // Where the finger last touched, so a docked strip can keep clear of the point being read.
   const brush = useRef<{position:number; x:number} | null>(null);
   const keyboardAnchor = useRef<number | null>(null);
   const [brushPixels, setBrushPixels] = useState<[number,number] | null>(null);
   const touchY = useRef<number | null>(null);
-  // The pane under the pointer or touch, or explicitly selected with the keyboard.
   const [pane, setPane] = useState<number | undefined>(undefined);
   const keyboardPane = useRef(0);
   const colours = useChartColours();
@@ -179,7 +169,6 @@ export function Plot({
       tooltip: hasReadout
         ? { ...customTooltip, show: false, triggerOn: "none" }
         : {
-            // Research charts read in the reader's units; portfolio charts keep theirs.
             valueFormatter: (value) => chartNumber(value, research ? locale : "en"),
             ...customTooltip,
           },
@@ -263,8 +252,6 @@ export function Plot({
         card.style.visibility = "hidden";
         return;
       }
-      // The card's top sits 8px into the plot; it follows the cursor sideways,
-      // flips left near the right edge and always stays inside the plot.
       const w = cardWidth, spacing = 12;
       let left = x + spacing;
       if (left + w > width - 4) left = x - spacing - w;
@@ -295,7 +282,7 @@ export function Plot({
     if (typeof target !== "number" || !Number.isFinite(target)) return null;
     const positions = readout.positions;
     if (readout.gap?.(target)) {
-      const next = after(positions, target);
+      const next = firstIndexAtOrAfter(positions, target);
       return next > 0 && next < positions.length ? { gap: [positions[next - 1], positions[next]], x, grid } : null;
     }
     const position = positions[closestChartPosition(positions, target)];
@@ -316,7 +303,6 @@ export function Plot({
     setGapSpan((previous) => previous?.[0] === span[0] && previous[1] === span[1] ? previous : span);
     drawCursor.current();
   };
-  // Hover never speaks; keyboard and touch selections update the live region.
   const announce = (position: number | null, grid?: number, repeat = false) => {
     const value = position == null ? null : readout?.read(position, { grid });
     if (!value) return;
@@ -344,7 +330,6 @@ export function Plot({
   const dismissRef = useRef(dismiss);
   useLayoutEffect(() => { dismissRef.current = dismiss; });
   const open = active != null || gap != null || pinned || Boolean(reading);
-  // Escape closes any reading, however it opened; a pinned reading also closes from outside the chart.
   useEffect(() => {
     if (!open) return;
     const key = (event: KeyboardEvent) => {
@@ -373,13 +358,8 @@ export function Plot({
     route.current = pathname;
     dismissRef.current();
   }, [pathname]);
-  // A caller's pinned tap reading uses the same strip and docking as a readout's touch reading.
   const stripReading = pin?.reading ?? (readout && touchLayout ? shown : null);
   const stripShown = Boolean(stripReading);
-  // The strip sits above the plot and the chart's own controls, so fullscreen and More stay
-  // reachable. When that space has scrolled under the top bar, it docks below the bar instead
-  // of disappearing. In the fullscreen dialog, whose controls sit above the plot, it reads below.
-  // Placement reads the latest reading on every render, like the cursor; listeners attach once.
   const placeStrip = useRef<() => void>(() => undefined);
   useLayoutEffect(() => {
     placeStrip.current = () => {
@@ -393,7 +373,6 @@ export function Plot({
       }
       const actions = (actionsContainer ?? host.current)?.querySelector<HTMLElement>(":scope > .mx-chart-actions");
       const lift = actions?.offsetHeight ? Math.max(0, box.top - actions.getBoundingClientRect().top) : 0;
-      // Inside a dialog (the research full chart), dock below the dialog's header, not the page's top bar.
       const dialog = element.closest<HTMLElement>("[role=dialog]");
       const header = dialog?.querySelector<HTMLElement>('[data-slot="dialog-header"]');
       const bar = dialog
@@ -401,8 +380,6 @@ export function Plot({
         : document.querySelector(".mx-topbar")?.getBoundingClientRect().bottom ?? 0;
       const stripHeight = element.offsetHeight;
       const docked = box.top - lift - stripHeight - 4 < bar && box.bottom > bar + stripHeight;
-      // Docked strips sit under the top bar, or above the phone's tab bar when the dot being read,
-      // the one nearest the finger, is up there.
       const dock = document.querySelector(".mx-mobile-dock")?.getBoundingClientRect();
       const floor = dock?.height ? dock.top : window.innerHeight;
       const finger = touchY.current;
@@ -437,7 +414,6 @@ export function Plot({
     };
     const resized = new ResizeObserver(place);
     resized.observe(element);
-    // Capture scrolls of any container, such as a dialog's body, not only the page.
     window.addEventListener("scroll", place, { passive: true, capture: true });
     window.addEventListener("resize", place);
     return () => {
@@ -447,7 +423,6 @@ export function Plot({
       window.removeEventListener("resize", place);
     };
   }, [stripShown, canvasEl]);
-  // A horizontal touch drag reads continuously; vertical movement stays with the page.
   const scrub = (event: PointerEvent<HTMLDivElement>) => {
     const start = touchStart.current;
     if (!start) {
@@ -456,7 +431,6 @@ export function Plot({
     }
     if (!start.scrub) {
       const dx = event.clientX - start.x, dy = event.clientY - start.y;
-      // A zoomable chart pans with a horizontal drag until a reading is open.
       if (Math.abs(dx) < 6 || Math.abs(dx) <= Math.abs(dy) || ((expanded || customGestures) && !pinned)) {
         gestures.move(event);
         return;
@@ -509,9 +483,7 @@ export function Plot({
               "text/tab-separated-values": new Blob([currentText.replaceAll("\n", "\t")], { type: "text/tab-separated-values" }),
             })]);
             return;
-          } catch {
-            // Some hosts reject the extra MIME type but allow plain-text writes.
-          }
+          } catch {}
         }
         await navigator.clipboard.writeText(plain);
       }, t("已复制", "Copied"), t("未能复制读数，请重试", "Couldn’t copy the reading. Try again."))}>{t("复制读数", "Copy reading")}</DropdownMenuItem>
@@ -544,7 +516,6 @@ export function Plot({
     <div ref={host} className={hasTools ? "mx-chart-host min-w-0" : undefined} data-expanded={expanded || undefined}>
     {expanded || !compactActions ? actions : actionsContainer && createPortal(actions, actionsContainer)}
     {expanded && <div ref={menuContainer} />}
-    {/* The reading is spoken here; it shows as a card beside the cursor, or a strip above the plot on phones. */}
     {readout && <div className="sr-only">
       <div className="mx-chart-readout-latest"><strong>{readout.latest}</strong>
         {(readout.observationCount ?? readout.positions.length) < 3 && <span data-chart-sparse="true">
@@ -659,7 +630,6 @@ export function Plot({
             dismiss();
             return;
           }
-          // A chart without a tooltip (labelled bars) has nothing to pin.
           if (!Array.isArray(settings.tooltip) && settings.tooltip?.show === false) return;
           const bounds = event.currentTarget.getBoundingClientRect();
           control.current?.setOption({ tooltip: { alwaysShowContent: true } });
@@ -805,7 +775,6 @@ export function Plot({
     </div>
   );
   if (!fullscreen) return content;
-  // Keep inline controls outside closed-dialog focus management; the chart preserves live zoom across remounts.
   return <div ref={setChartPortal}>
     {!expanded && content}
     <Dialog open={expanded} disablePointerDismissal onOpenChange={(next, details) => {

@@ -17,11 +17,6 @@ type ParityRow = {
   type: number | string;
 };
 
-/**
- * Expected outputs from the previous Mantine 9.8.0 NumberInput (normalizePastedValue +
- * react-number-format) with each call site's exact props from HEAD, where thousandSeparator
- * was left unset (undefined).
- */
 const OPTION_FEE_PARITY: ParityRow[] = [
   { input: "1,25", normalized: "1.25", paste: 1.25, pasteFormatted: "1.25", type: 1.25 },
   { input: "1,234", normalized: "1.234", paste: 1.234, pasteFormatted: "1.234", type: 1.234 },

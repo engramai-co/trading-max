@@ -60,7 +60,6 @@ def _prepare(request, ticker, body, share_saved, progress):
     check_draft_preview(view)
     if view.id != body.preview_id:
         raise ValueError("valuation-draft-review-required")
-    # Unsaved edits participate in the local eligibility check only.
     check_draft_preview(
         preview(
             view.basis,
@@ -94,8 +93,6 @@ def _prepare(request, ticker, body, share_saved, progress):
     public = ValuationEvidenceTools(binding, frozen).get_valuation_basis().basis
     if public is None or (public.family != "residual-income" and public.revenue == 0):
         raise ValueError("valuation-evidence-unavailable")
-    # The desk can use its broker mark; the company, statement, FX and share
-    # units still have to match the public evaluator exactly.
     for field in (
         "family",
         "period_id",
@@ -140,7 +137,6 @@ def _prepare(request, ticker, body, share_saved, progress):
         annual_revenue_growth=growth,
         basis=public,
     )
-    # An editor opened from a saved version reviews new evidence against it.
     maintenance = view.default_source == "saved-model"
     runner = DraftAgent(
         frozen,
@@ -200,7 +196,7 @@ async def valuation_draft(ticker: str, body: DraftInput, request: Request):
 
         async def generate():
             async with asyncio.timeout(TIMEOUT):
-                # A privacy or route change invalidates the run before another tool result leaves.
+
                 def progress(phase):
                     check_preferences()
                     events.put_nowait(phase)

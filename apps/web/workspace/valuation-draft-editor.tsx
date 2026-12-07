@@ -22,7 +22,6 @@ type Context = {
   requestedFamily?: Preview["basis"]["family"];
   horizon: number;
   inputs: Record<string, ScenarioInput>;
-  /** Fields MaxAI receives no candidate for. */
   locked: LockedInput[];
   publication?: string | null;
   currentBasis: string | null;

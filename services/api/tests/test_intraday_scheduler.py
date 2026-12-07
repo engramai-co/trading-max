@@ -43,7 +43,7 @@ def test_scheduler_submits_exactly_one_job_per_current_slot(tmp_path: Path) -> N
 
 def test_scheduler_does_not_replay_a_weekend_or_missed_window(tmp_path: Path) -> None:
     manager = _manager(tmp_path)
-    now = datetime(2026, 8, 8, 14, 20, tzinfo=UTC)  # Saturday
+    now = datetime(2026, 8, 8, 14, 20, tzinfo=UTC)
     scheduler = IntradayScheduler(
         manager,
         enabled=True,
@@ -65,7 +65,7 @@ def test_scheduler_does_not_replay_a_weekend_or_missed_window(tmp_path: Path) ->
 
 def test_scheduler_runs_on_weekends_with_the_24_7_production_schedule(tmp_path: Path) -> None:
     manager = _manager(tmp_path)
-    now = datetime(2026, 8, 8, 14, 20, 12, tzinfo=UTC)  # Saturday
+    now = datetime(2026, 8, 8, 14, 20, 12, tzinfo=UTC)
     scheduler = IntradayScheduler(
         manager,
         enabled=True,
@@ -255,7 +255,6 @@ def test_full_refresh_does_not_block_intraday_lane_and_unrestricted_claim_priori
         manager.cancel(reconciliation.job_id)
 
         intraday = manager.submit("intraday", skip_sync=False)
-        # An unrestricted worker still claims a full job ahead of an intraday job.
         later_full = manager.submit("accounts", skip_sync=True)
         assert later_full.trigger == "on_demand"
         worker_id = "priority-test-worker"
@@ -369,7 +368,6 @@ def test_worker_main_runs_live_lane_in_parallel_with_main_lane_and_shares_regist
         def coordinate() -> None:
             try:
                 assert main_entered.wait(timeout=5)
-                # Live must publish while the reconciliation is still blocked.
                 deadline = datetime.now(UTC) + timedelta(seconds=5)
                 while datetime.now(UTC) < deadline:
                     if manager.queue.get(live_job.job_id).status == DomainJobStatus.SUCCEEDED:

@@ -34,7 +34,6 @@ function overview(integrations: IntegrationSummary[]): IntegrationOverview {
   };
 }
 
-/** Opens Settings with every backend request answered here; writes other than the ones a test routes fail it. */
 async function open(page: Page, settings: () => IntegrationOverview, publishedBuild?: string, cfdRecords = 0, locale = "en") {
   const unexpected: string[] = [];
   await page.route("**/*", (route) => {
@@ -70,22 +69,16 @@ async function open(page: Page, settings: () => IntegrationOverview, publishedBu
   return { panel, unexpected };
 }
 
-/** Holds a request until the test releases it, so a pending state can be inspected. */
 function gate() {
   const { promise: opened, resolve: release } = Promise.withResolvers<void>();
   return { opened, release };
 }
 
-/** Axe reads final colours: buttons fading back from disabled are mid-transition for a moment. */
 async function axe(page: Page) {
   await page.waitForFunction(() => document.getAnimations().every((animation) => !(animation instanceof CSSTransition) || animation.playState !== "running"));
   return (await new AxeBuilder({ page }).analyze()).violations;
 }
 
-/**
- * Every mutation's state (variables included) and every query's state, read from the page's QueryClient. The client
- * is not exposed globally, so it is found on its provider in the React tree.
- */
 function cacheText(page: Page) {
   return page.evaluate(() => {
     type Client = { getMutationCache(): { getAll(): Array<{ state: unknown }> }; getQueryCache(): { getAll(): Array<{ state: unknown }> } };
@@ -131,7 +124,6 @@ test.describe("reconstruction market data", () => {
       await expect(key).toHaveAttribute("aria-invalid", "true");
       await expect(key).toHaveAccessibleDescription("Enter the API key ID.");
       await expect(secret).toHaveAccessibleDescription("Enter the API secret.");
-      // Hovering an invalid credential group keeps its destructive border colour.
       const keyGroup = key.locator("..");
       const invalidBorder = await keyGroup.evaluate((el) => {
         const probe = document.createElement("div");
@@ -162,19 +154,15 @@ test.describe("reconstruction market data", () => {
     const { panel, unexpected } = await open(page, () => overview([server]));
     const toggle = panel.getByRole("switch", { name: "Alpaca enhancement", exact: true });
     await expect(toggle).not.toBeChecked();
-    // The label owns the switch's 44px touch band.
     if (isMobile) expect((await toggle.locator("..").boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await expect(panel.getByRole("button", { name: "Update Alpaca keys", exact: true })).toBeHidden();
     await panel.getByText("Manage Alpaca keys", { exact: true }).click();
     await expect(panel.getByRole("button", { name: "Update Alpaca keys", exact: true })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Remove keys", exact: true })).toBeVisible();
-    // The source name and the state tag are gone: the switch alone carries the state.
     await expect(panel.getByRole("heading", { level: 3 })).toHaveCount(0);
-    // The saving announcement is mounted from the start and silent until a change runs.
     const announcer = panel.locator(".sr-only[role=status]");
     await expect(announcer).toHaveCount(1);
     await expect(announcer).toHaveText("");
-    // The change and the settings reload after it are held separately.
     const saving = gate();
     const reloading = gate();
     const bodies: unknown[] = [];
@@ -199,12 +187,10 @@ test.describe("reconstruction market data", () => {
     await expect(toggle.locator("[data-slot=spinner]")).toHaveCSS("animation-duration", "1s");
     await expect(toggle).toBeFocused();
     await expect(announcer).toHaveText("Saving…");
-    // A second press while the change saves is ignored.
     await page.keyboard.press("Space");
     await expect(toggle).toBeChecked();
     expect(bodies).toEqual([{ enabled: true }]);
     saving.release();
-    // The confirmed result goes into the cached settings at once: the switch settles while the reload is still held.
     await expect(panel.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
     await expect(announcer).toHaveText("");
     await expect(toggle).toBeChecked();
@@ -218,7 +204,6 @@ test.describe("reconstruction market data", () => {
   });
 
   test("the switch follows the server's answer, not the request", async ({ page }) => {
-    // The server accepts the change but reports Alpaca still off, and the reload agrees.
     const { panel, unexpected } = await open(page, () => overview([alpaca(false)]));
     await page.route("**/api/backend/settings/integrations/alpaca", (route) => route.fulfill({ json: alpaca(false) }));
     const toggle = panel.getByRole("switch", { name: "Alpaca enhancement", exact: true });
@@ -252,7 +237,6 @@ test.describe("reconstruction market data", () => {
     await page.route("**/api/backend/settings/integrations/alpaca", (route) => {
       patches.push(route.request().postDataJSON());
       if (patches.length > 1) return route.fulfill({ status: 500, json: { detail: "synthetic failure" } });
-      // The enable is confirmed, then the settings stop loading.
       server = alpaca(true, 2);
       outage = true;
       return route.fulfill({ json: server });
@@ -263,12 +247,10 @@ test.describe("reconstruction market data", () => {
     await page.keyboard.press("Space");
     await expect(reloadFailed).toBeVisible();
     await expect(toggle).toBeChecked();
-    // A failed disable leaves the last confirmed state, on, rather than the state before the enable.
     await page.keyboard.press("Space");
     await expect(panel.getByRole("alert")).toContainText("Could not update settings");
     await expect(toggle).toBeChecked();
     expect(patches).toEqual([{ enabled: true }, { enabled: false }]);
-    // Meanwhile the server turned Alpaca off; the next successful load supersedes the confirmed result.
     server = alpaca(false, 3);
     outage = false;
     await reloadFailed.getByRole("button", { name: "Retry", exact: true }).click();
@@ -285,7 +267,6 @@ test.describe("reconstruction market data", () => {
       expect(route.request().method()).toBe("PATCH");
       return route.fulfill({ json: alpaca(true, 2) });
     });
-    // The change saves, then every reload of the settings fails until the outage ends.
     let outage = true;
     let reloads = 0;
     await page.route("**/api/backend/settings/integrations", (route) => {
@@ -295,16 +276,13 @@ test.describe("reconstruction market data", () => {
     const toggle = panel.getByRole("switch", { name: "Alpaca enhancement", exact: true });
     await toggle.focus();
     await page.keyboard.press("Space");
-    // The save succeeded, so the panel says so; the reload failure is the page's to report.
     await expect(panel.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
     expect(reloads).toBeGreaterThan(0);
     await expect(panel.locator(".mx-notice")).toHaveCount(1);
     await expect(page.getByText("Data is temporarily unavailable")).toHaveCount(0);
-    // One notice near the top says the page is not current, for every panel, and offers the retry.
     const reloadFailed = page.getByRole("alert").filter({ hasText: "Settings could not be reloaded." });
     await expect(reloadFailed).toHaveCount(1);
     expect(await axe(page)).toEqual([]);
-    // The page stays: the confirmed state is in the cached settings, the switch keeps focus and the chosen file stays.
     await expect(toggle).toBeChecked();
     await expect(toggle).toBeFocused();
     await expect(drop.getByRole("button", { name: "CFD activity CSV file: synthetic-activity.csv", exact: true })).toBeVisible();
@@ -331,7 +309,6 @@ test.describe("reconstruction market data", () => {
     await panel().getByRole("switch", { name: "Alpaca enhancement", exact: true }).focus();
     await page.keyboard.press("Space");
     await expect(panel().getByRole("switch")).toHaveAttribute("aria-busy", "true");
-    // Away to Preferences and back: the panel mounts afresh, and the change in flight still holds every write.
     await page.getByRole("tab", { name: "Preferences", exact: true }).click();
     await expect(panel()).toHaveCount(0);
     await page.getByRole("tab", { name: "Accounts & data", exact: true }).click();
@@ -380,15 +357,12 @@ test.describe("reconstruction market data", () => {
     await dialog.getByRole("button", { name: "Test connection", exact: true }).click();
     await expect(dialog.getByText("SIP and overnight BOATS access verified.")).toBeVisible();
     await expect(prerequisite).toHaveCount(0);
-    // The test settles and leaves the cache; the token lives only in the dialog.
     await expect.poll(() => cacheText(page)).not.toMatch(leaked);
     await dialog.getByRole("button", { name: "Save and enable", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect(panel.getByRole("switch", { name: "Alpaca enhancement", exact: true })).toBeChecked();
     await expect(panel.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
-    // After the save settles and the dialog closes, nothing in the client holds the key, the secret or the token.
     await expect.poll(() => cacheText(page)).not.toMatch(leaked);
-    // The snapshot is the live client: it does hold the saved integration's public summary.
     expect(await cacheText(page)).toContain("synthetic-alpaca");
     expect(bodies).toEqual([
       { apiKeyId: keyId, secretKey: secret },
@@ -414,7 +388,6 @@ test.describe("reconstruction market data", () => {
     removing.release();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await expect(panel.getByRole("switch", { includeHidden: true })).toHaveCount(0);
-    // Without keys nothing switches: the row names the source in use and offers Alpaca beside it.
     await expect(panel.getByRole("heading", { name: "Alpaca", level: 3, exact: true })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Connect Alpaca", exact: true })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Remove keys", exact: true })).toHaveCount(0);
@@ -426,7 +399,6 @@ test.describe("reconstruction market data", () => {
     let configured = true;
     const { panel, unexpected } = await open(page, () => overview(configured ? [alpaca(false)] : []));
     const toggle = panel.getByRole("switch", { name: "Alpaca enhancement", exact: true });
-    // Located by text, not role: an open dialog may hide the panel from the accessibility tree.
     const update = panel.locator("button", { hasText: "Update Alpaca keys" });
     const remove = panel.locator("button", { hasText: "Remove keys" });
     const patching = gate();
@@ -446,7 +418,6 @@ test.describe("reconstruction market data", () => {
     });
     await toggle.focus();
     await page.keyboard.press("Space");
-    // While the change is in flight, a key update or removal cannot start, and the switch keeps focus.
     await expect(update).toBeDisabled();
     await expect(remove).toBeDisabled();
     await expect(toggle).toBeFocused();
@@ -457,11 +428,9 @@ test.describe("reconstruction market data", () => {
     await remove.click();
     const dialog = page.getByRole("alertdialog", { name: "Remove Alpaca keys" });
     await dialog.getByRole("button", { name: "Remove keys", exact: true }).click();
-    // The removal supersedes the failed change: its alert goes at once, and nothing else can start.
     await expect(panel.locator(".mx-notice")).toHaveCount(0);
     await expect(panel.getByRole("switch", { includeHidden: true })).toBeDisabled();
     await expect(update).toBeDisabled();
-    // The dialog stays until its write settles, so the outcome shows where it was asked for.
     await page.keyboard.press("Escape");
     await expect(dialog).toBeVisible();
     deleting.release();
@@ -483,7 +452,6 @@ test.describe("reconstruction market data", () => {
       const repeat = writes.includes(method);
       writes.push(method);
       if (method === "PATCH") await saving.opened;
-      // A repeat is answered after the first write and fails, so its failure would replace the saved notice.
       if (repeat) return route.fulfill({ status: 409, json: { detail: "synthetic conflict" } });
       if (method === "DELETE") {
         server = [];
@@ -492,7 +460,6 @@ test.describe("reconstruction market data", () => {
       server = [alpaca(true, 2)];
       return route.fulfill({ json: server[0] });
     });
-    // Both clicks run in one task, so the second meets the controls as the first left them, before any re-render.
     async function pressTwice(target: Locator) {
       await expect(target).toBeEnabled();
       await target.evaluate((element: HTMLElement) => { element.click(); element.click(); });
@@ -506,7 +473,6 @@ test.describe("reconstruction market data", () => {
     expect(writes).toEqual(["PATCH"]);
     await expect(panel.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
     await expect(panel.getByRole("alert")).toHaveCount(0);
-    // The removal's confirmation removes the keys once.
     await panel.getByText("Manage Alpaca keys", { exact: true }).click();
     await panel.getByRole("button", { name: "Remove keys", exact: true }).click();
     const removal = page.getByRole("alertdialog", { name: "Remove Alpaca keys" });
@@ -514,7 +480,6 @@ test.describe("reconstruction market data", () => {
     await expect(removal).toHaveCount(0);
     await expect(panel.getByRole("button", { name: "Connect Alpaca", exact: true })).toBeVisible();
     expect(writes).toEqual(["PATCH", "DELETE"]);
-    // The key dialog's save stores the keys once and closes.
     await panel.getByRole("button", { name: "Connect Alpaca", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Connect Alpaca market data" });
     await dialog.getByLabel("Alpaca API Key ID").fill("synthetic-key-id");
@@ -544,11 +509,9 @@ test.describe("CFD import", () => {
     const empty = ledger.getByText("No imports yet", { exact: true });
     await expect(empty).toBeVisible();
     expect((await empty.boundingBox())!.height).toBeLessThan(48);
-    // The panel title is the only heading; the control's prompt says which file it wants.
     await expect(ledger.getByRole("heading")).toHaveCount(1);
     await expect(drop.getByText("Choose CFD activity CSV file", { exact: true })).toBeVisible();
     expect(await drop.ariaSnapshot()).toContain('button "Choose CFD activity CSV file"');
-    // Choosing a file stays in the page; nothing is uploaded.
     await drop.locator("input[type=file]").setInputFiles({ name: "synthetic-activity.csv", mimeType: "text/csv", buffer: Buffer.from("Action,Time\n") });
     expect(await drop.ariaSnapshot()).toContain('button "CFD activity CSV file: synthetic-activity.csv"');
     const longName = `synthetic-${"账本".repeat(22)}-${"long-name".repeat(8)}.csv`;
@@ -1265,17 +1228,14 @@ test.describe("Trading 212 account cards", () => {
       const accounts = page.locator("section.mx-panel").filter({
         has: page.getByRole("heading", { level: 2, name: copy(/^Trading.?212 账户$/, /^Trading.?212 accounts$/) }),
       });
-      // The card is the heading's grandparent: the title sits inside the toolbar row.
       const invest = accounts.getByRole("heading", { level: 3, name: "Invest", exact: true }).locator("xpath=../..");
       const isa = accounts.getByRole("heading", { level: 3, name: /^Stocks.?ISA$/ }).locator("xpath=../..");
 
-      // Connected: the badge and the button say so, and no paragraph leaves a gap where the next step was.
       await expect(invest).toContainText(copy("已连接", "Connected"));
       await expect(invest).not.toContainText(hint);
       await expect(invest.locator("p")).toHaveCount(0);
       await expect(invest.getByRole("button", { name: copy(/^管理连接/, /^Manage connection/) })).toBeVisible();
 
-      // Not connected: the badge and the button say so, and the card names the next step.
       await expect(isa).toContainText(copy("未连接", "Not connected"));
       await expect(isa).toContainText(hint);
       await expect(isa.getByRole("button", { name: copy(/^连接账户/, /^Connect account/) })).toBeVisible();
@@ -1326,14 +1286,12 @@ test.describe("Model provider cards", () => {
       const openai = providers.getByRole("heading", { level: 3, name: "OpenAI", exact: true }).locator("xpath=../..");
       const deepseek = providers.getByRole("heading", { level: 3, name: "DeepSeek", exact: true }).locator("xpath=../..");
 
-      // Connected: the badge and the button say so, and the only paragraph is the model, with no gap for a next step.
       await expect(openai).toContainText(copy("已连接", "Connected"));
       await expect(openai).not.toContainText(hint);
       await expect(openai.locator("p")).toHaveCount(1);
       await expect(openai.locator("p")).toHaveText("gpt-5");
       await expect(openai.getByRole("button", { name: copy(/^管理连接/, /^Manage connection/) })).toBeVisible();
 
-      // Not connected: the badge and the button say so, and the card names the next step.
       await expect(deepseek).toContainText(copy("未连接", "Not connected"));
       await expect(deepseek).toContainText(hint);
       await expect(deepseek.getByRole("button", { name: copy(/^连接模型/, /^Connect model/) })).toBeVisible();

@@ -1,4 +1,3 @@
-/** Undefined and zero bases have no meaningful relative change. Losses use an absolute base. */
 export function reportedGrowth(
   current: number | null,
   previous: number | null,
@@ -14,7 +13,6 @@ export function reportedGrowth(
   return (current - previous) / Math.abs(previous);
 }
 
-/** Select by distance first, then display in strike order without mutating the source. */
 export function nearMoneyStrikes(
   strikes: number[],
   spot: number,
@@ -28,7 +26,6 @@ export function nearMoneyStrikes(
     .sort((a, b) => a - b);
 }
 
-/** A selected expiration must never silently inherit totals from all expirations. */
 export function expirationSummary<T extends { expiry: string }>(
   expirations: T[],
   expiry: string,

@@ -39,7 +39,6 @@ describe("reading figures", () => {
       primary: portfolio.item,
       groups: [[voo.item, { label: "Difference", value: "\u22125.17 pp", tone: "down" }]],
     });
-    // Several comparisons have no single difference; a missing lead hands over to the next series.
     expect(comparisonFigures([portfolio, voo, voo], "Difference").groups?.[0]).toHaveLength(2);
     expect(comparisonFigures([{ ...portfolio, change: null }, voo], "Difference")).toEqual({ primary: voo.item });
   });
@@ -67,7 +66,6 @@ describe("reading times", () => {
     expect(formatReadingTime(at, "en", "Europe/London", "day", now)).toBe("10 Nov");
     expect(formatReadingTime("2025-11-10", "zh", "Europe/London", "day", now)).toBe("2025年11月10日");
     expect(formatReadingTime("2025-11-10", "en", "Europe/London", "day", now)).toBe("10 Nov 2025");
-    // Daily dates are calendar days: no midnight clock and no time-zone shift.
     expect(formatReadingTime("2026-06-11", "en", "America/Los_Angeles", "intraday", now)).toBe("11 Jun");
   });
 

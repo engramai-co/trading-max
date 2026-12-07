@@ -1,13 +1,7 @@
-/** A box as getBoundingClientRect reports it. */
 export type IndicatorBox = Pick<DOMRectReadOnly, "left" | "top" | "width" | "height">;
 
-/** Numeric indicator placement relative to its host list. */
 export type IndicatorTarget = { x: number; y: number; width: number; height: number };
 
-/**
- * True when a newly measured indicator box matches the cached numeric target within
- * subpixel tolerance, avoiding CSSOM string-serialisation mismatches.
- */
 export function sameIndicatorTarget(
   previous: IndicatorTarget | null,
   next: IndicatorTarget,
@@ -22,13 +16,6 @@ export function sameIndicatorTarget(
   );
 }
 
-/**
- * The first frame of a sliding indicator's FLIP move: its target translation plus
- * the distance from the box it now has back to the box it had, scaled from its
- * top-left corner to its former size. Both boxes are measured on screen, so the
- * indicator's own anchor cancels out: an underline anchored to the bottom of its
- * tabs starts level with them. Null when nothing would visibly move.
- */
 export function indicatorStart(from: IndicatorBox, to: IndicatorBox, target: { x: number; y: number }) {
   const dx = from.left - to.left;
   const dy = from.top - to.top;

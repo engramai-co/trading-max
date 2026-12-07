@@ -30,22 +30,16 @@ type Point = {
 };
 type Translator = ReturnType<typeof useCopy>;
 
-/** The API's trailing P/E screen (MEANINGFUL_PE_CAP and SEGMENT_JUMP in trailing_pe.py). */
 const PE_CAP = 400;
 const SEGMENT_JUMP = 5;
-/** Copy with the screen's numbers in place of {cap}, {yield} and {jump}. */
 const screened = (copy: string) => copy.replaceAll("{cap}", String(PE_CAP))
   .replaceAll("{yield}", String(100 / PE_CAP)).replaceAll("{jump}", String(SEGMENT_JUMP));
 
-/** Why the API withholds a positive trailing multiple. */
 function withheldReason(reason: Withheld | undefined, t: Translator) {
   return reason === "aboveCap" ? screened(t("超过 {cap}×", "Above {cap}×"))
     : reason === "segmentJump" ? screened(t("跳变超过 {jump} 倍", "Jumped over {jump}×")) : undefined;
 }
 
-/** One date on the P/E line: the multiple leads, then where it sits in the band and its two inputs.
- * Sources and effective dates are in the panel help; a point flags only a basis unlike its neighbours
- * or why its multiple is withheld. */
 function peReading(
   point: Point, trailing: Trailing | null | undefined, forward: Forward | null | undefined,
   t: Translator, locale: Locale, multiple: (value: number) => string, rank: ReadingItem[],
@@ -105,7 +99,6 @@ export function PeHistoryChart({ trailing, forward, sales, disclosure }: { trail
     `${Math.abs(value) >= 1_000 ? compact(value, locale) : number(value, decimals)}×`, [locale]);
   const latestValue = latest?.pe != null ? displayMultiple(latest.pe, 2) : null;
   const date = useCallback((iso: string) => formatCalendarDate(iso, locale), [locale]);
-  // The band's sample: valid readings, and for NTM only those on the latest reading's basis.
   const inSample = useCallback((point: Point) =>
     point.pe != null && (isTrailing || point.segment === latest?.segment), [isTrailing, latest?.segment]);
   const sample = useMemo(() => distribution
@@ -117,7 +110,6 @@ export function PeHistoryChart({ trailing, forward, sales, disclosure }: { trail
     const read = (position: number) => {
       const point = points[at.get(position) ?? -1];
       if (!point) return null;
-      // Pxx is the share of the sample at or below this reading, as for the latest value.
       const rank: ReadingItem[] = sample.length && inSample(point)
         ? [{ label: t("历史分位", "Percentile"), value: "P" + Math.round(100 * sample.filter((v) => v <= point.pe!).length / sample.length) }]
         : [];
@@ -199,8 +191,6 @@ export function PeHistoryChart({ trailing, forward, sales, disclosure }: { trail
       },
       series: [
         {
-          // Navigation and readings use only actual dates; the visual path
-          // has extra null separators at filing changes and archive gaps.
           name: title,
           type: "line",
           data: plot.readings.map(([time, pe]) => [time, pe]),
@@ -232,7 +222,6 @@ export function PeHistoryChart({ trailing, forward, sales, disclosure }: { trail
     ? latest?.trailing?.earningsIndex != null && (trailing?.earnings[latest.trailing.earningsIndex]?.eps ?? Infinity) <= 0
     : latest?.forward?.eps != null && latest.forward.eps <= 0;
   const withheld = isTrailing ? latest?.trailing?.notMeaningful : undefined;
-  // A multiple below 1× (belowFloor) has no wording of its own and reads Not meaningful.
   const withheldState = withheld === "aboveCap"
     ? screened(t("最新 P/E 超过 {cap}×，不适用", "The latest P/E is above {cap}× and not meaningful"))
     : withheld === "segmentJump"

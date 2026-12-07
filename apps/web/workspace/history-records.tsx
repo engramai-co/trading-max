@@ -13,7 +13,6 @@ import { Pending, QueryError, QueryReadStatus, useCopy } from "./foundation";
 import { valuationNote } from "@/lib/portfolio/history";
 import type { HistoryPage, HistorySelection } from "@/lib/portfolio/prepared";
 
-/** Exact source rows load only when opened; page keys pin the chart's snapshot. */
 export function HistoryRecords({ selection, label, retained = false }: { selection: HistorySelection; label: string; retained?: boolean }) {
   const t = useCopy();
   const [open, setOpen] = useState(false);

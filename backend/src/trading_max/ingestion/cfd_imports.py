@@ -325,9 +325,6 @@ class CfdImportStore:
             if existing is not None:
                 self._persist_original(digest, content)
                 candidate = {**manifest, "last_imported_at": imported.isoformat()}
-                # Duplicate uploads are economically idempotent but still
-                # rebuild deterministic caches. This repairs missing caches
-                # and upgrades old parser versions without changing originals.
                 candidate, ledger, analysis = self._rebuild(candidate)
                 self._write_rebuildable_caches(ledger, analysis)
                 _atomic_json(self.manifest_path, candidate)

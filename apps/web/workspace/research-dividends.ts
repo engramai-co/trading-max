@@ -1,7 +1,6 @@
 import { numeric } from "@/lib/numeric";
 import { str, type Json } from "@/workspace/data";
 
-/** Do not connect a partial year to annual totals, or treat truncated history as zero. */
 export function dividendSummary(
   source: Json[],
   asOf: string,

@@ -78,7 +78,6 @@ def _find(ctx, tool, args, context, *, allow_legacy=True):
                 return (
                     dict(exact[0], unique_category=len(matches) == 1) if len(exact) == 1 else None
                 ), result
-            # A fallback is valid only for a unique legacy row without its own identity.
             legacy = [row for row in matches if not row.get("entity_id")]
             if legacy and (not allow_legacy or len(matches) != 1):
                 return None, result
@@ -141,7 +140,6 @@ def _denominator_matches(item, data):
 
 
 def _history(ctx, args, context, cutoff, current, current_data):
-    # Retained days may be sparse, and each day can have a different classification.
     days = sorted(
         {
             ref.key[len(PREFIX) : -5]
@@ -215,7 +213,6 @@ def exposure_benchmark(ctx: tools.Context, args: ExposureContext):
         return read.missing("dated_benchmark_weight_unavailable")
     source_id = "SSAC" if isinstance(weights, AcwiWeights) else "SWDA"
     as_of = weights.as_of.isoformat()
-    # An issuer can correct its figures without changing the holdings date.
     observation = tools._short_id("bw_", [source_id, as_of, args.dimension, names, value])
     read = replace(read, evidence_context=observation)
     if args.citedBenchmark and (
@@ -361,7 +358,6 @@ def exposure_facts(read: RoleTools, context: ExposureContext):
             )
         )
         if context.citedBenchmark:
-            # A reopened benchmark citation always includes the supporting weight or its expiry.
             return [facts[0], facts[-1]]
     if (coverage := data.get("lookthrough_coverage_fraction")) is not None and coverage < 0.99995:
         facts.append(

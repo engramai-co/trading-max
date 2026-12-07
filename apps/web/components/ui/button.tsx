@@ -51,7 +51,6 @@ export interface ButtonProps
     VariantProps<typeof buttonVariants> {
   children?: React.ReactNode;
   loading?: boolean;
-  /** Optional replacement text shown beside the spinner while loading, width-reserved up front. */
   loadingLabel?: React.ReactNode;
   fullWidth?: boolean;
 }

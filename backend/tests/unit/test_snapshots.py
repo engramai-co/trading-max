@@ -244,7 +244,6 @@ def test_abandoned_manifest_is_hidden_from_snapshot_history(tmp_path: Path) -> N
     previous = store.publish(scope="accounts", source="previous", artifacts=[artifact])
     pointer = store.latest_path.read_bytes()
     abandoned = store.publish(scope="intraday", source="abandoned", artifacts=[artifact])
-    # Simulate a host stopping after the manifest write and before the pointer swap.
     abandoned.path.with_name(".pending-publication").touch()
     store.latest_path.write_bytes(pointer)
 

@@ -35,7 +35,6 @@ const MAP: Record<MapMarket, Label> = {
   eu: { name: ["欧洲", "Europe"], label: [439, 57], phone: [452, 65], compact: [455, 62] },
   ch: { name: ["瑞士", "Switzerland"], label: [451, 115], point: [415, 75], phone: [440, 174], compact: [420, 186] },
   jp: { name: ["日本", "Japan"], label: [718, 68], point: [671, 101], phone: [723, 60], compact: [723, 62] },
-  // China's phone label sits west of the coast, so its target stops short of Korea and Japan.
   cn: { name: ["中国", "China"], label: [600, 112], phone: [585, 80], compact: [580, 62] },
   kr: { name: ["韩国", "Korea"], label: [727, 109], point: [650, 101], phone: [723, 164], compact: [723, 186] },
   hk: { name: ["香港", "Hong Kong"], label: [707, 156], point: [637, 138], phone: [723, 268], compact: [723, 310] },
@@ -73,14 +72,9 @@ type Box = { left: number; top: number; right: number; bottom: number };
 type InspectionPlacement = { x: number; y: number } | "below-map";
 const PHONE_HIT_SIZE = 44;
 const WORLD_VIEWBOX_WIDTH = 774;
-// The tighter label positions accommodate 44 CSS px targets on the narrowest phones.
 const COMPACT_LABEL_TARGET = 103;
 const COMPACT_WORLD_VIEWBOX = "12 0 774 372";
 
-/**
- * Where the inspection card sits: above, below, right or left of the market, inside the
- * map, covering the fewest other market labels. Ties keep that order.
- */
 export function placeInspection(anchor: Box, size: { width: number; height: number }, bounds: { width: number; height: number }, labels: Box[], keepTargetsClear = false) {
   const gap = 8, pad = 8;
   const { width, height } = size;
@@ -97,7 +91,6 @@ export function placeInspection(anchor: Box, size: { width: number; height: numb
     && c.x + width <= bounds.width - pad + 0.5 && c.y + height <= bounds.height - pad + 0.5;
   const overlap = (c: { x: number; y: number }, box: Box) =>
     Math.max(0, Math.min(c.x + width, box.right) - Math.max(c.x, box.left)) * Math.max(0, Math.min(c.y + height, box.bottom) - Math.max(c.y, box.top));
-  // Covering the market itself is worse than covering a neighbour's label.
   const cost = (c: { x: number; y: number }) => labels.reduce((sum, box) => sum + overlap(c, box), 0) + overlap(c, anchor) * 4;
   const fitting = candidates.filter(inside);
   const best = fitting.reduce<{ x: number; y: number } | null>((chosen, c) => !chosen || cost(c) < cost(chosen) ? c : chosen, null);
@@ -163,7 +156,6 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
     const outside = (event: Event) => {
       if (event.target instanceof Node && !mapHost.current?.contains(event.target)) close();
     };
-    // Keep the contribution rows in place until an outside tap has activated its target.
     document.addEventListener("click", outside);
     return () => document.removeEventListener("click", outside);
   }, [close, inspection]);
@@ -208,7 +200,6 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
     const transform = svg.getScreenCTM();
     if (!transform) return;
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
-    // Phone label rectangles get first refusal. Bare geography still opens its own region.
     const shapes = [...svg.querySelectorAll<SVGGeometryElement>(".mx-global-shape, .mx-global-pin")];
     const node = shapes.findLast((shape) => shape.isPointInFill?.(point))?.closest<SVGAElement>(".mx-global-region");
     const market = node?.dataset.market as MapMarket | undefined;
@@ -231,7 +222,6 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
     return () => observer.disconnect();
   }, [demo]);
   useEscapeLayer(inspection != null, mapHost, () => {
-    // Focus inside the card goes back to the market that opened it.
     if (popover.current?.contains(document.activeElement)) trigger.current?.focus();
     close();
   });
@@ -258,7 +248,6 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
       const labels = relative(host.querySelectorAll(touchMap
         ? '.mx-global-label-phone .mx-global-hit'
         : `[data-label-market]:not([data-label-market="${inspection}"])`));
-      // When the reading follows the map, measure the SVG rather than including the reading again.
       const svg = worldSvg.current?.getBoundingClientRect();
       const mapHeight = touchMap && svg
         ? svg.bottom - bounds.top + parseFloat(getComputedStyle(host).paddingBottom)
@@ -276,7 +265,6 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
     return () => observer.disconnect();
   }, [inspection, phoneHit, wide, locale, touchMap]);
   useEffect(() => {
-    // A card opened by a tap or click stays in view, above the phone dock.
     if (placement && pinned.current) popover.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [inspection, placement]);
   const deferDismiss = () => {
@@ -323,7 +311,6 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
       `@min-[1052px]/world-markets:grid-cols-[minmax(0,2fr)_minmax(400px,1fr)] @min-[1052px]/world-markets:grid-rows-[auto_1fr] @min-[1052px]/world-markets:gap-x-[9px] @min-[1052px]/world-markets:[grid-template-areas:"map_lead"_"map_ranking"]`,
     )} aria-labelledby="mx-global-title"
       onKeyDownCapture={(event) => {
-        // The reading links render through a portal, so capture on their shared React ancestor.
         if (event.key === "Tab" && event.shiftKey && event.target === popover.current?.querySelector("button, a")) {
           event.preventDefault();
           trigger.current?.focus();
@@ -395,7 +382,6 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
             const reading = answer?.markets.find((item) => item.market === market);
             const move = reading?.move;
             const row = rows.find((item) => item.market === market);
-            // Focusing the EM aggregate outlines all of its mapped markets.
             const selected = active === market || (active === "em" && EM_MARKETS.has(market));
             const style = globalHeatStyle(move);
             const regionTone = reading?.notOpen || move == null ? undefined : changeTone(move);
@@ -437,7 +423,6 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
               <MapLabel position={compact ? compactLabel : phone} point={point ?? label} phone hitSize={phoneHit} />
             </a>;
           })}
-          {/* Paint phone names above every geography shape while the links own the hit targets. */}
           <g className={cn(worldRegionClass, worldPhoneLabelClass, "pointer-events-none")} aria-hidden="true">
             {(Object.entries(MAP) as [MapMarket, Label][]).map(([market, { phone, compact: compactLabel }]) => {
               const [x, y] = compact ? compactLabel : phone;
@@ -453,7 +438,6 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
             "overflow-auto overscroll-contain rounded-(--radius-popover) [border:var(--mx-overlay-edge)] bg-popover text-popover-foreground shadow-(--shadow-popover)",
             "[transform-origin:var(--transform-origin)] motion-safe:[transition:opacity_var(--motion-base),transform_var(--motion-base)] motion-reduce:[transition:opacity_var(--motion-base)]",
             "wrap-anywhere text-[12px] leading-[1.4] tabular-nums",
-            // A tapped card scrolls clear of the phone dock when the map runs under it.
             "[scroll-margin:12px_12px_calc(var(--mx-mobile-dock-height,0px)+env(safe-area-inset-bottom)+12px)]",
             "data-[below-map]:static data-[below-map]:mt-[8px] data-[below-map]:max-h-[60dvh] data-[below-map]:[justify-self:end]",
           )} role="group" aria-labelledby="mx-global-inspection-title"
@@ -468,7 +452,6 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
             close();
           }}>
           <div id="mx-global-inspection-title" ref={inspectionHeading} tabIndex={-1} className="mx-global-inspect-head font-medium text-muted-foreground">{name(inspection)} · {t(...INDEX_NAMES[MAP_INDEX[inspection]])}</div>
-          {/* Not open hides the move, flat keeps it in ink, no quote shows none. */}
           <div className={cn("mx-global-inspect-move flex items-baseline gap-[8px] text-[16px] font-semibold", globalToneClass)}
             data-tone={inspectedMove?.move != null && !inspectedMove.notOpen && !inspectedStatus ? tone(inspectedMove.move) : undefined}>
             {inspectedMove?.move == null || inspectedMove.notOpen ? <span className={inspectionStatusClass} data-status="">{inspectedStatus}</span>

@@ -15,11 +15,9 @@ export function publicationFromHealth(value: unknown): Publication {
   return { runId: health.latestRunId };
 }
 
-/** One scheduler per document. Failed probes don't release a stale in-flight result. */
 export function watchPublications(
   read: (signal: AbortSignal, explicit: boolean) => Promise<Publication>,
   onResult: (value: Publication) => void,
-  /** Receives the number of consecutive failed checks. */
   onFailure: (failures: number) => void,
   visible: () => boolean,
 ) {
@@ -55,7 +53,6 @@ export function watchPublications(
       controller.abort();
     }, deadline);
     try {
-      // A timeout also settles the watcher if a transport fails to honor abort.
       const aborted = new Promise<never>((_, reject) =>
         controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true }),
       );

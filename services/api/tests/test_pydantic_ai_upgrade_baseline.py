@@ -429,7 +429,6 @@ def test_2_68_persisted_multi_turn_history_stays_readable_and_continuable(tmp_pa
     assert client.get("/v1/assistant/conversations").json() == fixture["conversations_list"]
     assert client.get("/v1/assistant/conversations/hist-multi").json() == fixture["ui_messages"]
 
-    # Continue the 2.68.0 persisted conversation with a new follow-up turn.
     res = client.post("/v1/assistant/chat", json=_user_turn("hist-multi", "u3", "Check again"))
     assert res.status_code == 200
     chunks = _parse_sse(res.text)
@@ -438,7 +437,6 @@ def test_2_68_persisted_multi_turn_history_stays_readable_and_continuable(tmp_pa
         "Follow-up confirmed £1,234.50 [ev_test]."
     )
 
-    # Confirm the model received prior 2.68.0 user turns.
     first_request_prompts = [
         part.content
         for msg in seen_history[0]
@@ -448,7 +446,6 @@ def test_2_68_persisted_multi_turn_history_stays_readable_and_continuable(tmp_pa
     ]
     assert first_request_prompts == ["How did ISA do?", "And total?", "Check again"]
 
-    # Storage format and branch record remain intact after appending.
     record = asyncio.run(service.store.read_record("hist-multi"))
     assert record is not None
     assert len(record.branches) == 1
@@ -512,7 +509,6 @@ def test_2_68_persisted_pending_approval_stays_readable_and_resumable(tmp_path):
 def test_newly_written_sqlite_json_matches_2_68_contract_for_approval_and_tool_continuation(
     tmp_path,
 ):
-    # 1. Approval pause writes the exact 1.97.2 record_json & entry_json, and resumes cleanly.
     async def approval_stream(messages, info: AgentInfo):
         last = messages[-1]
         if isinstance(last, ModelRequest) and any(
@@ -547,7 +543,6 @@ def test_newly_written_sqlite_json_matches_2_68_contract_for_approval_and_tool_c
         expected_approval_sqlite
     )
 
-    # Resume the paused approval in a fresh AssistantService instance.
     req_chunk = next(c for c in pause_chunks if c["type"] == "tool-approval-request")
     app_resume, _ = _make_app(
         approval_db,
@@ -584,7 +579,6 @@ def test_newly_written_sqlite_json_matches_2_68_contract_for_approval_and_tool_c
     assert any(c["type"] == "data-conversation-saved" for c in resume_chunks)
     _assert_1_97_2_json_contract(_dump_sqlite(approval_db))
 
-    # 2. Multi-turn tool continuation + retry + regenerate branch matches 2.68.0 SQLite rows.
     turn_state = {"retry_sent": False, "turn2_rev": 2}
 
     async def multi_stream(messages, info: AgentInfo):
@@ -746,8 +740,6 @@ def test_provider_request_payloads_match_2_68_baseline(monkeypatch, case):
         expected_copy = json.loads(json.dumps(expected))
         actual_copy = json.loads(json.dumps(actual))
         if case["id"] == "anthropic-claude-sonnet-5-medium-tool-continuation":
-            # Pydantic AI 2.77.0 sends display="summarized" for unified thinking on Anthropic
-            # so newer Claude models return readable thinking summaries instead of empty blocks.
             assert actual_copy["body"]["thinking"] == {
                 "type": "adaptive",
                 "display": "summarized",
@@ -755,8 +747,6 @@ def test_provider_request_payloads_match_2_68_baseline(monkeypatch, case):
             assert expected_copy["body"]["thinking"] == {"type": "adaptive"}
             actual_copy["body"]["thinking"] = {"type": "adaptive"}
         elif case["id"] == "ollama-qwen3.5-text":
-            # Pydantic AI 2.77.0 sets openai_chat_supports_max_completion_tokens=False on Ollama
-            # because Ollama reads max_tokens and silently ignores max_completion_tokens.
             assert "max_completion_tokens" not in actual_copy["body"]
             assert actual_copy["body"].pop("max_tokens") == expected_copy["body"].pop(
                 "max_completion_tokens"
@@ -841,7 +831,6 @@ def test_sse_tool_continuation_and_retry_match_2_68_baseline(tmp_path):
 
 
 def test_sse_approval_stop_and_timeout_match_2_68_baseline(tmp_path, monkeypatch, caplog):
-    # Approval pause and resume
     async def approve_stream(messages, info: AgentInfo):
         last = messages[-1]
         if isinstance(last, ModelRequest) and any(
@@ -904,7 +893,6 @@ def test_sse_approval_stop_and_timeout_match_2_68_baseline(tmp_path, monkeypatch
     assert [c["type"] for c in resumed_chunks] == exp3["resume_chunk_types"]
     assert _normalize_sse(resumed_chunks) == exp3["resume_normalized_chunks"]
 
-    # Stop via CancellationToken
     token = CancellationToken()
 
     async def cancel_stream(messages, info: AgentInfo):
@@ -924,7 +912,6 @@ def test_sse_approval_stop_and_timeout_match_2_68_baseline(tmp_path, monkeypatch
     assert _normalize_sse(chunks4) == exp4["normalized_chunks"]
     assert (len(TestClient(app4).get("/v1/assistant/conversations").json()) == 1) is exp4["saved"]
 
-    # Timeout via RUN_TIMEOUT_SECONDS
     async def slow_stream(messages, info: AgentInfo):
         yield "starting "
         await anyio.sleep(5)
@@ -975,7 +962,6 @@ def _run_wire_sse_case(
 
 
 def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
-    # 1. Mid-stream transport protocol error
     class _DroppingByteStream(httpx2.AsyncByteStream):
         async def __aiter__(self):
             yield (
@@ -1004,7 +990,6 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
     assert _normalize_sse(chunks) == exp_reset["normalized_chunks"]
     assert saved is False
 
-    # 2. Truncated OpenAI and Anthropic streams (no terminal completion event)
     truncated_openai = (
         'data: {"type":"response.created","response":{"id":"resp_cut","object":"response","created_at":1,"status":"in_progress","model":"gpt-5.6-sol","output":[],"incomplete_details":null},"sequence_number":0}\n\n'
         'data: {"type":"response.output_item.added","output_index":0,"item":{"id":"msg_cut","type":"message","role":"assistant","status":"in_progress","content":[]},"sequence_number":1}\n\n'
@@ -1052,7 +1037,6 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
     assert isinstance(loaded_ant.messages[-1], ModelResponse)
     assert loaded_ant.messages[-1].state == "incomplete"
 
-    # Synthesis completion path rejects truncated streams as ProviderError.
     for provider, model_name, body in (
         ("openai", "gpt-5.6-sol", truncated_openai),
         ("anthropic", "claude-haiku-4-5-20251001", truncated_anthropic),
@@ -1082,7 +1066,6 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
             )
         assert failure.value.code in {"provider_unavailable", "provider_invalid_output"}
 
-    # 3. Truncated tool call arguments
     truncated_tool_openai = (
         'data: {"type":"response.created","response":{"id":"resp_tcut","object":"response","created_at":1,"status":"in_progress","model":"gpt-5.6-sol","output":[],"incomplete_details":null},"sequence_number":0}\n\n'
         'data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_cut","type":"function_call","call_id":"call_cut","name":"lookup_total","arguments":"","status":"in_progress"},"sequence_number":1}\n\n'
@@ -1103,7 +1086,6 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
     assert _normalize_sse(chunks) == exp_trunc_tool["normalized_chunks"]
     assert saved is False
 
-    # 4. Empty SSE streams
     for case_key, provider, model_name in (
         ("broken_stream_empty_openai", "openai", "gpt-5.6-sol"),
         ("broken_stream_empty_deepseek", "deepseek", "deepseek-v4-flash"),
@@ -1123,7 +1105,6 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
         assert _normalize_sse(chunks) == exp["normalized_chunks"]
         assert saved is False
 
-    # 5. HTTP refusals & status errors (no upstream secret leakage)
     for status in (400, 401, 408, 429, 500):
         resp, chunks, saved, _ = _run_wire_sse_case(
             tmp_path,
@@ -1148,7 +1129,6 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
         assert _normalize_sse(chunks) == exp["normalized_chunks"]
         assert saved is False
 
-    # 6. Provider safety / content_filter refusals
     refusal_streams = [
         (
             "provider_refusal_content_filter_openai",
@@ -1192,7 +1172,6 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("provider", "model_name", "reasoning", "expected_field", "expected_value"),
     [
-        # OpenAI legacy routes: unified thinking="minimal" clamps minimal -> low in 2.77.0.
         ("openai", "gpt-5.4", "minimal", "reasoning", {"effort": "low", "context": "all_turns"}),
         (
             "openai",
@@ -1201,7 +1180,6 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
             "reasoning",
             {"effort": "low", "context": "all_turns"},
         ),
-        # Default OpenAI & Codex routes: GPT-6 / GPT-6.2 map minimal -> low cleanly.
         (
             "openai",
             "gpt-6-luna",
@@ -1244,7 +1222,6 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
             "reasoning",
             {"effort": "low", "context": "all_turns"},
         ),
-        # Google legacy flash-lite: unified thinking="minimal" budget changes 128 -> 512.
         (
             "google",
             "gemini-2.5-flash-lite",
@@ -1252,7 +1229,6 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
             "generationConfig.thinkingConfig",
             {"include_thoughts": True, "thinking_budget": 512},
         ),
-        # Anthropic budget-thinking models: budgets stay unchanged; display="summarized" is added.
         (
             "anthropic",
             "claude-haiku-4-5-20251001",
@@ -1295,7 +1271,6 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
             "thinking",
             {"type": "enabled", "budget_tokens": 10000, "display": "summarized"},
         ),
-        # Anthropic adaptive-thinking models: effort stays unchanged; display="summarized" is added.
         (
             "anthropic",
             "claude-sonnet-5",
@@ -1374,8 +1349,6 @@ def test_saved_reasoning_wire_changes_match_2_77_contract(
 @pytest.mark.parametrize(
     ("model_name", "expected_budget"),
     [
-        # Synthesis path (thinking=False): gemini-2.5-flash changed 0 -> 128 in 2.76+;
-        # gemini-2.5-flash-lite stays at 0 (separate from assistant minimal 128 -> 512).
         ("gemini-2.5-flash", 128),
         ("gemini-2.5-flash-lite", 0),
     ],

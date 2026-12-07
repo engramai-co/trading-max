@@ -79,7 +79,6 @@ const points = Array.from({ length: 12 }, (_, index) => ({
   high: 111 + index, low: 108 + index, volume: 1000, sma20: null, sma50: null, sma200: null,
 }));
 const markers = [{ ticker: "EQQQ", date: points[3].date, kind: "B", accounts: ["invest"], buyOrders: 1, buyQuantity: 1, sellOrders: 0, sellQuantity: 0, buyAveragePrice: 110, sellAveragePrice: null }];
-/** Fifteen-minute bars: the prior session's last bar, then the clock's session from the open. */
 const sessionBars = [
   { date: "2026-11-10T16:15:00", close: 120 },
   ...Array.from({ length: 6 }, (_, index) => ({ date: `${date}T${String(8 + index).padStart(2, "0")}:00:00`, close: 120 + index })),
@@ -165,7 +164,6 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
   test("ETF cells arrive after the table and preserve the warning and loss dots", async ({ page }, info) => {
     const { promise: late, resolve: release } = Promise.withResolvers<void>();
     await synthetic(page, late);
-    // The fund's ISIN names its issuer logo; a fund ticker alone can belong to another company.
     const fundLogo = page.waitForRequest((request) => {
       const url = new URL(request.url());
       return url.pathname === "/api/company-logo/EQQQ" && url.searchParams.has("isin");
@@ -200,7 +198,6 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
         : cell.closest("dd")?.previousElementSibling?.textContent;
     }));
     expect(associatedHeadings).toEqual(["跟踪差"]);
-    // The provenance reads dates in the reader's locale.
     const source = etf.getByRole("button", { name: /一年跟踪差/ });
     await source.click();
     const basis = page.getByRole("dialog", { name: "一年跟踪差", exact: true });
@@ -242,7 +239,6 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
     await basis.getByRole("button", { name: "关闭说明" }).click();
     await expect(source).toBeFocused();
     await page.evaluate(() => { document.documentElement.style.fontSize = "125%"; });
-    // Phone labels follow the chosen root size, like desktop.
     await expect(tracking.locator(".mx-ledger-tracking-status")).toHaveCSS("font-size", "15px");
   });
 
@@ -291,10 +287,8 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
     await page.goto("/holdings");
     await page.locator("button:visible").filter({ hasText: "EQQQ" }).first().locator(".mx-peek-target").hover();
     await expect(peek).toContainText("今日");
-    // A held fund shows the broker's price and move, as its row does; the path is the market's session.
     await expect(peek).toContainText("+1.00%");
     await expect(peek).not.toContainText("+4.17%");
-    // The source belongs to the panel's help, not the card.
     await expect(peek.locator(".mx-peek-basis")).toHaveCount(0);
     await expect(peek.locator("svg.mx-sparkline")).toBeVisible();
     expect(requests.some((path) => path.endsWith("/prices"))).toBe(true);
@@ -419,7 +413,6 @@ test.describe("ETF surfaces from synthetic snapshots", () => {
     await lenses.getByRole("tab", { name: "同类" }).click();
     await expect(page.getByRole("region", { name: "同类 ETF 对比" })).toContainText("Synthetic peer ETF");
     await page.getByText("本基金分位").click();
-    // Percentiles read as P0–P100 across Research.
     await expect(page.locator("details").filter({ hasText: "本基金分位" }).locator(".mx-etf-evidence")).toHaveText(/^P0\s*·\s*2 只$/);
     await expect(page.getByRole("button", { name: "同类说明" })).toBeVisible();
     await shot(page, info.project.name, "peers", "dark");

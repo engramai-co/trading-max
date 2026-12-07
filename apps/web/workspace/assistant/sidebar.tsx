@@ -91,7 +91,6 @@ const assistantTurnClass = [
 ].join(" ");
 const noteClass = "mx-assistant-note text-[13px]/[inherit] text-muted-foreground";
 
-// getRandomValues is available on loopback and existing HTTP workspaces.
 function makeConversationId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -230,7 +229,6 @@ const VerifiedLines = memo(function VerifiedLines({ lines, showRecord = false }:
   return lines.map((line, i) => {
     const text = readableDates(line.text, locale, timeZone);
     const source = line.evidence ? <EvidenceLink evidence={line.evidence} observation={line.text} /> : <span className={readingSourceClass}>{sourceLabel(null, t)}</span>;
-    // Keep a short phrase beside the source, even where WebKit can wrap between Han characters.
     const tail = text.match(locale === "zh" ? /[^\s。，、；！？：]{1,6}[。，、；！？：.!?]*$/u : /\S{1,24}$/u)?.[0] ?? "";
     const moveIndex = line.move ? text.indexOf(line.move.text) : -1;
     const split = text.length - tail.length;
@@ -450,7 +448,6 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
 
   const liveSelection = pageCard && handoffBinding && pageCard.role === handoffBinding.card.role &&
     (pageCard.origin?.page ?? page) === (handoffBinding.card.origin?.page ?? page) ? readingSelectionKey(pageCard) : undefined;
-  // Keep the unsent draft bound. Later questions follow a new selection in the same reading.
   if (handoff && seen !== handoff.sequence) {
     setSeen(handoff.sequence);
     if (draft.trim()) {
@@ -489,7 +486,6 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     ? { ...selection, range: chart.range, snapshotId: chart.snapshotId ?? selection.snapshotId } : selection;
   const evidence = params.get("evidence");
   const marketCitation = Boolean(params.get("snapshotId")) && (evidence === "market_sector" || evidence === "global_map");
-  // Keep the opening card visible when the ordinary composer has a different target.
   const usePageForComposer = !handoffBinding && !editedOrigin && (
     Boolean(card.origin?.research?.indexId) ||
     (page === "sectors" && !marketCitation) ||
@@ -642,8 +638,6 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     const replaceUserMessageId = !useCurrentData && (record.status === "completed" || lastUser?.id === record.userMessageId)
       ? record.userMessageId : undefined;
     if (record.status === "completed" && !useCurrentData) fork(record.userMessageId);
-    // Bound reading objects require their source publication. An expired
-    // reading can be asked again as an ordinary question in the same page scope.
     launchAttempt({
       text: record.prompt,
       requestContext: useCurrentData ? withoutPublication(currentTarget.requestContext) : record.requestContext,
@@ -861,7 +855,6 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
           data-assistant-stop={busy ? "" : undefined}
           onClick={event => {
             if (!busy) return;
-            // The same control becomes Send once Stop clears the run.
             event.preventDefault();
             handleStop();
           }} aria-label={busy ? t("停止", "Stop") : t("发送", "Send")}>

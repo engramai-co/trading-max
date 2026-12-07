@@ -431,8 +431,6 @@ def test_lookthrough_merges_alphabet_share_classes_as_company_exposure() -> None
 
 
 def test_lookthrough_classifies_constituents_when_issuer_omits_breakdown() -> None:
-    # Some issuers publish constituents without country, sector or a fund-level
-    # breakdown. The fund must not fall into "Unclassified" as a whole.
     fund = FundSnapshot(
         ticker="NQGB",
         as_of="2026-11-11",
@@ -500,9 +498,7 @@ def test_lookthrough_classifies_constituents_when_issuer_omits_breakdown() -> No
 
     countries = {row["country"]: row["valueGbp"] for row in result["countryAllocation"]}
     industries = {row["industry"]: row["valueGbp"] for row in result["industryAllocation"]}
-    # Country of risk first, then the ISIN prefix for the unresolved constituent.
     assert countries == {"United States": 68.0, "Netherlands": 30.0, "Cash & derivatives": 2.0}
-    # The GICS sector where known; only the unresolved constituent stays unclassified.
     assert industries == {
         "Information Technology": 60.0,
         "Industrials": 30.0,
@@ -518,8 +514,6 @@ def test_lookthrough_classifies_constituents_when_issuer_omits_breakdown() -> No
 
 
 def test_lookthrough_keeps_issuer_breakdown_and_constituent_labels() -> None:
-    # An issuer breakdown wins over constituent classification, and issuer labels on
-    # constituents win over the security master.
     fund = FundSnapshot(
         ticker="NQGB",
         as_of="2026-11-11",
@@ -624,8 +618,6 @@ def _one_fund_accounts(value: float) -> dict:
 
 
 def test_lookthrough_fills_constituents_the_issuer_left_unlabelled() -> None:
-    # Breakdown built from constituents: the issuer gave every constituent a sector
-    # except one, which the security master can classify.
     fund = FundSnapshot(
         ticker="NQGB",
         as_of="2026-11-12",
@@ -663,8 +655,6 @@ def test_lookthrough_fills_constituents_the_issuer_left_unlabelled() -> None:
 
 
 def test_lookthrough_keeps_an_issuer_unclassified_bucket_it_cannot_explain() -> None:
-    # The issuer's own Unclassified bucket does not match unlabelled constituents,
-    # so it is not ours to reassign.
     fund = FundSnapshot(
         ticker="NQGB",
         as_of="2026-11-12",
@@ -725,7 +715,6 @@ def test_lookthrough_keeps_partial_fund_as_unverified_direct_exposure() -> None:
     assert result["lookthroughCoveragePct"] == 0.0
     assert result["positions"][0]["ticker"] == "XUSE"
     assert result["positions"][0]["directValueGbp"] == 100.0
-    # Without a source row, the fund is still recorded as one.
     assert result["sources"] == []
     assert result["fundPositions"] == [{"ticker": "XUSE", "isin": "IE000R4ZNTN3"}]
 

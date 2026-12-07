@@ -258,7 +258,6 @@ describe("project hooks SSR snapshots and helpers", () => {
     expect(latestValue).toEqual(["a"]);
     expect(peerValue).toEqual(["a"]);
 
-    // Storage is readable (still holds ["a"]), but setItem throws.
     act(() => {
       latestSet!(["a", "b"]);
     });
@@ -266,14 +265,12 @@ describe("project hooks SSR snapshots and helpers", () => {
     expect(peerValue).toEqual(["a", "b"]);
     expect(env.backing.get("tm-full")).toBe(JSON.stringify(["a"]));
 
-    // Subsequent functional update reads the pending in-memory value rather than stale storage.
     act(() => {
       latestSet!((prev) => [...prev, "c"]);
     });
     expect(latestValue).toEqual(["a", "b", "c"]);
     expect(peerValue).toEqual(["a", "b", "c"]);
 
-    // Once setItem succeeds again, the write persists and clears the pending fallback.
     env.setThrowOnSet(false);
     act(() => {
       latestSet!((prev) => [...prev, "d"]);
@@ -281,7 +278,6 @@ describe("project hooks SSR snapshots and helpers", () => {
     expect(latestValue).toEqual(["a", "b", "c", "d"]);
     expect(env.backing.get("tm-full")).toBe(JSON.stringify(["a", "b", "c", "d"]));
 
-    // A failing write followed by removeValue clears the pending value and falls back to defaultValue.
     env.setThrowOnSet(true);
     act(() => {
       latestSet!(["temp"]);
@@ -338,21 +334,18 @@ describe("project hooks SSR snapshots and helpers", () => {
     expect(latestValue).toBe("initial");
     expect(peerValue).toBe("initial");
 
-    // Failed local write puts a pending value in memory and shares it across instances.
     act(() => {
       latestSet!("pending-local");
     });
     expect(latestValue).toBe("pending-local");
     expect(peerValue).toBe("pending-local");
 
-    // Cross-tab update commits to storage and notifies all mounted instances.
     act(() => {
       env.dispatchStorage("tm-sync", JSON.stringify("from-other-tab"));
     });
     expect(latestValue).toBe("from-other-tab");
     expect(peerValue).toBe("from-other-tab");
 
-    // Cross-tab clear (key === null) resets all instances to defaultValue.
     act(() => {
       env.dispatchStorage(null, null);
     });

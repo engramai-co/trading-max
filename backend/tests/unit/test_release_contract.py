@@ -54,7 +54,6 @@ def test_public_history_keeps_route_filenames_verbatim(tmp_path, monkeypatch) ->
     handler = "apps/web/app/api/backend/snapshots/[runId]/events/upcoming/route.ts"
     variants = [handler + " ", handler.replace("route.ts", "Route.ts"), handler + "\r\ncopy"]
 
-    # Populate Git's index directly so all names can coexist on case-insensitive filesystems.
     for path in [handler, *variants]:
         git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
     git(

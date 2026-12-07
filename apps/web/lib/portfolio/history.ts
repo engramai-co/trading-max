@@ -32,7 +32,6 @@ export function portfolioPerformanceHref(scope: Scope, range: Range) {
 export function historyDay(date: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : portfolioCalendarDateKey(date)!;
 }
-/** Weekends belong to Friday. Portfolio windows use London and the decision ledger uses UTC. */
 export function tradingDay(date: string | null | undefined, timeZone = CALENDAR_ZONE) {
   const day = date ? portfolioCalendarDateKey(date, timeZone) : null;
   return day ? lastWeekday(day) : null;
@@ -67,7 +66,6 @@ export function historyWindow(range: Range, lastDay: string) {
   return { startDay: range === "ALL" ? undefined : startDay, endDay };
 }
 
-/** YTD follows its elapsed span, not a permanently daily source. */
 export function historyDisplayInterval(range: Range, endDay?: string) {
   if (range !== "YTD") return displayIntervals[range as keyof typeof displayIntervals] ?? 1440;
   if (!endDay) return 1440;
@@ -81,7 +79,6 @@ export function historyDisplayInterval(range: Range, endDay?: string) {
   return 1440;
 }
 
-/** Source choice is automatic. Sampling changes display density, never source calculations. */
 export function selectPortfolioHistory({
   daily = [], intraday = [], range, scope, asOf, requireCashFlows = false,
 }: {
@@ -96,14 +93,11 @@ export function selectPortfolioHistory({
   const sorted = (rows: NavPoint[]) => [...rows].filter(validDate)
     .sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
   const dailyRows = sorted(daily.filter((p) => !p.intraday));
-  // The API carries the latest CFD state into each daily row. A later null
-  // rejects an earlier amount (for example, missing conversion evidence).
   const cfdAnchor = dailyRows.at(-1);
   const cfdValue = cfdAnchor?.cfd ?? null;
   const householdFlows = navNumber(cfdAnchor, "household", "NetContributionsGbp");
   const investmentFlows = navNumber(cfdAnchor, "total", "NetContributionsGbp");
   const cfdFlowOffset = householdFlows != null && investmentFlows != null ? householdFlows - investmentFlows : null;
-  // Household intraday from the API is A+B only. Add the explicit, historical CFD proxy.
   const projected = scope === "household" && cfdValue != null
     ? intraday.map((p) => {
       const value = p.total == null ? null : p.total + cfdValue;
@@ -115,9 +109,6 @@ export function selectPortfolioHistory({
     ? [] : sorted(projected.filter((p) => p.intraday));
   const usable = (rows: NavPoint[]) => rows.filter((p) => navNumber(p, scope) != null);
   const availableIntraday = usable(intradayRows);
-  // Persisted reconstructions also cover collection outages. Keep their source
-  // intact so charts and money statistics can disclose estimates. At an exact
-  // timestamp a broker observation always wins; never replace it with a model.
   const byTime = new Map<number, NavPoint>();
   for (const point of availableIntraday) {
     const time = Date.parse(point.date);
@@ -138,8 +129,6 @@ export function selectPortfolioHistory({
   const fallback = intradayRange && (scope === "cfd" || (scope === "household" && cfdValue == null));
   const source = intradayRange && !fallback && !(allowDailyPrefix && !primaryIntraday.length)
     ? "intraday" as const : "daily" as const;
-  // Use the same eligible history at every range. Older daily records remain
-  // daily; they must not fill missed broker slots or become synthetic intraday.
   const firstIntradayDay = primaryIntraday[0] ? historyDay(primaryIntraday[0].date) : null;
   const dailyPrefix = dailyRows.filter((p) => !firstIntradayDay || historyDay(p.date) < firstIntradayDay);
   let points = within(fallback ? dailyRows : sorted([
@@ -148,8 +137,6 @@ export function selectPortfolioHistory({
   const latestObservationAt = points.at(-1)?.date ?? null;
   let pendingCashFlows = false;
   let cashFlowCutoffAt: string | null = null;
-  // Do not put a newer value beside older P&L. During a real ledger change,
-  // keep the last common accounting cutoff until reconciliation catches up.
   if (requireCashFlows && points.some((point) => navNumber(point, scope, "NetContributionsGbp") == null)) {
     pendingCashFlows = true;
     const covered = points.findLastIndex((p) => navNumber(p, scope, "NetContributionsGbp") != null);
@@ -173,8 +160,6 @@ export function selectPortfolioHistory({
     ), CALENDAR_ZONE, range !== "1W" && range !== "1M");
     timeline.displayIntervalMinutes = interval;
   } else if (source === "daily" && points.length) {
-    // Reduce drawing only. Financial calculations retain all eligible records,
-    // including intraday extrema and the common latest cash-flow cutoff.
     const rowByDay = new Map(points.map((p, index) => [historyDay(p.date), index]));
     timeline.displayIntervalMinutes = 1440;
     const start = window.startDay ?? historyDay(points[0].date);
@@ -189,8 +174,6 @@ export function selectPortfolioHistory({
   coverage.status = visiblePoints.length === 0 ? "empty" : visiblePoints.length === 1 ? "single" : timeline.rowIndexes.some((row) => row == null) ? "partial" : "complete";
   coverage.firstObservedAt = visiblePoints[0]?.date ?? null;
   coverage.lastObservedAt = visiblePoints.at(-1)?.date ?? null;
-  // Preserve both readings at a source transition when reducing display density.
-  // A different source is not an absent observation and must not create a gap.
   timeline.anchors = timeline.rowIndexes.map(() => false);
   timeline.rowIndexes.forEach((row, index) => {
     const previousRow = timeline.rowIndexes[index - 1];

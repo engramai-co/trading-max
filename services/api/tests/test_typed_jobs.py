@@ -234,8 +234,6 @@ def test_typed_manager_runs_accounts_without_legacy_pipeline(
         for profile in ("invest", "isa"):
             assert (latest_point[f"{profile}_value_gbp"] is None) == (profile not in profiles)
             assert (f"account/{profile}.json" in by_key) == (profile in profiles)
-        # Acceptance includes public reads, not just a successful publication.
-        # In particular, balance confirmation must work without the other account.
         with TestClient(create_app(Settings(data_root=tmp_path, llm_provider="fake"))) as client:
             for view in (
                 "overview",
@@ -1100,7 +1098,7 @@ def test_held_ucits_and_us_etfs_publish_independent_option_rows(
         }
         for ticker in ("EQGB.L", "SMH.L", "SMH"):
             assert technical[ticker]["technical_score"] is not None
-        assert "QQQM" not in technical  # A reference alone requests options only.
+        assert "QQQM" not in technical
         assert not any(ref.key == "research/fundamentals.json" for ref in latest.artifacts)
         from trading_max.application.stages import StageContext
 

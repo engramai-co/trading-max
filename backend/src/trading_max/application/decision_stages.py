@@ -64,8 +64,6 @@ from .stages import StageContext, StageResult
 
 DECISIONS_KEY = "account/decisions.json"
 REVIEW_EVIDENCE_KEY = "account/review_evidence.json"
-#: The benchmark that separates the market's move from a security's own, in GBP;
-#: it trades on the BENCHMARK_CALENDAR exchange's sessions.
 BENCHMARK_SYMBOL = "SPY"
 
 
@@ -213,8 +211,6 @@ class AccountDecisionStage:
                 listing_history_start=review_move_history_start(end_day),
             )
         except HistoricalNavError as exc:
-            # The decision benchmark needs a dollar cross. An unrelated
-            # sterling allocation can still be measured, using only cache.
             partial.as_of = as_of.to_pydatetime()
             with suppress(OSError, ValueError, KeyError, TypeError, ArithmeticError):
                 cached = CachedDailyHistory(self.cache_root)
@@ -234,8 +230,6 @@ class AccountDecisionStage:
         try:
             evidence = self._evidence(profile, account, trades, prices, fx_frames)
         except (OSError, ValueError, KeyError, TypeError, ArithmeticError):
-            # Evidence is optional; a missing/malformed sidecar or mark must
-            # never take down the existing decision journal.
             evidence = AccountReviewEvidence(as_of=as_of.to_pydatetime(), coverage="partial")
         start = pd.Timestamp(trades["BusinessDate"].min()) - pd.Timedelta(days=14)
         review = build_decision_review(

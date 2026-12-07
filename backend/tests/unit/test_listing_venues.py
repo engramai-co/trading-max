@@ -5,8 +5,6 @@ from trading_max.research.venues import VenueClaim, resolve_venue
 
 
 def test_all_pairs_of_claims_agree_conflict_or_are_missing_for_one_or_two_listings():
-    # Each column names the same venue in the source's own namespace. The two
-    # broad claims describe the whole market, so neither implies a calendar.
     values = {
         "symbol": ("SYN.F", "SYN.T"),
         "mic": ("XFRA", "XTKS"),

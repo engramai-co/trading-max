@@ -267,7 +267,6 @@ describe("color-scheme script and provider", () => {
 
     const script = colorSchemeInitScript();
 
-    // Fresh visitor (no stored value) gets dark even if OS prefers light.
     const freshLightOs = createFakeBrowser({ stored: null, prefersDark: false });
     new Function(script)();
     expect(freshLightOs.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("dark");
@@ -369,7 +368,6 @@ describe("color-scheme script and provider", () => {
     const script = colorSchemeInitScript();
     const env = createFakeBrowser({ prefersDark: false, throwOnStorageAccess: true });
 
-    // Blocking head script resolves blocked storage to default dark before paint.
     new Function(script)();
     expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("dark");
     expect(env.metaContents.get("color-scheme")).toBe("dark");
@@ -426,7 +424,6 @@ describe("color-scheme script and provider", () => {
     expect(latestState).toBe("dark:dark:dark");
     expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("dark");
 
-    // This tab chooses light after another tab queued a dark storage event.
     act(() => {
       latestSet!("light");
     });
@@ -436,14 +433,12 @@ describe("color-scheme script and provider", () => {
     expect(env.metaContents.get("color-scheme")).toBe("light");
     expect(env.metaContents.get("theme-color")).toBe(THEME_COLOR_BY_SCHEME.light);
 
-    // Stale queued dark event arrives while localStorage holds light: must stay light.
     act(() => {
       env.dispatchQueuedStorage("dark");
     });
     expect(latestState).toBe("light:light:light");
     expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("light");
 
-    // Conversely, if storage now holds dark while state held light and a stale light event arrives, follow stored dark.
     env.storage.set(COLOR_SCHEME_STORAGE_KEY, "dark");
     act(() => {
       env.dispatchQueuedStorage("light");
@@ -451,7 +446,6 @@ describe("color-scheme script and provider", () => {
     expect(latestState).toBe("dark:dark:dark");
     expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("dark");
 
-    // Unrelated keys must be ignored even if storage differs.
     env.storage.set(COLOR_SCHEME_STORAGE_KEY, "light");
     act(() => {
       env.dispatchQueuedStorage("light", "unrelated-key");
@@ -459,7 +453,6 @@ describe("color-scheme script and provider", () => {
     expect(latestState).toBe("dark:dark:dark");
     expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("dark");
 
-    // Blocked storage during a storage event leaves current state untouched.
     env.setThrowOnGetItem(true);
     act(() => {
       env.dispatchQueuedStorage("light");

@@ -5,7 +5,6 @@ const disclosureClass = [
   "[:where(&>summary)]:flex [:where(&>summary)]:items-center [:where(&>summary)]:gap-[8px] [:where(&>summary)]:w-fit [:where(&>summary)]:max-w-full",
   "[:where(&>summary)]:text-(color:--mx-ink) [:where(&>summary)]:font-medium [:where(&>summary)]:[transition:color_150ms_var(--mx-ease)]",
   "[@media(hover:hover)]:[:where(&>summary:hover)]:text-(color:--mx-brand)",
-  // Only the chevron moves. The content stays visible if a WebView pauses the animation.
   "[:where(&>summary)]:before:size-[6px] [:where(&>summary)]:before:flex-none [:where(&>summary)]:before:content-['']",
   "[:where(&>summary)]:before:[margin:0_3px_2px_1px] [:where(&>summary)]:before:[border-right:1.5px_solid_var(--mx-muted)] [:where(&>summary)]:before:[border-bottom:1.5px_solid_var(--mx-muted)]",
   "[:where(&:not([open])>summary)]:before:[transform:rotate(-45deg)] [:where(&[open]>summary)]:before:[transform:rotate(45deg)]",

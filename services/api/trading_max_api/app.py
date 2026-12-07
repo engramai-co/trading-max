@@ -119,8 +119,6 @@ from .valuation_assumptions import ValuationAssumptionsStore
 from .valuation_drafts import ValuationDraftStore
 from .watchlist import SecuritySearchService, WatchlistStore
 
-# A refusal before any run starts: disabled or not consented is not the user's
-# configuration error; an unreadable credential store is a server condition.
 _ASSISTANT_REFUSAL_STATUS = {
     "assistant_disabled": 403,
     "assistant_consent_required": 403,
@@ -212,7 +210,7 @@ def create_app(
             "quick_ready": connection.quick_model is not None,
             "code": None if chat_ready else "provider_not_configured",
             "provider": connection.provider,
-            "model": connection.quick_model,  # Compatibility for existing clients.
+            "model": connection.quick_model,
             "quick_model": connection.quick_model,
             "complex_model": connection.complex_model,
         }
@@ -242,9 +240,6 @@ def create_app(
         entity_resolver=web_entity_resolver.resolve,
     )
 
-    # Summary and full dashboard projections are separate immutable views of
-    # the same run. Keep both, plus the previous run while a new one warms, so
-    # moving between pages never rebuilds the projection the last page evicted.
     dashboard_cache: SingleFlightCache[tuple[str, bool], DashboardResponse] = SingleFlightCache(4)
     retained_dashboard_cache: SingleFlightCache[tuple[str, bool], DashboardResponse] = (
         SingleFlightCache(2)
@@ -288,12 +283,8 @@ def create_app(
                 try:
                     for include_history in (False, True):
                         cached_dashboard(manifest, include_history=include_history)
-                    # Indexes the run's history revision; later ranges and scopes
-                    # only query it. The overview opens on three months.
                     history_reader.read(manifest, "3M", "total")
                 except Exception:
-                    # A partial run is retried on the next poll; requests still
-                    # build on demand and report their own errors.
                     logger.debug("dashboard prewarm deferred", exc_info=True)
                 else:
                     warmed = manifest.run_id
@@ -332,8 +323,6 @@ def create_app(
                 return payload
         if cached.selected is None:
             return cached
-        # Re-evaluate live alerts on cache hits so quote max-age, midday breaks,
-        # and session closes withdraw expired triggers without a file rewrite.
         return cached.model_copy(
             update={"alerts": research.alerts(cached.selected.ticker, manifest)}
         )
@@ -381,7 +370,6 @@ def create_app(
         if view == "valuation" and context and context.asset_type == "EQUITY":
             quote = context.quote
             if quote.listing and quote.currency:
-                # Older US/London observations can lack an exchange time zone.
                 market = quote.listing.split(":", 1)[0]
                 with suppress(ValueError, ZoneInfoNotFoundError):
                     zone = ZoneInfo(
@@ -651,9 +639,6 @@ def create_app(
             )
         except Exception as exc:
             report_bootstrap_error(exc)
-        # Fresh installations can start before the worker publishes a snapshot.
-        # Keep the scheduling services alive so Settings can enable them later
-        # without requiring an API restart. Disabled schedules do no work.
         scheduler.start()
         intraday_scheduler.start()
         performance_scheduler.start()

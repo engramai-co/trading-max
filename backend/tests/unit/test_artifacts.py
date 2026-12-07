@@ -12,7 +12,6 @@ from trading_max.infrastructure import (
 def test_verified_reference_cache_revalidates_changed_file(tmp_path, monkeypatch):
     store = ContentAddressedArtifactStore(tmp_path)
     artifact = store.put_json(key="research/test.json", payload={"value": 1})
-    # A separate reader must verify once; the writer already knows its digest.
     store = ContentAddressedArtifactStore(tmp_path)
     original = store.get_json
     calls = []

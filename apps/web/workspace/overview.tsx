@@ -1,21 +1,5 @@
 "use client";
 
-/*
- * Direction contract — 首页「账本在下」(owner-pinned 合并账本 with a pie; seed 34de5601), comp-led.
- * THESIS: the morning read in three bands: what the money did, how far the chosen market's sectors went today, and every
- *   holding with its research on one row. No separate allocation, account or research boxes.
- * OWN-WORLD: the Quiet Ledger, unchanged: white hairline panels on the cool canvas, ink figures, cobalt only
- *   for links and selection, green and red only for gains and losses, sector heat washes.
- * STORY: read the value → the period curve, today's movers under the 1D figure → which sectors moved → each holding's weight, day,
- *   P&L, score and model upside, flags marked in place → open research or a sector.
- * FIRST VIEWPORT: the summary across the top; 区间净盈亏 (about 62%) beside the sector map, US by default (about 38%);
- *   the 持仓 panel below: donut left, ledger right.
- * FORM: 账本在下, the owner's pick among three pie variants of the dealt 合并账本 (index 1, seed 34de5601);
- *   approved comp .impeccable/mocks/decision/overview-r2-ledgerpie.png.
- * FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict,
- *   DESIGN.md, and every shipping raster carrying its provenance.
- */
-
 import { metricGridClass, periodControlClass } from "@/ui/workspace-primitives";
 import { dataBodyClass, freshnessGroupClass, loadingShapeClass } from "./read-styles";
 import { ArrowRight, ChartLine } from "lucide-react";
@@ -82,7 +66,6 @@ const estimatePlaceholder = "mx-overview-estimate-placeholder [display:var(--mx-
 const attributionPlaceholder = "mx-overview-attribution-placeholder [display:var(--mx-overview-attribution-placeholder,none)] [inline-size:11rem] [block-size:12px] my-[4px] rounded-(--radius-tooltip) bg-(--mx-placeholder)";
 const overviewLead = "mx-overview-lead hidden phone-viewport:[--mx-overview-lead-font:min(clamp(1.875rem,calc(2.5rem+10vw-40px),2.5rem),20vw)] phone-viewport:[align-content:start] phone-viewport:gap-(--mx-space-tight) phone-viewport:mb-(--mx-space-items)";
 const historyDetails = "mx-overview-history-details flex flex-col phone-viewport:hidden";
-// The boot script supplies saved geometry before React restores the matching cache entry.
 const layoutBootstrap = cn(
   "mx-overview-read",
   "data-layout-bootstrap:[--mx-overview-sectors-size:var(--mx-boot-sectors-size)]",
@@ -170,7 +153,6 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
   const { locale } = useLocale();
   const { chatReady: assistantReady, pending: assistantPending } = useAssistant();
   const { data: profile } = useWorkspaceProfile();
-  // A late profile can rename options while the reader is switching accounts.
   const [accountWidthLabels] = useState(() => ({
     invest: accountName(profile, "A"),
     isa: accountName(profile, "B"),
@@ -201,8 +183,6 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
   const openings = useMemo(() => driverOpenings(range === "1D" ? incoming?.dayAttribution : range === "1W" ? incoming?.windowAttribution : null, requestedScope),
     [range, requestedScope, incoming?.dayAttribution, incoming?.windowAttribution]);
   const history = usePortfolioHistory(selection, Boolean(incoming?.runId), openings);
-  // Only publish matching figures, attributions and history together. An open chart reading
-  // stays on its own run. An explicit range or account choice still proceeds.
   const candidate = useMemo(() => incoming && {
     lens: incoming, selection, history: history.data,
     updatedAt: Math.max(query.dataUpdatedAt, history.dataUpdatedAt),
@@ -303,7 +283,6 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
   const cash = scope === "total" ? data?.totalCashGbp : selected?.cashGbp;
   const value =
     scope === "total" ? data?.totalValueGbp : selected?.totalValueGbp;
-  // Data problems speak here; a holding's readings are marked in its own row below.
   const attention = demonstration ? [] : attentionItems({ brokerAsOf: data?.brokerAsOf, refresh: refresh.data, now });
   return (
     <ReadingBoundary.Provider value={reading.report}><div ref={overview} className={cn(layoutBootstrap, "relative grid gap-[inherit]")} style={pendingStyle}
@@ -495,7 +474,6 @@ function Attention({ items }: { items: AttentionItem[] }) {
     </nav>
   );
 }
-/** Keep a signed figure together when it moves to another row. At larger text sizes the first digits keep the sign. */
 function PeriodAmount({ value, lead = false }: { value: number | null; lead?: boolean }) {
   const amount = signedCurrency(value, "GBP", 2);
   const groups = amount.split(/(?<=,)/);
@@ -521,22 +499,15 @@ function OverviewDrivers({ drivers, range, pnl, cutOff }: {
 }) {
   const t = useCopy();
   if (drivers) return <DayDrivers span={range === "1W" ? "5D" : "1D"} drivers={drivers} />;
-  // The drivers use £5 as the floor for a material unexplained amount. The cutoff already has a coverage message.
   if (cutOff || (range !== "1D" && range !== "1W") || pnl == null || Math.abs(pnl) < 5) return null;
   return <p className="mx-overview-drivers-unavailable m-0 mb-(--mx-space-group) text-[length:var(--mx-text-label)] text-muted-foreground [.mx-overview-lead>&]:[margin-block-end:0]">
     {t("持仓归因暂不可用。", "Holding attribution unavailable.")}
   </p>;
 }
 
-/** The calendar day it is now where the reader is, as YYYY-MM-DD. */
 function localDay(timeZone: string) {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 }
-/**
- * Phones lead with the period move and the two positions that drove it most; the total and balances follow. Wider
- * windows keep the move in the period panel, so the stylesheet shows this block only below 768px. It reads the
- * same history as the panel, so both always show one figure.
- */
 function OverviewLead({ selection, data, failed, retained, dayAttribution, windowAttribution }: {
   selection: Parameters<typeof usePortfolioHistory>[0];
   data?: ReturnType<typeof usePortfolioHistory>["data"];
@@ -573,7 +544,6 @@ function OverviewLead({ selection, data, failed, retained, dayAttribution, windo
     cutOff: history.pendingCashFlows,
     limit: 2,
   }) : null;
-  // Today's move says so; an earlier session names its day, so a closed market never reads as today.
   const label = range !== "1D" ? rangeName(range, t("全部", "All"))
     : history.endDay === localDay(timeZone) ? t("今日", "Today")
       : periodSpan(points.length ? points : history.endDay ? [{ date: history.endDay }] : [], locale, timeZone) || t("今日", "Today");
@@ -619,7 +589,6 @@ function OverviewHistory({
   offline: boolean;
   runtime: ReturnType<typeof useChartRuntime>;
   onRange: (range: Range) => void;
-  /** Today's moves by position, listed under the 1D figure. */
   dayAttribution?: DashboardLens["dayAttribution"];
   windowAttribution?: DashboardLens["windowAttribution"];
 }) {
@@ -635,7 +604,6 @@ function OverviewHistory({
   const chartLabel = t("区间净盈亏曲线", "Period net profit and loss over time") +
     (estimated ? t(" · 含估算", " · Includes estimates") : "");
   const money = useMemo(() => data?.money ?? portfolioMoney([], scope), [data?.money, scope]);
-  // The 1D figure is today's: the positions behind it follow, as the five-day window's do.
   const attribution = range === "1D" ? dayAttribution : range === "1W" ? windowAttribution : undefined;
   const dates = useMemo(() => points.map((point) => point.date), [points]);
   const layers = useMemo(() => {

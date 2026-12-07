@@ -29,8 +29,6 @@ def market_price_sources(sources: Iterable[str]) -> str:
 
 
 def is_alpaca_listing(symbol: str) -> bool:
-    # Yahoo's share-class separator is '-', unlike an exchange suffix such as
-    # .L or .TO. This also excludes currencies, futures, indices and crypto pairs.
     return re.fullmatch(r"[A-Z]{1,6}(?:-[A-Z])?", symbol) is not None
 
 
@@ -106,8 +104,6 @@ class AlpacaMarketPrices:
         }
         result: dict[str, dict[datetime, dict]] = {}
         seen = set()
-        # A 100-name batch of two-year daily data fits in about six pages.
-        # Bound unexpected pagination and discard the incomplete batch on error.
         for _ in range(12):
             payload = self._http.get(client, "/v2/stocks/bars", params)
             bars = payload.get("bars") or {}
@@ -209,8 +205,6 @@ class AlpacaMarketPrices:
         sessions: dict[date, tuple[datetime, datetime]],
         cutoff: datetime,
     ) -> dict[datetime, float]:
-        # A daily SIP bar is stamped at local midnight, including when the
-        # session is in progress. Its timestamp alone does not make it final.
         return {
             stamp: value
             for stamp, value in points.items()

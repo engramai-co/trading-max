@@ -4,7 +4,6 @@ import type { ResearchShell } from "../lib/types";
 
 const searchName = /^(搜索|Search)$/;
 async function openSearch(page: Page) {
-  // The workspace search lives in the top bar, also on Research.
   await page.getByRole("banner").getByRole("button", { name: searchName }).click();
   const input = page.getByRole("combobox", { name: searchName });
   await expect(input).toBeFocused();
@@ -22,12 +21,10 @@ test.describe("workspace shell styling", () => {
         await page.goto("/");
         const root = page.locator("html");
         const workspace = page.locator("body");
-        // The WebKit test browser leaves this computed property empty.
         if (browserName === "chromium") {
           await expect(root).toHaveCSS("-webkit-text-size-adjust", "auto");
           await expect(workspace).toHaveCSS("-webkit-text-size-adjust", body);
         }
-        // The injected root size models the user's chosen default text size.
         await expect(workspace).toHaveCSS("font-size", "15px");
         await page.addStyleTag({ content: "html { font-size: 125% !important; }" });
         await expect(workspace).toHaveCSS("font-size", "18.75px");
@@ -103,7 +100,6 @@ test.describe("workspace shell styling", () => {
     await expect(heading).toHaveCSS("flex-direction", "row");
     await page.goto("/desktop/activity");
     await expect(heading).toHaveCSS("flex-direction", "column");
-    // The heading can use the surface's direction without an ineffective row override.
     expect(await heading.evaluate((element) =>
       [...element.classList].some((className) => className.endsWith(":flex-row")),
     )).toBe(false);
@@ -164,7 +160,6 @@ test.describe("workspace navigation refinements", () => {
     await expect(page.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("ArrowUp");
     await expect(page.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
-    // Measure contrast only after the dialog's entry fade has finished.
     await expect(page.getByRole("dialog")).toHaveCSS("opacity", "1");
     expect((await new AxeBuilder({ page }).include('[role="dialog"]').analyze()).violations).toEqual([]);
     await page.keyboard.press("Escape");
@@ -269,7 +264,6 @@ test.describe("workspace navigation refinements", () => {
     const input = await openSearch(page);
     const dialog = page.getByRole("dialog", { name: "Search" });
     try {
-      // A research result proves that the directory has settled while the index catalog is held.
       await input.fill("ARM");
       await expect(dialog.getByRole("option", { name: /Arm Holdings/ })).toBeVisible();
       await input.fill("^GSPC");
@@ -290,8 +284,6 @@ test.describe("workspace navigation refinements", () => {
       await input.press("ArrowDown");
       await expect(finder).toHaveAttribute("aria-selected", "true");
 
-      // An unchanged query retains the explicit selection, and a new query
-      // selects the matching index after the catalog has arrived.
       releaseCatalog();
       const index = dialog.getByRole("option", { name: /S&P 500.*GSPC/ });
       await expect(index).toBeVisible();
@@ -398,7 +390,6 @@ test.describe("workspace navigation refinements", () => {
     }
     if (isMobile) {
       expect(await input.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
-      // Keyboard reduces the visible viewport without resizing layout on iOS.
       await page.evaluate(() => {
         const viewport = window.visualViewport!;
         Object.defineProperty(viewport, "height", { configurable: true, get: () => 180 });
@@ -427,21 +418,16 @@ test.describe("workspace navigation refinements", () => {
     });
     const findOption = page.getByRole("option", { name: /在全部证券中查找|Find in all securities/ });
     const finder = page.getByRole("dialog");
-    // A lens other than the overview, with a filter, a reading opened and the page scrolled.
     const address = "/research?ticker=AAPL&view=analyst&estimateFrequency=year";
     await page.goto(address);
-    // Research keeps one search: the workspace's.
     await expect(page.getByRole("button", { name: searchName })).toHaveCount(1);
     const readings = page.getByRole("button", { name: /^(季度读数|Quarterly readings)$/ });
     await readings.click();
     await expect(readings).toHaveAttribute("aria-expanded", "true");
-    // The page scrolls smoothly; an instant scroll gives a position to compare.
     await page.evaluate(() => window.scrollBy({ top: 300, behavior: "instant" }));
     const scrolled = await page.evaluate(() => window.scrollY);
     expect(scrolled).toBeGreaterThan(0);
     const entries = await page.evaluate(() => history.length);
-    // A trusted pointer click on the already visible sticky trigger avoids
-    // Playwright's automatic scroll to place the target inside root scroll padding.
     const searchButton = page.getByRole("banner").getByRole("button", { name: searchName });
     await expect(searchButton).toBeInViewport();
     const searchBox = (await searchButton.boundingBox())!;
@@ -479,7 +465,6 @@ test.describe("workspace navigation refinements", () => {
       const onStart = () => log.push({ type: "compositionstart" });
       const onEnd = () => log.push({ type: "compositionend" });
       const onSubmit = () => { submits += 1; };
-      // Observe on window (bubble phase, after React's root listener) so defaultPrevented reflects React's onKeyDown.
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.target === el && event.key === "Enter") {
           log.push({
@@ -507,7 +492,6 @@ test.describe("workspace navigation refinements", () => {
       };
     });
     if (browserName === "chromium") {
-      // Exercise a real browser IME composition path that can reach native implicit form submission.
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Input.imeSetComposition", {
         text: "Another Synthetic Example",
@@ -516,7 +500,6 @@ test.describe("workspace navigation refinements", () => {
       });
       await page.keyboard.press("Enter");
       await cdp.send("Input.insertText", { text: "Another Synthetic Example" });
-      // Also exercise Safari/WKWebView's post-compositionend confirming Enter (keyCode 229).
       await cdp.send("Input.dispatchKeyEvent", {
         type: "rawKeyDown",
         key: "Enter",
@@ -531,7 +514,6 @@ test.describe("workspace navigation refinements", () => {
       });
       await cdp.detach();
     } else {
-      // WebKit lacks CDP: drive composition and Safari's cancelable confirming Enter (isComposing / keyCode 229 + keypress/keyup).
       await finderInput.dispatchEvent("compositionstart");
       await page.keyboard.insertText("Another Synthetic Example");
       await finderInput.evaluate((el) => {
@@ -554,13 +536,11 @@ test.describe("workspace navigation refinements", () => {
           }
           return el.dispatchEvent(event);
         };
-        // Confirming Enter during composition (isComposing=true): if not prevented, Safari's default action fires keypress and submits the form.
         if (dispatchEnter("keydown", { isComposing: true, keyCode: 229 })) {
           dispatchEnter("keypress", { isComposing: true, keyCode: 13, charCode: 13 });
         }
         dispatchEnter("keyup", { isComposing: false, keyCode: 13 });
         el.dispatchEvent(new CompositionEvent("compositionend", { data: "Another Synthetic Example", bubbles: true }));
-        // Safari/WKWebView post-compositionend confirming Enter (isComposing=false, keyCode=229): if not prevented, keypress triggers WebKit's native implicit submit.
         if (dispatchEnter("keydown", { isComposing: false, keyCode: 229 })) {
           dispatchEnter("keypress", { isComposing: false, keyCode: 13, charCode: 13 });
         }
@@ -591,12 +571,10 @@ test.describe("workspace navigation refinements", () => {
     });
     expect(submitsAfterEnter).toBe(1);
     expect(searches).toHaveLength(2);
-    // Base UI lets the browser handle Escape until its composition-end cleanup runs.
     await finderInput.evaluate(() => new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect(finderInput).toBeFocused();
     await expect(finderInput).toHaveValue("Another Synthetic Example");
-    // Closing the finder leaves the page as it was, without a history entry, and returns to Search.
     await page.keyboard.press("Escape");
     await expect(finder).toHaveCount(0);
     await expect(page).toHaveURL((url) => url.pathname + url.search === address);
@@ -606,7 +584,6 @@ test.describe("workspace navigation refinements", () => {
     expect(Math.abs(await page.evaluate(() => window.scrollY) - scrolled)).toBeLessThanOrEqual(2);
     expect(await page.evaluate(() => history.length)).toBe(entries);
     await expect(page.getByRole("banner").getByRole("button", { name: searchName })).toBeFocused();
-    // An index keeps its view the same way.
     const indexAddress = "/research?type=index&index=sp-500&view=price";
     await page.goto(indexAddress);
     await expect(page.getByRole("tab", { name: /价格与走势|Price & trend/ })).toHaveAttribute("aria-selected", "true");
@@ -618,7 +595,6 @@ test.describe("workspace navigation refinements", () => {
     await expect(finder).toHaveCount(0);
     await expect(page).toHaveURL((url) => url.pathname + url.search === indexAddress);
     await expect(page.getByRole("tab", { name: /价格与走势|Price & trend/ })).toHaveAttribute("aria-selected", "true");
-    // A listed ticker and a lens query stay within the research list.
     const again = await openSearch(page);
     await again.fill("ARM");
     await expect(findOption).toHaveCount(0);
@@ -651,7 +627,6 @@ test.describe("workspace navigation refinements", () => {
     await page.reload();
     input = await openSearch(page);
     await expect(input).toHaveValue("");
-    // Phones name the page as the dock does.
     await expect(page.getByRole("option").filter({ hasText: /总览|Overview|Home/ })).toHaveCount(1);
     expect(await page.evaluate(() => Object.keys(localStorage).some((key) => /recent|navigation-history/.test(key)))).toBe(false);
   });
@@ -749,14 +724,12 @@ test.describe("workspace navigation refinements", () => {
       await expect(activeItem.locator("svg.lucide-check")).toHaveCount(1);
       await expect(activeItem.locator("svg.lucide-check")).toBeVisible();
       await expect(inactiveItem.locator("svg.lucide-check")).toHaveCount(0);
-      // Destination icons render at 18px beside a 16px check, and the current row reads in semibold.
       for (const item of [activeItem, inactiveItem]) {
         await expect(item.locator("svg:not(.lucide-check)")).toHaveCSS("width", "18px");
       }
       await expect(activeItem.locator("svg.lucide-check")).toHaveCSS("width", "16px");
       await expect(activeItem).toHaveCSS("font-weight", "600");
       await expect(inactiveItem).not.toHaveCSS("font-weight", "600");
-      // Destinations are links, but read as menu items: no link underline.
       for (const item of [activeItem, inactiveItem]) await expect(item).toHaveCSS("text-decoration-line", "none");
       await expect.poll(async () => {
         const [menuBg, activeBg] = await Promise.all([
@@ -773,7 +746,6 @@ test.describe("workspace navigation refinements", () => {
       }
     };
 
-    // Unselected on overview.
     await more.tap();
     await expect(menu).toHaveCSS("opacity", "1");
     await expect(statusItem).not.toHaveAttribute("aria-current");
@@ -781,7 +753,6 @@ test.describe("workspace navigation refinements", () => {
     await expect(statusItem.locator("svg")).toHaveCSS("stroke-width", "2px");
     await expect(settingsItem.locator("svg")).toHaveCSS("stroke-width", "2px");
 
-    // Pointer navigation to Settings.
     await settingsItem.tap();
     await expect(page).toHaveURL(/\/settings$/);
     await more.tap();
@@ -791,7 +762,6 @@ test.describe("workspace navigation refinements", () => {
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
 
-    // Keyboard navigation from Settings to Data status.
     await more.focus();
     await more.press("Enter");
     await expect(menu).toHaveCSS("opacity", "1");
@@ -804,7 +774,6 @@ test.describe("workspace navigation refinements", () => {
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/health$/);
 
-    // Re-open via keyboard and check visible selection in both dark and light schemes.
     await more.focus();
     await more.press("Enter");
     await expect(menu).toHaveCSS("opacity", "1");
@@ -823,7 +792,6 @@ test.describe("workspace navigation refinements", () => {
       await page.setViewportSize(size);
       await page.emulateMedia({ colorScheme: "light" });
       await page.goto("/");
-      // The dock holds the main pages; one menu adds only what the dock lacks.
       await page.getByRole("button", { name: "更多", exact: true }).tap();
       await page.getByRole("menuitem", { name: "Switch to English" }).tap();
       const tools = page.locator(".mx-topbar button");
@@ -831,7 +799,6 @@ test.describe("workspace navigation refinements", () => {
         .every((button) => button.getBoundingClientRect().width >= 44 && button.getBoundingClientRect().height >= 44))).toBe(true);
       await expect(page.locator(".mx-topbar").getByRole("button", { name: "Choose appearance" })).toBeHidden();
       await expect(page.locator(".mx-mobile-dock")).toBeVisible();
-      // Six cells at 320px: Holdings and Research, the longest names, still fit without clipping.
       const dockLinks = page.locator(".mx-mobile-dock").getByRole("link");
       await expect(dockLinks).toHaveText(["Home", "Holdings", "Returns", "Markets", "Research", "Review"]);
       await page.evaluate(() => document.fonts.ready);
@@ -957,7 +924,6 @@ test.describe("workspace navigation refinements", () => {
 
       const market = page.getByRole("button", { name: /选择市场，当前：|Choose market, now:/ });
       await expect(market).toBeAttached();
-      // Position the picker under the dock before an ordinary reverse Tab.
       await market.press("Tab");
       await market.evaluate((target) => {
         const dockTop = document.querySelector(".mx-mobile-dock")!.getBoundingClientRect().top;
@@ -1000,7 +966,6 @@ test.describe("workspace navigation refinements", () => {
     await page.setViewportSize({ width: 844, height: 390 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/");
-    // Scroll after Overview’s first chart has published, including any period caveats.
     await expect(page.locator(".mx-overview-history [data-tm-chart-ready=true]")).toBeVisible();
     const header = page.getByRole("banner");
     const search = header.getByRole("button", { name: searchName });
@@ -1015,7 +980,6 @@ test.describe("workspace navigation refinements", () => {
     await expect.soft(search).toBeInViewport({ ratio: 1, timeout: 1500 });
     expect(await page.evaluate(() => window.scrollY)).toBe(750);
 
-    // Once the header loses focus, scrolling down hides it and scrolling up shows it at the current position.
     await search.blur();
     await page.evaluate(() => window.scrollTo(0, 850));
     await expect(more).not.toBeInViewport();

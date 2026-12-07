@@ -37,7 +37,6 @@ export async function initialBundleViolations(routes, records) {
       exactChunks.add(chunk);
       rememberForbidden(chunk, record.modules);
     } else if (record.type === "part") {
-      // Parts also name sources folded into another module by Turbopack.
       const chunk = chunkPath(record.filename);
       if (chunk) rememberForbidden(chunk, [record.source_path]);
     }
@@ -46,7 +45,6 @@ export async function initialBundleViolations(routes, records) {
     if (!chunks.size) return [`${route}: missing initial client chunk groups`];
     return Array.from(chunks).flatMap(chunk => {
       if (!exactChunks.has(chunk)) {
-        // The Turbopack bootstrap is generated directly and has no module list.
         return chunk.startsWith("static/chunks/turbopack-") ? [] : [`${route}: missing module coverage for ${chunk}`];
       }
       return Array.from(forbiddenByChunk.get(chunk) ?? [], module => `${route}: ${module} in ${chunk}`);
@@ -67,8 +65,6 @@ async function main() {
     cwd: webRoot, stdio: ["ignore", "pipe", "inherit"],
   });
   const exited = once(analyzer, "close");
-  // The analyzer uses its own chunk names. Join its initial groups to its
-  // module membership and use the production route list to verify coverage.
   const violations = await initialBundleViolations(routes.map(({ route }) => route), analyzerRecords(analyzer.stdout));
   const [code] = await exited;
   if (code !== 0) throw new Error("Could not export the Turbopack bundle. Run npm run build -- --analyze first.");

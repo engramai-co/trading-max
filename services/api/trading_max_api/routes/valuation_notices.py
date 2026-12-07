@@ -51,7 +51,7 @@ def _evidence(
             manifest=manifest,
         )
     except HTTPException:
-        return []  # the comparison cannot run on this publication, so there is nothing to open
+        return []
     if current.basis.currency != model.basis.currency:
         return []
     lens = app_service(request, "research").lens_snapshot(ticker, "valuation", manifest)
@@ -66,7 +66,6 @@ def _evidence(
 @router.get("/v1/valuation/evidence-notices", response_model=EvidenceNotices)
 def evidence_notices(request: Request) -> EvidenceNotices:
     preferences = app_service(request, "settings_repository").get_automation_preferences()
-    # Off by default: with the switch off nothing is compared or read.
     if not preferences.evidence_notices_enabled:
         return EvidenceNotices(enabled=False)
     manifest = app_service(request, "store").latest_manifest()
@@ -82,7 +81,7 @@ def evidence_notices(request: Request) -> EvidenceNotices:
                 (ticker, manifest.run_id, saved.id),
                 lambda ticker=ticker, saved=saved: _evidence(ticker, request, manifest, saved),
             )
-        except Exception as exc:  # one security's failure leaves the others' notices
+        except Exception as exc:
             LOGGER.warning(
                 "Could not compare a saved valuation with new evidence",
                 extra={

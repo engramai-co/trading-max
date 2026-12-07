@@ -58,7 +58,6 @@ class ProviderSpec:
     default_model: str | None
     credential_ref: str
     allowed_workloads: frozenset[str]
-    # The curated model tuple orders the complex tier from its floor upwards.
     complex_model: str | None = None
     legacy: bool = False
     auth_method: ProviderAuth = "api_key"

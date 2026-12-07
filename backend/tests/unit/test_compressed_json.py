@@ -92,6 +92,5 @@ def test_plain_small_files_and_invalid_configuration(tmp_path):
     assert codec.encode(b"{}") == b"{}"
     with pytest.raises(ValueError, match="artifact storage"):
         ContentAddressedArtifactStore(tmp_path, storage_mode="invalid")
-    # Empty payloads are a valid format edge even though envelopes are nonempty.
     empty = codec.MAGIC + bytes(8) + hashlib.sha256(b"").digest() + gzip.compress(b"")
     assert codec.decode(empty) == b""

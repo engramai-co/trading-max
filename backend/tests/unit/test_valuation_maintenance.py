@@ -134,7 +134,6 @@ def test_walk_replays_the_saved_value_and_its_parts_add_up_to_the_proposal(horiz
         parts = step.statements_effect + step.price_fx_effect + step.assumptions_effect
         assert parts == pytest.approx(step.proposal - step.saved, rel=1e-12, abs=1e-12)
         assert step.restated is None and step.restatement_effect is None
-    # The newest statements are valued at the saved spot and exchange rate first.
     rescaled = current.model_copy(
         update={
             "spot": 20.0,
@@ -161,7 +160,6 @@ def test_price_moves_a_value_only_through_financed_dilution():
     burn = INPUTS.model_copy(update={"target_fcf_margin": 0.1, "ramp_years": 4})
     saved = saved_model(basis(burning), inputs=burn)
     walk = scenario_walk(saved, basis(burning, spot=30.0), dict.fromkeys(KEYS, burn), 5)
-    # A higher price issues fewer new shares for the same uncovered deficit.
     assert walk["base"].price_fx_effect > 0
 
 
@@ -200,8 +198,6 @@ def test_restated_share_counts_need_a_balance_sheet_source():
 
 
 def test_a_quoted_share_count_stays_when_another_figure_is_restated():
-    # Saved on a quoted count of 110. The statements now report 96 shares, and
-    # restate revenue: only revenue is restated, so only revenue moves the value.
     saved = saved_model(basis(statements(quarters(), shares=None), quoted_shares=110))
     assert saved.basis.shares == 110
     revised = statements(quarters(**{QUARTERS[-1]: 850.0}), shares=96.0)
@@ -214,7 +210,6 @@ def test_a_quoted_share_count_stays_when_another_figure_is_restated():
     lower = saved.basis.model_copy(update={"revenue": 3850, "start_margin": 500 / 3850})
     assert step.restated == pytest.approx(project(lower, INPUTS, 5).value, rel=1e-12)
     assert step.restatement_effect < 0
-    # The new denominator belongs to the new financial base, not to the restatement.
     assert step.statements == pytest.approx(
         project(current.model_copy(update={"spot": 20.0}), INPUTS, 5).value, rel=1e-12
     )
@@ -231,7 +226,6 @@ def test_a_saved_period_that_cannot_be_compared_says_why():
 
 def test_figures_still_reported_are_checked_when_another_is_missing():
     saved = saved_model(basis(statements(quarters())))
-    # The current statements restate revenue and no longer report the period's cash.
     without_cash = dict.fromkeys(QUARTERS[:-1], 500.0)
     revised = statements(quarters(**{QUARTERS[-1]: 850.0}), cash=without_cash)
     restating = restate(saved.basis, revised)
@@ -241,7 +235,6 @@ def test_figures_still_reported_are_checked_when_another_is_missing():
         ("cash",),
     )
     assert [(c.metric, c.saved, c.current) for c in restating.changes] == [("revenue", 4000, 3850)]
-    # The combined effect needs every figure the saved basis used, so it is withheld.
     assert restating.basis is None
     step = scenario_walk(saved, basis(revised), dict.fromkeys(KEYS, INPUTS), 5, None)["base"]
     assert step.restated is None and step.restatement_effect is None
@@ -260,7 +253,6 @@ def test_a_restated_book_moves_a_residual_income_value():
     assert restating.basis.book_per_share == pytest.approx(18)
     current = basis(revised, family="residual-income")
     step = scenario_walk(saved, current, dict.fromkeys(KEYS, roe), 5, restating.basis)["base"]
-    # The period is unchanged, so the whole change in the base is the restatement.
     assert step.restatement_effect < 0
     assert step.restatement_effect == pytest.approx(step.statements_effect)
 
@@ -303,7 +295,6 @@ def test_conflicting_rows_in_the_compared_fiscal_year_are_disclosed():
     frozen = basis(facts)
     assert frozen.period_id == "ttm:2025-12-31"
     conflicts = source_conflicts(facts, "cash-flow", frozen.period_id)
-    # The fiscal year has two revenue rows, so the four quarters cannot be checked against it.
     assert [(c.kind, c.period_id, c.metric, c.blocks_comparison) for c in conflicts] == [
         ("conflicting-source-rows", "annual:2025-12-31", "revenue", True)
     ]

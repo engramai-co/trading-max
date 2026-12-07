@@ -27,7 +27,7 @@ def test_representation_preserves_original_bytes_order_timezone_and_field_absenc
     assert store.history.decode(descriptor) == raw
     assert [c["day"] for c in descriptor["chunks"]] == ["2026-01-01", "2026-01-02", "2026-01-01"]
     original.path.write_bytes(canonical(descriptor))
-    reader = ContentAddressedArtifactStore(tmp_path)  # Default legacy writer, dual reader.
+    reader = ContentAddressedArtifactStore(tmp_path)
     assert reader.get_json(original.ref.artifact_id).payload["points"] == points()
     assert reader.get_ref(original.ref.artifact_id) == original.ref
     assert reader.logical_size(original.ref.artifact_id) == len(raw)
@@ -47,7 +47,7 @@ def test_writer_modes_and_idempotency(tmp_path, mode):
             (tmp_path / "history-shadow" / f"{item.ref.artifact_id}.json").read_bytes()
         )
         assert store.history.decode(descriptor) == item.path.read_bytes()
-        assert "payload" in physical  # Old runtime can still read this exact object.
+        assert "payload" in physical
     elif mode == "chunked":
         assert physical["$format"] == "trading-max-history-v1"
     else:

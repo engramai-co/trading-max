@@ -68,7 +68,6 @@ async function runPeerFlow(page: Page, baseURL: string, name: string) {
   });
   await page.goto(new URL("/research?ticker=EQGB.L&view=peers", baseURL).href);
   await page.getByRole("button", { name: "更多操作" }).click();
-  // A holding stays in the list: removal is offered but unavailable, and says why.
   const remove = page.getByRole("menuitem", { name: /从研究清单移除/ });
   await expect(remove).toBeDisabled();
   await expect(remove).toContainText("持仓中");

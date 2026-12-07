@@ -161,11 +161,10 @@ def test_nav_refresh_reuses_reconciled_cash_flows_but_rechecks_changed_cash(tmp_
         "investments_value_gbp": 70,
     }
     advanced = refresh(marked)
-    assert not calls  # Changing prices alone must not reload all historical prices.
+    assert not calls
     assert all(flow["covered_until"] == marked["fetched_at"] for flow in advanced)
     assert [flow["events"] for flow in advanced] == [flow["events"] for flow in initial]
 
-    # A changed cash balance at the same timestamp is not a mark-only refresh.
     checked = refresh({**marked, "cash_gbp": 75, "total_value_gbp": 145})
     assert calls
     assert all(not flow["verified"] for flow in checked)
@@ -426,8 +425,6 @@ def test_replay_keeps_broker_total_when_a_retained_row_counted_pie_cash(tmp_path
         writer.writerow(row)
     legacy_pie_nav = buf.getvalue().encode()
 
-    # With matching 1.31.1 snapshot provenance (inPies excluded from totalValue),
-    # replay removes the double-counted pie cash.
     proven_snapshot = [
         {
             "fetched_at_utc": "2026-01-10T20:00:00Z",
@@ -609,8 +606,6 @@ def test_later_cash_flow_belongs_after_retained_broker_observation(
             assert float(row["TWRWealth"]) == pytest.approx(1.0)
         assert float(row["Drawdown"]) == pytest.approx(0.0)
 
-    # An older CSV has no intraday timestamp. Weekend ordering is still known,
-    # but a Friday flow cannot be placed around Friday's retained native mark.
     legacy_rows = list(csv.DictReader(io.StringIO(prior.content.decode())))
     legacy_output = io.StringIO()
     writer = csv.DictWriter(legacy_output, fieldnames=list(legacy_rows[0]))
@@ -1606,7 +1601,6 @@ def test_raw_broker_evidence_takes_precedence_over_legacy_metrics_and_keeps_peer
         "investments_value_gbp": "63.00",
     }
 
-    # Authoritative broker original beats coexisting v1.31.1 derived account metrics.
     rebuilt = reconstruct_historical_nav(
         export_path=export,
         account={**_account(), "fetched_at": "2026-01-08T20:00:00Z"},
@@ -1620,7 +1614,6 @@ def test_raw_broker_evidence_takes_precedence_over_legacy_metrics_and_keeps_peer
     assert rows["2026-01-07"]["SyntheticNAVGBP"] == "113.00000000"
     assert rows["2026-01-07"]["BrokerResidualGBP"] == "0.00000000"
 
-    # Conflicting peer raw originals preserve ambiguity protection and never fall back to metrics.
     conflicting_raw_original = {
         "fetched_at_utc": "2026-01-07T20:00:00Z",
         "account_summary": {
@@ -1643,7 +1636,6 @@ def test_raw_broker_evidence_takes_precedence_over_legacy_metrics_and_keeps_peer
     assert ambiguous_rows["2026-01-07"]["CashGBP"] == "50.03000000"
     assert ambiguous_rows["2026-01-07"]["BrokerResidualGBP"] == "-0.03000000"
 
-    # When no raw original is available, derived metrics still recovers a quantized row.
     legacy_quantized = (
         b"Date,CashGBP,MarketValueGBP,SyntheticNAVGBP,ExternalFlowGBP,"
         b"WeightedExternalFlowGBP,DailyReturn,TWRWealth,Drawdown,"
@@ -1680,8 +1672,6 @@ def test_v6_overwritten_terminal_total_restores_original_total_and_residual(
     from datetime import date
 
     export = _export(tmp_path / "export.csv")
-    # Exact 1.97.2 (nav-v6) output for 2026-01-06 when broker reported 50/60/110.03:
-    # v6 overwrote SyntheticNAVGBP to cash + invested = 110.00000000 and omitted BrokerResidualGBP.
     v6_overwritten = (
         b"Date,CashGBP,MarketValueGBP,SyntheticNAVGBP,ExternalFlowGBP,"
         b"WeightedExternalFlowGBP,DailyReturn,TWRWealth,Drawdown,"
@@ -1720,7 +1710,6 @@ def test_v6_overwritten_terminal_total_restores_original_total_and_residual(
     assert rows["2026-01-06"]["BrokerResidualGBP"] == "0.03000000"
     assert float(rows["2026-01-06"]["TWRWealth"]) == pytest.approx(1.1003)
 
-    # Once written by v7 with explicit BrokerResidualGBP, subsequent rebuilds need zero lookups.
     calls.clear()
     rebuilt_v7 = reconstruct_historical_nav(
         export_path=export,
@@ -1734,7 +1723,6 @@ def test_v6_overwritten_terminal_total_restores_original_total_and_residual(
     assert v7_rows["2026-01-06"]["SyntheticNAVGBP"] == "110.03000000"
     assert v7_rows["2026-01-06"]["BrokerResidualGBP"] == "0.03000000"
 
-    # Without matching evidence, v6-overwritten total remains unknown and unchanged.
     unknown = reconstruct_historical_nav(
         export_path=export,
         account={**_account(), "fetched_at": "2026-01-12T20:00:00Z"},
@@ -1748,7 +1736,6 @@ def test_v6_overwritten_terminal_total_restores_original_total_and_residual(
     assert unknown_rows["2026-01-06"]["SyntheticNAVGBP"] == "110.00000000"
     assert unknown_rows["2026-01-06"]["BrokerResidualGBP"] == "0.00000000"
 
-    # Out-of-tolerance snapshot is never adopted to alter a legacy row.
     unreconciled_snapshot = [
         {
             "fetched_at_utc": "2026-01-06T20:00:00Z",
@@ -1773,7 +1760,6 @@ def test_v6_overwritten_terminal_total_restores_original_total_and_residual(
     assert rejected_rows["2026-01-06"]["SyntheticNAVGBP"] == "110.00000000"
     assert rejected_rows["2026-01-06"]["BrokerResidualGBP"] == "0.00000000"
 
-    # Derived account metrics alone can also restore the overwritten total when raw is absent.
     metrics_only = [
         {
             "fetched_at": "2026-01-06T20:00:00Z",
@@ -1795,8 +1781,6 @@ def test_v6_overwritten_terminal_total_restores_original_total_and_residual(
     assert from_metrics_rows["2026-01-06"]["SyntheticNAVGBP"] == "110.03000000"
     assert from_metrics_rows["2026-01-06"]["BrokerResidualGBP"] == "0.03000000"
 
-    # v6 replay rewrite (cash = total - invested -> 50.03/60/110.03) restores raw 50/60/110.03/+0.03,
-    # whereas legacy 1.31.1 metrics alone never un-fix an already-repaired 50/63/113 row.
     v6_replayed_cash = (
         b"Date,CashGBP,MarketValueGBP,SyntheticNAVGBP,ExternalFlowGBP,"
         b"WeightedExternalFlowGBP,DailyReturn,TWRWealth,Drawdown,"
@@ -1930,7 +1914,6 @@ def test_tiered_and_flat_resolution_agree_for_same_second_conflicts_copies_and_m
     orig_2000_11003 = raw_snap("2026-01-06T20:00:00Z", "110.03")
     orig_2000_11000 = raw_snap("2026-01-06T20:00:00Z", "110.00")
 
-    # 1. Timestamp-less legacy row never alters retained amounts under any layout or single/pair set.
     for obs in (
         [orig_2000_11003],
         [orig_1900_11000, orig_2000_11003],
@@ -1944,8 +1927,6 @@ def test_tiered_and_flat_resolution_agree_for_same_second_conflicts_copies_and_m
         assert row["DailyReturn"] == "0.000000000000"
         assert row["PerformanceStatus"] == "eligible"
 
-    # 2. Same-second conflicting originals across disk and archive preserve 110.00 identically
-    #    in both flat and tiered lookups.
     for obs in (
         [orig_2000_11000, orig_2000_11003],
         _TieredStub(local=[orig_2000_11003], fb_raw=[orig_2000_11000]),
@@ -1959,8 +1940,6 @@ def test_tiered_and_flat_resolution_agree_for_same_second_conflicts_copies_and_m
         assert row["DailyReturn"] == "0.000000000000"
         assert row["PerformanceStatus"] == "eligible"
 
-    # 3. Uniquely timestamped 20:00 row with duplicate identical copies of 110.03 (plus unrelated
-    #    19:00 original) deduplicates by content identity and resolves to 110.03 / +0.03 / 0.02727%.
     for obs in (
         [orig_2000_11003, dict(orig_2000_11003), orig_1900_11000],
         _TieredStub(local=[orig_2000_11003, dict(orig_2000_11003)], fb_raw=[orig_1900_11000]),

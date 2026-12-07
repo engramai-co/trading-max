@@ -21,7 +21,6 @@ const keys = ["bear", "base", "bull"] as const;
 const sensitivityHeading = "px-mx-sm py-[12px] font-medium whitespace-nowrap";
 const evidenceInputValue = "m-0 text-end tabular-nums";
 
-/** Growth × cost-of-equity grid around the base scenario. */
 export function ValuationSensitivity({ result }: { result: Preview }) {
   const t = useCopy();
   const residual = result.basis.family === "residual-income";
@@ -35,7 +34,6 @@ export function ValuationSensitivity({ result }: { result: Preview }) {
 
     let lastInitialPosition = scrollport.scrollLeft;
     const revealBase = () => {
-      // Only position this table. Moving the page or focus would interrupt reading.
       if (Math.abs(scrollport.scrollLeft - lastInitialPosition) > 1) return;
       const viewport = scrollport.getBoundingClientRect();
       const left = rowHeader.getBoundingClientRect().right;
@@ -69,8 +67,6 @@ export function ValuationSensitivity({ result }: { result: Preview }) {
           label={t("二维敏感性矩阵", "Two-dimensional sensitivity matrix")}
           className="mx-sensitivity-matrix w-full [border-spacing:0_5px] text-[12px]"
           containerProps={{
-            // The sticky row headings need the table's intrinsic width in WebKit.
-            // Keep the shared print rule in control of the scroll cue's content.
             className: "mx-table-scroll mx-sensitivity-scroll grid-cols-[minmax(max-content,1fr)] " +
               "[@media_screen]:after:start-auto [@media_screen]:after:end-0",
             ref: setContainer,
@@ -79,7 +75,6 @@ export function ValuationSensitivity({ result }: { result: Preview }) {
               if (event.target !== scrollport || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
                   scrollport.scrollWidth <= scrollport.clientWidth) return;
               if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-                // WebKit on touch viewports does not pan a focused scroll region with arrow keys.
                 event.preventDefault();
                 scrollport.scrollLeft += event.key === "ArrowLeft" ? -48 : 48;
               }
@@ -123,7 +118,6 @@ export function ValuationSensitivity({ result }: { result: Preview }) {
   );
 }
 
-/** Year-by-year projection of one scenario, with its inputs and sources. */
 export function ValuationWorksheet({
   result,
   projection,
@@ -231,7 +225,6 @@ export function ValuationWorksheet({
           <TableFooter className="mx-worksheet-wide-totals phone-viewport:[@media_screen]:hidden">
             {totals.map(({ label, value }) => <TableRow key={label}>
               <TableHead scope="row" colSpan={totalsLabelColumns}>
-                {/* Keep the spanning label from widening the year column. */}
                 <span className="mx-worksheet-total-label block [inline-size:max-content] [max-inline-size:var(--tm-table-footer-label-width,100%)]
                   whitespace-normal wrap-break-word [@media_screen]:[translate:var(--tm-table-inline-shift,0px)]">{label}</span>
               </TableHead>
@@ -383,7 +376,6 @@ export function GrowthContext({
   const next = objects(analyst.revenueEstimate).find(
     (r) => str(r.period ?? r.index) === "+1y",
   );
-  // Name the fiscal year the consensus covers instead of appending its end date.
   const nextYear = str(next?.endDate).slice(0, 4);
   return (
     <Panel

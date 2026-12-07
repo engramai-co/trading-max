@@ -2,7 +2,6 @@ export function moneyTimelineLayout(phone: boolean, narrow = false) {
   const [pnlHeight, valueHeight, drawdownHeight] = phone ? [220, 140, 110] : [270, 176, 130];
   const pnlTop = 32;
   const valueHeading = pnlTop + pnlHeight + 24;
-  // Leave room for the two value keys to wrap on narrow phones.
   const valueTop = valueHeading + (narrow ? 48 : 26);
   const drawdownHeading = valueTop + valueHeight + 24;
   const drawdownTop = drawdownHeading + (phone ? 86 : 32);
@@ -18,7 +17,6 @@ export function moneyTimelineLayout(phone: boolean, narrow = false) {
   };
 }
 
-/** A zero-aligned axis with four or five P&L ticks, or two or three drawdown ticks. */
 export function moneyAxis(values: Array<number | null>, drawdown: boolean, percentage: boolean) {
   let min = 0, max = 0;
   for (const value of values) {
@@ -30,7 +28,6 @@ export function moneyAxis(values: Array<number | null>, drawdown: boolean, perce
     if (drawdown) min = percentage ? -0.01 : -1;
     else max = percentage ? 0.01 : 1;
   } else {
-    // A little room at a nonzero edge keeps the stroke visible.
     min *= 1.01;
     max *= 1.01;
   }
@@ -50,8 +47,6 @@ export function moneyAxis(values: Array<number | null>, drawdown: boolean, perce
   }
   if (best) return best;
 
-  // For mixed signs near a tick boundary, a fractional step can fall between
-  // preferred multiples. Preserve zero and the extremes even in that case.
   const interval = (max - min) / minSplits;
   return { min: Math.floor(min / interval) * interval || 0, max: Math.ceil(max / interval) * interval, interval };
 }

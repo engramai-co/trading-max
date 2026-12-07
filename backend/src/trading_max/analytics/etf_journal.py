@@ -55,8 +55,6 @@ def update_etf_journal(
     *,
     benchmarks: dict[str, BenchmarkObservation] | None = None,
 ) -> dict[str, list[dict]]:
-    # The baseline survives missing evidence, a sale and a later repurchase.
-    # Seed the first new snapshot with the immediately preceding publication.
     if benchmarks is None:
         benchmarks = {}
     for fund in previous.funds:
@@ -105,7 +103,6 @@ def update_etf_journal(
                 ).model_dump()
             )
         if events:
-            # Retain every observed change; only routine holdings notices age out.
             recent_holdings = [event["value"] for event in events if event["kind"] == "holdings"][
                 -100:
             ]

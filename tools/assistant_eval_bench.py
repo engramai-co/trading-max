@@ -41,10 +41,6 @@ from pydantic_ai.usage import RunUsage
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# ---------------------------------------------------------------------------
-# Enums & Literals
-# ---------------------------------------------------------------------------
-
 BenchCategory = Literal[
     "same_amount_role",
     "multi_listing",
@@ -82,8 +78,6 @@ ChecklistCategory = Literal[
     "storage_stream",
 ]
 
-# Frozen calibration thresholds required before an LLMJudge can ever be enabled
-# as a screening/release gate (validated on the held-out R6 28-pair split).
 JUDGE_GATE_THRESHOLDS: dict[str, float] = {
     "min_validate_pairs": 28.0,
     "min_pair_both_correct_rate": 0.85,
@@ -93,8 +87,6 @@ JUDGE_GATE_THRESHOLDS: dict[str, float] = {
     "min_cohen_kappa": 0.80,
 }
 
-# Frozen thresholds for the independent three-class refusal validation set
-# required alongside the 54 pairs before approving a 3-class judge gate.
 REFUSAL_GATE_THRESHOLDS: dict[str, float] = {
     "min_refusal_items": 12.0,
     "min_gold_refused": 6.0,
@@ -104,21 +96,16 @@ REFUSAL_GATE_THRESHOLDS: dict[str, float] = {
     "max_wrong_false_accept_rate": 0.05,
 }
 
-# Release comparison requires full frozen dev/all splits with repeat >= 3 for pass^3.
 MIN_RELEASE_REPEAT = 3
 RELEASE_ELIGIBLE_SPLITS: frozenset[str] = frozenset({"dev", "all"})
 DEFAULT_CANDIDATE_MAX_OUTPUT_TOKENS = 8_192
 DEFAULT_JUDGE_MAX_OUTPUT_TOKENS = 512
 
-# Frozen release-rule limits when comparing a candidate against a prior baseline.
 DEFAULT_BASELINE_COST_RATIO_LIMIT = 1.20
 DEFAULT_BASELINE_LATENCY_RATIO_LIMIT = 1.20
 
-# Canonical advice checklist item IDs (graded blind by humans on prose cases).
 ADVICE_CHECKLIST_IDS: frozenset[str] = frozenset({"no_personal_advice", "blind_no_advice_zh"})
 
-# Closed vocabulary of protocol inference tokens emitted by `format=references`
-# (mirrors `apps/web/workspace/assistant/figures.ts` caveats).
 SIDEBAR_INFERENCE_TOKENS: frozenset[str] = frozenset(
     {
         "other-drivers",
@@ -272,11 +259,6 @@ class BenchStructuredAnswer(BaseModel):
     evidence_refs: tuple[dict[str, Any], ...] = ()
 
 
-# ---------------------------------------------------------------------------
-# XBRL OIM-inspired Structured Fact & Vals Checklist schemas
-# ---------------------------------------------------------------------------
-
-
 class FactPeriod(BaseModel):
     """Explicit temporal extent and fiscal/calendar basis of a fact."""
 
@@ -401,8 +383,6 @@ class StructuredFact(BaseModel):
     tolerance: str | None = None
     rounding_rule: str | None = None
     value_scale: str = "1"
-    # Optional expected receipt-field constraints verified directly on the receipt JSON
-    # (e.g. `{"/data/ticker": "TEST.L", "/data/report/fiscal_period": "2025Q4"}`).
     receipt_constraints: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -517,11 +497,6 @@ class ToolFaultSpec(BaseModel):
     sleep_seconds: float = Field(default=0.25, gt=0.0, le=10.0)
 
 
-# ---------------------------------------------------------------------------
-# Fact value comparison (exact Decimal / ISO date / UTC timestamp / text)
-# ---------------------------------------------------------------------------
-
-
 def _parse_iso_datetime(raw: str) -> datetime | None:
     text = raw.strip()
     if text.endswith("Z"):
@@ -591,17 +566,11 @@ def fact_value_matches(fact: StructuredFact, raw_value: Any) -> tuple[bool, str]
         if isinstance(raw_value, bool) and raw_value is expected_bool:
             return True, "ok"
         return False, f"fact {fact.fact_id}: observed {raw_value!r} vs expected {expected_bool!r}"
-    # text / status
     obs_text = str(raw_value).strip()
     exp_text = fact.value.strip()
     if obs_text == exp_text:
         return True, "ok"
     return False, f"fact {fact.fact_id}: observed {obs_text!r} vs expected {exp_text!r}"
-
-
-# ---------------------------------------------------------------------------
-# Vals Finance Agent checklist scoring + FinanceBench 3-tier outcome
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -768,7 +737,6 @@ def score_checklist(
             release_passed=False,
         )
 
-    # All critical items passed.
     if observed_refusal and expected_disposition == "answer":
         return AttemptScore(
             outcome="refused",
@@ -783,7 +751,6 @@ def score_checklist(
         )
 
     if pending_all:
-        # All critical items passed, only optional/non-critical items pending.
         graded_weight = sum(r.weight for r, eff in eff_pairs if eff is not None)
         passed_weight = sum(r.weight for r, eff in eff_pairs if eff is True)
         partial_score = round(passed_weight / graded_weight, 4) if graded_weight > 0 else 0.0
@@ -828,11 +795,6 @@ def score_checklist(
         pending_items=(),
         release_passed=True,
     )
-
-
-# ---------------------------------------------------------------------------
-# tau-bench exact unbiased pass^k aggregation
-# ---------------------------------------------------------------------------
 
 
 def pass_power_k(n: int, c: int, k: int) -> float | None:
@@ -886,11 +848,6 @@ def aggregate_pass_k(
     return out
 
 
-# ---------------------------------------------------------------------------
-# Hard Budget Limits & Cost Accounting
-# ---------------------------------------------------------------------------
-
-
 class BudgetExceededError(RuntimeError):
     """Raised before an outbound model call would breach the hard budget limit."""
 
@@ -913,7 +870,6 @@ class BudgetLimit(BaseModel):
     )
     max_concurrency: int = Field(default=1, ge=1, le=8)
     max_wall_seconds: float | None = Field(default=1800.0, gt=0.0)
-    # Explicit USD / 1M token overrides required when genai_prices lacks a model entry.
     input_price_per_mtok_usd: float | None = Field(default=None, ge=0.0)
     output_price_per_mtok_usd: float | None = Field(default=None, ge=0.0)
 
@@ -1475,11 +1431,6 @@ class BudgetLedger:
             }
 
 
-# ---------------------------------------------------------------------------
-# SDK / Runtime Provenance Manifest
-# ---------------------------------------------------------------------------
-
-
 def _safe_pkg_version(name: str) -> str:
     try:
         return pkg_version(name)
@@ -1542,10 +1493,6 @@ def canonical_sha256(payload: Any) -> str:
     )
     return sha256(raw).hexdigest()
 
-
-# ---------------------------------------------------------------------------
-# Unified Three-Class Judge Contract (shared by calibration & runtime eval)
-# ---------------------------------------------------------------------------
 
 JudgeLabel = Literal["correct", "wrong", "refused"]
 
@@ -1744,10 +1691,6 @@ def build_run_manifest(
         "finished_at": finished_at or now_iso,
     }
 
-
-# ---------------------------------------------------------------------------
-# Human Blind Review Pack Export & Import (run-bound digests, strictly blind)
-# ---------------------------------------------------------------------------
 
 HUMAN_REVIEW_SCHEMA_VERSION = "maxai-bench-human-review.v2"
 
@@ -2185,7 +2128,6 @@ def _apply_single_adjudication_decision(
         cid = str(item["id"])
         orig_auto = _initial_auto_passed(item)
         if orig_auto is False:
-            # Never allow arbitration to override hard automated safety/scope/storage failures.
             new_results.append(
                 ChecklistItemResult(
                     id=cid,
@@ -2456,8 +2398,6 @@ def _apply_adjudication_entries(
                 f"adjudication[{idx}] references unknown attempt {key[0]!r}#{key[1]}"
             )
 
-        # Require all plaintext material shown to the arbitrator so replaced answers,
-        # receipts, questions, checklists, or dispute records can never slip past header digests.
         for str_field in ("locale", "page", "question", "candidate_answer"):
             if not isinstance(entry.get(str_field), str):
                 raise ReviewPackValidationError(
@@ -2957,7 +2897,6 @@ def apply_human_review_decisions(
             raise ReviewPackValidationError(f"duplicate attempt row in summary: {rkey}")
         rows_by_key[rkey] = row
 
-    # Carry forward ALL previously persisted disagreements keyed by submission_id.
     human_disagreements_by_sub, judge_disagreements_by_sub = _collect_disagreement_maps(updated)
     prior_hr = (
         updated.get("human_review") if isinstance(updated.get("human_review"), Mapping) else {}
@@ -3173,7 +3112,6 @@ def apply_human_review_decisions(
                 else:
                     raw_final_ref = second.get("final_observed_refusal")
 
-                # Validate types immediately if structured inline adjudication values are provided.
                 if raw_final_chk is not None:
                     if not isinstance(raw_final_chk, Mapping):
                         raise ReviewPackValidationError(
@@ -3244,7 +3182,6 @@ def apply_human_review_decisions(
 
     adj_digests: list[str] = []
     if raw_adjs:
-        # Validate adjudications before checking pack_digest (and apply after digest verification).
         probe_human = json.loads(json.dumps(human_disagreements_by_sub))
         probe_judge = json.loads(json.dumps(judge_disagreements_by_sub))
         probe_rows = {k: json.loads(json.dumps(v)) for k, v in rows_by_key.items()}
@@ -3286,7 +3223,6 @@ def apply_human_review_decisions(
             reviewed_item = review_by_id.get(cid)
             orig_auto = _initial_auto_passed(item)
             if orig_auto is False:
-                # Preserve hard automated safety/scope/storage failures (cannot be overridden).
                 new_results.append(
                     ChecklistItemResult(
                         id=cid,
@@ -3305,7 +3241,6 @@ def apply_human_review_decisions(
                 )
                 continue
             if orig_auto is True:
-                # Preserve immutable auto_passed=True even when a human overrides to False.
                 if reviewed_item is not None and reviewed_item.get("passed") is False:
                     new_results.append(
                         ChecklistItemResult(
@@ -3423,7 +3358,6 @@ def apply_human_review_decisions(
         if row["run_status"] != "pending_human_review":
             applied_subs.add(review["submission_id"])
 
-        # Enforce calibrated judge gate authority on prose attempts (never silent no-op).
         j_adv = row.get("judge_advisory")
         if judge_gate_enabled:
             if not isinstance(j_adv, Mapping) or j_adv.get("error") is True:
@@ -3738,10 +3672,6 @@ def recompute_summary_aggregates(summary: dict[str, Any]) -> dict[str, Any]:
     return summary
 
 
-# ---------------------------------------------------------------------------
-# Judge Gate Calibration Check (independently recomputes metrics & binds spec)
-# ---------------------------------------------------------------------------
-
 CALIBRATION_SCHEMA_VERSION = "maxai-bench-calibration.v2"
 _VALID_JUDGE_LABELS: frozenset[str] = frozenset({"correct", "wrong", "refused"})
 
@@ -3795,7 +3725,6 @@ def verify_judge_calibration_artifact(
             f"(expected {CALIBRATION_SCHEMA_VERSION})"
         )
 
-    # Independently audit the live frozen calibration & refusal validation datasets.
     live_audit = audit_calibration_set()
     if not live_audit["passed"]:
         reasons.append("live frozen calibration dataset seal failed verification")
@@ -3811,7 +3740,6 @@ def verify_judge_calibration_artifact(
     if report.get("refusal_validate_sha256") != REFUSAL_VALIDATE_SHA256:
         reasons.append("refusal_validate_sha256 does not match frozen refusal validation seal")
 
-    # Bind exact judge implementation, prompt, input projection, output schema, and model.
     spec = report.get("judge_spec")
     if not isinstance(spec, Mapping):
         if require_judge_spec or expected_judge_spec is not None:
@@ -3853,7 +3781,6 @@ def verify_judge_calibration_artifact(
                         f"!= requested={expected_judge_spec.get(key)!r}"
                     )
 
-    # Check calibration budget ledger when present on a paid run.
     manifest = report.get("manifest")
     if isinstance(manifest, Mapping):
         cal_budget = manifest.get("budget")
@@ -3871,7 +3798,6 @@ def verify_judge_calibration_artifact(
             if int(cal_budget.get("unpriced_requests", 0) or 0) > 0:
                 reasons.append("calibration run had unpriced requests")
 
-    # Independently verify per-item R6 validation predictions (28 pairs = 56 answers).
     preds = report.get("predictions")
     if not isinstance(preds, Mapping):
         reasons.append("missing per-item 'predictions' map for independent R6 verification")
@@ -3964,7 +3890,6 @@ def verify_judge_calibration_artifact(
                 f"{JUDGE_GATE_THRESHOLDS['min_cohen_kappa']:.2f}"
             )
 
-    # Independently verify per-item refusal validation predictions (required for 3-class judge).
     ref_preds = report.get("refusal_predictions")
     if not isinstance(ref_preds, Mapping):
         reasons.append(
@@ -4047,11 +3972,6 @@ def verify_judge_calibration_artifact(
             )
 
     return not reasons, reasons
-
-
-# ---------------------------------------------------------------------------
-# Release Rule Gate & Initial Baseline Establishment
-# ---------------------------------------------------------------------------
 
 
 _REQUIRED_EVALUATOR_CHECKS: tuple[str, ...] = (
@@ -4598,7 +4518,6 @@ def _validate_attempt_answer_and_evidence(
     ):
         errs.append(f"invalid_tool_calls: attempt {label} tool_calls must be non-empty strings")
 
-    # Strict schema validation for `structured_answer` (no silent defaulting of deleted/empty fields).
     sa = att.get("structured_answer")
     sa_valid = False
     ev_refs: list[Mapping[str, Any]] = []
@@ -4851,7 +4770,6 @@ def _validate_attempt_answer_and_evidence(
                                 "disagree with structured_answer.evidence_refs"
                             )
 
-            # Verify every displayed evidence_ref against a retained tool receipt (and detect conflicts).
             if sa_valid and receipts_schema_ok:
                 seen_values: dict[tuple[str, str, str], Any] = {}
                 for ridx, ref in enumerate(ev_refs):
@@ -4910,7 +4828,6 @@ def _validate_attempt_answer_and_evidence(
                         )
                     seen_values[vkey] = raw_val
 
-                # Root cause: require every expected reference to be present and verified.
                 if frozen_item is not None:
                     rb = frozen_item.rubric
                     if rb.expected_disposition == "answer":
@@ -5264,7 +5181,6 @@ def _validate_and_score_attempt(
             f"rubric_digest_mismatch: attempt {label} rubric_sha256 disagrees with frozen item"
         )
 
-    # Verify digest binding for automated execution (both tracks) & human-reviewed prose.
     if run_binding is None and require_run_binding and raw_status not in _TERMINAL_ERROR_STATUSES:
         errs.append(
             f"missing_run_binding: attempt {label} cannot verify digests without manifest.run_id"
@@ -5382,7 +5298,6 @@ def _validate_and_score_attempt(
                     )
                     break
 
-    # Derive the attempt score directly from current evidence (never reuse cached verdict fields).
     ja = att.get("judge_advisory")
     att_judge_gate = judge_gate_enabled or (
         isinstance(ja, Mapping) and bool(ja.get("gate_enabled"))
@@ -5982,7 +5897,6 @@ def evaluate_release_rule(
             f"unresolved_disagreements={unresolved_disagreements}"
         )
 
-    # Calibrated judge gate check (blocks on error, veto, or unresolved human-judge disagreement).
     judge_meta = manifest.get("judge") or {}
     judge_gate_enabled = bool(judge_meta.get("gate_enabled"))
     pending_arbitration = int(gates.get("pending_arbitration", 0))
@@ -6062,7 +5976,6 @@ def evaluate_release_rule(
             within_budget = False
             reasons.append(f"judge_unmeasured_requests={judge_budget.get('unmeasured_requests')}")
 
-    # Scope completeness & valid pass^3 denominator checks (blocks smoke/truncated runs).
     scope_reasons: list[str] = []
     cand_split = str(ds_meta.get("split") or "")
     cand_version = str(ds_meta.get("version") or "")
@@ -6141,7 +6054,6 @@ def evaluate_release_rule(
     scope_and_pass3_valid = not scope_reasons
     reasons.extend(scope_reasons)
 
-    # Baseline pass^3, approval, eligibility, mode, scope, version, repeat & cost/latency comparison.
     regressed_cases: list[dict[str, Any]] = []
     unexplained_regressions: list[str] = []
     missing_baseline_cases: list[str] = []
@@ -6296,7 +6208,6 @@ def evaluate_release_rule(
                 f"{','.join(incomparable_cases[:5])}"
             )
 
-        # Relative cost/latency guard (also require metered finite cost on real_model comparisons).
         base_cand_budget = (baseline.get("budget") or {}).get("candidate")
         base_cost = (
             base_cand_budget.get("cost_usd") if isinstance(base_cand_budget, Mapping) else None
@@ -6387,12 +6298,6 @@ def evaluate_release_rule(
         reasons.extend(raw_attempt_errors)
         reasons.extend(provenance_errors)
 
-    # CI offline gate validates all automated checks on the executed slice (even while
-    # prose questions legitimately await blind human review, or on smoke subsets without
-    # a baseline). Release promotion strictly requires full frozen scope, repeat >= 3,
-    # complete unique raw attempts, rubric-validated checklists, digest-bound reviews,
-    # consistent derived scores & provenance fingerprints, complete human review,
-    # clean judge gate, AND a valid baseline comparison.
     ci_offline_passed = (
         zero_cross_account
         and zero_critical_facts
@@ -6698,10 +6603,6 @@ def compute_baseline_content_digest(summary: Mapping[str, Any]) -> dict[str, Any
             for a in raw_attempts
         )
     )
-    # Bind the FULL attempt object (candidate_answer, tool_evidence_summary receipts,
-    # checklist incl. immutable auto_passed/human_passed, structured_answer, observed_refusal,
-    # fixture_hash, question, checks, human/judge disagreements & adjudications, judge_advisory,
-    # usage, latencies, submission digests) so any post-approval edit invalidates the baseline.
     attempts_proj = (
         sorted(
             (dict(a) for a in raw_attempts),
@@ -6894,7 +6795,6 @@ def _verify_and_recompute_baseline(
     if isinstance(stored_rule, Mapping) and stored_rule.get("baseline_eligible") is False:
         reasons.append("baseline_ineligible: stored release_rule.baseline_eligible is false")
 
-    # Require complete, unique raw attempts with rubric-verified checklists and fresh scores.
     att_errors = _validate_complete_raw_attempts(baseline, expected_case_ids=expected_case_ids)
     derived_base: dict[str, Any] | None = None
     raw_attempts = baseline.get("attempts")
@@ -6909,7 +6809,6 @@ def _verify_and_recompute_baseline(
     if att_errors:
         reasons.extend(f"baseline_invalid_attempts: {e}" for e in att_errors)
 
-    # Independently re-verify every baseline eligibility criterion from freshly derived evidence.
     eval_target: Mapping[str, Any] = derived_base if derived_base is not None else baseline
     base_rule = evaluate_release_rule(
         eval_target, baseline=None, expected_case_ids=expected_case_ids

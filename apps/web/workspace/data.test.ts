@@ -100,7 +100,6 @@ describe("research figures in the reader's units", () => {
       expect(compact(missing, "zh")).toBe("—");
   });
   it("keeps English figures exactly as before", () => {
-    // The previous formatter, verbatim; ICU builds differ in "bn" versus "B".
     const before = (v: number) =>
       v.toLocaleString("en-GB", { notation: "compact", maximumFractionDigits: 1 });
     for (const v of [0, 999, 1234.5, 12_000, 518_300_000, 3_812_345_678, -42_500, 1.2e12]) {

@@ -137,7 +137,6 @@ test.describe("runtime versions and worker lane telemetry", () => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 
-      // Rolling deploy within 30s grace window: updated api and worker share the new version while web settles.
       activePayload = buildPayload({
         checkedAt: "2026-12-03T08:00:20Z",
         health: {
@@ -186,7 +185,6 @@ test.describe("runtime versions and worker lane telemetry", () => {
         ),
       ).toHaveCount(0);
 
-      // Past 30s grace window: surfaces single-line mismatch warning and badge clearly.
       activePayload = buildPayload({
         checkedAt: "2026-12-03T08:01:00Z",
         health: {
@@ -221,7 +219,6 @@ test.describe("runtime versions and worker lane telemetry", () => {
       ).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
-      // Peer missing startedAt: API & worker just started 2s ago -> Rolling update, then 31s -> Version mismatch.
       activePayload = buildPayload({
         checkedAt: "2026-12-03T08:00:02Z",
         health: {
@@ -371,7 +368,6 @@ test.describe("runtime versions and worker lane telemetry", () => {
       });
       const panel = page.locator("section").filter({ has: heading });
       await expect(panel).toBeVisible();
-      // Active web, api, and worker-new match; stale worker-old must not trigger mismatch.
       await expect(
         panel.getByText(locale === "en" ? "Versions match" : "版本一致", { exact: true }),
       ).toBeVisible();
@@ -405,7 +401,6 @@ test.describe("runtime versions and worker lane telemetry", () => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 
-      // Missing queueLanes & legacy worker without metadata: show Not reported, never 0 / 0 or matched, and never degrade.
       activePayload = buildPayload({
         health: {
           queueLanes: undefined,
@@ -449,7 +444,6 @@ test.describe("runtime versions and worker lane telemetry", () => {
       ).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
-      // Missing whole api+sqlite objects (while web and worker match) -> never Versions match, never degraded.
       activePayload = buildPayload({
         health: {
           api: undefined,
@@ -475,7 +469,6 @@ test.describe("runtime versions and worker lane telemetry", () => {
       ).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
-      // Missing whole web object (while api and worker match) -> never Versions match, never degraded.
       activePayload = buildPayload({
         health: {
           web: undefined,

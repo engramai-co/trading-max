@@ -88,9 +88,7 @@ class QuoteSnapshot(DomainModel):
     change_pct: float | None = None
     delay_minutes: int | None = None
     source: str = "yahoo-finance"
-    # Market and symbol, such as ``US:IAG`` or ``LSE:IAG``.
     listing: str | None = None
-    # The exchange's sessions around the time the quote was served.
     schedule: SessionSchedule | None = None
 
 
@@ -209,7 +207,6 @@ def build_financial_facts(
                     end, n = _end(label), number(value)
                     if end and n is not None:
                         values = columns.setdefault((kind, end), {})
-                        # A duplicate non-identical field is not silently accepted.
                         if field in values and values[field][0] != n:
                             values[field] = (float("nan"), key + "." + field)
                         else:
@@ -219,7 +216,6 @@ def build_financial_facts(
     facts = FinancialFacts(version=version, currency=currency)
     values_by_period: dict[str, dict[str, MetricObservation]] = {}
     for (kind, end), values in sorted(columns.items(), reverse=True):
-        # Empty historic columns must not become empty screen-sized table columns.
         if not any(name in values for names in METRICS.values() for name in names):
             continue
         month = int(end[5:7])
@@ -545,7 +541,6 @@ def make_quote(
         compatible = currency and (not native_currency or currency == native_currency)
         price = amount / divisor if amount is not None and compatible else None
         as_of = (str(market.get("asOf") or "") or None) if price is not None else None
-        # Analyst targets and the previous close use the listing's native unit.
         raw_unit = native_unit or market.get("quoteUnit") or market_unit
         currency = currency if price is not None else native_currency or currency
         session = "unknown"

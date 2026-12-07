@@ -17,8 +17,6 @@ ulimit -n 8192 2>/dev/null || true
 
 cd "$SERVICE_ROOT/app"
 export PYTHONPATH="$SERVICE_ROOT/app/backend/src:$SERVICE_ROOT/app${PYTHONPATH:+:$PYTHONPATH}"
-# STATE_ROOT is the single production state boundary. Ignore a stale
-# TRADING_MAX_DATA_ROOT alias left by a pre-platform host configuration.
 export TRADING_MAX_DATA_ROOT="$STATE_ROOT"
 export TRADING_MAX_WORKER_ID="${TRADING_MAX_WORKER_ID:-trading_max-mac-mini}"
 exec "$SERVICE_ROOT/app/.venv/bin/python" -m services.api.trading_max_api.worker_main

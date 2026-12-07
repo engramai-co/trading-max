@@ -36,12 +36,9 @@ describe("shared performance timeline", () => {
       const option = timelineOption(dates, single, colours, String, undefined, { plotHeight });
       return (option.grid as Array<{ top: number; height: number }>)[0];
     };
-    // The overview's day chart is 240px tall: plot, then one line of times, all inside it.
     expect(grid(240).top + grid(240).height + 30).toBeLessThanOrEqual(240);
-    // Taller charts keep their established plot.
     expect(grid(314).height).toBe(210);
     expect(grid().height).toBe(210);
-    // Dates across two years carry a second label line.
     const twoYears = timelineOption(["2025-12-30", "2026-01-02"], single, colours, String, undefined, { plotHeight: 264 });
     const span = (twoYears.grid as Array<{ top: number; height: number }>)[0];
     expect(span.top + span.height + 44).toBeLessThanOrEqual(264);
@@ -64,7 +61,6 @@ describe("shared performance timeline", () => {
       connectNulls: false,
       data: series[0].data,
     });
-    // Sources live in the help and the exact records; no native tooltip repeats them per point.
     expect(option.tooltip).toBeUndefined();
   });
   it("does not draw gap or estimate strokes for missing and unsampled ten-minute slots within populated buckets", () => {
@@ -110,8 +106,6 @@ describe("shared performance timeline", () => {
       expect(ticks[0]).toBe(0);
       expect(ticks.at(-1)).toBe(69 * 12);
       const gaps = ticks.slice(1).map((tick, i) => tick - ticks[i]);
-      // Rounding to a date boundary may differ by one day, never by a
-      // whole stride from downsampling the desktop subset a second time.
       expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThanOrEqual(12);
       expect(axes.every((axis) => JSON.stringify(axis.axisLabel.customValues) === JSON.stringify(ticks))).toBe(true);
     }
@@ -159,7 +153,6 @@ describe("shared performance timeline", () => {
       rowIndexes: [0, null, 2],
     });
     expect((option.xAxis as Array<unknown>)[0]).toMatchObject({ type: "value", min: 0, max: 2 });
-    // The gap marker has no reading; the observation after it does.
     const rows = timelineRows(dates, layers, { categories: dates, rowIndexes: [0, null, 2] });
     expect([...rows]).toEqual([[0, 0], [2, 2]]);
   });
@@ -263,7 +256,6 @@ describe("money timeline", () => {
     expect(series[1].data.map((point) => point.value)).toContainEqual([1, 135]);
     expect(series[0].data.map((point) => point.value)).toEqual([[0, 0], [1, 35], [2, 20], [3, 15]]);
     expect(series[0].markPoint?.data[0].coord).toEqual([1, 35]);
-    // The reading at the extreme's position is the intraday observation, not the close.
     expect(timelineRows(dated, moneyLayers, includeDailyMarkers(calendar, dated, moneyLayers)).get(1)).toBe(1);
   });
 });

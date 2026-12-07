@@ -36,7 +36,6 @@ const evidenceRowHeadingClass = cn(evidenceCellClass,
 const keys = ["bear", "base", "bull"] as const;
 const scenarioNames = { bear: ["保守", "Bear"], base: ["中性", "Base"], bull: ["乐观", "Bull"] } as const;
 
-/** A change in the quote currency: +US$9.40, −US$0.90 or US$0.00. */
 export function signedValue(value: number | null | undefined, currency: string) {
   if (value == null) return "—";
   const tone = readingTone(value, 2);
@@ -65,7 +64,6 @@ function figureName(metric: string, family: Maintenance["family"], t: Copy) {
 
 type Figure = number | null | undefined;
 
-/** The compact unit the reader's locale uses for a magnitude: K, m, bn; 万, 亿. */
 function compactUnit(value: number, locale: Locale) {
   const parts = new Intl.NumberFormat(localeTag(locale), { notation: "compact", maximumFractionDigits: 6 })
     .formatToParts(Math.abs(value));
@@ -75,11 +73,6 @@ function compactUnit(value: number, locale: Locale) {
   return { scale, unit: parts.filter((p) => p.type === "compact").map((p) => p.value).join("") };
 }
 
-/**
- * Two figures of one quantity in one unit, with the decimals that show their
- * difference to about two significant digits: a restatement from 391.035bn to
- * 390.912bn reads 391.04bn → 390.91bn, never 391bn → 391bn.
- */
 export function distinct(first: Figure, second: Figure, unit: string, locale: Locale): [string, string] {
   if (first == null || second == null) return [compact(first, locale), compact(second, locale)];
   const ratio = unit === "ratio";
@@ -95,7 +88,6 @@ function unitOf(unit: string, currency: string | null | undefined) {
   return unit === "currency" && currency ? " " + currency : "";
 }
 
-/** A figure before and after: 4,000 → 3,850 USD. */
 export function pair(before: Figure, after: Figure, unit: string, currency: string | null | undefined, locale: Locale) {
   const [a, b] = distinct(before, after, unit, locale);
   return a + " → " + b + unitOf(unit, currency);
@@ -108,14 +100,12 @@ function conflictText(conflict: Maintenance["conflicts"][number], t: Copy, local
     unitOf(conflict.unit, conflict.currency);
 }
 
-/** "Free cash flow" → "free cash flow" inside an English sentence; acronyms stay. */
 function inSentence(name: string) {
   return /^[A-Z][a-z]/.test(name) ? name[0].toLowerCase() + name.slice(1) : name;
 }
 
 type GapReview = Pick<Maintenance, "restatementCheck" | "restatementGap" | "uncheckedFigures" | "family" | "saved" | "current">;
 
-/** The visible status of an incomplete restatement check; its help gives the reason. */
 export function restatementGapStatus(review: Pick<Maintenance, "restatementCheck" | "restatementGap">, t: Copy) {
   if (!review.restatementGap) return null;
   if (review.restatementCheck === "restated") return t("重述影响无法计算", "Restatement effect unavailable");
@@ -123,7 +113,6 @@ export function restatementGapStatus(review: Pick<Maintenance, "restatementCheck
   return t("无法核对重述", "Restatements not checked");
 }
 
-/** Why the saved period, or some of its figures, could not be checked for restatements. */
 export function restatementGapText(review: GapReview, t: Copy, locale: Locale) {
   const gap = review.restatementGap;
   if (gap === "currency-changed") {

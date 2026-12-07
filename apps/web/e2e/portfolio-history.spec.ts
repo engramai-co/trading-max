@@ -43,7 +43,6 @@ async function observations(disclosure: Locator) {
     indexes.map((index) => row.children[index].textContent)), columns);
 }
 
-/** Phones lead the overview with the period move, so its figure and performance link live in that lead block. */
 function periodMove(page: Page, isMobile: boolean) {
   return isMobile ? page.locator(".mx-overview-lead") : page.locator(".mx-overview-history");
 }
@@ -78,7 +77,6 @@ test.describe("overview to performance", () => {
     test(`${range} shows cash-flow-adjusted P&L and preserves account, range and cutoff`, async ({ page, isMobile }) => {
       const short = ["1D", "1W", "1M", "3M"].includes(range);
       const rangeLabel = range === "1W" ? "5D" : range === "ALL" ? "All" : range;
-      // Observe the selected period's own history request.
       const historyRequest = page.waitForRequest((request) => {
         const url = new URL(request.url());
         return url.pathname.endsWith("/dashboard/history") && url.searchParams.get("range") === range;

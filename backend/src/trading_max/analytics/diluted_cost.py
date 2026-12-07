@@ -41,13 +41,9 @@ def calculate_diluted_cost(
         raise ValueError("diluted cost requires verified GBP campaign amounts")
 
     if not isinstance(campaign, Mapping) and hasattr(campaign, "buy_cash_out"):
-        # Reconstructed CSV campaigns already hold fee-inclusive settlement
-        # cash. Their optional fee breakdown is not another cash movement.
         buy_cash_out = _campaign_value(campaign, "buy_cash_out")
         recovered_cash = _campaign_value(campaign, "recovered_cash")
     else:
-        # Preserve the explicit gross-input contract for callers constructing
-        # their own mapping rather than passing a broker CSV campaign.
         buy_cash_out = _campaign_value(campaign, "gross_buy_cash") + _campaign_value(
             campaign, "buy_fees"
         )

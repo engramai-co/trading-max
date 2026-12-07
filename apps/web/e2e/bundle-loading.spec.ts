@@ -11,7 +11,6 @@ for (const presentation of ["web", "app"] as const) {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await desk(page);
 
-    // Remember initial script responses so the later interception cannot pass if Valuation is eager.
     const initialScripts: Promise<string>[] = [];
     function rememberScript(response: Response) {
       if (response.request().resourceType() === "script" && new URL(response.url()).pathname.startsWith("/_next/static/chunks/")) {
@@ -36,7 +35,6 @@ for (const presentation of ["web", "app"] as const) {
       const valuationChunk = hasValuation(source);
       if (valuationChunk) valuationRequested = true;
       const delay = new Promise(resolve => setTimeout(resolve, 400));
-      // Keep these modules pending during keyboard operations even on a slow runner.
       if (valuationChunk || source.includes('"command-search"')) {
         await Promise.all([delay, holdInteractiveChunks]);
       } else {
@@ -115,7 +113,6 @@ test("a direct Valuation link keeps its visible placeholder until the chunk arri
     });
     try {
       releaseLens();
-      // The quote confirms React has consumed the lens response while the workbench is still held.
       await expect(page.locator(".mx-security-amount")).toHaveText(/120\.00/);
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await expect(placeholder).toBeVisible();

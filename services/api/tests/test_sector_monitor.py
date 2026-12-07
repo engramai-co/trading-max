@@ -98,7 +98,6 @@ class FakeUniverses:
     def get(self, market: str) -> SectorUniverse:
         if self.on_get is not None:
             self.on_get(market)
-        # Markets a test does not price get a symbol no fake quotes.
         return self.markets.get(market) or universe(market, constituent(f"IDLE.{market}", 1.0))
 
 
@@ -192,9 +191,6 @@ def window(day: str, opened: str, closed: str, **breaks: str) -> SectorSessionWi
     )
 
 
-# Listings and exposure -----------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("ticker", "exchange", "bloomberg", "key"),
     [
@@ -211,9 +207,7 @@ def window(day: str, opened: str, closed: str, **breaks: str) -> SectorSessionWi
         ("0700.HK", "", "", ("hk", "0700")),
         ("005930.KS", "KSC", "", ("kr", "005930")),
         ("196170.KQ", "", "", ("kr", "196170")),
-        # A generic US venue never outranks an explicit listing suffix.
         ("HSBA.L", "US", "HSBA.L US Equity", ("uk", "HSBA")),
-        # Without a US venue an unsuffixed ticker is not a US listing.
         ("ASML", "", "", None),
         ("ASML", "AMS", "", ("eu", "ASML.AS")),
         ("SAP", "GER", "SAP US Equity", ("eu", "SAP.DE")),
@@ -225,15 +219,12 @@ def window(day: str, opened: str, closed: str, **breaks: str) -> SectorSessionWi
         ("NOVO B", "CPH", "", ("eu", "NOVO-B.CO")),
         ("7203.T", "", "", ("jp", "7203")),
         ("", "", "", None),
-        # A named exchange decides alone; only an unnamed one lets the Bloomberg
-        # code (often a generic "<ticker> US Equity") stand in.
         ("SYN", "Toronto Stock Exchange", "SYN US Equity", ("ca", "SYN.TO")),
         ("SYN", "NYSE", "SYN CN Equity", ("us", "SYN")),
         ("SYN.BO", "BO", "", None),
         ("SYN.BO", "IB", "", ("in", "SYN.BO")),
         ("SYN", "Unknown", "SYN US Equity", ("us", "SYN")),
         ("SYN", "N/A", "SYN CN Equity", ("ca", "SYN.TO")),
-        # An exchange name these lists do not know never blocks a listing suffix.
         ("700.HK", "Hong Kong Exchanges And Clearing Ltd", "", ("hk", "0700")),
     ],
 )
@@ -266,12 +257,9 @@ def test_each_look_through_value_is_assigned_once() -> None:
     )
     exposure = shared_exposure(
         [
-            # A resolved row and an unresolved row with its ISIN both belong here.
             ("A", "issuer", "XS0000000001", 0.5),
-            # Two listings of one unresolved ISIN share it by weight.
             ("B1", None, "xs0000000009", 0.3),
             ("B2", None, "XS0000000009", 0.1),
-            # Share classes of one issuer share it equally when unweighted.
             ("C1", "pair", "", 0.0),
             ("C2", "pair", "", 0.0),
             ("D", "other", "", 0.2),
@@ -282,9 +270,6 @@ def test_each_look_through_value_is_assigned_once() -> None:
         {"A": 100.0, "B1": 30.0, "B2": 10.0, "C1": 45.0, "C2": 45.0, "D": 0.0}
     )
     assert sum(exposure.values()) == pytest.approx(230.0)
-
-
-# Sessions -----------------------------------------------------------------
 
 
 def test_exchange_sessions_follow_each_calendar() -> None:
@@ -311,18 +296,14 @@ def test_refresh_timing_rules() -> None:
     assert is_due(session, None, False, morning)
     assert is_due(session, SESSION, False, morning)
     assert not is_due(session, SESSION, True, morning)
-    # The slot at the break captures the morning close; the rest of the break waits.
     assert is_due(session, SESSION, False, datetime(2026, 11, 6, 4, tzinfo=UTC))
     assert in_break(session, lunch)
     assert not is_due(session, SESSION, False, lunch)
     assert not is_due(session, None, False, lunch)
     assert is_due(session, SESSION, False, datetime(2026, 11, 6, 5, tzinfo=UTC))
-    # Boards are refreshed until a few hours after the close.
     assert is_due(session, "2026-11-05", True, datetime(2026, 11, 6, 11, 30, tzinfo=UTC))
     assert is_due(session, SESSION, False, datetime(2026, 11, 6, 10, tzinfo=UTC))
     assert not is_due(session, "2026-11-07", False, morning)
-    # Later, a session still without its closing board is filled a few times, whatever was
-    # stored: no board, an older session's, or this session's unsettled one (a restart).
     late = datetime(2026, 11, 7, 12, tzinfo=UTC)
     for stored, complete in ((None, False), ("2026-11-05", True), (SESSION, False)):
         assert is_due(session, stored, complete, late)
@@ -357,9 +338,6 @@ def test_default_market_prefers_the_trading_market_with_most_exposure() -> None:
     assert default_market(statuses, datetime(2026, 11, 6, 22, tzinfo=UTC)) == "us"
     assert default_market(statuses, datetime(2026, 11, 6, 7, tzinfo=UTC)) == "hk"
     assert default_market([], datetime(2026, 11, 6, 7, tzinfo=UTC)) == "us"
-
-
-# Refresh ------------------------------------------------------------------
 
 
 def us_board_inputs(*, official: bool = False) -> tuple[FakeUniverses, FakePrices]:
@@ -437,7 +415,6 @@ def test_refresh_publishes_a_board_of_the_session(tmp_path: Path, seed_watchlist
     assert by_symbol["BE"].name == "SYNTHETIC BE"
     assert by_symbol["BE"].research_ticker == "BE"
     assert by_symbol["AAA"].research_ticker is None
-    # Daily closes are fetched once per session when every symbol came back.
     assert sectors.refresh("us", clock["now"]).published
     assert len(prices.daily_requests) == 1
 
@@ -446,7 +423,6 @@ def test_official_closes_complete_a_board_after_the_close(tmp_path: Path) -> Non
     universes, prices = us_board_inputs(official=True)
     clock = {"now": datetime(2026, 11, 6, 16, 0, tzinfo=UTC)}
     sectors = monitor(tmp_path, universes, prices, clock)
-    # During the session, the day's daily bar is only its live price.
     prices.history["AAA"] = history("AAA", [90.0, 91.0, 92.0, 93.0, 100.0], close=999.0)
     assert sectors.refresh("us", clock["now"]).published
 
@@ -466,7 +442,7 @@ def test_official_closes_complete_a_board_after_the_close(tmp_path: Path) -> Non
 
 
 def test_stale_prices_after_the_close_are_not_final(tmp_path: Path) -> None:
-    universes, prices = us_board_inputs()  # bars stop at 15:55, no official closes
+    universes, prices = us_board_inputs()
     clock = {"now": US_CLOSE + timedelta(minutes=30)}
     sectors = monitor(tmp_path, universes, prices, clock)
 
@@ -501,7 +477,6 @@ def test_a_sector_without_closing_prices_stays_unranked_on_a_complete_board(
         intraday={
             "AAA": series("AAA", 100.0, [(0, 100.5), (385, 101.0)]),
             "BE": series("BE", 50.0, [(0, 50.0), (385, 50.4)]),
-            # Financials stopped printing at the open, up 10%, and lack an official close.
             "CCC": series("CCC", 20.0, [(0, 22.0)]),
         },
         daily={
@@ -517,11 +492,11 @@ def test_a_sector_without_closing_prices_stays_unranked_on_a_complete_board(
 
     assert (result.published, result.problem) == (True, None)
     board = sectors.boards.load("us")
-    assert board is not None and board.complete is True  # 90% closed at the close
+    assert board is not None and board.complete is True
     financials, technology = board.groupings[0].groups
-    assert financials.change == pytest.approx(0.1)  # still shown
+    assert financials.change == pytest.approx(0.1)
     assert (financials.ranks[-1], financials.streak) == (None, 0)
-    assert None not in financials.ranks[:-1]  # earlier sessions rank on daily closes
+    assert None not in financials.ranks[:-1]
     assert technology.ranks[-1] == 1
 
 
@@ -533,7 +508,6 @@ def test_older_prices_never_replace_a_newer_board(tmp_path: Path) -> None:
     path = sectors.boards.path("us")
     before = path.read_bytes()
 
-    # The provider now serves an older snapshot: bars up to 14:35 only.
     older = {
         symbol: series(symbol, item.previous_close or 1.0, [(0, item.closes[0])])
         for symbol, item in prices.quotes.items()
@@ -546,7 +520,6 @@ def test_older_prices_never_replace_a_newer_board(tmp_path: Path) -> None:
     assert (result.published, result.stale) == (False, True)
     assert path.read_bytes() == before
 
-    # An older snapshot leaves the market's reported problem as it was.
     prices.quotes = {"BE": current["BE"]}
     sectors.run_once()
     prices.quotes = older
@@ -606,7 +579,6 @@ def test_thin_coverage_later_keeps_the_previous_board_and_reports_it(tmp_path: P
     sectors.prices = prices
     clock["now"] = datetime(2026, 11, 6, 16, 30, tzinfo=UTC)
     recovered = sectors.run_once()
-    # The other synthetic markets have no prices at all, which is reported too.
     assert recovered.last_error is not None and "US:" not in recovered.last_error
     assert "UK: No prices yet for the 2026-11-06 session" in recovered.last_error
     stored = json.loads((tmp_path / "state" / "sector-monitor.json").read_text())
@@ -617,7 +589,7 @@ def test_thin_coverage_later_keeps_the_previous_board_and_reports_it(tmp_path: P
 def test_backfill_without_prices_is_reported_and_bounded(tmp_path: Path) -> None:
     universes, _ = us_board_inputs()
     prices = FakePrices()
-    clock = {"now": datetime(2026, 11, 7, 12, tzinfo=UTC)}  # Saturday, no boards
+    clock = {"now": datetime(2026, 11, 7, 12, tzinfo=UTC)}
     sectors = monitor(tmp_path, universes, prices, clock)
 
     for attempt in range(BACKFILL_ATTEMPTS):
@@ -638,9 +610,9 @@ def test_backfill_without_prices_is_reported_and_bounded(tmp_path: Path) -> None
 
 
 def test_a_late_fill_retries_an_unsettled_close(tmp_path: Path) -> None:
-    universes, prices = us_board_inputs()  # bars stop before the close; no official closes yet
+    universes, prices = us_board_inputs()
     _, official = us_board_inputs(official=True)
-    clock = {"now": datetime(2026, 11, 7, 12, tzinfo=UTC)}  # a restart long after the close
+    clock = {"now": datetime(2026, 11, 7, 12, tzinfo=UTC)}
     sectors = monitor(tmp_path, universes, prices, clock)
 
     state = sectors.run_once()
@@ -649,7 +621,6 @@ def test_a_late_fill_retries_an_unsettled_close(tmp_path: Path) -> None:
     assert state.last_error is not None and "US: Closing prices cover 0%" in state.last_error
     assert sectors.due("us", clock["now"])
 
-    # The provider's closes arrive by the next slot: the board settles and the market rests.
     prices.history = official.history
     clock["now"] += timedelta(minutes=10)
     sectors.run_once()
@@ -660,7 +631,7 @@ def test_a_late_fill_retries_an_unsettled_close(tmp_path: Path) -> None:
 
 
 def test_an_unsettled_close_is_retried_only_a_few_times(tmp_path: Path) -> None:
-    universes, prices = us_board_inputs()  # official closes never arrive
+    universes, prices = us_board_inputs()
     clock = {"now": datetime(2026, 11, 7, 12, tzinfo=UTC)}
     sectors = monitor(tmp_path, universes, prices, clock)
 
@@ -678,12 +649,11 @@ def test_an_unsettled_close_is_retried_only_a_few_times(tmp_path: Path) -> None:
 
 
 def test_a_late_fill_asks_again_for_closes_the_window_gave_up_on(tmp_path: Path) -> None:
-    universes, prices = us_board_inputs()  # the session's official closes are late
+    universes, prices = us_board_inputs()
     _, official = us_board_inputs(official=True)
     clock = {"now": US_CLOSE + COMPLETE_AFTER}
     sectors = monitor(tmp_path, universes, prices, clock)
 
-    # Within the window the closes are asked for a few times, then no more.
     for minute in (30, 40, 50, 60):
         clock["now"] = US_CLOSE + timedelta(minutes=minute)
         sectors.run_once()
@@ -696,7 +666,6 @@ def test_a_late_fill_asks_again_for_closes_the_window_gave_up_on(tmp_path: Path)
     sectors.run_once()
     assert us_requests() == requests
 
-    # Past the window, the first late attempt asks again and settles the session.
     prices.history = official.history
     clock["now"] = US_CLOSE + COMPLETE_AFTER + GIVE_UP_AFTER + timedelta(minutes=10)
     sectors.run_once()
@@ -714,11 +683,10 @@ def test_a_late_fill_never_replaces_a_settled_board_with_an_unsettled_one(
     assert earlier.refresh("us", clock["now"]).problem is None
     settled = earlier.boards.load("us")
     assert settled is not None and settled.complete
-    # Stored as the previous session's settled board.
     earlier.boards.save(settled.model_copy(update={"session_date": PRIOR[-1]}))
 
-    _, prices = us_board_inputs()  # the latest session's closes are missing
-    clock["now"] = datetime(2026, 11, 7, 12, tzinfo=UTC)  # a restart long after the close
+    _, prices = us_board_inputs()
+    clock["now"] = datetime(2026, 11, 7, 12, tzinfo=UTC)
     sectors = monitor(tmp_path, universes, prices, clock)
     state = sectors.run_once()
     kept = sectors.boards.load("us")
@@ -755,7 +723,6 @@ def test_missing_daily_closes_are_asked_for_again(tmp_path: Path) -> None:
     financials = next(group for group in second.groupings[0].groups if group.key == "40")
     assert None not in financials.ranks
 
-    # A symbol that never comes back is asked for a few times, then left alone.
     prices.quotes["NEW"] = series("NEW", 1.0, [(0, 1.0)])
     sectors.universes = FakeUniverses(
         us=universe("us", *universes.markets["us"].constituents, constituent("NEW", 0.01))
@@ -876,7 +843,6 @@ def test_exposure_follows_issuers_and_industry_groups_respect_the_sector(tmp_pat
     members = {
         member.symbol: member for group in board.groupings[0].groups for member in group.members
     }
-    # The issuer's value splits by weight; its unresolved ISIN row adds to AAA once.
     assert members["AAA"].exposure_gbp == pytest.approx(230.0)
     assert members["AAB"].exposure_gbp == pytest.approx(100.0)
     assert members["BBB"].exposure_gbp == pytest.approx(50.0)
@@ -924,7 +890,6 @@ def test_themes_admit_only_listings_with_a_us_venue() -> None:
             themed_item("ASML", "t", exchange="AMS"),
             themed_item("SAP", "t", exchange=""),
             themed_item("HSBA.L", "t", exchange="US"),
-            # The watchlist's default Bloomberg label is no evidence beside a named exchange.
             themed_item("SYN", "t", exchange="Toronto Stock Exchange", bloomberg="SYN US Equity"),
         ],
     )
@@ -947,7 +912,7 @@ def test_theme_caps_fall_back_on_us_listings_only() -> None:
             themed_item("XXX", "unsized"),
             themed_item("YYY", "unsized"),
             themed_item("ZZZ", "unsized"),
-            themed_item("005930.KS", "unsized", exchange="KSC"),  # not a US listing
+            themed_item("005930.KS", "unsized", exchange="KSC"),
         ],
     )
     portfolio = PortfolioExposure(
@@ -955,7 +920,6 @@ def test_theme_caps_fall_back_on_us_listings_only() -> None:
             "AAA": 1.0e11,
             "BBB": 2.0e11,
             "CCC": 3.0e11,
-            # Caps in won and yen dwarf dollar caps; they never size a US theme.
             "005930.KS": 4.0e14,
             "000660.KS": 9.0e13,
             "7203.T": 4.5e13,
@@ -966,7 +930,6 @@ def test_theme_caps_fall_back_on_us_listings_only() -> None:
     grouping = theme_grouping(state, CatalogSecurityMaster.default(), portfolio)
 
     weights = {member.symbol: member.weight for member in grouping.members}
-    # A theme without any known cap takes the median of the themed US listings' caps.
     assert weights == pytest.approx(
         {"AAA": 1.0e11, "BBB": 2.0e11, "CCC": 3.0e11, "XXX": 2.0e11, "YYY": 2.0e11, "ZZZ": 2.0e11}
     )
@@ -1030,12 +993,10 @@ def test_us_board_adds_research_themes_with_enough_priced_members(tmp_path: Path
     (compute,) = board.groupings[1].groups
     assert (compute.key, compute.name, compute.name_zh) == ("compute", "Compute", "算力")
     weights = {member.symbol: member.weight for member in compute.members}
-    # YYY has no market cap and takes the theme's median.
     assert weights == pytest.approx({"AAA": 0.5, "YYY": 1 / 3, "XXX": 1 / 6})
     assert {member.research_ticker for member in compute.members} == {"AAA", "XXX", "YYY"}
     assert compute.change == pytest.approx(0.02)
     assert compute.subgroups == []
-    # Theme members outside the index are priced in the same requests.
     assert set(prices.intraday_requests[0]) >= {"AAA", "XXX", "YYY", "TT3"}
     assert "PP1" not in prices.intraday_requests[0]
 
@@ -1062,7 +1023,6 @@ def test_rate_limiting_pauses_every_market(tmp_path: Path) -> None:
 def test_the_next_run_waits_out_a_pause_that_outlasts_a_lunch_break(tmp_path: Path) -> None:
     universes, prices = us_board_inputs()
     prices.raise_intraday = SparkRateLimited("Yahoo Finance is rate-limiting price requests")
-    # Monday 04:40 UTC: Hong Kong at lunch until 05:00; a late US fill meets a rate limit.
     clock = {"now": datetime(2026, 11, 9, 4, 40, tzinfo=UTC)}
     sectors = monitor(tmp_path, universes, prices, clock)
 
@@ -1083,9 +1043,9 @@ def test_switching_off_stops_a_refresh_before_it_publishes(tmp_path: Path) -> No
     assert sectors.boards.load("us") is None
 
     sectors.configure(enabled=True)
-    state = sectors.run_once()  # switched off again during the first market
+    state = sectors.run_once()
     assert sectors.boards.load("us") is None
-    assert len(prices.intraday_requests) == 2  # no later market was started
+    assert len(prices.intraday_requests) == 2
     assert state.last_error is None
     stored = json.loads((tmp_path / "state" / "sector-monitor.json").read_text())
     assert stored["markets"] == {}
@@ -1117,7 +1077,6 @@ def test_switching_off_while_inputs_are_prepared_sends_no_price_request(tmp_path
         prices=prices,
         now=lambda: clock["now"],
     )
-    # Switched off while the portfolio exposure is read.
     store.on_read = lambda: sectors.configure(enabled=False)
 
     with pytest.raises(SectorRefreshCancelled):
@@ -1139,7 +1098,6 @@ def test_switching_off_before_daily_closes_sends_no_daily_request(
     session_dates = sector_monitor.prior_session_dates
 
     def switching_off(*args: object, **kwargs: object) -> list[str]:
-        # Switched off while the earlier sessions are looked up, after the intraday prices.
         sectors.configure(enabled=False)
         return session_dates(*args, **kwargs)
 
@@ -1301,8 +1259,6 @@ def test_europe_prices_top_weight_and_uses_official_close_when_available(
             "SYN.SW": series("SYN.SW", 100, [(0, 103), (450, 104)], opened=opened),
         },
         daily={
-            # The .PA listing had a local holiday yesterday and no usable intraday
-            # series today. Its official close uses its own last daily close.
             "SYN.PA": daily_series("SYN.PA", {"2026-11-04": 100, SESSION: 105}),
             "SYN.L": history("SYN.L", [100] * 5, close=104),
             "SYN.SW": history("SYN.SW", [100] * 5, **({"close": 105} if has_close else {})),

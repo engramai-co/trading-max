@@ -167,9 +167,6 @@ class DurableWorker:
                     if not _database_busy(exc):
                         return
                 except Exception:
-                    # The owning worker will surface the authoritative queue
-                    # error at the next stage boundary. The heartbeat thread
-                    # must not crash the process or hide that error.
                     return
 
         thread = threading.Thread(
@@ -201,8 +198,6 @@ class DurableWorker:
                 )
                 return
             except QueueConflict:
-                # A claimant with a fresh lease may have taken over. It can
-                # complete from the checkpoint without publishing again.
                 return
             except sqlite3.OperationalError as exc:
                 if not _database_busy(exc) or delay is None:
@@ -281,7 +276,6 @@ class DurableWorker:
                         )
                     break
                 if record.status != StageStatus.SUCCEEDED:
-                    # Fresh upstream work must not trigger the recovery guard.
                     break
             if snapshot_run_id is None:
                 try:
@@ -362,7 +356,6 @@ class DurableWorker:
                         and publication_visible is not None
                         and publication_visible(intent)
                     ):
-                        # The pointer swap succeeded, even though later work raised.
                         result = StageResult(metadata={"snapshot_run_id": intent})
                     else:
                         if isinstance(exc, sqlite3.OperationalError) and _database_busy(exc):
@@ -428,13 +421,11 @@ class DurableWorker:
         except WorkerShutdown:
             self.queue.release(job_id, self.worker_id)
         except QueueConflict:
-            # A different worker now owns the job.
             return True
         except Exception as exc:
             if snapshot_run_id is not None or (
                 isinstance(exc, sqlite3.OperationalError) and _database_busy(exc)
             ):
-                # Preserve the publication and its checkpoint for a later claim.
                 raise
             current = self.queue.get(job_id)
             if current.status == JobStatus.RUNNING:
@@ -446,8 +437,6 @@ class DurableWorker:
                 )
             raise
         else:
-            # Publication is already visible. Completion and its evidence are
-            # one transaction, and a failed attempt must not fail the job.
             self._complete_job(
                 claimed,
                 snapshot_run_id or self.snapshot_id_factory(claimed),

@@ -93,7 +93,6 @@ def _peer(ticker, benchmark, source, en, zh, *, relation="similar") -> USFundPee
 
 
 _PEERS = {
-    # The first reference provides the UCITS option chain.
     "IE00BYVTMW98": tuple(
         _peer(
             ticker,

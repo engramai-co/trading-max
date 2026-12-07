@@ -11,9 +11,7 @@ const focusRing =
 
 export interface TextLinkProps extends Omit<React.ComponentPropsWithoutRef<"a">, "href"> {
   href: string;
-  /** Render a plain external anchor (`target="_blank" rel="noopener noreferrer"` by default). */
   external?: boolean;
-  /** Inline link within body prose without the trailing navigation arrow or standalone block height. */
   inline?: boolean;
 }
 

@@ -151,8 +151,6 @@ def retained_share_unit(
         return None
     units = (financials.get("evidence") or {}).get("listedShareUnits") or {}
     mic = venue_mic(quote.exchange)
-    # Nasdaq's operating MIC covers all of its listing tiers, and earlier batches
-    # recorded every tier under it. Only a single recorded venue can vouch for the unit.
     single_venue = bool(mic) and resolve_venue(None, VenueClaim("mic", mic)).venues == {mic}
     if single_venue and stored.get("shareUnitVenue") == mic and stored.get("listing") == listing:
         if stored.get("isAdr") or stored.get("shareUnit") == "receipt":
@@ -160,9 +158,6 @@ def retained_share_unit(
         if stored.get("shareUnit") == "ordinary":
             return share_unit(listing, units, "Ordinary Shares")
         return None
-    # Earlier rows did not record the venue used for the catalog decision, or
-    # recorded only Nasdaq's operating MIC. Re-establish the unit from the pinned
-    # catalog or filing before using their counts.
     if stored.get("isAdr"):
         return "receipt"
     security_type = ""
@@ -395,7 +390,6 @@ def _account_holdings(broker: JsonObject, lookthrough: JsonObject) -> dict[str, 
     for code, account in accounts.items() if isinstance(accounts, dict) else ():
         if not isinstance(account, dict):
             continue
-        # Prices come from the positions, which can be older than the account totals.
         as_of = (
             str(
                 account.get("positions_observed_at")
@@ -417,8 +411,6 @@ def _account_holdings(broker: JsonObject, lookthrough: JsonObject) -> dict[str, 
             item["direct"] += value
             if value > 0 and str(code) not in item["accounts"]:
                 item["accounts"].append(str(code))
-            # The same instrument in two accounts is one line; its latest
-            # observation is the price.
             instrument = str(position.get("broker_ticker") or "")
             line = item["lines"].setdefault(
                 instrument or str(position.get("isin") or "") or key,
@@ -465,7 +457,6 @@ def _account_holdings(broker: JsonObject, lookthrough: JsonObject) -> dict[str, 
         elif "indirectValueGbp" in position:
             indirect = number(position.get("indirectValueGbp")) or 0.0
         else:
-            # Rows without a direct/fund split predate schema 5.
             indirect = max(
                 (number(position.get("valueGbp")) or 0.0)
                 - (number(position.get("directValueGbp")) or 0.0),
@@ -569,8 +560,6 @@ def _normalized_earnings_calendar(
         calendar["earningsDates"] = [str(item) for item in earnings_dates]
     elif earnings_dates:
         calendar["earningsDates"] = [str(earnings_dates)]
-    # A provider calendar can keep a report that has already happened; a past
-    # window is not the next one.
     current = today or datetime.now(UTC).date()
     if calendar.get("earningsDates") and not any(
         (day := _parse_date(value)) is not None and day >= current
@@ -609,9 +598,6 @@ def _enrich_fundamentals(
             item["seasonalityCoverage"] = dict(technical.get("seasonalityCoverage") or {})
             item["seasonalityMatrix"] = list(technical.get("seasonalityMatrix") or [])
             item["yearPaths"] = dict(technical.get("yearPaths") or {})
-            # Reported-versus-estimate history lives in the analyst artifact; the
-            # earnings calendar only carries the upcoming event, which left the
-            # fundamentals earnings card with a date and nothing else.
         analyst_row = pinned.event_row(exact_row(analyst_rows, ticker))[0]
         if analyst_row is not None:
             analyst = analyst_row.get("analyst")
@@ -646,10 +632,6 @@ class ResearchLedger:
         self.store = store
         self.watchlist = watchlist
         self.live_alerts = live_alerts
-        # Historical artifacts are content addressed and immutable, so parsed
-        # rows can be memoized by sha256. The timeline and model history walk
-        # the same handful of artifacts across many snapshots; without this the
-        # research overview re-parses every research JSON per snapshot.
         self._fund_cache: SingleFlightCache[str, dict[FundListingIdentity, dict[str, dict]]] = (
             SingleFlightCache(8)
         )
@@ -749,7 +731,6 @@ class ResearchLedger:
             _market_rows_with_claims,
             fallback_key=LEGACY_MARKET_KEY,
         )
-        # Fundamentals describe the targets. The compact observation supplies its own price unit.
         fundamentals = self._cached_rows(manifest, "research/fundamentals.json", _fundamentals_rows)
         enriched = []
         for row in rows:
@@ -768,8 +749,6 @@ class ResearchLedger:
                 and spot is not None
                 and not any(c.source not in {"identity", "symbol"} for c in row["_venue_claims"])
             ):
-                # Older technical publishers normalised to major units and defaulted the
-                # compact currency to USD. Match the original unitless publication first.
                 bar = exact_row(
                     self._published_technicals(manifest).get("rows") or [], row["ticker"]
                 )
@@ -809,7 +788,6 @@ class ResearchLedger:
     def _listing_market(self, manifest, pinned):
         row = pinned.published_row(self._market_rows(manifest))
         if row and row["ticker"] != pinned.symbol:
-            # A bare archive key is usable only on its verified bar's currency basis.
             currency, _ = major_quote_unit(pinned.quote_unit)
             if not currency or currency != row["currency"]:
                 return None
@@ -848,9 +826,6 @@ class ResearchLedger:
         for artifact in manifest.artifacts:
             if not artifact.key.startswith("research/"):
                 continue
-                # ``daily_market.json`` was the pre-typed market artifact. Once a
-                # typed market snapshot exists it is superseded, not a second
-                # freshness requirement for the same data boundary.
             if artifact.key == LEGACY_MARKET_KEY and has_current_market:
                 continue
             age, freshness = _freshness(artifact, now)
@@ -1037,7 +1012,6 @@ class ResearchLedger:
         total_value = sum(float(account.get("total_value_gbp") or 0.0) for account in accounts)
         lookthrough = self._read_optional(manifest, LOOKTHROUGH_KEY)
         holding = _account_holdings(broker, lookthrough).get(ticker) or {}
-        # Country and industry come from look-through; values from the broker basis.
         position = next(
             (
                 item
@@ -1217,7 +1191,6 @@ class ResearchLedger:
         for listing, accounts in held_funds.items():
             saved = next((i for i in listed if i.ticker == listing.ticker), None)
             if saved is None and listing.mic == "XLON":
-                # Older watchlists saved London symbols without a suffix.
                 saved = next(
                     (
                         i
@@ -1426,7 +1399,6 @@ class ResearchLedger:
                     view,
                     detail,
                     sorted((a.key, a.sha256) for a in manifest.artifacts if a.key in fund_keys),
-                    # Chain availability and expiration are time-dependent.
                     datetime.now(UTC).isoformat(timespec="minutes")
                     if view == "options"
                     else datetime.now(UTC).date().isoformat(),
@@ -1454,7 +1426,6 @@ class ResearchLedger:
                 "research/technical.json",
                 "research/analyst.json",
             },
-            # The verdict and events name the next report, which can come from the calendar.
             "analyst": {
                 "research/financials.json",
                 "research/analyst.json",
@@ -1462,7 +1433,6 @@ class ResearchLedger:
             },
             "options": {"research/options.json", "research/technical.json"},
         }.get(view, set())
-        # Exposure and historical records depend on the complete snapshot.
         refs = [
             (a.key, a.sha256)
             for a in manifest.artifacts
@@ -1498,8 +1468,6 @@ class ResearchLedger:
         )
 
     def _fund_technical(self, manifest: SnapshotManifest, ticker: str) -> JsonObject | None:
-        # The caller has matched the price directory by ISIN and venue.
-        # Never substitute a bare symbol or another listing's technical row.
         return next(
             (
                 row
@@ -1762,7 +1730,6 @@ class ResearchLedger:
 
         fundamental = event_row("fundamentals", _fundamentals_rows)
         metrics = fundamental.get("metrics") or fundamental.get("info") or {}
-        # Report dates are compared with the exchange's calendar date.
         today = _exchange_today(metrics)
         asset_type = str(metrics.get("quoteType") or "UNKNOWN").upper()
         fund_price = self._fund_price(manifest, ticker, None)
@@ -1841,8 +1808,6 @@ class ResearchLedger:
                 datasets.append(DatasetClock(dataset=name, reason="security-not-covered"))
                 continue
             _, freshness = _freshness(ref, datetime.now(UTC))
-            # A financial period does not go stale simply because no new filing
-            # is due. Quote/options age and failed refreshes remain independent.
             state = "available" if name == "financials" or freshness != "stale" else "stale"
             datasets.append(
                 DatasetClock(
@@ -1884,8 +1849,6 @@ class ResearchLedger:
                 )
             )
         quote = make_quote(ticker, market or {}, fundamental, venue=venue)
-        # Sessions of the quote's exchange, so clients name closes and late
-        # prices with its holidays and early closes.
         quote.schedule = session_schedule(venue.calendar, datetime.now(UTC))
         payload.context = ResearchContext(
             quote=quote,
@@ -1898,8 +1861,6 @@ class ResearchLedger:
         ):
             financial_row = event_row("financials", _financials_rows) or {}
             raw = financial_row.get("financials") or {}
-            # A different company joining the same artifact must not invalidate this
-            # issuer's model inputs. Dataset clocks retain the container's SHA.
             row_version = fingerprint(raw)
             facts_key = (ticker, row_version, fingerprint(metrics))
             payload.financial_facts = self._facts_cache.get_or_compute(
@@ -1979,8 +1940,6 @@ class ResearchLedger:
             else:
                 payload.options = self._option_chain(manifest, ticker, pinned=pinned)
         if view == "fundamentals":
-            # Reuse parsed immutable rows; enriching one ticker must not parse
-            # every statement and every technical history again.
             payload.fundamentals = dict(fundamental)
             calendar = _normalized_earnings_calendar(
                 event_row("earnings", _fundamentals_rows),
@@ -2019,8 +1978,6 @@ class ResearchLedger:
         ):
             analyst_row = event_row("analyst", _analyst_rows)
             payload.analyst = analyst_row.get("analyst") if analyst_row else None
-            # Reserve the reading row from this publication, including on the
-            # lightweight Financials response that drops the full analyst data.
             if view in {"fundamentals", "analyst"} and not is_fund and analyst_row:
                 inputs = payload.analyst or {}
                 payload.earnings_brief_eligible = analyst_row.get("ticker") == ticker and any(
@@ -2045,12 +2002,6 @@ class ResearchLedger:
             payload.events = events
             payload.models = self.models(ticker, limit=limit)
             payload.alerts = self.alerts(ticker, manifest)
-            # Fields are assigned conditionally above to keep the lens logic
-            # readable. Re-validate once before returning so nested dictionaries
-            # become their declared Pydantic models and response serialization can
-            # never silently drift from the OpenAPI contract.
-            # A legacy snapshot has no coverage index. Only claim a lens is usable
-            # after its own security row has actually been loaded.
         if dataset_coverage is None:
             field = {
                 "fundamentals": "financials",
@@ -2087,7 +2038,6 @@ class ResearchLedger:
             ):
                 payload.fundamentals.pop(key, None)
         if view == "overview" and detail == "summary":
-            # A shared score entry, not another full-lens request or price history.
             summary_row = exact_row(
                 self._cached_rows(manifest, "research/technical.json", project_technical_rows),
                 pinned.ticker,
@@ -2108,7 +2058,6 @@ class ResearchLedger:
                 overview_metrics = {"revenue", "operatingMargin", "netIncome", "freeCashflow"}
                 observations = [o for o in facts.observations if o.metric in overview_metrics]
                 covered = {o.period_id for o in observations if o.value is not None}
-                # A period can be published before any of its readings are usable.
                 period = max(
                     (p for p in facts.periods if p.id in covered),
                     key=lambda p: (p.provider_end, p.kind == "ttm", p.kind == "annual"),
@@ -2140,7 +2089,6 @@ class ResearchLedger:
                 ),
             }
         if view in {"overview", "technical", "fundamentals", "analyst"}:
-            # Every lens that names the next report reads this one date.
             analyst_row = event_row("analyst", _analyst_rows)
             payload.next_earnings_date = _next_earnings_date(
                 (analyst_row or {}).get("analyst"),
@@ -2730,7 +2678,6 @@ class ResearchLedger:
                 venue_fields = any(
                     c.source not in {"identity", "symbol"} for c in market["_venue_claims"]
                 )
-                # Old compact rows defaulted to USD without provider evidence.
                 legacy_default = (
                     market_unit == "USD" and not venue_fields and (unit or route.endswith(".L"))
                 )
@@ -2764,15 +2711,12 @@ class ResearchLedger:
         published = str((source or {}).get("ticker") or route).upper()
         aliases = {route} if route != requested else set()
         if published != route and _canonical_ticker(published) == _canonical_ticker(route):
-            # The historic BASE / BASE.L spelling is safe only with independent
-            # London evidence on the observed row or its own watchlist entry.
             evidence = resolve_venue(
                 published, *exchanges.get(published, ()), *evidence_for(published)[0]
             )
             if evidence.venues == {"XLON"}:
                 aliases.add(published)
             else:
-                # An unrelated bare-symbol row cannot select or veto the requested listing.
                 published, source = route, None
         claims = []
         for symbol in dict.fromkeys((requested, route, published)):
@@ -2884,7 +2828,6 @@ class ResearchLedger:
                     instrument = position.get("broker_ticker")
                     if symbol := broker_symbol(instrument):
                         symbols.add(symbol)
-                        # Old publications uppercased the case-sensitive broker instrument.
                         aliases[instrument.strip().upper()].add(symbol)
             for symbol in symbols:
                 aliases[symbol].add(symbol)

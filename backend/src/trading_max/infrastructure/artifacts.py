@@ -191,9 +191,6 @@ class ContentAddressedArtifactStore:
         content = _canonical_json(envelope)
         path = self.path_for(digest)
         if self.exists(digest):
-            # generated_at is intentionally not part of the content identity;
-            # preserve the first immutable envelope instead of rewriting it
-            # with a different timestamp on an idempotent publish.
             return self.get_json(digest)
         if safe_key in HISTORY_KEYS and self.history_mode != "legacy":
             descriptor = self.history.encode(content)
@@ -255,8 +252,6 @@ class ContentAddressedArtifactStore:
             try:
                 return read_descriptor(path)
             except FileNotFoundError:
-                # Packing publishes a verified sealed record before unlinking.
-                # Only a missing loose alias may use that representation.
                 raw = self.packs.read("artifact/" + artifact_id)
             if not raw.startswith(b'{"$format":'):
                 return None
@@ -378,8 +373,6 @@ class ContentAddressedArtifactStore:
                 raise ArtifactIntegrityError(f"byte artifact digest mismatch: {digest}")
         else:
             _atomic_write(path, content)
-        # A stopped writer may have committed content before its sidecar.
-        # Retry that incomplete write only after the bytes match this identity.
         _atomic_write(
             metadata_path,
             _canonical_json(
@@ -475,8 +468,6 @@ class ContentAddressedArtifactStore:
                 return self.get_bytes(artifact_id).ref
             return self.get_json(artifact_id).ref
 
-        # Reuse only a reference already verified against unchanged file bytes.
-        # A replacement, edit, or deleted file forces validation again.
         return self._verified_refs.get_or_compute(key, validate).model_copy(deep=True)
 
 

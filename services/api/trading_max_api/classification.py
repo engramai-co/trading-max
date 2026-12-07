@@ -51,8 +51,6 @@ def classification_for_profile(
     sector: str | None,
     industry: str | None,
 ) -> GicsClassification | None:
-    # ``ticker`` stays in the public signature for compatibility, but is
-    # deliberately ignored: business metadata, never identity, drives GICS.
     del ticker
     return _api_classification(
         domain_classification_for_profile(

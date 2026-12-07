@@ -114,7 +114,6 @@ def test_summary_restates_chosen_sentences_once_per_description(tmp_path):
     deps = publish()
     reading = read(service, deps)[-1].reading
     assert [line.zh for line in reading.lines] == [item["zh"] for item in RESTATED]
-    # The English line stays the company's own sentence.
     assert [line.en for line in reading.lines] == SENTENCES[:2]
     assert reading.lines[1].evidence.source == "disclosure"
     assert reading.lines[1].evidence.arguments == {
@@ -124,11 +123,9 @@ def test_summary_restates_chosen_sentences_once_per_description(tmp_path):
         "sentenceId": research.sentence_id(SENTENCES[1]),
         "snapshotId": deps.snapshot_id,
     }
-    # A later publication that repeats the description reuses the summary.
     later = publish()
     assert later.snapshot_id != deps.snapshot_id
     assert read(service, later)[-1].reading == reading and len(calls) == 1
-    # A changed description is summarised again.
     changed = publish(" ".join([SENTENCES[0], "It also sells Widget Cloud subscriptions."]))
     assert read(service, changed)[-1].reading.lines[0].zh == RESTATED[0]["zh"]
     assert len(calls) == 2
@@ -172,13 +169,11 @@ def test_invalid_restatement_is_not_shown_or_saved(tmp_path, items):
         ("Synthetic Issuer Inc. 在十二个市场设计并销售合成小部件。", 0, True),
         ("公司还提供一项订阅服务 Widget Cloud。", 1, True),
         ("公司成立于 2001 年。", 2, False),
-        # A whole quantity must match: value, scale, percentage and Chinese numerals.
         ("公司在 12 亿个市场设计并销售合成小部件。", 0, False),
         ("公司利润率为 12%，并在市场销售合成小部件。", 0, False),
         ("公司在十三个市场设计并销售合成小部件。", 0, False),
         ("公司在一二个市场销售合成小部件。", 0, False),
         ("公司在 -12 个市场销售合成小部件。", 0, False),
-        # Other scripts and copied English are not a Chinese restatement.
         ("公司 гарантирует прибыль。", 1, False),
         (SENTENCES[1] + " 中", 1, False),
         ("公司还提供 subscription service Widget Cloud。", 1, False),
@@ -211,7 +206,6 @@ def restated(sentence, zh):
         ("It has 1.2 billion users.", "公司拥有 1.2 亿用户。", False),
         ("It has one million users.", "公司拥有 100 万用户。", True),
         ("It has two hundred thousand users.", "公司拥有 20 万用户。", True),
-        # A number the sentence does not state exactly leaves the line none to state.
         ("It has one and a half million users.", "公司拥有 150 万用户。", False),
         ("It serves millions of users in 12 markets.", "公司在 12 个市场服务用户。", False),
         ("It serves millions of users in 12 markets.", "公司在多个市场为大量用户提供服务。", True),
@@ -226,9 +220,7 @@ def restated(sentence, zh):
         ("It reported US$5 million in revenue.", "公司报告收入 -500 万美元。", False),
         ("It reported HK$5 million in revenue.", "公司报告收入 500 万港元。", True),
         ("It reported RMB 5 million in revenue.", "公司报告收入 500 万元。", True),
-        # A bare $ does not say which dollar, so the line may not name one.
         ("It reported $5 million in revenue.", "公司报告收入 500 万。", True),
-        # An English scale word belongs to the number it follows.
         (
             "It sells widgets in 12 markets to 5 billion users.",
             "公司在 12 个市场向 50 亿用户销售小部件。",
@@ -275,7 +267,6 @@ def restated(sentence, zh):
         ),
         ("It sells 5G modems.", "公司销售 5G 调制解调器。", True),
         ("It sells 5G modems.", "公司销售 6G 调制解调器。", False),
-        # A title-case sentence names nothing, but may still be restated.
         ("The Company Operates In Twelve Markets.", "公司在十二个市场经营。", True),
         (
             "The company also offers Widget Cloud, a subscription service.",
@@ -362,8 +353,6 @@ def test_restatement_never_adds_advice_or_a_rating(sentence, zh, valid):
     assert restated(sentence, zh) is valid
 
 
-# Faithful restatements of sentences in the style of company descriptions, with
-# synthetic names: names stay in English, everything else is translated.
 FAITHFUL = [
     (
         "Example Software Corporation develops and supports software, services, devices, and "
@@ -590,7 +579,6 @@ def test_follow_up_reads_only_the_selected_company_description(tmp_path, lens, t
 
 
 def test_browser_finds_cited_sentences_as_the_tool_splits_them():
-    # The web test suite checks its own split and fingerprints against the same file.
     fixture = (
         Path(__file__).resolve().parents[3] / "apps/web/workspace/company-profile.fixture.json"
     )

@@ -204,7 +204,6 @@ def _digest(value: Any) -> str:
 
 
 def _short_id(prefix: str, value: Any) -> str:
-    # 64 bits keep ids unique within a conversation and short enough to cite inline.
     return prefix + _digest(value)[:16]
 
 
@@ -433,7 +432,6 @@ class _Read:
             if _bytes(result) <= MAX_RESULT_BYTES:
                 return result
             count -= 1
-        # Every row and metadata field is bounded before pagination.
         raise RuntimeError("Assistant result metadata exceeded the fixed byte limit")
 
 
@@ -776,7 +774,6 @@ def _intraday_window(
     if scope == "cfd":
         return []
     if range_name in {"ALL", "2Y"}:
-        # The wire API does not accept 2Y; full data is lossless for that client range.
         return intraday
 
     def stamp(point: NavPoint) -> datetime:
@@ -969,8 +966,6 @@ def compare_benchmarks(ctx: Context, args: BenchmarkArgs) -> Json:
     if not raw:
         return read.missing("benchmark_series_unavailable", keys=keys)
     published = [point for point in source.get("nav", []) if nav_number(point, scope) is not None]
-    # One daily return needs two closes. Keep the latest portfolio dates fixed:
-    # a missing benchmark close must never silently shift the comparison back.
     daily = published[-2:] if args.range == "1D" else in_range(published, args.range)
     names = ["VOO", "QQQ", "VT"] if args.benchmark == "ALL" else [args.benchmark]
     comparison = benchmark_comparison(daily, scope, benchmark_series(raw), names)
@@ -1007,8 +1002,6 @@ def compare_benchmarks(ctx: Context, args: BenchmarkArgs) -> Json:
     )
 
 
-# These are publication fields, not ResearchLedger.lens_snapshot, which joins
-# mutable watchlist data, account holdings, live alerts and historical runs.
 _LENS_FIELDS: dict[Lens, dict[str, tuple[str, ...]]] = {
     "overview": {
         FUNDAMENTALS: ("name", "sector", "industry", "country", "business_summary"),
@@ -1227,8 +1220,6 @@ def read_valuation_evidence(ctx: Context, args: ValuationArgs) -> Json:
         permitted_fields=frozenset(Metric),
     )
     try:
-        # The separately updated EPS archive is not in a snapshot. Do not read
-        # it without a pinned archive revision.
         frozen = freeze_valuation_evidence(binding, snapshots=read.deps.store)
     except EvidenceScopeError:
         raise ModelRetry("The ticker and listing must match the same exact stored quote.") from None
@@ -1409,7 +1400,6 @@ def _cfd_event(row: Json) -> Json:
         "record_type": _text(row.get("record_type"), 64),
         "currency": _text(row.get("account_currency"), 12),
         "direction": _text(row.get("direction"), 24),
-        # The ledger stores decimals as strings. Keep their original precision.
         **{
             key: _text(value, 64) if isinstance(value := row.get(key), str) else _number(value)
             for key in ("units", "amount", "gross_result", "fx_fee", "result_after_fx_fee")

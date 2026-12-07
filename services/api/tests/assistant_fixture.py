@@ -264,8 +264,6 @@ def publication(
             + "".join(f"{day},{100 - i * 20},100,100,{-i * 20}\n" for i, day in enumerate(DATES))
         )
     if created_at is not None:
-        # Valuation evidence uses these timestamps to bind observations to the
-        # synthetic publication cutoff, independently of the wall clock.
         for key in (tools.FUNDAMENTALS, tools.VALUATION):
             payloads[key]["generated_at"] = AS_OF
     files.update(extra_files or {})

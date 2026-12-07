@@ -144,7 +144,6 @@ def position_research_ticker(position: Any) -> str | None:
         market, symbol = listing.split(":", 1)
         ticker = f"{symbol}.L" if market == LONDON else symbol
     else:
-        # Imported and preview positions can already contain the listing symbol.
         ticker = raw_ticker.strip().upper()
     return ticker if TICKER_PATTERN.fullmatch(ticker) else None
 
@@ -510,9 +509,6 @@ def performance_refresh_needed(
         if live_projection[code] != canonical_projection.get(code):
             return True
         freshest[code] = account
-    # Research can refresh the canonical account summary without reconciling
-    # its ledger. Keep a changed account pending against the last verified
-    # cash-flow state even after those two summaries have become identical.
     from trading_max.analytics.cash_flow_history import account_state_digest
 
     for code in ("A", "B"):
@@ -663,8 +659,6 @@ def stage_plan(
             ]
         )
     if scope == "research" and trigger == "research":
-        # Scheduled research also refreshes position-dependent look-through,
-        # but deliberately reuses the latest lightweight broker snapshot.
         stages.extend(
             [
                 ("accounts.snapshot", "Normalize accounts for look-through"),
@@ -739,8 +733,6 @@ def reconcile_watchlist_after_job(
     if status != DomainJobStatus.SUCCEEDED:
         manifest = store.latest_manifest()
         if manifest is not None:
-            # A failed refresh must leave previously published research usable.
-            # New tickers absent from that snapshot still reconcile to ``failed``.
             watchlist.reconcile(manifest, store, record.tickers)
         else:
             watchlist.set_status(
@@ -812,7 +804,6 @@ def process_account_check(
             account_checks=changed,
         )
     except QueueConflict:
-        # A newer verified result or a user-queued reconciliation won this race.
         return
 
 
@@ -870,8 +861,6 @@ class TypedJobManager:
             extra_stages=extras,
             estimate_history=self.estimate_history,
         )
-        # Queue admission and execution share this exact registry. Stage
-        # versions therefore have one process-local source of truth.
         self.registry = self.runtime.registry()
         self._worker_lanes: list[tuple[threading.Thread, SqliteDatabase]] = []
         self._has_analysis_lane = analysis_stage is not None
@@ -1230,10 +1219,6 @@ class TypedJobManager:
             raise FileNotFoundError(str(exc)) from exc
 
     def list(self, limit: int = 20) -> list[JobRecord]:
-        # LLM synthesis uses the same SQLite queue with a private ``system``
-        # trigger.  It is an internal additive stage, not a portfolio refresh
-        # and must not block or masquerade as the latest full refresh in the
-        # public scheduler state.
         visible = self.queue.list(limit=max(1, limit), include_system=False)
         return [_api_record(record) for record in visible]
 
@@ -1249,8 +1234,6 @@ class TypedJobManager:
 
     def refresh_attention(self, *, now: datetime | None = None) -> RefreshAttention:
         checked_at = now or datetime.now(UTC)
-        # Ignore an isolated failure. Repeated failures become actionable after
-        # three attempts, or two attempts with the outage lasting half an hour.
         return RefreshAttention(
             checked_at=checked_at,
             issues=[

@@ -1,7 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { printResearchPdf, printSeasonality, requirePdfTextExtraction, seasonalityStrokeWidth } from "./seasonality-print";
 
-// The phone project normally uses WebKit. Only Chromium captures native PDFs.
 test.use({ browserName: "chromium", reducedMotion: "no-preference" });
 test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local preview.");
 
@@ -64,7 +63,7 @@ test("cold phone print waits for the displayed summary's seasonality revision", 
     const shell = await response.json();
     const instrument = shell.instruments.find((item: { ticker: string }) => item.ticker === "NVDA");
     instrument.lastRunId = revision;
-    instrument.status = "running"; // The shell polls until the refresh finishes.
+    instrument.status = "running";
     await route.fulfill({ response, json: shell });
   });
   await page.route("**/api/backend/research/NVDA/lens/technical?**", async (route) => {

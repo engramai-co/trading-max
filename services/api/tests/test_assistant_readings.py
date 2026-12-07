@@ -116,7 +116,6 @@ def job(at, version, trigger="reconciliation"):
 
 def test_background_daily_weekly_slots_versions_and_budget(tmp_path):
     service, deps, calls, _ready = sample(tmp_path)
-    # British Summer Time: 01:00 UTC is the Saturday 02:00 slot.
     at = datetime(2026, 6, 13, 1, tzinfo=UTC)
     record = job(at, deps.snapshot_id)
     assert not overview_schedule(True, job(at - timedelta(minutes=1), deps.snapshot_id))

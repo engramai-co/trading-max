@@ -10,8 +10,6 @@ INDIA_START = date(2026, 1, 1)
 INDIA_END = date(2026, 12, 31)
 INDIA_ZONE = ZoneInfo("Asia/Kolkata")
 
-# NSE/CMTR/71775 and BSE 20251212-8, as amended by NSE/CMTR/72260
-# and BSE 20260112-8 (January 15 municipal election).
 _HOLIDAYS = {
     date.fromisoformat(f"2026-{day}")
     for day in (
@@ -35,11 +33,9 @@ _HOLIDAYS = {
 }
 _REGULAR = (time(9, 15), time(15, 30))
 _SPECIAL = {
-    date(2026, 2, 1): _REGULAR,  # Union Budget: NSE/CMTR/72349 and BSE 20260116-33.
-    date(2026, 11, 8): (time(14, 20), time(15, 30)),  # NSE/CMTR/76941 and BSE 20261019-9.
+    date(2026, 2, 1): _REGULAR,
+    date(2026, 11, 8): (time(14, 20), time(15, 30)),
 }
-# The two exchanges announced the same 2026 cash-equity schedule. Keep their
-# identities separate so a later venue-specific notice can override one.
 _SCHEDULES = dict.fromkeys(INDIAN_EXCHANGES, (_HOLIDAYS, _SPECIAL))
 
 

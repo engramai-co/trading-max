@@ -46,8 +46,6 @@ function fitMobileViewport(element: HTMLDivElement | null) {
   const viewport = window.visualViewport;
   if (!dialog || !viewport) return;
   const update = () => {
-    // iOS can shrink and pan the visual viewport for the keyboard while
-    // leaving dvh unchanged. Leave pinch zoom under the browser's control.
     if (viewport.scale !== 1) {
       dialog.style.removeProperty("--command-viewport-height");
       dialog.style.removeProperty("--command-viewport-top");
@@ -89,11 +87,8 @@ export function CommandPalette({
   const input = useRef<HTMLInputElement>(null);
   const focusInput = useCallback((node: HTMLInputElement | null) => {
     input.current = node;
-    // The dialog's deferred initial focus can miss input immediately after the shortcut.
     if (open) node?.focus({ preventScroll: true });
   }, [open]);
-  // undefined follows the implicit result. null keeps selection empty after
-  // an explicitly selected result disappears during an asynchronous update.
   const [selection, setSelection] = useState<string | null>();
   const explicit = results.find((item) => item.href === selection);
   if (selection && !explicit) setSelection(null);
@@ -198,8 +193,6 @@ export function CommandPalette({
             maxLength={160}
             placeholder={t("页面、代码或名称", "Page, ticker or name")}
             onKeyDown={(event) => {
-              // Leave composition confirmation and native text editing in the
-              // field, including Safari's late IME-confirming keydown.
               if (isImeComposing(event) || event.key === "Home" || event.key === "End" ||
                   ((event.key === "ArrowDown" || event.key === "ArrowUp") && (event.altKey || event.metaKey))) {
                 event.stopPropagation();

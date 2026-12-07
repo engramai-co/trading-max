@@ -163,8 +163,6 @@ export function FilingMultiples({
       ? [{ value: [(stamp + previous) / 2, null], rowIndex: -1 }, point]
       : [point];
   });
-  // A reading names the filing date, leads with the multiple and adds its input;
-  // the table below keeps the exact dates and the currency.
   const read = (r: Record<string, unknown>): Reading => {
     const filed = formatCalendarDate(str(r.publishedAt) || str(r.priceDate), locale);
     const multiple = numeric(r[mode]);
@@ -211,7 +209,6 @@ export function FilingMultiples({
       }
     >
       {!samples.length ? (
-        // One line in place of empty axes and a range of dashes.
         <p className="mx-multiple-empty mx-0 mt-[4px] mb-0 text-[13px] leading-[1.6] text-muted-foreground">
           {!rows.length
             ? t("暂无可核对的历史估值记录", "No verifiable historical multiples")
@@ -317,7 +314,6 @@ export function FilingMultiples({
               },
               {
                 label:
-                  // The P/S · TTM choice and the TTM column beside it state the basis.
                   (mode === "ps" ? t("营收", "Revenue") : "EPS") +
                   " · " +
                   code,

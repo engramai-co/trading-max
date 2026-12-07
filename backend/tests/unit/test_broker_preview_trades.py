@@ -90,7 +90,6 @@ def test_new_broker_records_produce_realized_campaigns_without_changing_quantity
     assert len(closed) == 1
     assert closed[0]["NetResult"] == 20
     assert opened["TEST"][1] == 2
-    # Retrying the installation must not double trades, cash or realized results.
     assert close_and_reopen(updated, events, trades, markets, batch="test", profile="invest") == (
         updated,
         events,

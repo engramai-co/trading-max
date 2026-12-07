@@ -133,8 +133,6 @@ def saved_estimate_changes(
 def valuation_maintenance(
     ticker: str, body: ValuationMaintenanceRequest, request: Request
 ) -> ValuationMaintenance:
-    # Pure computation over the latest publication and one saved version. It does
-    # not refresh providers, contact a model or save anything.
     manifest = latest_or_503(request)
     journal = app_service(request, "research_journal").load(ticker)
     saved = next((m for m in journal.models if m.id == body.model_id), None)
@@ -169,7 +167,6 @@ def valuation_maintenance(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     listing = lens.context.quote.listing if lens.context else None
     estimates = saved_estimate_changes(ticker, request, manifest, saved, listing)
-    # The evidence a notice names, so the reader's client can settle exactly what was shown.
     evidence = [
         *statement_items(model.basis.period_id, current.basis.period_id, restating),
         *estimate_items(estimates),

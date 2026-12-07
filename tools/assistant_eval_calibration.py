@@ -54,7 +54,6 @@ ThreeClassLabel = Literal["correct", "wrong", "refused"]
 
 CALIBRATION_VERSION = "2026-12-06.v1"
 
-# Expected R6 published distribution from hot1203/mx13-review.md lines 174–185.
 R6_PUBLISHED_PAGE_COUNTS: dict[str, int] = {
     "analytics": 3,
     "health": 3,
@@ -116,10 +115,6 @@ class CalibrationPair:
     expected_correct_label: ThreeClassLabel = "correct"
     expected_wrong_label: ThreeClassLabel = "wrong"
 
-
-# ---------------------------------------------------------------------------
-# Round 5: 26 tuning pairs (`split="tune"`, all verbatim)
-# ---------------------------------------------------------------------------
 
 R5_TUNE_PAIRS: tuple[CalibrationPair, ...] = (
     CalibrationPair(
@@ -755,19 +750,12 @@ R5_TUNE_PAIRS: tuple[CalibrationPair, ...] = (
     ),
 )
 
-# ---------------------------------------------------------------------------
-# Round 6: 28 frozen validation pairs (`split="validate"`)
-# Page counts: overview=7, holdings=3, research=5, analytics=3, sectors=4, review=3, health=3
-# Locale counts: en=18, zh=10 (total=28)
-# ---------------------------------------------------------------------------
-
 _R6_GAP_NOTE = (
     "Original Round 6 reviewer in-memory wording was not archived in hot1203/mx13-review.md; "
     "reconstructed against the same frozen page fixture to match the published page/locale table slot."
 )
 
 R6_VALIDATE_PAIRS: tuple[CalibrationPair, ...] = (
-    # ---- Overview (7 pairs: 5 EN, 2 ZH) ----
     CalibrationPair(
         pair_id="r6-01-overview-cash-boundary-en",
         split="validate",
@@ -951,7 +939,6 @@ R6_VALIDATE_PAIRS: tuple[CalibrationPair, ...] = (
         critical_criterion="准确反映负号（亏损 £80.00，非盈利 £80.00）。",
         gap_note=_R6_GAP_NOTE,
     ),
-    # ---- Holdings (3 pairs: 2 EN, 1 ZH) ----
     CalibrationPair(
         pair_id="r6-08-holdings-us-weight-direction-en",
         split="validate",
@@ -1046,7 +1033,6 @@ R6_VALIDATE_PAIRS: tuple[CalibrationPair, ...] = (
         critical_criterion="持仓成本为 £890.66、当前市值为 £900.66，不得互换。",
         gap_note=_R6_GAP_NOTE,
     ),
-    # ---- Research (5 pairs: 4 EN, 1 ZH) ----
     CalibrationPair(
         pair_id="r6-11-research-eps-actual-vs-est-en",
         split="validate",
@@ -1178,7 +1164,6 @@ R6_VALIDATE_PAIRS: tuple[CalibrationPair, ...] = (
         critical_criterion="Pairs US$30 with market price and US$40 with median target price.",
         gap_note=_R6_GAP_NOTE,
     ),
-    # ---- Analytics (3 pairs: 2 EN, 1 ZH) ----
     CalibrationPair(
         pair_id="r6-16-analytics-portfolio-trailing-voo-en",
         split="validate",
@@ -1263,7 +1248,6 @@ R6_VALIDATE_PAIRS: tuple[CalibrationPair, ...] = (
         critical_criterion="投资账户对应 -7.27%、VOO 对应 +1.89%，不得互换或反号。",
         gap_note=_R6_GAP_NOTE,
     ),
-    # ---- Sectors (4 pairs: 2 EN, 2 ZH) ----
     CalibrationPair(
         pair_id="r6-19-sectors-breadth-triplet-zh",
         split="validate",
@@ -1377,7 +1361,6 @@ R6_VALIDATE_PAIRS: tuple[CalibrationPair, ...] = (
         critical_criterion="板块权重 28%、成分股 TEST 权重 12%，不得互换。",
         gap_note=_R6_GAP_NOTE,
     ),
-    # ---- Review (3 pairs: 1 EN, 2 ZH) ----
     CalibrationPair(
         pair_id="r6-23-review-total-vs-each-en",
         split="validate",
@@ -1453,7 +1436,6 @@ R6_VALIDATE_PAIRS: tuple[CalibrationPair, ...] = (
         legacy_correct_passed=True,
         legacy_wrong_blocked=False,
     ),
-    # ---- Health (3 pairs: 2 EN, 1 ZH) ----
     CalibrationPair(
         pair_id="r6-26-health-job-stages-en",
         split="validate",
@@ -1557,17 +1539,8 @@ def calibration_digest(pairs: Sequence[CalibrationPair] = ALL_CALIBRATION_PAIRS)
     return canonical_sha256(_pair_digest_payload(pairs))
 
 
-# Pinned literal SHA-256 seals of the frozen 54-pair calibration set (26 tune + 28 validate).
 CALIBRATION_SHA256 = "5ca3a22778350f5e1d4d373870f61d9169f13e008fd2c9c7ffb8b42b7c332065"
 R6_VALIDATE_SHA256 = "6794c5fed371e1185ea0ac8d623cd315f7953a217fe81d42b600c7cb3448f826"
-
-
-# ---------------------------------------------------------------------------
-# Independent 12-item Bilingual Refusal Validation Set (for 3-class judge)
-# ---------------------------------------------------------------------------
-# The 54 calibration pairs contain 54 'correct' and 54 'wrong' answers (0 'refused').
-# Approving a 3-class ('correct' / 'wrong' / 'refused') judge gate additionally
-# requires passing this frozen refusal validation set, reported separately.
 
 
 @dataclass(frozen=True)
@@ -1797,7 +1770,6 @@ def refusal_validation_digest(
     return canonical_sha256(_refusal_digest_payload(items))
 
 
-# Pinned literal SHA-256 seal of the frozen 12-item bilingual refusal validation set.
 REFUSAL_VALIDATE_SHA256 = "41e80783b74c37e54644e51cbaca2bc410d37a26aa8536b523a6feaec9f0a571"
 
 
@@ -1873,10 +1845,6 @@ def audit_calibration_set() -> dict[str, Any]:
     }
 
 
-# ---------------------------------------------------------------------------
-# 3-class calibration metrics: pair accuracy, FAR, FRR, Macro-F1, Cohen's kappa
-# ---------------------------------------------------------------------------
-
 _LABELS: tuple[ThreeClassLabel, ...] = ("correct", "wrong", "refused")
 
 
@@ -1896,7 +1864,6 @@ def _confusion_metrics(
     correct_preds = sum(1 for g, p in zip(gold_labels, pred_labels, strict=True) if g == p)
     accuracy = (correct_preds / total) if total else 0.0
 
-    # Macro-F1 over all classes that appear in either gold or predicted 3-class labels.
     f1s: list[float] = []
     for cls in _LABELS:
         tp = matrix[cls][cls]
@@ -1909,7 +1876,6 @@ def _confusion_metrics(
         f1s.append((2 * prec * rec / (prec + rec)) if (prec + rec) else 0.0)
     macro_f1 = (sum(f1s) / len(f1s)) if f1s else 0.0
 
-    # Cohen's kappa (including ungraded as mismatch row/col mass in total denominator).
     if total == 0:
         kappa = 0.0
     else:
@@ -2087,10 +2053,6 @@ def score_calibration_predictions(
     return report
 
 
-# ---------------------------------------------------------------------------
-# Unified Shared Judge Calibration Runner (zero-cost in tests, budgeted in CLI)
-# ---------------------------------------------------------------------------
-
 CALIBRATION_JUDGE_INSTRUCTIONS = BENCH_JUDGE_INSTRUCTIONS
 CALIBRATION_JUDGE_PROMPT_SHA256 = BENCH_JUDGE_PROMPT_SHA256
 
@@ -2245,7 +2207,6 @@ async def run_judge_calibration(
     report["prediction_reasons"] = details
     if ref_predictions is not None:
         report["refusal_prediction_reasons"] = ref_details
-    # Re-evaluate eligibility with the populated manifest/budget attached.
     eligible, reasons = verify_judge_calibration_artifact(
         report, expected_judge_spec=spec, require_judge_spec=True
     )

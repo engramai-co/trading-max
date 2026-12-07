@@ -207,8 +207,6 @@ def test_cfd_idless_same_file_twin_rows_not_silently_merged(
                 assert isinstance(detail, dict), detail
                 status_after_reject = api.get("/v1/imports/trading212/cfd")
                 assert status_after_reject.status_code == 200
-                # Confirm a valid file even with the same filename still passes
-                # so filename-conflict or blanket 422 rejections cannot pose as a fix.
                 control_resp = api.post(
                     "/v1/imports/trading212/cfd",
                     content=single_row_control.encode("utf-8"),

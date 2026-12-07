@@ -113,8 +113,6 @@ FUNDAMENTAL_KEYS = (
     "targetMedianPrice",
 )
 
-# A stable-growth rate must not outrun the economy or the discount rate. V4
-# uses a deliberately lower default than the former universal 4% assumption.
 DCF_MATURE_GROWTH = 0.03
 DCF_MIN_EXIT_MULTIPLE = 8.0
 DCF_MAX_EXIT_MULTIPLE = 40.0
@@ -224,8 +222,6 @@ def _default_info(ticker: str) -> Mapping[str, Any]:
 def _provider_not_found(exc: Exception) -> bool:
     if getattr(getattr(exc, "response", None), "status_code", None) == 404:
         return True
-    # yfinance's supplementary timeseries lookup wraps Yahoo's structured
-    # error in a YFException without preserving its HTTP response.
     return isinstance(exc, YFException) and str(exc).startswith(
         "Failed to parse json response from Yahoo Finance: {'code': 'Not Found'"
     )
@@ -260,8 +256,6 @@ def _default_analyst(ticker: str) -> Mapping[str, Any]:
         "epsTrend": _frame_to_records(proxy.eps_trend),
         "epsRevisions": _frame_to_records(proxy.eps_revisions),
     }
-    # DataFrame helpers omit endDate. Retain the provider period from the
-    # already-fetched response; never infer it from today's calendar date.
     trends = getattr(proxy._analysis, "_earnings_trend", None) or []
     result["fiscalPeriods"] = [
         {
@@ -338,15 +332,11 @@ class YFinanceResearchService:
             try:
                 info = dict(self.info_loader(ticker) or {})
                 metrics = {key: _json_safe(info.get(key)) for key in FUNDAMENTAL_KEYS}
-                # yfinance can log and swallow quoteSummary/quote errors. An
-                # empty payload (possibly with a null PEG field) is not coverage.
                 if all(value is None for value in metrics.values()):
                     missing[ticker] = "provider-no-data"
                     warnings.append(f"{ticker}: Yahoo Finance returned no fundamentals")
                     if not resolve_venue(ticker, *row_claims(ticker, {}, info)).conflict:
                         continue
-                # Preserve identity even on a conflict so downstream joins cannot silently
-                # use another listing or infer a schedule from the remaining evidence.
                 for key in ("symbol", "mic", "exchange", "exchangeName", "marketSegment"):
                     if info.get(key):
                         metrics[key] = _json_safe(info[key])
@@ -473,8 +463,6 @@ class YFinanceResearchService:
                             }
                         )
                     except Exception as exc:
-                        # Original statements remain available when a supplemental
-                        # source fails. Failure is attached to that dataset only.
                         payload["evidence"] = {
                             "status": {"state": "missing", "reason": type(exc).__name__}
                         }
@@ -606,7 +594,6 @@ def build_valuation(
                 exchange=str(metrics.get("fullExchangeName") or ""),
             )
             security = security_master.resolve(descriptor) if security_master else None
-            # An issuer-only resolver can classify the business but cannot prove its share unit.
             listing_type = getattr(security_master, "listing_security_type", None)
             family, classification = classify(
                 ticker,
@@ -982,7 +969,6 @@ _SECTOR_PROFILES = {
 
 def sector_profile_by_label(label: str | None) -> _SectorProfile:
     """Reopen the template selected when the statement valuation was published."""
-    # Older summaries stored the classification key and statement rows store profile.label.
     if label in _SECTOR_PROFILES:
         return _SECTOR_PROFILES[label]
     return next(
@@ -1264,8 +1250,6 @@ def _levered_cashflow_value_per_share_v4(
         )
     else:
         terminal_per_share = 0.0
-    # Provider free cash flow is a levered/equity cash-flow proxy. Subtracting
-    # net debt here would mix an enterprise-value bridge into an equity model.
     value = present_value + terminal_per_share / (1 + discount_rate) ** years
     return max(value, 0.0)
 

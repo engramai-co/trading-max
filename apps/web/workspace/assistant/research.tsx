@@ -11,7 +11,6 @@ import { fetchReading, useRoleReading } from "./reading";
 
 export type PriceObject = { ticker: string; published_series_id: string; index_id?: string };
 
-/** Capture the reading's identity so a handoff keeps it across navigation. */
 export function useResearchOrigin(ticker: string, lens: string, snapshotId?: string, chartRange?: string, indexId?: string) {
   const { researchChartWindows: { overview } } = useAssistant();
   const range = chartRange ?? (lens === "overview" && overview?.identity === ticker

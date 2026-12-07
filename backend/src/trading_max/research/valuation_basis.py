@@ -29,7 +29,6 @@ RECEIPT_RATIOS = {
 }
 
 EXCLUDED_ASSETS = {"ETF", "ETP", "MUTUALFUND", "INDEX"}
-# Exact US listings. See docs/architecture/valuation-model.md for filing references.
 REVIEWED_FAMILIES: dict[str, Family] = {
     "IBKR": "net-income",
     "IREN": "cash-flow",
@@ -117,8 +116,6 @@ def statement_basis(
             if family == "cash-flow" and flow and (flow.value >= 0 or (cash and cash.value >= 0)):
                 return p, values
             if family == "cash-flow" and flow and incomplete_cash[0] is None:
-                # Retain the missing-cash diagnostic only when every complete
-                # window and fiscal year has been exhausted.
                 incomplete_cash = (p, values)
     return incomplete_cash
 
@@ -142,8 +139,6 @@ def share_unit(
         return None
     if listing in REVIEWED_ORDINARY_SOURCES:
         return "ordinary"
-    # An identified second ordinary class can have different economic rights.
-    # Counts or voting-class labels alone cannot translate it to the quoted unit.
     if sum(unit == "ordinary" for unit in filed_units.values()) > 1 or re.search(
         r"[-.][AB](?:\.|$)", listing
     ):
@@ -164,7 +159,6 @@ def listing_shares(
     is_adr: bool = False,
     ordinary_listing: bool = False,
 ) -> tuple[float | None, float | None]:
-    # Never divide an already ADR-adjusted quote-provider count by the ratio.
     if not listing or ":" not in listing:
         return None, None
     market, symbol = listing.split(":", 1)

@@ -115,8 +115,6 @@ def _timeline(
     row_indexes: list[int | None] = []
     cadence = None
     if source == "intraday" and points and start_day and end_day:
-        # max alone keeps the first tie; the reference stably sorts and takes
-        # the last, which can differ when a daily string shares the UTC instant.
         same_day = [
             (parse_date(value), value) for value in references if history_day(value) == end_day
         ]
@@ -161,7 +159,6 @@ def _timeline(
         if previous is None or current is None:
             continue
         before, after = points[previous], points[current]
-        # Missing provenance and explicit null compare differently in JS.
         if (
             ("valuationSource" in before) != ("valuationSource" in after)
             or before.get("valuationSource") != after.get("valuationSource")

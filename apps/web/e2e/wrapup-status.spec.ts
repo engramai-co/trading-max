@@ -223,7 +223,6 @@ test.describe("data status and scheduled updates", () => {
       await expect(announcer).toContainText("Check complete:");
       await expect(checkNow).toBeFocused();
 
-      // An additional source failure changes the announcement even while the headline is degraded.
       newsFailed = true;
       await page.clock.fastForward(30_100);
       await expect(announcer).toContainText("Security news · 1 source refresh failed · Fixture news");

@@ -271,8 +271,6 @@ def _summary_with_cash(payload: dict[str, object], total: str, **cash: str) -> N
 
 
 def test_snapshot_counts_reserved_cash_and_reclassifies_embedded_pie_cash() -> None:
-    # Trading 212's total includes cash held for pending orders, which
-    # availableToTrade leaves out. Pie cash is reported but not added again.
     payload = _snapshot_payload(position_value="99.15")
     _summary_with_cash(
         payload,
@@ -297,8 +295,6 @@ def test_snapshot_counts_reserved_cash_and_reclassifies_embedded_pie_cash() -> N
 
 
 def test_pie_cash_is_not_counted_twice_against_the_total() -> None:
-    # The broker's total equals available cash plus investments while a few
-    # pence of uninvested pie cash are reported beside them.
     payload = _snapshot_payload(position_value="99.97")
     _summary_with_cash(payload, "110.00", availableToTrade="10.00", inPies="0.03")
 
@@ -496,7 +492,6 @@ def test_reconciliation_deduplicates_export_rows_and_uses_isin_identity() -> Non
             "No. of shares": "0.5",
             "Total": "6",
         },
-        # Same export row appears in overlapping downloaded windows.
         {
             "Action": "Market buy",
             "Time (UTC)": "2026-08-01 10:00:00",
@@ -1462,7 +1457,6 @@ def test_broker_snapshot_only_keeps_the_newest_unledgered_cash_movements(tmp_pat
     assert sidecar["complete"] is True
     assert sidecar["items"] == [deposit]
     assert sidecar["fetched_at"].endswith("Z")
-    # The ledger itself is untouched: only official syncs extend it.
     assert [item["reference"] for item in store.read_cash_transactions()] == ["ledgered"]
 
 

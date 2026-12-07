@@ -67,8 +67,6 @@ def test_overview_serializes_fund_flags_after_live_positions_replace_snapshot_po
                     "fetched_at": observed_at,
                     "positions_status": "verified",
                     "checks": {"positions_match_investments": True},
-                    # The latest position uses a different ticker, but its ISIN still
-                    # joins it to the fund already identified by the look-through.
                     "positions": [{**isa["positions"][0], "ticker": "SYNETF", "isin": fund_isin}],
                 },
             },
@@ -312,7 +310,6 @@ def test_account_review_lens_states_when_the_review_was_built(
         kind="account_review",
         producer_version="test",
     )
-    # A later snapshot carries the review forward; its time stays the review's own.
     store.immutable_snapshots.publish(
         scope="live",
         source="test",
@@ -332,7 +329,6 @@ def test_account_review_lens_states_when_the_review_was_built(
 
     assert invest.status_code == 200
     assert datetime.fromisoformat(invest.json()["reviewAsOf"]) == reviews.ref.generated_at
-    # Without a review for the account there is no review time to state.
     assert isa.status_code == 200
     assert "reviewAsOf" not in isa.json()
 
@@ -385,7 +381,6 @@ def test_review_lens_counts_observing_decisions_before_keeping_the_latest(
         "return_to_date": 0.05,
         "effect_to_date_gbp": 5.0,
     }
-    # Twelve decisions from the day before, none with a close after it yet.
     waiting = [
         {**decision, "date": "2026-11-03", "ticker": f"T{index:02d}", "observed_days": 0}
         for index in range(12)
@@ -430,13 +425,11 @@ def test_review_lens_counts_observing_decisions_before_keeping_the_latest(
             client.get("/v1/dashboard/lens/review?run_id=absent&detail=summary").status_code == 404
         )
 
-    # The review carries every decision for its timeline and counts those still observing.
     assert index["observingCount"] == 12
     assert [row["ticker"] for row in index["decisions"]] == [
         "OLD",
         *[f"T{index:02d}" for index in range(12)],
     ]
-    # The account page reads the whole review, so it has no count to add.
     assert len(account["selectedAccountDecisions"]["decisions"]) == 13
     assert "observingCount" not in account["selectedAccountDecisions"]
 
@@ -845,7 +838,6 @@ def test_new_runs_prewarm_both_dashboard_projections(
         assert client.get("/v1/dashboard/lens/overview?detail=summary").status_code == 200
 
     assert sorted(builds) == [False, True]
-    # The new run's history index is built before anyone opens the overview.
     assert history_reads[0] == ("3M", "total")
 
 
@@ -861,8 +853,6 @@ def test_overview_lens_leaves_out_attributions_opened_on_another_trading_day(
         row = {"ticker": "BE", "name": "Bloom Energy", "contribution_gbp": "10.00"}
         return {"since": since, "as_of": as_of, "contributions": [row]}
 
-    # Written before openings were kept per account: A's 1D opened at Friday's
-    # observation and its 5D chain starts before the window.
     attributions = {
         "account/attribution/day.json": {
             "day": "2026-11-09",
@@ -1003,8 +993,6 @@ def test_watchlist_refresh_is_scoped_to_the_selected_ticker(
         refreshed = client.get("/v1/watchlist").json()["items"]
         assert next(item for item in refreshed if item["ticker"] == target)["status"] == "pending"
 
-        # The sidebar pipeline card reports account freshness, so a research
-        # job must never become the reported "latest full job".
         state = client.get("/v1/refresh-state").json()
         assert state["latestJob"]["jobId"] == job["jobId"]
         assert state["latestFullJob"] is None

@@ -1,21 +1,18 @@
 import { portfolioCalendarDateKey } from "@/lib/chart-domain";
 import type { SectorGroup, SectorMarketCode, SectorSessionWindow } from "@/lib/types";
 
-/** Markets in the order the page lists them. */
 export const SECTOR_MARKETS: readonly SectorMarketCode[] = ["us", "eu", "uk", "hk", "kr", "jp", "tw", "in", "ca", "au"];
 
 export function sectorMarket(value: string | null | undefined): SectorMarketCode | null {
   return SECTOR_MARKETS.find((market) => market === value) ?? null;
 }
 
-/** Exchange suffixes add nothing inside one market's board. */
 export function displaySymbol(symbol: string) {
   return symbol.replace(/\.(HK|KS|KQ|L|T|TW|TWO|NS|BO|TO|AX)$/i, "");
 }
 
 const SMALL_WORDS: Record<string, string> = { LTD: "Ltd", INC: "Inc", PLC: "plc", CO: "Co", CORP: "Corp" };
 
-/** Issuer holdings files shout their names; read them in title case, keeping short acronyms. */
 export function issuerName(name: string) {
   if (name !== name.toUpperCase()) return name;
   return name.split(/\s+/).map((word) => {
@@ -28,11 +25,6 @@ export function issuerName(name: string) {
 export type Rect = { x: number; y: number; w: number; h: number };
 export type Tile<K extends string = string> = Rect & { key: K };
 
-/**
- * Squarified treemap (Bruls, Huizing and van Wijk): areas proportional to
- * weight, laid out in rows that keep each tile as close to square as possible.
- * Larger weights come first; non-positive weights take no space.
- */
 export function squarify<K extends string>(items: ReadonlyArray<{ key: K; weight: number }>, rect: Rect): Tile<K>[] {
   const sorted = items.filter((item) => Number.isFinite(item.weight) && item.weight > 0)
     .sort((a, b) => b.weight - a.weight);
@@ -85,11 +77,6 @@ export function squarify<K extends string>(items: ReadonlyArray<{ key: K; weight
 
 export type Direction = "left" | "right" | "up" | "down";
 
-/**
- * Spatial navigation candidate selection (edge-based direction test, preferring perpendicular
- * overlap before weighted fallback). Returns null when no tile lies in the pressed direction
- * so callers preserve native scrolling at treemap boundaries.
- */
 export function neighbour(tiles: ReadonlyArray<Tile>, from: string, direction: Direction): string | null {
   const origin = tiles.find((tile) => tile.key === from);
   if (!origin) return tiles[0]?.key ?? null;
@@ -134,7 +121,6 @@ export function neighbour(tiles: ReadonlyArray<Tile>, from: string, direction: D
 
 export type MarketPhase = "open" | "break" | "closed" | "pre-open" | "unknown";
 
-/** Where an exchange's regular session stands at `now`, from its scheduled sessions. */
 export function marketPhase(
   sessions: ReadonlyArray<SectorSessionWindow>,
   timeZone: string,
@@ -162,7 +148,6 @@ export function marketPhase(
   return { phase: "closed", session: last, next };
 }
 
-/** Share of the session's trading time elapsed at a bar, so a partial day draws partway across. */
 export function sessionPosition(session: SectorSessionWindow | null, time: string): number | null {
   if (!session) return null;
   const open = Date.parse(session.open);
@@ -182,10 +167,6 @@ export function sessionPosition(session: SectorSessionWindow | null, time: strin
 
 export type SparkPoint = { x: number; y: number; value: number };
 
-/**
- * An intraday line in a w×h box. The value axis always includes zero (the
- * previous close); gaps in the data break the line rather than bridging it.
- */
 export function sparkline(
   values: ReadonlyArray<number | null>,
   positions: ReadonlyArray<number | null>,
@@ -221,18 +202,14 @@ export function sparkline(
 export const FLAT_BAND = 0.0005 + 1e-9;
 export const HEAT_SATURATION = 0.03;
 
-/** Colour intensity in [-1, 1] for a session change; ±3% and beyond saturate. */
 export function heat(change: number | null | undefined, saturation = HEAT_SATURATION) {
-  // Inside the ±0.05% unchanged band (inclusive, as the server counts breadth) there is no colour.
   if (change == null || !Number.isFinite(change) || Math.abs(change) <= FLAT_BAND) return 0;
   return Math.sign(change) * Math.min(1, Math.abs(change) / saturation) ** 0.7;
 }
 
-/** Bounded heat wash range per scheme so ink figures keep ≥ 4.5:1 across all moves. */
 export const HEAT_MIN = { light: 12, dark: 23 } as const;
 export const HEAT_MIX = { light: 55, dark: 70 } as const;
 
-/** A block's wash for a session change, as a CSS percentage: min + span × min(1, |change| / saturation). */
 export function heatMix(change: number | null | undefined, scheme: keyof typeof HEAT_MIX, saturation = HEAT_SATURATION) {
   if (change == null || !Number.isFinite(change) || Math.abs(change) <= FLAT_BAND) return "0%";
   const ratio = Math.min(1, Math.abs(change) / saturation);
@@ -240,15 +217,10 @@ export function heatMix(change: number | null | undefined, scheme: keyof typeof 
   return Math.round(minimum + (HEAT_MIX[scheme] - minimum) * ratio) + "%";
 }
 
-/** Today's rank; null when too little of the group is priced to rank it. */
 function standing(group: Pick<SectorGroup, "ranks">) {
   return group.ranks?.at(-1) ?? null;
 }
 
-/**
- * Ranked groups first, best rank first (ties by the larger move); groups too thinly
- * priced to rank follow, by their move. A one-name sector never heads the list.
- */
 export function byStanding(a: Pick<SectorGroup, "ranks" | "change">, b: Pick<SectorGroup, "ranks" | "change">) {
   const left = standing(a);
   const right = standing(b);
@@ -257,7 +229,6 @@ export function byStanding(a: Pick<SectorGroup, "ranks" | "change">, b: Pick<Sec
   return (b.change ?? -Infinity) - (a.change ?? -Infinity);
 }
 
-/** The group a board opens on: the day's best-ranked, so the detail is never empty. */
 export function strongestGroup(groups: ReadonlyArray<SectorGroup>): string | null {
   return groups.toSorted(byStanding)[0]?.key ?? null;
 }

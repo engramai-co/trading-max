@@ -93,8 +93,6 @@ def _series(text: str) -> tuple[list[PerformancePoint], float]:
     rows = list(csv.DictReader(io.StringIO(text)))
     net_external_flows = sum(float(row.get("ExternalFlowGBP") or 0.0) for row in rows)
     if _performance_suppressed(rows):
-        # Keep the latest value and contributions available, but do not revive
-        # a return chain explicitly rejected by its cash-flow-aware producer.
         rows = rows[-1:]
         rows = [{**row, "TWRWealth": ""} for row in rows]
     wealth_rows = [(index, row) for index, row in enumerate(rows) if row.get("TWRWealth")]

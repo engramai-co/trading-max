@@ -75,16 +75,10 @@ class DayBaseline(DomainModel):
 class PositionContribution(DomainModel):
     ticker: str
     name: str
-    # The broker instrument (for example IAG_US_EQ or IAGl_EQ). Distinct listings
-    # share a display ticker, so consumers join on this. Artifacts written before
-    # it existed have none.
     instrument: str | None = None
     contribution_gbp: Decimal
     local_price_effect_gbp: Decimal | None = None
     fx_effect_gbp: Decimal | None = None
-    # Value of the shares held through the window at its opening, so a consumer
-    # can state the change as a share of it. Only the 1D attribution carries it;
-    # a chained 5D total has no single opening.
     opening_value_gbp: Decimal | None = None
 
 
@@ -267,7 +261,6 @@ def _opening_units(
         and abs(start.average_price_paid / end.average_price_paid / factor - 1) <= Decimal("0.0001")
     ):
         return _restate(start, end.quantity), end.quantity
-    # Marks and market values cannot distinguish a fill from a change of units.
     return None
 
 
@@ -298,8 +291,6 @@ def _contributions(
             if since < move.observed_at <= as_of
             and (not isin or not move.isin or move.isin == isin)
         ]
-        # Export rows use tickers and ISINs, while baselines carry the exact broker
-        # listing. A shared symbol without matching ISINs cannot identify a fill.
         ambiguous = any(
             other_key != end.key and (not move.isin or not any(isins) or move.isin in isins)
             for move in movements
@@ -367,12 +358,9 @@ def update_day_attribution(
     result: dict[str, AccountDayAttribution] = {}
     for code, account in accounts.items():
         if trading_day(observed[code]) != day:
-            # Still on an earlier trading day: the account waits for its own first
-            # observation of this one, so an earlier day never becomes its opening.
             continue
         current = _positions(account)
         if current is None:
-            # Unreconciled position detail cannot open or extend the day.
             continue
         if code not in opening:
             opening[code] = AccountBaseline(captured_at=observed[code], positions=current)
@@ -440,7 +428,6 @@ def update_window_attribution(
         if not chain:
             continue
         points = [*chain, (_timestamp(account["fetched_at"]), current)]
-        # One total per broker instrument, so two listings never merge.
         totals: dict[str, PositionContribution] = {}
         unreconciled: set[str] = set()
         for (since, start), (as_of, end) in pairwise(points):

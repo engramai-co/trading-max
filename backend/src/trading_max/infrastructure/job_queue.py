@@ -484,7 +484,6 @@ class SqliteJobQueue:
             cause["last_message"] = _sanitize_stored_error_message(
                 code, row["error_message"], max_length=240
             )
-            # A repeat of the cause restarts its recovery count.
             cause["succeeded_after"] = 0
             cause["last_success_at"] = None
         return {
@@ -795,7 +794,6 @@ class SqliteJobQueue:
             encoded = self._encode_worker_telemetry_map(workers, priority_order)
             atomic_bytes(path, encoded)
         except _TELEMETRY_ERRORS:
-            # Process telemetry must never stop or block worker startup.
             LOGGER.warning("failed to record worker %s identity", label, exc_info=True)
 
     def _record_worker_sqlite_state(
@@ -846,7 +844,6 @@ class SqliteJobQueue:
                 label="sqlite",
             )
         except _TELEMETRY_ERRORS:
-            # Process telemetry must never stop or block worker startup.
             LOGGER.warning("failed to record worker sqlite identity", exc_info=True)
 
     def _record_worker_runtime_state(
@@ -1008,8 +1005,6 @@ class SqliteJobQueue:
         try:
             self.heartbeat_worker(worker_id, status="stopped")
         except QueueConflict:
-            # A process may fail before registration is visible. Shutdown must
-            # remain best-effort and must never mask the original error.
             return
 
     def _build_worker_groups(
@@ -1359,9 +1354,6 @@ class SqliteJobQueue:
             ),
         )
         with self.database.transaction(immediate=True) as connection:
-            # Finalize abandoned cancellations unless the job has a
-            # publication to check. A new claimant resolves those against
-            # the snapshot store before honoring cancellation.
             abandoned = connection.execute(
                 "SELECT job_id, error_message FROM jobs WHERE status = 'running' "
                 "AND cancel_requested = 1 AND snapshot_run_id IS NULL AND lease_expires_at < ? "

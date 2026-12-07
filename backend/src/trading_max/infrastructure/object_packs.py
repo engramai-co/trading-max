@@ -378,8 +378,6 @@ class ObjectPacks:
         with self._lock, closing(sqlite3.connect(self.index, timeout=30)) as connection:
             self.index.chmod(0o600)
             connection.execute("PRAGMA foreign_keys=ON")
-            # A rollback journal is short lived; there is no unbounded WAL or
-            # separately backed-up mutable page history for this derived index.
             connection.execute("PRAGMA synchronous=FULL")
             if connection.execute("PRAGMA user_version").fetchone() == (0,):
                 connection.executescript(_SCHEMA)

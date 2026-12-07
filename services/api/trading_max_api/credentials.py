@@ -88,7 +88,7 @@ class KeyringCredentialStore:
     def get(self, reference: str) -> str | None:
         try:
             return self._keyring.get_password(self.service, reference)
-        except Exception as exc:  # keyring backends expose platform-specific errors
+        except Exception as exc:
             try:
                 result = self._security(
                     "find-generic-password",
@@ -112,8 +112,6 @@ class KeyringCredentialStore:
         try:
             self._keyring.set_password(self.service, reference, secret)
         except Exception as exc:
-            # Never fall back to `security add-generic-password -w <secret>`:
-            # process arguments are visible to other local processes.
             raise CredentialStoreError("operating-system credential store is unavailable") from exc
 
     def delete(self, reference: str) -> None:

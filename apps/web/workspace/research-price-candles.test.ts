@@ -22,7 +22,6 @@ describe("price bars and period display", () => {
       time: "8 Oct",
       ohlc: { close: "340.42", change: "+3.53 · +1.05%", tone: "up", open: "336.82", high: "341.57", low: "335.90", volume: "34.4m" },
     });
-    // No currency or interval beside the figures: the panel names them once.
     expect(readingText(reading, "en")).toBe("8 Oct\nClose 340.42 +3.53 · +1.05%\nOpen 336.82\nHigh 341.57\nLow 335.90\nVolume 34.4m");
     expect(priceReading({ bar, unit: "USD", previous: 341.5, time: "8 Oct", candle: false, labels })).toEqual({
       time: "8 Oct",
@@ -68,7 +67,6 @@ describe("price bars and period display", () => {
   it.each([10, 30, 60])("keeps original complete five-minute closes at %i-minute display density", (minutes) => {
     const count = minutes / 5;
     const dates = Array.from({ length: count * 4 }, (_, i) => new Date(Date.UTC(2026, 10, 2, 14, i * 5)).toISOString());
-    // Whole interior bucket three was lost at the source; it stays a gap.
     const values = dates.map((_, i) => i >= 2 * count && i < 3 * count ? null : i + 100);
     const result = historySeries(dates, values, true, {
       categories: dates, rowIndexes: values.map((value, i) => value == null ? null : i),

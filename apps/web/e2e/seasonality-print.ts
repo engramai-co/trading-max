@@ -28,7 +28,6 @@ export async function printSeasonality(page: Page, paper: Parameters<Page["pdf"]
   return pdf;
 }
 
-/** The legend swatch alone is too short to count as a plotted line. */
 export function seasonalityStrokeWidth(pdf: { path: string; text: string }, [red, green, blue]: readonly number[]) {
   const page = pdf.text.split("\f").findIndex((text) => text.includes("Within-year price paths")) + 1;
   expect(page).toBeGreaterThan(0);

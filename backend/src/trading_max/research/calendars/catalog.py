@@ -74,8 +74,6 @@ def sources(today: date, *, now: datetime | None = None) -> list[CalendarSource]
     )
     census = "https://www.census.gov/economic-indicators/calendar-listview"
     add("census", "US", "U.S. Census Bureau", ny, census + ".html")
-    # The canonical page switches to next year before January. Read the linked
-    # current-year archive only when the canonical table actually rolls over.
     add("fomc", "US", fed, ny, "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm")
     fed_today = publisher_local_date(now, ny) if now is not None else today
     first = fed_today.replace(day=1)

@@ -419,7 +419,6 @@ def profile_facts(read: RoleTools, context: SecurityContext) -> list[ReadingLine
 
 
 def profile_version(read: RoleTools, context: SecurityContext) -> str:
-    # A summary belongs to the description's wording, not to each publication that repeats it.
     return (read.read(research.company_profile, {}).get("data") or {}).get("version", "")
 
 
@@ -441,7 +440,6 @@ class PublishedResearchRole(PageRole):
 class SummaryRole(PublishedResearchRole):
     @property
     def cache_id(self):
-        # Summaries accepted by an earlier, looser check are not reused.
         return "restated-v3:" + super().cache_id
 
 

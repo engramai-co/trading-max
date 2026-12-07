@@ -34,7 +34,6 @@ def test_coarser_layout_reduces_allocation_and_both_layouts_remain_readable(tmp_
     monkeypatch.setattr(json_chunks, "TARGET_BYTES", 32 * 1024)
     assert large.decode(large_descriptor) == raw
 
-    # Model ordinary 4 KiB block allocation independently of filesystem compression.
     def allocated(writer):
         return sum(
             ((path.stat().st_size + 4095) // 4096) * 4096 for path in writer.root.rglob("*.gz")

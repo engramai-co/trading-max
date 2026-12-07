@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 
-// Exercise Next's real consumer alongside the pinned upstream braces fix.
 const require = createRequire(import.meta.url);
 const plugin = require.resolve("@next/eslint-plugin-next");
 const { getRootDirs } = require(join(dirname(plugin), "utils/get-root-dirs.js"));
@@ -48,7 +47,6 @@ test("symlinked workspace roots stay discoverable", () => {
 });
 
 test("deep brace input is rejected before recursive stack exhaustion", () => {
-  // Run a potential denial-of-service regression in a killable child process.
   execFileSync(process.execPath, ["-e", `
     const assert = require('node:assert/strict');
     const braces = require(${JSON.stringify(require.resolve("braces"))});

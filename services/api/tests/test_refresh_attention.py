@@ -43,14 +43,12 @@ def test_live_updates_and_performance_success_do_not_clear_full_sync_failures(
     record(manager, "research", "succeeded", 10)
     record(manager, "accounts", "interrupted", 5, cancelled=True)
     record(manager, "accounts", "running", 0)
-    # An arbitrarily long run of live jobs must not truncate the failure history.
     with manager.queue.database.transaction() as connection:
         connection.executemany(
             "INSERT INTO jobs(job_id, scope, trigger, status, created_at) "
             "VALUES (?, 'live', 'live', 'succeeded', ?)",
             [(f"live-{i}", NOW.isoformat()) for i in range(5_010)],
         )
-    # Opening another manager models a restarted API: no in-memory failure counter.
     restarted = TypedJobManager(ArtifactStore(tmp_path), WatchlistStore(tmp_path))
     try:
 
@@ -85,7 +83,6 @@ def test_failures_are_tracked_independently_and_full_recovery_clears_both(manage
         "accounts",
         "performance",
     }
-    # Rebuilding from cached data is not evidence that broker history recovered.
     record(manager, "accounts", "succeeded", 20, skip_sync=True)
     assert [issue.scope for issue in manager.refresh_attention(now=NOW).issues] == ["accounts"]
     record(manager, "all", "succeeded", 10)

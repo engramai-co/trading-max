@@ -29,7 +29,6 @@ export function stateName(data: TechnicalScoreSummary, t: (zh: string, en: strin
   return state ? t(...state) : data.state;
 }
 
-/** Use the listing's completed session, or conservatively expect the prior weekday. */
 export function technicalScoreDay(quote: ScoreQuote | undefined, now: Date) {
   const today = exchangeDate(now, quote?.timezone);
   const { date, covered } = completedSession(quote, now);
@@ -38,7 +37,6 @@ export function technicalScoreDay(quote: ScoreQuote | undefined, now: Date) {
   do day.setUTCDate(day.getUTCDate() - 1);
   while (day.getUTCDay() === 0 || day.getUTCDay() === 6);
   const fallback = day.toISOString().slice(0, 10);
-  // An expired calendar can miss a later session, but its published closes still count.
   return { today, session: date && date > fallback ? date : fallback };
 }
 

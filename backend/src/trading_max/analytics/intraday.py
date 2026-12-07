@@ -12,7 +12,6 @@ from pydantic import Field
 from trading_max.domain import DomainModel
 
 FlowStatus = Literal["verified", "unverified"]
-# Six calendar months plus a buffer for reconciliation and quote lookback.
 DEFAULT_INTRADAY_RETENTION_DAYS = 210
 
 
@@ -172,11 +171,6 @@ def append_intraday_anchor(
     )
     if prior.interval_seconds != interval_seconds:
         raise ValueError("intraday anchor interval changed; migrate the existing series first")
-    # Retention is storage policy, not part of an anchor's identity.  A policy
-    # change can therefore be migrated safely in place: existing observations
-    # are preserved when the window grows and pruned by the normal cutoff when
-    # it shrinks.  Unlike an interval change, no timestamp rebucketing is
-    # required.
     latest_bucket = max(
         (point.bucket_at for point in prior.points if point.source == "broker"), default=None
     )

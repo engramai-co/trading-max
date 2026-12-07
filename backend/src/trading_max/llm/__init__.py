@@ -2,7 +2,6 @@
 
 import os
 
-# The SDK's terminal banner is not part of the service's startup output.
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
 from .completion import check_connection

@@ -19,12 +19,6 @@ export function paddedReturnDomain(values: number[]): [number, number] {
 
 const DEFAULT_PORTFOLIO_TIME_ZONE = "Europe/London";
 
-/**
- * Display density for retained intraday account-value anchors.
- *
- * The one-day view deliberately keeps every ten-minute observation. Longer
- * windows only reduce display density; they do not change collection cadence.
- */
 export const portfolioIntradayDisplayIntervalMinutes = {
   "1D": 10,
   "1W": 30,
@@ -112,10 +106,6 @@ export function portfolioCalendarDateKey(
     : null;
 }
 
-/**
- * Fold the closed weekend window out of the portfolio's London display.
- * This is a presentation rule; retained observations and cash flows stay intact.
- */
 export function isPortfolioWeekendDisplayTimestamp(
   value: string | number,
   timeZone = DEFAULT_PORTFOLIO_TIME_ZONE,
@@ -165,11 +155,6 @@ export function naturalDayBounds(
   };
 }
 
-/**
- * Build a regular calendar-day timeline without inventing observations.
- * Missing buckets remain null, so old collection gaps stay visible while new
- * 24/7 anchors connect naturally across midnight.
- */
 export function naturalCalendarTimeline<T extends { date: string }>(
   rows: T[],
   intervalMinutes: number,
@@ -257,11 +242,6 @@ export type TimelineCoverageSummary = {
   status: "complete" | "partial" | "single" | "empty";
 };
 
-/**
- * Describe observed and missing timeline spans without treating future buckets
- * as outages. A single absent bucket is ignored as a material gap by default:
- * delayed jobs should not turn an otherwise legible chart into an alarm.
- */
 export function summarizeTimelineCoverage(
   categories: string[],
   rowIndexes: Array<number | null>,
@@ -327,11 +307,6 @@ export function paddedDrawdownDomain(values: number[]): [number, number] {
   return [Math.min(minimum * 1.08, -0.001), 0];
 }
 
-/**
- * Express cumulative net profit or loss relative to cumulative external net
- * contributions. This is a money-on-contributed-capital measure, not TWR or
- * IRR. A non-positive contribution base has no meaningful percentage.
- */
 export function netPnlRate(
   netPnl: number | null | undefined,
   netContributions: number | null | undefined,
@@ -356,11 +331,6 @@ export type MoneyOutcomeChartPoint = {
   pnl: number;
 };
 
-/**
- * Re-express a cumulative money outcome inside a selected window. The first
- * visible point becomes zero and drawdown is rebuilt from the window's own
- * running P&L peak. This is still a money result, not TWR.
- */
 export function rebaseMoneyOutcome<T extends MoneyOutcomeChartPoint>(rows: T[]) {
   const opening = rows.at(0);
   if (!opening) return [];
@@ -377,12 +347,6 @@ export function rebaseMoneyOutcome<T extends MoneyOutcomeChartPoint>(rows: T[]) 
   });
 }
 
-/**
- * Pick one stable percentage denominator for the whole visible window. An
- * opening account value is the clearest period baseline. Imported CFD proxies
- * can legitimately open at zero, so they fall back to the largest absolute
- * cash-flow base instead of dividing by a near-zero point-in-time value.
- */
 export function stableMoneyRateBase(
   rows: MoneyOutcomeChartPoint[],
   preferOpeningNav: boolean,
@@ -413,12 +377,6 @@ export function relativeMoneyRate(
   return value / base;
 }
 
-/**
- * Keep price charts focused on their relevant price regime while ensuring
- * reference levels such as spot, option walls, max pain, and gamma flip remain
- * visible. ECharts otherwise tends to pull a positive value axis down to zero,
- * which wastes most of the canvas for high-priced securities.
- */
 export function paddedPriceDomain(
   values: Array<number | null | undefined>,
 ): [number, number] | null {
@@ -462,11 +420,6 @@ export function latestNaturalDayIntradayPoints<
     : [];
 }
 
-/**
- * Down-sample timestamped observations onto stable time buckets while keeping
- * the exact first and last observations. Calculations may continue to use the
- * full-resolution source; this helper only controls display density.
- */
 export function sampleTimeBuckets<T extends { date: string }>(
   points: T[],
   intervalMinutes: number,
@@ -496,11 +449,6 @@ export function sampleTimeBuckets<T extends { date: string }>(
   return sampled;
 }
 
-/**
- * Build an ECharts time series that breaks across unobserved recording gaps.
- * A null midpoint keeps elapsed time visible without inventing a path between
- * the two known endpoints.
- */
 export function gapAwareTimeSeries<T extends { date: string }>(
   rows: T[],
   valueOf: (row: T) => number | null,
@@ -522,13 +470,6 @@ export function gapAwareTimeSeries<T extends { date: string }>(
   return result;
 }
 
-/**
- * Build one isolated dashed bridge per internal collection gap.
- *
- * Keeping every bridge in its own series prevents ECharts from joining two
- * separate gaps across a real observed section. Leading and trailing gaps are
- * deliberately left open because there is no observation on both sides.
- */
 export function gapBridgeSegments<T>(
   rowIndexes: Array<number | null>,
   rows: T[],
@@ -618,11 +559,6 @@ function timeOnlyLabel(value: string, locale: "zh" | "en", timeZone: string) {
   }).format(new Date(value));
 }
 
-/**
- * Keep intraday axes readable when a single natural day has many anchors.
- * The first point of a calendar day carries the date; later points carry time
- * only, so labels never repeat the same date across the axis.
- */
 export function axisTimestampLabels(
   values: string[],
   locale: "zh" | "en",

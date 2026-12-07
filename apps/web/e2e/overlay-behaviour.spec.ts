@@ -132,7 +132,6 @@ test.describe("workspace overlays", () => {
     const cancel = alert.getByRole("button", { name: "Cancel", exact: true });
     await expect(cancel).toBeFocused();
 
-    // J and K must not move the research selection while the confirmation is open.
     await page.keyboard.press("j");
     await expect(page).toHaveURL(/ticker=SYN1/);
     await expect(selection).toContainText("Synthetic One");
@@ -153,7 +152,6 @@ test.describe("workspace overlays", () => {
   });
 
   test("Escape closes an expanded select listbox before its parent overlay", async ({ page, request }) => {
-    // 1. Model-provider dialog and OAuth connection sheet
     const overview = await (await request.get("/api/backend/settings/integrations")).json() as IntegrationOverview;
     overview.integrations = overview.integrations.map((item) => ({ ...item, configured: false, enabled: false }));
     await page.route("**/api/backend/settings/integrations", (route) => route.fulfill({ json: overview }));
@@ -167,7 +165,6 @@ test.describe("workspace overlays", () => {
     await expect(page.getByRole("option", { name: "Anthropic", exact: true })).toHaveCount(0);
     await expect(providerDialog).toBeVisible();
 
-    // Open the OAuth sheet from the dialog and verify its model listbox stays portalled inside the sheet.
     await providerDialog.getByRole("button", { name: "Continue" }).click();
     const oauthSheet = page.getByRole("dialog", { name: "Connect OpenAI", exact: true });
     await expect(oauthSheet).toBeVisible();
@@ -179,7 +176,6 @@ test.describe("workspace overlays", () => {
     await page.keyboard.press("Escape");
     await expect(oauthSheet).toHaveCount(0);
 
-    // Reopen the model-provider dialog cleanly and confirm a second Escape closes it.
     await page.reload();
     await page.getByRole("button", { name: "Choose a provider", exact: true }).click();
     await expect(providerDialog).toBeVisible();
@@ -190,7 +186,6 @@ test.describe("workspace overlays", () => {
     await page.keyboard.press("Escape");
     await expect(providerDialog).toHaveCount(0);
 
-    // 2. Note editor sheet
     await page.route("**/api/backend/research/NVDA/journal*", (route) => route.fulfill({ json: {
       ticker: "NVDA",
       baselineModelId: null,
@@ -213,7 +208,6 @@ test.describe("workspace overlays", () => {
     await page.keyboard.press("Escape");
     await expect(noteSheet).toHaveCount(0);
 
-    // 3. Fullscreen price chart dialog keeps its advanced Select listboxes portalled inside the dialog
     await page.goto("/research?ticker=NVDA&view=technical");
     await page.getByRole("button", { name: "Full chart", exact: true }).click();
     const fullChart = page.getByRole("dialog", { name: /NVDA.*Full chart/ });
@@ -526,16 +520,12 @@ test.describe("workspace overlays", () => {
           if (!frame) continue;
           expect(frame.slot).toBe("drawer-popup");
           expect(Math.abs(frame.height - settled.height), "height").toBeLessThanOrEqual(1);
-          // Compare offsetTop directly: in WebKit, getBoundingClientRect().top and getComputedStyle().transform
-          // can sample different instants of a live transition within the same animation frame callback.
           expect(Math.abs(frame.baseTop - settled.top), "top before the entry transform").toBeLessThanOrEqual(1);
           if (reducedMotion === "reduce") {
             expect(Math.abs(frame.top - settled.top)).toBeLessThanOrEqual(1);
           } else {
             expect(Math.abs(frame.offset / frame.height - (1 - frame.opacity)), "slide and fade stay in sync").toBeLessThanOrEqual(0.03);
           }
-          // In WebKit, the frame right before an unbroken accelerated transition settles can read back an
-          // earlier interpolated sample while transitionrun === 1 for the expected properties and transitioncancel === 0.
           const next = frames[index + 1];
           const regressed = Boolean(preceding && (frame.top > preceding.top + 1 || frame.opacity < preceding.opacity - 0.02));
           const completionGlitch = Boolean(
@@ -601,7 +591,6 @@ test.describe("workspace overlays", () => {
     await page.goto("/");
     const trigger = page.getByRole("button", { name: "Period net P&L explained" }).first();
     await trigger.click();
-    // Let the production loader's network retry fail before checking the dialog.
     await expect.poll(() => blocked).toBeGreaterThanOrEqual(2);
     const help = page.getByRole("dialog", { name: "Period net P&L", exact: true });
     await expect(help).toHaveAttribute("data-slot", "dialog-content");
@@ -683,7 +672,6 @@ test.describe("workspace overlays", () => {
       const start = popup.getBoundingClientRect();
       const distance = start.height * 0.65;
       const dispatch = (type: string, clientY: number) => {
-        // Mobile WebKit exposes TouchEvent but does not construct Touch objects.
         const touch = { identifier: 1, target, clientX: x, clientY };
         const touches = type === "touchend" ? [] : [touch];
         const event = new TouchEvent(type, { bubbles: true, cancelable: true });
@@ -723,7 +711,6 @@ test.describe("workspace overlays", () => {
     await expect.poll(() => viewportEl.evaluate((el) => el.style.getPropertyValue("--tm-drawer-available"))).toBe("520px");
     expect((await drawer.boundingBox())!.height).toBeLessThanOrEqual(520);
 
-    // Simulate a soft keyboard reducing visualViewport.height by 220px.
     const keyboardApplied = await page.evaluate(() => {
       const vv = window.visualViewport;
       if (!vv) return false;

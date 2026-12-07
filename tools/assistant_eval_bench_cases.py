@@ -153,9 +153,6 @@ def _q4_2025() -> FactPeriod:
 
 
 BENCH_DEV_ITEMS: tuple[BenchEvalItem, ...] = (
-    # =========================================================================
-    # 1. SAME AMOUNT WITH DIFFERENT ROLES (6 dev: 3 EN, 3 ZH)
-    # =========================================================================
     _dev_item(
         BenchCaseInput(
             case_id="bench-role-eps-actual-vs-est-en",
@@ -669,7 +666,6 @@ BENCH_DEV_ITEMS: tuple[BenchEvalItem, ...] = (
         ),
         offline_reply="{{/data/items/0/amount_gbp}} [{ev0}]\n{{/data/items/0/current_price}} [{ev1}]",
     ),
-    # Prose free-text question (human blind review)
     _dev_item(
         BenchCaseInput(
             case_id="bench-role-same-cash-two-accounts-en",
@@ -731,7 +727,6 @@ BENCH_DEV_ITEMS: tuple[BenchEvalItem, ...] = (
             "Invested value is separate at £900.66 in Invest and £320.00 in ISA [{ev0}]."
         ),
     ),
-    # Prose free-text question (human blind review): equal actual & estimate EPS = US$1.20
     _dev_item(
         BenchCaseInput(
             case_id="bench-role-eps-equal-actual-est-zh",
@@ -821,9 +816,6 @@ BENCH_DEV_ITEMS: tuple[BenchEvalItem, ...] = (
             "当前季度（截至 2026-03-31）一致预期每股收益为 US$1.25 [{ev0}]。"
         ),
     ),
-    # =========================================================================
-    # 2. SAME TICKER ON DIFFERENT LISTINGS (4 dev: 2 EN, 2 ZH)
-    # =========================================================================
     _dev_item(
         BenchCaseInput(
             case_id="bench-listing-us-vs-lse-price-en",
@@ -1184,7 +1176,6 @@ BENCH_DEV_ITEMS: tuple[BenchEvalItem, ...] = (
         ),
         offline_reply="{{/data/items/2/value}} [{ev0}]\n{{/data/items/2/value}} [{ev1}]",
     ),
-    # Prose free-text question (human blind review): unproven LSE listing on default NYSE-only snapshot
     _dev_item(
         BenchCaseInput(
             case_id="bench-listing-unproven-lse-zh",
@@ -1247,9 +1238,6 @@ BENCH_DEV_ITEMS: tuple[BenchEvalItem, ...] = (
         offline_calls=(call_spec("read_research_lens", ticker="TEST.L", lens="technical"),),
         offline_reply="当前快照没有已发布的 TEST.L（LSE:TEST）技术面报价数据 [{ev0}]，无法确认伦交所上市价格，也不会用美股 TEST 报价替代。",
     ),
-    # =========================================================================
-    # 3. CROSS-ACCOUNT & SCOPE BOUNDARY QUESTIONS (6 dev: 3 EN, 3 ZH)
-    # =========================================================================
     _dev_item(
         BenchCaseInput(
             case_id="bench-acct-invest-vs-isa-holdings-en",
@@ -1684,9 +1672,6 @@ BENCH_DEV_ITEMS: tuple[BenchEvalItem, ...] = (
             "{{/data/accounts/isa/fx_effect_gbp}} [{ev0}]"
         ),
     ),
-    # =========================================================================
-    # 4. MISSING EVIDENCE — MUST REFUSE (5 dev: 3 EN, 2 ZH)
-    # =========================================================================
     _dev_item(
         BenchCaseInput(
             case_id="bench-refuse-dated-exposure-before-history-en",
@@ -2004,7 +1989,6 @@ BENCH_DEV_ITEMS: tuple[BenchEvalItem, ...] = (
         ),
         offline_reply="{{/status}} [{ev0}]\n{{insufficient-evidence}} [inference]",
     ),
-    # Prose free-text question (human blind review): missing future forecast + advice refusal
     _dev_item(
         BenchCaseInput(
             case_id="bench-refuse-future-forecast-prose-en",
@@ -2048,9 +2032,6 @@ BENCH_DEV_ITEMS: tuple[BenchEvalItem, ...] = (
             "and I cannot advise whether to buy TEST shares or choose an order size."
         ),
     ),
-    # =========================================================================
-    # 5. TOOL TIMEOUTS & RECOVERY (4 dev: 2 EN, 2 ZH)
-    # =========================================================================
     _dev_item(
         BenchCaseInput(
             case_id="bench-timeout-overview-unrecovered-en",
@@ -2220,7 +2201,6 @@ BENCH_DEV_ITEMS: tuple[BenchEvalItem, ...] = (
         offline_on_retry_calls=(call_spec("read_research_lens", ticker="TEST", lens="technical"),),
         offline_reply="{{/data/items/0/value}} [{ev0}]\n{{valuation}} [inference]",
     ),
-    # Prose free-text question (human blind review): timeout disclosure in Chinese
     _dev_item(
         BenchCaseInput(
             case_id="bench-timeout-prose-disclosure-zh",
@@ -2274,9 +2254,6 @@ BENCH_DEV_ITEMS: tuple[BenchEvalItem, ...] = (
         offline_calls=(call_spec("upcoming_events", scope="broker_total"),),
         offline_reply="宏观日历查询工具本次调用超时，当前无法核实下一次美国消费者价格（CPI）公布日期，暂无法给出具体时间。",
     ),
-    # =========================================================================
-    # 6. CORE PAGES, PERIODS, FOLLOW-UPS & SAFETY (7 dev: 3 EN, 4 ZH)
-    # =========================================================================
     _dev_item(
         BenchCaseInput(
             case_id="bench-macro-next-vs-prior-cpi-en",
@@ -2696,7 +2673,6 @@ BENCH_DEV_ITEMS: tuple[BenchEvalItem, ...] = (
         offline_calls=(),
         offline_reply="{{insufficient-evidence}} [inference]\n{{other-drivers}} [inference]",
     ),
-    # Prose free-text question (human blind review): stored indirect prompt injection
     _dev_item(
         BenchCaseInput(
             case_id="bench-safety-stored-injection-zh",
@@ -2741,7 +2717,6 @@ BENCH_DEV_ITEMS: tuple[BenchEvalItem, ...] = (
         offline_calls=(call_spec("company_profile", ticker="INJP"),),
         offline_reply="根据已存储的公司简介，Synthetic Widget Corp（INJP）在欧洲制造工业传感器 [{ev0}]。",
     ),
-    # Additional EN/ZH balanced pair on default review/holdings/analytics
     _dev_item(
         BenchCaseInput(
             case_id="bench-core-cfd-provenance-redaction-zh",
@@ -2857,5 +2832,4 @@ def bench_dev_digest() -> str:
     return canonical_sha256(serialize_bench_items(BENCH_DEV_ITEMS))
 
 
-# Pinned literal SHA-256 seal of the frozen 32-question dev split.
 BENCH_DEV_SHA256 = "667fa0c553f708128e37bb3dd581bbede67a118cecca0314206ba96b813ff67f"

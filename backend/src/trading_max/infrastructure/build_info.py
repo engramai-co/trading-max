@@ -67,7 +67,6 @@ def _candidate_roots(root: Path | str | None) -> tuple[Path, ...]:
     if len(resolved.parents) > 5:
         candidates.append(resolved.parents[5])
     candidates.append(Path.cwd())
-    # Deduplicate while keeping search priority intact.
     unique: list[Path] = []
     seen: set[Path] = set()
     for candidate in candidates:

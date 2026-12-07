@@ -21,9 +21,6 @@ class FundSpec:
     asset_class: str = "Equity"
 
 
-# These entries configure issuer-specific download adapters. They are not a
-# security universe and are never used to decide whether an instrument is a
-# fund. Security type is resolved dynamically by the reference-data service.
 BUILTIN_FUND_ADAPTERS: dict[str, FundSpec] = {
     "SMGB": FundSpec(
         ticker="SMGB",

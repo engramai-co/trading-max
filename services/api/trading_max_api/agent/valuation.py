@@ -98,7 +98,6 @@ class DraftAgent:
         self.frozen = frozen
         self.tools = ValuationEvidenceTools(frozen.binding, frozen)
         self.defaults = defaults
-        # A maintenance run evaluates from the saved assumptions when they may be shared.
         self.baseline = baseline or defaults
         self.maintenance = maintenance
         self.shares_saved = baseline is not None
@@ -154,14 +153,13 @@ class DraftAgent:
             if value is None or (scenario, field) in locked:
                 return
             if maintenance and source == "saved-assumption":
-                # The saved assumptions are this run's starting point, not a change.
                 return
             try:
                 ScenarioInputs.model_validate(
                     {**defaults[scenario].model_dump(by_alias=False), field: value}
                 )
             except ValidationError:
-                return  # a reference outside the engine's valid range cannot become an assumption
+                return
             key = f"{scenario}.{field}.{source}"
             self.candidates[key] = Proposal(
                 scenario=scenario,
@@ -235,7 +233,7 @@ class DraftAgent:
     def deliver(self, payload: dict) -> dict:
         self.calls += 1
         self.bytes += len(json.dumps(payload, ensure_ascii=True).encode()) + 1
-        if self.calls > 5 or self.bytes > MAX_EVIDENCE_BYTES:  # reserve the sixth call for review
+        if self.calls > 5 or self.bytes > MAX_EVIDENCE_BYTES:
             raise EvidenceLimitError("valuation draft budget exceeded")
         return payload
 
@@ -282,8 +280,6 @@ class DraftAgent:
         self.progress("evaluating")
         if not self.basis_read:
             raise ValueError("valuation-draft-basis-required")
-        # A first draft completes every unlocked field from the template; maintenance
-        # proposes only the fields the model changes.
         chosen = (
             {}
             if self.maintenance

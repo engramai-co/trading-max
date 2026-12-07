@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 
-/** Capture complete results only. An error for a new key can still show the last complete result. */
 export function useRetainedResult<T>(
   current: T | undefined,
   same: (current: T, previous: T) => boolean = Object.is,

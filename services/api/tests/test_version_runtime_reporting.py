@@ -108,7 +108,6 @@ def test_single_version_api_worker_lanes_and_queue_backlog(
     )
     assert claimed_sys is not None and claimed_sys.record.job_id == j_sys_run.job_id
     j_sys_q = queue.enqueue("research", trigger="system", job_id="job-sys-queued")
-    # Force staggered creation times so per-lane oldest queued ages are deterministic.
     with database.transaction(immediate=True) as conn:
         conn.execute(
             "UPDATE jobs SET created_at = ? WHERE job_id = ?",
@@ -208,7 +207,6 @@ def test_mixed_version_and_stale_worker_keep_readiness_semantics_and_preserve_id
         mixed_ready = client.get("/ready")
 
         assert mixed_health.status_code == 200
-        # Readiness checks snapshot/bootstrap/worker heartbeat only, not cross-component versions.
         assert mixed_ready.status_code == 200
         assert mixed_ready.json()["status"] == "ready"
         mixed_payload = mixed_health.json()
@@ -217,7 +215,6 @@ def test_mixed_version_and_stale_worker_keep_readiness_semantics_and_preserve_id
         assert mixed_payload["worker"]["git_commit"] == old_build.git_commit
         assert mixed_payload["worker"]["lease_seconds"] == 420
 
-        # Age worker heartbeats past stale threshold.
         stale_at = (datetime.now(UTC) - timedelta(seconds=600)).isoformat()
         with database.transaction(immediate=True) as conn:
             conn.execute("UPDATE worker_heartbeats SET last_seen_at = ?", (stale_at,))
@@ -230,7 +227,6 @@ def test_mixed_version_and_stale_worker_keep_readiness_semantics_and_preserve_id
     assert stale_ready.json()["status"] == "not_ready"
     stale_worker = stale_health.json()["worker"]
     assert stale_worker["healthy"] is False
-    # AUD-3.3 invariant: sqlite is omitted once worker heartbeat is stale.
     assert stale_worker["sqlite"] is None
     assert stale_worker["version"] == "1.97.9"
     assert stale_worker["git_commit"] == old_build.git_commit
@@ -252,7 +248,6 @@ def test_legacy_worker_without_runtime_metadata_still_reports_cleanly(
     monkeypatch.delenv("TRADING_MAX_BUILD_TIME", raising=False)
 
     now = datetime.now(UTC).isoformat()
-    # Insert legacy heartbeat rows without creating worker-runtime.json.
     with database.transaction(immediate=True) as conn:
         conn.execute(
             "INSERT INTO worker_heartbeats "
@@ -334,7 +329,6 @@ def test_release_manager_build_stamps_ignored_build_info_and_propagates_web_env(
         "time": stamped["build_time"],
     }
 
-    # Verify the root .gitignore excludes .build-info.json so release checkouts stay clean.
     repo_root = Path(__file__).resolve().parents[3]
     git_bin = shutil.which("git")
     assert git_bin is not None
@@ -356,7 +350,6 @@ def test_ready_preserves_baseline_selection_order_and_ignores_historical_corrupt
 ) -> None:
     runtime_root, database, queue = _seed_api(research_root, tmp_path, typed_fixture, monkeypatch)
 
-    # Counterexample 1 (P1.1): earlier idle worker + newer stopped worker -> /ready must stay not_ready.
     queue.register_worker(
         "w-older-idle", worker_version="durable-worker-v1", pid=1001, host="host-a"
     )
@@ -385,9 +378,6 @@ def test_ready_preserves_baseline_selection_order_and_ignores_historical_corrupt
         assert ready_resp.json()["status"] == "not_ready"
         assert ready_resp.json()["worker"]["worker_id"] == "w-newer-stopped"
 
-        # Counterexample 2 (P1.1): moving the stopped worker's heartbeat to 2020 with
-        # started_at='unknown' makes /ready recover to ready via the idle worker while
-        # neither /ready nor /health ever returns HTTP 500.
         with database.transaction(immediate=True) as conn:
             conn.execute(
                 "UPDATE worker_heartbeats SET started_at = 'unknown', last_seen_at = ? "
@@ -427,7 +417,6 @@ def test_ready_preserves_baseline_selection_order_and_ignores_historical_corrupt
         assert ready_ok.json()["status"] == "ready"
         assert health_ok.status_code == 200
 
-        # Even if only the corrupt stopped 2020 row remains, diagnostics /health returns unknown started_at (not 500).
         with database.transaction(immediate=True) as conn:
             conn.execute("DELETE FROM worker_heartbeats WHERE worker_id != 'w-legacy-2020'")
         health_legacy_only = client.get("/health")
@@ -450,8 +439,6 @@ def test_worker_registration_skips_corrupt_or_naive_existing_heartbeat_and_keeps
     database = SqliteDatabase(tmp_path / "trading_max.db", migrations_dir=MIGRATIONS)
     queue = SqliteJobQueue(database)
 
-    # Counterexample (P1.2): existing idle rows with invalid ('unknown') or naive timestamps
-    # must not abort new worker registration.
     with database.transaction(immediate=True) as conn:
         conn.execute(
             "INSERT INTO worker_heartbeats "
@@ -499,7 +486,6 @@ def test_worker_registration_skips_corrupt_or_naive_existing_heartbeat_and_keeps
     )
     queue.heartbeat_worker("w-recovered-live", status="idle")
 
-    # Verify the newly registered worker and its subsequent heartbeat are persisted and healthy.
     assert "ignoring invalid worker heartbeat timestamp" in caplog.text
     with database.read() as conn:
         row = conn.execute(
@@ -508,8 +494,6 @@ def test_worker_registration_skips_corrupt_or_naive_existing_heartbeat_and_keeps
         ).fetchone()
     assert row is not None and row["status"] == "idle" and row["pid"] == 2222
 
-    # Diagnostics workers_health() sorts valid timestamps ahead of unparseable ones;
-    # 1.97.10 worker_health() must not raise even if the SQL LIMIT 1 row has 'unknown'.
     workers = queue.workers_health()
     assert workers[0]["worker_id"] == "w-recovered"
     assert workers[0]["healthy"] is True
@@ -524,7 +508,6 @@ def test_worker_registration_skips_corrupt_or_naive_existing_heartbeat_and_keeps
     )
     assert runtime_map["workers"]["w-recovered"]["version"] == "1.97.10"
 
-    # Real database errors must still propagate.
     with database.transaction(immediate=True) as conn:
         conn.execute("DROP TABLE worker_heartbeats")
     with pytest.raises(sqlite3.OperationalError):
@@ -552,10 +535,8 @@ def test_api_health_exposes_running_web_runtime_and_unknown_semantics(
     now = datetime.now(UTC)
 
     with TestClient(app) as client:
-        # Missing -> unknown (web: null)
         assert client.get("/health").json()["web"] is None
 
-        # Live running Web process -> exposed on FastAPI /health
         live_record = {
             "schema": 1,
             "status": "running",
@@ -581,13 +562,11 @@ def test_api_health_exposes_running_web_runtime_and_unknown_semantics(
             "buildId": "web-build-1979",
         }
 
-        # Clean exit (status != 'running') -> unknown (web: null)
         web_runtime_file.write_text(
             json.dumps({**live_record, "status": "stopped"}), encoding="utf-8"
         )
         assert client.get("/health").json()["web"] is None
 
-        # Stale heartbeat (>120s) -> unknown (web: null)
         web_runtime_file.write_text(
             json.dumps(
                 {
@@ -601,12 +580,10 @@ def test_api_health_exposes_running_web_runtime_and_unknown_semantics(
         )
         assert client.get("/health").json()["web"] is None
 
-        # Dead PID on same host (e.g. SIGKILL) -> unknown (web: null)
         dead_pid = 2_000_000_001
         web_runtime_file.write_text(json.dumps({**live_record, "pid": dead_pid}), encoding="utf-8")
         assert client.get("/health").json()["web"] is None
 
-        # Corrupt JSON / naive timestamp / symlink -> unknown (web: null), never 500
         web_runtime_file.write_text("{corrupt", encoding="utf-8")
         assert client.get("/health").json()["web"] is None
         web_runtime_file.write_text(
@@ -669,7 +646,6 @@ def test_worker_overflowing_utc_timestamps_never_fail_ready_health_or_registrati
             assert payload["workers"][0]["started_at"] is None
             assert payload["workers"][0]["lanes"][0]["started_at"] is None
 
-        # Overflowing last_seen_at in existing rows and queued jobs must also degrade cleanly.
         with database.transaction(immediate=True) as conn:
             conn.execute(
                 "UPDATE worker_heartbeats SET last_seen_at = ? WHERE worker_id = ?",
@@ -754,16 +730,13 @@ def test_web_runtime_boundary_pid_overflowing_timestamps_and_future_heartbeats_d
     }
 
     bad_records = [
-        # Oversized PID on same host and different host -> must never raise OverflowError in os.kill.
         {**live_record, "pid": 2**40},
         {**live_record, "pid": 2**31},
         {**live_record, "pid": 2**40, "host": "old-host.example"},
-        # Unrepresentable UTC conversions on last_seen_at and started_at.
         {**live_record, "last_seen_at": "0001-01-01T00:00:00+01:00"},
         {**live_record, "last_seen_at": "9999-12-31T23:59:59-01:00"},
         {**live_record, "started_at": "0001-01-01T00:00:00+01:00"},
         {**live_record, "started_at": "9999-12-31T23:59:59-01:00"},
-        # Future heartbeat beyond clock skew tolerance on an old host -> must not count as fresh.
         {
             **live_record,
             "host": "old-host.example",
@@ -789,7 +762,6 @@ def test_web_runtime_boundary_pid_overflowing_timestamps_and_future_heartbeats_d
             assert ready.status_code == 200
             assert ready.json()["status"] == "ready"
 
-        # Small future clock skew within tolerance remains valid.
         web_runtime_file.write_text(
             json.dumps(
                 {

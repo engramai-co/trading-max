@@ -121,7 +121,6 @@ describe("unified heat-tile label fitting", () => {
   });
 
   it("accounts for gapY and guards non-positive or NaN boxes", () => {
-    // compact padY=5 (10px), 2 lines of 16px = 32px; with gapY=2 needs 44px, so 43px cannot stack 2 rows.
     const snug = fitTileLabel({
       names: { full: "NVDA" },
       change: "+1.25%",
@@ -159,7 +158,6 @@ describe("unified heat-tile label fitting", () => {
     const norm = partitionNormalisedTreemap(basket);
     expect(norm[0].rect).toEqual({ x: 0, y: 0, w: 100, h: 65 });
 
-    // On a wide landscape panel (1000x300), the 65% constituent must remain a full-width top block.
     const landscape = scaleNormalisedTiles(basket, { w: 1000, h: 300 }, 2);
     expect(landscape).toHaveLength(3);
     expect(landscape[0]).toMatchObject({ x: 0, y: 0, w: 1000 });
@@ -168,7 +166,6 @@ describe("unified heat-tile label fitting", () => {
     expect(landscape[2].y).toBe(landscape[1].y);
     expect(landscape[2].x).toBe(landscape[1].x + landscape[1].w + 2);
 
-    // Positive weight smaller than one rendered pixel is dropped from interactive heatmap tiles.
     const withSubpixel = scaleNormalisedTiles(
       [
         { id: "MAIN", weight: 0.999 },
@@ -187,8 +184,6 @@ describe("unified heat-tile label fitting", () => {
     expect(budgets20.gapInline).toBe(7.5);
     expect(budgets20.gapStack).toBe(2.5);
 
-    // A 44px-tall compact tile stacks 2 lines cleanly at 16px root (5+5+16+2+16=44),
-    // but at 20px root (5+5+20+2.5+20=52.5) it must not claim a stacked complete fit.
     const fitAt16 = fitTileLabel({
       names: { full: "NVDA" },
       change: "+1.25%",
@@ -220,7 +215,6 @@ describe("unified heat-tile label fitting", () => {
     expect(fitAt20.showChange).toBe(false);
     expect(fitAt20.complete).toBe(false);
 
-    // Roomy sector header: name alone fits 180-20=160px, yet sharing the row with move+gap clips it.
     const header = fitRoomySectorHeader({
       name: "Consumer Discretionary",
       change: "+1.45%",
@@ -232,7 +226,6 @@ describe("unified heat-tile label fitting", () => {
     });
     expect(header.nameFits).toBe(false);
 
-    // With a streak chip at 20px root, chip padding/text scaling also shrinks available width for name.
     const chipHeader20 = fitRoomySectorHeader({
       name: "Information Technology",
       change: "+1.45%",

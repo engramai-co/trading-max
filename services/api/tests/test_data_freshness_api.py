@@ -102,7 +102,6 @@ def test_alert_monitor_empty_quote_never_sets_success_retries_bounded_and_suppre
     assert state["tickerStates"]["BE"]["attemptsInCycle"] == 3
     assert quotes.requests == [["BE"], ["BE"], ["BE"]]
 
-    # Within retry cooldown (30s later), the monitor does not hammer the provider.
     clock.current += timedelta(seconds=30)
     quotes.requests.clear()
     second = monitor.run_once()
@@ -128,7 +127,6 @@ def test_alert_monitor_recovers_within_bounded_retries_and_preserves_last_valid_
     pinned = ledger.pin_listing("BE", manifest)
     clock = MutableClock(datetime(2026, 8, 3, 15, 0, tzinfo=UTC))
 
-    # Transient empty twice, succeeds on 3rd attempt (2nd retry).
     quotes = SequencedQuotes(
         [
             {},
@@ -166,10 +164,8 @@ def test_alert_monitor_recovers_within_bounded_retries_and_preserves_last_valid_
         175.0,
         "2026-08-03T15:00:00+00:00",
     )
-    # Without explicit now, default wall-clock rejects the historical 2026-08-03 quote.
     assert live.quote("BE", snapshot_run_id=manifest.run_id, pinned=pinned, unit="USD") is None
 
-    # Next interval returns a quote from Friday's closed session (wrong session).
     clock.current = datetime(2026, 8, 3, 15, 6, tzinfo=UTC)
     quotes.responses = [
         {
@@ -188,7 +184,6 @@ def test_alert_monitor_recovers_within_bounded_retries_and_preserves_last_valid_
     assert wrong_session["lastError"] == "stale_quote_response"
     assert wrong_session["lastSuccessAt"] == "2026-08-03T15:00:00+00:00"
     assert wrong_session["tickerStates"]["BE"]["reason"] == "wrong_session_quote"
-    # Last valid price and its original timestamp remain preserved.
     assert wrong_session["quotes"]["BE"]["price"] == 175.0
     assert wrong_session["quotes"]["BE"]["asOf"] == "2026-08-03T15:00:00+00:00"
     assert wrong_session["retainedQuoteCount"] == 1
@@ -197,8 +192,6 @@ def test_alert_monitor_recovers_within_bounded_retries_and_preserves_last_valid_
         175.0,
         "2026-08-03T15:00:00+00:00",
     )
-    # Stale / non-current-session retained quotes must not trigger live alerts,
-    # while independent non-live alerts preserve their lifecycle.
     assert (
         live.quote("BE", snapshot_run_id=manifest.run_id, pinned=pinned, unit="USD", now=clock())
         is None
@@ -209,7 +202,6 @@ def test_alert_monitor_recovers_within_bounded_retries_and_preserves_last_valid_
         == concentration_first_seen
     )
 
-    # Next interval returns an old same-session quote exceeding quote_max_age_seconds (600s).
     clock.current = datetime(2026, 8, 3, 15, 12, tzinfo=UTC)
     quotes.responses = [
         {
@@ -268,7 +260,6 @@ def test_alert_monitor_partial_success_and_mixed_exchange_calendars(tmp_path: Pa
             ]
 
     live = LiveAlertStore(tmp_path)
-    # 09:00Z on Black Friday 2026-11-27: London (XLON) is open, NYSE (XNYS) is closed.
     clock = MutableClock(datetime(2026, 11, 27, 9, 0, tzinfo=UTC))
     quotes = SequencedQuotes(
         [
@@ -292,7 +283,6 @@ def test_alert_monitor_partial_success_and_mixed_exchange_calendars(tmp_path: Pa
     )
     state = monitor.run_once()
 
-    # Only LON1.L & LON2.L fetched first; retry fetches only missing LON2.L; US1 stays closed.
     assert quotes.requests == [["LON1.L", "LON2.L"], ["LON2.L"]]
     assert state["phase"] == "partial"
     assert state.get("lastSuccessAt") is None
@@ -306,7 +296,6 @@ def test_alert_monitor_partial_success_and_mixed_exchange_calendars(tmp_path: Pa
     assert triggered == ["LON1.L"]
     assert state["tickerStates"]["US1"]["status"] == "closed"
 
-    # Evaluate freshness: US1 closed (not stale), LON1.L fresh, LON2.L never_succeeded -> partial.
     report = evaluate_runtime_freshness(
         store=store,
         latest=manifest,
@@ -327,8 +316,6 @@ def test_alert_monitor_partial_success_and_mixed_exchange_calendars(tmp_path: Pa
     assert held_source.counts.never_succeeded == 1
     assert held_source.counts.empty == 1
 
-    # On US Black Friday at 18:30Z (after 18:00Z early close, and XLON already closed), force=True
-    # must stay paused and never trigger alerts.
     clock.current = datetime(2026, 11, 27, 18, 30, tzinfo=UTC)
     quotes.requests.clear()
     triggered.clear()
@@ -358,7 +345,6 @@ def test_cross_channel_publish_does_not_mask_stale_empty_partial_or_404_sources(
     now = datetime(2026, 12, 3, 15, 0, tzinfo=UTC)
     store = ArtifactStore(tmp_path)
 
-    # 1. Live broker updated 2m ago for invest (A), 2h ago for isa (B) -> partial core failure!
     live_ref = _put_json(
         store,
         key="account/intraday/broker_values.json",
@@ -371,7 +357,6 @@ def test_cross_channel_publish_does_not_mask_stale_empty_partial_or_404_sources(
         },
         generated_at=now - timedelta(minutes=2),
     )
-    # 2. Canonical reconciliation is 2 days old -> stale despite fresh live snapshot!
     canonical_ref = _put_json(
         store,
         key="account/broker_snapshot_metrics.json",
@@ -384,14 +369,12 @@ def test_cross_channel_publish_does_not_mask_stale_empty_partial_or_404_sources(
         },
         generated_at=now - timedelta(days=2),
     )
-    # 3. Performance is 3 hours old (interval 1800s) -> stale despite fresh live snapshot!
     perf_ref = _put_json(
         store,
         key="account/synthetic_nav_metrics.json",
         payload={"A": {"twr": 0.1}, "B": {"twr": 0.1}},
         generated_at=now - timedelta(hours=3),
     )
-    # 4. Macro calendar: one fresh, one next-month not_yet_published, one 404 regression, one never succeeded!
     macro_status_ref = _put_json(
         store,
         key=MACRO_STATUS_KEY,
@@ -435,14 +418,12 @@ def test_cross_channel_publish_does_not_mask_stale_empty_partial_or_404_sources(
         generated_at=now - timedelta(hours=1),
         quality=ArtifactQuality(status="warning", warnings=["fomc", "ons-cancelled"]),
     )
-    # 5. News has an empty securities map even though a private watchlist ticker exists.
     news_status_ref = _put_json(
         store,
         key=NEWS_STATUS_KEY,
         payload={"securities": {}},
         generated_at=now - timedelta(hours=1),
     )
-    # 6. Research market: one ticker succeeded, one missing.
     market_ref = _put_json(
         store,
         key="research/market_snapshot.json",
@@ -459,7 +440,6 @@ def test_cross_channel_publish_does_not_mask_stale_empty_partial_or_404_sources(
         generated_at=now - timedelta(hours=1),
     )
 
-    # Latest manifest was JUST published by another channel (scope="live", 1 second ago!).
     store.immutable_snapshots.publish(
         scope="live",
         source="live:job-fresh",
@@ -556,7 +536,6 @@ def test_cross_channel_publish_does_not_mask_stale_empty_partial_or_404_sources(
     assert macro_lines["ons-cancelled"].status == "never_succeeded"
     assert macro_lines["ons-cancelled"].failed is True
 
-    # Plain /health omits dataFreshness; /health?include_freshness=true returns redacted report.
     app = create_app(settings, credential_store=InMemoryCredentialStore())
     with TestClient(app) as client:
         plain_payload = client.get("/health").json()
@@ -614,7 +593,6 @@ def test_macro_stage_persists_not_yet_published_and_404_regression_to_health(
     stage = runtime.registry().get("research.macro_calendar")
     ctx = StageContext(job_id="m1", scope="research", trigger="research")
 
-    # Step 1: January page not yet published -> 0 warnings, not_yet_published, not failed.
     res1 = stage.run(ctx)
     assert res1.warnings == ()
     runtime.snapshots.publish(
@@ -635,7 +613,6 @@ def test_macro_stage_persists_not_yet_published_and_404_regression_to_health(
     assert macro1.not_yet_published is True
     assert macro1.counts.not_yet_published == 1
 
-    # Step 2: January page publishes on Dec 20.
     clock.current = datetime(2026, 12, 20, 10, 0, tzinfo=UTC)
     jan_mode["state"] = "ok"
     res2 = stage.run(ctx)
@@ -644,7 +621,6 @@ def test_macro_stage_persists_not_yet_published_and_404_regression_to_health(
         scope="research", source="synthetic", artifacts=res2.artifacts, created_at=clock()
     )
 
-    # Step 3: Previously available January page returns 404 on Dec 22 -> flagged failure!
     clock.current = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
     jan_mode["state"] = "404"
     res3 = stage.run(ctx)
@@ -688,7 +664,6 @@ def test_sector_boards_freshness_respects_closed_open_and_settlement_windows(
                     close_at=datetime(2026, 12, 3, 16, 30, tzinfo=UTC),
                 )
             ],
-            # Other markets have no session today (closed/holiday).
         }
     )
     boards = {
@@ -701,7 +676,7 @@ def test_sector_boards_freshness_respects_closed_open_and_settlement_windows(
         "uk": SimpleNamespace(
             session_date="2026-12-03",
             complete=False,
-            fetched_at=now - timedelta(minutes=30),  # > 10m refresh_minutes -> stale!
+            fetched_at=now - timedelta(minutes=30),
             as_of=now - timedelta(minutes=30),
         ),
     }
@@ -731,7 +706,6 @@ def test_sector_boards_freshness_respects_closed_open_and_settlement_windows(
     assert sectors.counts.closed == 8
     assert sectors.coverage_ratio == 0.5
 
-    # Post-close settlement window for XLON (close 16:30, COMPLETE_AFTER 30m -> 17:00..20:00).
     settle_due = datetime(2026, 12, 3, 17, 5, tzinfo=UTC)
     report_due = evaluate_runtime_freshness(
         store=ArtifactStore(tmp_path),
@@ -810,9 +784,7 @@ def test_alert_monitor_holiday_dst_and_audit_unresolved_empty_quote(tmp_path: Pa
         ],
         alerts=lambda _t, _m: [],
     )
-    clock = MutableClock(
-        datetime(2026, 3, 6, 14, 0, tzinfo=UTC)
-    )  # Fri before US DST: 09:00 EST (closed)
+    clock = MutableClock(datetime(2026, 3, 6, 14, 0, tzinfo=UTC))
     quotes = SequencedQuotes(
         [{"US1": {"price": 50.0, "currency": "USD", "asOf": "2026-03-09T13:55:00+00:00"}}]
     )
@@ -827,27 +799,23 @@ def test_alert_monitor_holiday_dst_and_audit_unresolved_empty_quote(tmp_path: Pa
     assert monitor.run_once()["phase"] == "paused"
     assert quotes.requests == []
 
-    # Mon after US spring-forward DST: 14:00Z is 10:00 EDT (open!).
     clock.current = datetime(2026, 3, 9, 14, 0, tzinfo=UTC)
     open_state = monitor.run_once()
     assert open_state["phase"] == "idle"
     assert open_state["lastSuccessAt"] == "2026-03-09T14:00:00+00:00"
     assert quotes.requests == [["US1"]]
 
-    # Mon after US spring-forward DST: 20:30Z is 16:30 EDT (closed!).
     clock.current = datetime(2026, 3, 9, 20, 30, tzinfo=UTC)
     quotes.requests.clear()
     assert monitor.run_once()["phase"] == "paused"
     assert quotes.requests == []
 
-    # Thanksgiving holiday 2026-11-26 16:00Z -> closed holiday, not stale.
     clock.current = datetime(2026, 11, 26, 16, 0, tzinfo=UTC)
     holiday_state = monitor.run_once()
     assert holiday_state["phase"] == "paused"
     assert holiday_state["tickerStates"]["US1"]["reason"] == "holiday"
     assert quotes.requests == []
 
-    # Direct 12/4 audit repro shape: minimal instrument without exchange + empty quote dict.
     audit_monitor = AlertMonitor(
         store,  # type: ignore[arg-type]
         SimpleNamespace(
@@ -964,7 +932,6 @@ def test_plain_health_probe_skips_freshness_collector_and_reads_instruments_once
         assert "counts" in first_source
         assert "expected" in first_source["counts"]
 
-    # FakeResearch.instruments() must only be called once across held + watchlist evaluations.
     instrument_calls = 0
 
     class CountingResearch:
@@ -1028,8 +995,6 @@ def test_asian_mic_calendars_and_unknown_exchange_handling(tmp_path: Path) -> No
             triggered.append(ticker)
             return []
 
-    # Mon 2026-08-03 05:15Z (outside legacy 12:30-22:30Z fallback window):
-    # XNSE (03:45-10:00Z), ROCO (01:00-05:30Z), XSHG (05:00-07:00Z), XSES (01:00-09:00Z) all open.
     clock = MutableClock(datetime(2026, 8, 3, 5, 15, tzinfo=UTC))
     quotes = SequencedQuotes(
         [
@@ -1074,7 +1039,6 @@ def test_asian_mic_calendars_and_unknown_exchange_handling(tmp_path: Path) -> No
         "SYN.TWO": "ROCO",
     }
 
-    # At 06:00Z (still outside 12:30-22:30Z fallback): SYN.NS, SYN.SS, SYN.SI open; SYN.TWO closed.
     clock.current = datetime(2026, 8, 3, 6, 0, tzinfo=UTC)
     quotes.responses = [
         {
@@ -1089,7 +1053,6 @@ def test_asian_mic_calendars_and_unknown_exchange_handling(tmp_path: Path) -> No
     assert six_utc["phase"] == "idle"
     assert six_utc["tickerStates"]["SYN.TWO"]["status"] == "closed"
 
-    # Truly unknown exchange inside fallback window (15:00Z) must NOT gain current-session validity.
     unk_triggered: list[str] = []
     unk_quotes = SequencedQuotes(
         [{"SYNUNK": {"price": 50.0, "currency": "USD", "asOf": "2026-08-03T14:58:00+00:00"}}]
@@ -1116,7 +1079,7 @@ def test_asian_mic_calendars_and_unknown_exchange_handling(tmp_path: Path) -> No
     assert unk_state["tickerStates"]["SYNUNK"]["reason"] == "unknown_exchange"
     assert unk_state["tickerStates"]["SYNUNK"]["marketOpen"] is None
     assert unk_triggered == []
-    assert len(unk_quotes.requests) == 1  # Non-retryable.
+    assert len(unk_quotes.requests) == 1
 
     unk_report = evaluate_runtime_freshness(
         store=store,
@@ -1144,7 +1107,6 @@ def test_live_store_defaults_reject_stale_closed_and_legacy_quotes(
     ledger = ResearchLedger(store, watchlist, live)
     pinned = ledger.pin_listing("BE", manifest)
 
-    # Seed a cached quote from 2025-01-02 (even with validForAlerts=True).
     live.save(
         {
             "schemaVersion": 2,
@@ -1165,19 +1127,14 @@ def test_live_store_defaults_reject_stale_closed_and_legacy_quotes(
             "alerts": {},
         }
     )
-    # Default read (without explicit now / max_age_seconds) rejects the 2025-01-02 quote.
     assert live.quote("BE", snapshot_run_id=manifest.run_id, pinned=pinned, unit="USD") is None
-    # Explicit historical reader retains access to last valid price.
     assert live.last_valid_quote("BE", pinned=pinned, unit="USD") == (
         120.0,
         "2025-01-02T15:00:00+00:00",
     )
-    # Production ResearchLedger.alerts() without now must NOT emit support breach from 120.0
-    # or fall back to the historical technical snapshot price.
     default_alerts = {a.alert_id: a for a in ledger.alerts("BE", manifest)}
     assert "BE:position:support-breach" not in default_alerts
 
-    # Even at 2025-01-02 15:05Z, a legacy row missing validForAlerts/currentSession is rejected.
     legacy = live.load()
     legacy["quotes"]["BE"].pop("validForAlerts")
     legacy["quotes"]["BE"].pop("currentSession")
@@ -1193,7 +1150,6 @@ def test_live_store_defaults_reject_stale_closed_and_legacy_quotes(
         is None
     )
 
-    # Just after market close (2025-01-02 21:01Z) with flags restored -> still rejected.
     closed_row = live.load()
     closed_row["quotes"]["BE"]["asOf"] = "2025-01-02T20:55:00+00:00"
     closed_row["quotes"]["BE"]["validForAlerts"] = True
@@ -1219,8 +1175,6 @@ def test_real_ledger_currency_mismatch_skips_live_price_rule_and_keeps_non_live_
 ) -> None:
     store = ArtifactStore(tmp_path / "runtime")
     base_manifest = typed_fixture(research_root, store)
-    # Replace technical.json so snapshot price (170 USD) is BELOW support20 (180 USD)
-    # AND technical score is weak (20 <= 30).
     tech_payload = store.read_json(base_manifest.run_id, "research/technical.json")
     for row in tech_payload["rows"]:
         if row.get("ticker") == "BE":
@@ -1251,8 +1205,6 @@ def test_real_ledger_currency_mismatch_skips_live_price_rule_and_keeps_non_live_
     live = LiveAlertStore(tmp_path / "runtime")
     ledger = ResearchLedger(store, watchlist, live)
 
-    # Valid current-session EUR quote while technical snapshot is in USD:
-    # unit conversion fails, so live-price support-breach MUST NOT fall back to snapshot 170 USD!
     clock = MutableClock(datetime(2026, 8, 3, 15, 0, tzinfo=UTC))
     quotes = SequencedQuotes(
         [
@@ -1280,7 +1232,6 @@ def test_real_ledger_currency_mismatch_skips_live_price_rule_and_keeps_non_live_
     assert "BE:portfolio:concentration" in eur_state["alerts"]
     weak_first_seen = eur_state["alerts"]["BE:technical:weak"]["firstSeenAt"]
 
-    # After market closes (21:00Z), paused cycle STILL keeps non-live alerts & firstSeenAt!
     clock.current = datetime(2026, 8, 3, 21, 0, tzinfo=UTC)
     closed_state = monitor.run_once()
     assert closed_state["phase"] == "paused"
@@ -1342,7 +1293,6 @@ def test_news_and_macro_partial_missing_rows_are_not_masked(tmp_path: Path) -> N
                 figi=f"BBG00000010{idx}",
             )
         )
-    # Set added_at before snapshot generated_at so BBB was expected in that run.
     wl_state = watchlist.load()
     for item in wl_state.items:
         item.added_at = now - timedelta(days=2)
@@ -1422,11 +1372,9 @@ def test_corrupt_artifact_integrity_error_is_isolated_to_affected_source(tmp_pat
     manifest = store.latest_manifest()
     assert manifest is not None
 
-    # 1. Corrupt envelope bytes (raises ArtifactIntegrityError).
     store.immutable_artifacts.path_for(corrupt_envelope_ref.artifact_id).write_bytes(
         b"{broken-json"
     )
-    # 2. Valid JSON with tampered payload (SHA-256 mismatch -> raises ArtifactIntegrityError).
     tamper_path = store.immutable_artifacts.path_for(tampered_hash_ref.artifact_id)
     envelope = json.loads(tamper_path.read_text(encoding="utf-8"))
     envelope["payload"]["tampered"] = True
@@ -1451,7 +1399,6 @@ def test_corrupt_artifact_integrity_error_is_isolated_to_affected_source(tmp_pat
     assert "artifact_unreadable" in by_id["broker_live"].reason_codes
     assert by_id["research_market"].failed is True
     assert "artifact_unreadable" in by_id["research_market"].reason_codes
-    # Other failing channel remains visible!
     assert by_id["performance"].status == "stale"
     assert by_id["performance"].reason_codes == ["interval_missed"]
 
@@ -1471,7 +1418,6 @@ def test_fundamentals_excludes_funds_supports_fund_only_and_drops_removed_ticker
     fresh_ts = (now - timedelta(minutes=20)).isoformat()
     old_ts = (now - timedelta(days=5)).isoformat()
 
-    # Case 1: Mixed stock (EQ1) + ETF (SYNETF) + deleted historical ticker (REMOVED).
     mixed_root = tmp_path / "mixed"
     store = ArtifactStore(mixed_root)
     market_ref = _put_json(
@@ -1590,7 +1536,6 @@ def test_fundamentals_excludes_funds_supports_fund_only_and_drops_removed_ticker
     assert by_id["research_news"].status == "fresh"
     assert by_id["research_news"].counts.expected == 2
 
-    # Case 2: Pure-fund portfolio legitimately omits research/fundamentals.json.
     fund_root = tmp_path / "fund-only"
     fstore = ArtifactStore(fund_root)
     fmarket = _put_json(
@@ -1667,7 +1612,6 @@ def test_explicit_empty_broker_profiles_and_disabled_accounts_are_preserved(
         nightly_enabled=True,
     )
 
-    # 1. Explicit empty tuple must NOT fall back to invest/isa or old snapshot accounts.
     report = evaluate_runtime_freshness(
         store=store, latest=manifest, settings=settings, broker_profiles=(), now=now
     )
@@ -1677,7 +1621,6 @@ def test_explicit_empty_broker_profiles_and_disabled_accounts_are_preserved(
         assert by_id[sid].failed is False
         assert by_id[sid].counts.expected == 0
 
-    # 2. Empty desktop workspace via real broker_profiles_loader -> ().
     monkeypatch.setenv("TRADING_MAX_DESKTOP_WORKSPACE_ID", "synthetic-workspace")
     desk_repo = SettingsRepository(tmp_path / "desktop")
     try:
@@ -1696,7 +1639,6 @@ def test_explicit_empty_broker_profiles_and_disabled_accounts_are_preserved(
     finally:
         desk_repo.close()
 
-    # 3. Disabling the last configured broker account -> ().
     monkeypatch.delenv("TRADING_MAX_DESKTOP_WORKSPACE_ID", raising=False)
     repo = SettingsRepository(tmp_path / "disabled-last")
     try:
@@ -1723,7 +1665,6 @@ def test_explicit_empty_broker_profiles_and_disabled_accounts_are_preserved(
     finally:
         repo.close()
 
-    # 4. Unknown selection (None) with no snapshot retains legacy ("invest", "isa") fallback.
     legacy = evaluate_runtime_freshness(
         store=ArtifactStore(tmp_path / "legacy"),
         latest=None,
@@ -1776,7 +1717,6 @@ def test_alert_monitor_rejects_break_quote_on_reopen_and_rereads_clock_at_half_d
         pin_listing=lambda _t, _m: FakePin(),
         alerts=lambda t, _m: triggered.append(t) or [],
     )
-    # Reopened at 04:05Z; provider serves a 03:59Z observation stamped during midday break.
     clock = MutableClock(datetime(2026, 8, 3, 4, 5, tzinfo=UTC))
     quotes = SequencedQuotes(
         [{"SYN": {"price": 10.0, "currency": "USD", "asOf": "2026-08-03T03:59:00+00:00"}}]
@@ -1797,7 +1737,6 @@ def test_alert_monitor_rejects_break_quote_on_reopen_and_rereads_clock_at_half_d
     assert rej.get("lastSuccessAt") is None
     assert triggered == []
 
-    # Next interval serves a valid post-break 04:06Z quote -> accepted!
     clock.current = datetime(2026, 8, 3, 4, 11, tzinfo=UTC)
     quotes.responses = [
         {"SYN": {"price": 11.0, "currency": "USD", "asOf": "2026-08-03T04:06:00+00:00"}}
@@ -1806,7 +1745,6 @@ def test_alert_monitor_rejects_break_quote_on_reopen_and_rereads_clock_at_half_d
     assert ok["phase"] == "idle"
     assert triggered == ["SYN"]
 
-    # Black Friday 2026-11-27 early close at 18:00Z: cycle starts at 17:59:30Z, fetch ends at 18:00:10Z.
     bf_clock = MutableClock(datetime(2026, 11, 27, 17, 59, 30, tzinfo=UTC))
     bf_triggered: list[str] = []
 
@@ -1871,7 +1809,6 @@ def test_failed_watchlist_cooldown_survives_unrelated_snapshot_publish_and_group
     class SlowEmptyThenOk:
         def fetch(self, batch):
             requests.append(list(batch))
-            # Simulate retries taking 2 minutes total on the first cycle.
             clock.current += timedelta(minutes=1)
             return {}
 
@@ -1887,19 +1824,16 @@ def test_failed_watchlist_cooldown_survives_unrelated_snapshot_publish_and_group
         now=clock,
     )
     first = monitor.run_once()
-    # Finished at 15:02Z (2 attempts x 1m) -> cooldown expires at 15:17Z.
     assert first["tickerStates"]["WATCH1"]["lastAttemptAt"] == "2026-08-03T15:02:00+00:00"
     assert first["tickerStates"]["WATCH1"]["nextAttemptAt"] == "2026-08-03T15:17:00+00:00"
     assert requests == [["WATCH1"], ["WATCH1"]]
 
-    # 10m later (15:12Z), another channel publishes a new snapshot run_id -> MUST NOT bypass cooldown!
     run_id["value"] = "run-2"
     clock.current = datetime(2026, 8, 3, 15, 12, tzinfo=UTC)
     requests.clear()
     monitor.run_once()
     assert requests == []
 
-    # Adding a brand-new watchlist ticker fetches ONLY the new ticker while WATCH1 stays cooled down.
     tickers_list.append(
         SimpleNamespace(
             ticker="NEWW", exchange="NYSE", bloomberg_ticker="NEWW US Equity", held=False
@@ -1910,19 +1844,16 @@ def test_failed_watchlist_cooldown_survives_unrelated_snapshot_publish_and_group
     monitor.run_once()
     assert requests == [["NEWW"], ["NEWW"]]
 
-    # At 15:17Z (actual completion + 15m), WATCH1 is due again.
     clock.current = datetime(2026, 8, 3, 15, 17, tzinfo=UTC)
     requests.clear()
     monitor.run_once()
     assert requests == [["WATCH1"], ["WATCH1"]]
 
-    # Next trading session (Tue 2026-08-04 13:35Z) immediately resets failure cooldown on session change.
     clock.current = datetime(2026, 8, 4, 13, 35, tzinfo=UTC)
     requests.clear()
     monitor.run_once()
     assert ["NEWW", "WATCH1"] in requests
 
-    # Group clock isolation: London watchlist closed at 17:00Z while NYSE held succeeds -> watchlistUpdatedAt unchanged.
     iso_clock = MutableClock(datetime(2026, 8, 3, 17, 0, tzinfo=UTC))
     iso_monitor = AlertMonitor(
         store,  # type: ignore[arg-type]
@@ -1951,7 +1882,6 @@ def test_health_freshness_read_never_creates_or_rewrites_product_state(tmp_path:
     import hashlib
     import json
 
-    # 1. Missing watchlist.json with all sources disabled AND enabled: no files created.
     empty_root = tmp_path / "empty"
     empty_root.mkdir()
     store = ArtifactStore(empty_root)
@@ -1994,7 +1924,6 @@ def test_health_freshness_read_never_creates_or_rewrites_product_state(tmp_path:
     assert not watchlist.bootstrap_path.exists()
     assert not (empty_root / "state").exists()
 
-    # 2. Legacy v3 watchlist.json must not be migrated, updated, or bootstrap-marked on health read.
     legacy_root = tmp_path / "legacy-wl"
     app = create_app(
         Settings(
@@ -2062,7 +1991,6 @@ def test_concurrent_background_and_manual_alert_refresh_preserve_newest_quote_an
         alerts=lambda _t, _m: [],
     )
 
-    # A. Single AlertMonitor serializes concurrent background & manual run_once(force=True).
     started = threading.Event()
     release = threading.Event()
     in_flight = 0
@@ -2120,8 +2048,6 @@ def test_concurrent_background_and_manual_alert_refresh_preserve_newest_quote_an
     assert persisted_single["quotes"]["US1"]["price"] == 185.0
     assert persisted_single["lastSuccessAt"] == "2026-08-03T15:02:00+00:00"
 
-    # B. Two interleaved AlertMonitor instances sharing one LiveAlertStore: late older cycle
-    # must NOT roll back a newer cycle's quote, success time, or phase.
     shared_live = LiveAlertStore(tmp_path / "shared")
     slow_entered = threading.Event()
     slow_release = threading.Event()
@@ -2130,7 +2056,7 @@ def test_concurrent_background_and_manual_alert_refresh_preserve_newest_quote_an
         def fetch(self, _tickers):
             slow_entered.set()
             slow_release.wait(timeout=5)
-            return {}  # Even returning an empty failure late must not clobber newer success!
+            return {}
 
     old_clock = MutableClock(datetime(2026, 8, 3, 15, 0, tzinfo=UTC))
     old_monitor = AlertMonitor(
@@ -2157,7 +2083,6 @@ def test_concurrent_background_and_manual_alert_refresh_preserve_newest_quote_an
     slow_thread.start()
     assert slow_entered.wait(timeout=5)
     new_monitor.run_once(force=True)
-    # Even if wall clock advanced while slow fetch waited, cycleStartedAt (15:00 < 15:01) protects newer state.
     old_clock.current = datetime(2026, 8, 3, 15, 3, tzinfo=UTC)
     slow_release.set()
     slow_thread.join(timeout=5)
@@ -2175,7 +2100,6 @@ def test_runtime_freshness_reports_awaiting_first_run_before_first_scheduled_slo
 ) -> None:
     from services.api.trading_max_api.models import SecuritySearchResult
 
-    # Existing snapshot published at 06:30Z with OLDCO only.
     snap_at = datetime(2026, 12, 3, 6, 30, tzinfo=UTC)
     added_at = datetime(2026, 12, 3, 9, 0, tzinfo=UTC)
     before_slot = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
@@ -2248,7 +2172,6 @@ def test_runtime_freshness_reports_awaiting_first_run_before_first_scheduled_slo
         full_refresh_times=("06:30", "12:00", "17:30", "22:30"),
     )
 
-    # Before first scheduled slot (12:00Z): NEWCO is awaiting_first_run (not failed!).
     report_before = evaluate_runtime_freshness(
         store=store, latest=manifest, settings=settings, watchlist=wl, now=before_slot
     )
@@ -2263,7 +2186,6 @@ def test_runtime_freshness_reports_awaiting_first_run_before_first_scheduled_slo
         assert "awaiting_first_run" in new_line.reason_codes
         assert new_line.due_at == datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
 
-    # After 12:00Z slot passes without NEWCO succeeding: immediately flips to failed!
     report_after = evaluate_runtime_freshness(
         store=store, latest=manifest, settings=settings, watchlist=wl, now=after_slot
     )
@@ -2275,7 +2197,6 @@ def test_runtime_freshness_reports_awaiting_first_run_before_first_scheduled_slo
         assert new_line.status == "never_succeeded"
         assert new_line.failed is True
 
-    # If a failed attempt ALREADY ran before 12:00Z (at 09:15Z), report failed immediately!
     fail_at = datetime(2026, 12, 3, 9, 15, tzinfo=UTC)
     failed_market = _put_json(
         store,
@@ -2310,7 +2231,6 @@ def test_runtime_freshness_reports_awaiting_first_run_before_first_scheduled_slo
         next(line for line in mkt_failed.lines if line.key == "NEWCO").status == "never_succeeded"
     )
 
-    # Brand-new workspace with no snapshot yet uses scheduler enabled_at -> awaiting_first_run before first due.
     empty_store = ArtifactStore(tmp_path / "fresh-ws")
     live_sched = SimpleNamespace(
         enabled=True,
@@ -2373,7 +2293,6 @@ def test_held_only_security_failures_and_omissions_are_reported_across_research_
         wl.save(state)
         return wl
 
-    # Case A: Watchlist has only AAA; broker snapshot also holds HELD (equity) and HELDETF (ETF).
     root_a = tmp_path / "held-failed"
     store_a = ArtifactStore(root_a)
     broker_payload = {
@@ -2524,7 +2443,6 @@ def test_held_only_security_failures_and_omissions_are_reported_across_research_
     assert fund_a.counts.expected == 2
     assert {line.key for line in fund_a.lines} == {"AAA", "HELD"}
 
-    # Case B: HELD is still held in broker snapshot, yet completely omitted from news & technical.
     news_omitted = _put_json(
         store_a,
         key=NEWS_STATUS_KEY,
@@ -2557,7 +2475,6 @@ def test_held_only_security_failures_and_omissions_are_reported_across_research_
     assert news_b.counts.empty == 1
     assert "empty_response" in {line.key: line for line in news_b.lines}["HELD"].reason_codes
 
-    # Case C: Exited holdings (quantity=0 or removed from broker) drop out even with stale warnings.
     exited_broker = _put_json(
         store_a,
         key="account/broker_snapshot_metrics.json",
@@ -2599,8 +2516,6 @@ def test_held_only_security_failures_and_omissions_are_reported_across_research_
     assert news_c.counts.expected == 1
     assert [line.key for line in news_c.lines] == ["AAA"]
 
-    # Case D: Without any readable broker snapshot, explicit news warnings for unwatchlisted HELD
-    # are still surfaced rather than masked as fresh.
     root_d = tmp_path / "held-warning-no-broker"
     store_d = ArtifactStore(root_d)
     warn_news = store_d.immutable_artifacts.put_json(
@@ -2706,8 +2621,6 @@ def test_production_alert_entrypoints_require_live_price_and_keep_non_live_alert
     ledger = app.state.research
     client = TestClient(app)
 
-    # Without a qualified live quote, every current-alert entrypoint skips support-breach &
-    # callWall while preserving non-live alerts, matching AlertMonitor.
     default_ids = {a.alert_id for a in ledger.alerts("BE", manifest)}
     route_ids = {a["alertId"] for a in client.get("/v1/research/BE/alerts").json()}
     overview_ids = {a.alert_id for a in ledger.overview(manifest, ticker="BE").alerts}
@@ -2725,13 +2638,11 @@ def test_production_alert_entrypoints_require_live_price_and_keep_non_live_alert
         assert "BE:technical:weak" in ids
         assert "BE:portfolio:concentration" in ids
 
-    # Explicit historical snapshot query still exposes the 2025-01-01 readings when requested.
     snapshot_map = {a.alert_id: a for a in ledger.snapshot_alerts("BE", manifest)}
     assert "BE:position:support-breach" in snapshot_map
     assert snapshot_map["BE:position:support-breach"].as_of == "2025-01-01"
     assert "BE:options:callWall" in snapshot_map
 
-    # With a verified current-session live quote, the endpoint & ledger emit the live alerts.
     open_now = datetime(2026, 8, 3, 15, 5, tzinfo=UTC)
     app.state.alert_monitor.live_store._now = lambda: open_now
     app.state.alert_monitor.live_store.save(
@@ -2758,7 +2669,6 @@ def test_production_alert_entrypoints_require_live_price_and_keep_non_live_alert
     assert "BE:position:support-breach" in live_route_ids
     assert "BE:options:callWall" in live_route_ids
 
-    # Once the exchange closes, the same endpoint suppresses live-price triggers again.
     app.state.alert_monitor.live_store._now = lambda: datetime(2026, 8, 3, 21, 5, tzinfo=UTC)
     closed_route_ids = {a["alertId"] for a in client.get("/v1/research/BE/alerts").json()}
     assert "BE:position:support-breach" not in closed_route_ids
@@ -2876,7 +2786,6 @@ def test_corrupt_single_ticker_pin_listing_does_not_kill_alert_monitor_thread(
         assert monitor._thread is not None
         worker_ident = monitor._thread.ident
 
-        # Cycle 1: BAD raises ArtifactIntegrityError, GOOD still succeeds, thread stays alive.
         assert cycle_events[0].wait(timeout=5.0)
         assert monitor._thread.is_alive()
         s1 = live.load()
@@ -2888,7 +2797,6 @@ def test_corrupt_single_ticker_pin_listing_does_not_kill_alert_monitor_thread(
         assert "GOOD:position:support-breach" in s1["alerts"]
         assert "BAD:position:support-breach" not in s1["alerts"]
 
-        # Freshness report surfaces BAD's artifact_unreadable rather than hiding it.
         report = evaluate_runtime_freshness(
             store=store,
             latest=manifest,
@@ -2902,7 +2810,6 @@ def test_corrupt_single_ticker_pin_listing_does_not_kill_alert_monitor_thread(
             "artifact_unreadable" in {line.key: line for line in held_src.lines}["BAD"].reason_codes
         )
 
-        # Cycle 2: Unexpected cycle-level exception does not kill the same worker thread.
         faults["cycle_boom"] = True
         monitor._wake.set()
         assert cycle_events[1].wait(timeout=5.0)
@@ -2916,7 +2823,6 @@ def test_corrupt_single_ticker_pin_listing_does_not_kill_alert_monitor_thread(
         assert s2["lastError"] == "alert_cycle_failed"
         assert s2["quotes"]["GOOD"]["price"] == 100.0
 
-        # Cycle 3: Remove fault; the SAME worker thread recovers BAD without restart.
         faults["bad_pin"] = False
         monitor._wake.set()
         assert cycle_events[2].wait(timeout=5.0)
@@ -2969,7 +2875,6 @@ def test_xses_after_year_boundary_is_unknown_in_monitor_and_freshness(tmp_path: 
         now=lambda: jan_2027,
     )
 
-    # Even before the monitor runs, freshness must NOT suppress XSES as holiday/closed.
     pre_report = evaluate_runtime_freshness(
         store=store,
         latest=manifest,
@@ -3079,8 +2984,6 @@ def test_corrupt_per_account_performance_and_coverage_backed_research_bodies_are
     manifest = store.latest_manifest()
     assert manifest is not None
 
-    # Corrupt per-account performance, coverage-backed technical body, and news body on disk
-    # while keeping coverage.json, news_status, and fundamentals.json intact.
     store.immutable_artifacts.path_for(perf_a.artifact_id).write_bytes(b"{corrupt-perf")
     store.immutable_artifacts.path_for(tech_ref.artifact_id).write_bytes(b"{corrupt-tech")
     store.immutable_artifacts.path_for(news_body.artifact_id).write_bytes(b"{corrupt-news")
@@ -3113,13 +3016,10 @@ def test_corrupt_per_account_performance_and_coverage_backed_research_bodies_are
     assert "artifact_unreadable" in by_id["research_technical"].reason_codes
     assert by_id["research_news"].failed is True
     assert "artifact_unreadable" in by_id["research_news"].reason_codes
-    # Healthy sibling source covered by coverage.json remains fresh and verified.
     assert by_id["research_fundamentals"].status == "fresh"
     assert by_id["research_fundamentals"].failed is False
     assert read_counts["research/fundamentals.json"] == 1
 
-    # Second evaluation reuses the verified content hash for healthy fundamentals without
-    # re-reading it, while still re-checking failing artifacts (never caching failures).
     second = evaluate_runtime_freshness(
         store=store,
         latest=manifest,
@@ -3171,7 +3071,6 @@ def test_multi_instance_interleaving_preserves_newer_cycle_additions_and_removal
             },
         )
 
-    # 1) Addition interleaving: newer cycle writes AAA + BBB, late older cycle writes only AAA.
     ts_old = "2026-08-03T15:00:00+00:00"
     ts_new = "2026-08-03T15:01:00+00:00"
     a_new_s, a_new_q, a_new_al = _row("AAA", 101.0, ts_new)
@@ -3214,8 +3113,6 @@ def test_multi_instance_interleaving_preserves_newer_cycle_additions_and_removal
     assert set(after_add["alerts"]) == {"AAA:technical:weak", "BBB:technical:weak"}
     assert after_add["validQuoteCount"] == 2
 
-    # 2) Addition interleaving when newer cycle kept an older cooldown row for AAA while the
-    #    overlapping older cycle finished a newer quote for AAA: keep both BBB and AAA's update.
     ts_prior = "2026-08-03T14:50:00+00:00"
     ts_mid = "2026-08-03T15:02:00+00:00"
     ts_top = "2026-08-03T15:03:00+00:00"
@@ -3251,7 +3148,6 @@ def test_multi_instance_interleaving_preserves_newer_cycle_additions_and_removal
     assert after_mid["quotes"]["AAA"]["price"] == 105.0
     assert after_mid["quotes"]["BBB"]["price"] == 205.0
 
-    # 3) Removal interleaving: newer cycle removes BBB; late older cycle must NOT resurrect BBB.
     ts_rem_old = "2026-08-03T15:04:00+00:00"
     ts_rem_new = "2026-08-03T15:05:00+00:00"
     a_rn_s, a_rn_q, a_rn_al = _row("AAA", 110.0, ts_rem_new)
@@ -3287,7 +3183,6 @@ def test_multi_instance_interleaving_preserves_newer_cycle_additions_and_removal
     assert list(after_remove["alerts"]) == ["AAA:technical:weak"]
     assert after_remove["validQuoteCount"] == 1
 
-    # 4) Empty watchlist interleaving: newer cycle clears all tickers; older cycle stays empty.
     ts_emp_old = "2026-08-03T15:06:00+00:00"
     ts_emp_new = "2026-08-03T15:07:00+00:00"
     a_eo_s, a_eo_q, a_eo_al = _row("AAA", 111.0, ts_emp_old)
@@ -3379,12 +3274,10 @@ def test_first_due_matches_scheduler_slots_and_reports_failed_first_run_without_
         now=lambda: datetime(2026, 12, 3, 16, 0, tzinfo=UTC),
     )
 
-    # Mid-slot enrollment (16:05Z) ends at actual slot boundary 16:10Z, NOT 16:15Z.
     assert live_sched.first_due_at(datetime(2026, 12, 3, 16, 5, tzinfo=UTC)) == datetime(
         2026, 12, 3, 16, 10, tzinfo=UTC
     )
 
-    # At 16:01Z with NO failed job yet: awaiting_first_run until 16:10Z.
     at_1601 = datetime(2026, 12, 3, 16, 1, tzinfo=UTC)
     before_fail = evaluate_runtime_freshness(
         store=store,
@@ -3400,8 +3293,6 @@ def test_first_due_matches_scheduler_slots_and_reports_failed_first_run_without_
     assert "awaiting_first_run" in live_before.reason_codes
     assert live_before.lines[0].due_at == datetime(2026, 12, 3, 16, 10, tzinfo=UTC)
 
-    # Once the 16:00Z current-slot job fails at 16:01Z, report fails IMMEDIATELY (no wait to 16:10Z)
-    # and does not mutate scheduler state or trigger flow_diagnostics.
     jobs.records.append(
         _job(
             job_id="live-fail-1",
@@ -3429,8 +3320,6 @@ def test_first_due_matches_scheduler_slots_and_reports_failed_first_run_without_
     assert flow_calls["n"] == 0
     assert live_sched._consecutive_failures == 0
 
-    # Windowed scheduler enabled before open (07:30Z, window 08:00-22:00):
-    # first_due_at is exact window open 08:00Z (not 08:10Z).
     win_jobs = StubJobs()
     win_sched = IntradayScheduler(
         win_jobs,
@@ -3457,7 +3346,6 @@ def test_first_due_matches_scheduler_slots_and_reports_failed_first_run_without_
     )
     assert next(s for s in after_open_no_job.sources if s.source_id == "broker_live").failed is True
 
-    # While the 08:00Z slot job is actively running, stay awaiting_first_run until 08:10Z.
     win_jobs.records.append(
         _job(
             job_id="win-run-1",
@@ -3481,7 +3369,6 @@ def test_first_due_matches_scheduler_slots_and_reports_failed_first_run_without_
     assert running_live.failed is False
     assert "awaiting_first_run" in running_live.reason_codes
 
-    # Nightly/research and performance schedulers with no snapshot and failed first attempt.
     perf_jobs = StubJobs(
         [
             _job(
@@ -3598,7 +3485,6 @@ def test_alert_monitor_reuses_unchanged_alerts_and_recomputes_on_input_change(
         alert_calls.append(ticker)
         return orig_alerts(ticker, manifest, **kwargs)
 
-    # Preserve signature so _alerts_accepts_live_price() inspects real ResearchLedger.alerts.
     import functools
 
     ledger.alerts = functools.wraps(orig_alerts)(_counting_alerts)  # type: ignore[method-assign]
@@ -3625,7 +3511,6 @@ def test_alert_monitor_reuses_unchanged_alerts_and_recomputes_on_input_change(
         now=clock,
     )
 
-    # Poll 1 (closed): computes once and records firstSeenAt.
     s1 = monitor.run_once()
     assert s1["phase"] == "paused"
     assert len(alert_calls) == 1
@@ -3633,14 +3518,12 @@ def test_alert_monitor_reuses_unchanged_alerts_and_recomputes_on_input_change(
     assert "BE:position:support-breach" not in s1["alerts"]
     weak_first_seen = s1["alerts"]["BE:technical:weak"]["firstSeenAt"]
 
-    # Poll 2 (30s later, still closed, identical inputs): 0 calls to ledger.alerts!
     clock.current = datetime(2026, 8, 3, 21, 0, 30, tzinfo=UTC)
     s2 = monitor.run_once()
     assert len(alert_calls) == 1
     assert s2["alerts"]["BE:technical:weak"]["firstSeenAt"] == weak_first_seen
     assert "BE:position:support-breach" not in s2["alerts"]
 
-    # Poll 3 (next session open, live quote fetched): recomputes once and fires support-breach.
     clock.current = datetime(2026, 8, 4, 15, 0, tzinfo=UTC)
     s3 = monitor.run_once()
     assert len(alert_calls) == 2
@@ -3648,14 +3531,12 @@ def test_alert_monitor_reuses_unchanged_alerts_and_recomputes_on_input_change(
     assert s3["alerts"]["BE:technical:weak"]["firstSeenAt"] == weak_first_seen
     breach_first_seen = s3["alerts"]["BE:position:support-breach"]["firstSeenAt"]
 
-    # Poll 4 (30s later, open, not due, unchanged quote): 0 calls to ledger.alerts!
     clock.current = datetime(2026, 8, 4, 15, 0, 30, tzinfo=UTC)
     s4 = monitor.run_once()
     assert len(alert_calls) == 2
     assert s4["alerts"]["BE:position:support-breach"]["firstSeenAt"] == breach_first_seen
     assert s4["alerts"]["BE:technical:weak"]["firstSeenAt"] == weak_first_seen
 
-    # Poll 5 (after close many business days later, technical crosses stale threshold): recomputes!
     clock.current = datetime(2026, 8, 20, 21, 0, tzinfo=UTC)
     s5 = monitor.run_once()
     assert len(alert_calls) == 3
@@ -3663,12 +3544,10 @@ def test_alert_monitor_reuses_unchanged_alerts_and_recomputes_on_input_change(
     assert "BE:position:support-breach" not in s5["alerts"]
     assert s5["alerts"]["BE:technical:weak"]["firstSeenAt"] == weak_first_seen
 
-    # Poll 6 (30s later, same stale age): 0 additional calls!
     clock.current = datetime(2026, 8, 20, 21, 0, 30, tzinfo=UTC)
     monitor.run_once()
     assert len(alert_calls) == 3
 
-    # Poll 7 (new snapshot published): recomputes once!
     store.immutable_snapshots.publish(
         scope="research",
         source="synthetic-cache-test-2",
@@ -3773,7 +3652,6 @@ def test_cached_research_overview_and_ledger_withdraw_expired_live_alerts(
     client = TestClient(app)
     file_rev_before = app.state.alert_monitor.live_store.revision()
 
-    # Warm real HTTP caches while NYSE is open and the 15:00Z quote is valid at 15:05Z.
     direct_open = {a["alertId"] for a in client.get("/v1/research/BE/alerts").json()}
     overview_open_resp = client.get("/v1/research?ticker=BE")
     ledger_open_resp = client.get("/v1/research/BE/lens/ledger")
@@ -3787,7 +3665,6 @@ def test_cached_research_overview_and_ledger_withdraw_expired_live_alerts(
         assert "BE:options:callWall" in ids
         assert "BE:technical:weak" in ids
 
-    # 1) Cross quote max-age boundary (15:31Z, market still open) without touching disk.
     quote_clock.current = datetime(2026, 8, 3, 15, 31, tzinfo=UTC)
     assert app.state.alert_monitor.live_store.revision() == file_rev_before
     direct_aged = {a["alertId"] for a in client.get("/v1/research/BE/alerts").json()}
@@ -3801,7 +3678,6 @@ def test_cached_research_overview_and_ledger_withdraw_expired_live_alerts(
         assert "BE:portfolio:concentration" in ids
     assert ledger_aged_body["dataRevision"] != ledger_open_body["dataRevision"]
 
-    # 2) Re-warm while valid, then cross same-day session close (21:05Z) without touching disk.
     quote_clock.current = datetime(2026, 8, 3, 15, 10, tzinfo=UTC)
     assert "BE:position:support-breach" in {
         a["alertId"] for a in client.get("/v1/research?ticker=BE").json()["alerts"]
@@ -3841,7 +3717,6 @@ def test_partial_two_account_holdings_preserves_news_failure_and_matches_schedul
     now = datetime(2026, 12, 3, 15, 0, tzinfo=UTC)
     fresh_ts = (now - timedelta(minutes=15)).isoformat()
 
-    # Two broker accounts enabled (invest=A, isa=B), but only A has a readable empty positions list.
     partial_universe = resolve_scheduled_research_universe(
         watchlist_tickers=["AAA"],
         profiles=("invest", "isa"),
@@ -3849,7 +3724,6 @@ def test_partial_two_account_holdings_preserves_news_failure_and_matches_schedul
     )
     assert partial_universe.broker_known is False
 
-    # Empty accounts mapping with active profiles must also be treated as unknown holdings.
     empty_map_universe = resolve_scheduled_research_universe(
         watchlist_tickers=["AAA"],
         profiles=("invest", "isa"),
@@ -3857,7 +3731,6 @@ def test_partial_two_account_holdings_preserves_news_failure_and_matches_schedul
     )
     assert empty_map_universe.broker_known is False
 
-    # Only when every enabled account has readable positions is the holding set known.
     complete_universe = resolve_scheduled_research_universe(
         watchlist_tickers=["AAA"],
         profiles=("invest", "isa"),
@@ -3870,8 +3743,6 @@ def test_partial_two_account_holdings_preserves_news_failure_and_matches_schedul
     )
     assert complete_universe.broker_known is True
 
-    # Reviewer counterexample: invest + isa enabled, only A has known empty holdings, AAA news
-    # succeeds, status artifact records HELD fetch_error (tested both with and without warnings).
     for case_name, with_warnings in (("with-warnings", True), ("error-row-only", False)):
         root = tmp_path / case_name
         store = ArtifactStore(root)
@@ -3927,7 +3798,6 @@ def test_partial_two_account_holdings_preserves_news_failure_and_matches_schedul
         assert "HELD" in {line.key for line in news_src.lines}, case_name
         assert "fetch_error" in {line.key: line for line in news_src.lines}["HELD"].reason_codes
 
-    # Scheduler and freshness evaluator must share per-profile artifacts and equal-timestamp priority.
     parity_root = tmp_path / "parity"
     pstore = ArtifactStore(parity_root)
     canon_ref = _put_json(
@@ -4091,14 +3961,12 @@ def test_warm_content_hash_caches_detect_post_read_corruption_deletion_and_recov
     original_perf_a = perf_a_path.read_bytes()
     original_broker = broker_path.read_bytes()
 
-    # 1) Cold-cache corruption is detected immediately.
     perf_b_path.write_bytes(b"{cold-corrupt")
     assert _verify_cached_json_readable(store, manifest, refs["account/performance_b.json"]) == (
         True,
         True,
     )
 
-    # 2) Warm both caches (_VERIFIED_ARTIFACTS and _ARTIFACT_CACHE) on healthy files.
     read_counts: dict[str, int] = {}
     orig_read = store.read_json
 
@@ -4115,7 +3983,6 @@ def test_warm_content_hash_caches_detect_post_read_corruption_deletion_and_recov
         store, manifest, refs["account/broker_snapshot_metrics.json"]
     )
     assert isinstance(payload_ok, dict) and bad_ok is False
-    # Unchanged files hit cache without re-reading disk.
     assert _verify_cached_json_readable(store, manifest, refs["account/performance_a.json"]) == (
         True,
         False,
@@ -4126,7 +3993,6 @@ def test_warm_content_hash_caches_detect_post_read_corruption_deletion_and_recov
     assert read_counts["account/performance_a.json"] == 1
     assert read_counts["account/broker_snapshot_metrics.json"] == 1
 
-    # 3) Corrupt both files after warming: caches must NOT mask the corruption.
     perf_a_path.write_bytes(b"{corrupt-after-warm")
     broker_path.write_bytes(b"{corrupt-broker-after-warm")
     with pytest.raises(ArtifactIntegrityError):
@@ -4155,7 +4021,6 @@ def test_warm_content_hash_caches_detect_post_read_corruption_deletion_and_recov
     assert "artifact_unreadable" in corrupt_by_id["performance"].reason_codes
     assert "artifact_unreadable" in corrupt_by_id["broker_live"].reason_codes
 
-    # 4) Delete after recovery & warm: caches must detect missing files on disk.
     perf_a_path.write_bytes(original_perf_a)
     broker_path.write_bytes(original_broker)
     assert _verify_cached_json_readable(store, manifest, refs["account/performance_a.json"]) == (
@@ -4176,7 +4041,6 @@ def test_warm_content_hash_caches_detect_post_read_corruption_deletion_and_recov
         False,
     )
 
-    # 5) Restore valid bytes: both helpers and runtime report recover cleanly and re-cache.
     perf_a_path.write_bytes(original_perf_a)
     broker_path.write_bytes(original_broker)
     recovered_report = evaluate_runtime_freshness(
@@ -4384,9 +4248,7 @@ store.merge_save(payload)
         "alerts": {},
     }
 
-    # Forward commit order: 16:00 (asOf=16:03) commits first, 16:01/16:05 (asOf=16:02) commits second.
     forward = _run_pair(tmp_path / "fwd", round_1600_fresh_1603, round_1601_delayed_1602)
-    # Reverse commit order: 16:01/16:05 (asOf=16:02) commits first, 16:00 (asOf=16:03) commits second.
     reverse = _run_pair(tmp_path / "rev", round_1601_delayed_1602, round_1600_fresh_1603)
 
     for label, result in (("forward", forward), ("reverse", reverse)):
@@ -4468,7 +4330,6 @@ def test_same_slot_failure_before_account_enrollment_is_not_attributed_to_new_ac
     store = ArtifactStore(tmp_path)
     settings = Settings(data_root=tmp_path, intraday_enabled=True)
 
-    # At 16:09Z with no snapshot: invest gets the 16:01Z failure, ISA (enrolled 16:08Z) does NOT.
     report = evaluate_runtime_freshness(
         store=store,
         latest=None,
@@ -4492,7 +4353,6 @@ def test_same_slot_failure_before_account_enrollment_is_not_attributed_to_new_ac
     assert lines["isa"].last_attempt_at is None
     assert lines["isa"].due_at == t_1610
 
-    # Also check when querying ISA alone.
     isa_only = evaluate_runtime_freshness(
         store=store,
         latest=None,
@@ -4507,8 +4367,6 @@ def test_same_slot_failure_before_account_enrollment_is_not_attributed_to_new_ac
     assert isa_src.failed is False
     assert isa_src.lines[0].last_attempt_at is None
 
-    # A job that started before ISA was added (16:00:05Z) and failed after (16:08:30Z) still
-    # resolved its active profiles before ISA existed, so it is not attributed to ISA either.
     jobs.records = [
         failed_1600_job.model_copy(
             update={"job_id": "slot-1600-slow-fail", "finished_at": t_1608 + timedelta(seconds=30)}
@@ -4532,8 +4390,6 @@ def test_same_slot_failure_before_account_enrollment_is_not_attributed_to_new_ac
     assert slow_lines["isa"].failed is False
     assert slow_lines["isa"].last_attempt_at is None
 
-    # A job started AFTER ISA joined (16:10:02Z) that fails at 16:11Z IS attributed to ISA,
-    # unless the job explicitly scopes profiles to another account.
     jobs.records = [
         SimpleNamespace(
             job_id="slot-1610-invest-only",
@@ -4858,9 +4714,6 @@ monitor.run_once()
                     proc.wait(timeout=5)
         return live.load(), run1_id, run2_id, r1_cand, r2_cand
 
-    # 1) Reviewer's exact liquidation counterexample (two OS processes, both commit orders):
-    #    run-1 holds BE (support=180, quote 170@16:03 -> support-breach);
-    #    run-2 cleared BE (held=False, quote 190@16:02 -> no alert).
     for label, first_is_r1 in (("forward", True), ("reverse", False)):
         result, _r1, r2, r1_cand, r2_cand = _run_monitor_pair(
             tmp_path / f"liq-{label}",
@@ -4884,7 +4737,6 @@ monitor.run_once()
         assert result["activeAlertCount"] == 0, label
         assert result["validQuoteCount"] == 1, label
 
-    # 2) Support lowered (held=True in both: 180 -> 160, retained 170@16:03 is now above support).
     for label, first_is_r1 in (("forward", True), ("reverse", False)):
         result, _r1, r2, r1_cand, r2_cand = _run_monitor_pair(
             tmp_path / f"sup-down-{label}",
@@ -4903,8 +4755,6 @@ monitor.run_once()
         assert "BE:position:support-breach" not in result["alerts"], label
         assert result["activeAlertCount"] == 0, label
 
-    # 3) Support raised (held=True in both: 160 -> 180; neither round fired alone, but re-evaluation
-    #    of run-2 with retained 170@16:03 must emit BE:position:support-breach referencing $180).
     for label, first_is_r1 in (("forward", True), ("reverse", False)):
         result, _r1, r2, r1_cand, r2_cand = _run_monitor_pair(
             tmp_path / f"sup-up-{label}",
@@ -4925,8 +4775,6 @@ monitor.run_once()
         assert "180" in result["alerts"]["BE:position:support-breach"]["message"], label
         assert result["activeAlertCount"] == 1, label
 
-    # 4) Direct LiveAlertStore.merge_save across two OS processes without snapshot files on disk:
-    #    unverified live alert is withdrawn, alertEvalKey cleared, no side-effect dirs created.
     def _payload(
         run_id: str,
         *,
@@ -5104,8 +4952,6 @@ store.merge_save(payload)
         assert not (run_dir / "logs").exists(), label
         assert not (run_dir / "state" / "watchlist.json").exists(), label
 
-    # 5) Direct LiveAlertStore.merge_save WITH real snapshots on disk re-evaluates raised support
-    #    in both commit orders without creating or mutating watchlist.json.
     for label, first_is_r1 in (("forward", True), ("reverse", False)):
         run_dir = tmp_path / f"direct-disk-{label}"
         art_store = ArtifactStore(run_dir)
@@ -5144,8 +4990,6 @@ store.merge_save(payload)
         assert merged["activeAlertCount"] == 1, label
         assert not (run_dir / "state" / "watchlist.json").exists(), label
 
-    # 6) Cooldown overtake cross-snapshot merge (run-2 kept 15:50 cooldown row with held=False,
-    #    run-1 refreshed 170@16:03 with held=True and breach alert): both orders stay clean.
     ts_1550 = "2026-08-03T15:50:00+00:00"
     cd_r2 = _payload(
         "run-2",

@@ -15,8 +15,6 @@ import { PERIOD_MONEY_LABELS } from "../money-readings";
 type Words = readonly [en: string, zh: string];
 const word = (words: Words, locale: Locale) => words[locale === "en" ? 0 : 1];
 
-// Only fields with a known unit can be selected. The model supplies neither
-// the metric label nor any surrounding words. New tool schemas extend this table.
 const labels: Record<string, Words> = {
   total_value_gbp: ["Portfolio value", "账户总值"], cash_gbp: ["Cash", "现金"],
   invested_gbp: ["Invested value", "投资市值"], realized_pnl_gbp: ["Realised P&L", "已实现盈亏"],
@@ -42,7 +40,6 @@ const statusWords: Record<string, Words> = {
   ok: ["Data available", "数据可用"], partial: ["Limited coverage", "覆盖不完整"],
   unavailable: ["Data unavailable", "数据不可用"], not_applicable: ["Not applicable", "不适用"],
 };
-// Dataset and state identifiers published by the data_freshness tool.
 const freshnessDatasets: Record<string, Words> = {
   market: ["Market data", "行情"], technical: ["Technical data", "技术指标"],
   fundamentals: ["Fundamentals", "基本面"], financials: ["Financial statements", "财务报表"],
@@ -88,7 +85,6 @@ function resolveField(output: Json, pointer: string): ToolField | null {
     const parent = object(data.window_benchmarks), field = benchmark[1];
     return Object.hasOwn(parent,field) ? {data,parent,group:"window_benchmarks",field,value:parent[field]} : null;
   }
-  // The supported paths cover a summary, a typed subobject and a published row.
   const match = /^\/data\/(?:([a-z_]+)\/(?:(0|[1-9]\d{0,4})\/)?)?([a-z_]+)$/.exec(pointer);
   if (!match) return null;
   const [, group, index, field] = match;
@@ -143,7 +139,6 @@ export function calendarObservation(ref: Evidence, output: Json, pointer: string
   const title = str(row[locale === "zh" ? "title_zh" : "title_en"]);
   if (!day || !title || !row.evidence_id) return null;
   const ticker = str(row.ticker);
-  // A selected historical date is the published day. A selected instant uses the reader's time zone.
   let start = day;
   if (historical && field.field === "local_date") start = calendarDate(row.local_date);
   else if (!(historical && field.field === "date") && dateText(row.instant)) {
@@ -180,7 +175,6 @@ export function calendarObservation(ref: Evidence, output: Json, pointer: string
     source = historicalSources[args.event];
     if (row.source_url) args.url = str(row.source_url);
     if (args.event === "own_trade") {
-      // Review groups fills by the UTC ledger weekday, even when the reader sees another date.
       args.date = tradingDay(str(row.instant) || dateText(day), "UTC") ?? "";
       args.scope = str(row.account) || str(output.scope);
       args.ticker = ticker;
@@ -247,7 +241,6 @@ function formatField(tool: string, row: NonNullable<ReturnType<typeof resolveFie
   return display ? [word(labels[field], locale), display] : null;
 }
 
-/** Every displayed word of a factual line comes from trusted copy or the cited output. */
 export function renderToolField(tool: string, output: Json, pointer: string, locale: Locale, timeZone: string, research?: ResearchFigure | null) {
   const status = str(output.status);
   if (!Object.hasOwn(statusWords, status)) return null;
@@ -291,7 +284,6 @@ export function renderToolField(tool: string, output: Json, pointer: string, loc
   const daily = tool === "daily_returns" || tool === "selected_daily";
   let coverageText = limited || parent.status === "partial" ? limitedText : "";
   if (daily && row.group === "window_benchmarks" && start && end) {
-    // The tool publishes a window benchmark only when both selected closes are priced.
     coverageText = word(["both endpoint prices observed", "已观测到两个端点价格"], locale);
   } else if (daily && (field === "window_twr_fraction" || datedItem) && typeof observed === "number" && typeof total === "number") {
     coverageText = observed < total

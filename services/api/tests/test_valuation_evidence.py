@@ -242,7 +242,7 @@ def _desk(store, issuer, request):
     app.include_router(router)
     app.state.store = store
     app.state.research = ResearchLedger(store, WatchlistStore(store.data_root))
-    app.state.research_journal = SimpleNamespace()  # Any journal access fails.
+    app.state.research_journal = SimpleNamespace()
     body = request.model_dump(mode="json", exclude={"citations"})
     with TestClient(app) as client:
         response = client.post(f"/v2/research/{issuer.ticker}/valuation-preview", json=body)
@@ -328,7 +328,6 @@ def test_frozen_replay_matches_full_desk_worksheet(tmp_path, issuer, horizon):
         assert basis.basis.revenue == 5000
         assert "cross-currency-stored-share-basis" in evaluated.warnings
 
-    # No store is passed for replay, and every projected number and hash is identical.
     restored = FrozenValuationEvidence.model_validate_json(frozen.model_dump_json())
     assert ValuationEvidenceTools(binding, restored).evaluate_valuation(request) == evaluated
 
@@ -507,7 +506,6 @@ def test_exact_listing_and_point_in_time_source_guards(tmp_path):
         or row.state == "missing"
         for row in tools.get_operating_evidence().items
     )
-    # Match the injected date, not "2099": evidence IDs are hex digests and may contain those digits.
     assert "2099-01-01" not in tools.get_operating_evidence().model_dump_json()
 
 
@@ -583,7 +581,6 @@ def test_estimate_history_is_read_only_and_revisions_match_currency_period_and_c
         ]
     )
 
-    # SQLite read marks in shared memory are volatile coordination bytes.
     def durable_bytes():
         return {
             path: path.read_bytes()
@@ -648,7 +645,6 @@ def test_batch_and_frozen_limits(tmp_path):
     with pytest.raises(EvidenceLimitError, match="batch budget"):
         tools.get_operating_evidence()
 
-    # Worksheet rows also count; repeated evaluations cannot bypass the budget.
     tools = ValuationEvidenceTools(binding, frozen)
     for _ in range(MAX_BATCH_ROWS // 55):
         assert tools.evaluate_valuation(_request(horizon=10)).state == "available"
@@ -656,7 +652,6 @@ def test_batch_and_frozen_limits(tmp_path):
         tools.evaluate_valuation(_request(horizon=10))
 
     tools = ValuationEvidenceTools(binding, frozen)
-    # Use the empty catalog to exercise the call-count cap independently of bytes.
     empty = frozen.model_copy(update={"rows": ()})
     tools = ValuationEvidenceTools(binding, empty)
     for _ in range(MAX_BATCH_CALLS):
@@ -835,7 +830,6 @@ def test_retained_ordinary_snapshot_upgrades_without_republishing(
     from services.api.trading_max_api.valuation_assumptions import ValuationAssumptionsStore
 
     def legacy(batches):
-        # A pre-share-unit snapshot can already contain the public reference catalog.
         batches["reference/security_master.json"] = {
             "records": [
                 {
@@ -871,7 +865,6 @@ def test_retained_ordinary_snapshot_upgrades_without_republishing(
             },
         )
         if not has_batch_price:
-            # The previous desk could price a retained worksheet from its five inputs.
             for field in ("source", "method", "model_status", "ev5"):
                 row.pop(field)
 
@@ -1096,8 +1089,6 @@ def test_residual_period_and_roe_ignore_revenue_in_batch_desk_and_evidence(
     store = ArtifactStore(tmp_path)
     binding = _publish(store, issuer, inject=inject)
     period = "annual:2024-12-31" if incomplete_latest else "ttm:2025-12-31"
-    # Published scenario values for these annual and TTM fixtures, before changing
-    # the order of operations to sum discounted dividends and the terminal price.
     assert result["valueRange"] == pytest.approx(
         {"bear": 4.053558499297, "base": 5.903231421315, "bull": 8.181772476508}, abs=1e-12
     )
@@ -1215,7 +1206,6 @@ def test_retained_share_basis_needs_positive_listing_evidence(
     app.state.research = ResearchLedger(store, WatchlistStore(tmp_path))
     app.state.research_journal = ResearchJournalStore(tmp_path)
     app.state.valuation_assumptions = ValuationAssumptionsStore(tmp_path)
-    # Annual FCF 200, discounted at 10% with a 10x exit, values the company at 2000.
     inputs = {
         "revenueCagr": 0,
         "targetFcfMargin": 0.05,
@@ -1308,7 +1298,6 @@ def test_catalog_share_type_requires_the_quoted_listing(
             row = batches["research/valuation.json"]["rows"][0]
             row["assumptions"].pop("shareUnitVenue")
             if reader.startswith("published"):
-                # The previous batch could persist the permissive catalog decision.
                 row["assumptions"].update(
                     family="cash-flow", shareUnit="ordinary", listing=issuer.listing
                 )
@@ -1432,8 +1421,6 @@ def test_nasdaq_operating_mic_and_listing_tier_share_one_unit(
         if reader == "batch":
             batch.update(_batch_row(batches, issuer, security_master=catalog))
         else:
-            # Earlier batches recorded the operating MIC for every Nasdaq tier, so
-            # it does not say which listing the stored unit belonged to.
             batches["research/valuation.json"]["rows"][0]["assumptions"].update(
                 family="cash-flow", shareUnit="ordinary", listing="US:SYNM", shareUnitVenue="XNAS"
             )
@@ -1447,7 +1434,6 @@ def test_nasdaq_operating_mic_and_listing_tier_share_one_unit(
             assert batch["ev5"] > 0
             assert batch["assumptions"]["shareUnit"] == "ordinary"
             assert batch["assumptions"]["sharesOutstanding"] == expected_shares
-            # The batch records the observed tier, or the operating MIC when only it was quoted.
             assert batch["assumptions"]["shareUnitVenue"] == (
                 "XNGS" if quote_venue == "NasdaqGS" else "XNAS"
             )

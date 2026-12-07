@@ -25,17 +25,8 @@ import { seasonalityBenchmarkQuery } from "./research-queries";
 import { useRouteState } from "./route-state";
 import { MultiPicker, SelectPicker } from "./picker";
 
-/** Fewer observations than this make a month's average unreliable. */
 const THIN_SAMPLE = 5;
 
-/**
- * The latest selected year leads in cobalt; earlier years use ink and grey, solid then dashed.
- * A benchmark path is thin and broken in its year's colour, except that the latest year's benchmark
- * uses the neutral comparison colour: cobalt belongs to the instrument's own line. Ink and grey
- * repeat across years, so each benchmark year also takes its own pattern (dotted, dash-dot,
- * dash-dot-dot): no two benchmark paths, and no benchmark and year path, draw alike in either scheme.
- * Legend, hover dot and reading key share the stroke.
- */
 const YEAR_LINES = [
   { colour: "brand", dashed: false, width: 2 },
   { colour: "text", dashed: false, width: 1.3 },
@@ -56,7 +47,6 @@ export function seasonStroke(colours: ChartColours, year: number, benchmark = fa
     dash,
   };
 }
-/** A year's change on a calendar day: its own close, or the close before a weekend or holiday. */
 export function changeOnDay(points: Array<[number, number | null]>, day: number) {
   let found: number | null = null;
   for (const [at, value] of points) {
@@ -171,7 +161,6 @@ export function Seasonality({ data, revision, printing }: {
     (Date.parse("2000-" + day + "T00:00:00Z") -
       Date.parse("2000-01-01T00:00:00Z")) /
     86400000;
-  // The selected years in their chosen order (latest first), then any benchmark paths.
   const pathLines = [
     ...paths.filter((year) => yearPaths[year] != null).map((year, index) => ({ name: year, year: index, benchmark: false, points: objects(yearPaths[year]) })),
     ...Object.entries(benchmarkPaths).map(([year, points]) => ({
@@ -185,11 +174,9 @@ export function Seasonality({ data, revision, printing }: {
   const key = (index: number): ReadingKey => {
     const line = pathLines[index];
     const stroke = seasonStroke(colours, line.year, line.benchmark);
-    // A benchmark path keys its own pattern, an earlier year dashed; the key draws the same stroke.
     return stroke.dash ? { colour: stroke.colour, dash: stroke.dash } : { colour: stroke.colour, dashed: stroke.type !== "solid" || undefined };
   };
   const dayLabel = (day: number) => formatDate(new Date(Date.UTC(2000, 0, 1 + day)), locale, { month: "short", day: "numeric", timeZone: "UTC" });
-  // Every year reads at the same calendar day, so the reading opens wherever the pointer or keys rest.
   const seasonReadout: ChartReadout = {
     positions: [...new Set(pathLines.flatMap((line) => line.series.map(([day]) => day)))].toSorted((a, b) => a - b),
     read: (day) => {
@@ -311,7 +298,6 @@ export function Seasonality({ data, revision, printing }: {
                 <strong className="block text-[15px] font-semibold tabular-nums">
                   {percent(row[measure as keyof typeof row], true, 1)}
                 </strong>
-                {/* Only a thin sample needs its count. */}
                 {(numeric(row.observations) ?? 0) < THIN_SAMPLE && (
                   <small className="mx-thin-sample mt-1 block text-warning">n={number(row.observations, 0)}</small>
                 )}
@@ -454,7 +440,6 @@ export function Seasonality({ data, revision, printing }: {
   );
 }
 
-/** One tab stop for the matrix; arrows move between the native table's buttons. */
 function SeasonalityMatrix({ years, months, cells, onMonth }: {
   years: number[];
   months: string[];
@@ -543,7 +528,6 @@ function YearPathRecords({ label, lines }: {
 }) {
   const t = useCopy();
   const { locale } = useLocale();
-  // The exact-records listing keeps its original order: own years, then benchmark years.
   const ordered = lines.toSorted((a, b) => Number(a.benchmark) - Number(b.benchmark) ||
     a.name.localeCompare(b.name));
   const rows = ordered.flatMap(({ name, points }) => points.map((point) => ({

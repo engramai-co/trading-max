@@ -189,8 +189,6 @@ class _CheckedTransport(httpx2.AsyncBaseTransport):
             if event.endswith((".send_request_headers.started", ".send_request_body.started")):
                 self.check()
 
-        # A pooled request can wait for a socket after admission. Check again as
-        # httpcore starts writing its credential headers and its model payload.
         self.check()
         request.extensions["trace"] = trace
         try:
@@ -250,23 +248,17 @@ class _ModelTransport(httpx2.AsyncBaseTransport):
             raise httpx2.UnsupportedProtocol("model endpoint does not match the approved origin")
         if self._no_key or self._provider == "anthropic":
             request.headers.pop("authorization", None)
-        # Do not inherit OpenAI SDK organization/project routing from the environment.
         for header in ("openai-organization", "openai-project"):
             request.headers.pop(header, None)
         if self._provider == "openai-codex":
             for header in ("session-id", "thread-id", "x-client-request-id"):
                 request.headers.pop(header, None)
 
-        # The framework retries only opening a response. It does not consume
-        # a successful SSE stream, and the single-use OAuth grant bypasses it.
         if refresh:
             return await self._transport.handle_async_request(request)
         try:
             return await self._retrying.handle_async_request(request)
         except httpx2.HTTPStatusError as exc:
-            # The retry framework closes rejected responses before retrying.
-            # Give the SDK a status response without reopening its body or
-            # carrying upstream diagnostics across the product boundary.
             return httpx2.Response(
                 exc.response.status_code,
                 json={"error": {"message": "model request rejected"}},
@@ -284,8 +276,6 @@ class _ModelTransport(httpx2.AsyncBaseTransport):
 class _OpenRouterProvider(OpenRouterProvider):
     @staticmethod
     def model_profile(model_name: str):
-        # Profiles are optional hints. Let the gateway resolve a saved alias
-        # even if the SDK cannot infer a provider prefix from the alias itself.
         return OpenRouterProvider.model_profile(
             model_name if "/" in model_name else f"unlisted/{model_name}"
         )
@@ -309,8 +299,6 @@ class _DeepSeekChatModel(OpenAIChatModel):
 
 class _CodexModel(OpenAICodexModel):
     def _prepare_responses_settings(self, messages, model_settings):
-        # Agent histories contain a conversation ID. Codex uses it for cache
-        # affinity by default; Trading Max sends complete, independent requests.
         return model_settings
 
 
@@ -321,16 +309,12 @@ class _CodexProvider(OpenAICodexProvider):
         return super()._is_stale()
 
     async def _refresh_if_stale(self) -> None:
-        # Legacy login refresh fails before inference rather than spending a
-        # request with an expired key if the grant fails.
         if self._is_stale():
             async with self._refresh_lock:
                 if self._is_stale():
                     await self._refresh_locked()
 
     async def _refresh_for_401(self, revision_used: int, *, refresh_failures: int) -> None:
-        # Pi refreshed on expiry only. A rejected live credential reports an
-        # auth failure without replaying the prompt or spending its refresh token.
         raise ProviderError(provider=self.name, code="provider_auth_failed")
 
     async def _refresh_grant(
@@ -345,8 +329,6 @@ class _CodexProvider(OpenAICodexProvider):
                 expires = jwt_exp.timestamp() * 1000
             else:
                 raise ProviderError(provider=self.name, code="provider_auth_failed")
-            # Device-flow responses carry the account on the access JWT.
-            # This is routing metadata, not a signature/authentication check.
             claims = jwt_claims(refreshed.access_token, _ACCESS_CLAIMS)
             account_id = claims.auth.chatgpt_account_id if claims and claims.auth else None
             return TimedCodexCredentials(
@@ -363,8 +345,6 @@ class _CodexProvider(OpenAICodexProvider):
         if (lock := getattr(source, "refresh_lock", None)) is None:
             await super()._refresh_locked()
             return
-        # The SDK's process-local lock cannot serialize the read/grant/save
-        # transaction across the API and worker. Re-read the store inside its lock.
         async with lock():
             await super()._refresh_locked()
 
@@ -441,7 +421,6 @@ def _make_model(
             model = OpenRouterModel(model_name, provider=provider)
         elif name == "openai":
             provider = OpenAIProvider(openai_client=sdk)
-            # GPT-6 and GPT-6.2 use Pydantic AI's built-in model profiles so 6.2 never receives effort "none".
             model = _ResponsesModel(
                 model_name,
                 provider=provider,
@@ -472,9 +451,6 @@ def _make_model(
             model_cls = _DeepSeekChatModel if name in {"deepseek", "opencode"} else OpenAIChatModel
             model = model_cls(model_name, provider=provider, profile=profile)
 
-    # The provider otherwise treats a supplied client as externally owned.
-    # Keep its normal Model/Agent context-manager lifetime, with our safe factory
-    # also used when the SDK reopens a closed client.
     provider._own_http_client = client
     provider._http_client_factory = make_client
     if name == "openai-codex":

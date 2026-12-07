@@ -2,7 +2,6 @@ import { filingLabel } from "./market-terms";
 
 type Copy = (zh: string, en: string) => string;
 
-/** SEC EDGAR form descriptions as research shows them. */
 const descriptions = new Map<string, string>([
   ["periodic financial reports", "定期财务报告"],
   ["corporate changes & voting matters", "公司变更与投票事项"],
@@ -24,7 +23,6 @@ const forms = new Map<string, string>([
   ["S-8", "员工股权计划注册"],
 ]);
 
-/** "10-Q · 季报" in Chinese; the provider's own description in English. */
 export function filingTitle(form: string, title: string, t: Copy) {
   const code = form.trim();
   const named = filingLabel(code, t);

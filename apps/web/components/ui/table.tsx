@@ -39,8 +39,6 @@ function Table({
     const table = tableRef.current
     if (!scrollport || !table || !label) return
 
-    // Safari 16.4 has native sticky cells and scrolling. Its overlay scrollbar
-    // can be hidden at rest, so keep the edge cues in sync there as well.
     const needsCueFallback = !CSS.supports("container-type", "scroll-state")
     function syncOverflow() {
       if (!scrollport) return
@@ -71,7 +69,6 @@ function Table({
       if (focusFrame !== undefined) cancelAnimationFrame(focusFrame)
       focusFrame = requestAnimationFrame(() => {
         if (document.activeElement !== control) return
-        // Native focus scrolling cannot see the sibling painted over this cell.
         const frozen = firstCell.getBoundingClientRect()
         const focused = control.getBoundingClientRect()
         const rtl = getComputedStyle(scrollport).direction === "rtl"
@@ -113,7 +110,6 @@ function Table({
         const amountWidth = valueText.getBoundingClientRect().width
         const labelPadding = parseFloat(getComputedStyle(heading).paddingInlineStart)
         const amountPadding = parseFloat(getComputedStyle(amount).paddingInlineEnd)
-        // Leave room for the amount when it reaches the far edge of the scrollport.
         row.style.setProperty("--tm-table-footer-label-width",
           Math.max(0, width - amountWidth - labelPadding - amountPadding - 8) + "px")
       }
@@ -130,8 +126,6 @@ function Table({
     const header = tableRef.current?.tHead
     if (!stickyHeader || !scrollport || !header) return
 
-    // The horizontal scroller is the header's nearest scroll container.
-    // Translate the native header within this table as the page scrolls.
     let frame: number | undefined
     const update = () => {
       frame = undefined

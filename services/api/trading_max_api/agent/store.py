@@ -25,8 +25,6 @@ from trading_max.infrastructure import SqliteDatabase
 
 _RECORD = TypeAdapter(ConversationRecord)
 _ENTRY = TypeAdapter(ConversationEntry)
-# Keep the 1.97.2 (Pydantic AI 2.68.0) on-disk JSON contract on writes;
-# reads continue to validate both legacy and newer payloads via the SDK.
 _RECORD_EXCLUDE: Any = {
     "title": True,
     "metadata": True,
@@ -275,8 +273,6 @@ class SqliteConversationStore(ConversationStore):
         if not rows:
             raise KeyError(head_id)
         if (limit is None or len(rows) < limit) and rows[0]["parent_id"] is not None:
-            # The chain stopped at an entry whose parent is gone: report it as missing,
-            # exactly as one read_entry() call per entry would.
             raise KeyError(rows[0]["parent_id"])
         return [_ENTRY.validate_json(row["entry_json"]) for row in rows]
 

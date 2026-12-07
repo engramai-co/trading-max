@@ -208,7 +208,6 @@ test.describe("390px touch viewport at 200% text", () => {
       }));
       await expect.poll(fit).toEqual(Array(6).fill(true));
 
-      // Give the fixed dock extra inline space to test its cap independently of engine-specific overflow.
       await page.addStyleTag({ content: ".mx-mobile-dock { inset-inline-end: -120px; }" });
       await expect(menu).toBeVisible();
       await expect.poll(fit).toEqual(Array(6).fill(true));

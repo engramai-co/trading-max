@@ -102,7 +102,6 @@ def _gbp_benchmark_series(
         equity_sessions = cal.sessions_in_range(days[0], days[-1])
 
     def final_observations(observed, due):
-        # Keeping each due date in the index prevents a carry across a missing close.
         indexed = observed.reindex(observed.index.union(due).sort_values())
         return indexed.reindex(days, method="ffill")
 
@@ -180,7 +179,6 @@ class MarketResearchService:
                 continue
             try:
                 result = self.options_loader(ticker, ticker, spot)
-                # A USD listing must never inherit another currency's option marks.
                 if (
                     result.ticker != ticker
                     or result.yf_ticker != ticker
@@ -206,7 +204,6 @@ class MarketResearchService:
         if not universe:
             raise MarketDataError("technical research requires at least one ticker")
 
-        # Relative-performance inputs can fail independently of listing prices.
         sectors = (
             [
                 spec.symbol
@@ -293,7 +290,6 @@ class MarketResearchService:
                         adr=adr,
                     )
                 )
-                # Option quotes use the latest genuine price, independent of completed-day studies.
                 spot = float(frame["Close"].iloc[-1])
                 if include_options and not fund:
                     try:

@@ -56,19 +56,15 @@ describe("next earnings date", () => {
   });
   it("drops a report once its day has ended in New York, not at UTC midnight", () => {
     const lens = { nextEarningsDate: "2026-11-04", context: { quote: { timezone: "America/New_York" } } };
-    // 19:30 on 4 November in New York is already 5 November in UTC.
     expect(nextEarningsDate(lens, new Date("2026-11-05T00:30:00Z"))).toBe("2026-11-04");
     expect(nextEarningsDate(lens, new Date("2026-11-05T04:59:00Z"))).toBe("2026-11-04");
-    // Midnight in New York: the report has passed, whatever the service said.
     expect(nextEarningsDate(lens, new Date("2026-11-05T05:00:00Z"))).toBeNull();
-    // Older services' fallback reads the same exchange date.
     const events = {
       context: lens.context,
       analyst: { earningsEvents: [{ date: "2026-11-04" }, { date: "2027-02-04" }] },
     };
     expect(nextEarningsDate(events, new Date("2026-11-05T04:59:00Z"))).toBe("2026-11-04");
     expect(nextEarningsDate(events, new Date("2026-11-05T05:00:00Z"))).toBe("2027-02-04");
-    // Without the exchange's zone, UTC's date decides.
     expect(nextEarningsDate({ nextEarningsDate: "2026-11-04" }, new Date("2026-11-05T00:30:00Z")))
       .toBeNull();
   });

@@ -19,7 +19,6 @@ import {
   type TileMeasure,
 } from "./tile-layout";
 
-/** Space between sectors, the sector name strip (one or two lines), and the inset of a sector's tiles. */
 const GAP = 3;
 const HEAD = 34;
 const HEAD_NARROW = 52;
@@ -30,22 +29,18 @@ export function groupName(group: Pick<SectorGroup, "name" | "nameZh">, kind: Sec
   return kind === "themes" ? (locale === "zh" && group.nameZh ? group.nameZh : group.name) : industryName(group.name, locale);
 }
 
-/** ±0.05% counts as unchanged, inclusive, with room for floating-point error — the server's band. */
 export function changeTone(change: number | null | undefined) {
   return change == null || Math.abs(change) <= FLAT_BAND ? "flat" : change > 0 ? "up" : "down";
 }
 
-/** Hong Kong and Korean codes are numbers; a company name reads better on a tile. */
 function memberLabel(member: { symbol: string; name: string } | undefined) {
   if (!member) return "";
   const symbol = displaySymbol(member.symbol);
   return /^\d/.test(symbol) ? issuerName(member.name) : symbol;
 }
 
-/** Rough rendered width: CJK glyphs are square, Latin ones a little over half as wide. */
 export const textWidth = estimateTextWidth;
 
-/** Tile fill: the gain or loss hue mixed into the neutral ground by the size of the move. */
 function fill(change: number | null | undefined, scheme: "light" | "dark"): CSSProperties {
   return { "--mx-heat-mix": heatMix(change, scheme) } as CSSProperties;
 }
@@ -67,8 +62,6 @@ export function SectorMap({ groups, kind, selected, onSelect, label, flat = fals
 }) {
   const map = useRef<HTMLDivElement>(null);
   const { size, measure, budgets } = useMeasuredBox(map);
-  // Lay out one gap wider and taller than the map, then trim each block's far
-  // edges: inner seams are one gap wide and the outer blocks meet the frame.
   const tiles = useMemo(
     () => (size ? squarify(groups.map((group) => ({ key: group.key, weight: group.weight })), { x: 0, y: 0, w: size.w + GAP, h: size.h + GAP }) : []),
     [groups, size],
@@ -79,7 +72,6 @@ export function SectorMap({ groups, kind, selected, onSelect, label, flat = fals
     const direction = ARROWS[event.key];
     if (!direction) return;
     const next = neighbour(tiles, key, direction);
-    // Preserve native viewport scrolling when no neighbour exists in the pressed direction.
     if (!next) return;
     event.preventDefault();
     onSelect(next);
@@ -144,7 +136,6 @@ function SectorBlock({ tile, group, kind, selected, onSelect, onKeyDown, measure
   const change = flat && group.change == null ? t("无报价", "No quote") : formatDeltaPercent(group.change, locale, 2);
   const changeShort = flat && group.change == null ? change : formatDeltaPercent(group.change, locale, 1);
   const roomy = width >= 104 && height >= 76;
-  // A narrow roomy sector stacks its name over its move rather than truncating the name away.
   const narrow = roomy && width < 168;
   const compactFit = !roomy
     ? fitTileLabel({
@@ -171,13 +162,10 @@ function SectorBlock({ tile, group, kind, selected, onSelect, onKeyDown, measure
     showChange && visibleChange !== change
       ? `${name} ${visibleChange}` + (locale === "zh" ? `（${change}）` : ` (${change})`)
       : `${name} ${change}`;
-  // The top-three streak joins the strip only where it fits whole at the rendered chip size.
   const chip = group.streak >= 2 ? (locale === "zh" ? `连 ${group.streak} 日前三` : `Top 3 · ${group.streak}d`) : "";
   const { showChip, nameFits: roomyNameFits } = roomy
     ? fitRoomySectorHeader({ name, change, chip, width, narrow, measure, budgets })
     : { showChip: false, nameFits: false };
-  // Industry groups need the security master; until a member is classified the
-  // sector shows its companies instead, as themes always do.
   const byMember = kind === "themes" || group.subgroups.length === 0;
   const items = byMember
     ? group.members.map((member) => ({ key: member.symbol, weight: member.weight }))
@@ -191,12 +179,10 @@ function SectorBlock({ tile, group, kind, selected, onSelect, onKeyDown, measure
     flat ? null : locale === "zh" ? `上涨 ${breadth.up} 只，下跌 ${breadth.down} 只` : `${breadth.up} up, ${breadth.down} down`,
     group.streak < 2 ? null : locale === "zh" ? `连续 ${group.streak} 日前三` : `top three for ${group.streak} sessions`,
   ].filter(Boolean).join(t("，", ", "));
-  // Blocks too small for the full label still answer on hover and focus with all three layers.
   const complete = !flat && roomy && roomyNameFits && (showChip || !chip);
   const surfaceOnBlock = !roomy || flat;
   const headTier = compactFit?.tier ?? "roomy";
   return (
-    // The block's own description (its breadth and streak) stays linked; the tooltip adds no second one.
     <Tip
       describes={false}
       disabled={complete}

@@ -13,11 +13,6 @@ const LOOPBACK_ENTRIES = Object.freeze([
   Object.freeze({ host: "[::1]", port: null }),
 ]);
 
-/**
- * Parse a strict TCP port string ("1".."65535", no leading zeros or whitespace).
- * @param {string | undefined | null} raw
- * @returns {string | null}
- */
 export function parsePort(raw) {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
@@ -26,11 +21,6 @@ export function parsePort(raw) {
   return Number.isInteger(value) && value >= 1 && value <= 65535 ? String(value) : null;
 }
 
-/**
- * Parse a strict dotted-decimal IPv4 address (no leading zeros, octal, or short forms).
- * @param {string} raw
- * @returns {string | null}
- */
 export function parseIpv4(raw) {
   if (typeof raw !== "string") return null;
   const parts = raw.split(".");
@@ -42,11 +32,6 @@ export function parseIpv4(raw) {
   return parts.join(".");
 }
 
-/**
- * Parse and RFC-5952-canonicalize an unbracketed IPv6 literal (no zone IDs).
- * @param {string} raw
- * @returns {string | null}
- */
 export function parseIpv6Inner(raw) {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim().toLowerCase();
@@ -75,12 +60,6 @@ export function parseIpv6Inner(raw) {
   }
 }
 
-/**
- * Parse a lowercase DNS hostname with an optional single trailing dot.
- * Rejects leading/repeated dots, numeric TLDs/IPv4 aliases, and empty labels.
- * @param {string} raw
- * @returns {string | null}
- */
 function parseDnsHostname(raw) {
   if (typeof raw !== "string") return null;
   const lowered = raw.toLowerCase();
@@ -96,7 +75,6 @@ function parseDnsHostname(raw) {
   if (!labels.every((label) => DNS_LABEL_PATTERN.test(label))) {
     return null;
   }
-  // Reject numeric TLDs / integer IPs (including IPv4 with trailing dot).
   if (/^[0-9]+$/.test(labels[labels.length - 1])) {
     return null;
   }
@@ -111,12 +89,6 @@ function parseDnsHostname(raw) {
   return stripped;
 }
 
-/**
- * Parse a strict HTTP authority (`hostname`, `hostname:port`, `[ipv6]`, or `[ipv6]:port`).
- * Trailing dots on DNS hostnames are normalized away for allowlist comparison.
- * @param {string | symbol | undefined | null} raw
- * @returns {{ host: string; port: string | null; kind: "ipv4" | "ipv6" | "dns"; canonical: string } | null}
- */
 export function parseAuthority(raw) {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
@@ -152,7 +124,6 @@ export function parseAuthority(raw) {
   const firstColon = lowered.indexOf(":");
   const lastColon = lowered.lastIndexOf(":");
   if (firstColon !== lastColon) {
-    // Unbracketed IPv6 or multiple colons are invalid in an HTTP Host authority.
     return null;
   }
 
@@ -184,13 +155,6 @@ export function parseAuthority(raw) {
   };
 }
 
-/**
- * Parse an allowlist entry from tailnet discovery or TRADING_MAX_ALLOWED_HOSTS.
- * Accepts DNS names (with or without trailing dot or port), IPv4 (with optional port),
- * bare IPv6 literals, or bracketed IPv6 (with optional port).
- * @param {string | undefined | null} raw
- * @returns {{ host: string; port: string | null } | null}
- */
 export function parseAllowedHostEntry(raw) {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
@@ -203,11 +167,6 @@ export function parseAllowedHostEntry(raw) {
   return parsed ? { host: parsed.host, port: parsed.port } : null;
 }
 
-/**
- * Parse a comma-separated list of allowed host entries.
- * @param {string | undefined | null} raw
- * @returns {{ entries: Array<{ host: string; port: string | null }>; invalid: string[] }}
- */
 function parseHostList(raw) {
   if (typeof raw !== "string" || !raw.trim()) {
     return { entries: [], invalid: [] };
@@ -227,20 +186,6 @@ function parseHostList(raw) {
   return { entries, invalid };
 }
 
-/**
- * Parse and validate discovered Tailnet hosts. Complete discovery requires at
- * least one valid DNS name, one IPv4 address, and one IPv6 address, with no
- * invalid entries or ports.
- * @param {string | undefined | null} raw
- * @returns {{
- *   entries: Array<{ host: string; port: null }>;
- *   invalid: string[];
- *   hasDns: boolean;
- *   hasIpv4: boolean;
- *   hasIpv6: boolean;
- *   complete: boolean;
- * }}
- */
 function parseTailnetHostList(raw) {
   if (typeof raw !== "string" || !raw.trim()) {
     return { entries: [], invalid: [], hasDns: false, hasIpv4: false, hasIpv6: false, complete: false };
@@ -283,13 +228,6 @@ function parseTailnetHostList(raw) {
   };
 }
 
-/**
- * Inspect an HTTP/1.x request-target for origin-form, OPTIONS *, or absolute-URI form.
- * Rejects protocol-relative targets (`//...`), backslashes, userinfo, and non-HTTP(S) schemes.
- * @param {string | undefined | null} rawUrl
- * @param {string} [method]
- * @returns {{ ok: true; authority: ReturnType<typeof parseAuthority>; normalizedPath: string | null } | { ok: false }}
- */
 export function parseRequestTarget(rawUrl, method = "GET") {
   if (typeof rawUrl !== "string" || !rawUrl || CONTROL_OR_SPACE_CHARS.test(rawUrl)) {
     return { ok: false };
@@ -346,11 +284,6 @@ export function parseRequestTarget(rawUrl, method = "GET") {
   return { ok: true, authority, normalizedPath };
 }
 
-/**
- * Return true when running under the desktop App supervisor or desktop runtime mode.
- * @param {Record<string, string | undefined>} [env]
- * @returns {boolean}
- */
 export function isDesktopMode(env = process.env) {
   if ((env.TRADING_MAX_DESKTOP_SUPERVISOR_PID ?? "").trim()) {
     return true;
@@ -359,33 +292,12 @@ export function isDesktopMode(env = process.env) {
   return tradingMaxEnv === "desktop-preview" || tradingMaxEnv === "desktop-local";
 }
 
-/**
- * Return true when a parsed authority matches any entry in the allowlist.
- * @param {{ host: string; port: string | null }} parsed
- * @param {ReadonlyArray<{ host: string; port: string | null }>} entries
- * @returns {boolean}
- */
 export function isHostAllowed(parsed, entries) {
   return entries.some(
     (entry) => entry.host === parsed.host && (entry.port === null || entry.port === parsed.port),
   );
 }
 
-/**
- * Resolve the effective Host allowlist policy from environment variables.
- * In personal_tailnet mode, if tailnet identity discovery failed, Tailscale is
- * not Running, or the discovered set (DNSName + IPv4 + IPv6) is incomplete or
- * invalid, enforcement fails open (allowing all hosts) with a clear warning
- * regardless of whether TRADING_MAX_ALLOWED_HOSTS is set, so remote phone/browser
- * access is never locked out.
- * @param {Record<string, string | undefined>} [env]
- * @returns {{
- *   enforced: boolean;
- *   mode: string;
- *   entries: Array<{ host: string; port: string | null }>;
- *   warning: string | null;
- * }}
- */
 export function resolveHostPolicy(env = process.env) {
   const extra = parseHostList(env.TRADING_MAX_ALLOWED_HOSTS);
   const warnings = [];
@@ -462,20 +374,6 @@ export function resolveHostPolicy(env = process.env) {
   };
 }
 
-/**
- * Evaluate an incoming HTTP request's Host header and optional raw request-target
- * against the resolved host allowlist policy.
- * @param {{
- *   method?: string;
- *   rawUrl?: string | null;
- *   hostHeader: string | symbol | undefined | null;
- *   policy: ReturnType<typeof resolveHostPolicy>;
- * }} input
- * @returns {
- *   | { allowed: true; enforced: boolean; normalizedPath: string | null }
- *   | { allowed: false; status: 403; code: "host_not_allowed" | "connect_not_allowed"; message: string }
- * }
- */
 export function evaluateHostRequest(input) {
   const method = (input.method || "GET").toUpperCase();
   if (method === "CONNECT") {

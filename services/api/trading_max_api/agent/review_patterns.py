@@ -63,16 +63,12 @@ def _summarise(read, scopes, accounts, evidence, args):
         falls = [move for move in moves if (_number(move.get("change")) or 0) < 0]
         if not rows and not falls:
             continue
-        # Basket flags are sparse. The list of unpriced members also records
-        # that the account was checked, including when no basket was found.
         if isinstance(account.get("unpriced_basket_buys"), list) or any(
             isinstance(row.get("basket_buy"), bool) for row in purchases
         ):
             coverage["basket_buy"].add(code)
         if any(isinstance(row.get("before_earnings"), bool) for row in purchases):
             coverage["before_earnings"].add(code)
-        # A complete habit-era journal can establish a zero. Earlier journals
-        # supply individual qualifying falls, even without hypothetical outcomes.
         if falls or (
             account.get("calculation_version") in HABIT_CALCULATIONS
             and journal.get("coverage") == "complete"

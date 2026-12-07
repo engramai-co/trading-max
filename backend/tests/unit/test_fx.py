@@ -91,8 +91,6 @@ def test_incomplete_daily_candle_cannot_become_evidence_after_offline_restart(
             {"Close": [1.25, 9]}, index=pd.to_datetime(["2026-01-05", "2026-01-06"])
         )
 
-    # Query the resolver directly: replacing the module clock deliberately
-    # changes datetime identity but not the helper's chronological behavior.
     resolver = HistoricalFxResolver(tmp_path, history_loader=history)
     assert resolver("USD", Clock.current).native_per_gbp == Decimal("1.25")
     cached = json.loads(next(tmp_path.glob("*.json")).read_text())
@@ -106,8 +104,6 @@ def test_incomplete_daily_candle_cannot_become_evidence_after_offline_restart(
     quote = restarted("USD", Clock.current)
     assert quote.native_per_gbp == Decimal("1.25")
     assert quote.observed_at == datetime(2026, 1, 6, tzinfo=UTC)
-    # A long-running worker also refreshes after the UTC day changes; it does
-    # not require a process restart to acquire the newly completed close.
     updated = resolver("USD", Clock.current)
     assert updated.native_per_gbp == 9
     assert updated.observed_at == datetime(2026, 1, 7, tzinfo=UTC)

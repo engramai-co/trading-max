@@ -21,7 +21,6 @@ type SettingsDrafts = {
 
 const DraftContext = createContext<SettingsDrafts | null>(null);
 
-/** The parent provider is keyed by workspace scope. All entries live only in this document. */
 export function SettingsDraftProvider({ children }: { children: ReactNode }) {
   const { locale } = useLocale();
   const [preferences, setPreferences] = useState<PreferencesDraft>();
@@ -29,7 +28,6 @@ export function SettingsDraftProvider({ children }: { children: ReactNode }) {
   const [language, setLanguage] = useState<LanguageEdit>();
   const [cfdFile, setCfdFile] = useState<File | null>(null);
 
-  // A shell language change supersedes the Settings preview, including while Settings is away.
   if (language && language.selected !== locale) setLanguage(undefined);
 
   const dirty = Boolean(preferences || routing || language || cfdFile);

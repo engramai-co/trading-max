@@ -191,8 +191,6 @@ def parse_filing(content: str, *, url: str, filed_at: str, form: str) -> dict[st
         except ValueError:
             pass
     if not doc_end:
-        # Some annual filings omit a visible DEI end-date fact. The fiscal-focus
-        # fact's XBRL context still explicitly identifies the reporting period.
         focus = document_facts.get("documentfiscalyearfocus", {})
         doc_end = parser.contexts.get(str(focus.get("contextref")), {}).get("enddate", "")
     version = hashlib.sha256(content.encode()).hexdigest()
@@ -347,8 +345,6 @@ def parse_filing(content: str, *, url: str, filed_at: str, form: str) -> dict[st
         total = totals.get((segment["periodStart"], segment["periodEnd"], segment["currency"]))
         segment["reportedTotal"] = total
         segment["share"] = segment["value"] / total if total and total > 0 else None
-    # Do not stack a standard product subtotal with its reported components.
-    # A subtotal is removed only when multiple issuer products reconcile to it.
     for identity, segment in list(segments.items()):
         if segment["member"] != "us-gaap:ProductMember":
             continue
@@ -465,7 +461,7 @@ class ResearchEvidenceProvider:
             path = self.root / (hashlib.sha256(url.encode()).hexdigest() + ".html")
             if path.is_file():
                 with suppress(OSError):
-                    os.utime(path, None)  # Immutable document recency, not result-cache TTL.
+                    os.utime(path, None)
                 return self._read_cache(path)
             with self.document_slots:
                 response = httpx.get(
@@ -514,8 +510,6 @@ class ResearchEvidenceProvider:
         return self.parsed_filings.get_or_compute(key, load)
 
     def _filings(self, selected: list[dict[str, Any]]) -> list[dict[str, Any] | Exception | None]:
-        # Bound external requests, keep provider order for deterministic merging,
-        # and retain each failure independently rather than dropping other filings.
         def read(filing):
             try:
                 return self._filing(filing)
@@ -589,7 +583,6 @@ class ResearchEvidenceProvider:
                         segment["axis"],
                         segment["currency"],
                     )
-                    # Newest filed restatement wins in this snapshot only.
                     if (
                         identity not in segments
                         or segments[identity]["publishedAt"] < segment["publishedAt"]
@@ -623,13 +616,9 @@ class ResearchEvidenceProvider:
             result["status"]["filings"] = {"state": "available" if filings else "missing"}
         except Exception as exc:
             result["status"]["filings"] = {"state": "missing", "reason": type(exc).__name__}
-        # The same Yahoo history supports both lenses. SEC coverage is independent
-        # of Yahoo's filing feed and is computed only during research publication.
         us_candidate = SYMBOL.fullmatch(ticker) is not None
         if releases or us_candidate:
             try:
-                # A request started during the session may include a partial bar
-                # even if the later SEC requests finish after the close.
                 history_requested_at = datetime.now(UTC)
                 history = proxy.history(period="10y", auto_adjust=False, actions=True)
                 metadata = proxy.get_history_metadata() or {}
@@ -654,8 +643,6 @@ class ResearchEvidenceProvider:
                     )
 
                     release_currency, divisor = major_quote_unit(code or "")
-                    # Yahoo Close is split-adjusted. Restore the historical share
-                    # basis for the existing filing-date observations.
                     rows = []
                     future_splits = 1.0
                     for bar in reversed(bars):

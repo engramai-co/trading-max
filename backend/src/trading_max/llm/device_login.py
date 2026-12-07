@@ -9,7 +9,6 @@ PI_ROOT = Path(__file__).resolve().parents[1] / "synthesis" / "_pi"
 
 def node_executable() -> str:
     """Return the bundled or foreground Node executable."""
-    # Production pins Node next to its release; foreground development uses PATH.
     for parent in Path(__file__).resolve().parents:
         pinned = parent / ".node-runtime" / "node"
         if pinned.is_file():

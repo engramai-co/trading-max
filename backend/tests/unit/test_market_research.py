@@ -108,7 +108,7 @@ def test_benchmark_waits_for_both_final_closes(monkeypatch, clock, expected):
         index = ["2026-11-25", "2026-11-27"]
         close = [100, 200]
         if symbol == "GBPUSD=X":
-            index.insert(1, "2026-11-26")  # Genuine FX-only weekday.
+            index.insert(1, "2026-11-26")
             close = [2, 2, 4]
         tail = pd.DataFrame(
             {

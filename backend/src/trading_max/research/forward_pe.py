@@ -57,8 +57,6 @@ def _weighted_eps(row: EstimateObservation, day: date) -> float | None:
         return None
     fiscal_year = (fy2.period_end - fy1.period_end).days
     remaining = (fy1.period_end - day).days
-    # Exclude stale 0y periods and non-adjacent fiscal years, including
-    # transition stub years. Allow ordinary 52/53-week fiscal calendars.
     if not 350 <= fiscal_year <= 380 or not 0 <= remaining <= fiscal_year:
         return None
     weight = remaining / fiscal_year
@@ -77,8 +75,6 @@ def _reading(row: EstimateObservation, day: date) -> ForwardPePoint:
         if eps > 0 and price is not None:
             pe = number(price / eps)
     else:
-        # This is Yahoo's reported ratio. Its forward horizon can differ
-        # from our NTM estimate, and the raw forwardEps has no documented unit.
         vendor = number(row.forward_pe)
         if vendor is not None and vendor > 0:
             pe, eps, source = vendor, number(row.forward_eps), "yahoo-forward-pe"
@@ -108,8 +104,6 @@ def forward_pe_history(
     if not points:
         return None
     latest = points[-1]
-    # Vendor and derived readings need not use the same horizon. Compare the
-    # latest observation only to historical readings on its own basis.
     samples = [
         point.pe for point in points if point.source == latest.source and point.pe is not None
     ]

@@ -38,7 +38,6 @@ describe("evidence notices", () => {
   it("settles only the evidence a comparison of the same version shows", () => {
     const keys = notice.items.map((item) => item.key);
     expect(shownEvidence(notice, { modelId: "saved-version", evidenceKeys: keys })).toEqual(notice);
-    // A comparison made before newer evidence arrived does not settle it.
     const older = shownEvidence(notice, { modelId: "saved-version", evidenceKeys: [keys[0], "statements:ttm:2026-06-30"] });
     expect(older?.items.map((item) => item.key)).toEqual([keys[0]]);
     expect(shownEvidence(notice, { modelId: "saved-version", evidenceKeys: ["statements:ttm:2026-06-30"] })).toBeUndefined();
@@ -50,10 +49,8 @@ describe("evidence notices", () => {
   it("compares again on opening only when the comparison predates evidence its notice names", () => {
     const keys = notice.items.map((item) => item.key);
     expect(predatesNotice({ modelId: "saved-version", evidenceKeys: keys }, notice)).toBe(false);
-    // Made before the consensus moved, the comparison does not show that move.
     expect(predatesNotice({ modelId: "saved-version", evidenceKeys: keys.slice(0, 2) }, notice)).toBe(true);
     expect(predatesNotice({ modelId: "saved-version" }, notice)).toBe(true);
-    // Nothing to compare again for: no notice, no comparison yet, or another version's notice.
     expect(predatesNotice({ modelId: "saved-version", evidenceKeys: [] }, undefined)).toBe(false);
     expect(predatesNotice(undefined, notice)).toBe(false);
     expect(predatesNotice({ modelId: "another-version", evidenceKeys: [] }, notice)).toBe(false);

@@ -43,17 +43,12 @@ def _daily(series: SparkSeries | None, now: datetime) -> dict[date, float]:
 def _official_closes(
     intraday: SparkSeries | None, daily: SparkSeries | None, now: datetime, reference: Reference
 ) -> dict[date, float]:
-    # Today's daily bar can still be an indicative level. Earlier bars on the
-    # reference clock are settled; an absent daily series (e.g. Real Estate)
-    # can corroborate closes using the feed's carried official marks.
     lower = reference.start.astimezone(MSCI_ZONE).date()
     settled = {day: value for day, value in _daily(daily, now).items() if day <= lower}
     for day, (at, value) in benchmark_closes(intraday, daily, now).items():
         if at <= reference.as_of and day <= reference.date:
             settled.setdefault(day, value)
     if reference.phase == "completed" and reference.date not in settled:
-        # A daily bar corroborates the published closing level when the
-        # same index mark is observed near the Global closing boundary.
         close = _daily(daily, now).get(reference.date)
         if close and any(
             abs(value - close) <= 0.0005 and reference.as_of - MAX_LAG <= at <= reference.as_of
@@ -136,9 +131,6 @@ def read_global_sectors(
     ranks: dict[str, list[int | None]] = {}
     if reference:
         symbols = [spec.symbol for spec in WORLD_INDUSTRY_INDICES if spec.symbol]
-        # For live groups a dated prior daily mark is sufficient; all sectors
-        # need daily observations for the rank strip. The same batched
-        # five-minute feed covers both the live and last completed session.
         daily, intraday = {}, {}
         try:
             daily = prices.daily(symbols)
@@ -157,9 +149,6 @@ def read_global_sectors(
             ),
             default=reference.start,
         )
-        # Yahoo's spark stream drops the carried marks. Use chart only for
-        # the exceptional series with no dated daily history (Real Estate
-        # and Semiconductors). Sector ranks need six completed closes.
         for spec in WORLD_INDUSTRY_INDICES:
             symbol = spec.symbol
             if not symbol or symbol not in intraday or len(_daily(daily.get(symbol), now)) >= 7:

@@ -33,20 +33,14 @@ import {
   useMeasuredBox,
 } from "./tile-layout";
 
-/** Seam between blocks. */
 const GAP = 3;
 
-/**
- * A tile as a block in whole pixels. The frame is one gap wider and taller than the map and each block gives up one
- * gap, so seams are one gap wide and the outer blocks meet the frame.
- */
 function box(tile: Tile): Tile {
   const x = Math.round(tile.x);
   const y = Math.round(tile.y);
   return { key: tile.key, x, y, w: Math.max(0, Math.round(tile.x + tile.w) - x - GAP), h: Math.max(0, Math.round(tile.y + tile.h) - y - GAP) };
 }
 
-/** Brokers' short sector names, for blocks too small for the full one; the full name stays in the label. */
 const SHORT: Record<string, [string, string]> = {
   "10": ["能源", "Energy"],
   "15": ["材料", "Materials"],
@@ -60,14 +54,8 @@ const SHORT: Record<string, [string, string]> = {
   "55": ["公用", "Utilities"],
   "60": ["地产", "Real estate"],
 };
-/** English abbreviations for the smallest blocks; the Chinese short names already fit. */
 const TINY: Record<string, string> = { "15": "Matl.", "55": "Util.", "60": "R. est." };
-/**
- * Proportions the map is laid out at before it is scaled to its own. Each keeps every area true to its weight but
- * closes the rows elsewhere, so the smallest sectors land in different shapes; the standard layout comes first.
- */
 const ASPECTS = [1, 0.9, 1.1, 0.8, 1.25, 0.7, 1.4, 0.65, 1.5, 0.6, 1.6, 0.55, 1.8];
-/** Moves the layout is chosen for, so a quote refresh never moves a block: the figures shown fit the chosen shapes. */
 const SAMPLE_MOVE = { full: "+0.00%", rounded: "+0.0%" };
 
 type OverviewMarket = SectorMarketCode | "global";
@@ -87,10 +75,8 @@ const MARKET_NAMES: Record<string, [string, string]> = {
   au: ["澳股", "Australia"],
 };
 
-/** The reader's market for this card, kept in the browser; the US until they choose another. */
 const MARKET_KEY = "mx-overview-market";
 const marketListeners = new Set<() => void>();
-// A choice the browser would not store still holds for the session.
 let unsaved: string | null = null;
 function subscribeMarket(listener: () => void) {
   marketListeners.add(listener);
@@ -111,9 +97,7 @@ function chooseMarket(value: OverviewMarket) {
   unsaved = value;
   try {
     window.localStorage.setItem(MARKET_KEY, value);
-  } catch {
-    // Private windows keep the choice until the tab closes.
-  }
+  } catch {}
   for (const listener of marketListeners) listener();
 }
 function selectedOverviewMarket(stored: string | null): OverviewMarket {
@@ -128,18 +112,12 @@ export function retryOverviewMarket(client: QueryClient) {
   return client.refetchQueries({ queryKey, exact: true, type: "active" }, { cancelRefetch: false });
 }
 
-/** Null until the browser has been read, so the first request is already the chosen market's. */
 function useOverviewMarket() {
   const stored = useSyncExternalStore<string | null | undefined>(subscribeMarket, readMarket, () => undefined);
   const market = stored === undefined ? null : selectedOverviewMarket(stored);
   return [market, chooseMarket] as const;
 }
 
-/**
- * Today's sectors on the overview, the US unless the reader picks another market: one flat block per GICS sector,
- * area by index weight and a wash by the session's move. The board is the Markets page's own answer, so opening a
- * block reuses it. Global shows the markets themselves as a block world map.
- */
 function useOverviewSectors(market: SectorMarketCode | null) {
   return useQuery({
     queryKey: overviewSectorsKey(market),
@@ -178,7 +156,6 @@ export function OverviewSectors({ online, sharedRecovery = false }: { online: bo
       <DropdownMenuContent aria-label={t("选择市场", "Choose market")}>
         {(["global", ...SECTOR_MARKETS] as OverviewMarket[]).map((value) => (
           <DropdownMenuItem key={value} aria-current={value === market ? "true" : undefined} onClick={() => {
-            // The global and single-market panels own separate trigger elements.
             restoreMarketFocus.current = value !== market && (value === "global" || market === "global");
             choose(value);
           }}>
@@ -206,7 +183,6 @@ const sectorPanel = cn(
   "[&>.mx-panel-heading]:flex-row [&>.mx-panel-heading]:flex-wrap [&>.mx-panel-heading]:items-center phone:[&>.mx-panel-heading]:mb-[20px] phone:[&>.mx-panel-heading]:gap-[12px]",
 );
 
-// In the shared row, the loading panel can stretch to a taller history reservation.
 const pendingSectorPanel = cn(
   "mx-overview-sectors-pending [block-size:var(--mx-overview-sectors-size,auto)] tablet:[block-size:auto] tablet:[min-block-size:var(--mx-overview-sectors-size,0px)]",
   "[&>.mx-loading]:flex-auto",
@@ -231,7 +207,6 @@ function SectorPanel({ market, title, picker, online, sharedRecovery }: {
   const unavailable = t("板块行情暂不可用", "Sector quotes unavailable");
   const data = query.data;
   const board = data?.board?.market === market ? data.board : null;
-  // An answer missing its parts shows the empty board rather than breaking the overview.
   const status = data?.markets?.find((item) => item.market === market);
   const groups = board?.groupings?.find((grouping) => grouping.kind === "gics")?.groups ?? [];
   const clock = status && board && (
@@ -276,11 +251,6 @@ function SectorPanel({ market, title, picker, online, sharedRecovery }: {
   );
 }
 
-/**
- * The global card: one block per market, washed by its main index's move today. With dated ACWI weights a mouse gets
- * the markets as a map by their share of the world index, the rest of the world as one neutral block, like the sector
- * map; phones and touch get equal blocks by share. Without weights the blocks sit roughly where each market lies.
- */
 const WORLD: Record<WorldMarket, { at: [number, number]; name: [string, string]; short: string }> = {
   ca: { at: [1, 1], name: ["加拿大", "Canada"], short: "CA" },
   us: { at: [1, 2], name: ["美国", "US"], short: "US" },
@@ -295,7 +265,6 @@ const WORLD: Record<WorldMarket, { at: [number, number]; name: [string, string];
   tw: { at: [7, 2], name: ["台湾", "Taiwan"], short: "TW" },
   au: { at: [7, 3], name: ["澳洲", "Australia"], short: "AU" },
 };
-/** Phones list the same blocks in reading order, west to east. */
 const WORLD_ORDER: WorldMarket[] = ["us", "ca", "uk", "eu", "ch", "cn", "in", "jp", "kr", "hk", "tw", "au"];
 type WorldMove = GlobalMarketContribution["markets"][number];
 type WorldKey = WorldMarket | "other";
@@ -314,7 +283,6 @@ function GlobalPanel({ title, picker, online, sharedRecovery }: {
   const answer = query.data;
   const markets = (answer?.markets ?? []).filter((item) => item.market in WORLD);
   const weighted = markets.some((item) => (item.weight ?? 0) > 0);
-  // The map leaves no ocean corner, so the world index moves to the heading beside the clock.
   const mapped = Boolean(fine && !phone && weighted);
   return (
     <Panel
@@ -372,13 +340,11 @@ function GlobalStamp({ answer }: { answer: GlobalMarketContribution }) {
   const { locale, timeZone } = useLocale();
   const stamp = answer.asOf;
   if (!stamp) return null;
-  // Kept quotes from before a restart or a provider limit carry their own time, said plainly.
   if (answer.pricesStale) return (
     <Tag tone="warn">{t("报价未更新 · ", "Quotes haven’t updated · ") + formatDateTime(stamp, locale, timeZone)}</Tag>
   );
   const phase = answer.phase === "completed" ? t("已收盘", "Closed") : answer.phase === "live" ? t("盘中", "Open") : null;
   const time = formatDate(stamp, locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone });
-  // A finished day is named by its MSCI date; the publication clock belongs to the next day in Europe and Asia.
   const closedDay = answer.phase === "completed" ? answer.referenceDate : null;
   return (
     <div className={sectorClockClass}>
@@ -390,7 +356,6 @@ function GlobalStamp({ answer }: { answer: GlobalMarketContribution }) {
   );
 }
 
-/** A market's move as its block shows it: closed markets say so, a missing reading is a dash. */
 function worldChange(item: Pick<WorldMove, "move" | "notOpen">, locale: Parameters<typeof formatDeltaPercent>[1], digits: number,
   t: (zh: string, en: string) => string) {
   if (item.notOpen) return t("未开盘", "Not open");
@@ -404,7 +369,6 @@ function WorldBlocks({ markets, acwiMove, label, weighted }: {
   const { locale } = useLocale();
   const scheme = useComputedColorScheme("dark");
   const total = formatDeltaPercent(acwiMove, locale, 2);
-  // With weights, phones read the blocks by share, the largest first.
   const order = weighted
     ? markets.toSorted((a, b) => (b.weight ?? 0) - (a.weight ?? 0) || WORLD_ORDER.indexOf(a.market) - WORLD_ORDER.indexOf(b.market))
       .map((item) => item.market)
@@ -426,7 +390,6 @@ function WorldBlocks({ markets, acwiMove, label, weighted }: {
           order: order.indexOf(market),
         } as CSSProperties;
         return (
-          // China's block shows a short name, so its full name and move also show on hover and focus.
           <Tip key={market} disabled={market !== "cn"} describes={false}
             label={<TipLines name={globalMarketReading(market, full, locale)} figures={[change]} />}>
           <Link href={"/sectors?market=" + market}
@@ -435,7 +398,6 @@ function WorldBlocks({ markets, acwiMove, label, weighted }: {
             data-tone={idle ? undefined : changeTone(move)} data-idle={idle ? "" : undefined}
             aria-label={reading}>
             <span className="mx-overview-sector-name truncate text-[13px] font-semibold leading-[18px]">{locale === "zh" ? full : place.short}</span>
-            {/* A narrow card rounds to one decimal; the accessible name keeps both. */}
             <span className={cn("mx-overview-sector-change truncate tabular-nums", idle ? "text-xs font-medium leading-[18px] text-muted-foreground" : "text-[13px] font-semibold leading-[18px]")}>
               {idle ? change : <>
                 <span className="mx-overview-world-full phone:[@container(max-width:430px)]:hidden">{change}</span>
@@ -454,10 +416,6 @@ function WorldBlocks({ markets, acwiMove, label, weighted }: {
   );
 }
 
-/**
- * The markets by their share of MSCI ACWI, laid out like the sector map: small blocks finish their labels on hover,
- * and the rest of the world closes the map as one neutral block.
- */
 function WorldMap({ markets, other, label }: { markets: WorldMove[]; other: number; label: string }) {
   const t = useCopy();
   const { locale } = useLocale();
@@ -479,7 +437,6 @@ function WorldMap({ markets, other, label }: { markets: WorldMove[]; other: numb
     { key: "other" as WorldKey, weight: other },
   ], [markets, other]);
   const weights = items.map((item) => item.key + ":" + item.weight.toFixed(5)).join(",");
-  // The layout whose blocks keep the most of their labels, as the sector map chooses its own.
   const tiles = useMemo(() => {
     if (!size) return [];
     let best: { tiles: Tile<WorldKey>[]; lost: number } | null = null;
@@ -504,7 +461,6 @@ function WorldMap({ markets, other, label }: { markets: WorldMove[]; other: numb
       if (lost === 0) break;
     }
     return best?.tiles ?? [];
-    // The weights string stands for the items: a refresh that only changes moves keeps the layout.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [weights, size, measure, budgets, names]);
   const byMarket = new Map(markets.map((item) => [item.market as WorldKey, item]));
@@ -532,7 +488,6 @@ function WorldMap({ markets, other, label }: { markets: WorldMove[]; other: numb
           ? `${reading}，占比 ${percent(share, false, 1)}`
           : `${reading}, ${percent(share, false, 1)} of ACWI`;
         const style = { left, top, width, height, "--mx-heat-mix": heatMix(idle ? null : item!.move, scheme) } as CSSProperties;
-        // The tooltip repeats the accessible name in two lines, so it does not also describe the link.
         return (
           <Tip key={key} label={<TipLines name={globalMarketReading(key, name, locale)} figures={[change, percent(share, false, 1)]} />} describes={false}>
             <Link href={key === "other" ? "/sectors" : "/sectors?market=" + key}
@@ -563,16 +518,10 @@ function WorldMap({ markets, other, label }: { markets: WorldMove[]; other: numb
   );
 }
 
-/** A two-line tooltip: the full name, then the move and weight. */
 function TipLines({ name, figures }: { name: string; figures: Array<string | null | undefined> }) {
   return <span className="mx-tooltip-stack grid gap-px [&>span:first-child]:font-semibold"><span>{name}</span><span>{figures.filter(Boolean).join(" · ")}</span></span>;
 }
 
-/**
- * A mouse gets the weighted map, whose small blocks finish their labels on hover. Phones and touch get one equal
- * block per sector instead, each large enough to tap and to carry its whole move. Stylesheets choose between them
- * too, so neither shows before the pointer is known.
- */
 function SectorBoard({ groups, market, label }: { groups: SectorGroup[]; market: SectorMarketCode; label: string }) {
   const t = useCopy();
   const fine = useFinePointer();
@@ -585,7 +534,6 @@ function SectorBoard({ groups, market, label }: { groups: SectorGroup[]; market:
   );
 }
 
-/** The accessible name of a sector block: its full name and two-decimal move, whatever the block shows. */
 function useSpoken() {
   const { locale } = useLocale();
   return (group: SectorGroup) => groupName(group, "gics", locale) + " " + formatDeltaPercent(group.change, locale, 2);
@@ -597,14 +545,12 @@ function SectorMap({ groups, market, label }: { groups: SectorGroup[]; market: S
   const spoken = useSpoken();
   const map = useRef<HTMLDivElement>(null);
   const { size, measure, budgets } = useMeasuredBox(map);
-  // Each sector's names. The layout depends on these, the weights and the size only.
   const names = useCallback((group: SectorGroup) => {
     const full = groupName(group, "gics", locale);
     const short = SHORT[group.key]?.[locale === "zh" ? 0 : 1] ?? full;
     return { full, short, tiny: (locale === "en" && TINY[group.key]) || short };
   }, [locale]);
   const weights = groups.map((group) => group.key + ":" + group.weight).join(",");
-  // The layout whose blocks keep the most of their labels: a lost name counts double a lost move.
   const tiles = useMemo(() => {
     if (!size) return [];
     const items = groups.map((group) => ({ key: group.key, weight: group.weight }));
@@ -631,7 +577,6 @@ function SectorMap({ groups, market, label }: { groups: SectorGroup[]; market: S
       if (lost === 0) break;
     }
     return best?.tiles ?? [];
-    // The weights string stands for the groups: a refresh that only changes moves keeps the layout.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [weights, size, measure, budgets, names]);
   const byKey = new Map(groups.map((group) => [group.key, group]));
@@ -675,8 +620,6 @@ function SectorMap({ groups, market, label }: { groups: SectorGroup[]; market: S
           "data-inline": shown.inline ? "" : undefined,
           style,
         };
-        // A block that leaves part of its label out shows all of it on hover and on keyboard focus. The tooltip stays
-        // mounted, only disabled, so a refresh that changes what fits keeps the link and its focus.
         return (
           <Tip key={group.key} disabled={shown.complete} describes={false}
             label={<TipLines name={groupName(group, "gics", locale)} figures={[formatDeltaPercent(group.change, locale, 2), percent(group.weight, false, 1)]} />}>
@@ -690,13 +633,11 @@ function SectorMap({ groups, market, label }: { groups: SectorGroup[]; market: S
   );
 }
 
-/** Phones and touch: blocks in index-weight order, each opening its sector, with the full name where it fits. */
 function SectorGrid({ groups, market, label }: { groups: SectorGroup[]; market: SectorMarketCode; label: string }) {
   const { locale } = useLocale();
   const scheme = useComputedColorScheme("dark");
   const spoken = useSpoken();
   const grid = useRef<HTMLDivElement>(null);
-  // The width a label has: the first block's own, which may be a double block, and every other block's.
   const [room, setRoom] = useState<{ first: number; other: number; fontSize: number; family: string } | null>(null);
   useLayoutEffect(() => {
     const element = grid.current;

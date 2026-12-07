@@ -70,8 +70,6 @@ type Palette = {
   ready: boolean;
 };
 
-// HTML and SVG can use CSS variables during SSR. The canvas waits for resolved
-// RGB colours so ECharts never receives var() or oklch() strings or a palette for another scheme.
 const cssReference = (name: string) => `var(${name})`;
 const serverPalette: Palette = {
   scheme: "dark",

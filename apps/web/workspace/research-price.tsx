@@ -130,7 +130,6 @@ export function PriceHistory({
     ? { data: query.data, ticker, interval, range, updatedAt: query.dataUpdatedAt } : undefined;
   const retained = useRetainedResult(current, (a, b) => a.data === b.data &&
     a.ticker === b.ticker && a.interval === b.interval && a.range === b.range && a.updatedAt === b.updatedAt);
-  // A listing refusal also clears an earlier chart and its moment controls.
   const shown = listingUnavailable ? undefined : previousForIdentity(retained, retained?.ticker, ticker);
   const priceData = shown?.data;
   const unit = priceData?.currency;
@@ -152,9 +151,7 @@ export function PriceHistory({
         saved.end > saved.start
       )
         return saved as { start: number; end: number };
-    } catch {
-      /* Storage can be disabled; chart interaction still works. */
-    }
+    } catch {}
     return { start: 0, end: 100 };
   };
   const benchmark = useQuery({
@@ -244,7 +241,6 @@ export function PriceHistory({
   const readingTime = (date: string) => isIntraday
     ? formatExchangeTime(date, priceData?.timezone, locale, multipleSessions)
     : formatCalendarDate(date, locale);
-  // Pane under the pointer: its indicators come first so the card's four cells keep them.
   const panesShown = ["price", "volume", ...(rsi ? ["rsi"] : []), ...(macd ? ["macd"] : [])];
   const indicatorCells = (bar: (typeof points)[number], pane: string | undefined): ReadingItem[] => {
     const macdDigits = telling([quoteAmount(bar.macd, unit), quoteAmount(bar.macdSignal, unit)]);
@@ -283,7 +279,6 @@ export function PriceHistory({
         change: other == null ? null : other / benchmarkAnchor - 1,
       }] : []),
     ], t("相差", "Difference"));
-    // A single normalised line needs no label; a comparison keys both lines.
     const primary = comparable ? figures.primary : figures.primary && { value: figures.primary.value, tone: figures.primary.tone };
     return { time, primary, groups: [...(figures.groups ?? []), ...(indicators.length ? [indicators] : [])] };
   };
@@ -312,9 +307,7 @@ export function PriceHistory({
   const reset = () => {
     try {
       sessionStorage.removeItem(zoomKey);
-    } catch {
-      /* Optional view preference. */
-    }
+    } catch {}
     setSelection(null);
     chart.current?.dispatchAction({ type: "dataZoom", start: 0, end: 100 });
   };
@@ -329,9 +322,7 @@ export function PriceHistory({
     if (current?.start != null && current.end != null) {
       try {
         sessionStorage.setItem(zoomKey, JSON.stringify(current));
-      } catch {
-        /* Optional view state. */
-      }
+      } catch {}
     }
     update({
       chart: next ? "full" : null,
@@ -547,9 +538,7 @@ export function PriceHistory({
                     zoomKey,
                     JSON.stringify({ start: current.start, end: current.end }),
                   );
-                } catch {
-                  /* Optional view preference. */
-                }
+                } catch {}
               }
             }}
             label={`${ticker} · ${t("价格、成交量和技术指标", "Price, volume and indicators")}`}
@@ -563,7 +552,6 @@ export function PriceHistory({
               ];
               const extra = panes.length - 2,
                 mainHeight = 67 - extra * 12;
-              // One volume tick at the period high keeps the 10% pane readable.
               const volumeTop = Math.max(0, ...points.map((p) => p.volume ?? 0)) || undefined;
               const positions = [
                 { top: 3, height: mainHeight },
@@ -745,7 +733,6 @@ export function PriceHistory({
                       ? "log"
                       : "value",
                   gridIndex: i,
-                  // Volume bars start at zero; a scaled axis exaggerates small changes.
                   scale: pane !== "volume",
                   min: pane === "rsi" || pane === "volume" ? 0 : undefined,
                   max: pane === "rsi" ? 100 : pane === "volume" ? volumeTop : undefined,
@@ -758,7 +745,6 @@ export function PriceHistory({
                   nameTextStyle: { color: c.axis, fontSize: 12 },
                   axisLabel: {
                     color: c.axis,
-                    // Stacked panes sit close together: the lower pane's top label would collide.
                     showMinLabel: pane !== "volume" && i === panes.length - 1 ? undefined : false,
                     formatter: (v: number) =>
                       pane === "volume"
@@ -795,7 +781,6 @@ export function PriceHistory({
       )}
       {!listingUnavailable && priceData && points.length > 0 && (
         <>
-          {/* A single series needs no legend; a comparison names both lines. */}
           {comparable && (
             <Legend
               items={[{ label: ticker, colour: colours.brand }, { label: comparison, colour: colours.text, dashed: true }]}

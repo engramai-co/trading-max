@@ -10,12 +10,10 @@ const pxBaselineFile = new URL("./px-spacing-baseline.json", import.meta.url);
 const deferredStyles = ["workspace/assistant/readings.css", "workspace/assistant/research.css"];
 const themeStylesheet = "app/shadcn-theme.css";
 const allowedCss = new Set(["app/globals.css", themeStylesheet, ...deferredStyles]);
-// Authored styles live in ordered surface files that app/globals.css imports.
 const stylesDirectory = "app/styles/";
 const stylesheetLineBudget = 900;
 const stylesheetLineLength = 160;
 const rawColourAllowlist = new Set(["lib/color-scheme.ts"]);
-// Playwright traces contain captured CSS/JS, not authored application code.
 const generatedDirectories = new Set(["node_modules", ".next", ".run", "test-results", "playwright-report"]);
 const sourceExtensions = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"]);
 
@@ -47,7 +45,6 @@ function isStringRaw(tag) {
     && tag.expression.text === "String" && tag.name.text === "raw";
 }
 
-// A module argument as literal text and unknown gaps (null), e.g. "@mantine/" + name.
 function moduleArgumentParts(node) {
   const expression = ts.skipParentheses(node);
   if (ts.isStringLiteralLike(expression)) return [expression.text];
@@ -80,7 +77,6 @@ function forbiddenModuleArgument(node) {
   }
   const prefix = typeof parts[0] === "string" ? parts[0] : "";
   if (isForbiddenUiPackage(prefix)) return prefix;
-  // An empty substitution can join the scope to its path, as in "@mantine" + suffix + "/core".
   if (forbiddenScopes.has(prefix) && parts[1] === null && parts[2]?.startsWith("/")) return prefix;
   return undefined;
 }
@@ -126,7 +122,6 @@ function findForbiddenUiImportsInTree(tree) {
   return [...found].sort();
 }
 
-// Returns the index after a CSS string and its unescaped value.
 function readCssString(source, start) {
   const quote = source[start];
   let value = "";
@@ -154,7 +149,6 @@ function skipCssSpaceAndComments(source, start) {
   return i;
 }
 
-// The URL of an @import prelude: "x", 'x', url(x), url("x"). CSS needs no space after @import.
 function readImportUrl(source, start) {
   let i = skipCssSpaceAndComments(source, start);
   if (source[i] === '"' || source[i] === "'") return readCssString(source, i).value;
@@ -200,15 +194,12 @@ async function readSpacingCompilerCss() {
       rule.walkDecls(/^--spacing(?:-|$)/, ({ prop }) => tokens.add(prop));
     });
   }
-  // Resolve theme() and --spacing() to references so only authored offsets count.
   const references = [...tokens].map((token) => `${token}: var(${token});`).join("\n");
   return `@theme reference inline {\n${references}\n}\n@tailwind utilities;`;
 }
 
 const spacingCompilerCss = await readSpacingCompilerCss();
 
-// Find the utility after responsive and state variants, skipping colons inside
-// arbitrary selectors and values, such as [&:hover]:md:gap-[13px].
 function getUtility(candidate) {
   let start = 0;
   let depth = 0;
@@ -222,8 +213,6 @@ function getUtility(candidate) {
   return candidate.slice(start).replace(/^!|!$/g, "");
 }
 
-// Count literal dimensions, skipping custom property and environment values
-// (including their fallbacks). For calc(), fixed offsets still count.
 function countPixelLengths(value) {
   const tokens = /\b(?:var|env)\(|[()]|(?<![a-z0-9.#])(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?px(?![a-z0-9.-])/gi;
   let variableDepth = 0;
@@ -238,13 +227,11 @@ function countPixelLengths(value) {
 }
 
 async function compileSpacingUtility(utility) {
-  // An isolated compiler gives this candidate its own declarations.
   const compiler = await compile(spacingCompilerCss);
   let count = 0;
   postcss.parse(compiler.build([utility])).walkDecls(({ prop, value }) => {
     if (cssSpacingProperty.test(prop) || cssInsetProperty.test(prop)) {
       count = countPixelLengths(value);
-      // Utilities such as space-y can emit the same value in two declarations.
       return false;
     }
   });
@@ -254,8 +241,6 @@ async function compileSpacingUtility(utility) {
 async function countUtilityPxSpacing(tree) {
   const counts = [];
   function visit(node) {
-    // Literal pieces cover JSX className, cn(), cva(), and style constants.
-    // Interpolation contributes only if it itself contains a complete literal utility.
     if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
       for (const candidate of node.text.split(/\s+/)) {
         if (!candidate.includes("[")) continue;
@@ -388,7 +373,6 @@ export async function runArchitectureCheck({ updatePxBaseline = false } = {}) {
     }
   }
 
-  // app/globals.css defines the cascade order and imports the surface stylesheets.
   const styleFiles = cssFiles
     .map((file) => relative(root, file))
     .filter((path) => path.startsWith(stylesDirectory))
@@ -398,7 +382,6 @@ export async function runArchitectureCheck({ updatePxBaseline = false } = {}) {
     violations.push(...validateGlobalsManifest(await readFile(globals, "utf8"), styleFiles, hasThemeStylesheet));
   }
 
-  // One declaration per line, so diffs and agent edits stay precise.
   const authoredStyles = [...styleFiles, ...deferredStyles];
   if (hasThemeStylesheet) authoredStyles.push(themeStylesheet);
   for (const path of authoredStyles) {
@@ -444,8 +427,6 @@ export async function runArchitectureCheck({ updatePxBaseline = false } = {}) {
     }
   }
 
-  // Traverse runtime imports: shared portfolio calculations must remain usable by
-  // both the BFF and the browser without pulling in view, transport or UI code.
   const authoredPaths = new Set(sourceFiles);
   const inspected = new Set();
   async function inspectPortfolioModule(file) {

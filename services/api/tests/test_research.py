@@ -107,11 +107,9 @@ def test_held_securities_use_the_current_broker_basis(tmp_path):
 
     listing = {item.ticker: item for item in ledger.directory_instruments(manifest)}
     held = listing["HELD"]
-    # Live values, not the 12:00 canonical or look-through values.
     assert held.held and held.direct_value_gbp == 700.0
     assert held.broker_price == 190.0 and held.broker_price_currency == "USD"
     assert held.broker_as_of == "2026-11-04T15:50:01Z" and held.broker_listing == "US:HELD"
-    # The fund contribution is revalued with the fund: 10 × 1100 / 1000.
     assert held.exposure_gbp == 711.0
     fund = listing["FUND.L"]
     assert fund.broker_price == 95.0 and fund.broker_price_currency == "GBP"
@@ -135,7 +133,6 @@ def test_held_securities_use_the_current_broker_basis(tmp_path):
     assert ledger.held_position("HELD", manifest)["listing"] == "US:HELD"
     assert ledger.held_position("ONLYFUND", manifest) is None
 
-    # A fund sold since look-through no longer contributes.
     payloads["account/intraday/broker_values.json"]["accounts"]["A"]["positions"].pop()
     payloads["account/intraday/broker_values.json"]["accounts"]["A"]["investments_value_gbp"] = (
         700.0
@@ -150,7 +147,6 @@ def test_several_broker_lines_under_one_ticker_name_no_broker_price(tmp_path):
     from services.api.trading_max_api.models import SecuritySearchResult
 
     def position(code: str, value: float, price: float, currency: str) -> dict:
-        # Both lines show the display ticker IAG; only the instrument code differs.
         return {
             "ticker": "IAG",
             "broker_ticker": code,
@@ -190,12 +186,10 @@ def test_several_broker_lines_under_one_ticker_name_no_broker_price(tmp_path):
         artifacts=[],
     )
 
-    # The .L alias collapses both lines into one ticker: neither price is quoted.
     for item in ledger.directory_instruments(manifest):
         assert item.held and item.direct_value_gbp == 500.0
         assert item.broker_price is None and item.broker_listing is None
         assert ledger.held_position(item.ticker, manifest) is None
-    # One instrument held in two accounts is one line, at its latest observation.
     broker["accounts"]["B"]["positions"] = [position("IAG_US_EQ", 200.0, 4.1, "USD")]
     listing = {item.ticker: item for item in ledger.directory_instruments(manifest)}
     assert listing["IAG"].broker_listing == "US:IAG" and listing["IAG"].broker_price == 4.2
@@ -230,8 +224,6 @@ def test_next_earnings_date_is_one_date_and_never_past():
 def test_broker_price_keeps_the_time_its_positions_were_observed():
     payloads = _synthetic_accounts()
     live = payloads["account/intraday/broker_values.json"]["accounts"]["A"]
-    # Fresh live totals whose positions failed reconciliation: the canonical
-    # 12:00 positions stay, and so must their 12:00 time.
     live["positions_status"] = "unverified"
     broker = overlay_live_broker_snapshot(
         payloads["account/broker_snapshot_metrics.json"],
@@ -242,7 +234,6 @@ def test_broker_price_keeps_the_time_its_positions_were_observed():
     assert account["positions_observed_at"] == "2026-11-04T12:00:01Z"
     held = _account_holdings(broker, {})["HELD"]
     assert held["price"] == 200.0 and held["asOf"] == "2026-11-04T12:00:01Z"
-    # Verified live positions carry the live time.
     live["positions_status"] = "verified"
     broker = overlay_live_broker_snapshot(
         payloads["account/broker_snapshot_metrics.json"],
@@ -385,8 +376,6 @@ def test_report_dates_follow_the_exchange_calendar(tmp_path, monkeypatch):
         created_at=Frozen.now(UTC),
         artifacts=[],
     )
-    # 19:01 on 4 November in New York: today's report is still the next one, and
-    # the calendar keeps today's window, in both the analyst and the overview lens.
     assert ledger.lens_snapshot("TEST", "analyst", manifest).next_earnings_date == "2026-11-04"
     overview = ledger.lens_snapshot("TEST", "overview", manifest, detail="summary")
     assert overview.next_earnings_date == "2026-11-04"
@@ -396,7 +385,6 @@ def test_report_dates_follow_the_exchange_calendar(tmp_path, monkeypatch):
 def test_lens_quote_names_its_listing_and_exchange_sessions(tmp_path, monkeypatch):
     from services.api.trading_max_api.models import SecuritySearchResult
 
-    # 15:00 in New York on the day after Thanksgiving, two hours after its early close.
     now = datetime(2026, 11, 27, 20, tzinfo=UTC)
 
     class Frozen(datetime):
@@ -697,7 +685,6 @@ def test_research_quote_metadata_and_listing_identity_are_consistent(tmp_path, q
     assert lens.market["currency"] == expected_currency
     assert lens.market["analystMedian"] == (1.2 if quote_currency == "GBp" else 120)
     assert lens.market["enterpriseValue"] == 5000
-    # Valuation now reconciles statement cash flow before model preview.
     assert "research/options.json" not in reads
     prices = ledger.price_series("FUND.L", manifest)
     assert prices.ticker == "FUND.L" and prices.currency == expected_currency
@@ -1187,8 +1174,6 @@ def test_trailing_pe_is_scoped_to_the_valuation_lens_and_keeps_its_research_revi
 
 
 def test_a_stored_trailing_pe_series_is_served_screened(tmp_path):
-    # Published before multiples were screened: 20x and 21x, then 800x on EPS
-    # near zero, then a reading 400 times larger than the one before it.
     readings = [(2, "2026-02-02"), (1.9, "2026-03-02"), (0.05, "2026-04-01"), (20, "2026-05-01")]
     data = {
         "currency": "USD",

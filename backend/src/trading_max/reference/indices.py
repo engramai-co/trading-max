@@ -39,7 +39,6 @@ class IndexSpec:
     basket: str | None = None
     aliases: tuple[str, ...] = ()
     hourly_close: bool = False
-    # A market-board proxy may supply dated weights, never index attribution.
     proxy_basket: str | None = None
     family_id: str | None = None
     return_variant: IndexVariant | None = None
@@ -87,8 +86,6 @@ class IndexSpec:
         return self.benchmark_id or self.id
 
 
-# history_years is the configured daily coverage, not a promise that the
-# provider has every bar. Non-exchange composite calendars are descriptive.
 INDEX_REGISTRY = {
     row.id: row
     for row in (
@@ -313,8 +310,6 @@ INDEX_REGISTRY = {
         IndexSpec(
             "cac-40", "eu", "CAC 40", "法国 CAC 40", "Euronext", "PX1", "^FCHI", "EUR", "XPAR"
         ),
-        # Yahoo has intraday bars but no multi-session daily or weekly closes
-        # for the CSI 300 or ChiNext. Their quote is not a history series.
         IndexSpec(
             "csi-300",
             "cn",
@@ -501,8 +496,6 @@ INDEX_REGISTRY = {
     )
 }
 
-# These are distinct series. They are catalogued without adding new quote
-# requests to the existing market-board batches.
 _EXTRA_INDICES = (
     IndexSpec(
         "nasdaq-100-nr",
@@ -787,8 +780,6 @@ def _key(value: str) -> str:
     return "".join(char for char in value.casefold() if char.isalnum() or char == "^")
 
 
-# Only exact benchmark labels supplied by issuers are allowed here. Search
-# also matches translated names and ticker aliases, but does not identify funds.
 _BENCHMARK_NAMES = {
     _key(name): spec.benchmark
     for spec in INDEX_REGISTRY.values()

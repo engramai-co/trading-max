@@ -47,8 +47,6 @@ export function parityCases() {
   const money = (name: string, points: NavPoint[], scope: Scope = "total") =>
     add("portfolio_money", name, [points, scope], portfolioMoney(points, scope));
 
-  // Accounting and source scenarios from history.test.ts. Display-only stroke
-  // samples are still tested in the web suite; raw coverage stays in parity.
   const daily = [point("2026-08-01"), point("2026-09-01"), point(baseDay)];
   const intraday = [point(at("13:30:00"), true), point(at("13:40:00"), true, 120)];
   const input = { daily, intraday, scope: "total" as const, asOf: at("20:00:00") };
@@ -114,8 +112,6 @@ export function parityCases() {
   history("empty history", { range: "3M", scope: "total" });
   history("empty history with valid year boundary", { range: "YTD", scope: "total", asOf: "2026-01-01" });
 
-  // Calendar edges: the windows retain rows through both DST changes, and the
-  // timeline folds only the defined weekend hours. No holiday calendar is used.
   for (const [label, stamps] of [
     ["spring DST", ["2026-03-28T00:50Z", "2026-03-28T01:00Z", "2026-03-29T00:50Z", "2026-03-29T01:10Z", "2026-03-29T20:50Z", "2026-03-29T21:05Z", "2026-03-29T23:15Z", "2026-03-30T01:52Z"]],
     ["autumn DST", ["2026-10-23T23:50Z", "2026-10-24T01:00Z", "2026-10-25T01:30:00+01:00", "2026-10-25T01:30:00+00:00", "2026-10-25T21:50Z", "2026-10-25T22:05Z", "2026-10-26T00:15Z"]],

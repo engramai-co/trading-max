@@ -242,7 +242,6 @@ class YFinanceQuoteProvider:
                 )
                 if frame.empty:
                     continue
-                # get_history_metadata() may issue another chart request.
                 history = getattr(instrument, "_price_history", None)
                 metadata = getattr(history, "_history_metadata", None) or {}
                 closes = frame["Close"].dropna()
@@ -398,8 +397,6 @@ def _merge_ticker_row(
         attempt_ts, quote_ts = cand_ts, ex_ts
         quote_row, quote_as_of = ex_quote_dict, ex_as_of
 
-    # Split winner: preserve the newer cycle/attempt ordering without rolling back
-    # the newer valid quote observation (and keep lastValid* + live alerts consistent).
     merged_quote = dict(quote_row) if isinstance(quote_row, dict) else None
     attempt_status = attempt_ts.get("status")
     quote_attempt_dt = parse_utc_timestamp(quote_ts.get("lastAttemptAt"))
@@ -753,9 +750,6 @@ class LiveAlertStore:
             ):
                 existing_is_newer_cycle = False
 
-            # The newer cycle's ticker set is authoritative: a late older cycle
-            # must neither drop tickers added by the newer cycle nor resurrect
-            # tickers removed by the newer cycle (including an empty watchlist).
             authoritative_tickers = (
                 set(existing_states)
                 if (existing_is_newer_cycle and existing_has_snapshot)
@@ -822,9 +816,6 @@ class LiveAlertStore:
                             row_non_live_src = authoritative_side
                             cross_snapshot_tickers.add(ticker)
                         if row_live_src not in {authoritative_side, "none"}:
-                            # Never restore live-price alerts evaluated under an older snapshot
-                            # (or stale held status); re-evaluate against the authoritative
-                            # snapshot and retained quote before publishing, or withdraw them.
                             row_state.pop("alertEvalKey", None)
                             row_live_src = "none"
                             cross_snapshot_tickers.add(ticker)
@@ -2017,7 +2008,6 @@ class AlertMonitor:
                 else:
                     closed_tickers.append(ticker)
             elif calendar is not None:
-                # Known exchange calendar whose published schedule does not cover started_at.
                 unknown_outside_window.append(ticker)
             elif self._monitoring_window(started_at):
                 open_tickers.append(ticker)
@@ -2313,7 +2303,6 @@ class AlertMonitor:
             reason = last_reason.get(ticker, "empty_response")
             existing_quote = quotes.get(ticker)
             if isinstance(existing_quote, dict):
-                # Keep the last valid price and its timestamp; disable live alert triggers.
                 existing_quote["currentSession"] = False
                 existing_quote["validForAlerts"] = False
 
@@ -2384,7 +2373,6 @@ class AlertMonitor:
                 "nextAttemptAt": (done_at + timedelta(seconds=interval)).isoformat(),
             }
 
-        # Re-classify open/closed partitions at eval_now after all fetches and retries.
         open_tickers = []
         closed_tickers = []
         for ticker in sorted(unique_items):
@@ -2419,8 +2407,6 @@ class AlertMonitor:
             else:
                 open_tickers.append(ticker)
 
-        # Re-verify every open ticker at eval_now so quotes from earlier sessions, midday breaks,
-        # unknown venues, or past max age can never trigger live alerts.
         valid_alert_tickers: set[str] = set()
         for ticker in open_tickers:
             if ticker in unreadable_set or ticker in unknown_set:
@@ -2465,7 +2451,6 @@ class AlertMonitor:
         )
         state["alerts"] = serialized_alerts
 
-        # Recompute open/closed lists in case an exchange closed right before alert triggering.
         open_tickers = [
             t
             for t in sorted(unique_items)

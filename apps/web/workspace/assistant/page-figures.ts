@@ -10,7 +10,6 @@ export type ToolField = {
   value: unknown;
 };
 
-/** Format the page tools' units only where their own schemas publish them. */
 export function formatPageField(
   tool: string,
   row: ToolField,

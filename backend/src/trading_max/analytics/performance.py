@@ -106,9 +106,6 @@ def calculate_performance(
     returns = interval_returns(points)
     curve = cumulative_curve(returns)
     dd = drawdowns(curve)
-    # A single valuation is a baseline, not a zero-return observation. Keep
-    # every return and risk metric unavailable until at least one interval
-    # exists so first-run accounts never present a misleading 0.0% result.
     twr = curve[-1] - 1.0 if returns else None
     annualized_return = (
         (1.0 + twr) ** (periods_per_year / len(returns)) - 1.0
@@ -118,8 +115,6 @@ def calculate_performance(
     excess = [value - risk_free_per_period for value in returns]
     std = _sample_std(excess)
     downside_values = [min(value, 0.0) for value in excess]
-    # Downside deviation is measured from the return target (zero excess),
-    # not from the mean of the downside series. Equal losses still carry risk.
     downside = (
         math.sqrt(sum(value * value for value in downside_values) / len(downside_values))
         if len(downside_values) >= 2

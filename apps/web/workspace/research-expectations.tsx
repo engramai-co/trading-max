@@ -126,7 +126,6 @@ export function AnalystExpectations({
   const datedSpot = targetAmount(spot, comparable ? spotScale : 1);
   const rawTargets = object(analyst.priceTargets);
   const targets = targetSnapshot(rawTargets, comparable ? datedSpot : null, comparable ? snapshotScale : unitScale);
-  // Every plotted amount uses the last close's verified share basis.
   const chartScale = (day: string) => splitScale(day, chartDay, unitScale);
   const chartTargets = targetSnapshot(rawTargets, targetAmount(spot, splitScale(spotDay, chartDay, 1)), chartScale(snapshotDay));
   const forwardTargets = chartTargets.rows.filter((row) => row.key !== "mean" && row.value != null);
@@ -170,11 +169,9 @@ export function AnalystExpectations({
       })
     : [];
   const priceDate = points.at(-1)?.date.slice(0, 10);
-  // A history one session behind the current price is ordinary; more is late.
   const historyLate = Boolean(priceDate && spotDay && priceDate < spotDay && observed.asOf
     && sessionsMissed(quote, priceDate, observed.asOf) > 1);
   const closeDays = points.map((point) => point.date.slice(0, 10));
-  // The price axis names months on their first trading day; the first label and each January carry the year.
   const monthLabel = (day: string, index: number) => index === 0
     ? formatDate(day, locale, { year: "numeric", month: "short", timeZone: "UTC" })
     : day.slice(5, 7) === "01" ? day.slice(0, 4)
@@ -202,7 +199,6 @@ export function AnalystExpectations({
   const hasReading = (index: number) => targetsByDay.has(days[index]) ||
     (timeline[index] >= 0 && (!hasCandles || candles[timeline[index]][0] != null));
   const priceLabels = { change: t("涨跌", "Change"), volume: t("量", "Volume") };
-  // A broker price carries its own time; a market spot carries its session date.
   const spotLabel = spotDay && observed.source === "broker" && observed.asOf
     ? formatDateTime(observed.asOf, locale, timeZone)
     : spotDay && formatCalendarDate(spotDay, locale);
@@ -350,7 +346,6 @@ export function AnalystExpectations({
           <div className="mx-target-chart-heading grid grid-cols-[minmax(0,1fr)_auto] text-[12px] text-(color:--mx-muted)">
             <span>{t("近 12 个月价格", "12-month prices")}<small className="mx-target-key ms-[8px] [font-size:inherit] before:me-[4px] before:inline-block before:size-[6px] before:rounded-full before:bg-(--mx-muted) before:align-middle before:content-['']" style={firmPoints.length ? undefined : { visibility: "hidden" }}>{t("历史目标价", "Firm targets")}</small></span>
             {(hasForwardTargets || targetAsOf) && <span className="grid text-center [&>span]:[grid-area:1/1]">
-              {/* Keep the heading height stable while the chart verifies the target basis. */}
               {!hasForwardTargets && <span className="invisible" aria-hidden="true">{forwardLabel} · {targetDateLabel}</span>}
               <span>
                 {hasForwardTargets ? forwardLabel + (targetDateLabel ? " · " : "") : t("目标价截至 ", "Target as of ")}

@@ -63,7 +63,6 @@ describe("visible work step mapping", () => {
     expect(serialized).not.toContain("secret internal traceback");
     expect(serialized).not.toContain("999");
 
-    // Once the stream stops or ends, unfinished calls settle as unavailable rather than stuck running.
     const settledEn = extractWorkSteps(message, false, "en");
     expect(settledEn[1]).toEqual({
       id: "c2",

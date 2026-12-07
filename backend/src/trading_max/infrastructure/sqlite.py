@@ -32,9 +32,6 @@ class SqliteDatabase:
             isolation_level=None,
         )
         self.connection.row_factory = sqlite3.Row
-        # journal_mode=WAL changes database metadata and can raise immediately
-        # when the API and worker start at the same time; unlike normal DML it
-        # does not consistently honour busy_timeout on all SQLite builds.
         self.connection.execute("PRAGMA busy_timeout=5000")
         for attempt in range(8):
             try:
@@ -68,8 +65,6 @@ class SqliteDatabase:
                 yield
             return
 
-        # Retain SQLite's usual busy budget. Release the connection lock between
-        # attempts so a contending writer cannot also block service reads.
         deadline = None
         while not stop.is_set():
             if not self._lock.acquire(timeout=0.05):
@@ -143,11 +138,6 @@ class SqliteDatabase:
                     ).fetchone()
                     if already_applied is not None:
                         continue
-                    # executescript() implicitly commits and would release the
-                    # cross-process write lock halfway through a migration.
-                    # These migrations are intentionally simple DDL; execute
-                    # each statement inside the explicit IMMEDIATE transaction
-                    # so API and worker startup cannot apply the same version.
                     statements = (
                         statement.strip()
                         for statement in migration.read_text(encoding="utf-8").split(";")

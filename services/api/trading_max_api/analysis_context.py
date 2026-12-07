@@ -41,7 +41,6 @@ def _bounded_buckets(section: Any, limit: int = 12) -> Any:
     return result
 
 
-#: Decision fields the review model reads; amounts are GBP, returns are fractions.
 _DECISION_FIELDS = (
     "date",
     "ticker",
@@ -60,8 +59,6 @@ _DECISION_FIELDS = (
     "events",
 )
 
-#: How every effect and round-trip result is signed. Stated in the context so the
-#: model never reads a sale's positive effect as a missed rise.
 _EFFECT_SIGN = (
     "effect_*_gbp, dividend_*_gbp and result_gbp are GBP against not trading. "
     "Positive means the decision helped the account: a buy whose security then "
@@ -109,7 +106,7 @@ def _compact_account_review(review: Any) -> Any:
 
     if not isinstance(review, dict):
         return review
-    if "cash_flows" in review:  # CFD realised-only contract.
+    if "cash_flows" in review:
         attribution = review.get("attribution") or {}
         series = review.get("realised_series") or []
         trough = (

@@ -84,9 +84,7 @@ export function BehaviorEvidence({ data, cfd }: { data: Json; cfd: boolean }) {
   const t = useCopy();
   const days = (value: unknown) => (value == null ? "—"
     : number(value, 0) + (number(value, 0) === "1" ? t(" 天", " day") : t(" 天", " days")));
-  // Observations read like the facts above them: label left, value right, the evidence under the value.
   const observations = objects(data.observations).flatMap((row): Array<[ReactNode, ReactNode]> => {
-    // The purchase total already appears above; do not repeat the same fact.
     if (row.diagnostic === "buy_notional_during_money_drawdown_gbp" && row.value === field(data, "drawdown_buy_notional_gbp")) return [];
     const evidence = object(row.evidence);
     const diagnostic = behaviorObservation(str(row.diagnostic), row.value, t);

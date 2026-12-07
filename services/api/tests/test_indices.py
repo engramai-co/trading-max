@@ -75,7 +75,7 @@ class FakePrices:
                     ("1927-12-30T15:00:00+00:00", 100),
                     ("1928-01-06T15:00:00+00:00", 110),
                     ("1928-01-13T15:00:00+00:00", 105),
-                    ("2026-11-06T15:00:00+00:00", 300),  # provider-appended live price
+                    ("2026-11-06T15:00:00+00:00", 300),
                 ),
                 granularity="1d",
             )
@@ -138,7 +138,7 @@ def test_index_market_uses_dated_close_and_retains_last_read(api):
     quotes = client.get("/v1/indices?scope=jp").json()["quotes"]
     msci, nikkei, topix = quotes
     assert nikkei["change"] == pytest.approx(0.01)
-    assert nikkei["state"] == "live"  # lunch break does not age the 11:30 print
+    assert nikkei["state"] == "live"
     assert topix["index"]["kind"] == "etf-price"
     assert topix["index"]["symbol"] == "1306.T"
     assert msci["level"] is None
@@ -240,10 +240,10 @@ def test_index_history_risk_uses_completed_daily_bars(api):
     assert response["maxDrawdown"] == pytest.approx(100 / 110 - 1)
     assert response["volatility"] is not None
     assert response["state"] == "available"
-    assert response["gaps"] == []  # November 3 is a Tokyo holiday.
+    assert response["gaps"] == []
     missing = client.get("/v1/indices/sp-500/history?range=3M").json()
     assert missing["gaps"] == ["2026-11-03T00:00:00Z"]
-    assert missing["volatility"] is None  # only one consecutive daily return
+    assert missing["volatility"] is None
     day = client.get("/v1/indices/nikkei-225/history?range=1D").json()
     assert [point["value"] for point in day["points"]] == [103, 101]
     assert day["maxDrawdown"] is None
@@ -598,7 +598,7 @@ def test_market_request_budget_reserves_opening_and_closing_capacity(monkeypatch
     assert prices.intraday(["ONE"])
     with pytest.raises(shared.MarketPriceBudgetExhausted):
         prices.daily(["ONE"])
-    assert prices.intraday(["ONE"])  # cache hits do not spend the budget
+    assert prices.intraday(["ONE"])
     with shared.market_price_priority(True):
         assert prices.daily(["ONE"])
         with pytest.raises(shared.MarketPriceBudgetExhausted):
@@ -607,7 +607,7 @@ def test_market_request_budget_reserves_opening_and_closing_capacity(monkeypatch
         assert prices.intraday(["TWO"])
         with pytest.raises(shared.MarketPriceBudgetExhausted):
             prices.intraday(["THREE"])
-    assert not prices.rate_limited  # a budget deferral is not a provider 429
+    assert not prices.rate_limited
 
 
 @pytest.mark.parametrize("current", [True, False])

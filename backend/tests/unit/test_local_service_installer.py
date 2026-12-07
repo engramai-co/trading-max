@@ -212,7 +212,6 @@ def test_installer_holds_upgrade_locks_during_launchctl_writes(tmp_path: Path, m
     installer.install(checkout, state)
 
     assert observed_busy == {"checkout": True, "state_ext": True, "state_runtime": True}
-    # After install() completes, every lock must be released.
     assert not probe_lock(checkout / ".git/trading-max-upgrade.lock")
     assert not probe_lock(state.parent / f".{state.name}.trading-max-upgrade.lock")
     assert not probe_lock(state / "runtime/upgrade.lock")
@@ -288,14 +287,12 @@ def test_uninstall_checks_ownership_before_stopping_or_deleting_other_checkout(
 
     monkeypatch.setattr(installer, "_run", fake_run)
 
-    # 1. Mixed ownership (api -> A, worker -> B): uninstall from A must refuse with ZERO bootout/unlink.
     with pytest.raises(ValueError, match="another checkout"):
         installer.uninstall(checkout_a, state_a)
     assert not any(c[0] == "/bin/launchctl" and c[1] == "bootout" for c in calls)
     assert api_plist.read_bytes() == api_bytes
     assert worker_plist.read_bytes() == worker_bytes
 
-    # 2. Same checkout A but different state root: uninstall with mismatched state_root must refuse.
     worker_plist.unlink()
     loaded.discard(f"{installer.LABEL_PREFIX}.worker")
     calls.clear()
@@ -304,21 +301,17 @@ def test_uninstall_checks_ownership_before_stopping_or_deleting_other_checkout(
     assert not any(c[0] == "/bin/launchctl" and c[1] == "bootout" for c in calls)
     assert api_plist.read_bytes() == api_bytes
 
-    # 3. Matching checkout A and state A succeeds and removes A's service.
     calls.clear()
     installer.uninstall(checkout_a, state_a)
     assert any(c[1] == "bootout" and c[2].endswith(".api") for c in calls)
     assert not api_plist.exists()
 
-    # 4. Loaded job with missing plist on disk whose ownership cannot be proven must refuse.
     loaded.add(f"{installer.LABEL_PREFIX}.worker")
     calls.clear()
     with pytest.raises(ValueError, match="cannot be verified"):
         installer.uninstall(checkout_a, state_a)
     assert not any(c[0] == "/bin/launchctl" and c[1] == "bootout" for c in calls)
 
-    # 5. Interpreter-prefixed ps args (e.g. '/usr/bin/env bash <path with spaces>/deploy/local/run-web.sh')
-    # resolve to the exact checkout path rather than capturing '/usr/bin/env bash ...'.
     spaced = (tmp_path / "checkout with spaces").resolve()
     assert (
         installer._checkout_from_script(  # noqa: SLF001 - unit check for ps args parser
@@ -388,7 +381,6 @@ def test_uninstall_refuses_loaded_job_serving_another_state_root_without_plist(
         installer.uninstall(checkout, default_state)
     assert not any(c[0] == "/bin/launchctl" and c[1] == "bootout" for c in calls)
 
-    # The same loaded job is removable when the caller names its own state root.
     calls.clear()
     installer.uninstall(checkout, state_b)
     assert any(c[1] == "bootout" and c[2].endswith(".worker") for c in calls)

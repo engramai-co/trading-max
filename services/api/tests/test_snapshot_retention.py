@@ -62,8 +62,6 @@ def test_prune_never_removes_the_published_latest_snapshot(tmp_path: Path) -> No
     store = ArtifactStore(tmp_path / "runtime")
     run_ids = [_publish(store, datetime(2026, 8, day, tzinfo=UTC)) for day in range(1, 9)]
     pinned = run_ids[0]
-    # The latest pointer normally points at the newest run. This test verifies
-    # the explicit latest protection independently of recent ordering.
     latest = store.immutable_snapshots.latest()
     assert latest is not None
     pinned_manifest = store.immutable_snapshots.load(pinned).manifest

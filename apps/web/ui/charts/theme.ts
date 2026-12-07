@@ -11,7 +11,6 @@ import type { ChartColours } from "@/ui/charts/palette";
 import { canvasShadow, withCanvasAlpha } from "@/ui/charts/canvas-colour";
 import { FONT_STACK } from "@/ui/charts/font";
 
-/** Fixed Luma series palette: primary cobalt, neutral comparison, amber accent, teal secondary, violet fifth. */
 export function lumaSeriesPalette(colours: ChartColours): string[] {
   return [
     colours.brand,
@@ -29,7 +28,6 @@ export type LiveZoomEntry = {
   endValue?: number | string | Date;
 };
 
-/** Preserve the live zoom bounds across option replacements such as dark/light scheme switches. */
 export function mergeLiveZoom(
   nextDataZoom: EChartsOption["dataZoom"],
   liveZooms: readonly LiveZoomEntry[] | undefined,
@@ -80,7 +78,6 @@ function themeAxes<T extends XAXisComponentOption | YAXisComponentOption>(
         color: colours.axis,
         fontFamily: FONT_STACK,
         hideOverlap: true,
-        // Keep edge ticks inside without shifting labels centred below bars.
         ...(horizontal && (axis.type !== "category" || axis.boundaryGap === false) && {
           alignMinLabel: axis.inverse ? "right" : "left",
           alignMaxLabel: axis.inverse ? "left" : "right",
@@ -256,7 +253,6 @@ function themeSeries(
   return Array.isArray(series) ? series.map(apply) : apply(series);
 }
 
-/** Build the Luma canvas-safe richText tooltip matching shadcn Popover/Tooltip surfaces. */
 export function buildLumaTooltip(colours: ChartColours): TooltipComponentOption {
   return {
     trigger: "axis",
@@ -304,12 +300,6 @@ function themeTooltip(
   return Array.isArray(tooltip) ? tooltip.map(apply) : apply(tooltip);
 }
 
-/**
- * Single Luma ECharts 6 theme layer applied to every chart instance.
- * Guarantees canvas-safe RGB colours, product typography, 12px muted axes without ticks,
- * hairline horizontal gridlines, 2px primary lines, 6px hover dots, themed slider dataZoom,
- * and shadcn-aligned richText tooltips without any HTML sink.
- */
 export function applyLumaChartTheme(
   option: EChartsOption,
   colours: ChartColours,
@@ -325,7 +315,6 @@ export function applyLumaChartTheme(
     animation: !reducedMotion && option.animation !== false,
     animationDuration: option.animationDuration ?? 150,
     animationDurationUpdate: 0,
-    // "inherit" is not a canvas font; without an explicit stack labels fall back to 10px.
     textStyle: {
       color: colours.text,
       fontSize: 12,

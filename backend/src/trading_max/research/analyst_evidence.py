@@ -20,7 +20,6 @@ def earnings_events(
             instant = datetime.fromisoformat(raw)
         except ValueError:
             continue
-        # A date without a time zone, or midnight placeholder, is a date only.
         exact = instant.tzinfo is not None and (instant.hour, instant.minute) != (0, 0)
         local = instant
         if exact and timezone:
@@ -44,8 +43,6 @@ def earnings_events(
                 if exact and timezone == "America/New_York"
                 else "unknown",
                 "status": "reported" if actual is not None else "provider-estimate",
-                # Currency and period belong to the specific EPS observation.
-                # Company reporting and market quote currencies can both differ.
                 "currency": currency,
                 "epsCurrencyMissing": currency is None
                 and (estimate is not None or actual is not None),

@@ -137,7 +137,6 @@ def publish(
                             "account": "invest",
                             "side": "buy",
                             "quantity": 1,
-                            # Older markers could derive this from a current position's ISIN.
                             "listing": "LSE:ALFA",
                         },
                         {

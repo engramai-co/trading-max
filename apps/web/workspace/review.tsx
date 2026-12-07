@@ -98,7 +98,6 @@ const reviewHabits = [
   "[&_.mx-digest-toggle]:min-block-[40px] pointer-coarse:[&_.mx-digest-toggle]:min-block-[44px]",
   "[&_.mx-digest-toggle:focus-visible]:[outline:2px_solid_var(--ring)]",
   "[&_.mx-digest-toggle:focus-visible]:outline-offset-2 [&_.mx-digest-toggle:focus-visible]:rounded-(--radius-control)",
-  // A 40px toggle fits the space already reserved before MaxAI becomes ready.
   "phone:[&>.mx-digest]:py-[12px]",
   "phone:[&>.mx-digest>div:not(.mx-digest-head):not([hidden])]:[block-size:18rem]",
   "phone:[&>.mx-digest>div:not(.mx-digest-head):not([hidden])]:overflow-auto",
@@ -123,16 +122,9 @@ function focusHabitFilter(button: HTMLElement | null) {
   button?.scrollIntoView({ block: "center", behavior: "instant" });
 }
 
-/**
- * One review for every account: the scope beside the title, then what the decisions did, each
- * decision on a timeline, the ones that helped and cost the most, and the recent record. A single
- * account adds its own analysis below.
- */
 export function ReviewWorkspace() {
   const t = useCopy();
   const { data: profile } = useWorkspaceProfile();
-  // The scope and its angle are places, as a security and its lens are on the research desk:
-  // each choice is a history entry, so Back retraces them.
   const { params, update } = useRouteState("push");
   const scope = reviewScope(params.get("account"));
   const all = scope === "all";
@@ -151,14 +143,11 @@ export function ReviewWorkspace() {
     [scope, query.data, query.dataUpdatedAt],
   );
   const retained = useRetainedResult(pinned ? undefined : current);
-  // Keep a same-scope review across refetches, but never show another account's figures under a new label.
   const live = previousForIdentity(retained, retained?.scope, scope);
-  // Recheck retention before revealing even a previously cached citation.
   const confirmed = !query.isFetching && !query.isError && current?.data.runId === snapshotId;
   const result = pinned ? (confirmed ? current : undefined) : live;
   const publicationFailure = usePublicationFailure(result?.updatedAt ?? 0);
   const failure = query.isError && result ? { updatedAt: result.updatedAt, retry: query.refetch } : publicationFailure;
-  // Horizon choices live here, keyed by account and decision, so they outlive the panels that use them.
   const [horizons, setHorizons] = useState<HorizonChoices>({});
   const shown = result?.scope ?? scope;
   const data = result?.data;
@@ -169,7 +158,6 @@ export function ReviewWorkspace() {
   const rows = useMemo(() => ledgerRows.filter(row => !row.unpriced), [ledgerRows]);
   const {chatReady: ready, consented, pending: readinessPending} = useAssistant();
   const ordinal = params.get("reviewOrdinal");
-  // A cited decision can disambiguate two listings with the same ticker on one day.
   const focus = shown === "all" || shown === "C" ? undefined : ordinal && /^\d{1,4}$/.test(ordinal) && reference
     ? ledgerRows.filter(row => sameDecision(row,reference))[Number(ordinal)] : linkedDecision(ready || snapshotId ? ledgerRows : rows,reference);
   const missingDecision = pinned && (!canRead || (decisionParamValue !== null && !!result && !focus));
@@ -229,7 +217,6 @@ export function ReviewWorkspace() {
     ticker: chatFocus?.ticker,
     observation: chatFocus ? { kind: "decision", date: chatFocus.date, side: chatFocus.side, ordinal: focusOrdinal } : undefined,
   });
-  // A cold citation can lose its heading while the live dashboard is loading.
   const unfilteredTimelineVisible = available && !habit;
   useEffect(() => {
     if (!unfilteredTimelineVisible || !focusAfterClear.current) return;
@@ -265,8 +252,6 @@ export function ReviewWorkspace() {
               days={days}
               onChange={(value) => {
                 if (value === horizon) return;
-                // A decision's window lives in its address, so a reload, a shared link and Back show the
-                // same figures; its kept horizon stays for the entry that has none.
                 if (focus) {
                   update({ reviewWindow: toolHorizon(value) });
                   return;
@@ -397,7 +382,6 @@ export function ReviewWorkspace() {
   );
 }
 
-/** An account's money beside its decisions: where it ended, what it made, its worst run and its deposits. */
 function AccountMoney({ data }: { data: DashboardLens }) {
   const t = useCopy();
   const review = object(data.selectedAccountReview);
@@ -444,10 +428,6 @@ function ReviewPrerequisites({ cfd, onImports }: { cfd: boolean; onImports: () =
   </Panel>;
 }
 
-/**
- * One account's own analysis: what its results came from, how its trades and behaviour held up,
- * its phases and the risk it ended with. CFD history, which has no decisions, leads with its money.
- */
 function AccountAnalysis({ data, code }: { data: DashboardLens; code: AccountCode }) {
   const t = useCopy();
   const { params, update } = useRouteState("push");
@@ -462,11 +442,9 @@ function AccountAnalysis({ data, code }: { data: DashboardLens; code: AccountCod
     { value: "risk", label: t("期末风险", "Ending risk") },
     ...(cfd ? [{ value: "imports", label: t("导入记录", "Import records") }] : []),
   ];
-  // The angle lives in the address, so a refresh, Back or a copied link opens the same one.
   const tab = views.find((view) => view.value === params.get("reviewView"))?.value ?? "outcome";
   const [focusPhase, setFocusPhase] = useState("");
   const evidence = useRef<HTMLElement>(null);
-  // A highlight opens its evidence once the address has switched the angle and the evidence is drawn.
   const pendingEvidence = useRef<{ view: string; phase: string } | null>(null);
   const [evidenceRequest, setEvidenceRequest] = useState(0);
   const openEvidence = (view: string, phaseId = "") => {
@@ -496,7 +474,6 @@ function AccountAnalysis({ data, code }: { data: DashboardLens; code: AccountCod
     <>
       {cfd && (
         <Card as="section" className="mx-review-lead" aria-label={t("复盘结论", "Review summary")}>
-          {/* A wider amount takes its own row before it can overlap another metric. */}
           <div className={cn(
             metricGridClass + " mx-metric-lead phone-viewport:flex phone-viewport:flex-wrap",
             "phone-viewport:[&>.mx-metric]:flex-[1_1_40%]",
@@ -504,7 +481,6 @@ function AccountAnalysis({ data, code }: { data: DashboardLens; code: AccountCod
           )}>
             <Metric
               label={
-                // The caveat sits beside the figure it qualifies, not in a banner above the page.
                 <>
                   {t("期末价值", "Ending value")}
                   <Help label={caveat} tag={<Tag>{caveat}</Tag>}>
@@ -678,8 +654,6 @@ function ReviewHighlights({
     <Card as="section" className="mx-review-highlights-panel" aria-label={t("账户要点", "Account highlights")}>
       <div className="grid grid-cols-3 gap-mx-lg phone-viewport:-my-(--mx-space-tight) phone-viewport:grid-cols-1 phone-viewport:gap-y-0 phone-viewport:gap-x-(--mx-space-items)">
         {cards.map((card) => {
-          // The title, subject and amount stack on wider screens. On a phone the subject, amount and
-          // arrow follow the title on its line, or move under it together when they do not fit.
           const body = (
             <>
               <span className="[grid-area:title] [font-size:12px] leading-[1.9] text-muted-foreground phone-viewport:text-(length:--mx-text-label) phone-viewport:leading-[1.5] phone-viewport:font-medium">{card.title}</span>
@@ -698,7 +672,6 @@ function ReviewHighlights({
               {card.partial && <Tag tone="warn">{t("覆盖不完整", "Partial coverage")}</Tag>}
             </>
           );
-          // The whole card opens the evidence behind it.
           return card.available ? (
             <Button
               variant={null}

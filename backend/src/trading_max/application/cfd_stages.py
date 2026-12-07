@@ -108,15 +108,8 @@ def _daily_proxy_csv(
             identity = (point.occurred_at.date().isoformat(), profile or "")
             transfer_amount = amount.account_cash_flow_gbp
             if profile is not None:
-                # Trading 212 explicitly labels the counter-account in Info.
-                # That broker classification is authoritative for the household
-                # boundary; exact dated account-flow matching only controls the
-                # verification status.
                 cumulative_internal_transfer = _plus(cumulative_internal_transfer, transfer_amount)
             if identity in matched_transfers:
-                # The Invest/ISA NAV ledger records the other end as an account
-                # external flow. The CFD-side amount cancels it at the household
-                # boundary.
                 cumulative_matched_internal_transfer = _plus(
                     cumulative_matched_internal_transfer, transfer_amount
                 )
@@ -136,8 +129,6 @@ def _daily_proxy_csv(
             "GBPConversionStatus": "unavailable"
             if point.realised_cash_equity_proxy is None
             else "available",
-            # Compatibility column for older readers. The schema and quality
-            # fields explicitly identify this as a realised proxy, not NAV.
             "SyntheticNAVGBP": _number_text(point.realised_cash_equity_proxy),
             "RealisedCashEquityProxyGBP": _number_text(point.realised_cash_equity_proxy),
             "CumulativeAccountCashFlowGBP": _number_text(point.cumulative_account_cash_flow),
@@ -257,8 +248,6 @@ class CfdAccountStage:
     name = "accounts.cfd"
     version = "cfd-account-v3"
     required_for = frozenset({"all", "accounts", "cfd"})
-    # Normal account plans supply current NAV artifacts. The isolated CFD plan
-    # deliberately reads the same keys from the latest immutable snapshot.
     dependencies: tuple[str, ...] = ()
 
     def __init__(

@@ -66,7 +66,6 @@ function lockedDependency(packages, from, name) {
   const entry = packages[from];
   const spec = entry.optionalDependencies?.[name] ?? entry.dependencies?.[name] ?? entry.peerDependencies?.[name];
   if (!isRange(spec)) return;
-  // Resolve the nearest installation, including hoisted and scoped dependencies.
   let prefix = `${from}/`;
   for (;;) {
     const path = `${prefix}node_modules/${name}`;

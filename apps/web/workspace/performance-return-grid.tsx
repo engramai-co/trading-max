@@ -92,7 +92,6 @@ export function ReturnGrid({ scope, onSelect, selected, runId }: {
             : !year ? <Empty title={t("需要更多每日收益记录", "More daily return observations are needed")} />
             : <Table containerProps={{ className: "mx-table-wrap max-phone:block" }} label={returnLabel}
                 pinFirst={!phone} role="table" className="mx-table mx-month-table [:where(&_thead_th:not(:first-child))]:text-center">
-                {/* Retain table roles in WebKit when the phone view lays out the row as a grid. */}
                 <TableHeader role="rowgroup" className="max-phone:sr-only">
                   <TableRow role="row">
                     <TableHead scope="col" role="columnheader">{t("年份", "Year")}</TableHead>

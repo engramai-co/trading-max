@@ -226,8 +226,6 @@ test("an overflowing seasonality matrix adds only one stop to Tab navigation", a
   await page.keyboard.press("End");
   await expect(entry).toHaveAccessibleName(/ Dec /);
   await page.keyboard.press("Tab");
-  // WebKit can skip button-like controls according to its Tab preference.
-  // The next stop may vary, but it must exit this named matrix.
   expect(await region.evaluate((element) => {
     const active = element.ownerDocument.activeElement;
     return active !== element.ownerDocument.body && !element.contains(active);

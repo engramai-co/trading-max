@@ -101,15 +101,9 @@ if TYPE_CHECKING:
 LOGGER = logging.getLogger(__name__)
 
 SLOT_SECONDS = 600
-# A board is published, and later counted final, only when prices (then
-# closing prices) cover this share of the index weight.
 MIN_COVERAGE = 0.8
-# Thin coverage just after the open is the open itself (and up to twenty
-# minutes of provider delay), not a failure.
 OPEN_GRACE = timedelta(minutes=30)
-# After Yahoo asks for fewer requests, every market pauses this long.
 RATE_LIMIT_PAUSE = timedelta(minutes=30)
-# Daily closes a provider leaves out are asked for again this many times a session.
 DAILY_ATTEMPTS = 3
 RANK_SESSIONS = 4
 SESSION_WINDOW = timedelta(days=7)
@@ -238,8 +232,6 @@ def _quote_symbols(universe: SectorUniverse) -> list[str]:
     target = MARKETS[universe.market].quote_weight
     if target >= 1:
         return [c.symbol for c in universe.constituents]
-    # The issuer includes a few US-listed European companies. Their prices
-    # belong to a different session, so they count only towards area/exposure.
     symbols: list[str] = []
     weight = 0.0
     for constituent in sorted(universe.constituents, key=lambda c: (-c.weight, c.symbol)):
@@ -317,8 +309,6 @@ class SectorMonitor:
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
 
-    # Persistence -------------------------------------------------------
-
     def _read_state(self) -> dict[str, Any]:
         try:
             payload = json.loads(self.status_path.read_text(encoding="utf-8"))
@@ -336,8 +326,6 @@ class SectorMonitor:
             self.status_path,
             (json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode(),
         )
-
-    # Scheduling --------------------------------------------------------
 
     def _active(self) -> bool:
         return not self._stop.is_set() and self.available and self.enabled
@@ -377,7 +365,6 @@ class SectorMonitor:
         if not attempt or attempt[0] != session.date:
             return now
         _, at, settled = attempt
-        # The first settlement is never held back by an intraday read.
         if not settled and board_complete(session, now):
             return now
         interval = MARKETS[market].refresh_minutes * 60
@@ -428,8 +415,6 @@ class SectorMonitor:
             if upcoming is not None:
                 candidates.append(max(market_boundary, self._ceil_slot(upcoming.open)))
         return min(candidates, default=None)
-
-    # Inputs ------------------------------------------------------------
 
     def _portfolio_exposure(self) -> PortfolioExposure:
         try:
@@ -483,13 +468,11 @@ class SectorMonitor:
         if cached is None or cached.session != session_date:
             cached = self._daily[market] = _DailyCloses(session_date)
         if final and not cached.final:
-            # Closes fetched during the session carry its live price, not its close.
             cached.final = True
             cached.misses.clear()
             for closes in cached.closes.values():
                 closes.pop(session_date, None)
         if late and not cached.late:
-            # Closes the window gave up on may have arrived since; those already held stay.
             cached.late = True
             cached.misses.clear()
         wanted = [
@@ -513,7 +496,6 @@ class SectorMonitor:
         except (SparkRateLimited, MarketPriceBudgetExhausted):
             raise
         except Exception as exc:
-            # Earlier ranks are a refinement; the session board stands without them.
             LOGGER.warning(
                 "daily sector prices unavailable",
                 extra={
@@ -551,8 +533,6 @@ class SectorMonitor:
             for symbol, values in cached.closes.items()
             if day in values
         }
-
-    # Refresh -----------------------------------------------------------
 
     def refresh(self, market: SectorMarketCode, now: datetime) -> RefreshResult:
         """Refresh `market`'s board.
@@ -593,8 +573,6 @@ class SectorMonitor:
                 + ([member.symbol for member in themes.members] if themes else [])
             )
         )
-        # Switching off while the inputs were prepared stops the refresh before
-        # it asks the provider for anything.
         self._check_active()
         day = date.fromisoformat(session.date)
         listing_windows = {
@@ -613,8 +591,6 @@ class SectorMonitor:
         late = now > session.close + COMPLETE_AFTER + GIVE_UP_AFTER
         daily_sessions = prior_session_dates(market, session.date, RANK_SESSIONS + 1)
         previous_date = daily_sessions[-1] if daily_sessions else ""
-        # HK Spark's undated previousClose can belong to a different session.
-        # Require the dated daily close in India too, including after Sunday trading.
         validated_daily = (
             self._daily_closes(
                 market,
@@ -669,7 +645,6 @@ class SectorMonitor:
                 if window is None:
                     continue
                 closes = daily.closes.get(symbol, {})
-                # The prior Xetra day may be a holiday on the listing's exchange.
                 prior = (
                     max((day for day in closes if day < session.date), default="")
                     if market == "eu"
@@ -678,7 +653,6 @@ class SectorMonitor:
                 item = series.get(symbol)
                 daily_source = daily.sources.get(symbol)
                 from_alpaca = item is not None and item.source == ALPACA_INTRADAY
-                # Never append a different provider's closing price to a live path.
                 matching = item is None or daily_source == (
                     ALPACA_SIP if from_alpaca else item.source
                 )
@@ -814,7 +788,6 @@ class SectorMonitor:
             )
             return RefreshResult(published=False, stale=True)
         if late and not complete and previous is not None and previous.complete:
-            # A late fill that cannot settle its session leaves an earlier settled board in place.
             return RefreshResult(published=False, problem=problem)
         self._check_active()
         self.boards.save(board)
@@ -854,7 +827,6 @@ class SectorMonitor:
             if self._yahoo_paused_for(market, self._now()):
                 continue
             session = latest_session(market, now)
-            # Past the refresh window, only a few attempts may settle the session.
             backfilling = (
                 session is not None and now > session.close + COMPLETE_AFTER + GIVE_UP_AFTER
             )
@@ -881,7 +853,6 @@ class SectorMonitor:
                 entry.update(lastError=message, lastErrorAt=self._now().isoformat())
                 if isinstance(exc, SparkRateLimited):
                     self._paused_until = self._now() + RATE_LIMIT_PAUSE
-                    # A skipped market can already be showing a superseded board.
                     with self._lock:
                         for skipped in due[index + 1 :]:
                             self._state["markets"].setdefault(skipped, {}).update(
@@ -908,7 +879,6 @@ class SectorMonitor:
                 published = True
                 entry["lastSuccessAt"] = self._now().isoformat()
             if backfilling and session is not None and (not result.published or result.problem):
-                # A late attempt that leaves the session unsettled counts against the few allowed.
                 self._backfill[market] = (
                     session.date,
                     self._backfill_attempts(market, session) + 1,
@@ -917,8 +887,6 @@ class SectorMonitor:
                 self._backfill.pop(market, None)
             with self._lock:
                 self._state["markets"].setdefault(market, {}).update(entry)
-        # Within a priority tier, start next time after today's leader, or
-        # at the first market the budget or provider forced us to skip.
         self._start_after = order[(order.index(deferred) - 1) % len(order)] if deferred else due[0]
         with self._lock:
             self._state["lastAttemptAt"] = now.isoformat()
@@ -934,8 +902,6 @@ class SectorMonitor:
             except OSError:
                 LOGGER.warning("sector monitor state was not saved", exc_info=True)
         return self.status()
-
-    # Reads -------------------------------------------------------------
 
     def market_entries(self) -> dict[str, dict[str, Any]]:
         """Return a shallow thread-safe snapshot of per-market runtime attempt records."""
@@ -1004,7 +970,6 @@ class SectorMonitor:
     def response(self, market: SectorMarketCode | None = None) -> SectorBoardResponse:
         now = self._now()
         statuses = self.markets(now)
-        # Keep the legacy API default candidates; the workspace opens Global.
         chosen = market or default_market(
             (status for status in statuses if status.market in {"us", "uk", "hk", "kr", "jp"}), now
         )
@@ -1029,8 +994,6 @@ class SectorMonitor:
             monitor=monitor,
         )
 
-    # Thread ------------------------------------------------------------
-
     def _tick(self) -> float:
         if not self._active():
             return 3600.0
@@ -1040,8 +1003,6 @@ class SectorMonitor:
             self._last_slot = slot
             self.run_once()
             if self.index_depth is not None:
-                # Opening and settlement work for every market ran first. Depth
-                # deliberately stays in the ordinary budget tier.
                 for market in BREADTH_MARKETS:
                     if not self._active():
                         break
@@ -1059,11 +1020,9 @@ class SectorMonitor:
                     )
             now = self._now()
         remaining = (slot + timedelta(seconds=self.interval_seconds) - now).total_seconds()
-        # Short waits keep slots on time after the computer sleeps.
         return min(max(remaining, 1.0), 60.0)
 
     def _run(self) -> None:
-        # Exchange calendars take a moment to build; build them before a page asks.
         try:
             self.markets(self._now())
         except Exception:

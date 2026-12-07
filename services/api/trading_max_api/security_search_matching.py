@@ -44,8 +44,6 @@ _LEGAL_FORMS = {
     "kk",
     "publ",
 }
-# OpenFIGI appends the listing form and share class to the issuer name:
-# "EXAMPLE SEMICONDUCTOR-SP ADR", "EXAMPLE HOLDING NV-NY REG SHS".
 _LISTING_FORMS = {
     "adr",
     "ads",
@@ -74,13 +72,10 @@ _LISTING_FORMS = {
     "cl",
 }
 _ISSUER_NOISE = _LEGAL_FORMS | _LISTING_FORMS | {"the"}
-# A qualifier after the legal form: "EXAMPLE LTD/CAYMAN ISL", "EXAMPLE CO/THE",
-# "EXAMPLE CORP /NEW/". The slash in a legal form such as "A/S" is kept.
 _LEGAL_FORM_QUALIFIER = re.compile(
     r"\b(?:inc|incorporated|corp|corporation|co|company|ltd|limited|plc)\b\.?\s*/.*$",
     re.I,
 )
-# OpenFIGI listing names are cut to this many characters.
 _LISTING_NAME_WIDTH = 28
 
 
@@ -95,7 +90,6 @@ def issuer_words(name: str) -> list[str]:
     """Name words without legal forms, listing forms, share classes or accents."""
     folded = unicodedata.normalize("NFKD", _LEGAL_FORM_QUALIFIER.sub(" ", name))
     folded = "".join(char for char in folded if not unicodedata.combining(char))
-    # "MCDONALD'S" and "MCDONALDS" are the same word.
     folded = folded.replace("'", "").replace("\u2019", "")
     words = [word for word in re.findall(r"[^\W_]+", folded.casefold()) if word != "and"]
     if words and words[0] == "the":
@@ -106,7 +100,6 @@ def issuer_words(name: str) -> list[str]:
 
 
 def _contracts(short: str, long: str) -> bool:
-    # INTL for INTERNATIONAL, FINL for FINANCIAL, COS for COMPANIES.
     if len(short) < 3 or short[:2] != long[:2] or short[-1] != long[-1]:
         return False
     remaining = iter(long)
@@ -162,12 +155,9 @@ def match_score(query: str, name: str, ticker: str = "") -> float:
     if ticker and ticker.casefold().startswith(query.casefold()):
         prefixes.append(ticker.casefold())
     if prefixes:
-        # "appl" is closer to Apple than Applied; alphabetical ticker order
-        # must not crowd the nearest completion out of the candidate list.
         return 0.96 + 0.025 * max(len(key) / len(candidate) for candidate in prefixes)
     if len(key) < 3:
         return 0.0
-    # A shared suffix (MicroStrategy / RoboStrategy) is not enough evidence.
     similarity = max(
         difflib.SequenceMatcher(None, key, candidate).ratio()
         for candidate in {*keys, ticker.casefold()}
@@ -209,10 +199,7 @@ def quote_candidates(query: str, rows: list[dict]) -> list[SearchCandidate]:
             continue
         ticker = str(row.get("symbol") or "").strip().upper()
         if row.get("exchange") in _US_EXCHANGES and _TICKER.fullmatch(ticker):
-            # The non-fuzzy provider search also recognizes brand/old names
-            # whose spelling has no relationship to the current legal name.
             score = max(0.95, *(match_score(query, name, ticker) for name in names))
-            # Use provider relevance to break ties between equally close names.
             score = min(1.0, score + 0.004 / (position + 1))
             candidates.append(SearchCandidate(ticker, names[0] or names[1], score, ticker))
         elif all(names) and max(match_score(query, name) for name in names) >= 0.96:

@@ -35,7 +35,6 @@ def candidates(release: Path, minimum_bytes: int = 1) -> Iterator[Path]:
         release / "apps/web/.next/standalone/node_modules",
         release / "apps/web/.next/standalone/.next/static",
         release / "apps/web/.next/standalone/public",
-        # Shared only for ChatGPT device-code login. Inference lives in Python.
         release / "backend/src/trading_max/synthesis/_pi/node_modules",
         release / ".git/objects/pack",
     ]
@@ -121,7 +120,7 @@ def share_dependencies(release: Path, pool: Path, *, minimum_bytes: int = 1) -> 
             except OSError as exc:
                 if exc.errno not in {errno.EXDEV, errno.EPERM, errno.ENOTSUP}:
                     raise
-                fallback += 1  # Preserve the independent original on other filesystems.
+                fallback += 1
                 continue
             alias.replace(source)
             sync_directory(source.parent)

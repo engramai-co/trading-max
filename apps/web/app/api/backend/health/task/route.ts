@@ -14,16 +14,12 @@ export async function GET(request: Request) {
       redirect: "error",
     });
     if (response.status === 404) {
-      // Older backends return a generic 404 for this endpoint. Only a history
-      // lookup result can identify a missing or private task.
       const payload = await response.json() as { detail?: { code?: string } };
       if (payload?.detail?.code === "job_history_not_found") return missing();
     } else if (response.ok) {
       const job = await response.json() as RefreshJob;
       if (job?.jobId === id && Array.isArray(job.stages)) return privateJsonResponse(job);
     }
-  } catch {
-    // Use a bounded local message. Backend failures may include infrastructure details.
-  }
+  } catch {}
   return privateJsonResponse({ detail: "Update task unavailable" }, { status: 503 });
 }

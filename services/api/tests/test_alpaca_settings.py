@@ -50,7 +50,7 @@ def test_test_save_toggle_remove_and_runtime_credentials(tmp_path, monkeypatch):
         assert changed.status_code == 409
         saved = client.put(PATH, json={**CANDIDATE, "validationToken": token}, headers=AUTH)
         assert saved.status_code == 200 and saved.json()["configured"]
-        assert not saved.json()["enabled"]  # Saving alone never changes the default.
+        assert not saved.json()["enabled"]
         assert "synthetic-secret" not in saved.text and "synthetic-key" not in saved.text
         assert json.loads(keys.get("alpaca:default"))["api_secret"] == "synthetic-secret"
         assert client.patch(PATH, json={"enabled": True}, headers=AUTH).status_code == 200

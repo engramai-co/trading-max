@@ -134,7 +134,6 @@ export function IndexStrip({ market, open, selected, marketName, globalClock }: 
       : global?.phase === "completed" ? t("已收盘", "Closed")
       : global?.phase === "live" ? t("盘中", "Open") : t("最近报价", "Latest quote");
     const day = global?.referenceDate;
-    // A finished global day is named by its MSCI date; the publication clock belongs to another day here.
     const closedDay = day && !global?.pricesStale && global?.phase === "completed" ? day : null;
     const time = stamp && formatDate(stamp, locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone });
     if (acwi && global?.acwiMove != null) {
@@ -431,8 +430,6 @@ export function IndexDetail({ id, market, period: requestedPeriod, gbp, comparis
         : <Pending label={t("正在加载指数", "Loading index")} />}
     </Card></div></>;
   }
-  // Keep the last reading for this index while the new basis loads. A chart
-  // can only compare responses for the same range and currency.
   const requestedHistory = query.data?.points?.length ? query.data : undefined;
   const requestedPeer = peerQuery.data;
   const holdPreviousPair = Boolean(peer && (peerQuery.isPending || peerQuery.isError ||
@@ -469,13 +466,9 @@ export function IndexDetail({ id, market, period: requestedPeriod, gbp, comparis
       : { month: "short", day: "numeric", ...(period.endsWith("Y") ? { year: "2-digit" } : {}), timeZone: intraday ? timeZone : "UTC" };
   const chartName = name(index);
   const peerName = peer ? name(peer) : "";
-  // Select a small number of x-axis labels before formatting any dates.
-  // A numeric slot axis keeps 50,000 category strings out of the renderer.
   const count = Math.min(plotRows.length, phone ? 4 : 8);
   const ticks = [...new Set(Array.from({ length: count }, (_, i) => Math.round(i * (plotRows.length - 1) / Math.max(1, count - 1))))];
   const axisLabels = new Map(ticks.map((position) => [position, formatDate(plotRows[position].at, locale, axisDateOptions)]));
-  // Levels stay in ink without a unit (the axis names it); a comparison rebased to 100 says so once,
-  // keys the index as the solid primary line and the peer as a grey dash, and ends with the difference.
   const readPoint = (position: number): Reading | null => {
     const row = plotRows[position];
     if (!row || (row.left == null && row.right == null)) return null;

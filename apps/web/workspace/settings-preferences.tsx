@@ -91,7 +91,6 @@ export function AutomationPreferences({ active }: { active: boolean }) {
       client.setQueryData(["workspace-automation"], settings);
     },
   });
-  // Notices of new evidence are local: they compare saved models with new data and never call a model.
   const notices = useMutation({
     mutationFn: ({ enabled, expectedRevision }: NoticeSaveRequest) =>
       save({ evidenceNoticesEnabled: enabled }, expectedRevision),
@@ -189,7 +188,6 @@ export function AutomationPreferences({ active }: { active: boolean }) {
                     ? mutation.variables.change[row.key]
                     : row.enabled
                 }
-                // Both panels save revisions of the same settings, one at a time.
                 saving={mutation.isPending && row.key in (mutation.variables?.change ?? {})}
                 disabled={saving || query.isFetching}
                 onCheckedChange={(checked) => mutation.mutate({ change: { [row.key]: checked } })}
@@ -333,7 +331,6 @@ export function CfdImports({
   });
   const data = query.data;
   if (!active && !data) return null;
-  // A retired account's ledger is history: its counts stay with the import records.
   const retired = data?.accountStatus === "retired";
   const counts: Array<[string, string]> = data
     ? [
@@ -584,7 +581,6 @@ export function PersonalPreferences({
     },
   });
   const conflict = mutation.error instanceof ApiError && mutation.error.status === 409;
-  // Keep a rejected submission visible until reload, even if a refetch shows a newer revision.
   const attempted =
     (mutation.isPending || conflict) &&
     draft?.baseRevision === mutation.variables?.values.expectedRevision;
@@ -718,7 +714,6 @@ export function PersonalPreferences({
               {t("账户显示名称", "Account display names")}
             </h3>
             <div className={settingsFormGridClass}>
-              {/* The default names are the ones every page shows when no name is set. */}
               {(["A", "B", "C"] as const)
                 .map((code) => ({ code, label: accountName(undefined, code) }))
                 .map((account) => (

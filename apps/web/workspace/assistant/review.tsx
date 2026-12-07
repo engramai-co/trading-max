@@ -22,7 +22,6 @@ import { briefEmptyClass, readingLineClass } from "./reading-classes";
 
 type Common = { scope: Exclude<ReviewScope, "C">; snapshot: string; horizon: Horizon; habit: Habit | null };
 
-/** Read the cache first. A digest can be requested explicitly when its first publication is pending. */
 function useReviewReading(request: ReadingRequest, digest = false) {
   const client = useQueryClient();
   const cachedRequest = useMemo(() => ({ ...request, cachedOnly: true }), [request]);

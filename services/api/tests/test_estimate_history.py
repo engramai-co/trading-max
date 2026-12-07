@@ -113,7 +113,6 @@ def test_forward_pe_lens_reads_the_exact_listing_at_publication_and_refreshes_af
         before = lens()
         assert before["forwardPeHistory"] is None
 
-        # The worker may append after the lens was first read for the same run.
         history.append([obs(multiple=19)])
         after = lens()
         assert after["dataRevision"] != before["dataRevision"]

@@ -69,7 +69,6 @@ export function useAssistant() {
   if (!value) throw new Error("Missing assistant workspace");
   return value;
 }
-/** Register a memoised opening card while its page or lens is mounted. */
 export function usePageRole(card: RoleCard | null, register = true) {
   const { setPageCard } = useAssistant();
   useEffect(() => {
@@ -78,7 +77,6 @@ export function usePageRole(card: RoleCard | null, register = true) {
     return () => setPageCard(null);
   }, [setPageCard, card, register]);
 }
-/** Register the selection shown by the mounted page, including retained data. */
 export function useAssistantPageContext({
   page, scope, range, start, end, benchmark, ticker, lens, indexId, market, horizon, habit, snapshotId,
   observation,
@@ -127,8 +125,6 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("keydown", keydown, true);
     };
   }, []);
-  // Settings writes through this shared query key. A new revision immediately
-  // gates visible content and requests a fresh readiness check.
   const settings = useQuery<AssistantSettings>({
     queryKey: assistantSettingsKey, queryFn: ({ signal }) => api("/settings/assistant", { signal }), enabled: false,
   });
@@ -138,8 +134,6 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const waitingForConsent = confirmedRevision !== externalRevision;
   const legacyConsent = settings.data && settings.data.enabled && settings.data.acceptedConsentRevision === settings.data.consentRevision;
   const optedIn = profile.data?.assistantEnabled ?? (externalRevision === 0 ? legacyConsent : undefined);
-  // Older servers expose readiness via status on an explicit open. A cross-window
-  // settings change always requires fresh, positive consent from the profile.
   const checkStatus = !waitingForConsent && (optedIn === true ||
     (externalRevision === 0 && optedIn === undefined && open && !profile.isPending));
   const status = useQuery({ queryKey: [...assistantStatusKey, settings.data?.revision ?? null, externalRevision],
@@ -151,8 +145,6 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const chatReady = statusCurrent && status.data?.ready === true;
   const ready = statusCurrent && (status.data?.quickReady ?? status.data?.ready ?? false);
   const consentDenied = optedIn === false || status.data?.code === "assistant_disabled" || status.data?.code === "assistant_consent_required";
-  // Keep the local draft hidden through an outage or an unresolved profile.
-  // Only a confirmed loss of consent discards it.
   const suspended = !chatReady && (waitingForConsent || !consentDenied);
   const code = optedIn === false ? "assistant_disabled" : status.data?.code ?? null;
   const confirmConsent = useCallback(async () => {
@@ -165,7 +157,6 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       client.cancelQueries({queryKey:workspaceProfileKey, exact:true}),
     ]);
     if (revision !== nextRevision.current) return;
-    // Bypass the cached profile and use the workspace client's bounded retry for this check.
     const fresh = await client.query({...workspaceProfileQuery, staleTime:0}).catch(() => null);
     if (revision !== nextRevision.current || typeof fresh?.assistantEnabled !== "boolean") return;
     setConfirmedRevision(revision);

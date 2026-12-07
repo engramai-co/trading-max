@@ -73,7 +73,6 @@ def event(
     )
 
 
-# Calendar metadata only. Each publisher's original title is also preserved.
 FAMILIES = (
     ("adjusted hicp", "经季节调整的调和消费者价格指数"),
     ("producer price", "生产者价格指数"),

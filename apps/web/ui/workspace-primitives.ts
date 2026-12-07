@@ -1,4 +1,3 @@
-// Zero-specificity defaults let surface utilities refine the shared primitives.
 export const panelClass = [
   "mx-panel [:where(&)]:bg-card [:where(&)]:[border:1px_solid_var(--panel-edge)] [:where(&)]:rounded-(--radius-panel)",
   "[:where(&)]:p-[23px] [:where(&)]:[box-shadow:var(--shadow-panel)] [:where(&)]:min-w-0",
@@ -80,7 +79,6 @@ const instrumentNameStyles = [
   "[:where(&.mx-instrument-name,&_.mx-instrument-name)]:text-(color:--mx-muted) [:where(&.mx-instrument-name,&_.mx-instrument-name)]:truncate [:where(&.mx-instrument-name,&_.mx-instrument-name)]:max-w-[230px]",
 ].join(" ");
 
-// Dense company views can apply the same styles once to their table or list.
 export const companyInstrumentScopeClass = [instrumentStyles, monogramStyles, instrumentNameStyles].join(" ");
 export const instrumentClass = "mx-instrument " + instrumentStyles;
 export const monogramClass = "mx-monogram " + monogramStyles;

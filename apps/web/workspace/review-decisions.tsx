@@ -47,7 +47,6 @@ import type { ChartColours } from "@/ui/charts/palette";
 
 export type AccountDecisions = NonNullable<DashboardLens["selectedAccountDecisions"]>;
 export type TradeDecision = NonNullable<AccountDecisions["decisions"]>[number] & { reviewOrdinal?: number };
-/** The optional ordinal distinguishes listings sharing a ticker, side and day. */
 export type DecisionRef = Pick<TradeDecision, "date" | "side" | "ticker" | "reviewOrdinal">;
 type ClosedTrade = NonNullable<AccountDecisions["closedTrades"]>[number];
 type RoundTrip = NonNullable<AccountDecisions["roundTrips"]>[number];
@@ -62,22 +61,14 @@ export function signedMoney(value: number | null | undefined, digits = 0) {
   return value > 0 && text !== currency(0, "GBP", digits) ? "+" + text : text;
 }
 
-/** An effect that rounds to £0, such as a decision made today, has no direction to colour. */
 export function effectTone(value: number | null | undefined) {
   return value == null || Math.round(value) === 0 ? "flat" : tone(value);
 }
 
-/**
- * A decision with no close after its own yet, so nothing to judge it by. An
- * unchanged price after a few days is an outcome; only the count of later closes
- * tells them apart. Artifacts from before decisions-v3 do not carry the count and
- * read as observed unless they have no to-date return at all.
- */
 export function observing(row: TradeDecision) {
   return row.observedDays != null ? row.observedDays < 1 : row.returnToDate == null;
 }
 
-/** Whether the chosen window has closes to judge the decision by. */
 export function windowObserved(row: TradeDecision, horizon: Horizon) {
   if (horizon === "date") return !observing(row);
   return row.horizonComplete ?? row.effectHorizonGbp != null;
@@ -88,39 +79,27 @@ export function decisionEffect(row: TradeDecision, horizon: Horizon) {
   return horizon === "horizon" ? row.effectHorizonGbp ?? null : row.effectToDateGbp ?? null;
 }
 
-/**
- * The horizon a review opens on. The review index shows a recent decision's effect to date, and most
- * recent ones are inside their first trading days: such a decision opens to date, so it has an outcome.
- */
 export function openingHorizon(row?: TradeDecision): Horizon {
   return row && !windowObserved(row, "horizon") ? "date" : "horizon";
 }
 
-/** Horizon choices on one account review page, kept above the decisions panel so they outlive it. */
 export type HorizonChoices = Partial<Record<string, Horizon>>;
 
-/** Where a horizon choice is kept: one entry per account and decision, and one for each account's review without one. */
 export function horizonScope(account: AccountCode | undefined, row?: DecisionRef) {
   const decision = row ? decisionParam(row) : "";
   const ordinal = row?.reviewOrdinal;
   return (account ?? "") + "\u0000" + decision + (ordinal == null ? "" : "/" + ordinal);
 }
 
-/**
- * The decision a link opens, as "date.side.ticker", such as 2026-10-14.sell.SEMI.AS.
- * The ticker comes last because tickers can carry dots: all after the second dot is the ticker.
- */
 export function decisionParam(row: DecisionRef) {
   return row.date + "." + row.side + "." + row.ticker;
 }
 
-/** The decision a link names, or null when the value is not a real day, a side and a ticker. */
 export function parseDecisionParam(value: string | null | undefined): DecisionRef | null {
   const match = /^(\d{4}-\d{2}-\d{2})\.(buy|sell)\.(.+)$/.exec(value?.trim() ?? "");
   if (!match) return null;
   const [, date, side, ticker] = match;
   if (ticker !== ticker.trim() || ticker.length > 64) return null;
-  // The day must exist: 2026-02-30 is not one.
   const day = new Date(date + "T00:00:00Z");
   if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== date) return null;
   return { date, side: side === "buy" ? "buy" : "sell", ticker };
@@ -130,11 +109,6 @@ export function sameDecision(row: DecisionRef, other: DecisionRef) {
   return row.date === other.date && row.side === other.side && row.ticker === other.ticker;
 }
 
-/**
- * The row a pinned decision is in after its rows are fetched again: the same object, else the same
- * decision in the same account, matched by the account's code (never its editable display name)
- * and, for two securities sharing a ticker, by the published ordinal.
- */
 export function followDecision<T extends TradeDecision>(rows: readonly T[], pinned: T): T | undefined {
   const account = (row: TradeDecision) => (row as TradeDecision & { account?: string }).account;
   return rows.find((row) => row === pinned)
@@ -143,12 +117,6 @@ export function followDecision<T extends TradeDecision>(rows: readonly T[], pinn
       && account(row) === account(pinned));
 }
 
-/**
- * React keys for a list of decisions: the day, side and ticker, and the account where a list spans two.
- * A lone decision's key never depends on its display name, context line or place in the list, so a
- * name correction or a refetch keeps its row and focus. Only when that repeats, as for two securities
- * sharing a ticker, does the key include its published ordinal. Older callers fall back to name and occurrence.
- */
 export function decisionKeys(rows: Array<DecisionRef & { name: string; account?: string }>) {
   const tuple = (row: DecisionRef & { account?: string }) => [row.account ?? "", row.date, row.side, row.ticker].join("\u0000");
   const counts = new Map<string, number>();
@@ -165,23 +133,12 @@ export function decisionKeys(rows: Array<DecisionRef & { name: string; account?:
   });
 }
 
-/**
- * The decision a link names, when exactly one fits. A link names a day, a side and a ticker, and two
- * securities can share a ticker: when more than one fits, it opens none, so the review never leads
- * with a decision that may not be the one meant.
- */
 export function linkedDecision(rows: TradeDecision[] | null | undefined, ref: DecisionRef | null | undefined) {
   if (!ref) return undefined;
   const matches = (rows ?? []).filter((row) => sameDecision(row, ref));
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-/**
- * What a decision says in place of an effect while the chosen window has none, alike on its row and
- * on its timeline point: observing until a close follows it; then, while the window is still short,
- * how many of its trading days have passed; once its closes are there but the result is not, as when
- * an exchange rate is late, that the data is pending. Null once the window has an outcome, even £0.
- */
 export function pendingOutcome(row: TradeDecision, horizon: Horizon, days: number, t: Copy, locale: "zh" | "en") {
   if (decisionEffect(row, horizon) != null) return null;
   if (row.unpriced) return t("行情缺失，未计入", "Unmeasured · price unavailable");
@@ -192,18 +149,12 @@ export function pendingOutcome(row: TradeDecision, horizon: Horizon, days: numbe
   return t("等待数据", "Awaiting data");
 }
 
-/**
- * The review index's decisions across both investing accounts: how many still wait
- * for a close, counted by the lens before it keeps the latest few, the securities
- * of those it kept, and the latest decisions with an outcome.
- */
 export function latestDecisions(reviews: DashboardLens["decisionReviews"], limit = 8) {
   const accounts = (["A", "B"] as const).map((code) => [code, reviews?.[code]] as const);
   const rows = accounts
     .flatMap(([code, review]) => (review?.decisions ?? []).map((row) => ({ ...row, account: code })))
     .sort((a, b) => b.date.localeCompare(a.date) || (b.amountGbp ?? 0) - (a.amountGbp ?? 0));
   const kept = rows.filter(observing);
-  // Payloads from before the count fall back to the rows they carry.
   const count = accounts.reduce(
     (sum, [, review]) => sum + (review?.observingCount ?? (review?.decisions ?? []).filter(observing).length),
     0,
@@ -211,16 +162,11 @@ export function latestDecisions(reviews: DashboardLens["decisionReviews"], limit
   return {
     watchingCount: count,
     watching: [...new Set(kept.map((row) => row.ticker))],
-    // The lens kept only the latest; earlier ones may be in other securities.
     watchingMore: count > kept.length,
     recent: rows.filter((row) => !observing(row)).slice(0, limit),
   };
 }
 
-/**
- * What a side's effect means in words, so the reader never decodes a sign:
- * buys gained or lost; sells gave up gains or avoided losses against holding.
- */
 export function verdictWord(side: "buy" | "sell", effect: number, t: Copy) {
   const rounded = Math.round(effect);
   if (!rounded) return "";
@@ -228,23 +174,16 @@ export function verdictWord(side: "buy" | "sell", effect: number, t: Copy) {
   return rounded > 0 ? t("少亏", "avoided") : t("少赚", "gave up");
 }
 
-/**
- * How many of a side's decisions came out favourable, in the words their effect takes: buys that
- * gained and sales that avoided a loss, dividends included, as the help defines them. It counts
- * outcomes, not verdicts, and not price moves: a flat close that paid a dividend is a gain.
- */
 export function favourableCount(side: "buy" | "sell", favourable: number, evaluated: number, locale: "zh" | "en") {
   if (side === "buy") return locale === "zh" ? `赚 ${favourable} / ${evaluated} 次` : `Gained after ${favourable} of ${evaluated} ${evaluated === 1 ? "buy" : "buys"}`;
   return locale === "zh" ? `少亏 ${favourable} / ${evaluated} 次` : `Avoided losses after ${favourable} of ${evaluated} ${evaluated === 1 ? "sell" : "sells"}`;
 }
 
-/** What a decision did, for a list that mixes sides: a T day names the side of the shares beyond its round trip. */
 export function decisionAction(row: Pick<TradeDecision, "kind" | "side">, t: Copy) {
   if (row.kind === "T") return row.side === "buy" ? t("日内往返后净买入 ", "Net bought after a round trip ") : t("日内往返后净卖出 ", "Net sold after a round trip ");
   return row.side === "buy" ? t("买入 ", "Bought ") : t("卖出 ", "Sold ");
 }
 
-/** One dated company event in a few words, beside the decision it may explain. */
 export function eventLabel(event: DecisionEvent, t: Copy) {
   const firm = event.firm ?? "";
   const to = event.toGrade ? ratingLabel(event.toGrade, t) : "";
@@ -260,22 +199,14 @@ export function eventLabel(event: DecisionEvent, t: Copy) {
   return event.title ?? "";
 }
 
-/** What the market did over the same window, and the company events within it. */
 export function decisionContext(row: TradeDecision, horizon: Horizon, t: Copy, locale: "zh" | "en") {
   const market = horizon === "horizon" ? row.marketReturnHorizon : row.marketReturnToDate;
   return [
-    // Only the window being read decides: a complete 20-day benchmark stays even
-    // when the price later came back to where it started.
     ...(market == null || !windowObserved(row, horizon) ? [] : [t("标普 500 同期 ", "S&P 500 over the same days ") + percent(market, true, 1)]),
     ...(row.events ?? []).map((event) => formatCalendarDate(event.date, locale) + " " + eventLabel(event, t)),
   ];
 }
 
-/**
- * How many context items fit on a line of the given width, and where the "+N"
- * button starts after them: the first item always shows, shrinking with an
- * ellipsis if it must, and while any stay hidden the button keeps its room.
- */
 export function contextFit(widths: number[], room: number, gap: number, more: number) {
   let used = 0;
   let shown = 0;
@@ -291,13 +222,6 @@ export function contextFit(widths: number[], room: number, gap: number, more: nu
 
 type Placement = { items: string; shown: number; clipped?: boolean; left?: number; top?: number; room?: number };
 
-/**
- * One decision as a link over its whole row: the security, its effect and a line of
- * context beneath, so any of it opens the security's research and its text selects
- * like any link's. Context that does not fit collapses into a "+N" button beside the
- * link, placed where the shown items end, that opens the whole line the same way for
- * pointer, touch, keyboard and screen reader.
- */
 function DecisionEntry({
   href,
   context,
@@ -318,9 +242,6 @@ function DecisionEntry({
   const heading = useId();
   const items = context.join("\u0000");
   const [measured, setMeasured] = useState<Placement>({ items, shown: context.length });
-  // A placement holds for the items it was measured with. New items, as when a refetch
-  // updates the benchmark, lay out in full to be measured again, while the row, its link
-  // and any focus on them stay.
   const place = measured.items === items ? measured : { items, shown: context.length };
   const [opened, setOpened] = useState(false);
   const close = useRef<HTMLButtonElement>(null);
@@ -329,13 +250,10 @@ function DecisionEntry({
     const element = line.current;
     const more = button.current;
     if (!row || !element || !more) return;
-    // Measured while every item is laid out, once for each set of items; later fits reuse the
-    // widths. The first item may be shrunk with an ellipsis, so then its full width is its scroll width.
     const widths = Array.from(element.querySelectorAll<HTMLElement>("[data-item]"), (item) => {
       const width = item.getBoundingClientRect().width;
       return item.scrollWidth > item.clientWidth ? Math.max(width, item.scrollWidth) : width;
     });
-    // The button's padding reaches into its margins, so its room on the line is its width less them.
     const margins = getComputedStyle(more);
     const width = more.getBoundingClientRect().width + parseFloat(margins.marginLeft) + parseFloat(margins.marginRight);
     const gap = parseFloat(getComputedStyle(element).columnGap) || 0;
@@ -353,8 +271,6 @@ function DecisionEntry({
           : { items, shown, clipped, left, top, room: gap + width },
       );
       if (shown < widths.length || clipped) return;
-      // Everything fits, so the button hides: focus on it or in its list moves to the
-      // row's link rather than falling to the page, and the list closes.
       const active = document.activeElement;
       if (active === more || list.current?.contains(active)) link.current?.focus();
       setOpened(false);
@@ -362,7 +278,6 @@ function DecisionEntry({
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(element);
-    // The line also moves when the row above it changes height, as when its details wrap.
     observer.observe(row);
     return () => observer.disconnect();
   }, [items]);
@@ -399,7 +314,6 @@ function DecisionEntry({
               size={null}
               className={cn(
                 "absolute border-0 text-xs leading-[inherit] -my-[3px] -mx-mx-xs py-[3px] px-mx-xs data-idle:invisible",
-                // The target extends into the row padding below the line.
                 "pointer-coarse:after:absolute pointer-coarse:after:inset-[-2px_-6px_-10px] pointer-coarse:after:content-['']",
                 "phone-viewport:pointer-coarse:after:inset-[-2px_-9px_-12px]",
               )}
@@ -430,7 +344,6 @@ function DecisionEntry({
   );
 }
 
-/** Totals for one side at a horizon; a decision counts once its horizon has passed. */
 export function sideVerdict(rows: TradeDecision[], side: "buy" | "sell", horizon: Horizon) {
   const scored = rows.filter((row) => row.side === side && decisionEffect(row, horizon) != null);
   return {
@@ -441,7 +354,6 @@ export function sideVerdict(rows: TradeDecision[], side: "buy" | "sell", horizon
   };
 }
 
-/** The decisions that mattered most, in each direction, for one side. */
 export function notableDecisions(rows: TradeDecision[], side: "buy" | "sell", horizon: Horizon, limit = 5) {
   const scored = rows.filter((row) => row.side === side && decisionEffect(row, horizon) != null);
   const by = (sign: 1 | -1) =>
@@ -452,10 +364,6 @@ export function notableDecisions(rows: TradeDecision[], side: "buy" | "sell", ho
   return { worst: by(-1), best: by(1) };
 }
 
-/**
- * The decisions that helped and cost the most at a horizon, buys and sells together: an effect is
- * always measured against not trading, so a sale that avoided a fall helps like a buy that rose.
- */
 export function decisionExtremes<T extends TradeDecision>(rows: T[], horizon: Horizon, limit = 4) {
   const scored = rows.filter((row) => Math.round(decisionEffect(row, horizon) ?? 0) !== 0);
   const by = (sign: 1 | -1) =>
@@ -466,11 +374,6 @@ export function decisionExtremes<T extends TradeDecision>(rows: T[], horizon: Ho
   return { helped: by(1), cost: by(-1) };
 }
 
-/**
- * One decision: the security, its effect over "date · amount · then", and the arrow to its research.
- * A decision shown on its own also names its side. Until its window has closes to judge it by, it
- * says where it stands in place of an effect: observing, or how many of the trading days have passed.
- */
 export function DecisionRow({ row, horizon, days = 20, sided = false }: { row: TradeDecision; horizon: Horizon; days?: number; sided?: boolean }) {
   const t = useCopy();
   const { locale } = useLocale();
@@ -478,7 +381,6 @@ export function DecisionRow({ row, horizon, days = 20, sided = false }: { row: T
   const change = effect == null ? null : horizon === "horizon" ? row.returnHorizon : row.returnToDate;
   const context = decisionContext(row, horizon, t, locale);
   const state = pendingOutcome(row, horizon, days, t, locale);
-  // A list titled by its side names only a T; a decision on its own says what it did.
   const action = sided ? decisionAction(row, t) : row.kind === "T" ? t("日内往返后净额 ", "Net after a round trip ") : "";
   return (
     <DecisionEntry
@@ -489,7 +391,6 @@ export function DecisionRow({ row, horizon, days = 20, sided = false }: { row: T
       <SecurityPeek ticker={row.ticker}>
         <Instrument ticker={row.ticker} name={row.name} small />
       </SecurityPeek>
-      {/* In a narrow row, the date and amount wrap under the security and effect. */}
       <span className={cn(
         rowValueClass + " [@container_(max-width:440px)]:contents",
         "mx-" + effectTone(effect),
@@ -507,16 +408,11 @@ export function DecisionRow({ row, horizon, days = 20, sided = false }: { row: T
   );
 }
 
-/** How a decision names itself in a reading: "AMD 买入" in Chinese, "Bought AMD" in English. */
 function decisionName(row: TradeDecision, t: Copy, locale: "zh" | "en") {
   const action = decisionAction(row, t).trim();
   return locale === "zh" ? row.ticker + " " + action : action + " " + row.ticker;
 }
 
-/**
- * A timeline point's reading: the day, ticker, side and amount on top; the outcome as the one
- * figure, in gain or loss colour, or what it still waits for; then at most two dated events.
- */
 export function decisionReading(row: TradeDecision, horizon: Horizon, days: number, t: Copy, locale: "zh" | "en", account?: string): Reading {
   const effect = decisionEffect(row, horizon);
   const change = horizon === "horizon" ? row.returnHorizon : row.returnToDate;
@@ -539,11 +435,6 @@ export function decisionReading(row: TradeDecision, horizon: Horizon, days: numb
   };
 }
 
-/**
- * The timeline's points by side, buys then sells: one for each decision, so decisions made on the
- * same day keep their own outcome and reading. The decision the page opened on is drawn last, over
- * the others. The keyboard steps through every point by date.
- */
 export function timelinePoints(rows: TradeDecision[], focus?: TradeDecision) {
   const sides = (["buy", "sell"] as const).map((side) =>
     rows.filter((row) => row.side === side && row !== focus).concat(focus?.side === side ? [focus] : []));
@@ -553,11 +444,6 @@ export function timelinePoints(rows: TradeDecision[], focus?: TradeDecision) {
   return { sides, marks };
 }
 
-/**
- * Every decision by date and effect; the one the page opened on is larger, ringed and drawn on top.
- * Picking a point, by pointer or with Enter, opens that decision; across accounts, each reading names
- * its account.
- */
 export function DecisionTimeline({ rows, horizon, days, focus, onPick, accountOf, recordsAccountOf, decisionUrl }: {
   rows: TradeDecision[];
   horizon: Horizon;
@@ -570,8 +456,6 @@ export function DecisionTimeline({ rows, horizon, days, focus, onPick, accountOf
 }) {
   const t = useCopy();
   const { locale } = useLocale();
-  // The chart's option only changes with its data: a new option resets ECharts, which would
-  // drop a tooltip the keyboard just opened.
   const chart = useRef<ECharts | null>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const { sides, marks } = useMemo(() => timelinePoints(rows, focus), [rows, focus]);
@@ -596,7 +480,6 @@ export function DecisionTimeline({ rows, horizon, days, focus, onPick, accountOf
   );
   const option = useCallback((colours: ChartColours) => ({
     grid: { top: 40, right: 18, bottom: 30, left: 64 },
-    // Readings render as a React ReadingCard overlay rather than an ECharts HTML tooltip sink.
     tooltip: { show: false },
     xAxis: { type: "time" as const, axisLabel: { formatter: (value: number) => formatCalendarDate(new Date(value).toISOString().slice(0, 10), locale) } },
     yAxis: {
@@ -608,7 +491,6 @@ export function DecisionTimeline({ rows, horizon, days, focus, onPick, accountOf
       name: side === "buy" ? t("买入", "Buys") : t("卖出", "Sells"),
       symbol: side === "buy" ? "circle" : "diamond",
       itemStyle: { color: colours.axis },
-      // Later points draw over earlier ones, and the opened decision's series over the other.
       z: focus?.side === side ? 3 : 2,
       data: sides[index].map((row) => point(row, colours)),
       markLine: side === "buy"
@@ -618,8 +500,6 @@ export function DecisionTimeline({ rows, horizon, days, focus, onPick, accountOf
     legend: { top: 0, right: 0, data: [t("买入", "Buys"), t("卖出", "Sells")] },
   }), [focus, locale, point, sides, t]);
   const [hovered, setHovered] = useState<DecisionPoint | null>(null);
-  // A tap pins its reading in the phone strip until it is closed, another point is tapped or the
-  // reader taps outside; hover events do not clear it.
   const [tapped, setTapped] = useState<DecisionPoint | null>(null);
   const [tapSpoken, setTapSpoken] = useState("");
   const [step, setStep] = useState<number | null>(null);
@@ -627,8 +507,6 @@ export function DecisionTimeline({ rows, horizon, days, focus, onPick, accountOf
   const pointer = useRef<string>("mouse");
   const seriesNames = [t("买入", "Buys"), t("卖出", "Sells")];
   const names = useRef(seriesNames);
-  // The series a reader has hidden from the legend, read from the chart so a reset option or a
-  // scheme switch (which restores the legend) can never disagree with it.
   const visibleSeries = () => {
     const selected = (chart.current?.getOption() as { legend?: Array<{ selected?: Record<string, boolean> }> } | undefined)
       ?.legend?.[0]?.selected ?? {};
@@ -637,7 +515,6 @@ export function DecisionTimeline({ rows, horizon, days, focus, onPick, accountOf
   const pointOf = (event: ECElementEvent | null): DecisionPoint | null => {
     const row = event?.componentType === "series"
       ? (event.data as { row?: TradeDecision } | undefined)?.row : undefined;
-    // ECharts clones the option data. Track the input rows separately to expire a reading on refresh.
     return row ? { row, seriesIndex: event?.seriesIndex ?? 0, source: rows } : null;
   };
   const readPoint = (event: ECElementEvent | null) => {
@@ -652,8 +529,6 @@ export function DecisionTimeline({ rows, horizon, days, focus, onPick, accountOf
   };
   const stepped = step != null && marks[step] ? marks[step] : null;
   const shownHover = hovered?.source === rows ? hovered : null;
-  // A tap opens its decision, which can refetch the rows: the pinned reading follows the same
-  // decision into the new rows and closes once it is gone.
   const shownTap = useMemo(() => {
     if (!tapped) return null;
     const row = followDecision(rows, tapped.row);
@@ -670,7 +545,6 @@ export function DecisionTimeline({ rows, horizon, days, focus, onPick, accountOf
     names.current = seriesNames;
     activeSeries.current = active?.seriesIndex ?? null;
   });
-  // Hiding a series in the legend closes a reading of one of its decisions.
   const bound = useRef<WeakSet<ECharts>>(new WeakSet());
   useEffect(() => {
     const instance = chart.current;
@@ -720,7 +594,6 @@ export function DecisionTimeline({ rows, horizon, days, focus, onPick, accountOf
       instance.dispatchAction({ type: "highlight", seriesIndex: stepped.seriesIndex, dataIndex: stepped.dataIndex });
     }
   }, [stepped]);
-  // A pinned tap closes from outside the timeline, like the other charts' pinned readings.
   useEffect(() => {
     if (!shownTap) return;
     const outside = (event: globalThis.PointerEvent) => {
@@ -734,13 +607,11 @@ export function DecisionTimeline({ rows, horizon, days, focus, onPick, accountOf
     setStep(null);
     clearTap();
   });
-  // Hover never speaks; keyboard steps and taps update the live region once each.
   const spoken = stepped ? readingText(reading(stepped.row), locale) : shownTap ? tapSpoken : "";
   return (
     <div ref={host} className="mx-decision-timeline min-w-0" onPointerDownCapture={(event) => {
       pointer.current = event.pointerType;
     }} onKeyDownCapture={(event) => {
-      // The chart's own keys step through its first series only; these reach every visible decision.
       if (isImeComposing(event) || !["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(event.key) || !marks.length || !chart.current) return;
       if (!(event.target instanceof HTMLElement) || event.target.getAttribute("role") !== "group") return;
       event.preventDefault();
@@ -807,7 +678,6 @@ export function DecisionTimeline({ rows, horizon, days, focus, onPick, accountOf
 
 type DecisionPoint = { row: TradeDecision; seriesIndex: number; source: TradeDecision[] };
 
-/** The next decision for the timeline's keys, skipping series hidden from the legend. */
 export function stepVisibleMark(
   marks: ReadonlyArray<{ seriesIndex: number }>,
   visible: ReadonlySet<number>,
@@ -823,7 +693,6 @@ export function stepVisibleMark(
   return order[Math.max(0, Math.min(order.length - 1, at + (key === "ArrowRight" ? 1 : -1)))];
 }
 
-/** How the same-day round trips did, and how much of each day's range they took. */
 export function roundTripVerdict(summary: AccountDecisions["roundTripSummary"] | undefined) {
   const ranged = summary?.ranged ?? 0;
   const range = summary?.rangeGbp ?? 0;
@@ -887,7 +756,6 @@ export function RoundTrips({ data }: { data: AccountDecisions }) {
   );
 }
 
-/** Closed trades beside the best close while they were held: what selling then would have made. */
 export function BestCloses({ rows }: { rows: ClosedTrade[] }) {
   const t = useCopy();
   const { locale } = useLocale();
@@ -936,11 +804,6 @@ export function BestCloses({ rows }: { rows: ClosedTrade[] }) {
   );
 }
 
-/**
- * The horizon a review reads at, kept per account and decision so it outlives the panels that show
- * it. A decision keeps the horizon it opened on until the reader chooses another; letting go of a
- * decision leaves the review beneath on the horizon that decision showed, so the figures stay put.
- */
 export function useDecisionHorizon(
   account: AccountCode | undefined,
   focused: TradeDecision | undefined,
@@ -950,9 +813,6 @@ export function useDecisionHorizon(
   const scope = horizonScope(account, focused);
   const ordinary = horizonScope(account);
   const horizon = horizons[scope] ?? openingHorizon(focused);
-  // A decision's opening horizon is kept the first time it is shown, so a refetch that completes its
-  // window leaves the figures the reader is looking at; only the reader's own choice changes it.
-  // React runs this before any later update, such as a refetch, is drawn.
   const keep = useEffectEvent(() => {
     if (!focused) return;
     const opening = openingHorizon(focused);
@@ -968,7 +828,6 @@ export function useDecisionHorizon(
   };
 }
 
-/** The horizon a review compares at, after its trading days or to date, and how each is measured. */
 export function HorizonSwitch({ horizon, days, onChange }: { horizon: Horizon; days: number; onChange: (value: Horizon) => void }) {
   const t = useCopy();
   const { locale } = useLocale();
@@ -1006,10 +865,6 @@ export function HorizonSwitch({ horizon, days, onChange }: { horizon: Horizon; d
   );
 }
 
-/**
- * The valuation version saved by the end of a decision's day (the broker's UTC trade day), opened in
- * the research journal. With no version saved by then, nothing shows.
- */
 export function ModelAtDecision({ row }: { row: Pick<TradeDecision, "ticker" | "date"> }) {
   const { locale, timeZone } = useLocale();
   const { data } = useQuery({
@@ -1030,10 +885,6 @@ export function ModelAtDecision({ row }: { row: Pick<TradeDecision, "ticker" | "
   );
 }
 
-/**
- * Every decision by date and outcome. A decision a link or a pick names leads the panel with its
- * context, and focus moves to it once each time one is named.
- */
 export function DecisionTimelinePanel({
   action,
   rows,
@@ -1051,11 +902,9 @@ export function DecisionTimelinePanel({
   days: number;
   horizon: Horizon;
   focus?: TradeDecision;
-  /** Lets go of the decision; the review stays as it is beneath it. */
   onClear?: () => void;
   onPick?: (row: TradeDecision) => void;
   decisionUrl?: (row: TradeDecision) => string;
-  /** Across accounts, the account each reading names. */
   accountOf?: (row: TradeDecision) => string | undefined;
   recordsAccountOf?: (row: TradeDecision) => string | undefined;
   unpriced?: string[];
@@ -1070,12 +919,10 @@ export function DecisionTimelinePanel({
   const land = useEffectEvent(() => {
     const link = card.current?.querySelector<HTMLElement>(".mx-row-link");
     if (!focusKey || landed.current === focusKey || !link) return;
-    // Set before focusing: StrictMode runs this effect twice, and the second run must not move anything.
     landed.current = focusKey;
     link.focus({ preventScroll: true });
     card.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
   });
-  // A refetch that keeps the decision leaves focus where the reader put it.
   useEffect(() => {
     if (focusKey) land();
     else landed.current = "";
@@ -1110,7 +957,6 @@ export function DecisionTimelinePanel({
         "Only completed closes and each day's final exchange rate are used; a missing price or rate waits up to three trading days for the data provider, then takes the last value before it. If the provider later fills in or corrects its history, effects are restated.",
       )}
     >
-      {/* Letting go of a decision returns focus here, to the panel the decision led. */}
       <span ref={anchor} className="sr-only" tabIndex={-1}>{title}</span>
       {focus && (
         <div ref={card} className="mx-decision-focus grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-mx-xs mb-[22px] ps-0 pe-2 rounded-[10px] bg-(--mx-soft) [scroll-margin-block:var(--shell-anchor-gap)_16px]">

@@ -662,7 +662,6 @@ class Holding(ApiModel):
     account: InvestableAccountCode
     ticker: str
     name: str
-    # A listing market established by the broker code or canonical listing suffix.
     listing_market: Literal["US", "LSE"] | None = None
     quantity: float
     current_price: float
@@ -670,7 +669,6 @@ class Holding(ApiModel):
     diluted_cost_per_share_gbp: float | None
     diluted_cost_per_share_native: float | None
     diluted_cost_currency: str
-    # Historical field: quote units per GBP, including the GBX unit scale.
     snapshot_fx_rate_native_per_gbp: float | None
     fx_impact_gbp: float | None
     price_currency: str
@@ -679,12 +677,6 @@ class Holding(ApiModel):
     pnl_gbp: float
     pnl_pct: float
     allocation_pct: float
-    # Change since the London trading day's first observation for the shares held
-    # through it, and that change as a fraction of their opening value. Null when
-    # the day's attribution does not cover the position (opened today, positions
-    # unreconciled, measured at another observation or from an opening on another
-    # trading day, or an ambiguous listing).
-    # day_change_date is the London trading day the change covers (YYYY-MM-DD).
     day_change_gbp: float | None = None
     day_change_pct: float | None = None
     day_change_date: str | None = None
@@ -695,8 +687,6 @@ class Holding(ApiModel):
             "missing day change."
         ),
     )
-    # A fund the look-through resolves through its issuer's holdings, whether or not
-    # those holdings are available yet. Company research scores do not apply to it.
     is_fund: bool
     fund_isin: str | None = None
     research_ticker: str | None = None
@@ -821,7 +811,6 @@ class ResearchTradeFill(ApiModel):
 
 
 class ResearchTradeMarker(ApiModel):
-    # Each unitemised legacy row can prove its side for the full set of accounts it covers.
     aggregate_sides: list[tuple[set[str], Literal["B", "S", "T"]]] = Field(
         default_factory=list, exclude=True
     )
@@ -847,7 +836,6 @@ class ResearchPriceSeries(ApiModel):
     quote_exchange: str | None = None
     observed_series_id: str | None = None
     snapshot_id: str | None = None
-    # The legacy storage key can differ from the verified listing used for external reads.
     published_bar_ticker: str | None = Field(default=None, exclude=True)
     venue_claims: tuple[VenueClaim, ...] = Field(default=(), exclude=True)
     published_fund_row: bool = Field(default=False, exclude=True)
@@ -855,7 +843,6 @@ class ResearchPriceSeries(ApiModel):
     published_bar_mic: str | None = Field(default=None, exclude=True)
     published_bar_segment: str | None = Field(default=None, exclude=True)
     published_bar_exchange: str | None = Field(default=None, exclude=True)
-    # None means the publication supplied no marker rows. Dates keep quality scoped to the window.
     unresolved_trade_accounts: dict[str, set[str]] | None = Field(default=None, exclude=True)
     published_series_id: str | None = None
     ticker: str
@@ -1133,10 +1120,7 @@ class ResearchDirectoryInstrument(ApiModel):
     fund_isin: str | None = None
     us_fund_peers: list[USFundPeer] = Field(default_factory=list)
     watchlisted: bool = True
-    # A saved bare symbol can be displayed under its exact held listing.
     watchlist_ticker: str | None = None
-    # Capability flags are intentionally unknown in the lightweight shell.
-    # They remain false until a scoped lens is requested.
     has_market: bool = False
     has_technical: bool = False
     has_options: bool = False
@@ -1145,13 +1129,10 @@ class ResearchDirectoryInstrument(ApiModel):
     has_fundamentals: bool = False
     held: bool = False
     exposure_gbp: float = 0.0
-    # The broker basis the holdings page shows; research quotes are the fallback.
     direct_value_gbp: float = 0.0
     broker_price: float | None = None
     broker_price_currency: str | None = None
     broker_as_of: str | None = None
-    # Market and symbol of the one line holding the security (``LSE:IAG``); none
-    # when that line's market is unknown or several lines share the ticker.
     broker_listing: str | None = None
 
 
@@ -1414,19 +1395,13 @@ class TradeDecision(ApiModel):
     effect_to_date_gbp: float | None = None
     dividend_horizon_gbp: float | None = None
     dividend_to_date_gbp: float | None = None
-    #: The benchmark's change over the same window, in GBP.
     market_return_horizon: float | None = None
     market_return_to_date: float | None = None
-    #: Sessions after the decision's own, through the latest whose close is final or
-    #: settled; 0 means nothing to judge yet. Absent on artifacts from before
-    #: decisions-v3.
     observed_days: int | None = None
-    #: Whether the HORIZON_DAYS window has closed and is scored; absent on older artifacts.
     horizon_complete: bool | None = None
     before_earnings: bool | None = None
     basket_buy: bool | None = None
     unpriced: bool | None = None
-    #: Present on the decisions the review lists: events from a week before to the horizon.
     events: list[DecisionEvent] | None = None
 
 
@@ -1447,7 +1422,6 @@ class RoundTripSummary(ApiModel):
     count: int = 0
     favourable: int = 0
     result_gbp: float | None = None
-    #: Round trips with a known daily range, their result and the range total.
     ranged: int = 0
     ranged_result_gbp: float | None = None
     range_gbp: float | None = None
@@ -1486,7 +1460,6 @@ class AccountDecisions(ApiModel):
     round_trips: list[RoundTripReview] = Field(default_factory=list)
     round_trip_summary: RoundTripSummary = Field(default_factory=RoundTripSummary)
     closed_trades: list[ClosedTradeReview] = Field(default_factory=list)
-    #: Review lens only: decisions with no close after them yet.
     observing_count: int | None = None
 
 
@@ -1517,10 +1490,7 @@ class DashboardLensSnapshot(ApiModel):
     selected_account: AccountSummary | None = None
     selected_account_analysis: AccountAnalysisMetrics | None = None
     selected_account_review: AccountReview | None = None
-    #: When the selected account review was built. Its figures are as of this
-    #: moment, which can be hours older than broker_as_of.
     review_as_of: str | None = None
-    # Layout hint for review clients. Tool and reading access still requires live readiness.
     review_habits_consented: bool = False
     selected_cfd_review: CfdAccountReview | None = None
     selected_account_report: dict[str, Any] | None = None

@@ -4,9 +4,6 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Literal, NamedTuple
 
-# Yahoo Finance exchange suffixes and chart meta.exchangeName/fullExchangeName.
-# https://help.yahoo.com/kb/finance-for-web/SLN2310.html
-# https://query1.finance.yahoo.com/v8/finance/chart/AAPL.VI
 YAHOO_SUFFIX_BY_MIC = {
     "XLON": ".L",
     "XAMS": ".AS",
@@ -107,7 +104,6 @@ _YAHOO = _codes(
     }
 )
 
-# Exchange Code (not Composite Code), https://www.openfigi.com/about/exchange-codes
 _FIGI = _codes(
     {
         "XNYS": "UN",
@@ -160,12 +156,8 @@ _FIGI.update(
     }
 )
 
-# The International Order Book includes regulated-market and MTF securities.
-# https://www.londonstockexchange.com/en/our-regions/china/london-stock-connect
 _IOB = frozenset({"XLON", "XLOM"})
 
-# ISO 10383 venue identities. Nasdaq's operating MIC includes three listing tiers.
-# https://www.iso20022.org/market-identifier-codes
 _NASDAQ = frozenset({"XNMS", "XNGS", "XNCM"})
 _MICS = {
     mic: frozenset({mic})
@@ -226,8 +218,6 @@ _MICS = {
 _MICS["XNAS"] = _NASDAQ
 _MICS["OTCM"] = frozenset({"OTCB", "OTCQ", "OTCD", "PINL", "OTCM"})
 
-# Only membership in the supported markets is inferred from a composite.
-# A composite alone never identifies a trading schedule.
 _MARKETS = {
     code: frozenset(mics.split())
     for code, mics in {
@@ -247,7 +237,6 @@ _MARKETS = {
     }.items()
 }
 
-# Trading Max's historical watchlist/reference display names, independent of provider codes.
 _NAMES = _codes(
     {
         "XNAS": "NASDAQ",
@@ -264,7 +253,6 @@ _NAMES = _codes(
         "XTSE": "TSX",
     }
 )
-# Published ISO names retained in legacy watchlists and provider descriptions.
 _NAMES.update(
     {
         "ASX-ALLMARKETS": "XASX",
@@ -347,7 +335,6 @@ _CALENDARS = {
 }
 _CALENDARS.update(dict.fromkeys(["XNYS", *_NASDAQ, "XASE", "ARCX", "BATS"], "XNYS"))
 _CALENDARS["XMCE"] = "XMAD"
-# KOSDAQ has its own listing MIC but trades on the Korea Exchange schedule.
 _CALENDARS["XKOS"] = "XKRX"
 
 
@@ -526,8 +513,6 @@ def resolve_venue(
     venues = frozenset.intersection(*groups) if groups else frozenset()
     calendars = {_CALENDARS.get(mic) for mic in venues}
     calendar = calendars.pop() if specific and not unknown and len(calendars) == 1 else None
-    # A broker US equity line or consolidated US feed identifies the regular US
-    # session unless a more specific or unrecognised venue requires its own rule.
     if consolidated_us and venues and not specific and not unknown:
         calendar = "XNYS"
     return VenueResolution(venues, bool(groups and not venues), calendar)

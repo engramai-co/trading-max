@@ -45,7 +45,6 @@ US_SHARE_CLASSES = frozenset({"A", "B", "C"})
 MIN_THEME_MEMBERS = 3
 
 
-# These are the boards supported in this view. Venue identities come from research.venues.
 EU_SUFFIXES = {
     ".AS",
     ".BR",
@@ -135,7 +134,6 @@ def market_key(
     for region, market in (("US", "us"), ("CN", "ca"), ("JP", "jp"), ("KS", "kr")):
         if venue.venues <= resolve_venue(None, VenueClaim("market", region)).venues:
             if market == "ca":
-                # This Canadian board indexes constituents by their Toronto listing.
                 if suffix not in (None, ".TO") or "XTSE" not in venue.venues:
                     return None
                 suffix = ".TO"
@@ -165,7 +163,6 @@ def member_key(market: SectorMarketCode, symbol: str) -> tuple[str, str]:
     """The research lookup key of a board member's market-data symbol."""
 
     if market == "eu":
-        # London and US listings use the same research entry on either board.
         if symbol.endswith(".L"):
             return ("uk", symbol.removesuffix(".L"))
         if "." not in symbol:
@@ -364,8 +361,6 @@ def theme_grouping(
         caps = portfolio.market_caps
         return caps.get(item.ticker.strip().upper()) or caps.get(symbol)
 
-    # Research holds each listing's cap in its own currency; these are all
-    # US listings, so their caps compare.
     themed_caps = {
         symbol: cap
         for members in by_theme.values()
@@ -377,7 +372,6 @@ def theme_grouping(
     labels: list[GroupLabel] = []
     rows: list[tuple[str, str, str, str, float, str | None, str]] = []
     for theme in themes:
-        # One row per listing, even if the watchlist names it twice.
         members = list(dict(by_theme.get(theme.id, [])).items())
         if len(members) < MIN_THEME_MEMBERS:
             continue

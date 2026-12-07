@@ -1,6 +1,5 @@
 import type { CalendarTimeline } from "@/lib/portfolio/history";
 
-/** Only empty display buckets become gaps; all readings remain original observations. */
 export function historySeries(
   dates: string[], values: Array<number | null>, intraday: boolean,
   timeline?: CalendarTimeline,
@@ -10,13 +9,9 @@ export function historySeries(
     const rows = timeline.rowIndexes;
     const selected = new Set<number>();
     const interval = Math.max(1, timeline.displayIntervalMinutes ?? 10) * 60_000;
-    // Stable UTC bucket boundaries keep overlapping ranges aligned, including
-    // a six-month window that crosses a daylight-saving transition.
     const bucketAt = (index: number) => Math.floor(Date.parse(timeline.categories[index]) / interval);
     const valueAt = (index: number) => rows[index] == null ? null : values[rows[index]!];
     const buckets: Array<{ start: number; end: number; first: number; last: number }> = [];
-    // First reduce to the display cadence. A missed ten-minute observation
-    // cannot break an otherwise populated hourly or four-hour display bucket.
     for (let start = 0; start < rows.length;) {
       let end = start + 1;
       while (end < rows.length && bucketAt(end) === bucketAt(start)) end++;
@@ -37,20 +32,14 @@ export function historySeries(
         while (index < buckets.length && buckets[index].first < 0) index++;
         const before = buckets[gapStart - 1]?.last;
         const after = buckets[index]?.first;
-        // Adjacent daily fallback observations are genuinely daily, not 143
-        // missing ten-minute samples. Folded weekends still occupy one step.
         if (before != null && after != null
           && timeline.categories[before].includes("T")
           && !dates[rows[before]!].includes("T") && !dates[rows[after]!].includes("T")
           && after - before <= 144) continue;
         selected.add(buckets[gapStart].start);
-        // Keep both ends of an unobserved span. Numeric-axis hover must find a
-        // null boundary in the gap instead of snapping to a distant valid value.
         selected.add(buckets[index - 1].end - 1);
         continue;
       }
-      // Preserve the first reading after a genuine display gap, then the last
-      // reading in every populated bucket. Never average or interpolate values.
       if (index === 0 || buckets[index - 1].first < 0) selected.add(bucket.first);
       selected.add(bucket.last);
       index++;
@@ -74,7 +63,6 @@ export function historySeries(
   });
 }
 
-/** Visual connectors contain endpoints only, never estimated readings or filled areas. */
 export function historyGapSeries(series: ReturnType<typeof historySeries>) {
   const gaps: Array<[number, number | null]> = [];
   let previous: [number, number] | null = null;
@@ -89,10 +77,6 @@ export function historyGapSeries(series: ReturnType<typeof historySeries>) {
   return gaps;
 }
 
-/** Split strokes at source boundaries, retaining only original coordinates.
- * An edge touching an estimate is estimated, including its broker endpoint.
- * Missing slots still break both strokes and never acquire a hover value.
- */
 export function historySourceSeries(
   series: ReturnType<typeof historySeries>, isEstimated: (position: number) => boolean,
 ) {

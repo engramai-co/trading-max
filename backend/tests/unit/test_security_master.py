@@ -881,7 +881,6 @@ def test_unknown_isin_does_not_inherit_a_colliding_ticker_identity(exchange):
         )
     )
     assert resolved.method == "unresolved"
-    # Name evidence can still identify another share class of the same issuer.
     same_issuer = master.resolve(
         SecurityDescriptor(ticker="SAME", isin="US0000000003", name="Alpha Synthetic Issuer")
     )

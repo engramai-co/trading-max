@@ -25,7 +25,6 @@ export function PublicationProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const watcher = watchPublications(async (signal, explicit) => {
-      // Activity already reads the same health payload, often from a 5s poll.
       const existing = client.getQueryState<HealthDetails>(["workspace-health"]);
       if (existing?.status === "success" && existing.data?.health &&
           (!webBuildId || existing.data.buildId) && Date.now() - existing.dataUpdatedAt < 15_000) {
@@ -41,15 +40,12 @@ export function PublicationProvider({ children }: { children: ReactNode }) {
       setFailed(false);
       if (publication.runId) void refreshPublicationQueries(client, publication.runId);
     }, (failures) => {
-      // One dropped check on a flaky network isn't news; a second in a row is.
       if (failures >= 2) setFailed(true);
     }, () => document.visibilityState === "visible");
     retry.current = watcher.retry;
     const reconnect = () => watcher.retry(false);
     const wake = watcher.wake;
     window.addEventListener("focus", wake);
-    // Browser connectivity hints can wake a check, but only the request decides
-    // whether the selected service is reachable. A local service works offline.
     window.addEventListener("online", reconnect);
     window.addEventListener("offline", wake);
     document.addEventListener("visibilitychange", wake);
@@ -95,7 +91,6 @@ export function useBuildNavigation() {
   return useContext(PublicationContext)?.navigateBuild;
 }
 
-/** Keep the normal navigation behavior while there is something to save. */
 export function useBuildNavigationGuard(dirty: boolean) {
   const guards = useContext(PublicationContext)?.draftGuards;
   useLayoutEffect(() => {

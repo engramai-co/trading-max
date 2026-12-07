@@ -26,8 +26,6 @@ class SynthesisArtifact(DomainModel):
     schema_version: int = 1
     generated_at: datetime = Field(default_factory=utc_now)
     analysis_id: str
-    # Retained only as optional provenance for artifacts written by pre-lens
-    # deployments. Artifact identity and storage are always lens-based.
     page: str | None = None
     ticker: str | None = None
     snapshot_run_id: str

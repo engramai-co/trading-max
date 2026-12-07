@@ -121,7 +121,6 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
   const assistant = useAssistant();
   const compactAssistant = useBreakpoint("compactDesktop");
   const assistantOverlay = compactAssistant && assistant.open;
-  // Search names each page as the visible navigation does: the dock's short names wherever the dock shows.
   const dock = useBreakpoint("phoneDock");
   const actualPathname = usePathname();
   const [routeSearch, setRouteSearch] = useState("");
@@ -164,8 +163,6 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
     {
       href: "/",
       label: t("组合总览", "Overview"),
-      // Six dock cells are about 47px wide on a 320px phone; every name, Research
-      // and Holdings included, is checked to fit there.
       mobileLabel: t("总览", "Home"),
       icon: Grid2X2,
       group: 0,
@@ -243,8 +240,6 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
   }, [searchOpen]);
-  // The title moves into the bar once the large heading scrolls away.
-  // Short landscape also tracks direction for Safari's sticky header.
   useEffect(() => {
     const root = document.documentElement;
     const topbar = topbarRef.current;
@@ -255,7 +250,6 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
       frame = 0;
       root.toggleAttribute("data-scrolled", window.scrollY > 56);
       if (!shortLandscape.matches || !topbar) return;
-      // Ignore rubber-band overscroll when reading the scroll direction.
       const y = Math.max(0, Math.min(window.scrollY, root.scrollHeight - window.innerHeight));
       if (y !== previousY) topbar.toggleAttribute("data-scroll-down", y > previousY && y >= topbar.offsetHeight);
       previousY = y;
@@ -278,8 +272,6 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
   }, []);
   useEffect(() => {
     if (searchOpen || !restoreSearchFocus.current) return;
-    // Touch does not necessarily focus the trigger. Restore its focus only
-    // after the background is no longer inert, never after a search navigation.
     const frame = requestAnimationFrame(() => {
       restoreSearchFocus.current = false;
       const opener = searchOpener.current;
@@ -350,8 +342,6 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
   const visitHref = visit?.href;
   const visitLabel = visit?.label;
   const visitKey = JSON.stringify([visitHref, visitLabel]);
-  // Adjust route-derived history before children render, not in an effect that
-  // would add another render after every navigation. Nothing leaves this shell.
   if (history.scope !== profileId || history.visit !== visitKey) {
     const items = history.scope === profileId ? history.items : [];
     setHistory({ scope: profileId, visit: visitKey, items: visit ? rememberVisit(items, visit) : items });
@@ -361,16 +351,11 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
     return recentVisit(url.pathname, url.searchParams, pages, locale, indexName) ?? item;
   }) : [];
   const currentTicker = pathname === "/research" ? params.get("ticker") : null;
-  // The open stock, fund or index names the tab before the page does.
   useDocumentTitle(documentTitle(
     pathname === "/research" ? (onIndexPage ? indexName(params.get("index") ?? "") : params.get("ticker")) : null,
     active?.label,
   ));
   const researchIcon = navigation.find((page) => page.href === "/research")?.icon ?? Search;
-  // On Research the address keeps its view, filters and everything else, and gains only the text
-  // to find: the page opens its finder over itself and drops the text again, so closing the finder
-  // leaves the page as it was. Elsewhere, and from a cited reading, which has no finder, Research
-  // opens with the finder.
   const onResearch = pathname === "/research" && !params.has("evidence");
   const findQuery = new URLSearchParams(onResearch ? routeSearch : "");
   findQuery.set("find", findText);
@@ -389,7 +374,6 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
           },
         ]
       : []),
-    // A security outside the research list: the research finder searches every listing for it.
     ...(findsSecurity(findText, directory.data?.instruments ?? [])
       ? [
           {
@@ -414,7 +398,6 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
     restoreSearchFocus.current = route.separate;
     setSearchOpen(false);
     if (route.separate) window.open(route.href, "_blank", "noopener");
-    // A finder handoff keeps the current address and lets the finder take focus.
     else if (item.replace) window.history.replaceState(null, "", route.href);
     else if (!navigateBuild?.(route.href)) {
       if (keyboard && item.group !== "securities") {
@@ -428,8 +411,6 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
     const target = event.target;
     if (!event.currentTarget.contains(target) || target.tabIndex < 0 || !target.matches(":focus-visible")) return;
     cancelAnimationFrame(focusFrame.current);
-    // Scroll padding guides native focus navigation. Correct engines that leave
-    // a target behind a bar when it was already technically in the viewport.
     focusFrame.current = requestAnimationFrame(() => {
       if (document.activeElement !== target || !target.getClientRects().length) return;
       const topbar = topbarRef.current;
@@ -443,7 +424,7 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
       if (strip && stripBox && getComputedStyle(strip).display === "block" && stripBox.top <= start + 1) {
         start = Math.max(start, stripBox.bottom);
       }
-      const gap = 4; // The outline plus its offset.
+      const gap = 4;
       if (box.top < start + gap) window.scrollBy({ top: box.top - start - gap, behavior: "instant" });
       else if (box.bottom > end - gap && box.height <= end - start - gap * 2) {
         window.scrollBy({ top: box.bottom - end + gap, behavior: "instant" });
@@ -493,8 +474,6 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
       <DropdownMenuContent portalContainer={popupContainer} align="end" className={"mx-appearance-menu w-[190px] " + menuContent}>{appearanceItems}</DropdownMenuContent>
     </DropdownMenu>
   );
-  // Phones reach the six main pages from the dock. This one menu holds only
-  // what the dock lacks: workspace management and, on the web, preferences.
   const more = (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger
@@ -616,7 +595,6 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
             {demonstration && <Tag>{t("演示数据", "Demo data")}</Tag>}
             <AssistantEntry />
             {searchTrigger("mx-topbar-search", "bottom-end")}
-            {/* In the App, language lives in workspace preferences and appearance follows macOS. */}
             {!desktop && <Button
               className={topbarPreference + " " + shellFocus}
               variant="ghost"

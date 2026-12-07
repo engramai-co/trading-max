@@ -162,7 +162,6 @@ it("keeps the selected research lens, object and evidence destination", () => {
     .toMatchObject({ page: "research", ticker: "^TEST", lens: "technical", scope: "broker_total" });
   const story = { ...evidence, tool: "research_headline", source: "publisher" as const, arguments: {ticker:"SYNT",url:"https://example.invalid/news"} };
   expect(evidenceHref(story)).toBe(story.arguments.url);
-  // An unsafe publisher address leaves the source word without a link.
   expect(evidenceHref({...story, arguments:{...story.arguments,url:"javascript:alert(1)"}}) ?? "").not.toMatch(/^javascript:/);
 });
 
@@ -216,7 +215,6 @@ it.each(["events", "actions", "ratings"])("opens the selected listing’s %s sec
   const opened = new URL(href!, "https://example.org");
   expect(opened.pathname).toBe("/research");
   expect(opened.searchParams.get("ticker")).toBe("TEST.L");
-  // Research links name the listing before the section.
   expect(opened.search).toMatch(/ticker=TEST\.L&.*analystView=/);
   expect(Object.fromEntries(opened.searchParams)).toMatchObject({snapshotId:"saved-run", calendarEventId:"ev_0123456789abcdef", date:"2026-08-28"});
   expect(opened.hash).toBe("#research-" + (section === "ratings" ? "actions" : section));

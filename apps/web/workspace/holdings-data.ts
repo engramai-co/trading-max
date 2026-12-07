@@ -13,10 +13,6 @@ export function holdingSortDirection(sort: string, direction: string | null) {
     : sort === "ticker" ? "asc" : "desc";
 }
 
-/**
- * Each day change carries the trading day its own account was measured on. The
- * column names the latest one; a change from an earlier day reports that day.
- */
 export function dayChangeColumn(holdings: Holding[]) {
   const readingDate = (h: Holding) => h.dayChangeClosedOn ?? (h.dayChangeGbp != null ? h.dayChangeDate : null);
   const latest = holdings
@@ -33,8 +29,6 @@ export function dayChangeColumn(holdings: Holding[]) {
 
 export function compareHoldings(a: Holding, b: Holding, sort: string, direction: string) {
   if (sort === "day") {
-    // Today's change in GBP. A position without one (opened today, or no
-    // attribution yet) stays last in either direction.
     const left = a.dayChangeGbp ?? null;
     const right = b.dayChangeGbp ?? null;
     if (left == null || right == null) {

@@ -1,7 +1,4 @@
 #!/bin/zsh
-# Apply the checked-in SQLite migrations to an external Trading Max state root.
-# This is deliberately explicit: deployment can call it only after the
-# release has been built and the operator has approved the cutover.
 set -euo pipefail
 
 SERVICE_ROOT="${TRADING_MAX_SERVICE_ROOT:-$HOME/Services/trading-max}"

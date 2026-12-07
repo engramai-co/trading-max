@@ -1,7 +1,5 @@
 import { expect, test } from "@playwright/test";
 
-// Next.js compresses route responses itself. A handler that compressed as well
-// would reach the browser encoded twice, and its JSON would not parse.
 test.describe("data responses", () => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Set PLAYWRIGHT_BASE_URL to a synthetic local deployment.");
   test.skip(({ isMobile }) => isMobile, "Encoding does not depend on the device.");

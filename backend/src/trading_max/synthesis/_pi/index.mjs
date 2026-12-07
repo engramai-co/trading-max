@@ -1,5 +1,3 @@
-// One request per child; OAuth device login may emit progress before its result.
-// No listener, agent loop or disk state.
 let size = 0;
 const chunks = [];
 try {

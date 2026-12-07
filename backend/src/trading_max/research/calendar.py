@@ -19,8 +19,6 @@ from trading_max.domain import DomainModel, ExchangeSessionWindow
 
 from .venues import VenueResolution, provider_claim, resolve_venue, row_claims, watchlist_claim
 
-# A schedule covers the recent sessions a quote or broker price can belong to
-# and the coming ones a page can stay open into.
 SCHEDULE_BEFORE = timedelta(days=14)
 SCHEDULE_AFTER = timedelta(days=10)
 
@@ -117,7 +115,6 @@ def listing_closure_date(name: str, since: datetime, observed: datetime) -> date
     earlier session in the measured window as well: a London Friday baseline
     can carry that Friday's trading into a weekend observation.
     """
-    # A UTC year boundary can also cross the exchange's local year boundary.
     try:
         cal = market_calendar(name, since.year, observed.year, buffer_years=0)
         first = since.astimezone(cal.tz).date()
@@ -286,7 +283,6 @@ def frame_venue(attrs, ticker=None, exchange=None):
         )
         or attrs.get("mic")
     ):
-        # A requested symbol alone does not attest that the fetched frame is its session.
         return VenueResolution(venue.venues, venue.conflict)
     return venue
 
@@ -320,7 +316,6 @@ def completed_months(close: pd.Series, *, exchange: str | None, now: pd.Timestam
     monthly = daily.resample("ME").last()
     name = frame_venue(close.attrs, exchange=exchange).calendar
     if not name:
-        # Legacy data with unknown exchange: final observed month stays pending.
         cutoff = min(
             pd.Timestamp(now).tz_localize(None).to_period("M"), timestamps[-1].to_period("M")
         )

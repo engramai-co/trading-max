@@ -5,7 +5,6 @@ export const wideTableClass = [
   "print:[&.mx-holdings-active]:block",
 ].join(" ");
 
-// Keep defaults weaker than individual table and cell styles.
 export const tableReadingClass = [
   "[:where(&)]:[inline-size:100%] [:where(&_:is(th,td))]:align-middle [:where(&_:is(th,td))]:[border-block-end:1px_solid_var(--border)]",
   "[:where(&_th,&_td:not(.mx-month-table_.mx-month-return))]:[padding-inline:var(--tm-table-cell-inline)]",
@@ -68,11 +67,9 @@ export const compactRecordsClass = [
   "[&_.mx-text-link]:whitespace-normal",
   compactTableClass,
 ].join(" ");
-// Keep the native header in the horizontal scrollport as it follows page scroll.
 export const stickyTableHeaderClass = [
   "data-sticky-header:[&_thead]:relative data-sticky-header:[&_thead]:z-(--z-sticky) data-sticky-header:[&_thead]:bg-card",
   "data-sticky-header:[&_thead]:[translate:0_clamp(0px,calc(var(--tm-table-page-offset,-100vh)+var(--shell-sticky-height,56px)+var(--tm-table-rail-height,0px)),var(--tm-table-header-travel,0px))]",
-  // Document scroll padding already clears the shell's top bar.
   "data-sticky-header:[&_tbody_:is(button,a,input)]:[scroll-margin-block-start:calc(var(--tm-table-rail-height,0px)+var(--tm-table-header-size,0px))]",
   "print:data-sticky-header:[&_thead]:static print:data-sticky-header:[&_thead]:[translate:none]",
 ].join(" ");

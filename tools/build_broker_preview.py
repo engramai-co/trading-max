@@ -67,8 +67,6 @@ def fetch_market_inputs(symbol: str, start: str, cache: Path) -> tuple[str, dict
         raise ValueError(f"{symbol}: provider did not supply a currency")
     split = pd.to_numeric(history["Stock Splits"], errors="coerce").fillna(0).replace(0, 1)
     nominal = history["Close"] * split.shift(-1, fill_value=1).iloc[::-1].cumprod().iloc[::-1]
-    # Current broker values use a real quote. The simulated execution prices
-    # below use earlier observed closes, with no generated market-price path.
     quote = float(info.get("regularMarketPrice") or history["Close"].iloc[-1])
     if not math.isfinite(quote) or quote <= 0:
         raise ValueError(f"{symbol}: provider returned an invalid quote")
@@ -147,8 +145,6 @@ def create_broker_inputs(state: Path, fixture: dict) -> tuple[tuple[str, ...], d
             quantity = float(quantity)
             market = markets[symbol]
             currency = market["currency"]
-            # Explicitly refuse unsupported split scenarios; never silently
-            # invent corporate actions or let a fixture change share identity.
             first_fill = fixture["fills"][0]["date"]
             if any(day >= first_fill for day in market["splits"]):
                 raise ValueError(f"{symbol}: add split-aware broker fixture before building")
@@ -305,8 +301,6 @@ def build(state: Path, fixture: dict, *, resume: bool) -> None:
     refs = {
         key: ArtifactRef.model_validate(value) for key, value in checkpoint["artifacts"].items()
     }
-    # Older checkpoints identified outputs only by producer version. Preserve
-    # that migration path, then keep explicit ownership for subsequent retries.
     outputs = checkpoint.setdefault(
         "stage_artifacts",
         {
@@ -316,8 +310,6 @@ def build(state: Path, fixture: dict, *, resume: bool) -> None:
     )
     runtime = TypedWorkerRuntime(state)
     registry = runtime.registry()
-    # The production plan includes ordering requirements beyond stage-local
-    # dependencies, such as the CFD ledger consuming current daily NAV.
     pending = [name for name, _ in stage_plan("all", skip_sync=True) if name != "snapshot.publish"]
     registry.validate_order(pending)
     changed_stages: set[str] = set()
@@ -336,9 +328,6 @@ def build(state: Path, fixture: dict, *, resume: bool) -> None:
                 or name in checkpoint["failures"]
             ):
                 print(f"Stage: {name}", flush=True)
-                # Invalidation happens even if the replacement fails. A failed
-                # refresh must not publish old outputs or let dependants reuse
-                # results calculated from the now-invalidated inputs.
                 changed_stages.add(name)
                 for key in outputs.pop(name, []):
                     refs.pop(key, None)

@@ -50,7 +50,6 @@ def calendar_window(deps: AssistantDeps) -> dict[str, str]:
 class OverviewRole(PageRole):
     @property
     def cache_id(self) -> str:
-        # Older editions can present a withdrawn event as upcoming.
         return "calendar:status:" + super().cache_id
 
     def bind(self, deps: AssistantDeps, context: RoleContext) -> AssistantDeps:
@@ -225,7 +224,6 @@ def overview_facts(
     market = benchmark_line(read, args, context.benchmark)
     for other in ("VOO", "QQQ", "VT", "ALL"):
         if other != context.benchmark:
-            # Each pre-written variant has its own validated benchmark and evidence.
             variant = read.for_variant(OverviewContext(benchmark=other)) if read.role else read
             alternative = benchmark_line(variant, args, other)
             market.variants[other] = LinkedObservation(

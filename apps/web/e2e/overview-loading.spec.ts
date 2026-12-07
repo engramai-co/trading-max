@@ -131,7 +131,6 @@ function layoutKeys(page: Page) {
 
 async function mockWorkspaceScope(page: Page, workspace: string) {
   await page.addInitScript(key => localStorage.removeItem(key), snapshotCacheStorageKey);
-  // Swap the server-delivered opaque scope, while keeping the same origin and profile response.
   await page.route(url => url.pathname === "/", async (route) => {
     const response = await route.fetch();
     const body = await response.text();
@@ -300,11 +299,10 @@ test.describe("Overview loading and recovery", () => {
         const rows = await page.evaluate(({ key, isMobile }) => {
           const legacyKey = key.replace(/mx-overview-layout-v\d+:/, "mx-overview-layout-v2:");
           const entry = JSON.parse(localStorage.getItem(key)!);
-          // Measurements from the old layout before the estimate and attribution disclosures.
           entry.reading = isMobile
             ? { range: "1D", summary: 326, history: 376, plotTop: 115, periodFigure: 0 }
             : { range: "1D", summary: 270, history: 396, plotTop: 132, periodFigure: 40 };
-          entry.ledger = 1_000; // Old height must be remeasured with the new rows.
+          entry.ledger = 1_000;
           localStorage.removeItem(key);
           localStorage.setItem(legacyKey, JSON.stringify(entry));
           return entry.rows;
@@ -470,7 +468,6 @@ test.describe("Overview loading and recovery", () => {
     page.on("pageerror", error => hydrationMessage(error.message));
     const hydration = await holdHydration(page);
 
-    // Keep the SSR document on screen first, then hold the data while React hydrates.
     await page.addInitScript(key => localStorage.removeItem(key), snapshotCacheStorageKey);
     reloading = true;
     history = Promise.withResolvers<void>();
@@ -481,7 +478,6 @@ test.describe("Overview loading and recovery", () => {
       await hydration.waitForScripts();
       await expect(pending).toHaveCSS("--mx-ledger-rows", "20");
       expect(await pending.evaluate(element => element.getBoundingClientRect().height)).toBe(savedHeight);
-      // WebKit can defer fonts.ready until the blocked scripts finish. Wait for paint without waiting for them.
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       beforeHydration = await measure(".mx-overview-history .mx-loading-chart");
       const lensRequested = page.waitForRequest(request => request.url().includes("/dashboard/lens/overview?"));
@@ -519,7 +515,6 @@ test.describe("Overview loading and recovery", () => {
       });
     }
 
-    // When a different snapshot size becomes known, its rows replace the cached reservation immediately.
     holdingCount = 4;
     history = Promise.withResolvers<void>();
     await page.reload();
@@ -539,7 +534,6 @@ test.describe("Overview loading and recovery", () => {
       await page.setViewportSize({ width, height: 844 });
       await page.emulateMedia({ reducedMotion: "reduce" });
       if (doubleText) {
-        // Simulate enlarged text in both engines, including the phone's pixel-based type tokens.
         await page.addInitScript(() => {
           const apply = () => {
             const root = document.documentElement;
@@ -643,7 +637,6 @@ test.describe("Overview loading and recovery", () => {
     await page.setViewportSize({ width: 1280, height: 900 });
     const narrow = await loaded.evaluate(node => node.getBoundingClientRect().height);
     expect(narrow - wide).toBeGreaterThan(20);
-    // Preserve the first visit's measurement while the window changes.
     await page.goto("/holdings");
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
@@ -653,7 +646,6 @@ test.describe("Overview loading and recovery", () => {
     hold = true;
     const hydration = await holdHydration(page);
     try {
-      // Change the viewport when no Overview layout writer is mounted.
       await page.goto("/holdings", { waitUntil: "commit" });
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.goto("/", { waitUntil: "commit" });
@@ -736,7 +728,6 @@ test.describe("Overview loading and recovery", () => {
       expect(await height()).toBe(defaultHeight);
       expect(await layoutKeys(page)).toEqual([]);
 
-      // Feed React a separate malformed value after the head script has finished.
       await poison(false);
       hydration.release();
       await expect(overview).not.toHaveAttribute("data-layout-bootstrap");
@@ -753,7 +744,6 @@ test.describe("Overview loading and recovery", () => {
     const last = overview.getByRole("link", { name: /SYN19/ });
     await expect(last).toBeVisible();
 
-    // A bad live measurement keeps counts and chart geometry. First paint still uses the row-based ledger height.
     await expect.poll(cached).toContain('"ledger":');
     await page.addStyleTag({ content: ".mx-overview-holdings .mx-ledger:not(.mx-ledger-pending) { min-height: 500000px }" });
     await expect.poll(async () => JSON.parse((await cached()) ?? "{}")).toEqual({
@@ -856,7 +846,6 @@ test.describe("Overview loading and recovery", () => {
         await tab.goto("/layout-upgrade-fixture");
       }
       await next.evaluate(oldKey => sessionStorage.setItem(oldKey, JSON.stringify({ rows: { stocks: 238, funds: 2 } })), oldKey);
-      // Another 1.84 tab has confirmed the workspace is empty and cleared the persisted reservation.
       await page.evaluate(({ workspace, oldKey }) => {
         localStorage.setItem("mx-active-overview-workspace", `mx-overview-layout-v2:${workspace}:`);
         localStorage.setItem(oldKey + ":generation", "confirmed-empty");
@@ -1047,7 +1036,6 @@ test.describe("Overview loading and recovery", () => {
     const marker = holdings.getByRole("button", { name: /Retry/ });
     await expect(marker).toHaveCount(0);
     failed = true;
-    // A reconnect refetches the stale lens, then the normal retry policy exhausts both attempts.
     await page.clock.fastForward(31_000);
     await context.setOffline(true);
     const firstFailure = page.waitForResponse(response => response.url().includes("/dashboard/lens/overview?") && response.status() === 503);

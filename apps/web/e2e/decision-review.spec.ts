@@ -6,13 +6,10 @@ import type { components } from "../lib/api-schema";
 import { backendFixture } from "../tests/loading/fixtures";
 import { tapRecordsBottom } from "./chart-records";
 
-// Two synthetic accounts. Invest has two scored decisions and three young ones a link can open; Stocks ISA, when
-// present, has a buy that helped more than any in Invest and a sale that cost. Between fetches only their context changes.
 const asOf = "2026-10-20T12:00:00Z";
 type Context = {
   benchmark: number; events: boolean; failing?: boolean; healthFailing?: boolean; twin?: boolean; settled?: boolean;
   habitsConsented?: boolean; unpricedBasket?: boolean; renamed?: boolean; observations?: boolean; cluster?: boolean; empty?: boolean; isa?: boolean;
-  /** Both accounts carry one display name, and Stocks ISA also sold SYND.AS on Invest's day. */
   namesake?: boolean;
   tradeCoverage?: { count: number; reason: string };
   cfdMissingFx?: boolean;
@@ -21,8 +18,6 @@ type Context = {
   singleEventTitle?: string;
 };
 
-// Inside their first 20 trading days: a sale of a dotted ticker, a buy with no close after it yet, and a T.
-// A twin is another security sold the same day under the same ticker; settled, the sale's 20 days are done.
 function linked({ benchmark, twin, settled }: Context) {
   const young = { horizonComplete: false, effectHorizonGbp: null, returnHorizon: null, marketReturnHorizon: null, events: [] };
   const done = { horizonComplete: true, observedDays: 20, effectHorizonGbp: 15, returnHorizon: -0.05, marketReturnHorizon: benchmark };
@@ -52,7 +47,6 @@ function decisions(context: Context) {
   const scored = { observedDays: 34, horizonComplete: true, marketReturnHorizon: benchmark, marketReturnToDate: benchmark };
   return [
     {
-      // Renamed, the broker has corrected the security's name.
       ...scored, date: "2026-09-01", ticker: "SYNA", name: renamed ? "Synthetic Alpha Holdings" : "Synthetic Alpha", side: "sell", kind: "S", amountGbp: 500,
       effectHorizonGbp: -40, effectToDateGbp: -55, returnHorizon: 0.08, returnToDate: 0.11, events: [],
     },
@@ -75,7 +69,6 @@ function decisions(context: Context) {
   ];
 }
 
-/** Stocks ISA's own decisions: a buy that helped more than any in Invest, and a sale that cost. */
 function isa({ benchmark, namesake }: Context) {
   const scored = { observedDays: 30, horizonComplete: true, marketReturnHorizon: benchmark, marketReturnToDate: benchmark, events: [] };
   return [
@@ -103,15 +96,12 @@ function observations(account?: string): components["schemas"]["InvestmentReview
     cashSpans: [{ start: "2026-09-30", end: "2026-10-16", sessions: 13, peakShare: 0.24, averageShare: 0.19 }],
     weightDrifts: [{ start: "2026-09-30", end: "2026-10-16", ticker: "SYNB", before: 0.2, after: 0.26 }],
     fillEffects: [
-      // The buy moved cash and USD exposure by three points each, and the largest holding by two.
       { filledAt: "2026-10-19T17:22:00Z", ticker: "SYNE", side: "buy", quantity: 0.5, before, after },
-      // The sale moved no share by a whole point.
       { filledAt: "2026-10-14T14:30:00Z", ticker: "SYND.AS", side: "sell", quantity: 2,
         before: { largestHolding: 0.3, cash: 0.2, usdExposure: 0.3 }, after: { largestHolding: 0.302, cash: 0.205, usdExposure: 0.296 } },
     ],
   };
   return {
-    // A different threshold proves the help uses the response, not its own copy.
     rules: { cashMinSessions: 10, cashShare: 0.12, evidenceDays: 90, recentFillLimit: 8,
       sessionMoveShare: 0.05, sessionMoveVolatility: { multiple: 2.75, lookbackSessions: 62, minReturns: 21, maxRowsPerHolding: 4 }, weightDriftDays: 30, weightDriftShare: 0.03 },
     accounts: { ...(account !== "B" ? { A: invest } : {}), ...(account !== "A" ? { B: { coverage: "partial" } as const } : {}) },
@@ -134,7 +124,6 @@ async function serve(page: Page, context: () => Context) {
         topContributors: index === 0 ? [{ label: "Synthetic phase contributor", netResultGbp: 11 }] : [],
       })),
     } : undefined;
-    // Invest also made two same-day round trips, and sold one holding below its best close.
     const review = (rows: unknown[], trips = false) => ({
       status: "available", asOf, horizonDays: 20, observingCount: 1, decisions: rows,
       ...(current.unpricedBasket && trips ? { unpricedBasketBuys: [{
@@ -154,7 +143,6 @@ async function serve(page: Page, context: () => Context) {
       runId: "synthetic-decision-context", brokerAsOf: asOf, reviewAsOf: asOf,
       reviewHabitsConsented: current.habitsConsented, totalValueGbp: 2000, totalCashGbp: 100, holdings: [], nav: [],
       accounts: [{ code: "A", isInvestable: true, totalValueGbp: 2000 }],
-      // Enough of the account review for its highlights: a realized gain and a loss to open.
       selectedAccountReview: current.empty ? null : current.tradeCoverage ? {
         coverage: { closedCampaignCount: current.tradeCoverage.count },
         attribution: { status: "unavailable", unavailableReason: current.tradeCoverage.reason },
@@ -177,7 +165,6 @@ async function serve(page: Page, context: () => Context) {
       selectedAccountDecisions: current.empty ? null : account === "B"
         ? review(current.isa ? isa(current) : [])
         : review(decisions(current), true),
-      // The review across accounts plots every decision of each.
       decisionReviews: { A: review(decisions(current), true), ...(current.isa ? { B: review(isa(current)) } : {}) },
       risk: { A: { twr: 0.084 }, B: { twr: -0.012 } },
       ...(current.observations ? { reviewEvidence: observations(account) } : {}),
@@ -185,7 +172,6 @@ async function serve(page: Page, context: () => Context) {
     if (path.endsWith("/health")) return current.healthFailing
       ? route.fulfill({ status: 503, json: {} })
       : route.fulfill({ json: { service: "trading_max-api", status: "ok", latestRunId: "synthetic-decision-context" } });
-    // The desktop app's status, and an empty CFD ledger for the import screen.
     if (path.endsWith("/health/details")) return route.fulfill({ json: { checkedAt: asOf, health: null, readiness: null, refresh: null, jobs: [], errors: [] } });
     if (path.endsWith("/imports/trading212/cfd")) return route.fulfill({ json: {
       schemaVersion: 1, parserVersion: "synthetic", files: [], importedFiles: 0, totalRawRows: 0, uniqueEvents: 0, duplicateEvents: 0,
@@ -197,28 +183,20 @@ async function serve(page: Page, context: () => Context) {
   });
 }
 
-/** The connection drops and returns once the lens has gone stale, so it is fetched again. */
 async function reconnect(page: Page) {
   await page.clock.fastForward(31_000);
   await page.context().setOffline(true);
   await page.context().setOffline(false);
 }
 
-/** A panel by its title. */
 function panel(page: Page, title: string) {
   return page.locator(".mx-panel").filter({ has: page.getByRole("heading", { name: title, level: 2, exact: true }) });
 }
 
-/** One day's entry in the recent record. */
 function entry(page: Page, date: string) {
   return page.locator("li.mx-journal-item").filter({ has: page.locator('time[datetime="' + date + '"]') });
 }
 
-/**
- * Where a decision's point sits: across the time axis at its day, then down the plot until its reading shows.
- * The plot's grid starts 64px from the chart's left and 40px from its top, and ends 18px from its right and
- * 30px from its bottom; the first and last days are its edges.
- */
 async function pointOf(page: Page, chart: Locator, [first, day, last]: [string, string, string], reading: RegExp) {
   const box = (await chart.boundingBox())!;
   const x = box.x + 64 + (box.width - 64 - 18) * (Date.parse(day) - Date.parse(first)) / (Date.parse(last) - Date.parse(first));
@@ -264,7 +242,6 @@ test.describe("decision review", () => {
   });
 
   test("a line keeps keyboard focus when a refetch corrects its security's name", async ({ page }) => {
-    // The decision is open, so its card shows when the corrected name arrives.
     await page.goto("/review?account=A&decision=2026-09-01.sell.SYNA");
     const row = page.locator(".mx-decision-focus").getByRole("link", { name: /Synthetic Alpha/ });
     const line = panel(page, "代价最大").locator("a.mx-review-line").filter({ hasText: "SYNA" });
@@ -282,7 +259,6 @@ test.describe("decision review", () => {
     await expect(helped).toHaveCount(1);
     const line = helped.filter({ hasText: "SYNB" });
     await line.focus();
-    // The sale's 20 trading days are done, so it joins the decisions that helped.
     context = { ...context, settled: true };
     await reconnect(page);
     await expect(helped).toHaveCount(2);
@@ -291,7 +267,6 @@ test.describe("decision review", () => {
   });
 
   test("\"+N\" keeps focus while its line stays crowded, then hands it to the row once all of it fits", async ({ page }) => {
-    // At a laptop's width the card has room for the benchmark and one or two of the three events.
     if (page.viewportSize()!.width > 1024) await page.setViewportSize({ width: 1024, height: 800 });
     await page.goto("/review?account=A&decision=2026-09-02.buy.SYNB");
     const entry = page.locator(".mx-decision-focus .mx-decision-entry");
@@ -383,17 +358,14 @@ test.describe("a link to one decision", () => {
 
   test("an earlier account review link opens the review in that account, on its decision", async ({ page }) => {
     await page.goto("/account-analysis?account=A&reviewView=decisions&decision=2026-10-14.sell.SYND.AS");
-    // The decisions angle is the review itself now, so the address leaves it out and keeps the rest.
     await expect(page).toHaveURL((url) => url.pathname + url.search === sale);
     await expect(page.getByRole("group", { name: "复盘范围" }).getByRole("button", { name: "Invest" })).toHaveAttribute("aria-pressed", "true");
     const card = page.locator(".mx-decision-focus");
     await expect(card.getByRole("link", { name: /Synthetic Delta/ })).toBeFocused();
     await expect(card).toBeInViewport();
-    // A link without an account opens Invest, on the angle it names.
     await page.goto("/account-analysis?reviewView=attribution");
     await expect(page).toHaveURL((url) => url.pathname === "/review" && url.searchParams.get("account") === "A" && url.searchParams.get("reviewView") === "attribution");
     await expect(page.getByRole("tab", { name: "盈亏归因" })).toHaveAttribute("aria-selected", "true");
-    // The desktop app's own links do the same.
     await page.goto("/desktop/account-analysis?account=B&reviewView=decisions");
     await expect(page).toHaveURL((url) => url.pathname + url.search === "/desktop/review?account=B");
     await expect(page.getByRole("group", { name: "复盘范围" }).getByRole("button", { name: "Stocks ISA" })).toHaveAttribute("aria-pressed", "true");
@@ -403,7 +375,6 @@ test.describe("a link to one decision", () => {
     await page.goto("/review");
     const recent = page.locator(".mx-review-journal").getByRole("link", { name: "卖出 SYND.AS" });
     await expect(recent).toHaveAttribute("href", sale + "&reviewWindow=to_date");
-    // A T day says what its excess did, as on the account's review.
     await expect(page.locator(".mx-review-journal").getByRole("link", { name: /SYNG/ })).toHaveText("日内往返后净买入 SYNG");
     await recent.click();
     await expect(page).toHaveURL((url) => url.pathname + url.search === sale + "&reviewWindow=to_date");
@@ -441,7 +412,6 @@ test.describe("a link to one decision", () => {
     const focus = page.locator(".mx-decision-focus");
     const ranked = () => panel(page, "帮你最多").locator("a.mx-review-line").filter({ hasText: "SYNB" });
 
-    // Ranked link: 20 sessions -> clear -> To date -> Back twice restores 20 sessions.
     await pressed("20 个交易日后");
     await expect(ranked()).toContainText("+£60");
     await expect(ranked()).toHaveAttribute("href", "/review?account=A&decision=2026-09-02.buy.SYNB&reviewWindow=20_sessions");
@@ -470,7 +440,6 @@ test.describe("a link to one decision", () => {
     await expect(focus.locator(".mx-row-value")).not.toContainText("+£70");
     await pressed("20 个交易日后");
 
-    // Timeline pick: 20 sessions -> clear -> To date -> Back twice restores 20 sessions.
     await page.goto("/review?account=A");
     const timeline = page.locator(".mx-decision-review");
     const chart = timeline.getByRole("group", { name: "买卖决定的时间线" });
@@ -518,7 +487,6 @@ test.describe("a link to one decision", () => {
     await expect(row).toContainText("+£21");
     await expect(page.getByRole("group", { name: "对照时点" }).getByRole("button", { name: "至今" })).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("heading", { name: "每笔决定至今的结果", level: 2 })).toBeVisible();
-    // Later renders and refetches leave focus where the reader puts it.
     const help = page.getByRole("button", { name: "买卖决定说明" });
     await help.focus();
     context = { benchmark: 0.034, events: true };
@@ -541,7 +509,6 @@ test.describe("a link to one decision", () => {
     await expect(model).toHaveText("当时的估值模型 · 10月13日保存");
     await expect(model).toHaveAttribute("href", "/research?ticker=SYND.AS&view=ledger&notebook=models&model=synthetic-version");
     expect(days).toEqual(["2026-10-14"]);
-    // The decision keeps focus; the link follows it in the reading order.
     await expect(card.getByRole("link", { name: /Synthetic Delta/ })).toBeFocused();
     const dir = process.env.VALUATION_ALERTS_SCREENSHOTS_DIR;
     if (dir) await card.screenshot({ path: dir + "/" + info.project.name + "-review-model.png" });
@@ -560,7 +527,6 @@ test.describe("a link to one decision", () => {
     await row.focus();
     context = { ...context, failing: true };
     await reconnect(page);
-    // Once the retry fails, report it beside the data time and keep the review mounted.
     await page.clock.fastForward(5_000);
     const failure = page.getByRole("button", { name: /更新失败 · 上次成功 \d{2}:\d{2} · 重试/ });
     await expect(failure).toBeVisible();
@@ -569,7 +535,6 @@ test.describe("a link to one decision", () => {
     await expect(row).toBeFocused();
     await expect(twenty).toHaveAttribute("aria-pressed", "true");
     context = { ...context, failing: false, benchmark: 0.034 };
-    // Retry the failed lens itself, without moving focus to the retry button.
     const recovered = page.waitForResponse((response) =>
       response.ok() && new URL(response.url()).pathname.endsWith("/dashboard/lens/account-analysis"));
     await reconnect(page);
@@ -605,7 +570,6 @@ test.describe("a link to one decision", () => {
     await expect(recoveredStatus).toHaveCount(0);
     await expect(row).toBeFocused();
 
-    // The service can recover without publishing another snapshot.
     context = { ...context, healthFailing: false };
     const recovery = health(200);
     await page.clock.fastForward(121_000);
@@ -646,12 +610,10 @@ test.describe("a link to one decision", () => {
     await page.getByRole("button", { name: "取消选中这笔决定" }).click();
     await expect(page.locator(".mx-decision-focus")).toHaveCount(0);
     await expect(page).toHaveURL((url) => url.pathname + url.search === "/review?account=A&reviewView=attribution");
-    // Focus returns to the panel the decision led, whose timeline comes next.
     expect(await page.evaluate(() => ({
       name: document.activeElement?.textContent,
       panel: Boolean(document.activeElement?.closest(".mx-decision-review")),
     }))).toEqual({ name: "每笔决定至今的结果", panel: true });
-    // Safari's Tab skips buttons unless the reader turns that on, so only other engines check the next stop.
     if (browserName !== "webkit") {
       await page.keyboard.press("Tab");
       await expect(page.locator(".mx-decision-review").getByRole("group", { name: "买卖决定的时间线" })).toBeFocused();
@@ -674,7 +636,6 @@ test.describe("a link to one decision", () => {
     const card = page.locator(".mx-decision-focus");
     await expect(card.getByRole("link")).toBeFocused();
     const barBottom = await page.getByRole("banner").evaluate((element) => element.getBoundingClientRect().bottom);
-    // The card sits just under the bar, so the panel's title is behind the bar.
     await card.evaluate((element, below) => window.scrollBy({ top: element.getBoundingClientRect().top - below - 4, behavior: "instant" }), barBottom);
     expect(await page.locator(".mx-decision-review h2").evaluate((element) => element.getBoundingClientRect().top)).toBeLessThan(barBottom);
     await page.getByRole("button", { name: "取消选中这笔决定" }).click();
@@ -686,7 +647,6 @@ test.describe("a link to one decision", () => {
       const chart = page.locator(".mx-decision-review").getByRole("group", { name: "买卖决定的时间线" });
       await expect(chart).toBeFocused();
       expect(await focusedTop()).toBeGreaterThanOrEqual(barBottom);
-      // The next stop shows its focus ring.
       expect(await chart.evaluate((element) => element.matches(":focus-visible") && getComputedStyle(element).outlineStyle)).toBe("solid");
     }
   });
@@ -698,12 +658,10 @@ test.describe("a link to one decision", () => {
     await pressed("至今");
     await page.getByRole("button", { name: "取消选中这笔决定" }).click();
     await expect(page.locator(".mx-decision-focus")).toHaveCount(0);
-    // Letting go leaves the review as it was; the choice that follows is the ordinary review's own.
     await pressed("至今");
     await horizon.getByRole("button", { name: "20 个交易日后" }).click();
     await page.goBack();
     await expect(page.locator(".mx-decision-focus")).toBeVisible();
-    // The young decision comes back to date, its own horizon.
     await pressed("至今");
     await page.goForward();
     await expect(page.locator(".mx-decision-focus")).toHaveCount(0);
@@ -738,7 +696,6 @@ test.describe("a link to one decision", () => {
     await expect(focus).toHaveCount(0);
     await pressed("20 个交易日后");
     await expect(ranked).toContainText("+£60");
-    // The recent record opens the same trade to date; letting it go keeps the review to date.
     await entry(page, "2026-09-02").getByRole("link", { name: "买入 SYNB" }).click();
     await pressed("至今");
     await page.getByRole("button", { name: "取消选中这笔决定" }).click();
@@ -772,7 +729,6 @@ test.describe("a link to one decision", () => {
     await expect(toDate).toHaveAttribute("aria-pressed", "true");
     context = { ...context, benchmark: 0.034, settled: true };
     await reconnect(page);
-    // The refetched figures arrive, and the review stays to date, where the reader was looking.
     await expect(card).toContainText("标普 500 同期 +3.4%");
     await expect(toDate).toHaveAttribute("aria-pressed", "true");
     await expect(card).toContainText("+£21");
@@ -787,12 +743,10 @@ test.describe("a link to one decision", () => {
     await page.getByRole("group", { name: "复盘范围" }).getByRole("button", { name: /^全部(?:投资账户)?$/ }).click();
     await expect(page).toHaveURL((url) => url.pathname + url.search === "/review");
     await expect(page.locator(".mx-review-accounts")).toBeVisible();
-    // Every account has a horizon of its own.
     await pressed("20 个交易日后");
     await horizon.getByRole("button", { name: "至今" }).click();
     await page.goBack();
     await expect(page.locator(".mx-decision-focus")).toBeVisible();
-    // The decision is drawn anew and keeps the horizon the reader chose for it.
     await pressed("20 个交易日后");
     await page.goForward();
     await expect(page.locator(".mx-review-accounts")).toBeVisible();
@@ -812,7 +766,6 @@ test.describe("a link to one decision", () => {
   test("an account's analysis keeps its angles, with round trips and best closes under trade quality", async ({ page }) => {
     await page.goto("/review?account=A");
     await expect(page.getByRole("region", { name: "账户要点" })).toBeVisible();
-    // The decisions are the review itself, so no angle repeats them.
     await expect(page.getByRole("tablist", { name: "复盘角度" }).getByRole("tab"))
       .toHaveText(["投资结果", "盈亏归因", "交易质量", "行为分析", "策略风险", "阶段与事件", "期末风险"]);
     await expect(page.getByRole("heading", { name: "日内往返", level: 2 })).toHaveCount(0);
@@ -843,7 +796,6 @@ test.describe("a link to one decision", () => {
     await expect(page).toHaveURL(/reviewView=attribution/);
     await expect(attribution).toHaveAttribute("tabindex", "0");
     await expect(outcomes).toHaveAttribute("tabindex", "-1");
-    // The open angle is the tab stop: Tab leaves the list and Shift+Tab returns to it.
     await page.keyboard.press("Tab");
     expect(await page.evaluate(() => document.activeElement?.getAttribute("role"))).not.toBe("tab");
     await page.keyboard.press("Shift+Tab");
@@ -868,7 +820,6 @@ test.describe("a link to one decision", () => {
   test("switching scope keeps the angle and lets the decision go", async ({ page }) => {
     await page.goto("/review?account=A&reviewView=attribution&decision=2026-10-14.sell.SYND.AS");
     await expect(page.locator(".mx-decision-focus")).toBeVisible();
-    // Each scope is a button, alike for the keyboard on every device.
     const isaScope = page.getByRole("group", { name: "复盘范围" }).getByRole("button", { name: "Stocks ISA" });
     await isaScope.focus();
     await isaScope.press("Enter");
@@ -895,7 +846,6 @@ test.describe("the review across accounts", () => {
     const verdict = (label: string) => lead.locator(".mx-metric").filter({ hasText: label }).locator(".mx-number-value");
     const combined = scope.getByRole("button", { name: /^全部(?:投资账户)?$/ });
     await expect(combined).toHaveAttribute("aria-pressed", "true");
-    // Every account: the verdicts across both, then each account's own.
     await expect(verdict("买入后")).toHaveText("赚 £150");
     await expect(verdict("卖出后")).toHaveText("少赚 £65");
     await expect(verdict("日内往返")).toHaveText("赚 £12");
@@ -906,14 +856,12 @@ test.describe("the review across accounts", () => {
     await expect(page).toHaveURL((url) => url.pathname + url.search === "/review?account=A");
     await expect(verdict("买入后")).toHaveText("赚 £60");
     await expect(verdict("卖出后")).toHaveText("少赚 £40");
-    // One account adds its money beneath its verdicts.
     await expect(lead.locator(".mx-review-money dt")).toHaveText(["期末价值", "历史净盈亏", "最大盈亏回撤", "净入金"]);
     await expect(lead.locator(".mx-review-accounts")).toHaveCount(0);
     await expect(page.getByRole("tab", { name: "投资结果" })).toHaveAttribute("aria-selected", "true");
 
     await scope.getByRole("button", { name: "CFD" }).click();
     await expect(page).toHaveURL((url) => url.pathname + url.search === "/review?account=C");
-    // CFD history has results but no decisions: its money, then its own analysis.
     await expect(lead).toContainText("已实现现金权益");
     await expect(lead.locator(".mx-metric").first().locator(".mx-number-value")).toHaveText("£1,500.00");
     await expect(page.locator(".mx-decision-review")).toHaveCount(0);
@@ -924,7 +872,6 @@ test.describe("the review across accounts", () => {
     await combined.click();
     await expect(page).toHaveURL((url) => url.pathname + url.search === "/review");
     await expect(lead.locator("a.mx-review-accounts-row")).toHaveCount(2);
-    // Each scope is a place in history.
     await page.goBack();
     await expect(page).toHaveURL((url) => url.pathname + url.search === "/review?account=C");
     await expect(scope.getByRole("button", { name: "CFD" })).toHaveAttribute("aria-pressed", "true");
@@ -949,7 +896,6 @@ test.describe("the review across accounts", () => {
     await page.goto("/review");
     const helped = panel(page, "帮你最多").locator("a.mx-review-line");
     const cost = panel(page, "代价最大").locator("a.mx-review-line");
-    // Buys and sales together, by what they did against not trading, each naming its account.
     await expect(helped).toHaveCount(2);
     await expect(helped.nth(0)).toContainText("SYNI");
     await expect(helped.nth(0)).toContainText("Stocks ISA");
@@ -981,7 +927,6 @@ test.describe("the review across accounts", () => {
     await chart.press("Enter");
     await expect(page).toHaveURL((url) => url.pathname + url.search === "/review?account=B&decision=2026-09-03.buy.SYNI&reviewWindow=20_sessions");
     await expect(timeline.locator(".mx-decision-focus").getByRole("link", { name: /Synthetic Iota/ })).toBeFocused();
-    // Within one account the readings leave the account out.
     await chart.press("Home");
     await expect(spoken).toHaveText(/^9月3日 · SYNI 买入 £400/);
   });
@@ -1002,8 +947,6 @@ test.describe("the review across accounts", () => {
     test.use({ hasTouch: true });
     test("a tap pins the decision's reading in a closable strip, speaks it once and still opens the decision", async ({ page, isMobile }) => {
       test.skip(isMobile, "The point is found by hovering; phones use the same strip.");
-      // Within one account and review window the timeline stays in place while the tapped decision
-      // opens; a change of window reloads the review, and the opened decision then takes focus.
       await page.goto("/review?account=B&reviewWindow=20_sessions");
       const review = page.locator(".mx-decision-review");
       const chart = review.getByRole("group", { name: "买卖决定的时间线" });
@@ -1015,7 +958,6 @@ test.describe("the review across accounts", () => {
         && url.searchParams.get("account") === "B" && url.searchParams.get("reviewWindow") === "20_sessions");
       const strip = page.locator(".mx-decision-review .mx-chart-strip");
       await expect(strip).toContainText(/SYNK 卖出 £250/);
-      // The hover card gives way to the strip, and the live region speaks the tap once.
       await expect(page.locator(".mx-decision-review .mx-reading-tooltip")).toHaveCount(0);
       const spoken = page.locator(".mx-decision-review [aria-live]:not([role])");
       await expect(spoken).toHaveText(/SYNK 卖出 £250/);
@@ -1028,8 +970,6 @@ test.describe("the review across accounts", () => {
 
     test("a tapped twin keeps its own reading when the review refreshes", async ({ page, isMobile }) => {
       test.skip(isMobile, "The point is found by hovering; phones use the same strip.");
-      // Two securities sold the same day under one ticker: the pinned reading follows the published
-      // ordinal into the refetched rows, never the first sale of that ticker.
       context = { ...context, twin: true };
       await page.goto("/review?account=A&reviewWindow=to_date");
       const chart = page.locator(".mx-decision-review").getByRole("group", { name: "买卖决定的时间线" });
@@ -1050,9 +990,6 @@ test.describe("the review across accounts", () => {
 
     test("a tapped sale opens in its own account when two accounts share a name", async ({ page, isMobile }) => {
       test.skip(isMobile, "The point is found by hovering; phones use the same strip.");
-      // Both accounts are called Shared and sold SYND.AS on 14 October: the tap follows the account's code.
-      // Across accounts a tap opens the decision in its account, which reloads the timeline as a change
-      // of window does; the decision card then holds the reading, and a refresh keeps the same sale.
       context = { ...context, namesake: true };
       await page.goto("/review?reviewWindow=to_date");
       const chart = page.locator(".mx-decision-review").getByRole("group", { name: "买卖决定的时间线" });
@@ -1083,9 +1020,7 @@ test.describe("the review across accounts", () => {
       await page.touchscreen.tap(point.x, point.y);
       const strip = page.locator(".mx-decision-review .mx-chart-strip");
       await expect(strip).toContainText(/SYNK 卖出 £250/);
-      // The tap opens the decision, whose focus can scroll the page; read the strip once that settles.
       await expect(page.locator(".mx-decision-focus").getByRole("link", { name: /Synthetic Kappa/ })).toBeFocused();
-      // Scrolled until the space above the plot sits under the top bar, the strip stays in view.
       await chart.evaluate((plot) => window.scrollBy(0, plot.getBoundingClientRect().top - 40));
       await expect.poll(() => chart.evaluate((plot) => Math.round(plot.getBoundingClientRect().top))).toBeLessThan(60);
       await expect(strip).toHaveAttribute("data-docked", "");
@@ -1102,20 +1037,16 @@ test.describe("the review across accounts", () => {
   });
 
   test("the recent record keeps a day's decisions in an account together, and each chip opens its own", async ({ page }) => {
-    // Synthetic Beta and four more buys share 2 September in Invest.
     context = { ...context, cluster: true };
     await page.goto("/review?account=A");
     const day = entry(page, "2026-09-02");
     await expect(day).toHaveCount(1);
     await expect(day.locator(".mx-journal-act")).toHaveText("买入 5 笔");
-    // Their results to date add up on the day's line.
     await expect(day.locator(".mx-journal-figure")).toHaveText("+£118");
     const chips = day.locator(".mx-journal-chips").getByRole("link");
     await expect(chips).toHaveCount(5);
     await expect(chips.first()).toHaveAccessibleName("买入 SYNB £800");
-    // A day with one decision makes its action the link.
     await expect(entry(page, "2026-10-14").getByRole("link")).toHaveText("卖出 SYND.AS");
-    // At most four lines a side.
     await expect(panel(page, "帮你最多").locator("a.mx-review-line")).toHaveCount(4);
     const chip = chips.filter({ hasText: "SYNC3" });
     await expect(chip).toHaveAttribute("href", "/review?account=A&decision=2026-09-02.buy.SYNC3&reviewWindow=to_date");
@@ -1126,7 +1057,6 @@ test.describe("the review across accounts", () => {
 
   test("twin decisions keep chips of their own", async ({ page }) => {
     context = { ...context, twin: true };
-    // React reports rows that share a key in development builds.
     const warnings: string[] = [];
     page.on("console", (message) => {
       if (/same key/i.test(message.text())) warnings.push(message.text());
@@ -1220,7 +1150,6 @@ test.describe("the review across accounts", () => {
       await expect(lead.locator(".mx-review-money")).toContainText("£2,000.00");
       await expect(page.getByText("£3,500.00")).toHaveCount(0);
 
-      // A → B while B is delayed: Invest's figures leave and Stocks ISA shows its loading state.
       delayB();
       const requestedB = page.waitForRequest((req) =>
         req.url().includes("/dashboard/lens/account-analysis") && new URL(req.url()).searchParams.get("account") === "B");
@@ -1234,7 +1163,6 @@ test.describe("the review across accounts", () => {
       await expect(page.getByText("£2,000.00")).toHaveCount(0);
       await expect(page.getByText("赚 £60")).toHaveCount(0);
 
-      // B resolves with Stocks ISA's figures, then B → A restores Invest's figures.
       await releaseAndVerifyB();
       await settledB;
       await expect(verdict("买入后")).toHaveText("赚 £90");
@@ -1248,8 +1176,6 @@ test.describe("the review across accounts", () => {
       await expect(lead.locator(".mx-review-money")).toContainText("£2,000.00");
       await expect(page.getByText("£3,500.00")).toHaveCount(0);
 
-      // Fresh cache: A → B (delayed) → A mid-flight keeps Invest's figures even once the late B response resolves.
-      // The snapshot cache persists in localStorage, so clear it once before the next document loads.
       await page.addInitScript((key) => {
         if (sessionStorage.getItem("fresh-review-cache")) return;
         localStorage.removeItem(key);
@@ -1287,19 +1213,16 @@ test("the recent record shows what fills moved, what was left alone and each acc
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Set PLAYWRIGHT_BASE_URL to an isolated local web build.");
   await serve(page, () => ({ benchmark: 0.02, events: false, observations: true }));
   await page.goto("/review");
-  // The decisions lead, then the ones that mattered most, then the record.
   await expect(page.getByRole("heading", { level: 2 })).toHaveText(["每笔决定 20 个交易日后的结果", "帮你最多", "代价最大", "最近 · 买卖结果至今"]);
   const journal = page.locator(".mx-review-journal-panel");
   await expect(journal).toContainText("覆盖不全");
   await expect(journal.locator(".mx-review-journal").first().locator(":scope > li")).toHaveCount(6);
-  // A day whose fills moved the account's shares by a point or more says how far: the two largest moves.
   const buy = entry(page, "2026-10-20");
   await expect(buy.getByRole("link", { name: "买入 SYNE" })).toBeVisible();
   await expect(buy.locator(".mx-journal-shift")).toContainText("美元敞口 31.0% → 34.0%");
   await expect(buy.locator(".mx-journal-shift")).toContainText("现金 24.0% → 21.0%");
   await expect(buy.locator(".mx-journal-shift")).not.toContainText("最大持仓");
   await expect(entry(page, "2026-10-14").locator(".mx-journal-shift")).toHaveCount(0);
-  // What moved with nothing done, a weight that drifted and cash that sat, each in its account.
   const quiet = entry(page, "2026-10-16");
   const moved = quiet.filter({ hasText: "没操作" });
   await expect(moved.getByRole("link", { name: "SYNB −6.8%" })).toHaveAttribute("href", "/research?ticker=SYNB&view=technical");
@@ -1313,7 +1236,6 @@ test("the recent record shows what fills moved, what was left alone and each acc
   await expect(page.getByText(/最近 90 天，每个账户最多 8 笔成交/)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toBeHidden();
-  // The rest of the record opens in place.
   await expect(entry(page, "2026-09-01")).toBeHidden();
   await journal.locator("summary").filter({ hasText: "更多记录" }).click();
   await expect(entry(page, "2026-09-01").getByRole("link", { name: "卖出 SYNA" })).toBeVisible();
@@ -1326,7 +1248,6 @@ test("the recent record shows what fills moved, what was left alone and each acc
 
 test("decisions sharing a day stay points of their own, read one at a time", async ({ page }) => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local preview.");
-  // Synthetic Beta and four more buys share 2 September.
   await serve(page, () => ({ benchmark: 0.021, events: true, cluster: true }));
   const reviews: string[] = [];
   page.on("request", (request) => {
@@ -1335,9 +1256,7 @@ test("decisions sharing a day stay points of their own, read one at a time", asy
   await page.goto("/review?account=A");
   const timeline = page.locator(".mx-decision-review");
   const chart = timeline.getByRole("group", { name: "买卖决定的时间线" });
-  // The keys open readings once the chart has drawn.
   await expect(chart).toHaveAttribute("data-tm-chart-ready", "true");
-  // The chart alone carries the day: no note or list of days beneath it.
   await expect(timeline).not.toContainText("同日多笔");
   await expect(page.getByRole("group", { name: "同日决定" })).toHaveCount(0);
   const card = timeline.locator(".mx-reading-tooltip");
@@ -1350,7 +1269,6 @@ test("decisions sharing a day stay points of their own, read one at a time", asy
     await expect(card).toBeVisible();
     await expect(card).toContainText(ticker + " 买入 " + amount);
   }
-  // Readings render through the React ReadingCard overlay rather than an ECharts HTML tooltip sink.
   await expect(timeline.locator(".mx-reading-tooltip > .mx-reading")).toHaveCount(1);
   await chart.press("Home");
   await chart.press("ArrowRight");
@@ -1378,7 +1296,6 @@ test("decisions sharing a day stay points of their own, read one at a time", asy
   await exact.press("Enter");
   await expect(timeline.getByRole("table")).toBeHidden();
   await expect.poll(height).toBe(closedHeight);
-  // The review no longer asks for an AI review.
   expect(reviews).toEqual([]);
 });
 
@@ -1507,7 +1424,6 @@ test.describe("review audit follow-up", () => {
     await expect(contributor).toBeHidden();
 
     if (browserName === "chromium") {
-      // Text-fragment navigation uses the browser's native reveal path for closed details.
       await page.evaluate(() => {
         const link = document.createElement("a");
         link.href = "#:~:text=Synthetic%20phase%20contributor";

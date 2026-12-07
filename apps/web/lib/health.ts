@@ -64,7 +64,6 @@ function isWorkerLive(worker: HealthWorker): boolean {
   if (mainLane) {
     if (mainLane.status === "stopped" || mainLane.status === "stopping") return false;
     if (!mainLane.healthy) return false;
-    // Guard synthetic fixtures where worker.healthy was set false without updating lanes.
     if (worker.healthy === false && worker.live_healthy !== false) return false;
     return true;
   }
@@ -166,8 +165,6 @@ export function evaluateDeploymentVersions(
     .filter((item) => item.version === null && item.gitCommit === null)
     .map((item) => item.id);
 
-  // 1. Confirmed conflicts across live components always take precedence, with
-  // the 30-second grace bound specifically to the pairs that differ.
   const differingPairs: Array<[DeploymentComponentRecord, DeploymentComponentRecord]> = [];
   for (let i = 0; i < identifiable.length; i += 1) {
     for (let j = i + 1; j < identifiable.length; j += 1) {
@@ -231,9 +228,6 @@ export function evaluateDeploymentVersions(
     };
   }
 
-  // 2. Without confirmed conflicts, only report matched when web and api are
-  // present, >= 2 active components exist, and every active component reports
-  // comparable version+commit.
   const allComparable =
     webRecord !== null &&
     apiRecord !== null &&
@@ -318,7 +312,6 @@ function byNewest(left: RefreshJob, right: RefreshJob) {
 }
 
 function byJobTimestamp(left: string, right: string) {
-  // Date.parse truncates the queue's microsecond timestamps to milliseconds.
   const fraction = (value: string) => Number(value.match(/\.\d+/)?.[0] ?? 0);
   return Date.parse(right) - Date.parse(left) || fraction(right) - fraction(left);
 }
@@ -437,7 +430,6 @@ export function shortRunId(value: string | null | undefined): string {
   return value.length > 16 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value;
 }
 
-/** A newer queued or running retry leaves the last completed outcome in place. */
 export function unresolvedScopeFailures(
   details: HealthDetails | null | undefined,
 ): RefreshJob[] {
@@ -445,7 +437,6 @@ export function unresolvedScopeFailures(
   if (details.latestTerminalJobs) {
     return details.latestTerminalJobs.filter((job) => job.status === "failed" || job.status === "interrupted").sort(byNewest);
   }
-  // Older services only provide the recent list and scheduler pointers.
   const { refresh } = details;
   const terminalJobs = [
     refresh?.latestJob,

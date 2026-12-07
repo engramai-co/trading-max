@@ -91,9 +91,7 @@ async function probe<T>(
         if (typeof payload.detail === "string" && payload.detail.length <= 240) {
           detail = payload.detail;
         }
-      } catch {
-        // Preserve the bounded endpoint-level error instead of exposing a raw body.
-      }
+      } catch {}
       return { ok: false, error: { scope, status: response.status, detail } };
     }
     if (!text) {
@@ -170,7 +168,6 @@ export async function loadHealthDetails({
     refresh: refresh.ok ? refresh.data : null,
     jobs: jobPayload?.jobs ?? [],
     latestTerminalJobs: Array.isArray(jobPayload?.latestTerminalJobs) ? jobPayload.latestTerminalJobs : undefined,
-    // A supplementary probe does not affect the aggregate service status.
     outcomes: outcomes && (outcomes.ok ? outcomes.data : null),
     ...(resolvedWeb ? { web: resolvedWeb } : {}),
     errors,

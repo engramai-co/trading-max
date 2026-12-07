@@ -90,9 +90,7 @@ function writeStored(key: string, value: string, storage?: NoteDraftStorage): vo
       memoryDrafts.delete(key);
       return;
     }
-  } catch {
-    /* Storage disabled or full; fall back to in-memory session drafts. */
-  }
+  } catch {}
   memoryDrafts.set(key, value);
 }
 
@@ -104,9 +102,7 @@ function removeStored(key: string, storage?: NoteDraftStorage): void {
   memoryDrafts.delete(key);
   try {
     browserStorage()?.removeItem(key);
-  } catch {
-    /* Storage disabled. */
-  }
+  } catch {}
 }
 
 function parseNoteDraft(raw: string | null, noteId?: string): NoteDraft | null {

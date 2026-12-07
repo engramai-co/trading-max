@@ -464,8 +464,6 @@ def _scheduler_attempt_outcome(
     is_active = status in _ACTIVE_JOB_STATUSES
     anchor = _valid_enrollment(enrolled_at, now)
     if anchor is not None:
-        # Never attribute a job that already ended before the account/ticker was enrolled,
-        # even when both fall inside the same scheduler slot.
         if finished_at is not None and finished_at < anchor:
             return None, None, None
         if is_terminal:
@@ -712,9 +710,6 @@ def _non_equity_tickers(
         if isinstance(raw_equity, list) and isinstance(raw_tickers, list):
             eq_set = {str(t).strip().upper() for t in raw_equity if str(t).strip()}
             tk_set = {str(t).strip().upper() for t in raw_tickers if str(t).strip()}
-            # Partial single-ticker merges extend `tickers` without merging `equity_tickers`
-            # and `fund_listings`; only infer exclusions from `tickers - equity_tickers` when
-            # the snapshot describes the complete partition (or omits `fund_listings`).
             if not isinstance(fund_listings, dict) or (eq_set | fl_set) >= tk_set:
                 non_equities.update(tk_set - eq_set)
 

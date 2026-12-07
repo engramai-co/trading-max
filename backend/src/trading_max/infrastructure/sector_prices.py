@@ -67,7 +67,6 @@ class SparkSeries:
 
 
 def _yahoo_get(url: str, params: dict[str, str], timeout: float) -> SparkResponse:
-    # Deferred: constructing the shared session performs Yahoo's handshake.
     from yfinance.data import YfData
 
     return YfData().get(url, params=params, timeout=timeout)
@@ -220,7 +219,7 @@ class YahooSparkPrices:
                 throttled.set()
                 raise SparkRateLimited("Yahoo Finance is rate-limiting price requests")
             if response.status_code == 404:
-                return {}  # none of these symbols has data
+                return {}
             if response.status_code != 200:
                 raise RuntimeError(f"Yahoo Finance spark returned HTTP {response.status_code}")
             return parse(response.json())

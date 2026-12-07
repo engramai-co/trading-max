@@ -87,7 +87,6 @@ def test_embedded_live_lane_recovers_claim_and_rechecks_change_after_main_finish
         def run(self, context):
             live = context.scope == "intraday"
             first_reconciliation = context.trigger == "reconciliation"
-            # The reconciliation begins with the old structure, before the live observation.
             quantity = 1 if first_reconciliation else 2
             fetched_at = (
                 "2026-11-23T15:00:00Z"
@@ -162,7 +161,6 @@ def test_embedded_live_lane_recovers_claim_and_rechecks_change_after_main_finish
         assert set(manager.queue.pending_account_checks()) == {"A"}
         assert [job.job_id for job in manager.queue.active_records()] == [reconciliation.job_id]
 
-        # No later live slot is needed to reconcile the trade first seen by live.
         release_export.set()
         wait_until(
             lambda: any(
@@ -286,8 +284,6 @@ def test_verified_trade_survives_summary_slots_and_failed_follow_up_restarts(tmp
     finally:
         with_restart.close()
 
-    # The automatic request failed and the process stopped. A summary-only
-    # slot supplies no new position evidence to make it eligible again.
     restarted = TypedJobManager(ArtifactStore(tmp_path), WatchlistStore(tmp_path))
     queue = restarted.queue
     restarted.registry.register(stage)

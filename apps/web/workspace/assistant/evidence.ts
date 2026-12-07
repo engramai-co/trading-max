@@ -93,7 +93,6 @@ function recordHref(ref: Evidence): string | null {
   const entry = destinations[ref.tool];
   const a = ref.arguments ?? {};
   const decisionEvent = ref.tool === "decision_timing_and_habits" && a.lens === "analyst" && Boolean(a.listing);
-  // A cited calendar or account row reopens from its research publication.
   const path = decisionEvent || a.rowCitation ? "/research" : entry[0];
   const params = new URLSearchParams();
   if (ref.tool === "portfolio_overview") {
@@ -101,7 +100,6 @@ function recordHref(ref: Evidence): string | null {
     params.set("snapshotId", a.snapshotId);
   }
   if (a.snapshotId && ["/holdings","/sectors"].includes(path)) params.set("snapshotId",a.snapshotId);
-  // A saved research headline reopens its publication, which links the original article.
   if (ref.source === "publisher" && a.url && !(ref.tool === "research_headline" && a.snapshotId)) {
     return externalCitationUrl(a.url);
   }
@@ -194,10 +192,8 @@ function recordHref(ref: Evidence): string | null {
       if (a.indexRange) params.set("indexRange",a.indexRange);
       return path + "?" + params;
     }
-    // Research links name the listing before the section.
     const ticker = decisionEvent ? a.listing : a.ticker;
     if (ticker) params.set("ticker", ticker);
-    // A restated company description cites one sentence of one publication.
     if (ref.tool === "company_profile") {
       for (const key of ["sentence", "sentenceId", "snapshotId"]) if (a[key]) params.set(key, a[key]);
       if (a.snapshotId) params.set("evidenceId", ref.evidenceId);
@@ -217,7 +213,6 @@ function recordHref(ref: Evidence): string | null {
     }
     params.set("view", ref.tool === "read_valuation_evidence" ? "valuation" : a.lens || "overview");
   }
-  // Saved rating-change observations used the former ratings tab.
   const section = a.analystView === "ratings" ? "actions" : a.analystView;
   if (eventSource && a.lens === "analyst" && ["actions", "events"].includes(section)) {
     params.set("analystView", section);
@@ -230,8 +225,6 @@ function recordHref(ref: Evidence): string | null {
   params.set("evidence", ref.tool);
   return path + "?" + params;
 }
-/** Restored conversations can split tool steps and the final text into
- * consecutive assistant messages. Keep evidence within the same user turn. */
 export function displayTurns(messages: UIMessage[]) {
   const turns: UIMessage[] = [];
   for (const message of messages) {
@@ -292,8 +285,6 @@ export function chatContext(
   if (selection?.page === currentPage) {
     return { ...selection, ticker, timezone };
   }
-  // Only a reading's captured origin supplies URL fields. Ordinary chat uses
-  // the mounted page's selection, or just its identity while loading.
   const params = new URLSearchParams(search);
   const benchmark = params.get("benchmark");
   const range = research?.range ?? params.get("range");
@@ -308,7 +299,6 @@ export function chatContext(
   };
 }
 
-/** Cached calendar times are instants. All-day dates and provider windows keep their original precision. */
 export function observationText(line: components["schemas"]["LinkedObservation"], locale: "zh" | "en", timeZone: string) {
   const text = line[locale];
   const args = line.evidence.arguments;
@@ -320,15 +310,12 @@ export function observationText(line: components["schemas"]["LinkedObservation"]
   if (!Number.isFinite(instant.valueOf())) return text;
   return formatDateTimeInTimeZone(instant, locale, timeZone) + text.slice(day.length);
 }
-/** An observation as the reader sees it, with every remaining ISO day or instant in the workspace's date style. */
 export function readerText(line: components["schemas"]["LinkedObservation"], locale: Locale, timeZone: string) {
   return readableDates(observationText(line, locale, timeZone), locale, timeZone);
 }
 
 const ISO_INSTANT = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})/g;
-// No lookbehind: the App's WebView on macOS 13.0 predates it.
 const ISO_DAY = /(^|[^\d-])(\d{4}-\d{2}-\d{2})(?![\d:T-])/g;
-/** Readings and replies name days and instants as ISO text; the reader sees them as the workspace writes dates. */
 export function readableDates(text: string, locale: Locale, timeZone: string, now: Date | number = Date.now()) {
   return text
     .replace(ISO_INSTANT, (instant) => formatDateTime(instant, locale, timeZone, now))
@@ -379,7 +366,6 @@ const recordedDate = (value?: string) => value &&
 
 type CitationDetails = { start?: string; end?: string; date?: string; scope?: string; subject?: string; event?: { date: string; end: string } };
 
-/** Read metadata only from the completed tool that supplied the verified observation. */
 function citationDetails(ref: Evidence, output: Json, pointer: string): CitationDetails {
   const data = object(output.data);
   const args = ref.arguments ?? {};
@@ -413,7 +399,6 @@ export function verifiedCitationLine(line: {text: string; evidence: Evidence}, o
   }, [verifiedCitation]:{text: previewText, details, field}}};
 }
 
-/** A saved observation needs a destination that verifies its publication or its own record identity. */
 function canReopen(href: string) {
   const url = new URL(href, "https://workspace.invalid");
   const params = url.searchParams;
@@ -434,13 +419,11 @@ function canReopen(href: string) {
       ((Boolean(citedEventKind(params.get("event"))) || ["actions", "events"].includes(params.get("analystView") ?? "")) &&
         (params.has("eventId") || params.has("calendarEventId"))));
     case "/health": return tool === "update_issue" && params.has("job");
-    // Sector boards and the regional map are maintained outside the retained publication store.
     case "/sectors": return false;
     default: return false;
   }
 }
 
-/** The preview reads the same localised observation already accepted for display. */
 export function citationPreview(evidence: Evidence, locale: Locale, timeZone: string, observation?: string) {
   const verified = evidence[verifiedCitation];
   const details = verified?.details;
@@ -459,7 +442,6 @@ export function citationPreview(evidence: Evidence, locale: Locale, timeZone: st
   const title = subject && subject !== "MARKET" ? (locale === "zh" ? subject + " " + name : name + " · " + subject) : name;
   const reading = verified?.text ?? observation;
   const chart = evidence.tool === "research_position" || evidence.tool === "price_key_moments";
-  // Streamed chart figures lead with the listing. In-place observations lead with their date or window.
   const dateText = chart && verified && args.field ? reading?.split(" · ")[1] : reading;
   const window = dateText?.match(chart ? /^\d{4}-\d{2}-\d{2}(?: – \d{4}-\d{2}-\d{2})?(?=$|[\s,，])/
     : /^\d{4}-\d{2}-\d{2}(?: – \d{4}-\d{2}-\d{2})?/)?.[0].split(" – ");

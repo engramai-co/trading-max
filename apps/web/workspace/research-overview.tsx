@@ -22,7 +22,6 @@ import { documentFeedClass, rankingLinkClass } from "./research-styles";
 import { filingTitle } from "./research-filings";
 import { useRouteState } from "./route-state";
 
-/** First two period-delimited sentences of a business description for the collapsed overview card. */
 export function businessExcerpt(summary: string): string {
   const breakAt = /\.\s+(?=[A-Z])/g;
   const first = breakAt.exec(summary);
@@ -32,7 +31,6 @@ export function businessExcerpt(summary: string): string {
   return `${summary.slice(0, first.index + 1)} ${summary.slice(first.index + first[0].length, secondEnd)}`;
 }
 
-/** A panel title that opens the lens holding its detail. */
 function LensTitle({ label, onOpen }: { label: string; onOpen: () => void }) {
   return (
     <Button variant="ghost"
@@ -79,7 +77,6 @@ export function CompanyOverview({
       .slice(0, 3);
   const date = nextEarningsDate(data, new Date());
   const profile = object(context?.fundamentals ?? data.fundamentals);
-  // GICS from the security master is the classification look-through uses too.
   const classification = (
     gics?.sectorName ? [gics.sectorName, gics.industryName] : [profile.sector, profile.industry]
   )
@@ -89,7 +86,6 @@ export function CompanyOverview({
   const summary = str(info.longBusinessSummary);
   const excerpt = businessExcerpt(summary);
   const expandable = excerpt.length < summary.length;
-  // With MaxAI on, the provider's English description can be restated in Chinese.
   const offerSummary = ready && locale === "zh" && Boolean(summary) && Boolean(data.runId);
   return (
     <Bento className="mx-overview-bento">

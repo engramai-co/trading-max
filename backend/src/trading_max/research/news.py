@@ -30,7 +30,6 @@ def web_url(value):
         return None
 
 
-# Yahoo Finance's quote-page GraphQL feed. Request only the fields used by headline().
 _NEWS_QUERY = """
 query TickerNews($list: LightyearListInput!, $rank: MLRecsInput!, $context: ClientContext!) {
   financeTickerList(list_input: $list, cc: $context) {
@@ -128,8 +127,6 @@ def headline(row):
             else datetime.fromisoformat(raw)
         )
         day = instant.date().isoformat()
-        # A publisher may supply only a local calendar date. Preserve that
-        # precision without assigning a timezone to an unzoned wall clock.
         exact = instant.isoformat() if instant.utcoffset() is not None else None
     except (TypeError, ValueError, OSError, OverflowError):
         return None
@@ -160,8 +157,6 @@ def refresh_news(
     *,
     financials=None,
 ):
-    # The scheduled universe contains the current research list and held
-    # listings. Older publications keep their own universe and headline rows.
     saved = {}
     for ticker in dict.fromkeys(tickers):
         old = previous.get("securities", {}).get(ticker, {})
@@ -201,7 +196,6 @@ def refresh_news(
             fresh = [h for row in rows[:20] if isinstance(row, dict) and (h := headline(row))]
             if rows and not fresh:
                 raise ValueError("unrecognised news records")
-            # A rolling latest-news page does not withdraw older headlines.
             by_url = {
                 r["url"]: r
                 for r in [*old.get("items", []), *fresh]

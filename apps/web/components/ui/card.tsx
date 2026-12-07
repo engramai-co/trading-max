@@ -4,7 +4,6 @@ import { cn } from "@/lib/utils";
 
 type CardProps = ComponentPropsWithoutRef<"article"> & {
   as?: "article" | "section" | "div";
-  /** Use a plain root where a rule or an existing surface already groups the content. */
   appearance?: "panel" | "plain";
 };
 

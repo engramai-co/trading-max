@@ -229,7 +229,6 @@ def test_live_and_main_lanes_share_trading212_rate_limiter_across_threads(
         if request.url.path == "/api/v0/equity/positions":
             return httpx.Response(200, json=raw["positions"])
         if request.url.path == "/api/v0/equity/history/transactions":
-            # Main lane triggers an account-wide 429 cooldown.
             return httpx.Response(429, headers={"Retry-After": "120"})
         raise AssertionError(f"unexpected path: {request.url.path}")
 
@@ -263,13 +262,10 @@ def test_live_and_main_lanes_share_trading212_rate_limiter_across_threads(
             )
 
         monkeypatch.setattr("trading_max.application.broker_sync.Trading212Client", build_client)
-        # Main lane hits a 120s account-wide 429 cooldown on cash_transactions.
         with pytest.raises(Exception, match="120 seconds"):
             stage.run(StageContext(job_id="main-sync", scope="accounts", trigger="reconciliation"))
 
         requests_before_live = list(requests)
-        # Live lane runs on another thread against the same registry; it must
-        # observe the shared cooldown immediately without issuing another HTTP call.
         live_error: list[Exception] = []
 
         def run_live() -> None:
@@ -288,7 +284,6 @@ def test_live_and_main_lanes_share_trading212_rate_limiter_across_threads(
     assert len(live_error) == 1
     assert isinstance(live_error[0].__cause__, Trading212HTTPError)
     assert "120 seconds" in str(live_error[0])
-    # Live lane did not send a single extra request during the active cooldown.
     assert requests == requests_before_live
 
 
@@ -332,7 +327,6 @@ def test_concurrent_private_snapshot_writes_do_not_collide(tmp_path: Path) -> No
 def test_account_snapshot_stage_binds_to_its_own_job_broker_sync_artifact(tmp_path: Path) -> None:
     artifacts = ContentAddressedArtifactStore(tmp_path / "artifacts")
     store = ManagedAccountStore("invest", data_root=tmp_path / "trading212")
-    # Main lane synced a reconciled snapshot at 15:00 and emitted raw/trading212/invest.json.
     main_raw = _raw_broker_snapshot(
         fetched_at=datetime(2026, 11, 23, 15, 0, 0, tzinfo=UTC),
         invested="100",
@@ -349,7 +343,6 @@ def test_account_snapshot_stage_binds_to_its_own_job_broker_sync_artifact(tmp_pa
         producer_version="broker-sync-v4",
     ).ref
 
-    # Meanwhile the live lane writes a NEWER, UNRECONCILED snapshot on disk at 15:10.
     live_unreconciled = _raw_broker_snapshot(
         fetched_at=datetime(2026, 11, 23, 15, 10, 0, tzinfo=UTC),
         invested="115",
@@ -365,7 +358,6 @@ def test_account_snapshot_stage_binds_to_its_own_job_broker_sync_artifact(tmp_pa
 
     stage = AccountSnapshotStage(tmp_path, artifacts, profiles=(("A", "invest"),))
 
-    # Main lane reads its own 15:00 reconciled artifact and is unaffected by the 15:10 disk write.
     main_result = stage.run(
         StageContext(
             job_id="main-job",
@@ -380,7 +372,6 @@ def test_account_snapshot_stage_binds_to_its_own_job_broker_sync_artifact(tmp_pa
     assert main_account["total_value_gbp"] == "100"
     assert main_account["checks"]["positions_match_investments"] is True
 
-    # Live lane reads its own 15:10 artifact (summary-authoritative, unreconciled positions).
     live_result = stage.run(
         StageContext(
             job_id="live-job",
@@ -402,7 +393,6 @@ def test_publication_lock_reentrant_and_serializes_concurrent_disjoint_publishes
     store_a = SnapshotStore(tmp_path)
     store_b = SnapshotStore(tmp_path)
     seed = store_a.artifacts.put_json(key="seed.json", payload={"ok": True})
-    # Reentrant lock on a single thread must not deadlock.
     with store_a.publication_lock(), store_a.publication_lock():
         store_a.publish(scope="accounts", source="seed", artifacts=[seed])
 
@@ -474,7 +464,6 @@ def test_concurrent_publish_merges_valuation_history_in_both_orders(
     t1510 = datetime(2026, 11, 23, 15, 10, tzinfo=UTC)
     t1520 = datetime(2026, 11, 23, 15, 20, tzinfo=UTC)
 
-    # Seed snapshot has 15:00 broker point + stale reconstructed point at 15:10.
     seed_series = IntradayAnchorSeries(
         generated_at=t1510,
         interval_seconds=600,
@@ -505,7 +494,6 @@ def test_concurrent_publish_merges_valuation_history_in_both_orders(
     ).ref
     store.publish(scope="accounts", source="seed", artifacts=[seed_ref])
 
-    # Live lane read seed_ref and added a 15:20 broker point.
     live_series = IntradayAnchorSeries(
         generated_at=t1520,
         interval_seconds=600,
@@ -529,9 +517,6 @@ def test_concurrent_publish_merges_valuation_history_in_both_orders(
         dependency_artifact_ids=[seed_ref.artifact_id],
     ).ref
 
-    # Main lane ALSO read seed_ref (before live published), replaced reconstructed
-    # points (removing stale 15:10, adding model comparison on 15:00 and a fresh
-    # reconstructed point at 14:50).
     t1450 = datetime(2026, 11, 23, 14, 50, tzinfo=UTC)
     main_series = IntradayAnchorSeries(
         generated_at=t1500,
@@ -642,7 +627,6 @@ def test_concurrent_publish_cash_flow_precedence_rules(tmp_path: Path) -> None:
     seed = make_flows(digest="ledger-1", state="state-1", covered_until=t1450, events=[base_event])
     store.publish(scope="accounts", source="seed", artifacts=[seed])
 
-    # 1) Main reconciles new ledger-2; Live then publishes a stale extension on ledger-1.
     main_d2 = make_flows(
         digest="ledger-2",
         state="state-2",
@@ -682,7 +666,6 @@ def test_concurrent_publish_cash_flow_precedence_rules(tmp_path: Path) -> None:
     assert published["source_digest"] == "ledger-2"
     assert len(published["events"]) == 2
 
-    # 2) Live extends ledger-2 mark-only to 15:20; Main finishes on identical ledger-2 at 15:00.
     live_mark_d2 = make_flows(
         digest="ledger-2",
         state="state-2",
@@ -716,7 +699,6 @@ def test_concurrent_publish_cash_flow_precedence_rules(tmp_path: Path) -> None:
     assert published["source_digest"] == "ledger-2"
     assert published["covered_until"] == "2026-11-23T15:20:00Z"
 
-    # 3) Main reconciles a brand-new ledger-3 at 15:00 -> replaces Live's 15:20 ledger-2.
     main_d3 = make_flows(
         digest="ledger-3",
         state="state-3",
@@ -884,7 +866,6 @@ def test_twenty_minute_reconciliation_does_not_block_ten_minute_live_collection(
     monkeypatch.setenv("TRADING_MAX_BROKER_EXPORT_FLOOR", "2025-11-23")
     monkeypatch.setenv("T212_ENVIRONMENT", "live")
 
-    # Seed initial state at 14:50 with verified export, daily NAV, cash flows, and 14:50 anchor.
     initial_csv = _export_csv(extra_deposit=False)
     for profile in ("invest", "isa"):
         account_store = ManagedAccountStore(profile, data_root=tmp_path / "trading212")
@@ -999,7 +980,6 @@ def test_twenty_minute_reconciliation_does_not_block_ten_minute_live_collection(
     )
     snapshots.publish(scope="accounts", source="seed", artifacts=seed_refs)
 
-    # Synthetic clock and broker backend shared by BOTH lanes via one Trading212BrokerSync.
     clock = _ControlledClock(t1500)
     export_waiting = threading.Event()
     release_export = threading.Event()
@@ -1007,11 +987,10 @@ def test_twenty_minute_reconciliation_does_not_block_ten_minute_live_collection(
     limiter_lock = threading.Lock()
     reconciled_csv = _export_csv(extra_deposit=True)
 
-    # Values per timestamp so each 10-minute slot and the reconciliation are distinct.
     values_by_slot: dict[datetime, tuple[str, str, str]] = {
-        t1500: ("105", "205", "10"),  # live 15:00 -> invest=115, isa=215, total=330
-        t1510: ("112", "208", "10"),  # live 15:10 -> invest=122, isa=218, total=340
-        t1520: ("118", "212", "10"),  # live 15:20 -> invest=128, isa=222, total=350
+        t1500: ("105", "205", "10"),
+        t1510: ("112", "208", "10"),
+        t1520: ("118", "212", "10"),
     }
 
     class _FakeBrokerClient:
@@ -1045,8 +1024,6 @@ def test_twenty_minute_reconciliation_does_not_block_ten_minute_live_collection(
                 int(now.timestamp()) - int(now.timestamp()) % 600, tz=UTC
             )
             inv_val, isa_val, cash_val = values_by_slot.get(bucket, ("100", "200", "10"))
-            # Distinguish the main reconciliation's 15:00 snapshot (invested=100, cash=10 -> 110;
-            # isa invested=200, cash=10 -> 210) from live 15:00 (105+10=115, 205+10=215).
             if threading.current_thread().name == "main-lane-thread":
                 invested = "100" if self.profile == "invest" else "200"
             else:
@@ -1093,7 +1070,6 @@ def test_twenty_minute_reconciliation_does_not_block_ten_minute_live_collection(
         def wait_for_export(self, report_id: int) -> dict:
             self._pace(("GET", "/equity/history/exports"))
             if self.profile == "invest":
-                # Simulate the 20-minute Trading 212 export wait while live lane runs!
                 export_waiting.set()
                 assert release_export.wait(timeout=10), "timed out waiting for live slots"
             return {
@@ -1180,7 +1156,6 @@ def test_twenty_minute_reconciliation_does_not_block_ten_minute_live_collection(
 
     main_thread: threading.Thread | None = None
     try:
-        # 1) Enqueue full reconciliation at 15:00 and run main lane in its own thread.
         reconciliation = main_queue.enqueue(
             "accounts",
             trigger="reconciliation",
@@ -1201,8 +1176,6 @@ def test_twenty_minute_reconciliation_does_not_block_ten_minute_live_collection(
         assert export_waiting.wait(timeout=10), "reconciliation never reached export wait"
         assert main_queue.get(reconciliation.job_id).status == JobStatus.RUNNING
 
-        # 2) While reconciliation waits 20 simulated minutes for the export,
-        #    run the 15:00, 15:10, and 15:20 live slots on the dedicated live lane!
         live_job_ids: list[str] = []
         for slot_time, expected_total in (
             (t1500, 330.0),
@@ -1223,7 +1196,6 @@ def test_twenty_minute_reconciliation_does_not_block_ten_minute_live_collection(
             assert live_worker.run_once() is True
             finished_live = live_queue.get(live_job.job_id)
             assert finished_live.status == JobStatus.SUCCEEDED, finished_live.error_message
-            # Reconciliation is STILL waiting on the export while live already published!
             assert main_queue.get(reconciliation.job_id).status == JobStatus.RUNNING
             mid_latest = snapshots.latest()
             assert mid_latest is not None
@@ -1239,7 +1211,6 @@ def test_twenty_minute_reconciliation_does_not_block_ten_minute_live_collection(
             assert slot_time in mid_by_bucket
             assert mid_by_bucket[slot_time].total_value_gbp == expected_total
 
-        # 3) Release the 20-minute export wait and let reconciliation finish.
         release_export.set()
         main_thread.join(timeout=15)
         assert not main_thread.is_alive()
@@ -1249,17 +1220,13 @@ def test_twenty_minute_reconciliation_does_not_block_ten_minute_live_collection(
         assert reconciled_job.status == JobStatus.SUCCEEDED, reconciled_job.error_message
         assert all(live_queue.get(job_id).status == JobStatus.SUCCEEDED for job_id in live_job_ids)
 
-        # 4) Verify both lanes shared the exact same Trading 212 rate limiter per profile.
         assert len(rate_limiters_by_profile["invest"]) == 1
         assert len(rate_limiters_by_profile["isa"]) == 1
 
-        # 5) Verify the final published snapshot preserved BOTH every 10-minute live
-        #    value point AND the complete reconciliation result without overwrites!
         final = snapshots.latest()
         assert final is not None
         by_key = {ref.key: ref for ref in final.manifest.artifacts}
 
-        # Every 10-minute slot between 14:50 and 15:20 has its exact broker value point.
         final_history = IntradayAnchorSeries.model_validate(
             artifacts.get_json(by_key["account/nav/valuation_history.json"].artifact_id).payload
         )
@@ -1269,12 +1236,10 @@ def test_twenty_minute_reconciliation_does_not_block_ten_minute_live_collection(
         assert broker_points[t1500].total_value_gbp == 330.0
         assert broker_points[t1510].total_value_gbp == 340.0
         assert broker_points[t1520].total_value_gbp == 350.0
-        # Reconstructed comparison points from reconciliation are also retained!
         assert any(
             p.source == "reconstructed" or p.model_at is not None for p in final_history.points
         )
 
-        # Live account totals (15:20) were NOT overwritten by reconciliation.
         live_values = artifacts.get_json(
             by_key["account/intraday/broker_values.json"].artifact_id
         ).payload
@@ -1286,7 +1251,6 @@ def test_twenty_minute_reconciliation_does_not_block_ten_minute_live_collection(
         assert raw_main["fetched_at"] == "2026-11-23T15:00:00Z"
         assert raw_live["fetched_at_utc"].startswith("2026-11-23T15:20")
 
-        # Reconciliation canonical accounts, daily NAV, cash flows, and performance are present!
         canonical = artifacts.get_json(
             by_key["account/broker_snapshot_metrics.json"].artifact_id
         ).payload
@@ -1328,7 +1292,6 @@ def test_twenty_minute_reconciliation_does_not_block_ten_minute_live_collection(
         assert "account/performance_b.json" in by_key
         assert "account/lookthrough_metrics.json" in by_key
 
-        # Day attribution stayed at 15:20 and did not regress to 15:00.
         day_attr = artifacts.get_json(by_key["account/attribution/day.json"].artifact_id).payload
         assert day_attr["accounts"]["A"]["as_of"].startswith("2026-11-23T15:20")
     finally:
@@ -1384,7 +1347,6 @@ def test_publication_recalculates_from_earliest_opening_and_latest_observation(
             ),
         )
 
-    # Both stages see an empty manifest and use their own first observation as an opening.
     early = prepare(live=False, fetched_at="2026-11-23T15:00:00Z", value="100")
     latest = prepare(live=True, fetched_at="2026-11-23T15:20:00Z", value="118")
     summary = prepare(live=True, fetched_at="2026-11-23T15:10:00Z", value=None)

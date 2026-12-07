@@ -19,7 +19,6 @@ from contextlib import suppress
 from pathlib import Path
 
 LABEL_PREFIX = "com.engram.trading-max.local"
-# Installers up to 1.97.15 also added a nightly backup agent. Backups were removed.
 LEGACY_SERVICES = ("backup",)
 KNOWN_LOCAL_LOGS = frozenset(
     f"{LABEL_PREFIX}.{service}.{stream}.log"

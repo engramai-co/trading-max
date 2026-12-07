@@ -49,9 +49,7 @@ def window_start(end: date, range_name: HistoryRange) -> date | None:
 def scope_points(points: list[NavPoint], scope: HistoryScope | None) -> list[NavPoint]:
     if scope is None:
         return points
-    # The household view derives its explicit CFD proxy from daily totals.
     keep = {scope, "total", "cfd"} if scope == "household" else {scope}
-    # The total/household detail table compares the sum of both model values.
     comparison_fields = (
         {"invest_model_value_gbp", "isa_model_value_gbp"}
         if scope in {"total", "household"}
@@ -93,9 +91,6 @@ def project_intraday(
         ]
         start = window_start(max(references), range_name)
         if start is not None and usable:
-            # The client resolves observed/reconstructed boundaries BEFORE windowing.
-            # Preserve the original first usable point, first broker point, and latest
-            # point even outside the window. These are context, not extra chart rows.
             anchors = {usable[0].date, usable[-1].date}
             first_broker = next(
                 (point for point in usable if point.valuation_source != "reconstructed"), None

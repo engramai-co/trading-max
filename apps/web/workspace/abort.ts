@@ -10,7 +10,6 @@ function errorName(error: unknown) {
     : undefined;
 }
 
-/** Combine a caller signal with a timeout without requiring `AbortSignal.any`. */
 export async function withTimeoutSignal<T>(
   caller: AbortSignal | undefined,
   timeoutMs: number,

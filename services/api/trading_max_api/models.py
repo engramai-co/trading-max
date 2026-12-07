@@ -346,13 +346,10 @@ class JobOutcomeCounts(ApiModel):
 class JobFailureCause(ApiModel):
     error_code: str | None = None
     scope: JobScope
-    # The cause behind the code when its message identifies one.
     kind: Literal["rate_limit", "network", "reconciliation"] | None = None
     count: int
     last_at: datetime | None = None
     last_message: str | None = None
-    # Successful updates of the same scope after this cause last failed, and the
-    # latest of them; zero and null while the failure is still the latest outcome.
     succeeded_after: int = 0
     last_success_at: datetime | None = None
 
@@ -747,7 +744,6 @@ class AutomationSettings(ApiModel):
     research_timezone: str
     research_local_times: list[str] = Field(default_factory=list)
     daily_reconciliation_local_time: str
-    # Compatibility projections for clients predating the three-scope scheduler.
     nightly_enabled: bool
     nightly_timezone: str
     nightly_local_time: str
@@ -758,7 +754,6 @@ class AutomationSettings(ApiModel):
     intraday_window_start: str
     intraday_window_end: str
     intraday_weekdays: list[int] = Field(default_factory=list)
-    # Local notices of new evidence for saved valuation versions; off by default.
     evidence_notices_enabled: bool = False
     revision: int = Field(ge=1)
     updated_at: datetime
@@ -1058,8 +1053,6 @@ class AnalysisArtifact(ApiModel):
 
 class AnalysisRunRequest(ApiModel):
     lenses: list[AnalysisLens] = Field(default_factory=list)
-    # Temporary request-only compatibility for V1 clients deployed before
-    # analysis identity moved from routes to logical lenses.
     pages: list[AnalysisPage] = Field(default_factory=list)
     ticker: str | None = None
     force: bool = False

@@ -4,7 +4,6 @@ import { navNumber, type Scope } from "./nav";
 
 const day = (point: Pick<NavPoint, "date">) => point.date.slice(0, 10);
 
-/** Every compared series uses the same dates. With no match, keep the portfolio's full selected period. */
 export function benchmarkComparison(
   points: NavPoint[],
   scope: Scope,
@@ -14,7 +13,6 @@ export function benchmarkComparison(
   const portfolio = points.filter((point) => navNumber(point, scope, "Twr") != null);
   const benchmarks = names.map((name) => ({
     name,
-    // Older fixture histories used price instead of close.
     prices: new Map((series?.[name] ?? []).map((point) => [
       day(point), numeric(point.close ?? (point as BenchmarkPricePoint & { price?: number }).price),
     ])),

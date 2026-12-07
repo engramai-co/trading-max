@@ -134,7 +134,6 @@ describe("deployment version evaluation and grace window", () => {
     expect(settlingDecision.tone).toBe("ready");
     expect(settlingDecision.serviceHealthy).toBe(true);
 
-    // After the 30-second window expires, flag mismatch while keeping serviceHealthy intact.
     const expired = { ...settling, checkedAt: "2026-12-03T08:00:45Z" };
     const mismatchDecision = deriveHealthDecision(expired);
     expect(mismatchDecision.versions.status).toBe("mismatch");
@@ -269,8 +268,6 @@ describe("deployment version evaluation and grace window", () => {
   });
 
   it("ignores stale non-stopped workers and keeps active-pair grace bound to differing components (P2.1)", () => {
-    // Counterexample 1: old worker stopped heartbeating 30m ago (still 'idle', healthy=false),
-    // while active web, api, and replacement worker match on 1.97.10.
     const staleOldWorker = makeWorker({
       worker_id: "worker-old",
       status: "idle",
@@ -303,7 +300,6 @@ describe("deployment version evaluation and grace window", () => {
     expect(staleDecision.versionMismatch).toBe(false);
     expect(staleDecision.tone).toBe("ready");
 
-    // Worker whose main lane heartbeat is fresh still counts as live even if live lane is stopped.
     const mainFreshLiveStopped = makeWorker({
       worker_id: "worker-main-ok",
       status: "idle",
@@ -328,7 +324,6 @@ describe("deployment version evaluation and grace window", () => {
       ).status,
     ).toBe("mismatch");
 
-    // Counterexample 2: web & api have a 2h version mismatch while a 3rd worker restarts every 20s.
     for (const checkOffsetSeconds of [0, 20, 40, 60]) {
       const checkedAt = new Date(Date.parse("2026-12-03T08:00:00Z") + checkOffsetSeconds * 1000).toISOString();
       const workerStartedAt = new Date(
@@ -347,7 +342,6 @@ describe("deployment version evaluation and grace window", () => {
   });
 
   it("never reports matched when active components lack comparable identities and prioritizes confirmed conflicts (P2.2)", () => {
-    // Counterexample 1: healthy legacy worker without version/commit while web & api match -> unknown, not degraded.
     const legacyHealthyWorker = makeWorker({
       worker_id: "worker-legacy",
       healthy: true,
@@ -363,7 +357,6 @@ describe("deployment version evaluation and grace window", () => {
     const legacyDecision = deriveHealthDecision(withLegacyWorker);
     expect(legacyDecision.tone).toBe("ready");
 
-    // Counterexample 2: web has only version, api has only commit -> unknown, not matched.
     const disjointFields = makeDetails({
       web: makeComponent({ version: "1.97.10", gitCommit: null }),
       api: makeComponent({ version: null, gitCommit: MATCHING_COMMIT }),
@@ -372,7 +365,6 @@ describe("deployment version evaluation and grace window", () => {
     });
     expect(evaluateDeploymentVersions(disjointFields).status).toBe("unknown");
 
-    // One component lacks gitCommit while the other has version+commit -> unknown, not matched.
     const partialCommitMissing = makeDetails({
       web: makeComponent({ version: "1.97.10", gitCommit: MATCHING_COMMIT }),
       api: makeComponent({ version: "1.97.10", gitCommit: null }),
@@ -381,7 +373,6 @@ describe("deployment version evaluation and grace window", () => {
     });
     expect(evaluateDeploymentVersions(partialCommitMissing).status).toBe("unknown");
 
-    // Confirmed conflict still wins even if another active worker lacks metadata.
     const conflictPlusLegacy = makeDetails({
       checkedAt: "2026-12-03T08:10:00Z",
       web: makeComponent({ version: "1.97.9", gitCommit: null, startedAt: "2026-12-03T07:00:00Z" }),
@@ -426,7 +417,6 @@ describe("deployment version evaluation and grace window", () => {
               queue: { queued: 0, running: 0, succeeded: 1, failed: 0, interrupted: 0, last_success_at: null },
               worker: makeWorker(),
               api: makeComponent(),
-              // Upstream API reports an outdated web identity; answering web must prefer its own.
               web: makeComponent({ version: "1.97.8", gitCommit: OTHER_COMMIT, buildId: "stale-upstream-web" }),
               artifactAgeSeconds: 10,
             }),
@@ -465,8 +455,6 @@ describe("deployment version evaluation and grace window", () => {
       vi.resetModules();
     }
 
-    // Even when evaluateDeploymentVersions receives both answering details.web and an outdated
-    // health.web, the answering web identity takes precedence and dev config avoids git.
     const devConfig = nextConfig(PHASE_DEVELOPMENT_SERVER);
     expect(devConfig.env?.NEXT_PUBLIC_TRADING_MAX_WEB_VERSION).toBeTruthy();
     expect(devConfig.env?.NEXT_PUBLIC_TRADING_MAX_WEB_COMMIT).toBe("");
@@ -484,7 +472,6 @@ describe("deployment version evaluation and grace window", () => {
   });
 
   it("never reports matched when web or responding api identity objects are completely missing (round 2 P2.3)", () => {
-    // Counterexample 1: web & worker match, while responding legacy API omits both api and sqlite.
     const missingApiObject = makeDetails({
       web: makeComponent(),
       api: null,
@@ -500,7 +487,6 @@ describe("deployment version evaluation and grace window", () => {
     expect(missingApiDecision.serviceHealthy).toBe(true);
     expect(missingApiDecision.versionMismatch).toBe(false);
 
-    // Counterexample 2: api & worker match, while web identity object is completely missing.
     const missingWebObject = makeDetails({
       web: null,
       api: makeComponent(),
@@ -515,7 +501,6 @@ describe("deployment version evaluation and grace window", () => {
     expect(missingWebDecision.serviceHealthy).toBe(true);
     expect(missingWebDecision.versionMismatch).toBe(false);
 
-    // Confirmed conflicts still take precedence when a different component's whole object is missing.
     const conflictWithoutWeb = makeDetails({
       checkedAt: "2026-12-03T08:10:00Z",
       web: null,
@@ -534,7 +519,6 @@ describe("deployment version evaluation and grace window", () => {
   });
 
   it("uses verifiable startedAt from a differing pair when the peer omits startedAt (round 2 P2.4)", () => {
-    // Counterexample: web omits optional startedAt (null), api just started 2s ago on the new version.
     const rollingAt2s = makeDetails({
       checkedAt: "2026-12-03T08:00:02Z",
       web: makeComponent({ version: "1.97.9", gitCommit: OTHER_COMMIT, startedAt: null }),
@@ -550,7 +534,6 @@ describe("deployment version evaluation and grace window", () => {
     expect(decisionAt2s.tone).toBe("ready");
     expect(decisionAt2s.versionMismatch).toBe(false);
 
-    // Same pair at 31s expires past the 30s grace window and surfaces mismatch.
     const rollingAt31s = { ...rollingAt2s, checkedAt: "2026-12-03T08:00:31Z" };
     const at31s = evaluateDeploymentVersions(rollingAt31s);
     expect(at31s.status).toBe("mismatch");
@@ -560,8 +543,6 @@ describe("deployment version evaluation and grace window", () => {
     expect(decisionAt31s.tone).toBe("degraded");
     expect(decisionAt31s.versionMismatch).toBe(true);
 
-    // When BOTH sides of a differing pair lack startedAt, fall back conservatively to mismatch
-    // even if a third component started 2s ago.
     const bothMissingStartedAt = makeDetails({
       checkedAt: "2026-12-03T08:00:02Z",
       web: makeComponent({ version: "1.97.9", gitCommit: OTHER_COMMIT, startedAt: null }),
@@ -570,8 +551,6 @@ describe("deployment version evaluation and grace window", () => {
     });
     expect(evaluateDeploymentVersions(bothMissingStartedAt).status).toBe("mismatch");
 
-    // Unrelated 3rd worker restarting every 20s still cannot mask a long-running divergence
-    // even when one of the diverged peers omits startedAt.
     for (const checkOffsetSeconds of [0, 20, 40, 60]) {
       const checkedAt = new Date(Date.parse("2026-12-03T08:00:00Z") + checkOffsetSeconds * 1000).toISOString();
       const workerStartedAt = new Date(

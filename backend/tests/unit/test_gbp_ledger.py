@@ -102,12 +102,10 @@ def test_closed_campaign_includes_fx_change_between_buy_and_sell(tmp_path):
     converted = normalize_transactions_gbp(native, fx_resolver=fixture_fx)
     closed, opened = reconstruct_campaigns(converted)
     assert not opened
-    assert closed[0]["GrossResult"] == 12  # GBP10 net cash outcome plus GBP2 disclosed fees.
+    assert closed[0]["GrossResult"] == 12
     assert closed[0]["Fees"] == 2
-    assert closed[0]["NetResult"] == 10  # GBP90 net sales minus GBP80 fee-inclusive acquisition.
-    assert sum(converted["ResultGBP"]) == pytest.approx(
-        15
-    )  # Broker native P&L is different evidence.
+    assert closed[0]["NetResult"] == 10
+    assert sum(converted["ResultGBP"]) == pytest.approx(15)
     policy = policy_metrics({"A": converted, "B": converted})
     assert policy["a_campaign"]["expectancy"] == 10
     assert policy["b_policy"][0]["realized_net"] == 10

@@ -118,13 +118,10 @@ async function exercise(page: Page, baseURL: string, name: string) {
   await page.getByRole("link", { name: index.nameZh }).click();
   await expect(page).toHaveURL(/type=index&index=synthetic-index$/);
   await expect(page.getByRole("heading", { name: index.nameZh })).toBeVisible();
-  // Coverage depth is internal: the page shows what it has, not an L-grade.
   await expect(page.getByText("L2", { exact: true })).toHaveCount(0);
   await expect(page.getByText("已匹配敞口")).toBeVisible();
-  // The holding's value never reaches the address; the port is the server's, not the page's.
   const address = new URL(page.url());
   expect(address.pathname + address.search).not.toContain(String(privateValue));
-  // An index joins the research list the way a stock or fund does, and is listed there.
   await page.getByRole("button", { name: "加入研究清单", exact: true }).click();
   await expect(page.getByRole("button", { name: "加入研究清单", exact: true })).toHaveCount(0);
   const listTrigger = page.getByRole("button", { name: index.nameZh + "，打开研究清单" });
@@ -147,13 +144,11 @@ async function exercise(page: Page, baseURL: string, name: string) {
   await tabs.getByRole("tab", { name: "成分与权重" }).click();
   const heatmap = page.getByRole("figure", { name: "成分热图" });
   await expect(heatmap).toBeVisible();
-  // Missing quotes stay distinct from priced moves, carry no pointer-only title, and inspect by tap/keys.
   await expect(heatmap.locator('button[data-tone="up"]')).toHaveCount(1);
   await expect(heatmap.locator('button[data-tone="down"]')).toHaveCount(1);
   await expect(heatmap.locator('button[data-tone="missing"]')).toHaveCount(1);
   await expect(heatmap.locator("button[title]")).toHaveCount(0);
   if (name !== "mobile") {
-    // Landscape panel keeps the 100x100 normalised split: the 65% constituent spans full width on top.
     const boxHost = (await heatmap.locator(".mx-index-research-heatmap").boundingBox())!;
     const box1 = (await heatmap.locator('button[data-key="ZZ0000000001"]').boundingBox())!;
     const box2 = (await heatmap.locator('button[data-key="ZZ0000000002"]').boundingBox())!;
@@ -220,7 +215,6 @@ test("an exiting Research list leaves focus with immediately opened actions", as
     const observer = new MutationObserver(() => {
       if (!sheet.hasAttribute("data-ending-style")) return;
       observer.disconnect();
-      // Keep the sheet in its real exit state while the driver sends pointer input.
       animations = sheet.getAnimations();
       animations.forEach(animation => animation.pause());
     });
@@ -488,7 +482,6 @@ for (const [locale, expected] of [
     await expect(heatmap.locator('button[data-key="ZZ0000000004"]')).toHaveCount(0);
     await expect(page.getByRole("link", { name: /TINY/ })).toBeVisible();
 
-    // At 20px root font, labelled tiles must not clip vertically or horizontally.
     const clipped = await heatmap.locator('button[data-label-tier]:not([data-label-tier="none"])').evaluateAll((buttons) =>
       buttons.filter((button) => {
         const btnStyle = getComputedStyle(button);
@@ -541,7 +534,6 @@ test("constituent sorting returns to page one and keeps instrument identity", as
   await expect(region.getByRole("link").first()).toContainText("SYN00");
   await page.getByRole("button", { name: "Next page" }).click();
   await expect(region.getByRole("link").first()).toContainText("SYN20");
-  // SYN20 appears on both sides of the page reset. React must retain that node.
   const retained = await region.getByRole("link", { name: /SYN20/ }).elementHandle();
   await sort.click();
   await page.getByRole("option", { name: "By move" }).click();

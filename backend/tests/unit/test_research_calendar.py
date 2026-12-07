@@ -13,7 +13,6 @@ from trading_max.research.technical import _rsi, price_series
 
 
 def test_exchange_month_closes_on_last_session_and_holiday_is_not_missing():
-    # March 2024 ended on Sunday; Friday was Good Friday (NYSE closed).
     close = pd.Series(
         [100, 110, 125], index=pd.to_datetime(["2024-02-29", "2024-03-28", "2024-04-15"])
     )
@@ -75,18 +74,13 @@ def test_session_schedule_skips_thanksgiving_and_keeps_its_early_close():
     assert "2026-11-26" not in sessions
     assert sessions["2026-11-25"].open == "2026-11-25T14:30:00Z"
     assert sessions["2026-11-25"].close == "2026-11-25T21:00:00Z"
-    # The day after Thanksgiving closes at 13:00 in New York.
     assert sessions["2026-11-27"].close == "2026-11-27T18:00:00Z"
-    # Two weeks back and ten days ahead, weekends excluded.
     assert schedule.sessions[0].date == "2026-11-12"
     assert schedule.sessions[-1].date == "2026-12-04"
-    # Complete until the next session after Friday 4 December opens.
     assert schedule.until == "2026-12-07T14:30:00Z"
 
 
 def test_session_schedule_names_where_its_coverage_ends():
-    # Built on Wednesday 4 November: the last listed session is Friday 13 November,
-    # and Monday 16 November is the first session it does not cover.
     schedule = session_schedule("XNYS", datetime(2026, 11, 4, 16, tzinfo=UTC))
     assert schedule is not None
     assert schedule.sessions[-1].date == "2026-11-13"
@@ -113,7 +107,6 @@ def test_listing_calendar_reads_observed_venues_and_qualified_symbols():
     assert listing_calendar("IAG.L", None, None) == "XLON"
     assert listing_calendar("SAP.DE", "XETRA", "Europe/Berlin") == "XETR"
     assert listing_calendar("SYN", None, "Europe/Berlin") is None
-    # Unknown exchanges have no calendar and no schedule.
     assert listing_calendar("OLYM", "Olympus", "Mars/Olympus") is None
     assert session_schedule(None, datetime(2026, 11, 4, tzinfo=UTC)) is None
 

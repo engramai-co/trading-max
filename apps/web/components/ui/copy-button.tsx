@@ -7,15 +7,12 @@ import { cn } from "@/lib/utils";
 
 type CopyState = "idle" | "copied" | "failed";
 
-/** Copy text using the Clipboard API with a synchronous execCommand fallback for non-secure or older contexts. */
 export async function copyTextToClipboard(text: string): Promise<boolean> {
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
       return true;
-    } catch {
-      // Fall through to execCommand when Clipboard API rejects (e.g. non-secure context).
-    }
+    } catch {}
   }
   if (typeof document === "undefined") return false;
   const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -43,7 +40,6 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
 export interface CopyButtonProps
   extends Omit<ButtonProps, "children" | "onClick" | "loading" | "loadingLabel"> {
   value: string;
-  /** Optional id of the element showing the text; enables native command="--copy" / commandfor when supported. */
   targetId?: string;
   label: string;
   iconOnly?: boolean;
@@ -82,7 +78,6 @@ export function CopyButton({
     if (!mountedRef.current || requestId !== requestIdRef.current) return;
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     setState(ok ? "copied" : "failed");
-    // Toggle a trailing non-breaking space so VoiceOver re-announces consecutive copies.
     repeatRef.current = !repeatRef.current;
     const baseMessage = ok ? (announcedCopied ?? copiedLabel) : (announcedFailed ?? failedLabel);
     setAnnouncement(baseMessage + (repeatRef.current ? "\u00A0" : ""));
@@ -106,7 +101,6 @@ export function CopyButton({
     };
   }, []);
 
-  // Invoker Commands progressive enhancement (Safari 26.2+); older browsers including Safari 16.4 use onClick.
   const commandWiredRef = React.useRef(false);
 
   React.useEffect(() => {

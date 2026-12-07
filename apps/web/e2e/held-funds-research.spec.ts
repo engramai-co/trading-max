@@ -5,7 +5,6 @@ test.describe("held funds in research", () => {
 
   test("a held fund opens from the overview ledger, its position drawer and search", async ({ page }) => {
     const origin = new URL(process.env.PLAYWRIGHT_BASE_URL!).origin;
-    // Do not permit writes or external requests in the synthetic preview.
     await page.route("**/*", (route) => {
       const url = new URL(route.request().url());
       if (url.origin !== origin || route.request().method() !== "GET") return route.abort();

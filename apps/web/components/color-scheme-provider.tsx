@@ -192,9 +192,7 @@ function writeStoredPreference(value: ColorScheme, keepTransitions = false) {
   currentPreference = value;
   try {
     window.localStorage.setItem(COLOR_SCHEME_STORAGE_KEY, value);
-  } catch {
-    // Keep the in-memory value for this document even if storage is unavailable.
-  }
+  } catch {}
   if (!keepTransitions) {
     disableTransitionsTemporarily();
   }
@@ -213,9 +211,7 @@ function clearStoredPreference(
   currentPreference = defaultValue;
   try {
     window.localStorage.removeItem(COLOR_SCHEME_STORAGE_KEY);
-  } catch {
-    // Ignore blocked storage.
-  }
+  } catch {}
   if (!keepTransitions) {
     disableTransitionsTemporarily();
   }
@@ -225,7 +221,6 @@ function clearStoredPreference(
   }
 }
 
-/** Test-only reset helper so unit tests start from a clean module state. */
 export function resetColorSchemeStoreForTests() {
   preferenceInitialized = false;
   currentPreference = DEFAULT_COLOR_SCHEME;
@@ -269,8 +264,6 @@ export function ColorSchemeProvider({
   );
   const resolvedColorScheme = resolveColorScheme(colorScheme, osColorScheme ?? "dark");
 
-  // Keep the html attribute and head metadata aligned on mount using the live client
-  // value so the SSR server snapshot never briefly overrides the blocking head script.
   useIsomorphicLayoutEffect(() => {
     ensureWindowListeners();
     applyColorSchemeAttribute(ensurePreferenceInitialized(defaultColorScheme));

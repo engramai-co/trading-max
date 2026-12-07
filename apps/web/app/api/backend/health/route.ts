@@ -30,9 +30,7 @@ export async function GET(request: Request) {
           });
         }
       }
-    } catch {
-      // Preserve upstream payload verbatim if it is not valid JSON.
-    }
+    } catch {}
     return new Response(body, { status: response.status, headers });
   }
   return new Response(response.body, { status: response.status, headers });

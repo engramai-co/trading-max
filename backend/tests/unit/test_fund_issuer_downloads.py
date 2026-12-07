@@ -115,7 +115,6 @@ def test_vaneck_rejects_partial_or_conflicting_downloads(defect):
 
 
 def test_vaneck_reads_constituent_dates_as_month_first():
-    # VanEck writes the fund date as "12 Nov 2026" and constituent dates as 11/12/26.
     data = vaneck_payload()
     data["data"]["AsOfDate"] = "12 Nov 2026"
     data["data"]["Holdings"][0]["AsOfDate"] = "11/12/26"

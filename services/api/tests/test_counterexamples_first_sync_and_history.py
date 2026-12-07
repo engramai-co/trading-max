@@ -256,7 +256,6 @@ def test_same_day_deposit_and_trade_first_sync(
                     == expected_day1.positions["isin:US0000000001"]
                 )
 
-        # Second valuation day: continuous history must now yield +10% TWR
         monkeypatch.setattr(
             BrokerSyncStage,
             "_window",
@@ -343,7 +342,6 @@ def test_empty_year_preserves_prior_closed_campaign_and_cash_history(
             exchange_rate="1",
         ),
         invest_row("Withdrawal", "2023-09-02 09:00:00", "-600.00", rid="W23"),
-        # 2024 is completely empty
         invest_row("Deposit", "2026-05-01 09:00:00", "100.00", rid="D26"),
         invest_row(
             "Market buy",
@@ -461,7 +459,6 @@ def test_empty_year_before_open_position_does_not_abort_sync(
             price_currency="GBP",
             exchange_rate="1",
         ),
-        # 2024 is completely empty
         invest_row("Deposit", "2026-05-01 09:00:00", "50.00", rid="D26"),
     ]
     csv_text = format_csv(FULL_INVEST_COLUMNS, rows)

@@ -23,7 +23,6 @@ import { lensFallback, priceBasis, type PriceTime } from "./research-price-basis
 
 type ResearchInstrument = ResearchShell["instruments"][number];
 
-/** Re-reads the clock every minute so a quote turns late without new data. */
 function useMinuteClock() {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -33,7 +32,6 @@ function useMinuteClock() {
   return now;
 }
 
-/** A late price names its session close or time in amber; a timely one stays quiet. */
 function PriceTimeLabel({ time }: { time: PriceTime }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
@@ -80,7 +78,6 @@ export function SecuritySwitcher({ name, open, onClick }: {
   );
 }
 
-/** Give the reading a tab stop while its contents need horizontal scrolling. */
 function useScrollableReading<T extends HTMLElement>(label: string, value: string | undefined) {
   const ref = useRef<T>(null);
   const [overflow, setOverflow] = useState(false);
@@ -94,7 +91,6 @@ function useScrollableReading<T extends HTMLElement>(label: string, value: strin
     const observer = new ResizeObserver(measure);
     measure();
     observer.observe(element);
-    // The price-change element becomes inline on wider layouts.
     if (element.parentElement) observer.observe(element.parentElement);
     return () => observer.disconnect();
   }, [value]);
@@ -102,7 +98,6 @@ function useScrollableReading<T extends HTMLElement>(label: string, value: strin
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const step = event.key === "ArrowRight" ? 40 : event.key === "ArrowLeft" ? -40 : 0;
     if (!step) return;
-    // WebKit can focus an overflow region without scrolling it on arrow keys.
     const element = event.currentTarget;
     const before = element.scrollLeft;
     element.scrollBy({ left: step, behavior: "instant" });
@@ -117,10 +112,6 @@ function useScrollableReading<T extends HTMLElement>(label: string, value: strin
   };
 }
 
-/**
- * Name, listing and price of the selected stock or fund, shown once. The name is the
- * switcher: it opens the research list (or focuses the pinned one).
- */
 export function SecurityHeader({
   ticker,
   selected,
@@ -137,7 +128,6 @@ export function SecurityHeader({
   quote: ResearchLensSnapshot | undefined;
   quotePending: boolean;
   failure?: { updatedAt: number; retry: () => unknown };
-  /** Whether the research list is open or pinned beside the page. */
   listOpen: boolean;
   onSwitch: React.MouseEventHandler<HTMLElement>;
 }) {
@@ -149,7 +139,6 @@ export function SecurityHeader({
     lensFallback(quote),
     new Date(now),
   );
-  // Older services report only the look-through exposure.
   const heldValue = selected.directValueGbp ?? selected.exposureGbp;
   const holding = selected.held ? t("已持有 ", "Held ") + currency(heldValue, "GBP", 2) : undefined;
   const amount = basis.price == null ? undefined : quoteValue(
@@ -223,7 +212,6 @@ export function SecurityHeader({
   );
 }
 
-/** Update and manage the selected stock or fund; they close the research tool row. */
 export function SecurityActions({
   held,
   categoriesAvailable,
@@ -250,7 +238,6 @@ export function SecurityActions({
   const t = useCopy();
   return (
     <div className={researchActionsClass}>
-      {/* Phones show the icon alone; the name stays 更新研究 in every state. */}
       {onAdd ? <Button loading={busy} loadingLabel={t("加入中…", "Adding…")} disabled={addDisabled} onClick={onAdd}>{t("加入研究清单", "Add to research list")}</Button> : <Button
         className="mx-research-refresh phone-viewport:w-[var(--mx-action-size)] phone-viewport:min-w-[var(--mx-action-size)] phone-viewport:px-0"
         aria-label={t("更新研究", "Update research")}
@@ -272,7 +259,6 @@ export function SecurityActions({
               ? t("调整研究分类", "Change research category")
               : t("尚未设置研究分类", "No research categories configured")}
           </DropdownMenuItem>
-          {/* Holdings always stay in the list; the item says why it is unavailable. */}
           <DropdownMenuItem
             disabled={held || pending}
             onClick={onRemove}

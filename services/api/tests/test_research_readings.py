@@ -191,7 +191,6 @@ def test_moments_require_selected_rule_candidate_and_exact_chart(tmp_path):
         and reading.lines[1].evidence.arguments["url"] == STORY["url"]
     )
     assert asyncio.run(run(DATES[2]))[-1].reading == reading and len(bindings) == 1
-    # A provider chart has a separate identity, tied to the observed bars and publication.
     external = ledger.observe_prices(
         series.model_copy(update={"published_series_id": None, "ticker": "TEST"}), deps.snapshot_id
     )
@@ -216,7 +215,7 @@ def test_moments_require_selected_rule_candidate_and_exact_chart(tmp_path):
 
 def test_timed_news_is_attached_to_the_exchange_day_and_opens_the_original_headline(tmp_path):
     publish, _, factory, _, _ = setup(tmp_path)
-    stamp = "2026-01-31T01:00:00+00:00"  # Friday evening in New York.
+    stamp = "2026-01-31T01:00:00+00:00"
     publish(story={**STORY, "date": "2026-01-31", "instant": stamp})
     deps = factory.for_run()
     series = deps.price_series("TEST", deps.manifest, limit=2000)

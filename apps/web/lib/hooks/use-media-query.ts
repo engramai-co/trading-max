@@ -3,10 +3,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { MEDIA_QUERIES, type MediaQueryName } from "@/lib/breakpoints";
 
-/**
- * Subscribes to a CSS media query via matchMedia + useSyncExternalStore.
- * Returns `initialValue` (default false) during SSR and initial hydration.
- */
 export function useMediaQuery(query: string, initialValue = false): boolean {
   const subscribe = useCallback(
     (onStoreChange: () => void) => {

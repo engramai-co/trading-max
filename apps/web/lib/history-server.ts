@@ -15,7 +15,6 @@ function historyCache() {
 const liveCache = historyCache();
 const retainedCache = historyCache();
 const BUDGET = 32 * 1024 * 1024;
-/** Enough for a reader moving between ranges and accounts, plus the prewarmed defaults. */
 const ENTRIES = 8;
 
 export class HistoryRequestError extends Error {
@@ -40,7 +39,6 @@ function evictRun(runId: string) {
   }
 }
 
-/** Cache immutable calculations. The publication can expire between any two requests. */
 export async function readPreparedHistory(selection: HistorySelection, retained = false): Promise<ClassifiedHistory> {
   const key = JSON.stringify(selection);
   const cache = retainedCache.entries.has(key) ? retainedCache : liveCache;

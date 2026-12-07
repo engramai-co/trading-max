@@ -118,11 +118,11 @@ def test_peers_require_exact_share_class_and_comparable_metric_basis():
     portfolio = ETFPortfolio(funds=[reading(profiles[A]), reading(profiles[C], overlap=0.4)])
     rows = project_peers(portfolio, profiles, {B, C, D, E}, NOW)[A]
     assert [row.isin for row in rows.funds] == [A, B, C]
-    assert rows.ranks["fee"].percentile == 50  # one equal fee, one different fee basis
+    assert rows.ranks["fee"].percentile == 50
     assert rows.ranks["fee"].comparable_isins == [A, B]
     assert rows.ranks["shareClassSize"].count == 3
-    assert rows.ranks["tracking"].comparable_isins == [A, B]  # different period end for C
-    assert rows.ranks["overlap"].comparable_isins == [A, C]  # B has no portfolio overlap
+    assert rows.ranks["tracking"].comparable_isins == [A, B]
+    assert rows.ranks["overlap"].comparable_isins == [A, C]
     assert rows.ranks["overlap"].percentile == 0
 
 

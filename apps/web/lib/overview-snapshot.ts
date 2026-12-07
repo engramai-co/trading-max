@@ -25,7 +25,6 @@ function attribution(value: unknown) {
       typeof contribution.contributionGbp === "number" && Number.isFinite(contribution.contributionGbp))));
 }
 
-/** Check the fields Overview interprets. The service omits default empty collections. */
 export function isOverviewSnapshot(value: unknown) {
   return record(value) && typeof value.runId === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(value.runId) &&
     value.view === "overview" && timestamp(value.brokerAsOf) && timestamp(value.generatedAt) && timestamp(value.researchAsOf) &&

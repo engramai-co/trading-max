@@ -43,7 +43,6 @@ def listing_moment_events(
     ex_dates = set()
     for row in listed_dividends(ticker, calendar, metrics, history):
         if row and args.start <= row["date"] <= args.end:
-            # The calendar and per-share history can describe the same ex-date.
             if row["kind"] == "ex_dividend":
                 ex_dates.add(row["date"])
             if row["kind"] == "dividend" and row["date"] in ex_dates:
@@ -52,8 +51,6 @@ def listing_moment_events(
                 {"date": row["date"], "kind": row["kind"], "reference": row["source_url"]}
             )
 
-    # The pinned chart itself can be the only record of a fund distribution.
-    # A payment date is distinct from an ex-date, even if both fall on one day.
     distribution_days = {e["date"] for e in events if e["kind"] in {"dividend", "ex_dividend"}}
     if series is not None and (series.published_bar_ticker or series.ticker) == pinned.ticker:
         for bar in series.events:

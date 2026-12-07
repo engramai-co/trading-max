@@ -12,7 +12,6 @@ type Copy = (zh: string, en: string) => string;
 
 const periodKinds = { ttm: ["过去十二个月", "TTM"], annual: ["财年", "FY"], quarterly: ["季度", "Quarter"] } as const;
 
-/** A statement period from its identity, such as "ttm:2026-03-31". */
 export function periodText(id: string | null | undefined, locale: Locale) {
   if (!id) return "—";
   const [kind, end] = id.split(":");
@@ -21,7 +20,6 @@ export function periodText(id: string | null | undefined, locale: Locale) {
   return locale === "zh" ? `${zh} 截至 ${day}` : `${en} to ${day}`;
 }
 
-/** Notices are derived locally on request; Settings turns them on. */
 export const evidenceNoticesQuery = queryOptions({
   queryKey: ["evidence-notices"],
   queryFn: ({ signal }) => api<EvidenceNotices>("/valuation/evidence-notices", { signal }),
@@ -29,14 +27,12 @@ export const evidenceNoticesQuery = queryOptions({
   retry: 1,
 });
 
-/** The notice on a security's newest saved valuation while its evidence is unopened. */
 export function useEvidenceNotice(ticker: string | null | undefined): EvidenceNotice | undefined {
   const { data } = useQuery(evidenceNoticesQuery);
   const key = ticker?.toUpperCase();
   return key ? data?.notices?.find((notice) => notice.ticker === key) : undefined;
 }
 
-/** Opening the evidence settles its notice, so the same evidence is not announced again. */
 export function useEvidenceSeen() {
   const client = useQueryClient();
   return useMutation({
@@ -49,10 +45,6 @@ export function useEvidenceSeen() {
   });
 }
 
-/**
- * The part of a notice that a comparison shows: the evidence it names for the same saved
- * version. Evidence that arrived after the comparison was made is not in it.
- */
 export function shownEvidence(
   notice: EvidenceNotice | undefined,
   review: { modelId: string; evidenceKeys?: string[] } | undefined,
@@ -63,10 +55,6 @@ export function shownEvidence(
   return items.length ? { ...notice, items } : undefined;
 }
 
-/**
- * Whether a comparison of the same version predates evidence its notice names: made before
- * that evidence arrived, it does not show it, so opening the comparison makes it again.
- */
 export function predatesNotice(
   review: { modelId: string; evidenceKeys?: string[] } | undefined,
   notice: EvidenceNotice | undefined,
@@ -86,12 +74,10 @@ function itemName(item: Item, t: Copy) {
   return item.metric === "consensusEps" ? t("EPS 一致预期", "EPS consensus") : t("营收增长一致预期", "Revenue-growth consensus");
 }
 
-/** The kinds of new evidence, each once: 新报表、EPS 一致预期. */
 export function noticeKinds(notice: EvidenceNotice, t: Copy) {
   return [...new Set(notice.items.map((item) => itemName(item, t)))].join(t("、", ", "));
 }
 
-/** One piece of new evidence: 新报表 · 过去十二个月 截至 2026年3月31日, or a consensus before and now. */
 export function noticeLine(item: Item, t: Copy, locale: Locale) {
   if (item.kind !== "estimate") return itemName(item, t) + " · " + periodText(item.periodId, locale);
   const eps = item.metric === "consensusEps";

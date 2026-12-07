@@ -2,8 +2,6 @@
 
 import { useLayoutEffect, useState } from "react";
 
-// The CSS probe uses the same queries as the record variants. Keep the
-// screen's mounted layout when the print sheet crosses those breakpoints.
 export function useCompactRecords(probe: HTMLElement | null) {
   const [compact, setCompact] = useState(false);
   useLayoutEffect(() => {

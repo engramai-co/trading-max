@@ -19,9 +19,6 @@ export function snapshotCacheScope() {
 }
 
 function desktopCacheFile() {
-  // The supervisor verifies the workspace and binds the service to loopback.
-  // Its origin has an ephemeral port, so WebView localStorage cannot survive a
-  // relaunch. Keep this derived file with its workspace, outside the app bundle.
   const root = process.env.TRADING_MAX_STATE_ROOT;
   if (root && process.env.HOSTNAME === "127.0.0.1" && process.env.TRADING_MAX_DESKTOP_SUPERVISOR_PID &&
       (process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID || process.env.TRADING_MAX_ENV === "desktop-preview")) {
@@ -48,8 +45,6 @@ export async function desktopSnapshotCache(scope: string) {
   return file ? { entries: await loadFile(file, scope) } : null;
 }
 
-// Route bundles can evaluate this module separately. Serialize read/merge/rename
-// across them; the supervisor already guarantees one owner process per workspace.
 const worker = globalThis as typeof globalThis & { tradingMaxSnapshotCacheWrite?: Promise<void> };
 function remember(file: string, key: QueryKey, data: unknown, updatedAt: number) {
   const entry = { key, data, updatedAt };
@@ -70,7 +65,6 @@ function remember(file: string, key: QueryKey, data: unknown, updatedAt: number)
   return write;
 }
 
-/** Persist only responses produced by the bundled service, never browser input. */
 export function rememberDesktopSnapshot(key: QueryKey, data: unknown) {
   const file = desktopCacheFile();
   const updatedAt = Date.now();

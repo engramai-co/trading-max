@@ -1,5 +1,4 @@
 #!/bin/zsh
-# Read-only production smoke test. It must not enqueue jobs or mutate state.
 set -euo pipefail
 
 API_BASE="${TRADING_MAX_API_BASE:-http://127.0.0.1:8421}"
@@ -26,8 +25,6 @@ if payload.get("status") != "ready":
     raise SystemExit(f"readiness failed: {payload}")
 '
 
-# These endpoints are intentionally GET-only. A deploy must prove that the
-# browser-facing data contract still serves the last successful snapshot.
 fetch_json "$API_BASE/v1/dashboard" >/dev/null
 fetch_json "$API_BASE/v1/research/status" >/dev/null
 snapshot="$(fetch_json "$API_BASE/v1/snapshots/latest")"
@@ -37,14 +34,9 @@ payload = json.load(sys.stdin)
 if not payload.get("runId") or not payload.get("artifacts"):
     raise SystemExit(f"snapshot contract is incomplete: {payload}")
 '
-# A static root response is not enough: an interrupted Next.js build can leave
-# the server process alive while route manifests for dynamic pages are missing.
 for route in "/" "/health" "/analytics" "/research" "/holdings" "/review" "/settings"; do
   curl --fail --silent --show-error --max-time 15 "$WEB_BASE$route" >/dev/null
 done
-# Browsers ask for compressed data. Next.js compresses each data response once;
-# a body compressed twice, or without its Content-Encoding label, leaves every
-# data page unreadable in a browser.
 /usr/bin/python3 - "$WEB_BASE" <<'PY'
 import gzip, json, sys, urllib.request
 

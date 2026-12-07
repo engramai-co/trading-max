@@ -123,8 +123,6 @@ def load_transactions(paths: Iterable[Path]) -> pd.DataFrame:
     combined["TotalN"] = pd.to_numeric(combined["Total"], errors="coerce")
     for source, target in (("Currency conversion fee", "FeeN"), ("Result", "ResultN")):
         raw = combined.get(source, pd.Series(0.0, index=combined.index))
-        # The optional broker columns are blank when no fee/result applies.
-        # Malformed populated values must remain unknown, never become zero.
         absent = raw.isna() | raw.astype(str).str.strip().eq("")
         combined[target] = pd.to_numeric(raw, errors="coerce").where(~absent, 0.0)
     return combined.sort_values("Time").reset_index(drop=True)
@@ -345,8 +343,6 @@ def transaction_marker_rows(
             marker["fills"].append(
                 {
                     "at": timestamp.isoformat(),
-                    # The daily marker can follow an ISIN through ticker changes.
-                    # Only the instrument recorded on this fill can verify its listing.
                     **({"broker_ticker": str(instrument).strip()} if raw_ticker else {}),
                     "side": side,
                     "account": str(account).strip().lower(),

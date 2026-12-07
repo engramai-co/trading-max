@@ -137,7 +137,6 @@ describe("company logo content-type, header, size, and URL policies", () => {
     const badSizeAvif = new Uint8Array(AVIF_SAMPLE);
     badSizeAvif[3] = 0x08;
     expect(matchesLogoSignature(badSizeAvif, "image/avif")).toBe(false);
-    // A 17-byte ftyp box ends with a partial compatible brand, so it is not a valid box.
     const partialBrandAvif = new Uint8Array([
       0x00, 0x00, 0x00, 0x11, 0x66, 0x74, 0x79, 0x70,
       0x61, 0x76, 0x69, 0x66, 0x00, 0x00, 0x00, 0x00,

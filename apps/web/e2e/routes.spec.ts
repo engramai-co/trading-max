@@ -26,8 +26,6 @@ test.describe("portfolio workspace", () => {
     }) => {
       await page.goto(route);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-      // The shell heading appears before its data. Wait for both the skeleton and
-      // a retained busy result to finish before measuring or scanning the page.
       await expect(page.locator("main :is(.mx-loading, [aria-busy=true])")).toHaveCount(0);
       await expect(page.locator("main")).not.toContainText(
         /This page could not be displayed|这一页暂时无法显示/,
@@ -66,7 +64,6 @@ test.describe("portfolio workspace", () => {
     await main.getByRole("link", { name: /返回组合总览|Back to overview/ }).press("Enter");
     await expect(page).toHaveURL(/\/$/);
     await expect(page).toHaveTitle("Overview · Trading Max");
-    // A missing path below the desktop catch-all is returned in the client navigation payload.
     await page.evaluate(() => {
       const { next } = window as unknown as { next: { router: { push: (href: string) => void } } };
       next.router.push("/desktop/this-page-does-not-exist");

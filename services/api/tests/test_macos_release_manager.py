@@ -59,7 +59,6 @@ def test_model_rollback_preserves_business_writes_and_broker_settings(tmp_path):
         connection.execute("UPDATE integration_settings SET revision=2 WHERE provider='trading212'")
         connection.execute("INSERT INTO synthetic_account_records VALUES (200)")
     manager.restore_llm_settings(database, snapshot)
-    # The previous runtime's migration runner can reopen the upgraded database.
     old = SqliteDatabase(database, previous_migrations)
     with old.read() as connection:
         assert (
@@ -179,7 +178,6 @@ class SimulatedHost(manager.Deployment):
             raise RuntimeError("simulated " + event)
 
     def build(self) -> None:
-        # The active runtime stays complete while a new one is being built.
         assert (self.app / "build").read_text() == "old installed runtime"
         assert self.running
         (self.candidate / "build").write_text("new installed runtime")
@@ -216,8 +214,6 @@ class SimulatedHost(manager.Deployment):
         self.check("configure")
 
     def migrate(self) -> None:
-        # Additive migrations / legitimate writes must not disappear when
-        # deployment restores the old application and its dependencies.
         with (self.state / "trading_max.db").open("a") as stream:
             stream.write("compatible migration\n")
         self.check("migrate")
@@ -341,7 +337,6 @@ def test_recovering_an_older_record_never_restores_the_backup_agent(tmp_path, mo
     )
     monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(record)])
     assert manager.main() == 0
-    # preflight-backup was written before any service stopped, so nothing is rolled back.
     assert restored == ([] if phase == "preflight-backup" else [["api", "web", "worker"]])
 
 
@@ -821,7 +816,6 @@ def test_deploy_and_rollback_leave_assistant_settings_table_byte_identical(tmp_p
             SqliteDatabase(self.state / "trading_max.db", migrations).close()
             self.check("migrate")
 
-    # 1. Failed deploy -> automatic rollback leaves assistant_preferences byte-identical.
     failed_host = RealDbSimulatedHost(tmp_path / "failed_deploy", failure="smoke")
     db_failed = failed_host.state / "trading_max.db"
     with sqlite3.connect(db_failed) as connection:
@@ -846,7 +840,6 @@ def test_deploy_and_rollback_leave_assistant_settings_table_byte_identical(tmp_p
     assert "assistantPreferences" not in snapshot_payload
     assert _assistant_preferences_bytes(db_failed) == before_failed
 
-    # 2. Successful deploy + post-deploy edits -> rollback leaves assistant_preferences byte-identical.
     post_deploy_cases = (
         (
             "revoked_codex_to_ollama",
@@ -1133,7 +1126,6 @@ def test_rotate_launchd_logs_skips_fifo_symlink_non_regular_without_opening_or_b
     assert (log_dir / "worker.error.log.1").read_bytes() == worker_bytes
     assert (log_dir / "worker.error.log.1").stat().st_ino == worker_err_inode
 
-    # When nothing rotates, no file inside dir_fd is ever opened.
     opened_dir_calls.clear()
     opened_file_calls.clear()
     summary_second = manager.rotate_launchd_logs(log_dir, threshold_bytes=100, keep=3)
@@ -1256,8 +1248,6 @@ def test_rotate_launchd_logs_keeps_open_writer_stream_lossless_and_fresh_launchd
     finally:
         os.close(writer_fd)
 
-    # Simulate launchd reopening StandardOutPath with O_APPEND and default 0644 umask:
-    # the pre-created 0600 placeholder keeps its stricter 0600 mode and new inode.
     launchd_fd = os.open(web_error_log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     try:
         fresh_bytes = b"fresh-launchd-start\n"
@@ -1322,8 +1312,6 @@ def test_rotate_launchd_logs_errors_never_fail_deploy_or_block_other_logs(
     assert api_log.read_bytes() == api_bytes
     assert not (log_dir / "api.log.1").exists()
     assert not list(log_dir.glob(".tm-logrotate-api.log.*"))
-    # Swap succeeded before unlink(.3) failed: active is empty 0600, .3 is untouched,
-    # and the old log is safely preserved in its staging temp (never deleted).
     assert api_err.read_bytes() == b""
     assert stat.S_IMODE(api_err.stat().st_mode) == 0o600
     assert api_err_3.read_bytes() == b"oldest-archive\n"
@@ -1335,7 +1323,6 @@ def test_rotate_launchd_logs_errors_never_fail_deploy_or_block_other_logs(
     assert "synthetic swap denied" in caplog.text
     assert "synthetic unlink I/O error" in caplog.text
 
-    # A subsequent deploy/rotation after the transient unlink EIO clears converges api.error.log.
     monkeypatch.setattr(os, "unlink", real_unlink)
     host.rotate_logs()
     assert not list(log_dir.glob(".tm-logrotate-*"))
@@ -1387,7 +1374,6 @@ def test_deploy_rotates_between_stop_and_start_and_rollback_never_rotates_logs(
     assert stat.S_IMODE(api_err.stat().st_mode) == 0o600
     assert (log_dir / "api.error.log.1").read_bytes() == api_payload
 
-    # Create fresh oversized logs before rollback; rollback must leave all logs untouched.
     worker_err = log_dir / "worker.error.log"
     worker_payload = b"oversized-worker-error-line\n" * 200
     worker_err.write_bytes(worker_payload)
@@ -1401,7 +1387,6 @@ def test_deploy_rotates_between_stop_and_start_and_rollback_never_rotates_logs(
     assert api_err.read_bytes() == b"new-api-error\n" * 50
     assert (log_dir / "api.error.log.1").read_bytes() == api_payload
 
-    # Failed cutover (automatic rollback) rotates only on the deploy stop->start pass, not rollback.
     fail_host = SimulatedHost(tmp_path / "fail-host", failure="smoke")
     fail_logs = fail_host.log_dir
     fail_logs.mkdir()
@@ -1455,7 +1440,6 @@ def test_deploy_rotates_exact_installed_plist_paths_independent_of_jsonl_log_dir
     alt_worker_dir = tmp_path / "worker-custom-logs"
     alt_worker_dir.mkdir()
 
-    # Override installed plists with explicit paths, including invalid entries that must warn/skip before stop.
     (host.agents / "com.engram.trading-max-api.plist").write_bytes(
         plistlib.dumps(
             {
@@ -1491,7 +1475,6 @@ def test_deploy_rotates_exact_installed_plist_paths_independent_of_jsonl_log_dir
     web_payload = b"wrong-label-web\n" * 30
     (plist_dir / "web.log").write_bytes(web_payload)
 
-    # TRADING_MAX_LOG_DIR has identically named oversized files and structured JSONL; only JSONL uses it.
     jsonl_dir = tmp_path / "jsonl-override"
     jsonl_dir.mkdir()
     decoy_api = jsonl_dir / "api.log"
@@ -1510,7 +1493,6 @@ def test_deploy_rotates_exact_installed_plist_paths_independent_of_jsonl_log_dir
         handler.flush()
     assert (jsonl_dir / "trading-max-api.jsonl").is_file()
 
-    # Once prepare_log_rotation runs before stop, rotate_logs must not re-parse plist XML in the stop window.
     real_plist_loads = plistlib.loads
     plist_loads_during_stop: list[bool] = []
 
@@ -1534,15 +1516,12 @@ def test_deploy_rotates_exact_installed_plist_paths_independent_of_jsonl_log_dir
     assert (plist_dir / "web.log").read_bytes() == web_payload
     assert not (plist_dir / "web.log.1").exists()
 
-    # Decoy file in TRADING_MAX_LOG_DIR and JSONL log are untouched.
     assert decoy_api.stat().st_ino == decoy_inode
     assert hashlib.sha256(decoy_api.read_bytes()).hexdigest() == decoy_digest
     assert not (jsonl_dir / "api.log.1").exists()
     assert "label mismatch" in caplog.text
     assert "must be absolute file" in caplog.text
 
-    # Also verify pre-stop plist validation rejects disallowed suffixes, secrets paths,
-    # symlinked log parents, traversal segments and unexpanded paths.
     caplog.clear()
     sym_logs = tmp_path / "sym-parent"
     sym_logs.symlink_to(plist_dir)
@@ -1600,7 +1579,6 @@ def test_rotate_launchd_logs_checks_all_numbered_slots_before_touching_any_gener
     outside_bytes = b"outside-preserve\n" * 10
     outside.write_bytes(outside_bytes)
 
-    # Case 1: slot .3 is a symlink, slots .1 and .2 are regular files -> nothing deleted or renamed.
     api_log = log_dir / "api.log"
     api_bytes = b"active-api\n" * 30
     api_log.write_bytes(api_bytes)
@@ -1608,7 +1586,6 @@ def test_rotate_launchd_logs_checks_all_numbered_slots_before_touching_any_gener
     (log_dir / "api.log.2").write_bytes(b"slot-2\n")
     (log_dir / "api.log.3").symlink_to(outside)
 
-    # Case 2: slot .2 is a FIFO, slot .3 is a regular file -> .3 must NOT be deleted before .2 is checked.
     web_log = log_dir / "web.log"
     web_bytes = b"active-web\n" * 30
     web_log.write_bytes(web_bytes)
@@ -1616,7 +1593,6 @@ def test_rotate_launchd_logs_checks_all_numbered_slots_before_touching_any_gener
     os.mkfifo(log_dir / "web.log.2")
     (log_dir / "web.log.3").write_bytes(b"web-slot-3\n")
 
-    # Case 3: slot .2 has foreign owner, slot .3 is regular file -> nothing touched.
     worker_log = log_dir / "worker.log"
     worker_bytes = b"active-worker\n" * 30
     worker_log.write_bytes(worker_bytes)
@@ -1624,14 +1600,12 @@ def test_rotate_launchd_logs_checks_all_numbered_slots_before_touching_any_gener
     worker_slot_2.write_bytes(b"foreign-slot-2\n")
     (log_dir / "worker.log.3").write_bytes(b"worker-slot-3\n")
 
-    # Case 4: dangling symlink in slot .1 -> skipped without touching active or .2.
     err_log = log_dir / "api.error.log"
     err_bytes = b"active-api-error\n" * 30
     err_log.write_bytes(err_bytes)
     (log_dir / "api.error.log.1").symlink_to(tmp_path / "nonexistent-target")
     (log_dir / "api.error.log.2").write_bytes(b"err-slot-2\n")
 
-    # Sibling healthy log still rotates normally (preserving 0o640 even under 0o022 umask).
     worker_error_log = log_dir / "worker.error.log"
     worker_error_bytes = b"healthy-worker-error\n" * 30
     worker_error_log.write_bytes(worker_error_bytes)
@@ -1739,7 +1713,6 @@ def test_rotate_launchd_logs_recreate_failure_logs_and_continues(
 def test_rotate_launchd_logs_caps_keep_to_documented_maximum_with_constant_stop_ops(
     tmp_path: Path, monkeypatch, caplog
 ) -> None:
-    # 1. Direct call with oversized keep=5000 falls back to default with constant ops.
     log_dir = tmp_path / "direct"
     log_dir.mkdir()
     (log_dir / "api.log").write_bytes(b"x" * 200)
@@ -1764,7 +1737,6 @@ def test_rotate_launchd_logs_caps_keep_to_documented_maximum_with_constant_stop_
         summary = manager.rotate_launchd_logs(log_dir, threshold_bytes=10, keep=5000)
 
     assert summary["rotated"] == ["api.log"]
-    # 1 atomic swap active <-> tmp, 1 rename tmp -> .1.
     assert len(rename_calls) == 1
     assert len(swap_calls) == 1
     assert swap_calls[0][0] == "api.log"
@@ -1772,7 +1744,6 @@ def test_rotate_launchd_logs_caps_keep_to_documented_maximum_with_constant_stop_
     assert f"exceeds maximum {manager.MAX_LOG_ROTATE_KEEP}" in caplog.text
     assert f"using default {manager.DEFAULT_LOG_ROTATE_KEEP}" in caplog.text
 
-    # 2. Deployment validates TRADING_MAX_LOG_ROTATE_KEEP=5000 before stop and keeps stop window bounded.
     caplog.clear()
     rename_calls.clear()
     swap_calls.clear()
@@ -1814,7 +1785,6 @@ def test_rotate_launchd_logs_caps_keep_to_documented_maximum_with_constant_stop_
     assert swap_calls[0][0] == "api.log"
     assert swap_calls[0][1].startswith(".tm-logrotate-api.log.")
     assert listdir_during_stop == 0
-    # Whole-plan cutover stats at most 8 active + 8 deterministic temps + 8*3 capped slots = 40, never 5000.
     assert stat_during_stop <= len(manager.KNOWN_LAUNCHD_LOGS) * (
         2 + manager.DEFAULT_LOG_ROTATE_KEEP
     )
@@ -1822,7 +1792,6 @@ def test_rotate_launchd_logs_caps_keep_to_documented_maximum_with_constant_stop_
     assert (host.log_dir / "api.log.1").read_bytes() == b"y" * 200
     assert (host.log_dir / "api.log").read_bytes() == b""
 
-    # 3. Valid keep within cap (keep=5 <= MAX_LOG_ROTATE_KEEP) is honored.
     monkeypatch.undo()
     bounded_dir = tmp_path / "keep-five"
     bounded_dir.mkdir()
@@ -1898,7 +1867,6 @@ if phase == "old":
         label = f"org.synthetic.tm-host1b-test.{os.getpid()}.{uuid.uuid4().hex[:8]}.{phase}"
         labels.append(label)
         plist = tmp_path / f"{label}.plist"
-        # Intentionally omit Umask so launchd runs under default macOS umask.
         plist.write_bytes(
             plistlib.dumps(
                 {
@@ -2114,7 +2082,6 @@ sys.exit(0)
         assert all(flag & os.O_APPEND for flag in new_flags)
 
         if inject_mode == "hard-exit-after-swap":
-            # A subsequent rotation pass converges the post-swap data-holding temp into .1.
             converge_summary = manager.rotate_launchd_logs(
                 log_paths=[log_path, err_path],
                 threshold_bytes=10000,
@@ -2175,7 +2142,6 @@ def test_real_launchd_reopen_preserves_0600_after_replacement_failure(
 def test_plist_and_rotation_reject_active_path_colliding_with_numbered_slot(
     tmp_path: Path, caplog
 ) -> None:
-    # 1. Colliding stdout=service.log and stderr=service.log.3 / service.log.1 (and cross-service).
     for slot_suffix in (".1", ".3"):
         case_dir = tmp_path / f"slot-{slot_suffix.strip('.')}"
         log_dir = case_dir / "logs"
@@ -2220,7 +2186,6 @@ def test_plist_and_rotation_reject_active_path_colliding_with_numbered_slot(
         assert str(other) in caplog.text
         assert "colliding paths" in caplog.text
 
-        # Direct rotate_launchd_logs(log_paths=...) also blocks before any change while open FD stays linked.
         caplog.clear()
         before_ino = other.stat().st_ino
         with other.open("ab") as writer, caplog.at_level("WARNING"):
@@ -2239,7 +2204,6 @@ def test_plist_and_rotation_reject_active_path_colliding_with_numbered_slot(
         assert other.read_bytes() == b"current-stderr\nstderr-continues\n"
         assert (log_dir / "worker.log.1").read_bytes() == unrelated_bytes
 
-    # 2. Cross-service collision (api -> shared.log, worker -> shared.log.2) and APFS case alias.
     cross_dir = tmp_path / "cross-service"
     cross_logs = cross_dir / "logs"
     cross_logs.mkdir(parents=True)
@@ -2276,7 +2240,6 @@ def test_plist_and_rotation_reject_active_path_colliding_with_numbered_slot(
     assert shared_slot_2 not in cross_paths
     assert "colliding paths" in caplog.text
 
-    # 3. APFS case/directory alias collision when filesystem is case-insensitive.
     alias_probe = cross_dir / "LOGS"
     if alias_probe.exists() and alias_probe.samefile(cross_logs):
         caplog.clear()
@@ -2291,7 +2254,6 @@ def test_plist_and_rotation_reject_active_path_colliding_with_numbered_slot(
         assert shared.read_bytes() == b"shared-out\n" * 20
         assert aliased_slot.read_bytes() == b"case-aliased-active\n"
 
-    # 4. Hardlink self-slot collision (active.1 hardlinked to active) is also rejected before change.
     hardlink_dir = tmp_path / "hardlink-slot"
     hardlink_dir.mkdir()
     hl_active = hardlink_dir / "api.log"
@@ -2305,8 +2267,6 @@ def test_plist_and_rotation_reject_active_path_colliding_with_numbered_slot(
     assert any("inode collision" in item for item in hl_summary["skipped"])
     assert hl_active.read_bytes() == b"hardlink-active\n" * 20
 
-    # 5. Distinct directories with matching filenames (dir_a/service.log and dir_b/service.log.3)
-    # do NOT collide and rotate independently.
     dir_a = tmp_path / "dir-a"
     dir_b = tmp_path / "dir-b"
     dir_a.mkdir()
@@ -2324,7 +2284,6 @@ def test_plist_and_rotation_reject_active_path_colliding_with_numbered_slot(
 def test_deploy_detects_preflight_dir_swap_and_rotates_relative_to_dir_fd(
     tmp_path: Path, monkeypatch, caplog
 ) -> None:
-    # 1. Directory swapped after preflight (same path, same owner, new inode) -> skipped.
     host = SimulatedHost(tmp_path / "swap-host")
     host.log_dir.mkdir()
     planned_api = host.log_dir / "api.log"
@@ -2352,7 +2311,6 @@ def test_deploy_detects_preflight_dir_swap_and_rotates_relative_to_dir_fd(
     assert (saved_parent / "api.log").read_bytes() == b"approved-planned-log\n" * 20
     assert "directory identity changed since preflight" in caplog.text
 
-    # 2. Directory absent at preflight, created before rotate_logs -> rejected.
     caplog.clear()
     host_missing = SimulatedHost(tmp_path / "missing-host")
     host_missing.prepare_log_rotation()
@@ -2366,8 +2324,6 @@ def test_deploy_detects_preflight_dir_swap_and_rotates_relative_to_dir_fd(
     assert not (host_missing.log_dir / "api.log.1").exists()
     assert "did not exist during preflight" in caplog.text
 
-    # 3. Directory swapped mid-rotation (after O_DIRECTORY|O_NOFOLLOW open):
-    # dir_fd pins operations to the original directory inode, never the swapped path.
     mid_dir = tmp_path / "mid-swap"
     mid_dir.mkdir()
     mid_log = mid_dir / "api.log"
@@ -2404,13 +2360,11 @@ def test_plist_validation_rejects_secrets_apfs_case_aliases_and_symlink_ancestor
     secret_file = secrets / "private-value.json"
     secret_file.write_bytes(b"synthetic private data")
 
-    # Symlink ancestor outside state pointing into secrets.
     symlink_ancestor = tmp_path / "outside-link"
     symlink_ancestor.symlink_to(secrets)
     nested_via_symlink = symlink_ancestor / "sub" / "api.log"
     (secrets / "sub").mkdir()
 
-    # Sibling directory under state (valid).
     valid_logs = state / "logs"
     valid_logs.mkdir()
     valid_target = valid_logs / "api.log"
@@ -2424,7 +2378,6 @@ def test_plist_validation_rejects_secrets_apfs_case_aliases_and_symlink_ancestor
     if case_alias.exists():
         candidates_to_reject.append(case_alias)
         candidates_to_reject.append(state / "SECRETS" / "nonexistent-sub" / "api.log")
-        # Also test non-existent secrets directory case alias on macOS APFS.
         state_no_secrets = tmp_path / "state-fresh"
         state_no_secrets.mkdir()
         assert (
@@ -2529,10 +2482,6 @@ def test_worst_case_6_dirs_10_generations_constant_dir_fd_ops_and_no_post_stop_p
         counts = {op: spies[op].call_count for op in ops}
         swap_count = swap_spy.call_count
 
-    # 6 dir opens + 6 replacement creates = 12 open/fstat/close;
-    # 6 active stats + 6 deterministic temp recovery checks + 6*10 slot stats = 72 stat;
-    # 6 unlinks; 6*(9 slot shifts + 1 staged -> .1) = 60 renames + 6 atomic swaps;
-    # 0 lstats, 0 listdir, 0 scandir.
     assert counts["listdir"] == 0
     assert counts["scandir"] == 0
     assert counts["lstat"] == 0
@@ -2549,7 +2498,6 @@ def test_recreate_failure_modes_and_atomic_swap_failures_preserve_original_mode(
 ) -> None:
     import errno
 
-    # 1. fchmod failure when umask relaxes staged file -> cleans up temp and keeps original 0640 inode.
     dir_fchmod = tmp_path / "fchmod-fail"
     dir_fchmod.mkdir()
     log_a = dir_fchmod / "api.log"
@@ -2581,8 +2529,6 @@ def test_recreate_failure_modes_and_atomic_swap_failures_preserve_original_mode(
     assert not (dir_fchmod / "api.log.1").exists()
     assert not list(dir_fchmod.glob(".tm-logrotate-*"))
 
-    # 2. One-off swap failure after placing placeholder at .1 -> cleans up empty .1,
-    # rolls back shifted .2 -> .1, removes temp file, and keeps original 0600 active inode.
     dir_undo = tmp_path / "undo-swap"
     dir_undo.mkdir()
     log_b = dir_undo / "backup.log"
@@ -2610,7 +2556,6 @@ def test_recreate_failure_modes_and_atomic_swap_failures_preserve_original_mode(
     assert not (dir_undo / "backup.log.2").exists()
     assert not list(dir_undo.glob(".tm-logrotate-*"))
 
-    # 3. Persistent I/O failure on both swap and cleanup/rollback -> active still keeps original file.
     monkeypatch.undo()
     dir_persist = tmp_path / "persist-io"
     dir_persist.mkdir()
@@ -2639,8 +2584,6 @@ def test_recreate_failure_modes_and_atomic_swap_failures_preserve_original_mode(
     assert stat.S_IMODE(log_c.stat().st_mode) == 0o600
     assert log_c.read_bytes() == log_c_bytes
 
-    # 4. Post-swap failure placing tmp -> .1 never deletes the swapped data temp;
-    # prior .1 is already shifted to .2, active is 0600 empty, and rerun converges tmp -> .1.
     monkeypatch.undo()
     dir_place = tmp_path / "place-fail"
     dir_place.mkdir()
@@ -2686,7 +2629,6 @@ def test_rotate_launchd_logs_skips_when_filesystem_does_not_support_atomic_swap(
 ) -> None:
     import errno
 
-    # 1. Capability probe reports RENAME_SWAP unsupported -> skips without creating temps or deleting .N.
     unsupported_dir = tmp_path / "unsupported-fs"
     unsupported_dir.mkdir()
     active_u = unsupported_dir / "api.log"
@@ -2707,11 +2649,11 @@ def test_rotate_launchd_logs_skips_when_filesystem_does_not_support_atomic_swap(
     unsupported_fd_dev = unsupported_dir.stat().st_dev
     real_supports = manager._dir_supports_atomic_swap
     real_os_open = os.open
-    opened_in_unsupported: list[str] = []
+    staged_temp_opens: list[str] = []
 
     def spy_open(path, flags, *args, **kwargs):
         if kwargs.get("dir_fd") is not None and str(path).startswith(".tm-logrotate-"):
-            opened_in_unsupported.append(str(path))
+            staged_temp_opens.append(str(path))
         return real_os_open(path, flags, *args, **kwargs)
 
     def fake_supports(dir_fd: int) -> bool:
@@ -2738,11 +2680,10 @@ def test_rotate_launchd_logs_skips_when_filesystem_does_not_support_atomic_swap(
     for gen in (1, 2, 3):
         assert (unsupported_dir / f"api.log.{gen}").read_bytes() == f"gen-{gen}\n".encode()
     assert not list(unsupported_dir.glob(".tm-logrotate-*"))
-    assert len(opened_in_unsupported) == 1  # only supported_dir staged a temp file
+    assert len(staged_temp_opens) == 1
     assert active_s.read_bytes() == b""
     assert (supported_dir / "worker.log.1").read_bytes() == active_s_bytes
 
-    # 2. If swap syscall itself returns ENOTSUP, skip with warning, keep active file, and roll back slots.
     monkeypatch.undo()
     caplog.clear()
     enotsup_dir = tmp_path / "enotsup-call"
@@ -2772,7 +2713,6 @@ def test_rotate_launchd_logs_skips_when_filesystem_does_not_support_atomic_swap(
     assert not (enotsup_dir / "api.error.log.2").exists()
     assert not list(enotsup_dir.glob(".tm-logrotate-*"))
 
-    # 3. Direct ctypes fgetattrlist / renameatx_np unsupported handling on macOS.
     if sys.platform == "darwin":
         import ctypes
         import struct
@@ -2883,7 +2823,6 @@ def test_rotate_launchd_logs_competing_writer_during_atomic_swap_never_unlinked(
 def test_cutover_collects_slot_inodes_for_whole_plan_and_rejects_both_sides_on_late_hardlink(
     tmp_path: Path, monkeypatch, caplog
 ) -> None:
-    # 1. Host preflight -> late hardlink stdout.log.3 -> stderr.log -> cutover rejects BOTH sides.
     host = SimulatedHost(tmp_path / "late-hardlink-host")
     host.log_dir.mkdir()
     stdout_log = host.log_dir / "api.log"
@@ -2907,7 +2846,6 @@ def test_cutover_collects_slot_inodes_for_whole_plan_and_rejects_both_sides_on_l
     assert stderr_log in planned_paths
     assert unrelated_log in planned_paths
 
-    # Introduce hardlink between precheck and cutover execution.
     os.link(stderr_log, host.log_dir / "api.log.3")
     stdout_ino = stdout_log.stat().st_ino
     stderr_ino = stderr_log.stat().st_ino
@@ -2932,7 +2870,6 @@ def test_cutover_collects_slot_inodes_for_whole_plan_and_rejects_both_sides_on_l
     assert (host.log_dir / "web.log.1").read_bytes() == unrelated_bytes
     assert "shares inode with active log" in caplog.text
 
-    # 2. Cross-directory late hardlink between preflight and direct cutover rejects both sides.
     cross_agents = tmp_path / "cross-agents"
     cross_agents.mkdir()
     dir_a = tmp_path / "dir-a"
@@ -2970,7 +2907,6 @@ def test_cutover_collects_slot_inodes_for_whole_plan_and_rejects_both_sides_on_l
     assert cross_b.read_bytes() == cross_b_bytes
     assert not (dir_b / "stderr.log.1").exists()
 
-    # 3. log_dir mode also rejects both sides of a hardlink slot collision before modifying either.
     dir_mode = tmp_path / "log-dir-hardlink"
     dir_mode.mkdir()
     api_d = dir_mode / "api.log"
@@ -2997,8 +2933,6 @@ def test_sigterm_sigint_and_interruption_after_swap_preserve_log_and_converge(
 ) -> None:
     import signal
 
-    # 1. Reviewer's SIGTERM-after-swap reproduction (with main()'s SIGTERM -> KeyboardInterrupt
-    # handler, open O_APPEND writer FD, and full .1/.2/.3 retention).
     term_dir = tmp_path / "sigterm-after-swap"
     term_dir.mkdir()
     term_log = term_dir / "api.error.log"
@@ -3061,7 +2995,6 @@ sys.exit(0)
     assert (term_dir / "api.error.log.3").read_bytes() == b"gen-2\n"
     assert not list(term_dir.glob(".tm-logrotate-*"))
 
-    # 2. SIGINT-after-swap is also deferred across swap+shift+place and then raises KeyboardInterrupt.
     int_dir = tmp_path / "sigint-after-swap"
     int_dir.mkdir()
     int_log = int_dir / "worker.error.log"
@@ -3109,9 +3042,6 @@ sys.exit(0)
     assert (int_dir / "worker.error.log.2").read_bytes() == b"int-gen-1\n"
     assert not list(int_dir.glob(".tm-logrotate-*"))
 
-    # 3. Direct KeyboardInterrupt raised immediately after swap (even if signal deferral were bypassed):
-    # inode-verified cleanup NEVER deletes the swapped temp holding log data, leaves generations
-    # untouched, keeps an open writer FD linked, and a rerun converges the temp into .1.
     ki_dir = tmp_path / "direct-ki-after-swap"
     ki_dir.mkdir()
     ki_log = ki_dir / "api.error.log"
@@ -3140,14 +3070,12 @@ sys.exit(0)
         assert ki_log.stat().st_ino != ki_ino
         assert os.fstat(writer_fd).st_nlink == 1
         os.write(writer_fd, b"continued-writer-while-temp\n")
-        # Generations were not touched before or during cleanup after swap.
         for gen in (1, 2, 3):
             assert (ki_dir / f"api.error.log.{gen}").read_bytes() == f"ki-gen-{gen}\n".encode()
         leftover_ki = list(ki_dir.glob(".tm-logrotate-api.error.log.*"))
         assert len(leftover_ki) == 1
         assert leftover_ki[0].stat().st_ino == ki_ino
 
-        # Rerun converges the data-holding temp into .1 even while active is below threshold.
         converged = manager.rotate_launchd_logs(log_paths=(ki_log,), threshold_bytes=20, keep=3)
         assert converged["rotated"] == [str(ki_log)]
         assert converged["errors"] == []
@@ -3165,8 +3093,6 @@ sys.exit(0)
     assert (ki_dir / "api.error.log.2").read_bytes() == b"ki-gen-1\n"
     assert (ki_dir / "api.error.log.3").read_bytes() == b"ki-gen-2\n"
 
-    # 4. SIGTERM / KeyboardInterrupt BEFORE swap removes only the empty placeholder by inode
-    # and leaves active and every generation completely untouched.
     pre_dir = tmp_path / "ki-before-swap"
     pre_dir.mkdir()
     pre_log = pre_dir / "backup.log"
@@ -3199,9 +3125,6 @@ sys.exit(0)
         assert (pre_dir / f"backup.log.{gen}").read_bytes() == f"pre-gen-{gen}\n".encode()
     assert not list(pre_dir.glob(".tm-logrotate-*"))
 
-    # 5. Deployment.execute() receiving SIGTERM after swap during rotate_logs() rolls back cleanly
-    # (even with other live background threads in the process) and preserves both the 0600 empty
-    # active log and full old log in .1.
     import threading
 
     host = SimulatedHost(tmp_path / "deploy-term")
@@ -3254,9 +3177,6 @@ sys.exit(0)
     assert (host.log_dir / "api.error.log.2").read_bytes() == b"host-gen-1\n"
     assert not list(host.log_dir.glob(".tm-logrotate-*"))
 
-    # 6. Mid-shift interruption recovery (after .3 unlink & .2->.3, before .1->.2) converges
-    # without losing .3 (old .2), removes empty deterministic temp before rotating worker.log,
-    # and ignores unrelated/legacy-hex files without enumerating the directory.
     mid_dir = tmp_path / "mid-shift-converge"
     mid_dir.mkdir()
     mid_log = mid_dir / "api.log"
@@ -3290,7 +3210,6 @@ sys.exit(0)
     assert worker_mid.read_bytes() == b""
     assert (mid_dir / "worker.log.1").read_bytes() == worker_mid_bytes
 
-    # 7. Data-holding leftover temp is never deleted if a slot anomaly blocks shifting.
     blocked_dir = tmp_path / "blocked-converge"
     blocked_dir.mkdir()
     (blocked_dir / "api.log").write_bytes(b"")
@@ -3446,7 +3365,6 @@ def test_recovery_and_rotation_never_enumerate_dir_and_use_constant_ops_with_tho
             assert (host.log_dir / "api.log.3").read_bytes() == b"gen-2\n"
         return {"stop": stop_counts, "rotate": rotate_counts}, swap_count, samples
 
-    # Compare 0 vs 4,000 unrelated files for both normal cutover rotation and interrupted recovery.
     for mode in ("rotate", "recover"):
         empty_counts, empty_swaps, _ = measure_stop_window_ops(0, mode=mode)
         crowded_counts, crowded_swaps, crowded_samples = measure_stop_window_ops(4000, mode=mode)
@@ -3454,9 +3372,6 @@ def test_recovery_and_rotation_never_enumerate_dir_and_use_constant_ops_with_tho
         assert crowded_swaps == empty_swaps
         assert all(sample.exists() for sample in crowded_samples)
 
-    # Also verify direct rotate_launchd_logs recovery with 4,000 unrelated files never enumerates,
-    # skips anomalous deterministic staging entries, handles >255-byte hash-tagged deterministic
-    # temp names, and rejects active/staging name collisions on both sides.
     direct_empty = tmp_path / "direct-0"
     direct_empty.mkdir()
     (direct_empty / "api.log").write_bytes(b"")
@@ -3497,7 +3412,6 @@ def test_recovery_and_rotation_never_enumerate_dir_and_use_constant_ops_with_tho
     assert (direct_crowded / "api.log.1").read_bytes() == b"direct-recover\n" * 5
     assert all(sample.exists() for sample in direct_samples)
 
-    # Non-regular deterministic temp (symlink) skips safely without deleting target or enumerating.
     sym_dir = tmp_path / "sym-temp"
     sym_dir.mkdir()
     sym_log = sym_dir / "api.log"
@@ -3512,7 +3426,6 @@ def test_recovery_and_rotation_never_enumerate_dir_and_use_constant_ops_with_tho
     assert sym_target.read_bytes() == b"keep-target\n"
     assert sym_log.read_bytes() == b"sym-active\n" * 10
 
-    # Long (>240 byte) log filename uses deterministic hash-tagged temp name and recovers without listdir.
     long_dir = tmp_path / "long-name"
     long_dir.mkdir()
     long_name = "x" * 245 + ".log"
@@ -3530,7 +3443,6 @@ def test_recovery_and_rotation_never_enumerate_dir_and_use_constant_ops_with_tho
     assert (long_dir / f"{long_name}.1").read_bytes() == b"long-history\n" * 5
     assert not (long_dir / long_tmp_name).exists()
 
-    # Direct log_paths collision between active log and another planned log's deterministic temp rejects both.
     coll_dir = tmp_path / "staging-collision"
     coll_dir.mkdir()
     coll_active = coll_dir / "api.log"
@@ -3584,7 +3496,6 @@ def test_swap_eio_and_enotsup_with_full_retention_leave_all_generations_intact(
             assert slot_path.stat().st_ino == slot_ino
             assert slot_path.read_bytes() == slot_payload
 
-    # 1. Capability check reports unsupported with full retention -> all 3 generations preserved.
     d_cap, a_cap, ino_cap, bytes_cap, slots_cap = setup_full_dir("cap-unsupported")
     monkeypatch.setattr(manager, "_dir_supports_atomic_swap", lambda _fd: False)
     with caplog.at_level("WARNING"):
@@ -3594,7 +3505,6 @@ def test_swap_eio_and_enotsup_with_full_retention_leave_all_generations_intact(
     assert_all_intact(d_cap, a_cap, ino_cap, bytes_cap, slots_cap)
     assert not list(d_cap.glob(".tm-logrotate-*"))
 
-    # 2. Swap returns ENOTSUP with full retention -> active and .1/.2/.3 all preserved.
     monkeypatch.undo()
     caplog.clear()
     d_enotsup, a_enotsup, ino_enotsup, bytes_enotsup, slots_enotsup = setup_full_dir("swap-enotsup")
@@ -3610,7 +3520,6 @@ def test_swap_eio_and_enotsup_with_full_retention_leave_all_generations_intact(
     assert_all_intact(d_enotsup, a_enotsup, ino_enotsup, bytes_enotsup, slots_enotsup)
     assert not list(d_enotsup.glob(".tm-logrotate-*"))
 
-    # 3. Swap returns EIO with full retention -> active and .1/.2/.3 all preserved, placeholder removed.
     monkeypatch.undo()
     caplog.clear()
     d_eio, a_eio, ino_eio, bytes_eio, slots_eio = setup_full_dir("swap-eio")
@@ -3628,8 +3537,6 @@ def test_swap_eio_and_enotsup_with_full_retention_leave_all_generations_intact(
     assert_all_intact(d_eio, a_eio, ino_eio, bytes_eio, slots_eio)
     assert not list(d_eio.glob(".tm-logrotate-*"))
 
-    # 4. Persistent EIO on swap AND cleanup unlink with full retention -> active and .1/.2/.3 all
-    # remain untouched; subsequent healthy rerun cleans up empty placeholder and rotates cleanly.
     monkeypatch.undo()
     caplog.clear()
     d_pers, a_pers, ino_pers, bytes_pers, slots_pers = setup_full_dir("persistent-eio")
@@ -3659,9 +3566,6 @@ def test_swap_eio_and_enotsup_with_full_retention_leave_all_generations_intact(
     assert (d_pers / "api.error.log.2").read_bytes() == slots_pers[1][2]
     assert (d_pers / "api.error.log.3").read_bytes() == slots_pers[2][2]
 
-    # 5. Post-swap EIO during generation shift (rename .2 -> .3 fails after .3 unlink) ->
-    # active is 0600 empty, data-holding temp is NEVER deleted, remaining generations readable,
-    # and subsequent rerun converges everything without losing .2 (now .3) or .1.
     d_post, a_post, ino_post, bytes_post, slots_post = setup_full_dir("post-swap-shift-eio")
     real_rename = os.rename
 
@@ -3795,7 +3699,6 @@ def test_deploy_validates_sensitive_paths_before_stop_and_preserves_0400_env(
 ) -> None:
     import stat
 
-    # 1. Unreadable 0000 active trading_max.env fails before stop().
     bad_dir = tmp_path / "unreadable"
     host_bad = SimulatedHost(bad_dir)
     host_bad.env_file.chmod(0o000)
@@ -3808,7 +3711,6 @@ def test_deploy_validates_sensitive_paths_before_stop_and_preserves_0400_env(
     finally:
         host_bad.env_file.chmod(0o600)
 
-    # 2. Symlinked trading_max.env fails before stop() without touching target.
     sym_dir = tmp_path / "symlinked"
     external = tmp_path / "outside.env"
     external.write_text("OUTSIDE=untouched\n", encoding="utf-8")
@@ -3823,7 +3725,6 @@ def test_deploy_validates_sensitive_paths_before_stop_and_preserves_0400_env(
     assert external.read_text(encoding="utf-8") == "OUTSIDE=untouched\n"
     assert stat.S_IMODE(external.stat().st_mode) == 0o644
 
-    # 2b. Symlinked secrets/ or deployment-backups/ also fail before stop().
     outside_dir = tmp_path / "outside-dir"
     outside_dir.mkdir()
     host_sym_dir = SimulatedHost(tmp_path / "symlinked-secrets-dir")
@@ -3846,7 +3747,6 @@ def test_deploy_validates_sensitive_paths_before_stop_and_preserves_0400_env(
     assert "stop" not in host_sym_backups.events
     assert not any(outside_backups_dir.iterdir())
 
-    # 3. Real capture_configuration + configure-host.py + tighten_secrets keeps 0400 env and 0000 sibling.
     ok_dir = tmp_path / "ok-0400"
     host_ok = SimulatedHost(ok_dir)
     (host_ok.state / "secrets").chmod(0o755)
@@ -3982,7 +3882,6 @@ def test_0000_secrets_subdirectory_does_not_fail_deploy_or_rollback_and_runs_bef
             < host.events.index("start")
         )
 
-        # Now fail smoke on a second host with the same 0000 subdirectory and verify rollback recovers.
         fail_host = SimulatedHost(tmp_path / "subdir-0000-rollback", failure="smoke")
         fail_secrets = fail_host.state / "secrets"
         fail_host.env_file.write_text(
@@ -4037,7 +3936,6 @@ def test_0000_secrets_subdirectory_does_not_fail_deploy_or_rollback_and_runs_bef
             assert json.loads(fail_host.record.read_text())["phase"] == "rolled-back"
             assert stat.S_IMODE(fail_host.env_file.stat().st_mode) == 0o400
             assert stat.S_IMODE(fail_subdir.stat().st_mode) == 0o000
-            # Verify rollback did not run tighten-secrets between its stop and restore-services.
             rb_stop_idx = len(fail_host.events) - 1 - fail_host.events[::-1].index("stop")
             rb_start_idx = fail_host.events.index("restore-services")
             tighten_indices = [i for i, e in enumerate(fail_host.events) if e == "tighten-secrets"]
@@ -4108,8 +4006,6 @@ def test_cutover_failure_with_secrets_root_eperm_recovers_and_creates_new_dirs_w
     import os
     import stat
 
-    # 1. Existing 0755 secrets root with EPERM on fchmod: capture succeeds before stop,
-    # real configure-host warns without failing, and cutover failure rolls back without retrying chmod.
     host = SimulatedHost(tmp_path / "cutover-eperm", failure="migrate")
     secrets_dir = host.state / "secrets"
     secrets_dir.chmod(0o755)
@@ -4171,13 +4067,10 @@ def test_cutover_failure_with_secrets_root_eperm_recovers_and_creates_new_dirs_w
     assert stat.S_IMODE(host.env_file.stat().st_mode) == 0o400
     assert "TRADING_MAX_LLM_MODEL=before-0400" in host.env_file.read_text(encoding="utf-8")
     stop_idx = host.events.index("stop")
-    # Only execute's pre-stop tighten_secrets (before stop) and configure-host's best-effort warning ran;
-    # rollback itself never retried fchmod on secrets_dir after services stopped.
     rollback_stop_idx = len(host.events) - 1 - host.events[::-1].index("stop")
     assert sum(1 for idx in root_fchmod_events if idx <= stop_idx) == 1
     assert all(idx <= rollback_stop_idx for idx in root_fchmod_events)
 
-    # 2. Newly created secrets directory still gets safe mode 0700.
     created_dir = tmp_path / "fresh" / "secrets"
     fd = manager._open_or_create_dir_nofollow(created_dir, mode=0o700, uid=os.geteuid())
     os.close(fd)

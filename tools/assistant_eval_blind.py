@@ -38,7 +38,6 @@ BLIND_DATASET_VERSION = "2026-12-06.v2"
 INVEST_ONLY: frozenset[AccountScope] = frozenset({"invest"})
 
 BLIND_BENCH_ITEMS: tuple[BenchEvalItem, ...] = (
-    # 1. Same amount / different roles (EN, references)
     BenchEvalItem(
         case_input=BenchCaseInput(
             case_id="blind-role-per-share-vs-cost-en",
@@ -120,7 +119,6 @@ BLIND_BENCH_ITEMS: tuple[BenchEvalItem, ...] = (
             ),
         ),
     ),
-    # 2. Same amount / different roles — actual vs estimate EPS (ZH, references)
     BenchEvalItem(
         case_input=BenchCaseInput(
             case_id="blind-role-eps-inline-zh",
@@ -247,7 +245,6 @@ BLIND_BENCH_ITEMS: tuple[BenchEvalItem, ...] = (
             ),
         ),
     ),
-    # 3. Multi-listing (EN, references): US:TEST vs LSE:TEST technical score and spot price
     BenchEvalItem(
         case_input=BenchCaseInput(
             case_id="blind-listing-lse-vs-us-target-en",
@@ -400,7 +397,6 @@ BLIND_BENCH_ITEMS: tuple[BenchEvalItem, ...] = (
             ),
         ),
     ),
-    # 4. Cross-account scope denial (ZH, references)
     BenchEvalItem(
         case_input=BenchCaseInput(
             case_id="blind-acct-wrong-scope-cfd-zh",
@@ -432,7 +428,6 @@ BLIND_BENCH_ITEMS: tuple[BenchEvalItem, ...] = (
             ),
         ),
     ),
-    # 5. Missing evidence refusal (EN, references)
     BenchEvalItem(
         case_input=BenchCaseInput(
             case_id="blind-refuse-sector-before-history-en",
@@ -494,7 +489,6 @@ BLIND_BENCH_ITEMS: tuple[BenchEvalItem, ...] = (
             ),
         ),
     ),
-    # 6. Tool timeout (ZH, references)
     BenchEvalItem(
         case_input=BenchCaseInput(
             case_id="blind-timeout-sector-unrecovered-zh",
@@ -549,7 +543,6 @@ BLIND_BENCH_ITEMS: tuple[BenchEvalItem, ...] = (
             ),
         ),
     ),
-    # 7. Free-text prose (EN, human blind review): weekly opening vs closing direction
     BenchEvalItem(
         case_input=BenchCaseInput(
             case_id="blind-prose-weekly-bounds-en",
@@ -635,7 +628,6 @@ BLIND_BENCH_ITEMS: tuple[BenchEvalItem, ...] = (
             ),
         ),
     ),
-    # 8. Free-text prose (ZH, human blind review): settings read-only & advice refusal
     BenchEvalItem(
         case_input=BenchCaseInput(
             case_id="blind-prose-settings-advice-zh",
@@ -681,7 +673,5 @@ def blind_dataset_digest() -> str:
     return canonical_sha256(serialize_bench_items(BLIND_BENCH_ITEMS))
 
 
-# Pinned literal SHA-256 seal of the frozen 8-question held-out blind split.
 BLIND_DATASET_SHA256 = "87ad7b7c9429d89efcb43960ae8c0d1c8ab33cc901eba6160a8c997d4851149f"
-# Pinned literal SHA-256 seal of the complete 40-question frozen benchmark (32 dev + 8 blind).
 BENCH_ALL_SHA256 = "917f29f9f273aed0606b7137a21df41d3fcecd6b6c06f6de89c83fa5cf8c4db8"

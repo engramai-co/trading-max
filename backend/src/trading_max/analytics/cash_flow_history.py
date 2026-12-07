@@ -9,7 +9,6 @@ from typing import Any
 
 from trading_max.domain import DomainModel
 
-#: Broker cash movements that are capital entering or leaving the account.
 EXTERNAL_CASH_TYPES = frozenset({"DEPOSIT", "TRANSFER", "WITHDRAW"})
 
 
@@ -117,8 +116,6 @@ def _live_cash_only_events(
         if occurred is None or pennies is None:
             return None
         if occurred > observed or (occurred, pennies) in recorded:
-            # Later movements belong to the next value; recorded ones were
-            # already added by an earlier live observation.
             continue
         if (
             occurred < history.covered_from

@@ -205,8 +205,6 @@ def parse_ishares_profile(html: str, source: str) -> FundShareClass:
         field_dates.update(expense_ratio=dates.get("emeaMgt"), fee_basis=dates.get("emeaMgt"))
     name = soup.select_one("h1")
     if name and facts.get("seriesBaseCurrencyCode"):
-        # The selected share class is identified by the facts-table ISIN. iShares
-        # labels currency-hedged share classes as such in its product name.
         values["name"] = name.get_text(" ", strip=True)
         values["hedging"] = (
             facts["seriesBaseCurrencyCode"]
@@ -404,8 +402,6 @@ def parse_hsbc_profile(pages: list[str], isin: str, name: str, source: str) -> F
             r"^Index name[ \t]+(100% MSCI Emerging Markets Net)[ \t]*$", performance, re.M
         )
         currency = re.search(r"^Index currency[ \t]+([A-Z]{3})\b", performance, re.M)
-        # The HSBC fund supplement distinguishes the base-currency USD class
-        # from explicitly hedged classes. NDUEEGF is the unhedged net index.
         if share and cover_header[2] == share[1]:
             values["share_currency"] = share[1]
             if cover_header[3]:

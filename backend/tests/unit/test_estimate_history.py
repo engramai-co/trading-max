@@ -67,7 +67,7 @@ def test_scheduled_publication_archives_only_fresh_estimates(tmp_path, history):
         if ticker == "FUND.L":
             return {}
         return {
-            "asOf": "2026-10-20T10:00:00Z",  # Our adapter's clock, not the provider's.
+            "asOf": "2026-10-20T10:00:00Z",
             "earningsEstimate": [
                 {"period": "+1y", "avg": 3.5, "high": 4, "numberOfAnalysts": 12},
                 {"index": "0q", "avg": 0, "low": float("nan"), "growth": 0},

@@ -671,7 +671,6 @@ test("a selected sector citation focuses its board only while timestamp and figu
   await expect(record).toBeFocused();
   await expect(page).toHaveURL(/sectors\?market=us&sector=2$/);
 
-  // Reopen to restore the reading drawer on phones before the same-timestamp update.
   if (isMobile) {
     await page.reload();
     await expect(source).toBeVisible();
@@ -836,7 +835,6 @@ for (const view of ["holdings","money","returns","risk"] as const) {
   test(`opens the cited ${view} using the retained dashboard API`, async ({page,request,isMobile})=>{
     const calls=await setup(page,"en",false);
     if (isMobile) await page.setViewportSize({width:390,height:844});
-    // The assistant is synthetic; both dashboard routes go through the actual Next and API servers.
     await page.route("**/api/backend/dashboard/**",route=>route.continue());
     const publication = await request.get("/api/backend/dashboard/lens/analytics?scope=isa&detail=summary&range=ALL");
     expect(publication.ok()).toBe(true);

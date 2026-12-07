@@ -79,12 +79,9 @@ class SavedResearchModel(DomainModel):
     preview: ValuationPreview
     reason: str = ""
     draft_audit: DraftAudit | None = Field(default=None, exclude_if=lambda audit: audit is None)
-    # Versions without locks keep the earlier journal format.
     locked_inputs: list[LockedInput] = Field(
         default_factory=list, exclude_if=lambda locked: not locked
     )
-    # Recorded at each save, apart from the assumptions' own references. Versions saved
-    # before it was recorded have none and are compared with their references.
     consensus: list[ConsensusBaseline] | None = Field(
         default=None, exclude_if=lambda consensus: consensus is None
     )
@@ -158,7 +155,7 @@ class ResearchJournalStore:
             try:
                 newest = self._newest(path)
             except ValueError:
-                continue  # an unreadable journal fails where it is opened, not here
+                continue
             if newest and newest[1] is not None:
                 found.append((newest[0], newest[1]))
         return found
@@ -250,7 +247,7 @@ class ResearchJournalStore:
                     if audit.request_digest != digest:
                         raise ValueError("valuation-draft-review-required")
                     drafts.discard(review.id)
-                    return state  # the response to an earlier successful save may have been lost
+                    return state
             draft = drafts.get(review.id)
             manifest = store.latest_manifest()
             parent = state.models[0].id if state.models else None

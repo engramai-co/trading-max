@@ -148,8 +148,6 @@ class SecurityPriceHistory:
                     else self._fetch(ticker, interval, path)
                 )
 
-        # Routes trim windows and attach trade markers; never let one response
-        # mutate the shared complete history used by another consumer.
         return self.cache.get_or_compute((ticker, cache_interval), load, valid=fresh).model_copy(
             deep=True
         )

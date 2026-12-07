@@ -4,7 +4,6 @@ import { verifiedLines } from "./chat-reply";
 import { evidenceHref } from "./evidence";
 import results from "./research-figures.fixture.json";
 
-// Outputs recorded by running the research tools on test_research_readings' synthetic publication.
 type Tool = keyof typeof results;
 function message(tool: Tool, field: string, line?: string): UIMessage {
   const output = results[tool];

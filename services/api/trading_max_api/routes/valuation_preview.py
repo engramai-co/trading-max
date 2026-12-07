@@ -47,11 +47,7 @@ def family_valuation_preview(
     family = (inputs.family if inputs else requested_family) or (
         latest.basis.family if latest else auto
     )
-    # The data version stays tied to the research quote so a broker refresh
-    # never invalidates an edit in progress.
     held = research.held_position(ticker, manifest)
-    # Only the same listing in the same currency: a line on another market or a
-    # ``.L`` alias is a different price, even in the quote's currency.
     broker_spot = (
         held is not None
         and held.get("listing") is not None

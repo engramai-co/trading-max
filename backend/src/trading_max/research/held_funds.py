@@ -61,8 +61,6 @@ def fund_listing(position: dict, catalog: CatalogSecurityMaster) -> FundListingI
         base = ticker.removesuffix(suffix) if suffix else ticker
         return FundListingIdentity(isin, mic, base, base + suffix, exchange or mic)
 
-    # A provider-qualified symbol must describe this exact listing. Do not choose
-    # another listing of the same ISIN just because it uses the same currency.
     if isin:
         matches = set()
         for record in catalog.catalog.records:

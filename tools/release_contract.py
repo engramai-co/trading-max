@@ -121,7 +121,6 @@ def project_versions(root: Path = ROOT) -> dict[str, str]:
         if isinstance(package, dict)
     }
 
-    # The desktop App is frozen at archive/tauri-final-2026-12 and no longer follows the product version.
     return {
         "VERSION": (root / "VERSION").read_text(encoding="utf-8").strip(),
         "root pyproject": str(root_pyproject["project"]["version"]),

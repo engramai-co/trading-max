@@ -64,7 +64,6 @@ async function standaloneServer() {
   child.stderr.on("data", (chunk) => { output += chunk.toString(); });
   const until = performance.now() + 10_000;
   while (performance.now() < until) {
-    // The readiness message must come from this child, not any other local service.
     if (output.includes(origin) && /Ready in/.test(output)) return { origin, stop };
     if (child.exitCode !== null) break;
     await delay(50);
@@ -80,7 +79,6 @@ function railSelector(href: string) {
 async function readSample(page: Page, scenario: Scenario): Promise<Sample> {
   try {
     const handle = await page.waitForFunction(({ hasCharts }) => {
-      // Keep the condition in the browser so transport time cannot inflate a milestone.
       const result = (window as Window & { __loadingBenchmark?: { result: Sample } }).__loadingBenchmark?.result;
       return result && result.firstContent !== null && result.structure !== null && result.figure !== null
         && (!hasCharts || result.charts !== null) ? result : false;
@@ -102,7 +100,6 @@ async function sample(browser: Browser, origin: string, scenario: Scenario, mode
     page.setDefaultTimeout(milestoneTimeout);
     const errors = new Set<string>();
     page.on("pageerror", (error) => { errors.add(error.message); });
-    // A context-wide deny rule covers the first request of any popup as well.
     await context.routeWebSocket("**/*", (socket) => socket.close());
     await context.route("**/*", (route) => {
       const url = new URL(route.request().url());
@@ -129,7 +126,6 @@ async function sample(browser: Browser, origin: string, scenario: Scenario, mode
     await cdp.send("Network.enable");
     await cdp.send("Network.emulateNetworkConditions", { offline: false, ...profiles[network] });
 
-    // Rail targets start on a loaded Overview, except Overview itself (which starts on Holdings).
     const entry = mode === "direct" ? scenario : scenarios[scenario.url === "/" ? 1 : 0];
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     await page.addInitScript(installProbe, { scenario: entry });

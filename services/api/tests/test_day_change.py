@@ -110,20 +110,16 @@ def test_a_different_known_listing_is_never_joined_by_ticker():
         (None, {"A": _account(_position("NVDA"))}),
         ({"day": "2026-11-04"}, {"A": _account(_position("NVDA"))}),
         (_attribution(_row("NVDA", "1.00", "10.00")), {"B": _account(_position("NVDA"))}),
-        # Measured ten minutes before the holdings: never pair it with newer values.
         (
             _attribution(_row("NVDA", "1.00", "10.00"), as_of="2026-11-04T15:40:00Z"),
             {"A": _account(_position("NVDA"))},
         ),
-        # The account still shows Friday while the attribution covers Monday.
         (
             _attribution(
                 _row("NVDA", "0.00", "10.00"), as_of="2026-11-06T20:00:00Z", day="2026-11-09"
             ),
             {"A": _account(_position("NVDA"), fetched_at="2026-11-06T20:00:00Z")},
         ),
-        # Opened at Friday's observation and measured at Monday's first: the move
-        # between them is not Monday's change.
         (
             _attribution(
                 _row("NVDA", "10.00", "100.00"),
@@ -133,7 +129,6 @@ def test_a_different_known_listing_is_never_joined_by_ticker():
             ),
             {"A": _account(_position("NVDA"), fetched_at="2026-11-09T08:10:00Z")},
         ),
-        # An opening after the observation it was measured at.
         (
             _attribution(_row("NVDA", "1.00", "10.00"), since="2026-11-04T16:00:00Z"),
             {"A": _account(_position("NVDA"))},
@@ -162,8 +157,6 @@ def test_attributions_keep_only_accounts_measured_within_their_own_trading_days(
     def entry(since: str, as_of: str) -> dict[str, object]:
         return {"since": since, "as_of": as_of, "contributions": []}
 
-    # Written before openings were kept per account: A opened at Friday's
-    # observation under Monday, while B opened on Monday.
     day = {
         "schema_version": 1,
         "day": "2026-11-09",
@@ -173,7 +166,6 @@ def test_attributions_keep_only_accounts_measured_within_their_own_trading_days(
         },
     }
     assert within_trading_days(day) == {**day, "accounts": {"B": day["accounts"]["B"]}}
-    # A's 5D chain starts before the window; B is still on Friday, inside it.
     window = {
         "start_day": "2026-11-03",
         "day": "2026-11-09",

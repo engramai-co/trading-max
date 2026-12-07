@@ -208,7 +208,6 @@ def test_chat_streams_a_tool_grounded_answer_and_keeps_history_on_the_server(tmp
     assert [row["id"] for row in listed] == ["chat1"]
     assert listed[0]["title"] == "What is my total?"
 
-    # The second turn sends only the new message; the server supplies the history.
     second = client.post("/v1/assistant/chat", json=user_turn("chat1", "u2", "And again?"))
     assert second.status_code == 200
     history = seen[-2]
@@ -281,7 +280,6 @@ def test_upstream_error_text_never_reaches_the_client(tmp_path):
     errors = [chunk for chunk in events(response.text) if chunk["type"] == "error"]
     assert errors and errors[0]["errorText"] == "provider_auth_failed"
     assert "SECRET" not in response.text and "https://x" not in response.text
-    # A failed run is not saved.
     assert TestClient(app).get("/v1/assistant/conversations").json() == []
 
 
@@ -292,7 +290,6 @@ def test_an_approval_resumes_in_a_fresh_process(tmp_path):
     request = next(c for c in events(first.text) if c["type"] == "tool-approval-request")
     call = next(c for c in events(first.text) if c["type"] == "tool-input-available")
 
-    # A new service on the same database stands in for a restarted API process.
     restarted, _ = make_app(tmp_path, stream)
     approve = {
         "trigger": "submit-message",
@@ -399,7 +396,6 @@ def test_closing_the_connection_cancels_the_run(tmp_path):
         while model.exited == 0 and time.monotonic() < deadline:
             time.sleep(0.05)
         assert model.exited == 1
-        # A stopped run is not saved.
         assert TestClient(app).get("/v1/assistant/conversations").json() == []
     finally:
         server.should_exit = True
@@ -432,7 +428,7 @@ def test_page_context_reaches_the_run_and_bad_context_is_refused(tmp_path):
         )
         assert refused.status_code == 422
         assert refused.json() == {"detail": {"code": "assistant_context_invalid"}}
-    assert len(seen) == 2  # one tool call and one answer, from the first request only
+    assert len(seen) == 2
 
 
 def test_one_run_per_conversation_and_a_global_cap(tmp_path):
@@ -446,8 +442,6 @@ def test_one_run_per_conversation_and_a_global_cap(tmp_path):
     capped = client.post("/v1/assistant/chat", json=user_turn("chat10", "u1", "hi"))
     assert capped.status_code == 429
     assert seen == []
-    # A slot abandoned before streaming began expires after the run timeout.
-    # Relative to now: a freshly booted CI runner has a small monotonic clock.
     abandoned = time.monotonic() - service_module.RUN_TIMEOUT_SECONDS - 60
     service._active["chat9"] = service._active["other"] = abandoned  # noqa: SLF001
     assert client.post("/v1/assistant/chat", json=user_turn("chat9", "u1", "hi")).status_code == 200
@@ -662,7 +656,6 @@ def test_per_turn_context_persists_in_metadata_and_strips_untrusted_client_metad
         seen[-2][-1].instructions or ""
     )
 
-    # A contextless turn records no turnContext metadata.
     fourth = user_turn("ctx-chat", "u4", "Plain follow-up")
     assert client.post("/v1/assistant/chat", json=fourth).status_code == 200
 

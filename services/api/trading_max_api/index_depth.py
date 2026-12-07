@@ -124,7 +124,6 @@ def _write(path: Path, data: ApiModel) -> None:
 
 
 def _batches(symbols: list[str], size: int = BATCH_SIZE) -> Iterator[list[str]]:
-    # Keep the provider's round-robin mix of large and small listings.
     count = -(-len(symbols) // size)
     for index in range(count):
         yield symbols[index::count]
@@ -164,9 +163,6 @@ def _breadth(
         for period, readings in counts.items():
             window: deque[tuple[int, float]] = deque()
             total = 0.0
-            # A 50/200-day average uses the last 50/200 observed closes.
-            # A few missed sessions do not invalidate 200 otherwise usable
-            # prices, but stale or heavily interrupted lookbacks do.
             max_age = ceil(period * 1.05)
             for index, day in enumerate(dates):
                 price = series.values.get(day)
@@ -222,8 +218,6 @@ def _vix(
     dates: list[str],
     now: datetime,
 ) -> IndexVixContext | None:
-    # Chart bars are labelled in Chicago. Exclude weekends, holidays and the
-    # unfinished daily bar even if the provider returns a live mark in it.
     closes = _dated(series, ZoneInfo("America/Chicago"), set(dates))
     latest = closes.get(dates[-1])
     sample = sorted(day for day in closes if day < dates[-1])
@@ -378,7 +372,6 @@ class IndexDepth:
         try:
             self._refresh_breadth(market, now, settled, check_active)
         except (SparkRateLimited, MarketPriceBudgetExhausted):
-            # The shared pause/budget takes precedence. The prior snapshot stays visible.
             return
 
     def _refresh_breadth(
@@ -436,8 +429,6 @@ class IndexDepth:
                 for symbol, isin in members.items()
                 if symbol in old and (not isin or old[symbol].isin == isin)
             }
-            # When the preferred provider changes, replace a complete history
-            # before adding any new closes; already published snapshots stay readable.
             forced = {
                 symbol
                 for symbol, item in old.items()
@@ -448,7 +439,6 @@ class IndexDepth:
                 for symbol, values in old.items()
                 if day in values.values and symbol not in forced
             }
-            # Bootstrapping needs long history regardless of the one-month cache.
             reusable = settled(day)
             recent = {symbol: reusable[symbol] for symbol in members if symbol in reusable}
             missing = [
@@ -462,8 +452,6 @@ class IndexDepth:
             )[-1]
             deferred = False
             batch_size = ALPACA_BATCH_SIZE if prefer_alpaca else BATCH_SIZE
-            # Work in provider batches so a budget deferral can retain completed
-            # reads and the next monitor slot can resume without starting over.
             for batch in _batches(missing, batch_size):
                 check_active()
                 try:
@@ -490,8 +478,6 @@ class IndexDepth:
                         source=newer.source,
                     )
                 else:
-                    # A split/correction revised the historical price basis, or
-                    # the workspace was offline too long. Do not stitch the two.
                     replaced.add(symbol)
             backfill = [
                 symbol
@@ -527,7 +513,6 @@ class IndexDepth:
                     self._attempts.pop(market, None)
                 else:
                     self._attempts[market] = last_attempt
-            # Retain older prices for a missing session; leave that session blank.
             closes = old | inputs
             closes = {
                 symbol: BreadthCloses(
@@ -594,8 +579,6 @@ class IndexDepth:
             session = exchange_sessions("XCBF", current, current)[-1]
             series = self.prices.history("^VIX", not_before=session.close)
             if series is not None:
-                # 5Y history includes the close under comparison; compare with
-                # earlier sessions only and respect the provider's actual coverage.
                 reference = self._vix_dates(now, days=365 * 5 + 2)
                 if snapshot := _vix(series, reference, now):
                     check_active()

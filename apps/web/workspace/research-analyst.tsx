@@ -72,16 +72,11 @@ export function AnalystView({
   </ResearchReading>;
 }
 
-/** Quarter ends read as month and year; estimates keep their marker. */
 function quarterLabel(date: string, future: boolean, locale: "zh" | "en", estimate: string) {
   const month = formatDate(date, locale, { year: "numeric", month: "short", timeZone: "UTC" });
   return future ? month + " " + estimate : month;
 }
 
-/**
- * A beat or miss as the EPS reading writes it: signed, to the places that tell the two EPS apart,
- * and coloured by its direction. With a share, the percentage of the estimate in the same colour.
- */
 function Surprise({ gap, places, share }: { gap: number | null; places: number; share?: number | null }) {
   if (gap == null || share === null) return <>—</>;
   const direction = readingTone(gap, places);
@@ -124,9 +119,7 @@ function EpsTimeline({ data }: { data: ResearchLensSnapshot }) {
   const rows = [...actual, ...future].filter((r) => r.actual != null || r.estimate != null)
     .sort((a, b) => a.date.localeCompare(b.date));
   const difference = (r: typeof rows[number]) => r.actual == null || r.estimate == null ? null : r.actual - r.estimate;
-  // Three decimals only where a quarter's reported and estimated EPS differ in the third place.
   const digits = (r: typeof rows[number]) => telling([r.actual, r.estimate]);
-  /** Reported EPS leads; the estimate and the toned surprise follow. The panel names the currency. */
   const readEps = (r: typeof rows[number]): Reading => {
     const places = digits(r);
     const gap = difference(r);
@@ -312,7 +305,6 @@ function EstimateRevisions({ data }: { data: ResearchLensSnapshot }) {
   const axis = revisionAxis(values);
   const change90 = estimateChange90(selected);
   const direction90 = change90 == null ? undefined : readingTone(change90 * 100, 1);
-  // Revisions are small: show the third decimal whenever it tells two readings apart.
   const places = telling(values);
   const readRevision = (index: number): Reading => {
     const previous = values.slice(0, index).findLast((value) => value != null);
@@ -410,11 +402,9 @@ function EstimateRevisions({ data }: { data: ResearchLensSnapshot }) {
   );
 }
 
-/** Each month's ratings as one compact bar, strong buy first; the counts sit in the table below. */
 function RatingHistory({ data }: { data: ResearchLensSnapshot }) {
   const t = useCopy();
   const { locale } = useLocale();
-  // The current month leads, then each month before it.
   const age = (v: unknown) => /^-?\d+m$/.test(str(v)) ? Math.abs(parseInt(str(v))) : Number.POSITIVE_INFINITY;
   const recommendations = objects(object(data.analyst).recommendations).map(normalizeRatingRow)
     .sort((a, b) => age(a.period) - age(b.period) || 0);
@@ -439,7 +429,6 @@ function RatingHistory({ data }: { data: ResearchLensSnapshot }) {
             {recommendations.map((row, index) => {
               const counts = ratingKeys.map((key) => numeric(row[key]) ?? 0);
               const total = counts.reduce((sum, count) => sum + count, 0);
-              // Every rating is read, zeros included; the bar draws only those with analysts.
               const spoken = counts.map((count, i) => labels[i] + " " + number(count, 0)).join(locale === "zh" ? "，" : ", ");
               return <li key={str(row.period) || index} className={cn(
                 "col-span-full grid grid-cols-[minmax(10ch,14ch)_minmax(0,1fr)_minmax(4ch,8ch)] items-center gap-x-[12px] text-[12px]",

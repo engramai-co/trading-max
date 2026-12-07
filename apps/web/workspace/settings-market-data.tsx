@@ -22,18 +22,12 @@ import {
 } from "./settings-styles";
 
 const path = "/settings/integrations/alpaca";
-/** Every Alpaca write shares this key, so the global mutation cache can hold one at a time across tab changes. */
 const writeKey = ["settings", "alpaca", "write"];
 
-/**
- * Asked as a write starts. Two presses in one task both run before React re-renders, so both see the same `busy`; the
- * mutation cache counts the first write the moment it starts.
- */
 function writeInFlight(client: QueryClient) {
   return client.isMutating({ mutationKey: writeKey }) > 0;
 }
 
-/** Writes a confirmed Alpaca result, or its removal, into the cached settings, then reloads them. */
 function confirmAlpaca(client: QueryClient, alpaca: IntegrationSummary | null) {
   client.setQueryData<IntegrationOverview>(settingsKey, (overview) => {
     if (!overview) return overview;
@@ -43,14 +37,12 @@ function confirmAlpaca(client: QueryClient, alpaca: IntegrationSummary | null) {
   void client.invalidateQueries({ queryKey: settingsKey });
 }
 
-/** The integration comes from the cached settings, the switch's one source of truth. */
 export function ReconstructionMarketData({ integration }: { integration?: IntegrationSummary }) {
   const t = useCopy();
   const client = useQueryClient();
   const [opened, setOpened] = useState(false);
   const [removing, setRemoving] = useState(false);
   useBuildNavigationGuard(opened || removing);
-  // What the latest write came to. Starting another write clears it, so no notice outlives its action.
   const [outcome, setOutcome] = useState<"saved" | "failed" | null>(null);
   const toggle = useMutation({
     mutationKey: writeKey,
@@ -63,10 +55,7 @@ export function ReconstructionMarketData({ integration }: { integration?: Integr
     mutationFn: () => api(path, { method: "DELETE" }),
     onSuccess: () => { confirmAlpaca(client, null); setOutcome("saved"); setRemoving(false); },
   });
-  // Renders the lock: one Alpaca write at a time, counted in the global mutation cache, so leaving the tab and coming
-  // back keeps it. Each confirmed result is already in the settings cache, so no write waits for the reload.
   const busy = useIsMutating({ mutationKey: writeKey }) > 0;
-  // A switch change in flight, wherever it started: only the toggle's variables carry { enabled }.
   const requested = useMutationState({
     filters: { mutationKey: writeKey, status: "pending" },
     select: (mutation) => (mutation.state.variables as { enabled?: boolean } | undefined)?.enabled,
@@ -75,14 +64,12 @@ export function ReconstructionMarketData({ integration }: { integration?: Integr
     setOutcome(null);
     remove.reset();
   };
-  // A change in flight shows its requested value; otherwise the switch shows the cached settings.
   const enabled = requested ?? Boolean(integration?.configured && integration.enabled);
   return (
     <Panel
       title={t("行情数据", "Market data")}
       help={t("Alpaca 提供美股行情，并补充账户价值重建所需的历史数据。", "Alpaca provides US market prices and supplements account value reconstruction.")}
     >
-      {/* YF is the base in every state; the row names it until Alpaca keys exist, then switches Alpaca on or off. */}
       <div className={settingsRowClass}>
         {integration?.configured ? (
           <Switch
@@ -90,7 +77,6 @@ export function ReconstructionMarketData({ integration }: { integration?: Integr
             label={t("Alpaca 增强", "Alpaca enhancement")}
             labelPosition="left"
             checked={enabled}
-            // Key changes disable it; its own change only holds presses, so a focused switch keeps focus.
             disabled={busy && requested === undefined}
             saving={requested !== undefined}
             onCheckedChange={(checked) => {
@@ -108,7 +94,6 @@ export function ReconstructionMarketData({ integration }: { integration?: Integr
             <Button type="button" disabled={busy} onClick={() => setOpened(true)}>{t("连接 Alpaca", "Connect Alpaca")}</Button>
           </>
         )}
-        {/* Always mounted, so screen readers hear the save start; empty otherwise. Focus stays on the switch. */}
         <span role="status" className="sr-only">{requested !== undefined ? t("正在保存…", "Saving…") : null}</span>
       </div>
       <div className="flex flex-col gap-mx-md">
@@ -127,7 +112,6 @@ export function ReconstructionMarketData({ integration }: { integration?: Integr
           <a href="https://app.alpaca.markets/dashboard/overview" target="_blank" rel="noreferrer">{t("打开 Alpaca → Paper → API Keys", "Open Alpaca → Paper → API Keys")}</a>
         </Disclosure>
       </div>
-      {/* A dialog stays open until its write settles, so its outcome shows where it was asked for. */}
       <WorkspaceDialog preventDismiss={busy} open={opened} onClose={() => { if (!busy) setOpened(false); }} title={t("连接 Alpaca 行情", "Connect Alpaca market data")}>
         {opened && <AlpacaKeyForm onStart={begin} onSaved={() => { setOpened(false); setOutcome("saved"); }} />}
       </WorkspaceDialog>
@@ -145,11 +129,6 @@ export function ReconstructionMarketData({ integration }: { integration?: Integr
   );
 }
 
-/**
- * Tests and saves a candidate key pair. The keys and the validation token live only in this dialog's state, which is
- * cleared on success and goes with the dialog: neither request takes them as mutation variables, and both mutations
- * leave the cache as soon as they settle.
- */
 function AlpacaKeyForm({ onStart, onSaved }: { onStart: () => void; onSaved: () => void }) {
   const t = useCopy();
   const client = useQueryClient();
@@ -168,7 +147,6 @@ function AlpacaKeyForm({ onStart, onSaved }: { onStart: () => void; onSaved: () 
     mutationFn: () => api<IntegrationSummary>(path, jsonRequest("PUT", { ...candidate, enabled: true, validationToken: token })),
     onSuccess: (alpaca) => confirmAlpaca(client, alpaca),
   });
-  // Any Alpaca write in flight, including one that began before this dialog opened.
   const writing = useIsMutating({ mutationKey: writeKey }) > 0;
   const busy = test.isPending || writing;
   const required = useRequiredFields();

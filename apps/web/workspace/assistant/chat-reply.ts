@@ -19,7 +19,6 @@ function replyLines(message: UIMessage) {
     .split(/\n+/).map(line => line.trim()).filter(Boolean);
 }
 
-/** Resolve the whole reply before displaying or announcing any part of it. */
 export function verifiedLines(message: UIMessage, locale: Locale = "en", timeZone = "Europe/London") {
   const lines = replyLines(message);
   if (lines.length < 2 || lines.length > 4) return [];
@@ -33,7 +32,6 @@ export function verifiedLines(message: UIMessage, locale: Locale = "en", timeZon
   return result;
 }
 
-/** An interrupted reply can keep independently verified observations. */
 export function verifiedInterruptedLines(message: UIMessage, locale: Locale = "en", timeZone = "Europe/London") {
   const references = completedEvidence(message);
   return replyLines(message).slice(0, 4).flatMap(line => {
@@ -67,7 +65,6 @@ function verifyLine(
   const datedSubject = sentence?.subject ? {day: sentence.day, subject: sentence.subject} : undefined;
   const sameSubjectAndDay = datedSubject?.day && datedSubject.day === previous?.day && datedSubject.subject === previous.subject;
   const reply = (sameSubjectAndDay ? sentence?.sameDayText : undefined) ?? sentence?.text;
-  // Keep the same verification, coverage suffix and source even when chat uses a sentence.
   const text = renderToolField(source.ref.tool, source.output, pointer, locale, timeZone,
     research && reply ? {...research, text: reply} : research);
   if (!text) return null;

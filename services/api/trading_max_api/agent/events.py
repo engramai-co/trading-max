@@ -198,7 +198,6 @@ def _public(ticker, data, upcoming):
             ),
             fiscal_period=e.get("fiscalPeriod"),
             source_as_of=e.get("asOf") or analyst.get("asOf"),
-            # A company's filing currency can differ from the EPS series for a listing.
             currency=currency,
             unit="per_share",
         )
@@ -229,7 +228,6 @@ def _public(ticker, data, upcoming):
             r.get("GradeDate") or r.get("gradeDate") or r.get("index")
         )
         if stamp and len(stamp) > 10 and datetime.fromisoformat(stamp).utcoffset() is None:
-            # yfinance's GradeDate index is derived from UTC epoch seconds.
             stamp = datetime.fromisoformat(stamp).replace(tzinfo=UTC).isoformat()
         yield add(
             "rating_change",
@@ -294,7 +292,6 @@ def prior_decision_events(read: _Read, listing: str | None, day: str, first_fill
             local_date = date.fromisoformat(item["date"])
             if kind == "news" and local_date >= trade_day:
                 continue
-            # With no publisher zone, even the end of this day in UTC−12 must precede the fill.
             stamp = datetime.combine(local_date, time.min, UTC)
             if local_date < start.date() or stamp + timedelta(hours=36) > cutoff:
                 continue
@@ -339,7 +336,6 @@ def _article_references(raw_rows):
             aliases[article_id].add(other)
             aliases[other].add(article_id)
 
-    # One canonical URL may appear under several IDs, each with its own syndicated links.
     canonical = {}
     for article_id in aliases:
         if article_id in canonical:
@@ -364,7 +360,6 @@ def headline_stories(articles, raw_rows):
         if story is None:
             story = headlines[identity] = {**row, "reference": identity, "tickers": []}
         elif row["instant"] and not story["instant"]:
-            # The published instant determines which local day contains this article.
             story.update(row)
         if row["ticker"] not in story["tickers"]:
             story["tickers"].append(row["ticker"])
@@ -543,7 +538,6 @@ def _macros(payload, start, end, issues):
                 "reference": row["id"],
                 "source_as_of": as_of,
             }
-            # When both indexes were read together, an explicit withdrawal wins.
             revision = (observed, row["status"] == "cancelled")
             if row["id"] not in revisions or revision > revisions[row["id"]]:
                 revisions[row["id"]] = revision
@@ -568,7 +562,6 @@ def _macros(payload, start, end, issues):
 
 
 def _published_row(snapshot_id, row, local):
-    # Research navigation and earnings coverage metadata are not event identity.
     row = {k: v for k, v in row.items() if k != "currency_missing"}
     identity = (
         ["news", row["reference"]]
@@ -593,7 +586,6 @@ def cited_holding_event(deps, ticker, kind, event_id, research_event_id):
         financials = _indexed(read.read(FINANCIALS)).get(ticker, {}).get("financials", {})
         entries = _reported_dividends(ticker, financials.get("evidence", {}))
     else:
-        # Historical earnings, rating changes and filings remain citable after publication.
         data = {
             key: _indexed(read.read(key)) for key in (ANALYST, EARNINGS, FUNDAMENTALS, FINANCIALS)
         }
@@ -656,8 +648,6 @@ def event_data(deps, args, *, upcoming, session_zone=None):
     }
     if raw is None and not upcoming:
         issues.append("security_news_unavailable")
-    # This is the pinned universe of the last scheduled research run. A
-    # current editable watchlist cannot describe a historical publication.
     if upcoming and args.scope == "household" and not args.ticker:
         symbols.update((raw or {}).get("research_symbols", data[NEWS_KEY]))
         if raw is None:
@@ -734,7 +724,6 @@ def event_data(deps, args, *, upcoming, session_zone=None):
             "window_end", args.end
         ):
             issues.append("outside_published_macro_window")
-        # Timed releases can cross a date boundary in the user's timezone.
         entries.extend(
             _macros(
                 macro or {},
@@ -748,8 +737,6 @@ def event_data(deps, args, *, upcoming, session_zone=None):
         )
     else:
         entries.extend(_trades(read, trade_args, codes, issues, keys))
-    # A single syndicated article can appear in several held security feeds.
-    # Retain those associations while citing the article once.
     articles = [row for row in entries if row and row["kind"] == "news"]
     raw_headlines = chain.from_iterable(
         _headline_rows(data, ticker)
@@ -767,7 +754,6 @@ def event_data(deps, args, *, upcoming, session_zone=None):
             else None
         )
         day = local.date().isoformat() if local else row["date"]
-        # A selected release market filters by its own session date.
         zone = ZoneInfo(MARKET_ZONES[args.market]) if args.market else session_zone
         filter_day = local.astimezone(zone).date().isoformat() if local and zone else day
         first, last = window_bounds(filter_day, row.get("end_date"))

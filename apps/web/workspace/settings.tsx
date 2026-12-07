@@ -235,7 +235,6 @@ export function SettingsWorkspace({
         </Notice>
       )}
       {query.isError && data && (
-        // A failed reload keeps the loaded page; one notice says so for every panel and offers the retry.
         <Notice tone="bad">
           {t("设置未能重新载入。", "Settings could not be reloaded.")}{" "}
           <button
@@ -599,7 +598,6 @@ function ConnectionCard({
       </div>
       {subtitle && <p className={settingsConnectionCopyClass}>{subtitle}</p>}
       {!connected && <p className={settingsConnectionCopyClass}>{nextStep}</p>}
-      {/* A connected card keeps its test row, reading Not tested until one has run, so loading and loaded share one height. */}
       {(connected || integration?.lastTestAt) && (integration?.lastTestAt ? (
         <Freshness date={integration.lastTestAt} label={testLabel} />
       ) : (

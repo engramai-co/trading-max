@@ -2,7 +2,6 @@ import { privateJsonResponse, proxyToBackend } from "@/lib/backend-proxy";
 
 export const dynamic = "force-dynamic";
 
-/** The newest valuation version saved by the end of a decision's day. */
 export async function GET(
   request: Request,
   context: { params: Promise<{ ticker: string }> },

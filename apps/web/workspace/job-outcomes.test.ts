@@ -41,7 +41,6 @@ describe("job outcomes", () => {
     };
     expect(recovery(cause, "zh", "Europe/London", now)).toBe("之后已成功 1,234 次 · 今日 15:30");
     expect(recovery(cause, "en", "Europe/London", now)).toBe("1,234 successful since · Today 15:30");
-    // Still failing, or a service that does not report recoveries: nothing to say.
     expect(recovery({ ...cause, succeededAfter: 0, lastSuccessAt: null }, "zh", "Europe/London", now)).toBeNull();
     expect(recovery({ ...cause, succeededAfter: undefined as unknown as number }, "zh", "Europe/London", now)).toBeNull();
   });

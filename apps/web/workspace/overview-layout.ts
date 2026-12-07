@@ -30,7 +30,6 @@ export function hasOverviewAccountData(data: DashboardLens) {
   return data.totalValueGbp != null || (data.accounts ?? []).some(account => account.isInvestable);
 }
 
-/** The browser remembers only row counts, geometry and range. The ledger still flows with the page. */
 export function useOverviewLayout(account: Scope, locale: Locale, confirmedEmpty: boolean) {
   const workspace = useSnapshotCacheScope();
   const client = useQueryClient();
@@ -40,13 +39,11 @@ export function useOverviewLayout(account: Scope, locale: Locale, confirmedEmpty
   const compact = useMediaQuery(OVERVIEW_LAYOUT_MEDIA.compact);
   const breakpoint = phone ? narrow ? "narrow-phone" : "phone" : singleColumn ? "tablet" : compact ? "compact" : "desktop";
   const workspacePrefix = workspace ? OVERVIEW_LAYOUT_VERSION_PREFIX + workspace + ":" : undefined;
-  // Each workspace can write at most 3 accounts × 2 locales × 5 breakpoints.
   const key = workspacePrefix ? workspacePrefix + [account, locale, breakpoint].join(":") : undefined;
   const generationKey = key && key + OVERVIEW_LAYOUT_GENERATION_SUFFIX;
   const [read, setRead] = useState<{ workspace: string; generations?: Map<string, string | null> }>();
   useLayoutEffect(() => {
     if (!workspacePrefix) return;
-    // Only an actual successful response renews the write permission. Layout changes and restored snapshots do not.
     return client.getQueryCache().subscribe(event => {
       if (event.type !== "updated" || event.action.type !== "success" || event.action.manual ||
           event.query.queryHash !== overviewSummary) return;
@@ -82,9 +79,7 @@ export function useOverviewLayout(account: Scope, locale: Locale, confirmedEmpty
       } else {
         prepareOverviewLayoutStorage(workspacePrefix, key);
       }
-    } catch {
-      // The page also works with storage disabled.
-    }
+    } catch {}
   }, [workspacePrefix, key, generationKey, confirmedEmpty, read]);
   const generation = generationKey && read?.workspace === workspacePrefix && read?.generations
     ? read.generations.get(generationKey) ?? null : undefined;
@@ -149,9 +144,7 @@ export function useSaveOverviewLayout(
         }
         const value = JSON.stringify(validated);
         if (current !== value) localStorage.setItem(key, value);
-      } catch {
-        // The live page and its count-based skeleton also work with storage disabled.
-      }
+      } catch {}
     };
     const observer = new ResizeObserver(save);
     [root, summary, history, plot, ledger].forEach((element) => { if (element) observer.observe(element); });

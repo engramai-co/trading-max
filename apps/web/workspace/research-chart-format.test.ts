@@ -10,7 +10,6 @@ describe("research time axis", () => {
     expect(axis.minInterval).toBe(86_400_000);
     expect(axis.formatter(at("2026-11-12"))).toBe("12 Nov");
     expect(researchTimeAxis(at("2026-11-11"), at("2026-11-18"), "zh", now).formatter(at("2026-11-12"))).toBe("11月12日");
-    // The year appears only outside the current one.
     expect(axis.formatter(at("2025-12-30"))).toBe("30 Dec 2025");
   });
 

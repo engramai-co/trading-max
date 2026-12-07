@@ -315,8 +315,6 @@ class IntradayScheduler:
                 )
             self._material_change_triggered = False
             try:
-                # Admission owns priority. In particular, a scheduled performance
-                # job must not suppress the live observation for the same slot.
                 self.jobs.submit(
                     self.scope,
                     skip_sync=self.scope == "performance",
@@ -331,7 +329,6 @@ class IntradayScheduler:
                     "intraday slot deferred while another job has priority",
                     extra={"slot": slot.astimezone(UTC)},
                 )
-                # Retry the current slot, never a backlog of older observations.
                 return delay
             else:
                 self._submitted_count += 1

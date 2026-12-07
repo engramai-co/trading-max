@@ -20,7 +20,6 @@ def broker_symbol(instrument: str | None) -> str | None:
 def _daily_marker(
     ticker: str, day: str, currency: str, fills: list[dict], aggregates: list[dict]
 ) -> ResearchTradeMarker:
-    # Aggregates predate itemised fills. Preserve their known totals and account sets.
     fills.sort(key=lambda fill: fill["at"])
     accounts = {f["account"] for f in fills}
     aggregate_sides = []
@@ -76,8 +75,6 @@ def chart_trade_markers(
         if legacy and not any("broker_ticker" in fill for fill in fills):
             if aliases is None:
                 aliases = published_listings()
-            # US export codes retain their venue when uppercased; a case-erased
-            # London code needs a matching broker instrument in this snapshot.
             explicit = broker_symbol(row.get("ticker"))
             candidates = aliases.get(label, set())
             if explicit in aliases:
@@ -95,8 +92,6 @@ def chart_trade_markers(
             symbol = broker_symbol(instrument)
             fill_label = str(instrument or "").strip().upper()
             if symbol is None and fill_label in labels:
-                # A CSV may record only a ticker. Resolve the fill's own text, never
-                # the daily marker label (which can follow an ISIN across listings).
                 if aliases is None:
                     aliases = published_listings()
                 if aliases.get(fill_label) == {ticker}:

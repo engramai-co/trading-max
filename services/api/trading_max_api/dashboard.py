@@ -150,8 +150,6 @@ def _normalize_account_analysis_payload(payload: JsonObject) -> JsonObject:
 
 def published_lookthrough(store: ArtifactStore, run_id: str) -> JsonObject:
     lookthrough = store.read_json(run_id, "account/lookthrough_metrics.json")
-    # Older immutable snapshots predate the industry allocation. Keep them
-    # readable rather than coupling dashboard deployment to a full rerun.
     lookthrough.setdefault(
         "industryBasis", "official fund sector allocation / direct equity sector"
     )
@@ -211,7 +209,6 @@ def published_positions(
     )
     holdings: list[JsonObject] = []
     for account in account_codes:
-        # Day changes follow the positions' own order, joined by broker instrument.
         account_day_changes = day_changes.get(account, [])
         for index, position in enumerate(broker["accounts"][account].get("positions", [])):
             ticker = str(position.get("ticker"))
@@ -307,10 +304,6 @@ def build_dashboard_data(
     account_codes = tuple(code for code in ("A", "B") if code in broker["accounts"])
     synthetic = store.read_json(run_id, "account/synthetic_nav_metrics.json")
     policy_raw = store.read_json(run_id, "account/policy_metrics.json")
-    # Account refreshes are independently publishable.  A fresh installation
-    # therefore has a useful portfolio snapshot before its first research run.
-    # Keep the account dashboard available and expose empty research summaries
-    # until that separately versioned scope has been published.
     try:
         technical_raw = store.read_json(run_id, "research/technical.json")
     except FileNotFoundError:
@@ -323,8 +316,6 @@ def build_dashboard_data(
         options_raw = store.read_json(run_id, "research/options.json")
     except FileNotFoundError:
         options_raw = technical_raw
-    # The canonical broker snapshot defines the participating accounts. An
-    # unconnected account has no NAV, while a missing connected NAV is an error.
     account_nav = {
         code: store.read_text(run_id, f"account/nav/daily_nav_{code.lower()}.csv")
         for code in account_codes
@@ -363,8 +354,6 @@ def build_dashboard_data(
     except FileNotFoundError:
         account_analysis_raw = {}
     else:
-        # Immutable snapshots can outlive the API vocabulary that produced
-        # them. Keep the snapshot readable without rewriting source evidence.
         account_analysis_raw = _normalize_account_analysis_payload(account_analysis_raw)
     try:
         account_reviews_raw = store.read_json(run_id, "account/account_reviews.json")
@@ -425,8 +414,6 @@ def build_dashboard_data(
                 "unrealizedPnlGbp": number_value(raw.get("unrealized_profit_loss_gbp")),
                 "netExternalFlowsGbp": flows,
                 "capitalDeltaGbp": total - flows,
-                # Account headline return is sourced from the canonical NAV
-                # ledger, not a downstream risk-metrics derivative.
                 "twr": cumulative_returns[code],
                 "dailyReturn": daily_returns[code],
                 "accountType": "investable",
@@ -467,8 +454,6 @@ def build_dashboard_data(
             "trueNavAvailable": bool(cfd_raw.get("true_nav_available", False)),
             "source": str(cfd_raw.get("source") or ""),
             "warning": str(cfd_raw.get("warning") or ""),
-            # Keep freshness semantics explicit even for legacy/synthetic CFD
-            # artifacts that predate the import-status payload.
             "staleAfterDays": 14,
             "isStale": False,
             "accountStatus": "active",
@@ -541,9 +526,6 @@ def build_dashboard_data(
     account_analysis_accounts = dict(account_analysis_raw.get("accounts") or {})
     account_analysis_details = dict(account_analysis_raw.get("details") or {})
     if cfd_summary is None:
-        # A legacy immutable artifact may contain a retired CFD summary even
-        # when this installation has no active CFD import. Do not make that
-        # evidence look like an available current account.
         account_analysis_accounts.pop("C", None)
         account_analysis_details.pop("C", None)
 
@@ -577,9 +559,6 @@ def build_dashboard_data(
         "cfd": cfd_summary,
         "cfdReview": cfd_analysis_raw,
         "holdings": holdings,
-        # Compatible resolution projections. Intraday now includes both
-        # reconstructed and observed valuations, with explicit provenance.
-        # Neither source certifies cash-flow-adjusted returns.
         "nav": nav_series(nav_a, nav_b, nav_c),
         "intradayNav": intraday_nav_points(intraday_nav, cash_flows),
         "risk": {code: risk_metrics(synthetic[code]) for code in account_codes},

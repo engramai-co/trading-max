@@ -71,8 +71,6 @@ class ETFDepthStage:
                 ):
                     profiles[identity] = snapshot.profile
                     input_ids.append(ref.artifact_id)
-        # The catalogue establishes identity, never investment attributes. Read
-        # only matching already cached profiles; do not fetch to fill the cohort.
         for path in self.cache.glob("*.json") if profiles else ():
             if path.stem not in candidates - held:
                 continue

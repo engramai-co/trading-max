@@ -19,26 +19,10 @@ from trading_max.domain import DomainModel
 from .calendar import market_calendar
 
 MINIMUM_SAMPLE = 60
-# Don't carry a denominator indefinitely when a listing stops reporting.
 MAX_PERIOD_AGE = timedelta(days=180)
-# Above 400x the earnings yield is under 0.25%. Over ten years of this series
-# for 16 large US listings, steady earners stayed below 100x and growth phases
-# peaked at 250-370x, while EPS within cents of zero produced 700-5,400x and
-# swamped the distribution. The cap keeps the growth phases and withholds
-# those; the web copy repeats this number.
 MEANINGFUL_PE_CAP = 400.0
-# Below 1x the earnings yield is over 100%: a year's earnings would exceed the
-# company's market value. Short of a one-off gain that large, it means EPS at
-# the wrong scale, such as a quarter filed in thousands and never corrected.
-# Exactly 1x and exactly 400x are kept.
 MEANINGFUL_PE_FLOOR = 1.0
-# Within one EPS reading the multiple moves only with the close, so a fivefold
-# move where a new reading starts is a break in the earnings data, not a
-# change in valuation.
 SEGMENT_JUMP = 5.0
-# A filing that restates every earlier period it repeats by one power of ten of
-# at least two orders of magnitude either used the wrong scale for per-share
-# values (upwards) or corrects an earlier filing that did (downwards).
 SCALE_ERROR_POWER = 2
 NEW_YORK = ZoneInfo("America/New_York")
 DAY = timedelta(days=1)
@@ -59,7 +43,6 @@ class TrailingPePoint(DomainModel):
     close: float | None
     pe: float | None
     earnings_index: int | None
-    # Why a positive multiple is withheld; its close and EPS remain.
     not_meaningful: NotMeaningful | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -90,7 +73,6 @@ class TrailingPeHistory(DomainModel):
         jump from the previous close's multiple, is withheld as not meaningful
         and left out of the distribution.
         """
-        # Each close with positive EPS: its reading and multiple, if it has a price.
         readings: list[tuple[int, float | None] | None] = []
         for point in self.points:
             index = point.earnings_index
@@ -108,7 +90,6 @@ class TrailingPeHistory(DomainModel):
         last: tuple[int, float] | None = None
         for reading in readings:
             if reading is None:
-                # Earnings crossing zero are not a jump: the line already breaks there.
                 last = None
             elif reading[1] is not None:
                 index, value = reading[0], reading[1]
@@ -193,7 +174,6 @@ def _power_of_ten(before: float, after: float) -> int | None:
     if not before or not after or (before > 0) != (after > 0):
         return None
     power = math.log10(after / before)
-    # Per-share values are filed to the cent, so allow for that rounding.
     return round(power) if abs(power - round(power)) <= 0.05 else None
 
 
@@ -203,8 +183,6 @@ class _ImpliedQuarter:
 
     period: Period
     annual: float
-    # None once a scale correction reaches one of them in a value other than
-    # the one used here: the scale Q4 was implied at is then unknown.
     quarters: dict[Period, float] | None
 
     @property
@@ -220,7 +198,6 @@ class _EarningsReplay:
         self.annuals: Facts = {}
         self.derived: Facts = {}
         self.derived_years: dict[Period, _ImpliedQuarter] = {}
-        # Every period's latest accepted value, to check new filings against.
         self.recorded: Facts = {}
         self.period_end: date | None = None
         self.is_annual = False
@@ -249,8 +226,6 @@ class _EarningsReplay:
 
     def apply(self, filings: list[EpsFiling], split_factor: float) -> None:
         changes: dict[Period, set[float | None]] = defaultdict(set)
-        # Recorded values that a filing has shown were tagged at the wrong
-        # scale, with the factor that corrects each.
         misscaled: dict[Period, tuple[float, int]] = {}
         for filing in filings:
             if self.period_end is None or filing.report_end > self.period_end:
@@ -264,9 +239,6 @@ class _EarningsReplay:
             ]
             power, repeated = self._rescaling(facts) or (0, {})
             if power >= SCALE_ERROR_POWER:
-                # Per-share values tagged in thousands, say. The filing is
-                # ignored, but its period still becomes the latest one:
-                # unknown, not carried over.
                 continue
             if power <= -SCALE_ERROR_POWER:
                 misscaled |= {period: (before, 10**-power) for period, before in repeated.items()}
@@ -283,12 +255,6 @@ class _EarningsReplay:
                 updated_annuals.add(period)
             self.recorded[period] = value
 
-        # An implied Q4 keeps Q1–Q3 as filed at its annual's vintage, so a later
-        # restatement of one of them doesn't rewrite Q4 to offset it. A quarter
-        # since shown to be tagged at the wrong scale is corrected there when
-        # the correction rescales the very value Q4 was implied from. If that
-        # quarter was restated in between, its scale at the vintage is unknown,
-        # and so is Q4 until a new vintage of the annual implies it again below.
         for year, implied in self.derived_years.items():
             if year in updated_annuals or implied.quarters is None:
                 continue
@@ -303,10 +269,7 @@ class _EarningsReplay:
                 implied.quarters = None
             self.derived[implied.period] = implied.eps
 
-        # If a prerequisite was missing at the annual filing, a newly
-        # disclosed comparative can complete the calculation prospectively.
         for period in sorted(updated_annuals | (self.annuals.keys() - self.derived_years.keys())):
-            # A new vintage of the annual implies Q4 from the current quarters.
             previous = self.derived_years.pop(period, None)
             if previous:
                 self.derived.pop(previous.period, None)
@@ -332,8 +295,6 @@ class _EarningsReplay:
         if end is None:
             return None
         if self.is_annual:
-            # Use actual diluted EPS for the full fiscal year when available;
-            # weighted average diluted shares can differ across quarters.
             annuals = [value for period, value in self.annuals.items() if period[1] == end]
             if annuals:
                 return (
@@ -341,8 +302,6 @@ class _EarningsReplay:
                     if len(annuals) == 1 and annuals[0] is not None
                     else None
                 )
-        # A reported fourth quarter is stronger than an inferred one, including
-        # when the reported value itself is ambiguous.
         reported_ends = {finish for _, finish in self.quarters}
         quarters = self.quarters | {
             period: value
@@ -404,7 +363,6 @@ def trailing_pe_history(
     changes: dict[int, dict[datetime, list[EpsFiling]]] = defaultdict(lambda: defaultdict(list))
     for filing in filings:
         filed_day = filing.accepted_at.astimezone(NEW_YORK).date()
-        # Earlier vintages might predate splits outside Yahoo's covered window.
         if filed_day >= first_day and filing.report_end <= filed_day:
             changes[bisect_right(closes, filing.accepted_at)][filing.accepted_at].append(filing)
 
@@ -415,8 +373,6 @@ def trailing_pe_history(
     for index, day in enumerate(days):
         for accepted_at, batch in sorted(changes.get(index, {}).items()):
             filed_day = accepted_at.astimezone(NEW_YORK).date()
-            # SEC values in filings on or after a split are assumed to already
-            # reflect it. Later splits only rebase both legs, never the ratio.
             replay.apply(batch, factors[bisect_right(split_days, filed_day)])
         reading = replay.reading() if index in changes else previous
         if reading and day - reading[0] > MAX_PERIOD_AGE:
@@ -444,7 +400,6 @@ def trailing_pe_history(
         TrailingPeHistory(
             points=points,
             earnings=earnings,
-            # Screening the multiples derives the distribution.
             distribution=None,
         )
         if points

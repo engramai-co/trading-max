@@ -56,7 +56,6 @@ def test_sector_route_serves_an_empty_state_then_a_stored_board(tmp_path: Path) 
         assert all(market["sessions"] for market in payload["markets"])
         assert payload["markets"][2]["calendar"] == "XHKG"
         assert payload["markets"][2]["timezone"] == "Asia/Hong_Kong"
-        # Test apps never start the monitor; the page can say updates are off.
         assert payload["monitor"]["enabled"] is False
         assert payload["monitor"]["phase"] == "disabled"
 
@@ -88,7 +87,6 @@ def test_research_automation_switch_reaches_the_sector_monitor(tmp_path: Path) -
         )
         assert saved.status_code == 200
         assert monitor.enabled is True
-        # Unavailable in test apps, so it still never runs.
         assert monitor.status().enabled is False
 
 

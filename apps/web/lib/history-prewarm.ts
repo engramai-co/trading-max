@@ -3,7 +3,6 @@ import { backendFetch, backendUrl } from "./backend";
 import { readPreparedHistory } from "./history-server";
 import type { HistorySelection } from "./portfolio/prepared";
 
-/** What the overview and performance pages open on before the reader picks a range. */
 const DEFAULTS: Array<Omit<HistorySelection, "runId">> = [
   { range: "3M", scope: "total" },
   { range: "1D", scope: "total" },
@@ -11,11 +10,6 @@ const DEFAULTS: Array<Omit<HistorySelection, "runId">> = [
 
 let started = false;
 
-/**
- * Live collection publishes a new snapshot every few minutes, and prepared history
- * is keyed by snapshot. Preparing the default views as soon as a run appears means
- * the first reader after each run does not wait for them.
- */
 export function startHistoryPrewarm(intervalMs = 5_000) {
   if (started || !backendUrl()) return;
   started = true;
@@ -31,9 +25,7 @@ export function startHistoryPrewarm(intervalMs = 5_000) {
       if (!runId || runId === warmed) return;
       for (const selection of DEFAULTS) await readPreparedHistory({ runId, ...selection });
       warmed = runId;
-    } catch {
-      // The next tick retries; readers still prepare on demand.
-    } finally {
+    } catch {} finally {
       busy = false;
     }
   };

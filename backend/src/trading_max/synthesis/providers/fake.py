@@ -76,7 +76,6 @@ class FakeProvider:
             confidence=0.5,
             source_refs=[f"snapshot:{snapshot_id}"],
         )
-        # Re-validate through the same response contract used by real providers.
         validated = SynthesisResponse.model_validate(response.model_dump())
         return SynthesisResult(
             response=validated,

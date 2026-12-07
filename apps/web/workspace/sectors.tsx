@@ -1,26 +1,5 @@
 "use client";
 
-/*
- * Direction contract — 板块地图 (dealt index 5, seed a9911a9d), code-led.
- * THESIS: one market's sectors read like a map of today: area is market value,
- *   colour is the session's move, and every block already says how far it has gone.
- * OWN-WORLD: the Quiet Ledger, inherited unchanged — cool neutrals, ink figures,
- *   cobalt only for the selected block, green and red only for gains and losses.
- * STORY: pick a market (Global opens first) → scan the map → the
- *   strongest sector is already open beside it → follow an industry group to its
- *   companies → open one in research.
- * FIRST VIEWPORT: market switch with its session state and time; the sector map
- *   filling two thirds; the selected sector's intraday line, breadth, leader,
- *   five-session ranks and the owner's exposure in the rail. Phones get a ranked list.
- * SIGNATURE INTERACTION: selecting a block (pointer or arrow keys) moves the cobalt
- *   outline and the rail follows; a tile click also opens its industry group.
- * FORM: 板块地图, dealt index 5, seed a9911a9d (concept-seed --scope surface --mode operate
- *   --from a9911a9d reproduces DEALT INDICES 5, 4, 1). The round's record is
- *   .impeccable/mocks/decision/sectors-round.json (option "map", kicker THE ROLL, code-led).
- * FINISH: unreviewed and undocumented is unfinished; this build ends with the finish
- *   review, the verdict, DESIGN.md, and every shipping raster carrying its provenance.
- */
-
 import { useAssistantPageContext } from "./assistant/context";
 import { useBreakpoint } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
@@ -97,37 +76,26 @@ function CurrentSectors() {
     retry: 1,
   });
   const data = query.data;
-  // The last answer that carried its own market's board, whichever market that was.
   const [lastGood, setLastGood] = useState<SectorBoardResponse | null>(null);
   if (data?.board && data.board.market === data.market && !query.isPlaceholderData && data !== lastGood) setLastGood(data);
   const wanted = requested;
-  // The requested market has answered for itself, with a board or an honest empty one.
   const answered = !query.isPlaceholderData && data?.market === wanted;
-  // A switch the server rejects falls back to the board already on screen, under its own
-  // market's name, with a retry for the market that failed. The fallback stays while a
-  // retry is in flight and gives way only to the requested market's own answer.
   const rejected = !indicesOnly && !answered && (query.isError || query.errorUpdatedAt > 0)
     && lastGood?.board != null && lastGood.market !== wanted;
   const shown = rejected ? lastGood : data;
   const market: IndexScope = rejected && lastGood ? lastGood.market : wanted;
-  // While another market loads, the previous answer still supplies sessions for
-  // the switch, but its board is never shown under the new market's name.
   const board = !indicesOnly && shown?.board?.market === market ? shown.board : null;
   const switching = !rejected && Boolean(data?.board) && !board && query.isFetching;
-  // A failed background refresh keeps the board on screen and says so beside its time.
   const refreshFailed = (query.isError || shown?.boardIssue === "fetch_failed") && board != null && !rejected;
   const status = shown?.markets.find((item) => item.market === market);
   const kinds = board?.groupings.map((grouping) => grouping.kind) ?? [];
-  // The URL's grouping and sector belong to the requested market, so a fallback board ignores them.
   const kind: SectorGroupingKind = !rejected && params.get("grouping") === "themes" && kinds.includes("themes") ? "themes" : "gics";
   const groups = board?.groupings.find((grouping) => grouping.kind === kind)?.groups ?? [];
   const requestedSector = rejected ? null : params.get("sector");
   const explicit = requestedSector && groups.some((group) => group.key === requestedSector) ? requestedSector : null;
   const selected = explicit ?? strongestGroup(groups);
   const [subgroup, setSubgroup] = useState<{ group: string; key: string } | null>(null);
-  // The phone row to return focus to after a sector closes.
   const [returnTo, setReturnTo] = useState<string | null>(null);
-  // Where the phone list was scrolled when a sector opened, restored when it closes.
   const listScroll = useRef(0);
   const names: Record<IndexScope, string> = {
     global: t("全球", "Global"),
@@ -144,7 +112,6 @@ function CurrentSectors() {
     kr: t("韩股", "Korea"),
     jp: t("日股", "Japan"),
   };
-  // Short labels for markets with established abbreviations.
   const shortNames: Partial<Record<SectorMarketCode, string>> = {
     us: t("美股", "US"),
     uk: t("英股", "UK"),
@@ -155,9 +122,7 @@ function CurrentSectors() {
   const phases = Object.fromEntries((shown?.markets ?? []).map((item) => [item.market, marketPhase(item.calendarKnown === false ? [] : item.sessions, item.timezone, now)]));
   const phaseName = usePhaseNames();
   const select = (key: string, opened?: string) => {
-    // An "Other" tile opens with the empty key, so only a missing one means none.
     setSubgroup(opened !== undefined ? { group: key, key: opened } : null);
-    // The market rides along, so a shared link always names the board it came from.
     update({ market, sector: key });
   };
   const sectorHref = (key: string) => {
@@ -166,7 +131,6 @@ function CurrentSectors() {
     next.set("sector", key);
     return "/sectors?" + next.toString();
   };
-  // The row's link can open in a new tab. In-place activation marks the drill for Back.
   const openSector = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -180,7 +144,6 @@ function CurrentSectors() {
       phone={phone}
       alongsideView={market === "global" && !openedIndex}
       onChange={(value) => {
-        // Asking again for the market that just failed retries it, once at a time.
         if (value === requested && (query.isError || rejected)) {
           if (!query.isFetching) void query.refetch();
         } else {
@@ -203,7 +166,6 @@ function CurrentSectors() {
     <Segments
       label={t("分组", "Grouping")}
       value={kind}
-      // The market rides along, so on a fallback board the switch returns to the board it shows.
       onChange={(value) => update({ market, grouping: value === "gics" ? null : value, sector: null })}
       options={[
         { value: "gics" as const, label: t("板块", "Sectors") },
@@ -219,7 +181,6 @@ function CurrentSectors() {
       run: () => void query.refetch(),
     } : undefined} />;
   const detail = selected ? groups.find((group) => group.key === selected) : undefined;
-  // On a phone an opened sector is its own step: Back replaces the switches until it closes.
   const phoneDetail = phone && explicit && detail ? detail : null;
   const globalSector = market === "global" && view === "sectors" ? requestedSector : null;
   const globalPhoneDetail = phone && !openedIndex && globalSector != null
@@ -227,14 +188,12 @@ function CurrentSectors() {
   const drilled = Boolean(phoneDetail || globalPhoneDetail);
   useAssistantPageContext({ page: "sectors", market: openedIndex ? wanted : market });
   const openedKey = phoneDetail?.key ?? (globalPhoneDetail ? globalSector : null);
-  // Whichever Back closes a sector (the page's or the browser's), focus returns to its row.
   const [shownKey, setShownKey] = useState<string | null>(null);
   if (openedKey !== shownKey) {
     setShownKey(openedKey);
     if (shownKey && !openedKey) setReturnTo(shownKey);
   }
   useEffect(() => {
-    // Open at the top, with Back and the sector's name in view; return to the same place in the list.
     if (openedKey) window.scrollTo({ top: 0, behavior: "instant" });
     else if (listScroll.current) window.scrollTo({ top: listScroll.current, behavior: "instant" });
   }, [openedKey]);
@@ -259,8 +218,6 @@ function CurrentSectors() {
     if (!returningFromRegion || view !== "regions" || openedIndex) return;
     const origin = (window.history.state as { globalMarketReturn?: GlobalMarketReturn } | null)?.globalMarketReturn;
     if (!origin) return;
-    // The browser restores scroll during traversal. Apply the recorded offset after
-    // that turn, after the source has been remounted by the query change.
     const frame = requestAnimationFrame(() => {
       const source = origin.trigger === "map"
         ? document.querySelector<SVGAElement>(`[data-testid="global-map"] a[data-market="${origin.market}"]`)
@@ -298,7 +255,6 @@ function CurrentSectors() {
       {names[market]}
     </Button>
   );
-  // A retry behind a fallback board is pending too, but the fallback stays on screen.
   const boardIssue = indicesOnly || status?.calendarKnown === false ? "no_coverage"
     : query.isError ? "fetch_failed"
       : shown?.boardIssue ?? (status?.lastError ? "fetch_failed"
@@ -336,7 +292,6 @@ function CurrentSectors() {
     </Card>
   ) : (
     <>
-      {/* Stylesheets choose between the map and the phone list, so neither flashes before the width is known. */}
       {!phone && (
         <div className={sectorMapLayout} data-fetching={query.isPlaceholderData ? "" : undefined}>
           <SectorMap groups={groups} kind={kind} selected={selected} onSelect={select}
@@ -428,7 +383,6 @@ function CurrentSectors() {
                 const globalMarketReturn: GlobalMarketReturn = {
                   market: value, trigger: fromMap ? "map" : "row", scroll: window.scrollY,
                 };
-                // Keep the return point on the Global entry for every traversal.
                 window.history.replaceState({ ...window.history.state, globalMarketReturn }, "");
                 pushRoute({ market: value, view: null, sector: null, index: null, range: null, currency: null, compare: null });
                 window.scrollTo({ top: 0, behavior: "instant" });

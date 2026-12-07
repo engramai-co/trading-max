@@ -78,7 +78,6 @@ def test_valid_sync_requires_explicit_confirmation_and_keeps_no_secrets(local_cl
     receipt = app.state.settings.data_root / "workspace-confirmation.json"
     assert "synthetic-test-secret" not in receipt.read_text()
     assert receipt.stat().st_mode & 0o777 == 0o600
-    # A copied folder on a device without its Keychain entry must reconnect.
     app.state.credential_store.values.clear()
     state = client.get("/v1/local-workspace").json()
     assert not state["confirmed"] and not state["connectedAccounts"]

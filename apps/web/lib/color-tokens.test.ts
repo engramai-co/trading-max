@@ -161,8 +161,6 @@ describe("Palette A neutral-ink colour tokens and WCAG contrast contract", () =>
         ["--key-moment-ink", "--key-moment-bg", 4.5],
       ];
 
-      // Selected results and selectable text can contain links, muted labels,
-      // financial figures and data warnings in addition to ordinary ink.
       for (const ink of ["--foreground", "--muted-foreground", "--link", "--gain", "--loss", "--warning", "--destructive"]) {
         textPairs.push([ink, "--selection", 4.5]);
       }
@@ -215,7 +213,6 @@ describe("Palette A neutral-ink colour tokens and WCAG contrast contract", () =>
         expect(ratio, `${scheme} ${fg} vs ${bg} (${ratio.toFixed(2)}:1)`).toBeGreaterThanOrEqual(3);
       }
 
-      // The neutral aggregate is identified by its muted-ink edge.
       expect(contrastRatio(hex("--muted-foreground"), hex("--card"))).toBeGreaterThanOrEqual(3);
       for (let i = 1; i <= 12; i += 1) {
         const token = `--allocation-${i}`;

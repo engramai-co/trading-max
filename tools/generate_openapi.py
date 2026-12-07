@@ -7,8 +7,6 @@ import json
 import sys
 from pathlib import Path
 
-# Keep this operator/CI tool runnable from a fresh checkout without requiring
-# callers to remember the repository's two-package import path.
 ROOT = Path(__file__).resolve().parents[1]
 for import_root in (ROOT, ROOT / "backend" / "src"):
     if str(import_root) not in sys.path:

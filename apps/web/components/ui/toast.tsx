@@ -33,7 +33,6 @@ function ToastList() {
   ));
 }
 
-/** Optional feedback for user actions. Workspace status and recovery belong beside the affected content. */
 export function Toaster({ children }: { children: React.ReactNode }) {
   const { locale } = useLocale();
   return (

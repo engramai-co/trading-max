@@ -24,12 +24,6 @@ function isExecutable(candidate) {
   }
 }
 
-/**
- * Find candidate Tailscale CLI paths using TRADING_MAX_TAILSCALE_BINARY when set,
- * otherwise checking standard macOS CLI locations and PATH.
- * @param {Record<string, string | undefined>} [env]
- * @returns {string[]}
- */
 export function findTailscaleCandidates(env = process.env) {
   const explicit = (env.TRADING_MAX_TAILSCALE_BINARY ?? "").trim();
   if (explicit) {
@@ -57,14 +51,6 @@ export function findTailscaleCandidates(env = process.env) {
   return candidates;
 }
 
-/**
- * Parse `tailscale status --json` output into normalized allowed host entries.
- * Discovery is complete only when BackendState is Running and Self.DNSName,
- * at least one valid IPv4 address, and at least one valid IPv6 address in
- * Self.TailscaleIPs are all present with no invalid entries.
- * @param {string} rawJson
- * @returns {{ hosts: string[]; error: string | null }}
- */
 export function parseTailscaleStatusJson(rawJson) {
   let payload;
   try {
@@ -158,16 +144,6 @@ export function parseTailscaleStatusJson(rawJson) {
   return { hosts: [dnsHost, ...ipHosts], error: null };
 }
 
-/**
- * Resolve the local host's Tailscale DNS name and IPv4/IPv6 addresses via `tailscale status --json`.
- * Never throws; returns `{ hosts: [], error }` when unavailable.
- * @param {{
- *   env?: Record<string, string | undefined>;
- *   exec?: typeof execFileSync;
- *   timeoutMs?: number;
- * }} [options]
- * @returns {{ hosts: string[]; error: string | null }}
- */
 export function resolveTailnetHosts(options = {}) {
   const env = options.env ?? process.env;
   const exec = options.exec ?? execFileSync;

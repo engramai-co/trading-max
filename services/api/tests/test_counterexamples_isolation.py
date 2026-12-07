@@ -266,14 +266,11 @@ def test_one_account_nav_failure_still_publishes_healthy_account(
         history_floor="2026-01-01",
     )
     try:
-        # Day 1 succeeds for both accounts (outside defect boundary)
         first = run_job_via_sqlite(manager)
         assert first.status.value == "succeeded", first.error
         manifest_day1 = store.latest_manifest()
         assert manifest_day1 is not None
 
-        # Day 2: Invest deposits £30 and advances to £150 (flows £130);
-        # ISA deposits £40 and buys unpriced ZZZ (would be £540 if valid, fails AccountNavStage)
         monkeypatch.setattr(
             BrokerSyncStage,
             "_window",
@@ -383,7 +380,6 @@ def test_one_account_nav_failure_still_publishes_healthy_account(
             },
         )
 
-        # Verify Day 2 isolated output via API and published artifacts
         isa_nav_rows = read_published_nav_rows(store, "B")
         with api_client(tmp_path) as api:
             dash2 = api.get("/v1/dashboard").json()
@@ -400,7 +396,6 @@ def test_one_account_nav_failure_still_publishes_healthy_account(
             assert expected_isa_day1.nav_gbp is not None
             assert expected_isa_day1.external_flow_gbp is not None
 
-            # Healthy Invest updated to 2026-01-06
             assert invest_acct["asOf"].startswith("2026-01-06")
             assert close_decimal(invest_acct["totalValueGbp"], expected_invest_day2.nav_gbp)
             assert close_decimal(
@@ -413,7 +408,6 @@ def test_one_account_nav_failure_still_publishes_healthy_account(
                 expected_invest_day2.external_flow_gbp,
             )
 
-            # Failed ISA preserves last verified state & date from 2026-01-05 (£500, NOT £540)
             assert isa_nav_rows[-1]["Date"] == "2026-01-05"
             assert isa_acct["asOf"].startswith("2026-01-05")
             assert hist_b["nav"][-1]["date"] == "2026-01-05"
@@ -425,7 +419,6 @@ def test_one_account_nav_failure_still_publishes_healthy_account(
             isa_jan5 = next(p for p in hist_b["nav"] if p["date"] == "2026-01-05")
             assert close_decimal(isa_jan5["isa"], expected_isa_day1.nav_gbp)
 
-            # Combined scope=total must not mix stale ISA with fresh Invest on 2026-01-06
             jan5_tot = next(p for p in hist_total["nav"] if p["date"] == "2026-01-05")
             jan6_tot = hist_total["nav"][-1]
             exp_jan5 = next(r for r in expected_day2_combined if r.date == date(2026, 1, 5))
@@ -462,7 +455,6 @@ def test_one_account_nav_failure_still_publishes_healthy_account(
                 ),
             )
 
-        # Day 3: ZZZ price becomes available; third refresh recovers ISA & re-aligns totals
         monkeypatch.setattr(
             BrokerSyncStage,
             "_window",
@@ -720,7 +712,6 @@ def test_one_account_first_sync_failure_still_publishes_healthy_account(
     assert_stage_succeeded(completed, "accounts.snapshot")
     assert_stage_succeeded(completed, "portfolio.lookthrough")
 
-    # Confirm the unaligned ISA observation timestamp actually reached accounts.snapshot
     snap_stage = next(s for s in domain_job.stages if s.name == "accounts.snapshot")
     snap_by_key = {
         store.immutable_artifacts.get_ref(aid).key: store.immutable_artifacts.get_json(aid).payload
@@ -772,7 +763,6 @@ def test_one_account_first_sync_failure_still_publishes_healthy_account(
                 datetime.fromisoformat(isa_acct["asOf"].replace("Z", "+00:00")) == isa_observed_at
             )
 
-        # Unaligned Jan 5 ISA and Jan 6..7 Invest have no aligned combined total on Jan 7
         latest_tot = hist_total["nav"][-1]
         assert latest_tot["date"] == "2026-01-07"
         assert latest_tot["flowStatus"] != "daily_official"

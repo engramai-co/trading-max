@@ -86,8 +86,6 @@ def _keys(value):
 def _normal_body(provider: str, body: dict, *, historical: bool, model: str | None = None) -> dict:
     """Normalize the documented equivalents and preserve every other wire field."""
     if historical and "prompt_cache_options" in body:
-        # Pi still sent an explicit cache *mode* for GPT-5.6 even with
-        # cacheRetention=none. The Python boundary forbids cache hints.
         assert provider == "openai" and body["model"].startswith("gpt-5.6-")
         assert body.pop("prompt_cache_options") == {"mode": "explicit"}
     assert not _PRIVACY_FIELDS.intersection(_keys(body))
@@ -98,8 +96,6 @@ def _normal_body(provider: str, body: dict, *, historical: bool, model: str | No
                 item["content"] = item["content"][0]["text"]
     elif provider == "anthropic":
         if historical:
-            # Pi 0.86.1 used Anthropic API 2023-06-01; anthropic>=2 defaults to 2026-10-21,
-            # which rejects temperature/top_p/top_k on every model.
             body.pop("temperature", None)
         else:
             assert "temperature" not in body
@@ -107,7 +103,6 @@ def _normal_body(provider: str, body: dict, *, historical: bool, model: str | No
             assert len(body["system"]) == 1 and body["system"][0]["type"] == "text"
             body["system"] = body["system"][0]["text"]
         if historical and body["model"].startswith("claude-fable-5"):
-            # The disabled native tool deferral placeholder is never callable.
             assert body["messages"].pop() == {
                 "role": "system",
                 "content": [],
@@ -139,8 +134,6 @@ def _normal_body(provider: str, body: dict, *, historical: bool, model: str | No
                     assert wire not in thinking
                     thinking[wire] = thinking.pop(alias)
             if not historical and model == "gemini-2.5-flash":
-                # From 2026-12-01 Google reroutes gemini-2.5-flash to gemini-3.5-flash-lite,
-                # which rejects thinkingBudget=0; Pydantic AI 2.77 sends 128 instead.
                 assert thinking["thinkingBudget"] == 128
                 thinking["thinkingBudget"] = 0
         for group in body.get("tools", []):
@@ -149,7 +142,6 @@ def _normal_body(provider: str, body: dict, *, historical: bool, model: str | No
                     declaration["parametersJsonSchema"] = declaration.pop("parameters_json_schema")
     elif provider in {"deepseek", "opencode"}:
         for tool in body.get("tools", []):
-            # Strict function sampling is opt-in on Chat Completions.
             tool["function"].setdefault("strict", False)
     return body
 

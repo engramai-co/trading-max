@@ -6,20 +6,13 @@ import { portfolioCalendarDateKey } from "@/lib/chart-domain";
 
 const HOUR = 3_600_000;
 
-/** The calendar day (YYYY-MM-DD) of a moment in a time zone. */
 export function calendarDay(now: number, timeZone: string) {
   return portfolioCalendarDateKey(new Date(now).toISOString(), timeZone) ?? "";
 }
 
-/**
- * Milliseconds until the calendar day changes in a time zone, at most a second
- * late. Searching for the change itself keeps it exact on a day whose offset
- * changes, in any zone.
- */
 export function untilNextDay(now: number, timeZone: string) {
   const today = calendarDay(now, timeZone);
   let low = 0;
-  // Past the next midnight in every zone, whatever its offset change.
   let high = 26 * HOUR;
   while (high - low > 1_000) {
     const middle = Math.floor((low + high) / 2);
@@ -29,11 +22,6 @@ export function untilNextDay(now: number, timeZone: string) {
   return high;
 }
 
-/**
- * Today in the display time zone (London unless the reader chose another), and the
- * moment it was read. It moves on at midnight and whenever the page is shown or
- * focused again, so a page left open overnight stops calling yesterday today.
- */
 export function useCurrentDay() {
   const { timeZone } = useLocale();
   const [now, setNow] = useState(() => Date.now());

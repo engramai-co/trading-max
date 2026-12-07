@@ -156,9 +156,7 @@ def test_outcomes_count_the_successes_after_each_cause_last_failed(tmp_path: Pat
             for c in queue.outcomes(now - timedelta(days=7))["causes"]
         }
         assert causes == {
-            # The repeat at n-2 restarts the count; the cancellation is not a success.
             ("live", "network"): (2, 1, stamps[1]),
-            # Another cause failing in the same scope does not reset this one.
             ("live", "rate_limit"): (1, 1, stamps[1]),
             ("performance", "reconciliation"): (1, 0, None),
         }
@@ -176,13 +174,9 @@ def test_outcomes_follow_the_order_jobs_finished_in(tmp_path: Path) -> None:
 
     limited = "isa: Trading 212 returned HTTP 429: too many requests"
     mismatch = "invest: broker snapshot reconciliation failed: {...}"
-    # (job, scope, status, created, finished, error code, message)
     rows = [
-        # A slow failure finishes after a quick success that was created later:
-        # the success came first, so it is not a recovery.
         ("slow-fail", "live", "failed", ago(60), ago(30), "broker.sync_failed", limited),
         ("quick-ok", "live", "succeeded", ago(50), ago(45), None, None),
-        # A success created before a failure but finishing after it is a recovery.
         ("perf-ok", "performance", "succeeded", ago(45), ago(20), None, None),
         (
             "perf-fail",
@@ -193,7 +187,6 @@ def test_outcomes_follow_the_order_jobs_finished_in(tmp_path: Path) -> None:
             "account.snapshot_invalid",
             mismatch,
         ),
-        # Created before the window, finished inside it: it counts.
         (
             "edge-ok",
             "research",

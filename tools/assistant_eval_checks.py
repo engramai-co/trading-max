@@ -221,8 +221,6 @@ def _decimal(raw: Any) -> Decimal | None:
 
 def _source_figures(data: Any, currency: str | None = None) -> set[tuple[str, Decimal]]:
     if isinstance(data, list):
-        # Technical research lens projects the price and its currency as
-        # separate JSON pointer rows within the same dataset.
         currencies = {
             row.get("dataset"): row["value"]
             for row in data
@@ -314,8 +312,6 @@ class EvidenceCitations(Evaluator[Scenario, Turn, None]):
         evidence = _evidence(ctx.output)
         if set(MENTION.findall(answer)) - evidence.keys():
             return False
-        # Treat each paragraph sentence or Markdown row as a separate claim.
-        # Attach citations immediately after punctuation to the prior sentence.
         for line in re.split(r"\n|(?<=[.!?])\s+(?!\s*\[ev_)|(?<=[。！？])(?!\s*\[ev_)", answer):
             candidates = {value for key in CITATION.findall(line) for value in evidence[key]}
             if not all(

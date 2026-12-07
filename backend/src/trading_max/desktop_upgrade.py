@@ -26,7 +26,6 @@ from .infrastructure.durable_files import atomic_json, exclusive_lock, sync_dire
 
 _PRESERVE = {"runtime.lock", "runtime-status.json", "logs", "secrets"}
 _TERMINAL = {"committed", "rolled-back"}
-# Journals written by releases before 1.97.16 restore from a recovery repository instead.
 _FORMAT = "pre-upgrade-copy"
 _COPY = "pre-upgrade"
 _INVENTORY = "pre-upgrade.json"
@@ -129,7 +128,6 @@ def recover_interrupted(root: Path, recovery: Path) -> None:
         upgrade = WorkspaceUpgrade(root, recovery, matches[0])
         value = upgrade.read()
         if value and value["phase"] not in _TERMINAL:
-            # A folder removed after the initial check must not be recreated.
             with exclusive_lock(root / "runtime.lock", create_parent=False):
                 upgrade.rollback()
 
@@ -186,7 +184,7 @@ class WorkspaceUpgrade:
             and value.get("phase") in _TERMINAL
             and value.get("root") != str(self.root)
         ):
-            return None  # A completed workspace can be moved to another folder.
+            return None
         if (
             not isinstance(value, dict)
             or value.get("schema") != 1
@@ -245,8 +243,6 @@ class WorkspaceUpgrade:
         return transaction
 
     def check_recovery_volume(self) -> None:
-        # Recovery uses atomic entry renames. Refuse an unsupported cross-volume
-        # upgrade before migrations, rather than discovering EXDEV on rollback.
         if self.root.stat().st_dev != self.home.stat().st_dev:
             raise WorkspaceError(
                 _text(
@@ -260,8 +256,6 @@ class WorkspaceUpgrade:
         previous = self.read()
         if previous and previous["phase"] not in _TERMINAL:
             self.rollback()
-        # No transaction is open here. Copies and inventories left by a killed capture
-        # or commit are unused.
         for transaction in self.home.iterdir():
             if not _is_uuid(transaction.name) or transaction.is_symlink():
                 continue
@@ -279,12 +273,9 @@ class WorkspaceUpgrade:
             )
         if _version(manifest["app_version"]) == _version(__version__):
             return None
-        # No database exists until the first API startup. This empty folder has
-        # nothing to migrate and the identity remains unchanged on failure.
         if not (self.root / "trading_max.db").exists():
             return None
         self.check_recovery_volume()
-        # APFS clones share blocks. A filesystem without clones copies every file in full.
         required = sum(
             path.lstat().st_size
             for path in self.root.rglob("*")
@@ -297,13 +288,10 @@ class WorkspaceUpgrade:
                     "There is not enough disk space for the pre-upgrade copy. Existing data was not changed.",
                 )
             )
-        # The supervisor only commits a workspace that already had a published
-        # snapshot once the new version reports it ready with a healthy worker.
         latest = SnapshotStore(self.root).latest(verify_artifacts=False)
         deadline = time.monotonic() + 300
 
         def check() -> None:
-            # copytree collects OSErrors and keeps copying. WorkspaceError stops it at once.
             if time.monotonic() > deadline:
                 raise WorkspaceError(
                     _text(
@@ -423,8 +411,6 @@ class WorkspaceUpgrade:
                         "The recovery transaction folder contains symbolic links.",
                     )
                 )
-        # Every resumed phase checks the copy before moving anything. While restoring,
-        # the entries already moved back count together with those still in the copy.
         captured = json.loads(inventory.read_text())["entries"] if inventory.is_file() else None
         available = _inventory(copy) if copy.is_dir() else {}
         if value["phase"] == "restoring":
@@ -503,7 +489,6 @@ class WorkspaceUpgrade:
                     )
                 )
             self.save(value, "rolled-back")
-            # The copy is now back in place. Keep the failed-start files for diagnosis.
             shutil.rmtree(copy)
             inventory.unlink()
         return True

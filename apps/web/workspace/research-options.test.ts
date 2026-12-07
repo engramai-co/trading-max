@@ -79,7 +79,6 @@ describe("option charts read through the reading card", () => {
       expect(line.lineStyle?.type).not.toBe("solid");
     }
     expect(new Set(series.map((line) => line.color + "|" + JSON.stringify(line.lineStyle?.type))).size).toBe(series.length);
-    // One zero line for the chart.
     expect(series.filter((line) => line.markLine).length).toBe(1);
   });
 

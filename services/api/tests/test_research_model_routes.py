@@ -247,7 +247,6 @@ def test_valuation_preview_prices_held_securities_at_the_broker_price(tmp_path):
         assert held["basis"]["spotAsOf"] == "2026-11-04T15:50:01Z"
         base = held["scenarios"]["base"]
         assert base["upside"] == pytest.approx(base["value"] / 20.0 - 1)
-        # A broker price in another currency never replaces the quote.
         position["currency"] = "GBP"
         other = client.get("/v1/research/TEST/valuation-preview").json()
         assert other["basis"]["spot"] == 25
@@ -255,24 +254,18 @@ def test_valuation_preview_prices_held_securities_at_the_broker_price(tmp_path):
         positions.clear()
         quoted = client.get("/v1/research/TEST/valuation-preview").json()
         assert quoted["basis"]["spotSource"] == "quote"
-        # Broker refreshes keep the data version, so edits in progress stay valid.
         assert quoted["basis"]["dataVersion"] == held["basis"]["dataVersion"]
 
 
 @pytest.mark.parametrize(
     ("symbol", "unit", "lines", "spot"),
     [
-        # The same listing: the broker price.
         ("TEST", "USD", [("TEST_US_EQ", 20.0, "USD")], 20.0),
-        # London pence: the broker line is in pounds, like the research quote.
         ("TEST.L", "GBp", [("TESTl_EQ", 2000.0, "GBX")], 20.0),
         ("TEST.L", "USD", [("TESTl_EQ", 20.0, "USD")], 20.0),
-        # The same currency on another listing: the research quote.
         ("TEST", "USD", [("TESTl_EQ", 20.0, "USD")], 25.0),
         ("TEST.L", "USD", [("TEST_US_EQ", 20.0, "USD")], 25.0),
-        # Several lines under one ticker: none stands for the quote's listing.
         ("TEST", "USD", [("TEST_US_EQ", 20.0, "USD"), ("TESTl_EQ", 21.0, "USD")], 25.0),
-        # An unknown line: the listing cannot be confirmed.
         ("TEST", "USD", [("", 20.0, "USD")], 25.0),
     ],
 )
@@ -413,7 +406,6 @@ def test_published_preview_client_and_family_aware_opt_in(tmp_path, case):
         if case == "ordinary":
             assert old.status_code == 200
             legacy = old.json()
-            # The published client reads all three inputs and formats numeric worksheet fields.
             inputs = {key: legacy["scenarios"][key]["inputs"] for key in ("bear", "base", "bull")}
             for scenario in legacy["scenarios"].values():
                 for year in scenario["years"]:
@@ -423,7 +415,6 @@ def test_published_preview_client_and_family_aware_opt_in(tmp_path, case):
                     )
             posted = client.post("/v1" + path, json={"scenarios": inputs})
             assert posted.status_code == 200
-            # Frozen response contract published at 3d152ecb.
             contract = json.loads(
                 (Path(__file__).parent / "fixtures/valuation-preview-v1-schema.json").read_text()
             )

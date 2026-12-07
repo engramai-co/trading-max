@@ -54,7 +54,7 @@ describe("short-range timestamps", () => {
   it("keeps days on real calendar boundaries over a daylight-saving transition", () => {
     const categories = Array.from({ length: 3 * 144 }, (_, i) => new Date(Date.UTC(2026, 9, 23, 23, i * 10)).toISOString());
     const plan = timelineLabels(categories, { ...display, clock: false });
-    expect(plan.ticks(8)).toEqual([0, 144, 294]); // The middle London day has 25 hours.
+    expect(plan.ticks(8)).toEqual([0, 144, 294]);
     const repeatedHour = timelineLabels(categories.slice(144, 294), display);
     const labels = repeatedHour.ticks(30).map(repeatedHour.label);
     expect(labels.filter((label) => label === "01:00")).toHaveLength(1);

@@ -1,15 +1,3 @@
-/**
- * Guards the bilingual contract.
- *
- * Chinese copy is allowed in the following shapes:
- *   - `t("中文", "English")` pairs of string literals,
- *   - `<Localized zh=... en=...>` blocks for rich text,
- *   - the Chinese branch of a bilingual `zh ? ... : ...` or `locale === "zh" ? ... : ...` ternary,
- *   - bilingual string-pair arrays (`["中文", "English"]` or extended rows).
- *
- * Anything else means a string would render as Chinese even when the user has
- * selected English, so this test fails and points at the file.
- */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
@@ -35,14 +23,12 @@ function walk(directory: string): string[] {
   return entries;
 }
 
-/** Replace a match with blanks while preserving line structure. */
 const KEEP_NEWLINES = (match: string) => match.replace(/[^\n]/g, " ");
 
 function isQuote(ch: string) {
   return ch === '"' || ch === "'" || ch === "`";
 }
 
-/** Split an array body on top-level commas, keeping strings intact. */
 function splitTopLevel(body: string): string[] {
   const parts: string[] = [];
   let depth = 0;
@@ -82,12 +68,6 @@ function splitTopLevel(body: string): string[] {
   return parts;
 }
 
-/**
- * True when the array body is a mixed-language string list (every element is
- * a string literal, and at least one entry contains Hanzi while another
- * contains none). A Chinese-only array is not a translation pair and is
- * therefore still reported.
- */
 function isMixedBilingualPair(body: string): boolean {
   const elements = splitTopLevel(body)
     .map((part) => part.trim())
@@ -105,7 +85,6 @@ function isMixedBilingualPair(body: string): boolean {
   );
 }
 
-/** Blank out mixed `["中文", "English"]` arrays, including multi-line ones. */
 function stripMixedArrays(source: string): string {
   const out: string[] = [];
   let i = 0;
@@ -178,7 +157,6 @@ function isCopyString(node: ts.Expression): boolean {
   return ts.isStringLiteralLike(node) || ts.isTemplateExpression(node);
 }
 
-/** Strip the constructs that are allowed to carry Chinese. */
 function stripAllowed(source: string): string {
   const parsed = ts.createSourceFile(
     "copy.tsx",
@@ -211,7 +189,6 @@ function stripAllowed(source: string): string {
         (ts.isObjectLiteralExpression(node.whenTrue) &&
           ts.isObjectLiteralExpression(node.whenFalse)))
     ) {
-      // Keep the English branch in the scan, even for templates and copy objects.
       spans.push([node.whenTrue.getStart(parsed), node.whenTrue.end]);
       visit(node.whenFalse);
       return;
@@ -222,30 +199,24 @@ function stripAllowed(source: string): string {
   let s = source;
   for (const [start, end] of spans.sort((a, b) => b[0] - a[0]))
     s = s.slice(0, start) + KEEP_NEWLINES(s.slice(start, end)) + s.slice(end);
-  // Comments are never UI copy; keep line structure for clear reports.
   s = s.replace(/\/\*[\s\S]*?\*\//g, KEEP_NEWLINES);
   s = s.replace(/(^|\n)\s*\/\/[^\n]*/g, "$1");
-  // Language controls name the target language in that language, even in English.
   s = s.replace(/中\s*文\s*<\/button>/g, "</button>");
   s = s.replace(
     /\{\s*value:\s*"zh"\s+as\s+const,\s*label:\s*"中文",\s*lang:\s*"zh-CN",\s*action:\s*"切换到中文"\s*\}/g,
     KEEP_NEWLINES,
   );
-  // <Localized zh="..." en="..." /> and multi-line variants
   s = s.replace(/<Localized\b[\s\S]*?\/>/g, KEEP_NEWLINES);
   s = s.replace(/<Localized\b[\s\S]*?<\/Localized\s*>/g, KEEP_NEWLINES);
-  // zh= / zh: entries inside localized objects and props
   s = s.replace(
     /\bzh\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`)/g,
     KEEP_NEWLINES,
   );
   s = s.replace(/\bzh\s*=\s*\{[\s\S]*?\}/g, KEEP_NEWLINES);
-  // statusCopy = { zh: { ... }, en: { ... } } paired objects
   s = s.replace(
     /\bzh\s*:\s*\{((?:[^{}]|\{[^{}]*\})*)\}\s*,?\s*en\s*:\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g,
     KEEP_NEWLINES,
   );
-  // ["中文", "English"] mixed-language translation arrays.
   return stripMixedArrays(s);
 }
 

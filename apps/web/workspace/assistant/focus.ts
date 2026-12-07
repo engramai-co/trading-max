@@ -7,7 +7,6 @@ export function canFocusAssistantControl(control: HTMLElement | null | undefined
     control.getClientRects().length && getComputedStyle(control).visibility === "visible");
 }
 
-/** Restore a remembered control without moving the workspace or History scroll position. */
 export function focusAssistantControl(...candidates: (HTMLElement | null | undefined)[]) {
   for (const control of candidates) {
     if (!canFocusAssistantControl(control)) continue;

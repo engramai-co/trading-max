@@ -137,7 +137,6 @@ function statementPeriod(result: Preview, data: ResearchLensSnapshot, t: ReturnT
   return [label, end, result.basis.currency].filter(Boolean).join(" · ");
 }
 
-/** The sector templates' published names (the API's profile labels). */
 const sectorTemplates: Record<string, readonly [string, string]> = {
   semiconductors: ["半导体", "Semiconductors"],
   software: ["软件", "Software"],
@@ -148,7 +147,6 @@ const sectorTemplates: Record<string, readonly [string, string]> = {
   default: ["通用", "General"],
 };
 
-/** Where a model's starting assumptions come from. */
 function assumptionSource(initial: Preview, t: ReturnType<typeof useCopy>) {
   return initial.defaultSource === "saved-model"
     ? t("上次保存的模型", "Last saved model")
@@ -175,7 +173,6 @@ export function ValuationWorkbench({
   const client = useQueryClient();
   const [family, setFamily] = useState<Preview["basis"]["family"]>();
   const query = useQuery(valuationDefaultsQuery(data, price, family));
-  // Once this research has a preview, a failed refresh keeps it and its editor.
   const loaded = useQuery(loadedValuationQuery(data, family));
   const state = workbenchState(query, loaded.data);
   const [dirty, setDirty] = useState(false);
@@ -187,13 +184,10 @@ export function ValuationWorkbench({
     ? retained : undefined;
   const [reading, setReading] = useState<ModelReading>();
   const reverseOnly = preview?.reverseMetric === "year-five-revenue";
-  // Keep the previous layout while a new family loads, so its selector stays in view.
-  // Only the requested family's values and controls are available to the reader.
   const switching = !preview && state.view === "pending" && retained?.basis.ticker === data.ticker;
   const model = preview ?? (switching ? retained : undefined);
   const editor = model?.reverseMetric === "year-five-revenue" ? undefined : model;
   const methodology = editor && modelMethodology(editor, t);
-  // The source stays in view beside the assumptions; per-field sources remain in their detail.
   const template = editor?.defaultSource === "sector-template"
     ? sectorTemplates[str(data.valuation?.assumptions?.profile)] : undefined;
   const source = editor && [assumptionSource(editor, t), template && t(...template)].filter(Boolean).join(" · ");
@@ -207,7 +201,6 @@ export function ValuationWorkbench({
       if ("selectorTop" in saved) {
         window.scrollBy({ top: input.getBoundingClientRect().top - saved.selectorTop, behavior: "instant" });
       } else {
-        // WebKit can clamp the reader's scroll position while replacing the results.
         window.scrollTo({ top: saved.scrollY, behavior: "instant" });
       }
     }
@@ -241,8 +234,6 @@ export function ValuationWorkbench({
         const choice = value as Preview["basis"]["family"];
         if (choice === family) return;
         if (choice === preview?.basis.family) {
-          // Confirming the displayed family keeps the current basis and editor. Future
-          // refreshes use the explicit family and the original preview's freshness.
           if (query.data?.basis.family === choice && !query.isError && !query.isPlaceholderData) {
             client.setQueryData(valuationDefaultsQuery(data, price, choice).queryKey,
               {...query.data, familySelection:"override"}, {updatedAt:query.dataUpdatedAt});
@@ -267,7 +258,6 @@ export function ValuationWorkbench({
   }, [enabled]);
   const draftModule = enabled ? module : null;
   const [draftAction, setDraftAction] = useState<HTMLSpanElement | null>(null);
-  // Comparing a saved version with new evidence is deterministic: it needs no MaxAI consent.
   const [evidenceAction, setEvidenceAction] = useState<HTMLSpanElement | null>(null);
   const block = reason ?? (preview && reverseDraftBlock(preview));
 
@@ -369,7 +359,6 @@ function ModelEditor({
   draftAction: HTMLSpanElement | null;
   draftModule: DraftModule | null;
   defaultBlock: string | null;
-  /** The header slot for comparing the saved version this editor opened with new evidence. */
   evidenceAction: HTMLSpanElement | null;
   output: HTMLDivElement | null;
   referencePanel: HTMLDivElement | null;
@@ -383,9 +372,7 @@ function ModelEditor({
   onDirty: (dirty: boolean) => void;
   data: ResearchLensSnapshot;
   revision?: string | null;
-  /** The default preview is being refetched, as after a broker refresh. */
   refreshing: boolean;
-  /** Offered when that refetch failed; the last preview stays meanwhile. */
   onRetry?: () => void;
 }) {
   const t = useCopy();
@@ -399,28 +386,23 @@ function ModelEditor({
       : 5
     : initial.horizon;
   const [inputs, setInputs] = useState<Scenarios>(() => initialValues(initial, recovered).inputs);
-  // Locked assumptions stay as saved until the reader unlocks them; MaxAI never proposes them.
   const openedLocks = initial.savedModel?.lockedInputs ?? [];
   const [locked, setLocked] = useState<LockedInput[]>(() => sortedLocks(openedLocks));
   const lockKey = JSON.stringify(sortedLocks(locked));
   const isLocked = (scenario: string, key: keyof ScenarioInput) =>
     locked.some((lock) => lock.scenario === scenario && inputKey[lock.field] === key);
-  // A version saved here becomes the one new evidence is compared with, without reloading the editor.
   const [savedHere, setSavedHere] = useState<NonNullable<Preview["savedModel"]>>();
   const savedModel = savedHere ?? initial.savedModel;
-  // A link to a saved version's new evidence opens the review once, without a history entry.
   const [reviewOpen, setReviewOpen] = useState(() => Boolean(initial.savedModel) && params.get("evidence") === "open");
   const focusReview = useRef(reviewOpen);
   useEffect(() => {
     if (params.get("evidence")) replaceRoute({ evidence: null });
   }, [params, replaceRoute]);
   const evidenceToggle = useRef<HTMLButtonElement>(null);
-  // A notice belongs to the version the editor opened from; opening its evidence settles it.
   const notice = useEvidenceNotice(initial.basis.ticker);
   const unopened = notice && savedModel && notice.modelId === savedModel.id ? notice : undefined;
   const settle = useEvidenceSeen();
   const settled = useRef("");
-  // The review loads on first use, so it adds nothing to the research page's first paint.
   const [evidence, setEvidence] = useState<EvidenceModule | null>(null);
   const loadEvidence = () => {
     if (!evidence) void import("./valuation-maintenance").then((module) => setEvidence(() => module));
@@ -577,20 +559,14 @@ function ModelEditor({
     onDirty(dirty);
     return () => onDirty(false);
   }, [dirty, onDirty]);
-  // The comparison follows the publication this page shows, so one reopened after a new
-  // publication is made again.
   const reviewQuery = valuationMaintenanceQuery(initial, savedModel?.id, debounced, locked, publication,
     reviewOpen && !invalidInput);
   const review = useQuery(reviewQuery);
-  // Only evidence a settled comparison shows is settled: never a placeholder kept from
-  // earlier inputs, one being made again, nor evidence a newer notice names that it does not.
   const shown = reviewOpen && !review.isPlaceholderData && !review.isFetching
     ? shownEvidence(unopened, review.data) : undefined;
   const toggleReview = () => {
     loadEvidence();
     focusReview.current = !reviewOpen;
-    // A notice can name evidence of a publication this page has not loaded yet. A comparison
-    // made before it does not show that evidence, so opening it compares again.
     if (!reviewOpen && !invalidInput && !review.isPlaceholderData && predatesNotice(review.data, unopened)) {
       void client.resetQueries({ queryKey: reviewQuery.queryKey, exact: true });
     }
@@ -672,7 +648,6 @@ function ModelEditor({
     actions.current?.reset();
     save.reset();
   }
-  // Keep the deterministic editor mounted when Settings withdraws consent.
   if (!draftModule && drafting !== emptyReview) {
     if (draft) {
       const manual = unstageAccepted();
@@ -766,7 +741,6 @@ function ModelEditor({
         </span>}
       </>, evidenceAction)}
       {draftAction && createPortal(<>
-        {/* Reserve both translated captions before either can appear. */}
         <span className="mx-valuation-draft-reservation invisible hidden
           [@container_research-reading_(min-width:921px)]:grid [@container_research-reading_(min-width:921px)]:[&>*]:[grid-area:1/1]" aria-hidden="true">
           {[cancelDraftLabel, discardDraftLabel].map(label => (
@@ -993,7 +967,6 @@ function ModelEditor({
               const lockMark = fieldLocked && <><Lock className="mx-lock-mark ms-[4px] inline text-muted-foreground align-[-1px]" size={16} aria-hidden="true" />
                 <span className="sr-only">{t("已锁定", "Locked")}</span></>;
               return field.key === activeField ? (
-                // The selected row is the input; its label names the field once.
                 <div key={field.key} className="mx-assumption-edit flex flex-wrap items-center justify-between gap-x-mx-xs gap-y-[4px]
                     rounded-(--radius-heat-tile) border border-border bg-muted py-[5px] pr-[5px] pl-mx-sm text-[12px]" data-locked={fieldLocked || undefined}>
                   <label className="[min-inline-size:0] me-auto wrap-anywhere" id={"assumption-label-" + field.key} htmlFor={"assumption-" + field.key}>{field.label}</label>
@@ -1036,7 +1009,6 @@ function ModelEditor({
                     {fieldLocked ? <Lock size={16} aria-hidden="true" /> : <LockOpen size={16} aria-hidden="true" />}
                   </Button>
                   <div className="mx-assumption-feedback basis-full empty:absolute empty:[inline-size:1px] empty:[block-size:1px] empty:overflow-hidden" aria-live="polite">
-                    {/* Reserve the wrapped feedback while editing so blur cannot move a pointer target. */}
                     {invalidInput && <FieldError
                       key={showInputError ? "error" : "space"}
                       id={showInputError ? "assumption-error" : undefined}

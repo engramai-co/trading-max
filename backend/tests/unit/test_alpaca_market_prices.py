@@ -253,8 +253,6 @@ def test_processes_share_one_rolling_limit(tmp_path):
     path = tmp_path / "budget.json"
     done = context.Queue()
     start = context.Event()
-    # Make the second process enter with quota already used by the first. A
-    # real second process must observe the persisted entries, even after exit.
     processes = [
         context.Process(target=_reserve_in_process, args=(path, start, done)) for _ in range(2)
     ]

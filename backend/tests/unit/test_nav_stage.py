@@ -323,9 +323,7 @@ def _publish_values(artifacts, snapshots, key_pattern, times):
 @pytest.mark.parametrize(
     "times",
     [
-        # Snapshots synced one after another, far apart after slow exports.
         ("2026-08-02T20:00:01Z", "2026-08-02T20:16:01Z"),
-        # Snapshots older than the live points collected during the refresh.
         ("2026-08-02T19:40:01Z", "2026-08-02T19:40:05Z"),
     ],
 )
@@ -468,14 +466,12 @@ def test_account_nav_stage_append_and_rebuild_preserve_broker_total_and_residual
     }
     run_for(base_account)
 
-    # Same-day mark-only append path: total advances to 110.03 with unchanged cash/positions.
     appended_last = run_for(
         {**base_account, "fetched_at": "2026-01-06T20:00:00Z", "total_value_gbp": "110.03"}
     )
     assert appended_last["SyntheticNAVGBP"] == "110.03000000"
     assert appended_last["BrokerResidualGBP"] == "0.03000000"
 
-    # Force a rebuild of the exact same retained data by advancing producer_version requirement.
     latest = snapshots.latest()
     assert latest is not None
     stale_refs = [
@@ -589,7 +585,6 @@ def test_real_v6_migration_preserves_ordinary_rows_and_adjusts_only_proven_pie_r
             encoding="utf-8",
         )
 
-    # Proven 1.31.1 Pie snapshot on invest for 2026-01-09 (totalValue omits inPies=0.03).
     invest_snaps = state_root / "trading212" / "invest" / "snapshots"
     invest_snaps.mkdir(parents=True, exist_ok=True)
     (invest_snaps / "snapshot_20260109T200000Z.json").write_text(
@@ -610,7 +605,6 @@ def test_real_v6_migration_preserves_ordinary_rows_and_adjusts_only_proven_pie_r
         ),
         encoding="utf-8",
     )
-    # Ordinary snapshot on invest for 2026-01-07 (no pie cash; real +3p discrepancy).
     (invest_snaps / "snapshot_20260107T200000Z.json").write_text(
         json.dumps(
             {
@@ -626,7 +620,6 @@ def test_real_v6_migration_preserves_ordinary_rows_and_adjusts_only_proven_pie_r
         encoding="utf-8",
     )
 
-    # Real 1.97.2 (nav-v6) 12-column CSVs without BrokerResidualGBP.
     v6_header = (
         "Date,CashGBP,MarketValueGBP,SyntheticNAVGBP,ExternalFlowGBP,"
         "WeightedExternalFlowGBP,DailyReturn,TWRWealth,Drawdown,"
@@ -710,25 +703,21 @@ def test_real_v6_migration_preserves_ordinary_rows_and_adjusts_only_proven_pie_r
         )
     }
 
-    # Historical ordinary v6 row keeps reported cash and real +0.03 residual.
     assert rows_a["2026-01-07"]["CashGBP"] == "50.00000000"
     assert rows_a["2026-01-07"]["MarketValueGBP"] == "60.00000000"
     assert rows_a["2026-01-07"]["SyntheticNAVGBP"] == "110.03000000"
     assert rows_a["2026-01-07"]["BrokerResidualGBP"] == "0.03000000"
 
-    # Proven 1.31.1 Pie historical row adjusts cash from 50.03 -> 50.00 and residual -> 0.00.
     assert rows_a["2026-01-09"]["CashGBP"] == "50.00000000"
     assert rows_a["2026-01-09"]["MarketValueGBP"] == "63.00000000"
     assert rows_a["2026-01-09"]["SyntheticNAVGBP"] == "113.00000000"
     assert rows_a["2026-01-09"]["BrokerResidualGBP"] == "0.00000000"
 
-    # Unprovenanced v6 negative-residual row keeps reported cash and negative residual.
     assert rows_b["2026-01-08"]["CashGBP"] == "1.05000000"
     assert rows_b["2026-01-08"]["MarketValueGBP"] == "8.97000000"
     assert rows_b["2026-01-08"]["SyntheticNAVGBP"] == "10.00000000"
     assert rows_b["2026-01-08"]["BrokerResidualGBP"] == "-0.02000000"
 
-    # New terminal date also preserves broker total and residual.
     assert rows_a["2026-01-12"]["SyntheticNAVGBP"] == "110.03000000"
     assert rows_a["2026-01-12"]["BrokerResidualGBP"] == "0.03000000"
 
@@ -807,18 +796,15 @@ def test_account_nav_stage_high_precision_append_and_cross_day_rebuild_closed_lo
     metrics_payload = account_snapshot_metrics("invest", snap).model_dump(
         mode="json", by_alias=False
     )
-    # Mark-only same-day append path writes lossless high-precision Decimal cells.
     appended = run_for(metrics_payload)
     assert appended["2026-01-06"]["CashGBP"] == "40.050012006"
     assert appended["2026-01-06"]["SyntheticNAVGBP"] == "100.00001200"
     assert appended["2026-01-06"]["BrokerResidualGBP"] == "-0.050000006"
 
-    # Cross-day rebuild (missing business day 2026-01-07 -> 2026-01-08) replays 2026-01-06 cleanly.
     rebuilt_cross_day = run_for({**base, "fetched_at": "2026-01-08T20:00:00Z"})
     assert rebuilt_cross_day["2026-01-06"]["CashGBP"] == "40.050012006"
     assert rebuilt_cross_day["2026-01-06"]["BrokerResidualGBP"] == "-0.050000006"
 
-    # Force second rebuild via nav-v6 version mismatch.
     latest = snapshots.latest()
     assert latest is not None
     stale_refs = [
@@ -893,7 +879,6 @@ def test_account_nav_stage_attempts_second_account_on_missing_export_and_fx_time
         )
     assert missing_exc.value.code == "account.nav_reconstruction_failed"
 
-    # Now restore valid exports for both accounts and inject a GBPUSD=X TimeoutError.
     for profile in ("invest", "isa"):
         exports_dir = state_root / "trading212" / profile / "exports"
         exports_dir.mkdir(parents=True, exist_ok=True)
@@ -931,7 +916,6 @@ def test_account_nav_stage_attempts_second_account_on_missing_export_and_fx_time
     assert timeout_exc.value.code == "account.nav_reconstruction_failed"
     assert len(fx_calls) == 2
 
-    # Control/cancellation/queue errors must not be swallowed or converted to StageExecutionError.
     for control_exc in (
         WorkerShutdown("stop"),
         PublicationCancelled("cancel"),
@@ -953,8 +937,6 @@ def test_account_nav_stage_attempts_second_account_on_missing_export_and_fx_time
                 )
             )
 
-    # Verify DurableWorker records account.nav_reconstruction_failed (never stage.unhandled)
-    # and preserves WorkerShutdown release / PublicationCancelled cancellation semantics.
     from trading_max.application.stages import StageRegistry, StageResult
     from trading_max.domain import JobStatus
     from trading_max.infrastructure import SqliteDatabase, SqliteJobQueue
@@ -1050,7 +1032,6 @@ def test_v6_migration_prefers_broker_original_over_coexisting_legacy_metrics_and
 
     invest_snaps = state_root / "trading212" / "invest" / "snapshots"
     invest_snaps.mkdir(parents=True, exist_ok=True)
-    # 2026-01-06 broker original (total 110.03) whose v6 reconstruction wrote 110.00.
     (invest_snaps / "snapshot_20260106T200000Z.json").write_text(
         json.dumps(
             {
@@ -1065,7 +1046,6 @@ def test_v6_migration_prefers_broker_original_over_coexisting_legacy_metrics_and
         ),
         encoding="utf-8",
     )
-    # 2026-01-09 broker original on disk for v1.31.1 Pie row (inPies=0.03 omitted from totalValue).
     (invest_snaps / "snapshot_20260109T200000Z.json").write_text(
         json.dumps(
             {
@@ -1088,7 +1068,6 @@ def test_v6_migration_prefers_broker_original_over_coexisting_legacy_metrics_and
     artifacts = ContentAddressedArtifactStore(state_root / "artifacts")
     snapshots = SnapshotStore(state_root, artifacts=artifacts)
 
-    # Coexisting legacy v1.31.1 account/invest.json (50.03/63/113) published on 2026-01-09.
     legacy_invest_metrics = artifacts.put_json(
         key="account/invest.json",
         as_of="2026-01-09",
@@ -1106,8 +1085,6 @@ def test_v6_migration_prefers_broker_original_over_coexisting_legacy_metrics_and
         artifacts=[legacy_invest_metrics],
     )
 
-    # On ISA, NO on-disk snapshot exists for 2026-01-08: both raw/trading212/isa.json and legacy
-    # v1.31.1 account/isa.json coexist inside the same SnapshotStore manifest.
     raw_isa_artifact = artifacts.put_json(
         key="raw/trading212/isa.json",
         as_of="2026-01-08",
@@ -1235,26 +1212,21 @@ def test_v6_migration_prefers_broker_original_over_coexisting_legacy_metrics_and
         )
     }
 
-    # Both accounts needed fallback (invest 01-07, isa 01-08), yet manifests were streamed once total.
     assert collect_calls == 1
 
-    # 2026-01-06 v6-overwritten 110.00 is restored to 110.03 with +0.03 residual.
     assert rows_a["2026-01-06"]["CashGBP"] == "50.00000000"
     assert rows_a["2026-01-06"]["MarketValueGBP"] == "60.00000000"
     assert rows_a["2026-01-06"]["SyntheticNAVGBP"] == "110.03000000"
     assert rows_a["2026-01-06"]["BrokerResidualGBP"] == "0.03000000"
 
-    # 2026-01-07 has no evidence -> stays 110.00 / 0.00.
     assert rows_a["2026-01-07"]["SyntheticNAVGBP"] == "110.00000000"
     assert rows_a["2026-01-07"]["BrokerResidualGBP"] == "0.00000000"
 
-    # 2026-01-09 on invest: on-disk broker original beats coexisting legacy account/invest.json.
     assert rows_a["2026-01-09"]["CashGBP"] == "50.00000000"
     assert rows_a["2026-01-09"]["MarketValueGBP"] == "63.00000000"
     assert rows_a["2026-01-09"]["SyntheticNAVGBP"] == "113.00000000"
     assert rows_a["2026-01-09"]["BrokerResidualGBP"] == "0.00000000"
 
-    # 2026-01-08 on isa: SnapshotStore raw/trading212/isa.json beats coexisting account/isa.json.
     assert rows_b["2026-01-08"]["CashGBP"] == "50.00000000"
     assert rows_b["2026-01-08"]["MarketValueGBP"] == "63.00000000"
     assert rows_b["2026-01-08"]["SyntheticNAVGBP"] == "113.00000000"
@@ -1284,7 +1256,6 @@ def test_v6_migration_streams_manifests_lazily_and_deduplicates_artifact_reads(
     artifacts = ContentAddressedArtifactStore(state_root / "artifacts")
     snapshots = SnapshotStore(state_root, artifacts=artifacts)
 
-    # Seed 60 unrelated historical manifests with 80 unrelated refs each.
     filler_refs = [
         artifacts.put_json(key=f"research/item_{i}.json", payload={"i": i}, as_of="2025-11-01").ref
         for i in range(80)
@@ -1298,8 +1269,6 @@ def test_v6_migration_streams_manifests_lazily_and_deduplicates_artifact_reads(
             artifacts=filler_refs,
         )
 
-    # Publish 20 manifests all referencing the SAME raw + metrics artifacts for 2026-01-09,
-    # plus 20 references to a metrics-only artifact for 2026-01-06 (v6-overwritten 110.00 -> 110.03).
     raw_0109 = artifacts.put_json(
         key="raw/trading212/invest.json",
         as_of="2026-01-09",
@@ -1366,8 +1335,6 @@ def test_v6_migration_streams_manifests_lazily_and_deduplicates_artifact_reads(
         ],
     )
 
-    # Part 1a: When local on-disk raw snapshot confirms the retained row unchanged,
-    # SnapshotStore manifests are NEVER scanned, and unrelated same-day intraday files are skipped.
     snaps_dir = state_root / "trading212" / "invest" / "snapshots"
     snaps_dir.mkdir(parents=True, exist_ok=True)
     local_0107 = snaps_dir / "snapshot_20260107T200000Z.json"
@@ -1494,9 +1461,6 @@ def test_v6_migration_streams_manifests_lazily_and_deduplicates_artifact_reads(
     assert unchanged_rows["2026-01-07"]["SyntheticNAVGBP"] == "110.03000000"
     assert unchanged_rows["2026-01-07"]["BrokerResidualGBP"] == "0.03000000"
 
-    # Part 1b: When local on-disk raw snapshot proposes modifying a retained amount (Pie 50.03 -> 50.00),
-    # peer raw originals in manifests are verified via a single streaming pass with deduplicated reads,
-    # unrelated intraday disk files are still skipped, and derived metrics are never read.
     v6_invest_local_modify = (
         v6_header
         + "2026-01-09,50.03000000,63.00000000,113.00000000,0.00000000,0.00000000,0.000000000000,1.000000000000,0.000000000000,broker_native,2026-01-09T20:00:00+00:00,eligible\n"
@@ -1538,9 +1502,6 @@ def test_v6_migration_streams_manifests_lazily_and_deduplicates_artifact_reads(
     assert local_rows["2026-01-09"]["CashGBP"] == "50.00000000"
     assert local_rows["2026-01-09"]["BrokerResidualGBP"] == "0.00000000"
 
-    # Part 2: Remove local file and include both 2026-01-06 (metrics-only) and 2026-01-09 (raw+metrics).
-    # Verify single streaming manifest pass, deduplicated single get_json per unique artifact, and
-    # raw-over-metrics short-circuiting (metrics_0109 is never read because raw_0109 resolves 2026-01-09).
     local_0109.unlink()
     v6_invest_fallback = (
         v6_header
@@ -1718,9 +1679,6 @@ def test_v6_migration_storage_layout_and_duplicate_copies_are_invariant(tmp_path
             )
         }
 
-    # Case 1: Legacy v6 row WITHOUT ObservedAt (50/60/110.00) with the {19:00 -> 110.00, 20:00 -> 110.03}
-    # pair placed on disk, in archive, split across tiers, with extra copies, or with only 20:00 present.
-    # All layouts must agree on 110.00 / 0.00 / 0.000000000000 (eligible).
     v6_missing_obs = (
         v6_header
         + "2026-01-06,50.00000000,60.00000000,110.00000000,0.00000000,0.00000000,0.000000000000,1.100000000000,0.000000000000,broker_native,,eligible\n"
@@ -1775,9 +1733,6 @@ def test_v6_migration_storage_layout_and_duplicate_copies_are_invariant(tmp_path
         assert row["DailyReturn"] == "0.000000000000", layout_name
         assert row["PerformanceStatus"] == "eligible", layout_name
 
-    # Case 2: Timestamped v6 row (ObservedAt=2026-01-06T20:00:00+00:00) with two conflicting
-    # same-second originals (110.00 vs 110.03) across disk, archive, split tiers, and extra copies.
-    # All layouts must merge peer raw originals and preserve 110.00 / 0.00 / 0.000000000000.
     v6_timestamped = (
         v6_header
         + "2026-01-06,50.00000000,60.00000000,110.00000000,0.00000000,0.00000000,0.000000000000,1.100000000000,0.000000000000,broker_native,2026-01-06T20:00:00+00:00,eligible\n"
@@ -1814,10 +1769,6 @@ def test_v6_migration_storage_layout_and_duplicate_copies_are_invariant(tmp_path
         assert row["DailyReturn"] == "0.000000000000", layout_name
         assert row["PerformanceStatus"] == "eligible", layout_name
 
-    # Case 3: Uniquely provenanced timestamped rows (2026-01-06 v6-overwritten 110.00 -> 110.03
-    # alongside unrelated 19:00 original, plus 2026-01-09 Pie 50.03 -> 50.00) remain identical
-    # across disk, archive, split tiers, and extra duplicate identical copies — preserving
-    # 110.03, +0.03 residual, and exact 0.02727% (0.000272727273) daily return.
     v6_proven = (
         v6_header
         + "2026-01-06,50.00000000,60.00000000,110.00000000,0.00000000,0.00000000,0.000000000000,1.100000000000,0.000000000000,broker_native,2026-01-06T20:00:00+00:00,eligible\n"
@@ -1996,8 +1947,6 @@ def test_v6_migration_archive_scan_permission_error_keeps_existing_value_and_rec
         ).ref
         return state_root, artifacts, snapshots, (selection_ref, current_invest)
 
-    # 1. Reviewer counterexample: split same-second conflict (110.03 on disk, 110.00 in archive).
-    # Fault-free baseline output.
     baseline_root, base_artifacts, base_snapshots, base_refs = build_state(
         "split-baseline", include_disk_conflict=True, archive_total="110.00"
     )
@@ -2017,7 +1966,6 @@ def test_v6_migration_archive_scan_permission_error_keeps_existing_value_and_rec
         ).artifact_id
     ).path.read_bytes()
 
-    # Injected single PermissionError on archive scan keeps existing 110.00 v6 snapshot and reports account A.
     fault_root, fault_artifacts, fault_snapshots, fault_refs = build_state(
         "split-fault", include_disk_conflict=True, archive_total="110.00"
     )
@@ -2063,7 +2011,6 @@ def test_v6_migration_archive_scan_permission_error_keeps_existing_value_and_rec
     }
     assert kept_rows["2026-01-06"]["SyntheticNAVGBP"] == "110.00000000"
 
-    # Next run without the fault recovers and matches the fault-free output byte-for-byte.
     recovered_res = fault_stage.run(
         StageContext(
             job_id="split-recover",
@@ -2085,8 +2032,6 @@ def test_v6_migration_archive_scan_permission_error_keeps_existing_value_and_rec
     assert recovered_row["DailyReturn"] == "0.000000000000"
     assert recovered_row["PerformanceStatus"] == "eligible"
 
-    # 2. Archive-only correction (v6 110.00, archive 110.03): fail-then-recover via DurableWorker
-    # must NOT lock in 110.00 and must match fault-free 110.03 / +0.03 / 0.000272727273 on retry.
     arch_base_root, arch_base_artifacts, arch_base_snapshots, arch_base_refs = build_state(
         "arch-baseline", include_disk_conflict=False, archive_total="110.03"
     )
@@ -2310,7 +2255,6 @@ def test_v6_migration_archive_scan_leaves_dates_unindexed_isolates_accounts_and_
         artifacts=[v6_a_ref, v6_b_ref],
     )
 
-    # 1. Direct lookup verification: failed scan leaves dates un-indexed; empty scan indexes them.
     lookup = _HistoricalObservationLookup(
         artifacts=artifacts,
         snapshots=snapshots,
@@ -2332,7 +2276,6 @@ def test_v6_migration_archive_scan_leaves_dates_unindexed_isolates_accounts_and_
     assert lookup._manifest_index is None
     assert lookup._indexed_dates_by_key == {}
 
-    # Retry succeeds and marks those dates indexed (so a repeat call does not re-scan).
     collect_count = 0
     orig_collect = snapshots.collect_artifact_ids
 
@@ -2345,15 +2288,12 @@ def test_v6_migration_archive_scan_leaves_dates_unindexed_isolates_accounts_and_
         patch.setattr(snapshots, "collect_artifact_ids", spy_collect)
         lookup.prepare_fallback("invest", frozenset({date(2026, 1, 6)}))
         lookup.prepare_fallback("invest", frozenset({date(2026, 1, 6)}))
-        # Empty-match scan for a date with no artifacts still marks that date indexed.
         lookup.prepare_fallback("invest", frozenset({date(2026, 1, 5)}))
         lookup.prepare_fallback("invest", frozenset({date(2026, 1, 5)}))
     assert collect_count == 2
     assert len(lookup.fallback_raw_observations("invest", date(2026, 1, 6), None)) == 1
     assert lookup.fallback_raw_observations("invest", date(2026, 1, 5), None) == []
 
-    # 2. Multi-account stage isolation: one-shot PermissionError fails only account A,
-    # leaves B's dates un-indexed so B retries, and still blocks atomic publication.
     account_refs = tuple(
         artifacts.put_json(
             key=f"account/{profile}.json",
@@ -2401,7 +2341,6 @@ def test_v6_migration_archive_scan_leaves_dates_unindexed_isolates_accounts_and_
     assert "account A:" in str(one_failed.value)
     assert "account B:" not in str(one_failed.value)
 
-    # Persistent PermissionError reports BOTH affected accounts and preserves v6 snapshot.
     with monkeypatch.context() as patch:
         patch.setattr(
             snapshots,
@@ -2418,7 +2357,6 @@ def test_v6_migration_archive_scan_leaves_dates_unindexed_isolates_accounts_and_
             )
     assert both_failed.value.code == "account.nav_reconstruction_failed"
 
-    # Unreadable individual manifest.json or archived artifact file also fails closed and recovers.
     hist_manifest = next(
         p
         for p in (state_root / "snapshots").glob("*/manifest.json")
@@ -2448,7 +2386,6 @@ def test_v6_migration_archive_scan_leaves_dates_unindexed_isolates_accounts_and_
         assert file_err.value.code == "account.nav_reconstruction_failed"
         assert blocked_once is True
 
-    # 3. Cancellation and shutdown errors raised during archive scan propagate unchanged.
     for control_exc in (
         WorkerShutdown("stop"),
         PublicationCancelled("cancel"),
@@ -2493,7 +2430,6 @@ def test_v6_migration_chunked_and_packed_read_failures_preserve_v6_and_recover_a
         + "2026-01-06,50.00000000,60.00000000,110.00000000,0.00000000,0.00000000,0.000000000000,1.100000000000,0.000000000000,broker_native,2026-01-06T20:00:00+00:00,eligible\n"
     ).encode()
 
-    # >64 KiB synthetic broker positions list forces storage_mode="chunked" to emit real JSON chunks.
     large_positions = [
         {"ticker": f"POS{i:04d}", "quantity": "1.0", "note": "synthetic-broker-original"}
         for i in range(1100)
@@ -2671,9 +2607,6 @@ def test_v6_migration_chunked_and_packed_read_failures_preserve_v6_and_recover_a
             artifacts.get_json(flow_ref.artifact_id).payload,
         )
 
-    # 1. Reviewer chunked counterexamples (chmod 000 on real JSON chunk + 2026-01-22 recovery rebuild):
-    #    (a) split conflict (110.03 disk vs 110.00 chunked archive) -> keeps 110.00 / 0 / 0
-    #    (b) archive-only proof (no disk file vs 110.03 chunked archive) -> recovers 110.03 / +0.03 / 0.000272727273
     for case_name, include_disk, archive_total, exp_nav, exp_res, exp_ret in (
         ("chunk-conflict", True, "110.00", "110.00000000", "0.00000000", "0.000000000000"),
         (
@@ -2759,7 +2692,6 @@ def test_v6_migration_chunked_and_packed_read_failures_preserve_v6_and_recover_a
         finally:
             target_chunk.chmod(0o644)
 
-        # After restoring chunk permissions, cross-day rebuild on 2026-01-22 matches fault-free byte-for-byte.
         curr_0122 = current_account_ref(fault_artifacts, "2026-01-22T20:00:00Z")
         recovered_res = fault_stage.run(
             StageContext(
@@ -2780,8 +2712,6 @@ def test_v6_migration_chunked_and_packed_read_failures_preserve_v6_and_recover_a
         assert recovered_csv == base_csv
         assert recovered_flows == base_flows
 
-    # 2. Physical pack read paths (packed chunks + packed artifact envelope + missing pack index).
-    #    (a) Packed chunks: loose json-chunks packed into object-packs and unlinked; chmod 000 on .pack.
     p_root, p_artifacts, p_snapshots, p_sel, _p_arch_ref, p_chunks = build_chunked_state(
         "packed-chunks-fault", include_disk_conflict=False, archive_total="110.03"
     )
@@ -2815,7 +2745,6 @@ def test_v6_migration_chunked_and_packed_read_failures_preserve_v6_and_recover_a
     finally:
         p_pack.chmod(0o600)
 
-    # Also test missing object-packs/index.sqlite3 while sealed pack exists -> fails closed, rebuilds cleanly.
     p_artifacts.packs.close()
     saved_index = p_artifacts.packs.index.read_bytes()
     p_artifacts.packs.index.unlink()
@@ -2844,7 +2773,6 @@ def test_v6_migration_chunked_and_packed_read_failures_preserve_v6_and_recover_a
     assert p_csv == base_csv
     assert p_flows == base_flows
 
-    #    (b) Packed artifact envelope: loose sha256/<aid> packed into object-packs and unlinked; chmod 000 on .pack.
     e_root, e_artifacts, e_snapshots, e_sel, e_arch_ref, _ = build_chunked_state(
         "packed-envelope-fault", include_disk_conflict=False, archive_total="110.03"
     )
@@ -2880,10 +2808,6 @@ def test_v6_migration_chunked_and_packed_read_failures_preserve_v6_and_recover_a
     assert e_csv == base_csv
     assert e_flows == base_flows
 
-    # 3. Direct lookup & multi-account & corrupt gzip semantics:
-    #    - chmod 000 on chunk must NOT cache artifact as None in _evidence_cache; retry on same lookup succeeds.
-    #    - multi-account reports only affected account A while blocking atomic publication.
-    #    - corrupt gzip / ENOENT chunk still caches None under existing semantics.
     m_root, m_artifacts, m_snapshots, m_sel, m_arch_ref, m_chunks = build_chunked_state(
         "chunk-lookup-multi",
         include_disk_conflict=True,
@@ -2909,7 +2833,6 @@ def test_v6_migration_chunked_and_packed_read_failures_preserve_v6_and_recover_a
             lookup.fallback_raw_observations("invest", date(2026, 1, 6), None)
         assert m_arch_ref.artifact_id not in lookup._evidence_cache
 
-        # Multi-account stage reports only account A and leaves v6 untouched.
         m_curr_a = current_account_ref(m_artifacts, "2026-01-12T20:00:00Z")
         m_curr_b = m_artifacts.put_json(
             key="account/isa.json",
@@ -2957,13 +2880,10 @@ def test_v6_migration_chunked_and_packed_read_failures_preserve_v6_and_recover_a
     finally:
         m_chunk.chmod(0o644)
 
-    # Same lookup instance retries and succeeds once chunk permissions return.
     recovered_obs = lookup.fallback_raw_observations("invest", date(2026, 1, 6), None)
     assert len(recovered_obs) == 1
     assert str(recovered_obs[0].total) == "110.00"
 
-    # Corrupt gzip bytes (chunk and compressed_json) and missing chunk (ENOENT) still follow
-    # existing semantics (return None and cache invalid/missing), not storage read error.
     corrupt_lookup = _HistoricalObservationLookup(
         artifacts=m_artifacts,
         snapshots=m_snapshots,

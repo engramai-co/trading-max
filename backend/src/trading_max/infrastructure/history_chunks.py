@@ -60,7 +60,7 @@ class HistoryChunks:
         block = {"sha256": digest, "bytes": len(raw)}
         path = self.path(digest)
         if path.exists() or self.packs.contains("history/" + digest):
-            self._read(block)  # Never reuse already-corrupt content.
+            self._read(block)
         else:
             atomic_bytes(path, gzip.compress(raw, compresslevel=3, mtime=0))
         return block
@@ -87,7 +87,6 @@ class HistoryChunks:
         if envelope["ref"]["key"] not in HISTORY_KEYS or not isinstance(payload["points"], list):
             raise ValueError("unsupported history envelope")
         chunks = []
-        # Consecutive groups preserve exact order, including out-of-order dates.
         for day, group in groupby(payload["points"], _utc_day):
             points = list(group)
             for start in range(0, len(points), _POINTS_PER_BLOCK):

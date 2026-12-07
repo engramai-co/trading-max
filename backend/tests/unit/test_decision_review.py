@@ -50,7 +50,6 @@ def _usd_fill(time: str, action: str, shares: float, total_gbp: float) -> dict:
     }
 
 
-#: The exchange the provider names for each synthetic listing; others name none.
 _EXCHANGES = {"NVDA": "NMS", "VOD.L": "LSE"}
 
 
@@ -103,7 +102,6 @@ def _review_from_quotes(
 
 
 def test_sells_and_buys_are_scored_against_the_price_that_followed() -> None:
-    # 100 on the buy day, 120 on the sell day, 150 twenty trading days later, 90 at the end.
     path = [100.0] * 5 + [120.0] * 5 + [150.0] * 25 + [90.0]
     closes = _closes("2026-01-05", path)
     trades = _trade_columns(
@@ -122,10 +120,8 @@ def test_sells_and_buys_are_scored_against_the_price_that_followed() -> None:
     )
     buy, sell = review["decisions"]
     assert (buy["side"], buy["kind"], sell["side"]) == ("buy", "B", "sell")
-    # The sale gave up the rise to 150 after twenty trading days: -1200 x 25%.
     assert sell["return_horizon"] == pytest.approx(0.25)
     assert sell["effect_horizon_gbp"] == pytest.approx(-300.0)
-    # By the latest close (90) the sale avoided a 25% fall: +1200 x 25%.
     assert sell["effect_to_date_gbp"] == pytest.approx(300.0)
     assert buy["effect_horizon_gbp"] == pytest.approx(1_000 * (150 / 100 - 1))
     assert review["sells"] == {
@@ -155,7 +151,6 @@ def test_recent_decisions_wait_for_their_horizon_and_a_t_day_scores_only_its_rem
         {identity: SecurityPrices(identity, "NVDA", "NVDA Inc", "NVDA", closes)},
         as_of=closes.index[-1],
     )
-    # One share went round trip at 101/101; the second share bought is the decision.
     (remainder,) = review["decisions"]
     assert (remainder["side"], remainder["kind"], remainder["quantity"]) == ("buy", "T", 1.0)
     assert remainder["amount_gbp"] == pytest.approx(101.0)
@@ -164,7 +159,7 @@ def test_recent_decisions_wait_for_their_horizon_and_a_t_day_scores_only_its_rem
     assert review["buys"]["effect_to_date_gbp"] == pytest.approx(101 * (103 / 101 - 1), abs=0.01)
     (trip,) = review["round_trips"]
     assert (trip["matched_quantity"], trip["result_gbp"]) == (1.0, 0.0)
-    assert trip["range_gbp"] is None  # no daily high and low for this security
+    assert trip["range_gbp"] is None
 
 
 def test_round_trip_result_is_compared_with_the_days_range() -> None:
@@ -189,11 +184,10 @@ def test_round_trip_result_is_compared_with_the_days_range() -> None:
         },
         as_of=closes.index[-1],
     )
-    # A full round trip leaves no directional decision.
     assert review["decisions"] == []
     (trip,) = review["round_trips"]
     assert trip["result_gbp"] == pytest.approx(40.0)
-    assert trip["range_gbp"] == pytest.approx(70.0)  # 10 shares x (106 - 99)
+    assert trip["range_gbp"] == pytest.approx(70.0)
     assert review["round_trip_summary"] == {
         "count": 1,
         "favourable": 1,
@@ -205,19 +199,14 @@ def test_round_trip_result_is_compared_with_the_days_range() -> None:
 
 
 def test_decisions_count_the_closes_that_followed_them() -> None:
-    # A flat price after a decision is an outcome, not a decision still waiting:
-    # what counts is how many closes followed it. 19 Jan is a market holiday.
     days = pd.bdate_range("2026-01-05", periods=27).drop(pd.Timestamp("2026-01-19"))
     closes = pd.Series(100.0, index=days)
     trades = _trade_columns(
         pd.DataFrame(
             [
                 _fill("2026-01-05T15:00:00Z", "Market buy", 10, 1_000),
-                # A weekend order books on Friday, the last business day.
                 _fill("2026-01-10T11:00:00Z", "Market buy", 2, 200),
-                # On the holiday the decision is measured from the close before it.
                 _fill("2026-01-19T15:00:00Z", "Market sell", 5, 500),
-                # The latest close: nothing follows it yet.
                 _fill("2026-02-10T15:00:00Z", "Market buy", 1, 100),
             ]
         )
@@ -238,7 +227,6 @@ def test_decisions_count_the_closes_that_followed_them() -> None:
         "2026-01-19": (16, False, None),
         "2026-02-10": (0, False, None),
     }
-    # Unchanged prices still score: the two settled buys count, neither helped.
     assert (review["buys"]["evaluated"], review["buys"]["favourable"]) == (2, 0)
     assert all(row["return_to_date"] == 0.0 for row in review["decisions"])
 
@@ -249,8 +237,6 @@ def test_decisions_count_the_closes_that_followed_them() -> None:
 def test_a_friday_decision_counts_monday_only_once_monday_has_closed(
     monday_closed: bool, observed: int, return_to_date: float
 ) -> None:
-    # Viewed on Monday 2 Nov. Until New York closes the listing has no Monday
-    # quote, and the row that repeats Friday's close is not an outcome.
     quotes = pd.Series(125.0, index=pd.bdate_range("2026-10-12", "2026-10-30"))
     if monday_closed:
         quotes[pd.Timestamp("2026-11-02")] = 130.0
@@ -266,13 +252,11 @@ def test_a_friday_decision_counts_monday_only_once_monday_has_closed(
 
 
 def test_a_london_bank_holiday_is_not_a_close() -> None:
-    # London is shut on Monday 31 Aug 2026, so the listing has no quote that day.
     days = pd.bdate_range("2026-08-10", "2026-09-30").drop(pd.Timestamp("2026-08-31"))
-    quotes = pd.Series(100.0, index=days)  # pence
+    quotes = pd.Series(100.0, index=days)
     quotes[days >= "2026-09-28"] = 110.0
     fills = [
         _fill("2026-08-28T10:00:00Z", "Market buy", 1_000, 1_000, "VOD"),
-        # An order on the holiday is measured from Friday's close.
         _fill("2026-08-31T10:00:00Z", "Market sell", 500, 500, "VOD"),
     ]
     on_the_holiday = _review_from_quotes(fills, {"VOD.L": quotes}, viewed="2026-08-31")
@@ -280,16 +264,13 @@ def test_a_london_bank_holiday_is_not_a_close() -> None:
     friday, holiday = _review_from_quotes(fills, {"VOD.L": quotes}, viewed="2026-09-30")[
         "decisions"
     ]
-    # September's 22 closes follow both decisions; the holiday is not one of them.
     assert (friday["observed_days"], holiday["observed_days"]) == (22, 22)
     assert friday["horizon_complete"] and holiday["horizon_complete"]
-    # Both horizons end on the 20th close, 28 Sep, not the 20th weekday, 25 Sep.
     assert friday["return_horizon"] == pytest.approx(0.1)
     assert holiday["effect_horizon_gbp"] == pytest.approx(-50.0)
 
 
 def test_a_new_york_holiday_is_not_a_close() -> None:
-    # New York is shut on Thanksgiving, Thursday 27 Nov 2025.
     days = pd.bdate_range("2025-11-10", "2025-11-28").drop(pd.Timestamp("2025-11-27"))
     quotes = pd.Series(125.0, index=days)
     quotes[pd.Timestamp("2025-11-28")] = 137.5
@@ -304,14 +285,11 @@ def test_a_new_york_holiday_is_not_a_close() -> None:
 
 
 def test_decisions_on_the_latest_close_wait_for_the_next_one() -> None:
-    # Decisions from Tuesday 3 Nov, viewed at 15:10 London on 4 Nov: neither London
-    # nor New York has closed, so each decision's own close is still the latest.
     days = pd.bdate_range("2026-10-19", "2026-11-03")
     listings = {"NVDA": pd.Series(125.0, index=days), "VOD.L": pd.Series(100.0, index=days)}
     fills = [
         _usd_fill("2026-11-03T15:00:00Z", "Market buy", 10, 1_000),
         _fill("2026-11-03T10:00:00Z", "Market sell", 1_000, 1_000, "VOD"),
-        # An order today is measured from Tuesday's close; nothing follows it either.
         _usd_fill("2026-11-04T14:45:00Z", "Market buy", 1, 100),
     ]
     review = _review_from_quotes(fills, listings, viewed="2026-11-04", now="2026-11-04T15:10:00Z")
@@ -329,13 +307,10 @@ def test_decisions_on_the_latest_close_wait_for_the_next_one() -> None:
     ("now", "closed"), [("2026-11-04T15:10:00Z", False), ("2026-11-04T16:45:00Z", True)]
 )
 def test_todays_bar_is_a_close_only_once_its_session_has_closed(now: str, closed: bool) -> None:
-    # At 15:10 UTC the provider already returns a 4 Nov bar while London trades;
-    # it is a close only after 16:30 UTC.
-    quotes = pd.Series(100.0, index=pd.bdate_range("2026-09-21", "2026-11-03"))  # pence
+    quotes = pd.Series(100.0, index=pd.bdate_range("2026-09-21", "2026-11-03"))
     quotes[pd.Timestamp("2026-11-04")] = 110.0
     review = _review_from_quotes(
         [
-            # The 20th close after 7 Oct is 4 Nov's.
             _fill("2026-10-07T10:00:00Z", "Market buy", 1_000, 1_000, "VOD"),
             _fill("2026-11-03T10:00:00Z", "Market buy", 100, 100, "VOD"),
         ],
@@ -348,7 +323,6 @@ def test_todays_bar_is_a_close_only_once_its_session_has_closed(now: str, closed
     assert (october["observed_days"], october["horizon_complete"]) == (
         (20, True) if closed else (19, False)
     )
-    # The forming bar's +10% is no verdict until the session closes on it.
     assert october["effect_horizon_gbp"] == (pytest.approx(100.0) if closed else None)
 
 
@@ -356,7 +330,6 @@ def test_todays_bar_is_a_close_only_once_its_session_has_closed(now: str, closed
     ("now", "observed"), [("2025-12-24T12:20:00Z", 0), ("2025-12-24T12:35:00Z", 1)]
 )
 def test_an_early_close_ends_the_session_at_its_own_time(now: str, observed: int) -> None:
-    # London closes at 12:30 on Christmas Eve; on a full day it trades until 16:30.
     review = _review_from_quotes(
         [_fill("2025-12-23T10:00:00Z", "Market buy", 1_000, 1_000, "VOD")],
         {"VOD.L": pd.Series(100.0, index=pd.bdate_range("2025-12-01", "2025-12-24"))},
@@ -367,9 +340,7 @@ def test_an_early_close_ends_the_session_at_its_own_time(now: str, observed: int
 
 
 def test_a_dollar_close_counts_once_that_days_exchange_rate_is_final() -> None:
-    # New York closes at 21:00 UTC, but the 4 Nov rate is final only once that day
-    # is over: scoring at 21:30 on the 3 Nov rate would change at midnight.
-    quotes = pd.Series(125.0, index=pd.bdate_range("2026-10-01", "2026-11-04"))  # flat in dollars
+    quotes = pd.Series(125.0, index=pd.bdate_range("2026-10-01", "2026-11-04"))
     rates = pd.Series(1.25, index=quotes.index)
     rates[pd.Timestamp("2026-11-04")] = 1.20
     fills = [_usd_fill("2026-11-03T15:00:00Z", "Market buy", 60, 6_000)]
@@ -380,17 +351,13 @@ def test_a_dollar_close_counts_once_that_days_exchange_rate_is_final() -> None:
         for now in ("2026-11-04T21:30:00Z", "2026-11-05T00:30:00Z")
     )
     assert (evening["observed_days"], evening["effect_to_date_gbp"]) == (0, 0.0)
-    # The same dollar close is worth 4.2% more in pounds at the 4 Nov rate.
     assert after_midnight["observed_days"] == 1
     assert after_midnight["effect_to_date_gbp"] == pytest.approx(250.0)
 
 
 def test_a_close_without_its_own_days_rate_waits_instead_of_borrowing_one() -> None:
-    # The provider has no 3 Nov rate until a later, wider fetch fills it at 1.20.
-    # Until then 3 Nov's close has no value in pounds: its decision observes
-    # rather than scoring £0 at 2 Nov's rate, then -£240 once the rate arrives.
     gap = pd.Timestamp("2026-11-03")
-    quotes = pd.Series(125.0, index=pd.bdate_range("2026-10-01", "2026-11-04"))  # flat in dollars
+    quotes = pd.Series(125.0, index=pd.bdate_range("2026-10-01", "2026-11-04"))
     filled = pd.Series(1.25, index=quotes.index)
     filled[gap] = 1.20
     fills = [
@@ -404,16 +371,13 @@ def test_a_close_without_its_own_days_rate_waits_instead_of_borrowing_one() -> N
     assert (before[1]["observed_days"], before[1]["effect_to_date_gbp"]) == (0, None)
     assert after[1]["observed_days"] == 1
     assert after[1]["effect_to_date_gbp"] == pytest.approx(-240.0)
-    # A window between final closes does not move when the gap fills.
     assert (after[0]["observed_days"], after[0]["effect_to_date_gbp"]) == (3, 0.0)
-    # A newly settled interior close changes which hindsight candidates can be assessed.
     assert before[0]["hindsight_to_date"] is None
     assert after[0]["hindsight_to_date"]["best_date"] == "2026-10-30"
     assert {**before[0], "hindsight_to_date": after[0]["hindsight_to_date"]} == after[0]
 
 
 def test_a_horizon_ending_on_a_close_without_its_rate_waits_for_it() -> None:
-    # 3 Nov is the 20th close after 6 Oct, and its rate arrives late, at 1.20.
     gap = pd.Timestamp("2026-11-03")
     quotes = pd.Series(125.0, index=pd.bdate_range("2026-10-01", "2026-11-04"))
     filled = pd.Series(1.25, index=quotes.index)
@@ -426,7 +390,6 @@ def test_a_horizon_ending_on_a_close_without_its_rate_waits_for_it() -> None:
     assert (before["horizon_complete"], before["effect_horizon_gbp"]) == (False, None)
     assert after["horizon_complete"] is True
     assert after["effect_horizon_gbp"] == pytest.approx(250.0)
-    # The close still counts while it waits, so the count cannot shift when it arrives.
     assert before["observed_days"] == after["observed_days"] == 21
 
 
@@ -434,7 +397,7 @@ def test_a_dividend_without_its_days_rate_withholds_the_window_it_falls_in() -> 
     gap = pd.Timestamp("2026-11-03")
     quotes = pd.Series(125.0, index=pd.bdate_range("2026-10-01", "2026-11-04"))
     rates = pd.Series(1.25, index=quotes.index)
-    paid = {"NVDA": pd.Series({gap: 1.25})}  # dollars per share, on a day without its rate
+    paid = {"NVDA": pd.Series({gap: 1.25})}
     fills = [_usd_fill("2026-10-30T15:00:00Z", "Market buy", 60, 6_000)]
     (before,), (after,) = (
         _review_from_quotes(
@@ -448,9 +411,6 @@ def test_a_dividend_without_its_days_rate_withholds_the_window_it_falls_in() -> 
 
 
 def test_an_easter_monday_close_always_takes_thursdays_rate() -> None:
-    # New York trades on Easter Monday, a currency-market holiday: Monday's close
-    # takes Thursday's rate at once, and a rate the provider publishes for Monday
-    # later does not flip the verdict.
     sessions = pd.bdate_range("2025-03-20", "2025-04-25").drop(pd.Timestamp("2025-04-18"))
     quotes = pd.Series(125.0, index=sessions)
     skipped = pd.Series(1.25, index=sessions.drop(pd.Timestamp("2025-04-21")))
@@ -473,9 +433,6 @@ def test_an_easter_monday_close_always_takes_thursdays_rate() -> None:
 
 
 def test_a_holiday_close_takes_the_last_final_rate_past_one_still_pending() -> None:
-    # Thursday 17 Apr 2025's rate is missing, still pending once Tuesday's is final.
-    # Easter Monday's close takes Wednesday's, the last final rate before the
-    # holiday, while Thursday's own close keeps waiting for its rate.
     sessions = pd.bdate_range("2025-03-20", "2025-04-25").drop(pd.Timestamp("2025-04-18"))
     quotes = pd.Series(125.0, index=sessions)
     rates = pd.Series(1.25, index=sessions.drop(pd.to_datetime(["2025-04-17", "2025-04-21"])))
@@ -493,10 +450,6 @@ def test_a_holiday_close_takes_the_last_final_rate_past_one_still_pending() -> N
 
 
 def test_an_expired_price_gap_settles_past_a_close_still_waiting_for_its_rate() -> None:
-    # As above, and the provider has no Easter Monday bar either. Three New York
-    # closes later (24 Apr, before midnight) the gap settles on Thursday's close at
-    # Monday's own rate, Wednesday's; Thursday's close still waits for its rate,
-    # and nothing moves when that rate settles at midnight.
     sessions = pd.bdate_range("2025-03-20", "2025-04-25").drop(pd.Timestamp("2025-04-18"))
     quotes = pd.Series(125.0, index=sessions)
     quotes[pd.Timestamp("2025-04-17")] = 130.0
@@ -511,7 +464,6 @@ def test_an_expired_price_gap_settles_past_a_close_still_waiting_for_its_rate() 
         return found["decisions"][0]
 
     evening, after_midnight = review("2025-04-24T21:30:00Z"), review("2025-04-25T00:30:00Z")
-    # 24 Apr's own rate is final only at midnight.
     assert evening["observed_days"] == 2
     assert evening["effect_to_date_gbp"] == pytest.approx(600.0)
     assert after_midnight["observed_days"] == 3
@@ -519,8 +471,6 @@ def test_an_expired_price_gap_settles_past_a_close_still_waiting_for_its_rate() 
 
 
 def test_a_holiday_keeps_the_last_final_rate_and_a_gap_settles_after_three() -> None:
-    # Christmas Day 2026 is a Friday: no rate is due from it to the Sunday, and the
-    # provider's own Christmas rate is not used.
     days = pd.date_range("2026-12-23", "2026-12-29")
     published = pd.Series(
         [1.25, 1.26, 1.30, 1.27, 1.28],
@@ -531,8 +481,6 @@ def test_a_holiday_keeps_the_last_final_rate_and_a_gap_settles_after_three() -> 
     tuesday_night = pd.Timestamp("2026-12-30T00:30:00Z")
     rates = final_rate_on(published, days, tuesday_night)
     assert rates.tolist() == [1.25, 1.26, 1.26, 1.26, 1.26, 1.27, 1.28]
-    # Without Christmas Eve's rate, the holiday after it takes 23 Dec's at once;
-    # Christmas Eve itself waits three more business days, then takes it too.
     gap = published.drop(pd.Timestamp("2026-12-24"))
     pending = final_rate_on(gap, days, tuesday_night)
     assert pending.isna().tolist() == [False, True, False, False, False, False, False]
@@ -542,8 +490,6 @@ def test_a_holiday_keeps_the_last_final_rate_and_a_gap_settles_after_three() -> 
 
 
 def test_a_rate_the_provider_never_publishes_settles_after_three_business_days() -> None:
-    # The provider has no GBPUSD rate for Tuesday 11 Jul 2017, while New York
-    # traded: the close waits three business days for it, then takes Monday's.
     sessions = pd.bdate_range("2017-06-01", "2017-07-14").drop(pd.Timestamp("2017-07-04"))
     quotes = pd.Series(125.0, index=sessions)
     rates = pd.Series(1.25, index=pd.bdate_range("2017-06-01", "2017-07-14"))
@@ -564,10 +510,7 @@ def test_a_rate_the_provider_never_publishes_settles_after_three_business_days()
 
 
 def test_a_session_without_a_close_settles_after_three_and_a_late_close_restates_it() -> None:
-    # The provider has no NVDA bar for Tuesday 3 Nov, a regular New York session.
-    # A £6,600 buy that day waits three sessions for it, then is measured from
-    # Monday's close; when the provider fills 3 Nov in, the effect is restated.
-    quotes = pd.Series(125.0, index=pd.bdate_range("2026-10-01", "2026-11-06"))  # dollars
+    quotes = pd.Series(125.0, index=pd.bdate_range("2026-10-01", "2026-11-06"))
     quotes[pd.Timestamp("2026-11-02")] = 100.0
     quotes[pd.Timestamp("2026-11-03")] = 110.0
     missing = quotes.drop(pd.Timestamp("2026-11-03"))
@@ -587,7 +530,6 @@ def test_a_session_without_a_close_settles_after_three_and_a_late_close_restates
 
 
 def test_a_halted_listing_settles_on_its_last_close_instead_of_observing() -> None:
-    # No bars after 1 Oct, for five weeks of New York sessions.
     quotes = pd.Series(125.0, index=pd.bdate_range("2026-09-01", "2026-10-01"))
     quotes[pd.Timestamp("2026-10-01")] = 150.0
     fills = [
@@ -595,7 +537,6 @@ def test_a_halted_listing_settles_on_its_last_close_instead_of_observing() -> No
         _usd_fill("2026-10-01T15:00:00Z", "Market sell", 10, 1_200),
     ]
     buy, sell = _review_from_quotes(fills, {"NVDA": quotes}, viewed="2026-11-04")["decisions"]
-    # Only the last three sessions are still pending; the rest carry 1 Oct's close.
     assert (buy["observed_days"], buy["horizon_complete"]) == (22, True)
     assert buy["effect_horizon_gbp"] == buy["effect_to_date_gbp"] == pytest.approx(200.0)
     assert (sell["observed_days"], sell["horizon_complete"]) == (21, True)
@@ -603,9 +544,7 @@ def test_a_halted_listing_settles_on_its_last_close_instead_of_observing() -> No
 
 
 def test_a_listing_without_a_known_exchange_waits_for_its_day_to_end() -> None:
-    # The provider names no exchange for this listing, so no calendar says when
-    # its session ends: 4 Nov's bar is a close once that UTC day is over.
-    quotes = pd.Series(100.0, index=pd.bdate_range("2026-10-19", "2026-11-04"))  # pence
+    quotes = pd.Series(100.0, index=pd.bdate_range("2026-10-19", "2026-11-04"))
     fills = [_fill("2026-11-03T10:00:00Z", "Market buy", 1_000, 1_000, "ABC")]
     evening, next_day = (
         _review_from_quotes(fills, {"ABC.L": quotes}, viewed="2026-11-04", now=now)
@@ -616,7 +555,6 @@ def test_a_listing_without_a_known_exchange_waits_for_its_day_to_end() -> None:
 
 
 def test_the_benchmark_runs_to_the_securitys_own_latest_close() -> None:
-    # The listing last traded on 3 Nov; the benchmark's 4 Nov rise is not its window.
     quotes = pd.Series(125.0, index=pd.bdate_range("2026-10-01", "2026-11-03"))
     market = pd.Series(400.0, index=pd.bdate_range("2026-10-01", "2026-11-04"))
     market[pd.Timestamp("2026-11-04")] = 420.0
@@ -630,8 +568,6 @@ def test_the_benchmark_runs_to_the_securitys_own_latest_close() -> None:
 
 
 def test_the_benchmark_waits_for_its_own_close_on_the_securitys_latest_day() -> None:
-    # Hong Kong has closed on 4 Nov; New York has not, so the benchmark's latest
-    # close is 3 Nov's and the window has no end on its side yet.
     days = pd.bdate_range("2026-10-26", "2026-11-04")
     trades = _trade_columns(
         pd.DataFrame([_fill("2026-10-28T03:00:00Z", "Market buy", 20, 1_000, "0700")])
@@ -651,8 +587,6 @@ def test_the_benchmark_waits_for_its_own_close_on_the_securitys_latest_day() -> 
 
 
 def test_a_benchmark_session_without_a_close_withholds_its_windows() -> None:
-    # 3 Nov is a New York session the benchmark has no close for yet: a window
-    # from 3 Nov has no benchmark change, rather than one measured from 2 Nov.
     quotes = pd.Series(125.0, index=pd.bdate_range("2026-10-01", "2026-11-04"))
     market = pd.Series(400.0, index=quotes.index)
     market[pd.Timestamp("2026-11-04")] = 420.0
@@ -671,9 +605,7 @@ def test_a_benchmark_session_without_a_close_withholds_its_windows() -> None:
 
 
 def test_the_benchmark_carries_its_close_across_its_exchanges_holiday() -> None:
-    # London trades on Thanksgiving and New York does not: a decision that day
-    # starts from the benchmark's 25 Nov close.
-    quotes = pd.Series(100.0, index=pd.bdate_range("2026-11-02", "2026-11-30"))  # pence
+    quotes = pd.Series(100.0, index=pd.bdate_range("2026-11-02", "2026-11-30"))
     market = pd.Series(400.0, index=quotes.index.drop(pd.Timestamp("2026-11-26")))
     market[market.index > pd.Timestamp("2026-11-26")] = 420.0
     review = _review_from_quotes(
@@ -686,9 +618,7 @@ def test_the_benchmark_carries_its_close_across_its_exchanges_holiday() -> None:
 
 
 def test_a_benchmark_holiday_on_the_latest_close_takes_the_session_before() -> None:
-    # On Friday 3 Jul 2026 London trades while New York observes Independence Day:
-    # a window to 3 Jul ends on the benchmark's 2 Jul close, all weekend.
-    quotes = pd.Series(100.0, index=pd.bdate_range("2026-06-15", "2026-07-03"))  # pence
+    quotes = pd.Series(100.0, index=pd.bdate_range("2026-06-15", "2026-07-03"))
     market = pd.Series(400.0, index=pd.bdate_range("2026-06-15", "2026-07-02"))
     market[pd.Timestamp("2026-07-02")] = 410.0
     review = _review_from_quotes(
@@ -701,7 +631,7 @@ def test_a_benchmark_holiday_on_the_latest_close_takes_the_session_before() -> N
 
 
 def test_a_flat_price_after_many_closes_is_a_scored_zero() -> None:
-    quotes = pd.Series(100.0, index=pd.bdate_range("2026-01-19", "2026-03-13"))  # pence
+    quotes = pd.Series(100.0, index=pd.bdate_range("2026-01-19", "2026-03-13"))
     review = _review_from_quotes(
         [_fill("2026-02-02T10:00:00Z", "Market buy", 1_000, 1_000, "VOD")],
         {"VOD.L": quotes},
@@ -710,7 +640,6 @@ def test_a_flat_price_after_many_closes_is_a_scored_zero() -> None:
     (buy,) = review["decisions"]
     assert (buy["observed_days"], buy["horizon_complete"]) == (29, True)
     assert (buy["effect_horizon_gbp"], buy["effect_to_date_gbp"]) == (0.0, 0.0)
-    # A genuine zero: evaluated, and not counted as helping.
     assert (review["buys"]["evaluated"], review["buys"]["favourable"]) == (1, 0)
 
 
@@ -735,7 +664,6 @@ def test_dividends_after_a_decision_count_in_its_effect() -> None:
         as_of=closes.index[-1],
     )
     rows = {row["ticker"]: row for row in review["decisions"]}
-    # A flat price plus a 2.00 dividend: +2% on £1,000, all of it from the dividend.
     assert rows["NVDA"]["effect_horizon_gbp"] == pytest.approx(20.0)
     assert rows["NVDA"]["dividend_horizon_gbp"] == pytest.approx(20.0)
     assert rows["NVDA"]["effect_to_date_gbp"] == pytest.approx(20.0)
@@ -801,7 +729,6 @@ def test_closed_trades_compare_the_result_with_the_best_and_worst_close() -> Non
 
 def test_resolution_reconciles_listings_with_broker_fills_and_uses_adjusted_closes() -> None:
     days = pd.bdate_range("2026-01-01", "2026-02-27")
-    # The right listing quotes in pence; a split on 2 Feb halves later nominal closes.
     adjusted = pd.Series(100.0, index=days)
     adjusted[days >= "2026-02-02"] = 120.0
 
@@ -822,7 +749,6 @@ def test_resolution_reconciles_listings_with_broker_fills_and_uses_adjusted_clos
     security = next(iter(prices.values()))
     assert unpriced == []
     assert security.symbol == "NVDA.L"
-    # Nominal pence before the split reconcile with £200 fills; returns use adjusted closes.
     assert security.closes.iloc[-1] / security.closes.loc["2026-01-20"] == pytest.approx(1.2)
 
     requested: list[str] = []
@@ -835,7 +761,6 @@ def test_resolution_reconciles_listings_with_broker_fills_and_uses_adjusted_clos
     resolve_decision_prices(
         trades, end_day=pd.Timestamp("2026-02-27"), history_loader=counting, memo=memo
     )
-    # A remembered listing that still reconciles is the only security request.
     assert [symbol for symbol in requested if symbol != "GBPUSD=X"] == ["NVDA.L"]
 
 
@@ -855,8 +780,8 @@ def test_cache_reuses_history_and_refetches_when_an_overlap_disagrees(tmp_path) 
     assert len(calls) == 1 and len(again) == len(first) - 2
     clock["now"] += timedelta(days=1)
     cache("AAA", date(2026, 1, 1), date(2026, 3, 3))
-    assert calls[-1][0] == date(2026, 2, 20)  # only the recent tail
-    level["value"] = 5.0  # a back-adjustment changes every earlier close
+    assert calls[-1][0] == date(2026, 2, 20)
+    level["value"] = 5.0
     clock["now"] += timedelta(days=1)
     refreshed = cache("AAA", date(2026, 1, 1), date(2026, 3, 4))
     assert calls[-1][0] == date(2026, 1, 1)
@@ -878,7 +803,6 @@ def test_cache_keeps_dividends_and_ranges_and_refetches_an_older_format(tmp_path
 
     now = pd.Timestamp("2026-03-02T12:00:00Z").to_pydatetime()
     cache = CachedDailyHistory(tmp_path, fetch=fetch, now=lambda: now)
-    # A cache written before dividends and ranges were kept.
     old = tmp_path / (cache._path("AAA").name)
     old.write_text(
         '{"symbol": "AAA", "start": "2026-01-01", "end": "2026-02-27", '
@@ -913,7 +837,6 @@ def test_cache_holds_closed_sessions_only_and_fetches_a_bar_once_it_closes(tmp_p
     cache = CachedDailyHistory(
         tmp_path, fetch=_fetch_with_todays_bar(calls, "NMS"), now=lambda: clock["now"]
     )
-    # A cache from before completed bars can hold a bar that was still forming.
     cache._path("NVDA").write_text(
         json.dumps(
             {
@@ -937,8 +860,7 @@ def test_cache_holds_closed_sessions_only_and_fetches_a_bar_once_it_closes(tmp_p
     assert (stored["exchange"], stored["rows"][-1][0]) == ("NMS", "2026-11-03")
     clock["now"] = datetime.fromisoformat("2026-11-04T20:30:00+00:00")
     cache("NVDA", *window)
-    assert len(calls) == 1  # still trading: nothing new to fetch
-    # Less than six hours since the fetch, but New York closed at 21:00 UTC.
+    assert len(calls) == 1
     clock["now"] = datetime.fromisoformat("2026-11-04T21:05:00+00:00")
     closed = cache("NVDA", *window)
     assert (len(calls), closed.index[-1]) == (2, pd.Timestamp("2026-11-04"))
@@ -964,7 +886,7 @@ def test_cache_without_an_exchange_fetches_a_day_once_that_day_is_over(tmp_path)
 
 def test_cache_asks_again_for_a_closed_session_whose_bar_was_late(tmp_path) -> None:
     fetched: list[datetime] = []
-    published = {"through": date(2026, 11, 3)}  # 4 Nov's final bar is not out at 21:05
+    published = {"through": date(2026, 11, 3)}
     clock = {"now": datetime.fromisoformat("2026-11-04T21:05:00+00:00")}
 
     def fetch(symbol: str, start: date, end: date) -> pd.DataFrame:
@@ -980,7 +902,7 @@ def test_cache_asks_again_for_a_closed_session_whose_bar_was_late(tmp_path) -> N
     published["through"] = date(2026, 11, 4)
     clock["now"] = datetime.fromisoformat("2026-11-04T23:00:00+00:00")
     cache("NVDA", *window)
-    assert len(fetched) == 1  # inside the refresh interval
+    assert len(fetched) == 1
     clock["now"] = datetime.fromisoformat("2026-11-05T09:05:00+00:00")
     assert cache("NVDA", *window).index[-1] == pd.Timestamp("2026-11-04")
     assert len(fetched) == 2
@@ -998,7 +920,6 @@ def test_cache_reads_the_exchange_from_the_history_request_itself(tmp_path, monk
 
         def history(self, *, start: str, end: str, **_: object) -> pd.DataFrame:
             requests.append("history " + self.symbol)
-            # yfinance keeps the chart response's metadata from this request.
             self._price_history = SimpleNamespace(
                 _history_metadata={"exchangeName": "NMS", "currency": "USD"}
             )
@@ -1007,7 +928,7 @@ def test_cache_reads_the_exchange_from_the_history_request_itself(tmp_path, monk
             return pd.DataFrame({"Close": 125.0, "Stock Splits": 0.0}, index=index)
 
         def get_history_metadata(self) -> dict:
-            requests.append("metadata " + self.symbol)  # five days of hourly bars
+            requests.append("metadata " + self.symbol)
             return {"exchangeName": "NMS"}
 
     monkeypatch.setattr(decision_prices.yf, "Ticker", Provider)
@@ -1015,15 +936,12 @@ def test_cache_reads_the_exchange_from_the_history_request_itself(tmp_path, monk
     window = (date(2026, 10, 1), date(2026, 11, 4))
     cold = CachedDailyHistory(tmp_path, now=lambda: clock["now"])
     assert [cold(symbol, *window).attrs["exchange"] for symbol in ("NVDA", "AMD")] == ["NMS"] * 2
-    # A cold cache makes one request per listing, none of them for metadata.
     assert requests == ["history NVDA", "history AMD"]
-    # A warm cache in a new process asks for nothing more.
     warm = CachedDailyHistory(tmp_path, now=lambda: clock["now"])
     assert [warm(symbol, *window).attrs["exchange"] for symbol in ("NVDA", "AMD")] == ["NMS"] * 2
     assert warm.read_cached("NVDA", *window).attrs["currency"] == "USD"
     assert warm("NVDA", *window).attrs["currency"] == "USD"
     assert len(requests) == 2
-    # The next close is one history request again.
     clock["now"] = datetime.fromisoformat("2026-11-05T21:30:00+00:00")
     warm("NVDA", date(2026, 10, 1), date(2026, 11, 5))
     assert requests[2:] == ["history NVDA"]
@@ -1037,7 +955,7 @@ def test_resolution_converts_dividends_and_ranges_like_the_closes() -> None:
             return pd.DataFrame({"Close": 1.25}, index=days)
         if symbol == "NVDA.L":
             dividends = pd.Series(0.0, index=days)
-            dividends[pd.Timestamp("2026-02-02")] = 150.0  # pence
+            dividends[pd.Timestamp("2026-02-02")] = 150.0
             return pd.DataFrame(
                 {
                     "Close": 20_000.0,
@@ -1069,7 +987,6 @@ def test_highs_and_lows_are_restored_to_the_quotes_of_the_day_after_a_split() ->
         if symbol == "GBPUSD=X":
             return pd.DataFrame({"Close": 1.25}, index=days)
         if symbol == "NVDA.L":
-            # Split-adjusted pence; quotes before the 2:1 split were twice as high.
             return pd.DataFrame(
                 {"Close": 10_000.0, "Stock Splits": splits, "High": 10_250.0, "Low": 9_900.0},
                 index=days,
@@ -1081,7 +998,6 @@ def test_highs_and_lows_are_restored_to_the_quotes_of_the_day_after_a_split() ->
         trades, end_day=pd.Timestamp("2026-02-27"), history_loader=loader
     )
     security = next(iter(prices.values()))
-    # £200 fills sit inside the restored £198-£205 range of that day.
     assert security.highs.loc["2026-01-20"] == pytest.approx(205.0)
     assert security.lows.loc["2026-01-20"] == pytest.approx(198.0)
     assert security.highs.loc["2026-02-10"] == pytest.approx(102.5)
@@ -1137,13 +1053,11 @@ def test_hindsight_includes_dividends_and_stops_at_the_selected_close():
     buy, sell = build_decision_review(trades, {identity: security}, as_of=closes.index[-1])[
         "decisions"
     ]
-    # Buying at 95 would surrender the 10 dividend and underperform the original entry.
     assert buy["hindsight_horizon"]["best_date"] == "2026-01-05"
     assert buy["hindsight_horizon"]["missed_gbp"] == 0
     assert buy["hindsight_to_date"]["best_date"] == closes.index[-1].date().isoformat()
     assert buy["hindsight_to_date"]["average_order_gbp"] == 200
     assert buy["hindsight_to_date"]["missed_gbp"] == 80
-    # Both distinct purchases size this sale; its proceeds do not enter the basis.
     assert sell["hindsight_horizon"]["average_order_gbp"] == 200
     assert sell["hindsight_horizon"]["missed_gbp"] == round(200 * (104 / 95 - 1), 2)
 

@@ -13,7 +13,6 @@ type BenchmarkVisualKey = {
   dash: LineDash;
 };
 
-/** Stable per-ticker visual keys so every benchmark remains distinct in colour and monochrome across subsets. */
 const BENCHMARK_STROKES: Record<string, BenchmarkVisualKey> = {
   VOO: { colour: "comparison", dash: "long" },
   QQQ: { colour: "text", dash: "dash-dot" },
@@ -26,12 +25,10 @@ const FALLBACK_STROKES: readonly BenchmarkVisualKey[] = [
   BENCHMARK_STROKES.VT,
 ];
 
-/** Visual key for a benchmark ticker; falls back deterministically by position if an unknown ticker appears. */
 export function benchmarkStroke(ticker: string, index = 0): BenchmarkVisualKey {
   return BENCHMARK_STROKES[ticker] ?? FALLBACK_STROKES[index % FALLBACK_STROKES.length];
 }
 
-/** Portfolio TWR in solid cobalt followed by each benchmark series with its ticker-keyed stroke. */
 export function returnComparisonLines(
   points: NavPoint[],
   scope: Scope,
@@ -57,7 +54,6 @@ export function returnComparisonLines(
   ];
 }
 
-/** Drawdown counterparts for each return comparison line, keeping the same visual key without area fill. */
 export function returnDrawdownLines(returnLines: readonly ChartLine[]): ChartLine[] {
   return returnLines.map((line) => ({
     ...line,
@@ -66,7 +62,6 @@ export function returnDrawdownLines(returnLines: readonly ChartLine[]): ChartLin
   }));
 }
 
-/** Both panes of the return-comparison timeline chart, sharing each series' visual key across panes. */
 export function returnComparisonLayers(
   returnLines: ChartLine[],
   labels: { returns: string; drawdown: string },
@@ -85,7 +80,6 @@ export function returnComparisonLayers(
   ];
 }
 
-/** Legend entries whose colours and dash patterns match the plotted ECharts lines and reading keys. */
 export function returnLegendItems(lines: readonly ChartLine[], colours: ChartColours) {
   return lines.map((line, index) => ({
     label: line.name,

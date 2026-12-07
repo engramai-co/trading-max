@@ -88,8 +88,6 @@ def _parse_decimal(raw: object) -> Decimal | None:
 
 
 def _canonical_decimal(value: Decimal) -> Decimal:
-    # Adding Decimal(0) canonicalizes -0 to 0 while keeping Decimal's exact
-    # value-based equality and hash (Decimal("10") == Decimal("10.00")).
     return value + ZERO
 
 
@@ -227,8 +225,6 @@ def _deduplicate_invest_exports(csv_texts: Sequence[str]) -> tuple[list[dict[str
                 continue
             row_id = row.get("ID", "").strip()
             has_security = _security_identity(row.get("ISIN"), row.get("Ticker")) is not None
-            # Only ignore security display Name on identified security rows;
-            # cash/card rows keep Merchant name, Merchant category, and Name.
             ignored = SECURITY_DISPLAY_ONLY_COLUMNS if has_security else frozenset()
             economic = _normalize_export_row_for_key(
                 row,
@@ -345,8 +341,6 @@ def _convert_row_total_to_gbp(
         and settled_rate > ZERO
         and currency != quote_ccy
     ):
-        # Trading 212 reports Exchange rate as Currency (Price / share) units
-        # per 1 unit of Currency (Total). Convert quote unit directly to GBP.
         quote_unit_in_gbp = Decimal("0.01") if quote_ccy == "GBX" else ONE
         gbp_per_settlement_unit = settled_rate * quote_unit_in_gbp
         return currency, amount * gbp_per_settlement_unit
@@ -446,7 +440,6 @@ def replay_invest_or_isa_csv(
     total_external_flow_gbp = ZERO
     any_external_fx_missing = False
 
-    # Chronological state machine across days with interval-level anomaly isolation
     ev_idx = 0
     daily_snapshots: list[dict[str, object]] = []
 
@@ -489,7 +482,6 @@ def replay_invest_or_isa_csv(
             is_cap_return = action in CAPITAL_RETURN_ACTIONS
             is_adj = action in CASH_ADJUSTMENT_ACTIONS
 
-            # Cash impact
             if is_buy_act:
                 cash_delta = -total
             elif is_split_open or is_split_close:
@@ -517,7 +509,6 @@ def replay_invest_or_isa_csv(
                         occurred_at, interval_start, val_time
                     )
 
-            # Share & campaign tracking
             if not (
                 is_buy_act
                 or is_sell_act
@@ -537,7 +528,6 @@ def replay_invest_or_isa_csv(
                 elif is_sell_act or is_split_close:
                     qty_delta = -shares
                 elif is_income or is_cap_return or is_adj:
-                    # Dividend / capital return rows in T212 carry held share count
                     qty_delta = ZERO
                 else:
                     qty_delta = ZERO
@@ -630,7 +620,6 @@ def replay_invest_or_isa_csv(
             elif is_cap_return and total_gbp is not None:
                 capital_return_gbp += total_gbp
 
-        # Value cash and open positions independently at end of day
         day_cash_total = ZERO
         day_cash_ok = True
         for ccy, amt in cash_by_currency.items():
@@ -1070,10 +1059,6 @@ def verify_broker_snapshot_baseline(
             raise ValueError("position missing currentValue")
         pos_sum += val
 
-    # Trading 212 reports two valid pie-cash layouts:
-    # (1) totalValue counts inPies separately on top of core cash + filled investments;
-    # (2) totalValue leaves out separate inPies because it is embedded inside
-    #     investments.currentValue (reclassified to cash), or totalValue simply omits it.
     candidates: list[tuple[Decimal, Decimal]] = [
         (core_cash + in_pies, inv_gbp),
         (core_cash, inv_gbp),

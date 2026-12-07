@@ -166,8 +166,6 @@ export function validateWriteRequest(
     );
   }
 
-  // Trust browser-enforced Sec-Fetch-Site when present; reverse proxies such
-  // as Tailscale Serve can rewrite Host without verified forwarded headers.
   const rawOrigin = fetchSite === null ? request.headers.get("origin") : null;
   if (rawOrigin !== null) {
     const origin = parseHttpOrigin(rawOrigin);
@@ -206,11 +204,6 @@ export function validateWriteRequest(
   return null;
 }
 
-/**
- * Route handlers return plain bodies. Next.js (16.4.5 and later) drops a
- * handler's own Content-Encoding and compresses the response once itself, so
- * a pre-compressed body would reach the browser encoded twice.
- */
 function privateHeaders(contentType: string) {
   return new Headers({
     "Cache-Control": "private, no-store",

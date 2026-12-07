@@ -44,7 +44,6 @@ test.describe("persistent snapshot cache", () => {
   test("cold reopen shows the old number and source time while revalidating all restored reads", async ({ context, page }) => {
     await context.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     await mockReads(page, async () => {}, () => 456);
-    // A range other than the 1D default: the reopen revalidates the lens and that range's history.
     await page.goto("/?range=3M");
     await expect(page.locator(".mx-metric-large")).toContainText("£456.00");
     const asOf = await page.locator(".mx-summary .mx-freshness").innerText();
@@ -55,8 +54,6 @@ test.describe("persistent snapshot cache", () => {
     expect(raw).not.toContain("Synthetic profile only");
     expect(raw).not.toContain("workspace-profile");
 
-    // A new document has no in-memory QueryClient. Hold all network snapshots
-    // until the persisted values have been shown.
     await page.close();
     const reopened = await context.newPage();
     let release!: () => void;

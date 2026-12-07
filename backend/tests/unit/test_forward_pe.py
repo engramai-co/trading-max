@@ -113,8 +113,6 @@ def test_distribution_uses_last_vintage_per_day_on_the_latest_basis_only():
     assert stats is not None and stats.samples == 30
     assert stats.median == 15
     assert stats.latest_percentile == pytest.approx(16 / 30)
-    # Another quote currency cannot replace a reading. A change in horizon
-    # basis cannot borrow those 30 readings to produce a percentile.
     assert (
         series([*days, enough, observation(OBSERVED + timedelta(days=33), currency="GBP")])
         .points[-1]

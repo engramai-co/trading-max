@@ -88,8 +88,6 @@ def valuation_preview_defaults(
 def valuation_preview_calculate(
     ticker: str, body: ValuationPreviewRequest, request: Request
 ) -> ValuationPreview:
-    # Pure computation: this does not refresh providers, change assumptions, or
-    # save a model. The explicit save endpoint remains separate and authorized.
     return family_valuation_preview(ticker, request, body)
 
 
@@ -158,7 +156,6 @@ def research_model_save(
 ) -> ResearchJournal:
     if body.draft_review:
         journal = app_service(request, "research_journal")
-        # Serialise a draft's parent check with all journal saves, including manual ones.
         with journal.lock:
             try:
                 return journal.save_reviewed(
@@ -174,8 +171,6 @@ def research_model_save(
             except ValueError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
     inputs = body.preview_request()
-    # The published client sends only its five operating controls. Family-aware
-    # clients can also call this shared save route and identify their contract.
     legacy = not ({"family", "formula_version"} & body.model_fields_set) and all(
         params.model_fields_set <= OperatingScenarioInputs.model_fields.keys()
         for params in body.scenarios.values()
@@ -187,7 +182,6 @@ def research_model_save(
     )
     if not result.scenarios:
         raise HTTPException(status_code=422, detail="no-valuation-range-to-save")
-    # Each version records the consensus it was saved against, apart from its references.
     return app_service(request, "research_journal").save_model(
         result,
         body.reason,
@@ -450,8 +444,6 @@ def research_prices(
     if pinned.venue().conflict:
         raise HTTPException(status_code=404, detail=PRICE_HISTORY_UNAVAILABLE)
     listing = pinned.held
-    # Comparison ETFs and confirmed held US ETF listings use Alpaca's price
-    # chart. The typed snapshot remains the source for broker events and research.
     symbol = pinned.symbol
     reference = us_fund(symbol) if listing is None else None
     market_etf = is_alpaca_listing(symbol) and (
@@ -481,8 +473,6 @@ def research_prices(
         if result is not None:
             return live_window(result)
     if reference is not None:
-        # Prefer the listing's published technical history when it was researched
-        # directly. Otherwise use the shared close-only chart and budget.
         try:
             published = research.price_series(ticker, manifest, limit=limit, pinned=pinned)
         except VenueConflict as exc:
@@ -743,8 +733,6 @@ def research_fund(
         raise HTTPException(status_code=404, detail="snapshot not found") from None
     research = app_service(request, "research")
     listing = research.held_fund(ticker, manifest)
-    # A US reference can share its ticker with a different London ETF. It
-    # has curated identity evidence and needs no issuer request to open.
     reference = us_fund(ticker)
     if reference and not listing:
         isin = US_FUND_ISINS.get(reference.ticker)
@@ -810,7 +798,6 @@ def research_fund(
             else fund
         )
     if listing:
-        # Held fund lenses use the account publication, never a second issuer fetch.
         return app_service(request, "research_funds").with_daily_tracking(
             FundResearch(
                 ticker=listing.ticker,

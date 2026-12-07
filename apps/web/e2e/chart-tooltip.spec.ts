@@ -4,10 +4,7 @@ import { isPortfolioWeekendDisplayTimestamp } from "../lib/chart-domain";
 import { historyPage, prepareHistory } from "../lib/portfolio/prepared";
 import type { NavPoint } from "../lib/types";
 
-// Complete ten-minute broker observations over the selected trading days.
-// Market providers are not involved in this synthetic interaction fixture.
 const start = Date.UTC(2026, 2, 6);
-// End at 23:50 London time, so the final day has no intentional future gap.
 const observations = Array.from({ length: 187 * 144 - 6 }, (_, index): NavPoint => {
   const time = start + index * 600_000;
   const value = 10_000 + index + Math.sin(index / 8) * 120;
@@ -45,7 +42,6 @@ test.describe("performance reading popup", () => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Set PLAYWRIGHT_BASE_URL to a synthetic local deployment.");
 
   test.beforeEach(async ({ page }) => {
-    // Check steady-state hit testing rather than the range transition animation.
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   });
@@ -53,8 +49,6 @@ test.describe("performance reading popup", () => {
   test("shows readings between sampled points on either linked chart", async ({ page, isMobile }) => {
     test.skip(isMobile, "Continuous mouse hover is verified on desktop.");
     test.setTimeout(45_000);
-    // One missed collection inside each two-hour period must not punch holes
-    // in populated 30min/1h/2h/4h display buckets or fabricate hover values.
     await mockHistory(page, observations.filter((point) => {
       const time = new Date(point.date);
       return time.getUTCMinutes() !== 20 || time.getUTCHours() % 2 !== 0;
@@ -69,8 +63,6 @@ test.describe("performance reading popup", () => {
       await expect(chart).toBeVisible();
       await chart.scrollIntoViewIfNeeded();
       const box = (await chart.boundingBox())!;
-      // Range state renders before the deferred chart option is applied. Wait
-      // for a reading from the requested range before testing continuous hover.
       await expect(async () => {
         await page.mouse.move(box.x + box.width * 0.5, box.y + 175);
         await expect(page.locator("[data-chart-reading]")).toHaveAttribute("data-chart-reading", "selected");
@@ -80,7 +72,6 @@ test.describe("performance reading popup", () => {
       const card = (await popup.boundingBox())!;
       expect(card.x).toBeGreaterThanOrEqual(box.x);
       expect(card.x + card.width).toBeLessThanOrEqual(box.x + box.width + 1);
-      // The card's top stays at the top of the plot wherever the pointer is vertically.
       await page.mouse.move(box.x + box.width * 0.5, box.y + 405);
       await expect.poll(async () => Math.round((await popup.boundingBox())!.y)).toBe(Math.round(card.y));
       expect(card.y).toBeLessThan(box.y + 60);
@@ -180,12 +171,10 @@ test.describe("performance reading popup", () => {
     const chart = page.locator("[data-tm-chart-ready=true]").first();
     await expect(chart).toBeVisible();
     await chart.scrollIntoViewIfNeeded();
-    // Bring the top of the tall money chart into view, below the panel heading.
     await page.evaluate((top) => window.scrollBy(0, top - 260), (await chart.boundingBox())!.y);
     const box = (await chart.boundingBox())!;
     await page.touchscreen.tap(box.x + box.width * 0.7, box.y + 120);
     await expect(page.locator("[data-chart-reading]")).toHaveAttribute("data-chart-reading", "selected");
-    // Phones read above the plot; nothing floats over the lines.
     await expect(chart.locator("xpath=..").locator(".mx-chart-popup")).toHaveCount(0);
     const strip = page.locator(".mx-chart-strip");
     await expect(strip).toBeVisible();
@@ -203,7 +192,6 @@ test.describe("performance reading popup", () => {
     await close.click();
     await expect(strip).toBeHidden();
     await expect(page.locator("[data-chart-reading]")).toHaveAttribute("data-chart-reading", "latest");
-    // Scrolled past the top of the tall chart, the strip docks under the top bar so it stays in view.
     await page.evaluate(() => window.scrollBy(0, 320));
     const lower = (await chart.boundingBox())!;
     await page.touchscreen.tap(lower.x + lower.width * 0.5, Math.max(lower.y, 0) + 360);
@@ -232,7 +220,6 @@ test.describe("performance reading popup", () => {
     for (const [position, visible] of [[0.3, true], [0.55, false], [0.8, true]] as const) {
       await page.mouse.move(box.x + 64 + (box.width - 76) * position, box.y + 175);
       await expect(page.locator("[data-chart-reading]")).toHaveAttribute("data-chart-reading", visible ? "selected" : "latest");
-      // Inside the gap the card keeps only its title: no data, and the interval it spans.
       if (!visible) await expect(chart.locator("xpath=..").locator(".mx-chart-popup")).toContainText("No data");
     }
   });

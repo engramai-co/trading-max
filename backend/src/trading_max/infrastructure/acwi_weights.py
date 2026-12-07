@@ -22,15 +22,12 @@ LOGGER = logging.getLogger(__name__)
 SSAC_PRODUCT = "251850"
 MAX_AGE = timedelta(days=7)
 BACKOFF = timedelta(minutes=30)
-# Revision of the aggregation below. A cached file from an older revision is refetched.
 METHOD = 2
-# SSAC reaches some markets through iShares country funds, which the holdings list
-# under each fund's own domicile. Their weight belongs to the market the fund holds.
 COUNTRY_FUNDS = {
-    "IE00BZCQB185": "India",  # iShares MSCI India UCITS ETF
-    "IE00BQT3WG13": "China",  # iShares MSCI China A UCITS ETF
-    "IE00BYYR0489": "Saudi Arabia",  # iShares MSCI Saudi Arabia Capped UCITS ETF
-    "DE000A0Q4R85": "Brazil",  # iShares MSCI Brazil UCITS ETF (DE)
+    "IE00BZCQB185": "India",
+    "IE00BQT3WG13": "China",
+    "IE00BYYR0489": "Saudi Arabia",
+    "DE000A0Q4R85": "Brazil",
 }
 
 

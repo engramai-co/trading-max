@@ -116,7 +116,6 @@ def test_gics_and_disclosed_statement_fallback(code, expected):
     ],
 )
 def test_adapter_rows_without_gics(ticker, bank, broker):
-    # Yahoo's generalised statements use these labels across financial companies.
     income = ["Interest Expense", "Net Interest Income", "Net Income Common Stockholders"]
     balance = ["Common Stock Equity", "Accounts Receivable"]
     if bank:
@@ -375,12 +374,10 @@ def test_catalog_listing_type_reconciles_nasdaq_operating_mic_with_one_tier():
     operating = {"mic": "XNAS"}
     select = {"exchange": "NasdaqGS"}
     capital = {"exchange": "NasdaqCM"}
-    # The operating MIC and one observed tier describe the same listing, in either direction.
     assert "Common Stock" in lookup([operating], exchange="NasdaqGS")
     assert "Common Stock" in lookup([select], exchange="Nasdaq")
     assert "Common Stock" in lookup([select], exchange="NasdaqGS")
     assert "Common Stock" in lookup([operating, select], exchange="NasdaqGS")
-    # Distinct tiers, an entity spanning another tier and two matching entities stay unavailable.
     assert not lookup([capital], exchange="NasdaqGS")
     assert not lookup([select, capital], exchange="Nasdaq")
     assert not lookup([operating, capital], exchange="NasdaqGS")

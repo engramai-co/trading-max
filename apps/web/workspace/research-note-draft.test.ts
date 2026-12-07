@@ -110,11 +110,9 @@ describe("research note drafts", () => {
       ...noteBaselineDraft(existingNote), thesis: "Edited thesis",
     });
 
-    // Reverting back to the baseline removes the stored draft.
     expect(saveNoteDraft("SYNT", undefined, blank, blank, storage)).toBe(false);
     expect(loadNoteDraft("SYNT", undefined, storage)).toBeNull();
 
-    // Explicit discard clears only the targeted draft.
     clearNoteDraft("SYNT", existingNote.id, storage);
     expect(loadNoteDraft("SYNT", existingNote.id, storage)).toBeNull();
     expect(openNoteDraft("SYNT", existingNote, storage)).toEqual(noteBaselineDraft(existingNote));
@@ -129,7 +127,6 @@ describe("research note drafts", () => {
     storage.setItem(noteDraftKey("SYNT"), JSON.stringify({ title: 123 }));
     expect(loadNoteDraft("SYNT", undefined, storage)).toBeNull();
 
-    // In Node without sessionStorage, drafts still persist for the in-memory session.
     const blank = emptyNoteDraft();
     expect(saveNoteDraft("SYNT", undefined, { ...blank, title: "Fallback draft" }, blank)).toBe(true);
     expect(openNoteDraft("SYNT").title).toBe("Fallback draft");

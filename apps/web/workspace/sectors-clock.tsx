@@ -22,7 +22,6 @@ export const sectorClockClass = [
   "[&>span:not(.mx-tag)+span:not(.mx-tag)]:before:content-['']",
 ].join(" ");
 
-/** Re-reads the clock each minute so session states turn without a refetch. */
 export function useMinute() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -32,7 +31,6 @@ export function useMinute() {
   return now;
 }
 
-/** A session state's name; an unknown calendar has none. */
 export function usePhaseNames(): Record<MarketPhase, string> {
   const t = useCopy();
   return {
@@ -44,7 +42,6 @@ export function usePhaseNames(): Record<MarketPhase, string> {
   };
 }
 
-/** How sectors are measured, then where the board's constituents and prices come from, in the closing data basis. */
 export function SectorSources({ source }: { source: SectorBoard["source"] }) {
   const t = useCopy();
   const { locale } = useLocale();
@@ -86,7 +83,6 @@ export function SectorSources({ source }: { source: SectorBoard["source"] }) {
   );
 }
 
-/** The session state, the board's time and the one caveat that applies, with the sources one tap away. */
 export function SessionClock({ status, board, phase, phaseName, monitorOn, refreshFailed, retry, now, sources = true }: {
   status: SectorMarketStatus;
   board: SectorBoardResponse["board"];
@@ -94,21 +90,16 @@ export function SessionClock({ status, board, phase, phaseName, monitorOn, refre
   phaseName: Record<MarketPhase, string>;
   monitorOn: boolean;
   refreshFailed: boolean;
-  /** A market switch the server rejected: the board shown stays, with a way to ask again. */
   retry?: { label: string; busy: boolean; run: () => void };
   now: Date;
-  /** Off where the sources already sit beside the surface's title. */
   sources?: boolean;
 }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
   const demonstration = useDemonstration();
-  // An error at or after the shown board's fetch is current; an earlier one was already overcome.
   const failed = Boolean(status.lastErrorAt && (!board || Date.parse(status.lastErrorAt) >= Date.parse(board.fetchedAt)));
-  // After the bell a board can be published before enough official closes arrive: it is not final yet.
   const unsettled = board != null && !board.complete && (phase === "closed" || phase === "pre-open")
     && board.sessionDate === status.sessionDate;
-  // Delayed exchanges run 15–20 minutes behind and refresh every ten.
   const lagging = !failed && phase === "open" && board?.asOf != null && now.getTime() - Date.parse(board.asOf) > 45 * 60_000;
   const asOf = board?.asOf ?? null;
   const source = board?.source;

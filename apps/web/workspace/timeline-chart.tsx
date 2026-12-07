@@ -52,15 +52,12 @@ export function TimelineChart({
   intraday?: boolean;
   details?: Array<{ label: string; values: Array<number | null>; percentage?: boolean }>;
   observations?: NavPoint[];
-  /** The surface's own figures for a row; by default every plotted line. */
   reading?: TimelineReading;
   recordSource?: HistorySelection;
   retainedRecords?: boolean;
-  /** Keep the plotted source styles and tooltip when a surface puts provenance in its help. */
   showHistoryEvidence?: boolean;
   range?: Range;
   pendingCashFlows?: boolean;
-  /** A single-layer chart's height where a surface needs it shorter than the default. */
   height?: number;
   drawdownHeading?: ReactNode;
   emptyHeadingLevel?: 2 | 3;
@@ -87,8 +84,6 @@ export function TimelineChart({
   ), [dates.length, layers, timeline]);
   const option = useMemo(() => hasValues ? timelineOption(dates, layers, colours, (time) => {
     const zone = intraday ? timeZone : "UTC";
-    // One line per date; the year appears only on dates outside the
-    // latest year shown, so it marks the boundary instead of repeating.
     const day = formatDate(time, locale, { day: "numeric", month: "short", timeZone: zone });
     const year = formatDate(time, locale, { year: "numeric", timeZone: zone });
     return year === formatDate(Date.parse(dates.at(-1)!), locale, { year: "numeric", timeZone: zone })
@@ -112,7 +107,6 @@ export function TimelineChart({
   const gaps = useMemo(() => option ? timelineGaps(option.series) : [], [option]);
   const gapEnds = useMemo(() => new Set(gaps.map(([, end]) => end)), [gaps]);
   const reconstructed = useMemo(() => observations?.map((point) => point.valuationSource === "reconstructed"), [observations]);
-  // When most of the window is reconstructed, the panel says so once; single points are flagged only as exceptions.
   const mostlyEstimated = !!reconstructed && reconstructed.filter(Boolean).length * 2 >= reconstructed.length;
   const readout = useMemo(() => timelineReadout({
     rows,
@@ -161,8 +155,6 @@ export function TimelineChart({
       </>
     );
   }
-  // Solid is the default. Key only the source exceptions that produced a
-  // visible stroke after sampling, using the same series as the chart.
   const sourceKeys = showHistoryEvidence && observations ? [
     { type: "estimate", dash: "4 3", label: t("估算", "Estimate") },
     { type: "gap", dash: "1 4", label: t("缺失", "Missing") },

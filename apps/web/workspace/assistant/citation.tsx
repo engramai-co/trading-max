@@ -32,7 +32,6 @@ const citationTriggerClass = [
 
 type Navigate = NonNullable<ComponentProps<typeof Link>["onNavigate"]>;
 
-/** Follow the record actions alongside a reply with the same focus handoff as its citation. */
 export function useAssistantRecordNavigation() {
   const pathname = usePathname();
   const {open, closeForCitation} = useAssistant();
@@ -83,7 +82,6 @@ export function Citation({ evidence, observation, onNavigate, container, onOpenL
     setOpen(false);
     setUnavailable(false);
     if (!restore) return;
-    // Restoring keyboard focus to the invoker must not reveal the dismissed preview again.
     restoring.current = true;
     focusAssistantControl(returnFocus(trigger.current, restore === "touch"));
     restoring.current = false;
@@ -156,7 +154,6 @@ export function Citation({ evidence, observation, onNavigate, container, onOpenL
 export function phoneRecordHref(href: string) {
   const [path, query] = href.split("?");
   const params = new URLSearchParams(query);
-  // Keep the cited selection and snapshot, and open the underlying record on phones.
   if ((path === "/holdings" && params.get("view") === "lookthrough") || (path === "/analytics" && params.has("inspectFrom"))) {
     params.set("record", "1");
     return path + "?" + params;

@@ -163,20 +163,12 @@ class PageRole:
     tier: AssistantTier = field(default="complex", kw_only=True)
     scheduled: Callable[[JobRecord], list[BriefTarget]] | None = None
     weekly_fold: bool = False
-    # Event-driven digests can inspect a pinned publication, enumerate affected
-    # objects and key each one by its material data (e.g. earnings or outcomes).
     publication_targets: Callable[[JobRecord, RoleTools], list[BriefTarget]] | None = None
     data_version: Callable[[RoleTools, Any], str] | None = None
-
-    # A terminal operational record can precede a workspace's first publication.
     record_anchor: Callable[[RoleTools, Any], tuple[str, datetime] | None] | None = None
-    # Reuse the model’s section order while repricing a running outcome from the pinned data.
     refresh_cached_facts: bool = False
     tool_bindings: Callable[[Any, str | None], ToolBindings] | None = None
-
     allow_single_observation: bool = False
-    # A restating role has the model rewrite chosen source sentences in Chinese. The check
-    # accepts a restatement only when it keeps to the sentence; the English line stays the source.
     restate: Callable[[str, ReadingLine], bool] | None = None
 
     def bind(self, deps: AssistantDeps, context: RoleContext) -> AssistantDeps:
@@ -202,7 +194,6 @@ class PageRole:
 
     @property
     def cache_id(self) -> str:
-        # Readings published before argument binding carry no proof of their selection.
         return ("bound:" if self.tool_bindings else "") + self.id
 
     @property

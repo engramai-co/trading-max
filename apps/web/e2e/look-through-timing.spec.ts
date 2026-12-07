@@ -1,7 +1,6 @@
 import { devices, expect, test, type Browser } from "@playwright/test";
 import { largePositions, openLookThrough } from "./look-through-fixtures";
 
-// DOM snapshots instrument main-thread work on all 5,100 rows during profiling.
 test.use({ trace: "off" });
 
 type LongTaskRecord = { startTime: number; duration: number };
@@ -161,8 +160,6 @@ async function profileLookThroughFilter({
           retired.querySelector("[data-company-records]")?.getAttribute("data-company-records") === String(rowsAtInput);
         const staleRow = retired.querySelector("[data-company-key]");
         replacement.disconnect();
-        // Check visibility after the replacement frame paints; calling checkVisibility() inside the
-        // commit microtask forces a synchronous ~33 ms pre-paint style check through content-visibility:hidden.
         requestAnimationFrame(() => setTimeout(() => {
           staleRowsHidden = staleRow instanceof HTMLElement && staleRow.isConnected && !staleRow.checkVisibility();
           staleRowsChecked = true;

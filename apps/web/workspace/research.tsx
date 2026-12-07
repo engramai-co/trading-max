@@ -174,7 +174,6 @@ function SecurityResearchWorkspace() {
   });
   const [finder, setFinder] = useState(false);
   const [finderQuery, setFinderQuery] = useState("");
-  // Search hands over a security that is not in the research list.
   const handover = useSearchHandover((text) => {
     setFinderQuery(text);
     setFinder(true);
@@ -270,7 +269,6 @@ function SecurityResearchWorkspace() {
 
   const lensName = ["financials", "tracking", "peers"].includes(tab) ? "fundamentals" : tab;
   const revision = selected?.lastRunId ?? shell.data?.status.runId;
-  // Seasonality and the complete statements load in their own sections.
   const detail = tab === "overview" || tab === "technical" ? "summary"
     : tab === "ledger" ? (!isFund && ["filings", "news"].includes(params.get("notebook") ?? "notes") ? "documents" : "summary")
     : lensName === "fundamentals" ? "summary"
@@ -284,8 +282,6 @@ function SecurityResearchWorkspace() {
   const observedQuote = activePrice.price != null && !lens.isPlaceholderData && activeQuote
     ? { data: activeQuote, readOnly } : undefined;
   const lastQuote = useRetainedResult(observedQuote, (a, b) => a.data === b.data && a.readOnly === b.readOnly);
-  // Public fundamentals identifies an ETF without publishing a quote. Its independently
-  // addressed Overview can have a newer observation than the quote kept during navigation.
   const headerQuote = useQuery({
     ...researchLensQuery(ticker, "overview", revision, "summary", readOnly),
     enabled: Boolean(selected && isFund && tab !== "overview" && activePrice.price == null),
@@ -306,8 +302,6 @@ function SecurityResearchWorkspace() {
   }
   const quote = fallback?.data ?? activeQuote;
   const price = activeQuote ? activePrice : fallback?.price ?? activePrice;
-  // Lenses name the next report by the exchange's date and carry its sessions:
-  // a lens left open refetches when that date turns or the sessions run out.
   useLensRefresh(ticker, quote?.context?.quote);
   const prices = useOverviewPrices(ticker, revision ?? "", Boolean(selected) && tab === "overview" && (!isFund || selected?.status !== "pending"));
   const overviewWaiting = tab === "overview" && !isFund && (
@@ -336,7 +330,6 @@ function SecurityResearchWorkspace() {
   const switching = Boolean(shown && (!currentLens || lens.isPlaceholderData) && !lens.isError);
   const failure = lens.isError ? lens : shell.isRefetchError ? shell : null;
   const publicationFailure = usePublicationFailure(shown?.updatedAt ?? 0);
-  // Keep the same loading panel mounted when the data arrives ahead of the view module.
   const waitingForResearch = waitingForTabCode || (
     !shown && !technicalPrice && !awaitingHeldFund && !lens.isError && (overviewWaiting || lens.isPending || fetching)
   );
@@ -391,7 +384,6 @@ function SecurityResearchWorkspace() {
     update({ ticker: value });
     setUniverseOpen(false);
   }
-  // A pinned list is already on screen: switching means searching it.
   const listOpen = universeOpen || (wide && pinned);
   function openUniverse(event: MouseEvent<HTMLElement>) {
     if (wide && pinned)
@@ -406,7 +398,6 @@ function SecurityResearchWorkspace() {
   const position = displayed.findIndex((i) => i.ticker === ticker);
   const previous = position > 0 ? displayed[position - 1] : undefined;
   const next = position >= 0 ? displayed[position + 1] : undefined;
-  // Plain keys are available only while one of the adjacent step buttons has focus.
   function step(event: KeyboardEvent<HTMLDivElement>) {
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
         event.repeat || isImeComposing(event) || event.defaultPrevented || hasOpenDialog()) return;
@@ -455,7 +446,6 @@ function SecurityResearchWorkspace() {
   };
   const perspectiveTitle = (value: ResearchTab) =>
     isFund && value === "fundamentals" ? t("持仓与重叠", "Holdings & overlap") : titles[value];
-  // Phone labels keep all seven lenses in view; each is part of its full title.
   const shortTitles: Record<ResearchTab, string> = {
     overview: t("概览", "Overview"),
     technical: t("价格", "Price"),
@@ -502,7 +492,6 @@ function SecurityResearchWorkspace() {
       titleHidden
       actions={
         <>
-          {/* With a stock or fund open, its name in the header is the switcher. */}
           {!selected && (
             <Button
               className="mx-universe-toggle"
@@ -644,7 +633,6 @@ function SecurityResearchWorkspace() {
                   action={
                     <Button
                       onClick={() => {
-                        // Open the finder already searching for this ticker.
                         setFinderQuery(ticker);
                         setFinder(true);
                       }}

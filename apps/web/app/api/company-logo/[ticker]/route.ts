@@ -59,8 +59,6 @@ async function fetchLogo(initialUrl: string, requestSignal?: AbortSignal) {
   try {
     for (let redirects = 0; redirects <= MAX_LOGO_REDIRECTS; redirects += 1) {
       if (!isAllowedLogoUrl(currentUrl)) return null;
-      // Avoid Next.js's fetch cache cloning unbounded upstream bodies before validation,
-      // and inspect redirects manually so targets cannot leave the trusted logo origins.
       const response = await fetch(currentUrl, {
         cache: "no-store",
         headers: {
@@ -123,8 +121,6 @@ export async function GET(
     if (!logo) continue;
     return new Response(logo.bytes, { headers: logo.headers });
   }
-  // No logo is a normal answer: the mark falls back to the ticker monogram
-  // without a failed request in the console.
   return new Response(null, {
     headers: LOGO_FALLBACK_HEADERS,
     status: 204,

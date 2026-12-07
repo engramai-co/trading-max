@@ -133,8 +133,6 @@ class Trading212BrokerSync:
             raise WorkerShutdown("worker stopped during Trading 212 wait")
 
     def _new_client(self, credentials: Trading212Credentials, environment: str) -> Trading212Client:
-        # Each job opens a new HTTP client; retain broker cooldowns and pacing
-        # across concurrent worker lanes, manual retries and scheduled syncs.
         limiter = self.rate_limiter(credentials.profile, environment)
         return Trading212Client(
             credentials, environment=environment, sleep=self._wait, rate_limiter=limiter
@@ -289,12 +287,6 @@ class Trading212BrokerSync:
                 coverage_note=request.coverage_note,
             )
 
-            # Trading 212 rejects any single export spanning more than one
-            # year.  Position reconciliation alone is not enough for a
-            # performance ledger: fully closed campaigns and old cash flows
-            # disappear from the live holdings check.  A complete sync must
-            # therefore walk every yearly slice to the configured history
-            # floor. Existing consolidated history makes later runs cheap.
             while (
                 request.coverage == "complete"
                 and (reconciliation.status == "mismatch" or request.complete_history)
@@ -316,10 +308,6 @@ class Trading212BrokerSync:
                 component_report_ids.append(older_report_id)
                 oldest_start = older_start
                 if inspect_export_csv(older_path)["row_count"] == 0:
-                    # The immediately preceding annual window is empty, so
-                    # the consolidated ledger has crossed account inception.
-                    # Keep the zero-row component as auditable coverage and
-                    # stop creating older reports.
                     break
                 reconciliation = reconcile_csv_files(
                     export_paths,
@@ -335,10 +323,6 @@ class Trading212BrokerSync:
                     failed_checks=(str(reconciliation.status),),
                 )
 
-            # The live snapshot and incremental cash feed must move forward
-            # only with a verified ledger boundary. Otherwise a failed strict
-            # sync can become the next run's apparent latest state even though
-            # no immutable snapshot was published.
             snapshot_path = store.write_snapshot(raw_snapshot)
             if cash_transactions is not None:
                 store.write_cash_transactions(cash_transactions)
@@ -450,7 +434,7 @@ class Trading212BrokerSync:
             writer(fetched_at=datetime.now(UTC), items=items, complete=complete)
         except WorkerShutdown:
             raise
-        except Exception as exc:  # optional evidence must never cost the live value
+        except Exception as exc:
             LOGGER.warning(
                 "%s: live cash movements unavailable: %s",
                 profile,

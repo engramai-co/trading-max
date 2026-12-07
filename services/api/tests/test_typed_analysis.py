@@ -276,7 +276,7 @@ def test_decision_review_runs_on_demand_and_stays_readable_after_new_snapshots(
     state = tmp_path / "state"
     _seed_snapshot(state)
     manager = _manager(state)
-    manager.enabled = False  # automatic analysis off, as in a default installation
+    manager.enabled = False
     worker = DurableWorker(
         manager.queue,
         StageRegistry([manager.stage()]),
@@ -288,7 +288,7 @@ def test_decision_review_runs_on_demand_and_stays_readable_after_new_snapshots(
         run = manager.submit(lenses=["decision_review"], ticker="A", force=True)
         assert worker.run_once() is True
         assert manager.get(run.run_id).status.value == "succeeded"
-        _seed_snapshot(state)  # a newer snapshot has no review of its own
+        _seed_snapshot(state)
         artifact = manager.latest(lens="decision_review", ticker="A")
         assert artifact.analysis_id == "decision_review"
         assert artifact.snapshot_run_id == run.snapshot_run_id
@@ -327,7 +327,6 @@ def test_decision_review_context_keeps_the_listed_decisions_and_summaries() -> N
     assert "quantity" not in compact["notableDecisions"][0]
     assert compact["notableDecisions"][0]["events"][0]["kind"] == "earnings"
     assert [row["result_gbp"] for row in compact["largestRoundTrips"]] == [9.0, -1.0]
-    # A sale's positive effect is a fall it avoided; the model must be told so.
     assert "a sale whose security then fell" in compact["effectSign"]
     assert _compact_decision_review({"status": "unavailable"}) == {"status": "unavailable"}
 
