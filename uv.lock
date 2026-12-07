@@ -1267,9 +1267,15 @@ name = "trading-max-api"
 version = "1.97.22"
 source = { editable = "services/api" }
 dependencies = [
+    { name = "anyio" },
+    { name = "exchange-calendars" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "keyring" },
+    { name = "pandas" },
+    { name = "pydantic" },
+    { name = "pydantic-ai-slim" },
+    { name = "starlette" },
     { name = "trading-max-backend" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "yfinance" },
@@ -1277,9 +1283,15 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", specifier = ">=4.7,<5" },
+    { name = "exchange-calendars", specifier = ">=4.11,<5" },
     { name = "fastapi", specifier = ">=0.141,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "keyring", specifier = ">=25,<26" },
+    { name = "pandas", specifier = ">=2.2" },
+    { name = "pydantic", specifier = ">=2.11,<3" },
+    { name = "pydantic-ai-slim", specifier = "==2.77.0" },
+    { name = "starlette", specifier = ">=0.46,<2" },
     { name = "trading-max-backend", editable = "backend" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.52,<1" },
     { name = "yfinance", specifier = ">=0.2.54" },

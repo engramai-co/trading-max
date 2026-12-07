@@ -64,7 +64,7 @@ def test_admin_source_never_imports_hub_packages() -> None:
         ("from trading_max import cli\n", True),
         ("import trading_max_api\n", True),
         ("from trading_max_api.app import create_app\n", True),
-        ("import trading_max_api\n", True),
+        ("import services.api.trading_max_api\n", True),
         ("from services.api import trading_max_api\n", True),
         ("import trading_max_admin\n", False),
         ("from trading_max_admin import __version__\n", False),

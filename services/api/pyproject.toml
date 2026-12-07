@@ -5,10 +5,16 @@ description = "Installable HTTP API and worker orchestration package for Trading
 license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "anyio>=4.7,<5",
+    "exchange-calendars>=4.11,<5",
     "fastapi>=0.141,<1",
     "httpx>=0.28,<1",
     "keyring>=25,<26",
-    "trading-max-backend",
+    "pandas>=2.2",
+    "pydantic>=2.11,<3",
+    "pydantic-ai-slim==2.77.0",
+    "starlette>=0.46,<2",
+    "trading-max-backend>=1.97.21",
     "uvicorn[standard]>=0.52,<1",
     "yfinance>=0.2.54",
 ]
