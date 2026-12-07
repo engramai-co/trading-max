@@ -411,7 +411,8 @@ elif src.is_file():
 else:
     raise SystemExit(f"unsupported target helper entry type: {src}")
 
-content_sha256 = tm_fp_lib.compute_entry_digest(src)
+content_entries = tm_fp_lib.collect_entry_identity(src)
+content_sha256 = tm_fp_lib.digest_entry_identity(content_entries)
 
 stash_item = stash_dir / "node_modules"
 partial_item = stash_dir / ".partial-node_modules"
@@ -444,6 +445,7 @@ def write_manifest() -> None:
                 "rel_path": f"{target_backend_rel}/src/trading_max/synthesis/_pi/node_modules",
                 "kind": kind,
                 "content_sha256": content_sha256,
+                "entries": content_entries,
             },
             indent=2,
         )
@@ -470,6 +472,10 @@ def copy_tree(src_dir: Path, dst_dir: Path) -> None:
         )
         if res.returncode == 0:
             return
+        if dst_dir.is_symlink() or dst_dir.is_file():
+            dst_dir.unlink()
+        elif dst_dir.is_dir():
+            shutil.rmtree(dst_dir)
     shutil.copytree(src_dir, dst_dir, symlinks=True)
 
 
@@ -480,11 +486,13 @@ except OSError as exc:
         raise
     if kind == "symlink":
         os.symlink(os.readlink(src), partial_item)
+        shutil.copystat(src, partial_item, follow_symlinks=False)
     elif kind == "dir":
         copy_tree(src, partial_item)
     else:
         shutil.copy2(src, partial_item, follow_symlinks=False)
-    if tm_fp_lib.compute_entry_digest(partial_item) != content_sha256:
+    copied_entries = tm_fp_lib.collect_entry_identity(partial_item)
+    if copied_entries != content_entries or tm_fp_lib.digest_entry_identity(copied_entries) != content_sha256:
         raise SystemExit(f"stashed target helper copy digest mismatch: {partial_item}")
     os.rename(partial_item, stash_item)
     write_manifest()
@@ -636,6 +644,16 @@ manifest_sha256 = str(manifest.get("content_sha256") or "").strip()
 if recorded_sha256 and manifest_sha256 and recorded_sha256 != manifest_sha256:
     raise SystemExit("target helper digest mismatch between journal and manifest")
 expected_sha256 = recorded_sha256 or manifest_sha256
+expected_entries: list[dict[str, object]] | None = None
+if "entries" in manifest:
+    raw_entries = manifest.get("entries")
+    if not isinstance(raw_entries, list):
+        raise SystemExit("invalid target helper identity manifest entries")
+    entries_sha256 = tm_fp_lib.digest_entry_identity(raw_entries)
+    if expected_sha256 and entries_sha256 != expected_sha256:
+        raise SystemExit("target helper identity manifest digest mismatch")
+    expected_sha256 = expected_sha256 or entries_sha256
+    expected_entries = raw_entries
 
 stash_item = stash_dir / "node_modules"
 partial_item = stash_dir / ".partial-node_modules"
@@ -717,6 +735,15 @@ def ensure_safe_parent() -> Path:
     return cur
 
 
+def entry_matches_expected(path: Path, sha_hex: str) -> bool:
+    actual_entries = tm_fp_lib.collect_entry_identity(path)
+    if tm_fp_lib.digest_entry_identity(actual_entries) != sha_hex:
+        return False
+    if expected_entries is not None and actual_entries != expected_entries:
+        return False
+    return True
+
+
 def dst_matches_expected(sha_hex: str) -> bool:
     if not sha_hex:
         return False
@@ -731,7 +758,7 @@ def dst_matches_expected(sha_hex: str) -> bool:
         if resolved_dst != dst or app_root not in resolved_dst.parents:
             raise SystemExit(f"target helper path escapes checkout: {dst}")
     try:
-        return tm_fp_lib.compute_entry_digest(dst) == sha_hex
+        return entry_matches_expected(dst, sha_hex)
     except OSError:
         return False
 
@@ -765,6 +792,10 @@ def copy_tree(src_dir: Path, dst_dir: Path) -> None:
         )
         if res.returncode == 0:
             return
+        if dst_dir.is_symlink() or dst_dir.is_file():
+            dst_dir.unlink()
+        elif dst_dir.is_dir():
+            shutil.rmtree(dst_dir)
     shutil.copytree(src_dir, dst_dir, symlinks=True)
 
 
@@ -839,9 +870,12 @@ if mode == "prepare":
         )
         raise SystemExit(0)
 
-    actual_sha = tm_fp_lib.compute_entry_digest(stash_item)
+    actual_entries = tm_fp_lib.collect_entry_identity(stash_item)
+    actual_sha = tm_fp_lib.digest_entry_identity(actual_entries)
     if expected_sha256 and actual_sha != expected_sha256:
         raise SystemExit(f"stashed target helper digest mismatch: {stash_item}")
+    if expected_entries is not None and actual_entries != expected_entries:
+        raise SystemExit(f"stashed target helper identity mismatch: {stash_item}")
     result_file.write_text(
         json.dumps(
             {
@@ -901,13 +935,14 @@ if mode == "cross_device":
     try:
         if stash_item.is_symlink():
             os.symlink(os.readlink(stash_item), staged_item)
+            shutil.copystat(stash_item, staged_item, follow_symlinks=False)
         elif stash_item.is_dir():
             copy_tree(stash_item, staged_item)
         elif stash_item.is_file():
             shutil.copy2(stash_item, staged_item, follow_symlinks=False)
         else:
             raise SystemExit(f"unsupported stashed target helper entry type: {stash_item}")
-        if tm_fp_lib.compute_entry_digest(staged_item) != expected_sha256:
+        if not entry_matches_expected(staged_item, expected_sha256):
             raise SystemExit(f"cross-device staged target helper digest mismatch: {staged_item}")
         remove_existing_dst(dst)
         os.rename(staged_item, dst)
@@ -2384,51 +2419,86 @@ def _feed_bytes(h: hashlib._Hash, tag: bytes, data: bytes) -> None:
             h.update(mv[off : off + CHUNK_SIZE])
 
 
-def compute_entry_digest(root: Path) -> str:
-    h = hashlib.sha256()
-    st = os.lstat(root)
+def _identity_record(rel_path: str, path: Path, st: os.stat_result) -> dict[str, object]:
+    mode = f"{stat.S_IMODE(st.st_mode):04o}"
     if stat.S_ISLNK(st.st_mode):
-        _feed_bytes(h, b"RL", os.fsencode(os.readlink(root)))
-        return h.hexdigest()
+        return {
+            "path": rel_path,
+            "type": "symlink",
+            "mode": mode,
+            "target": os.readlink(path),
+        }
     if stat.S_ISREG(st.st_mode):
-        _feed_bytes(h, b"RF", f"{st.st_size}:{sha256_file(root)}".encode("ascii"))
-        return h.hexdigest()
-    if not stat.S_ISDIR(st.st_mode):
-        raise SystemExit(f"unsupported target helper entry type: {root}")
-    _feed_bytes(h, b"RD", b"")
-    for r_str, dirnames, filenames in os.walk(root, topdown=True, followlinks=False, onerror=raise_walk_error):
-        rp = Path(r_str)
-        dirnames.sort()
-        filenames.sort()
-        real_dirs: list[str] = []
-        for dn in dirnames:
-            dp = rp / dn
-            rel_bytes = os.fsencode(dp.relative_to(root).as_posix())
-            dst_st = os.lstat(dp)
-            if stat.S_ISLNK(dst_st.st_mode):
-                _feed_bytes(h, b"L", rel_bytes)
-                _feed_bytes(h, b"T", os.fsencode(os.readlink(dp)))
-            elif stat.S_ISDIR(dst_st.st_mode):
-                _feed_bytes(h, b"D", rel_bytes)
-                real_dirs.append(dn)
-            else:
-                _feed_bytes(h, b"O", rel_bytes)
-                _feed_bytes(h, b"M", str(stat.S_IFMT(dst_st.st_mode)).encode("ascii"))
-        dirnames[:] = real_dirs
-        for fn in filenames:
-            fp = rp / fn
-            rel_bytes = os.fsencode(fp.relative_to(root).as_posix())
-            fst = os.lstat(fp)
-            if stat.S_ISLNK(fst.st_mode):
-                _feed_bytes(h, b"L", rel_bytes)
-                _feed_bytes(h, b"T", os.fsencode(os.readlink(fp)))
-            elif stat.S_ISREG(fst.st_mode):
-                _feed_bytes(h, b"F", rel_bytes)
-                _feed_bytes(h, b"H", f"{fst.st_size}:{sha256_file(fp)}".encode("ascii"))
-            else:
-                _feed_bytes(h, b"O", rel_bytes)
-                _feed_bytes(h, b"M", str(stat.S_IFMT(fst.st_mode)).encode("ascii"))
+        return {
+            "path": rel_path,
+            "type": "file",
+            "mode": mode,
+            "size": st.st_size,
+            "sha256": sha256_file(path),
+        }
+    if stat.S_ISDIR(st.st_mode):
+        return {
+            "path": rel_path,
+            "type": "dir",
+            "mode": mode,
+        }
+    raise SystemExit(f"unsupported target helper entry type: {path}")
+
+
+def collect_entry_identity(root: Path) -> list[dict[str, object]]:
+    root_st = os.lstat(root)
+    entries: list[dict[str, object]] = [_identity_record(".", root, root_st)]
+    if not stat.S_ISDIR(root_st.st_mode):
+        return entries
+    stack: list[tuple[Path, str]] = [(root, "")]
+    while stack:
+        cur_dir, rel_prefix = stack.pop()
+        for name in sorted(os.listdir(cur_dir)):
+            child = cur_dir / name
+            rel_path = f"{rel_prefix}/{name}" if rel_prefix else name
+            child_st = os.lstat(child)
+            entries.append(_identity_record(rel_path, child, child_st))
+            if stat.S_ISDIR(child_st.st_mode):
+                stack.append((child, rel_path))
+    entries[1:] = sorted(entries[1:], key=lambda item: os.fsencode(str(item["path"])))
+    return entries
+
+
+def digest_entry_identity(entries: list[dict[str, object]]) -> str:
+    h = hashlib.sha256()
+    _feed_bytes(h, b"V", b"identity-manifest-v1")
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise SystemExit("invalid target helper identity entry")
+        rel_path = entry.get("path")
+        kind = entry.get("type")
+        mode = entry.get("mode")
+        if not isinstance(rel_path, str) or not isinstance(kind, str) or not isinstance(mode, str):
+            raise SystemExit("invalid target helper identity entry fields")
+        _feed_bytes(h, b"P", os.fsencode(rel_path))
+        _feed_bytes(h, b"K", kind.encode("ascii"))
+        _feed_bytes(h, b"M", mode.encode("ascii"))
+        if kind == "file":
+            size = entry.get("size")
+            file_sha = entry.get("sha256")
+            if not isinstance(size, int) or isinstance(size, bool) or not isinstance(file_sha, str):
+                raise SystemExit("invalid target helper file identity entry")
+            _feed_bytes(h, b"S", str(size).encode("ascii"))
+            _feed_bytes(h, b"H", file_sha.encode("ascii"))
+        elif kind == "symlink":
+            target = entry.get("target")
+            if not isinstance(target, str):
+                raise SystemExit("invalid target helper symlink identity entry")
+            _feed_bytes(h, b"T", os.fsencode(target))
+        elif kind == "dir":
+            pass
+        else:
+            raise SystemExit(f"unsupported target helper identity type: {kind}")
     return h.hexdigest()
+
+
+def compute_entry_digest(root: Path) -> str:
+    return digest_entry_identity(collect_entry_identity(root))
 
 
 def cleanup_owned_target_pi_restore_tmp(

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import signal
-import threading
+import time
 
 from trading_max.infrastructure import get_runtime_build_info, get_sqlite_runtime_info
 
@@ -121,10 +121,11 @@ def _run_typed_worker(settings: Settings) -> None:
             settings.data_root, preferences, credentials
         ),
     )
-    stop = threading.Event()
+    stop_requested = False
 
     def request_stop(_signum, _frame) -> None:
-        stop.set()
+        nonlocal stop_requested
+        stop_requested = True
 
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
@@ -135,9 +136,9 @@ def _run_typed_worker(settings: Settings) -> None:
     )
     LOGGER.info("typed workers started", extra={"worker_id": main_lane.name})
     try:
-        while main_lane.is_alive() and not stop.wait(0.2):
-            pass
-        if not stop.is_set():
+        while main_lane.is_alive() and not stop_requested:
+            time.sleep(0.2)
+        if not stop_requested:
             raise RuntimeError("main worker lane stopped unexpectedly")
     finally:
         if jobs.close():
