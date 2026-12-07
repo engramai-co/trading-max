@@ -4,6 +4,17 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.19] - 2026-12-06
+
+### Added
+
+- Source installs can upgrade in place with `deploy/local/upgrade.sh <tag>`. It backs up the databases before and after stopping the services, verifies the backups and the new version (`/ready`, a live worker and its heartbeat), and rolls the code back when that is safe. If an upgrade fails after the database has changed, it stops the services and keeps the backup. `--recover` resumes an interrupted run and `--restore-backup` restores verified state. See `deploy/local/README.md`.
+
+### Fixed
+
+- Uninstalling the local services first checks that each service belongs to this checkout, and to the state directory when one is given, so it does not stop or remove another installation's service.
+- `deploy/local/start.sh` holds a lock while it starts the services and stops its child processes if it is killed, so an interrupted start no longer keeps writing.
+
 ## [1.97.18] - 2026-12-06
 
 ### Added

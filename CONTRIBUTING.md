@@ -173,6 +173,10 @@ uv run python tools/check_changelog_entry.py --expected "$(tr -d '[:space:]' < V
 
 Use the spacing scale and record decreases, deletions, and reviewed renames with `npm --prefix apps/web run check:architecture -- --update-px-baseline`.
 
+Before changing `deploy/local`, run `uv run pytest services/api/tests/test_local_upgrade.py`
+on macOS. CI runs on Linux and skips the tests for the LaunchAgent service mode,
+which only exists on macOS. The file takes about 12 minutes.
+
 Public release maintainers additionally run:
 
 ```bash
