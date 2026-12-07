@@ -60,6 +60,7 @@ SKIP_PREFIXES = (
     "coverage/",
     "dist/",
     "htmlcov/",
+    "hub/backend/src/trading_max/synthesis/_pi/node_modules/",
     "node_modules/",
     "outputs/",
     "playwright-report/",
@@ -2369,6 +2370,93 @@ def load_base_baseline(
     return base_sha, parse_baseline_json(blob_proc.stdout, f"{base_sha[:12]}:{normalized_rel}")
 
 
+def detect_git_renames(root: Path, base_sha: str) -> dict[str, str]:
+    """Return 1-to-1 Git rename pairs (old_path -> new_path) relative to *base_sha*."""
+    git = shutil.which("git")
+    if git is None:
+        raise RuntimeError("git executable is required when --base-ref is used")
+    completed = subprocess.run(  # noqa: S603
+        [
+            git,
+            "-c",
+            "diff.renames=true",
+            "-c",
+            "diff.renameLimit=0",
+            "diff",
+            "-M",
+            "--diff-filter=R",
+            "--name-status",
+            "-z",
+            base_sha,
+            "--",
+        ],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        detail = completed.stderr.decode("utf-8", errors="replace").strip() or "git diff failed"
+        raise RuntimeError(f"Could not detect renames against {base_sha[:12]}: {detail}")
+    if not completed.stdout:
+        return {}
+    raw_tokens = completed.stdout.split(b"\0")
+    if raw_tokens and raw_tokens[-1] == b"":
+        raw_tokens.pop()
+    renames: dict[str, str] = {}
+    seen_targets: set[str] = set()
+    idx = 0
+    while idx < len(raw_tokens):
+        status = raw_tokens[idx].decode("ascii", errors="replace")
+        if not status.startswith("R") or idx + 2 >= len(raw_tokens):
+            raise RuntimeError(f"Unexpected git diff rename output for {base_sha[:12]}: {status!r}")
+        old_path = raw_tokens[idx + 1].decode("utf-8", errors="surrogateescape")
+        new_path = raw_tokens[idx + 2].decode("utf-8", errors="surrogateescape")
+        if old_path in renames or new_path in seen_targets:
+            raise RuntimeError(
+                f"Ambiguous git rename mapping for {base_sha[:12]}: {old_path} -> {new_path}"
+            )
+        renames[old_path] = new_path
+        seen_targets.add(new_path)
+        idx += 3
+    return renames
+
+
+def remap_baseline_for_renames(
+    trusted: dict[str, int],
+    renames: dict[str, str],
+) -> dict[str, int]:
+    """Project trusted per-file ceilings across 1-to-1 Git rename pairs."""
+    if not renames:
+        return dict(trusted)
+    destinations = set(renames.values())
+    remapped: dict[str, int] = {}
+    for path, count in trusted.items():
+        if path in renames:
+            remapped[renames[path]] = count
+        elif path not in destinations:
+            remapped[path] = count
+    return remapped
+
+
+def _remap_working_baseline_for_renames(
+    previous: dict[str, int],
+    renames: dict[str, str],
+) -> dict[str, int]:
+    if not renames:
+        return dict(previous)
+    destinations = set(renames.values())
+    remapped: dict[str, int] = {}
+    for path, count in previous.items():
+        if path in renames:
+            remapped[renames[path]] = count
+        elif path not in destinations:
+            remapped[path] = count
+    for old_path, new_path in renames.items():
+        if old_path not in previous and new_path in previous and new_path not in remapped:
+            remapped[new_path] = previous[new_path]
+    return remapped
+
+
 def _print_violations(header: str, violations: list[str], out_of_scope_note: str) -> None:
     print(header, file=sys.stderr)
     for violation in violations:
@@ -2455,9 +2543,13 @@ def main(argv: list[str] | None = None) -> int:
     base_note = ""
     base_baseline: dict[str, int] | None = None
     base_sha: str | None = None
+    base_renames: dict[str, str] = {}
     if args.base_ref is not None:
         try:
-            base_sha, base_baseline = load_base_baseline(resolved_root, args.base_ref)
+            base_sha, raw_base_baseline = load_base_baseline(resolved_root, args.base_ref)
+            if raw_base_baseline is not None:
+                base_renames = detect_git_renames(resolved_root, base_sha)
+                base_baseline = remap_baseline_for_renames(raw_base_baseline, base_renames)
         except RuntimeError as exc:
             print(f"Comment ratchet check failed: {exc}", file=sys.stderr)
             return 1
@@ -2504,7 +2596,12 @@ def main(argv: list[str] | None = None) -> int:
         except RuntimeError as exc:
             print(f"Refusing --update-baseline: {exc}", file=sys.stderr)
             return 1
-        next_baseline, regressions = ratchet_baseline(summary.counts_by_file, previous)
+        effective_previous = (
+            _remap_working_baseline_for_renames(previous, base_renames)
+            if base_baseline is not None
+            else previous
+        )
+        next_baseline, regressions = ratchet_baseline(summary.counts_by_file, effective_previous)
         if base_baseline is not None and base_sha is not None:
             regressions.extend(
                 find_baseline_regressions(

@@ -17,10 +17,104 @@ jobs:
   release:
     name: Tag and dispatch release
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
-      - name: Wait for protected main checks
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'push'
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Check whether release is needed
+        id: decision
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          git fetch --force --tags origin
+          git fetch origin main --no-tags
+          git merge-base --is-ancestor HEAD origin/main
+
+          version="$(tr -d '[:space:]' < VERSION)"
+          tag="v${version}"
+          commit="$(git rev-parse HEAD)"
+          if git rev-parse "$tag" >/dev/null 2>&1; then
+            tagged_commit="$(git rev-list -n 1 "$tag")"
+            if git merge-base --is-ancestor "$tagged_commit" "$commit"; then
+              echo "${tag} already covers version ${version}; skipping release for ${commit}"
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "$tag points to unrelated commit $tagged_commit"
+            exit 1
+          fi
+
+          scope_base=""
+          if [ "${EVENT_NAME:-}" = "push" ] && [ -n "${BEFORE_SHA:-}" ] \
+            && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] \
+            && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null \
+            && git merge-base --is-ancestor "$BEFORE_SHA" HEAD 2>/dev/null; then
+            scope_base="$BEFORE_SHA"
+          else
+            previous_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)"
+            if [ -n "$previous_tag" ]; then
+              scope_base="$(git rev-list -n 1 "$previous_tag")"
+            fi
+          fi
+
+          if [ -n "$scope_base" ]; then
+            decision_dir="$(mktemp -d)"
+            trap 'rm -rf "$decision_dir"' EXIT
+            scope_output="$decision_dir/scope.out"
+            python tools/check_release_scope.py \
+              --base "$scope_base" \
+              --head HEAD \
+              --github-output "$scope_output"
+            release_required="$(awk -F= '$1 == "release_required" { print $2 }' "$scope_output")"
+            documentation_changed="$(awk -F= '$1 == "documentation_changed" { print $2 }' "$scope_output")"
+            if [ "$release_required" != "true" ]; then
+              doc_release=false
+              if [ "$documentation_changed" = "true" ] && git cat-file -e "${scope_base}:VERSION" 2>/dev/null; then
+                base_version="$(git show "${scope_base}:VERSION" | tr -d '[:space:]')"
+                if [ -n "$base_version" ] \
+                  && python tools/check_release_policy.py \
+                    --base "$base_version" \
+                    --head "$version" \
+                    --product false \
+                    --documentation true \
+                    --hotfix false \
+                    --documentation-release true \
+                    --github-output "$decision_dir/policy.out" >/dev/null 2>&1 \
+                  && python tools/check_changelog_entry.py --expected "$version" >/dev/null 2>&1; then
+                  doc_release=true
+                fi
+              fi
+              if [ "$doc_release" != "true" ]; then
+                echo "non-product change without release; skipping release for ${commit}"
+                echo "should_release=false" >> "$GITHUB_OUTPUT"
+                echo "tag=$tag" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+          fi
+
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for protected main checks
+        if: github.event_name == 'push' && steps.decision.outputs.should_release == 'true'
         env:
           COMMIT_SHA: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
@@ -33,7 +127,7 @@ jobs:
             "Dependency audit"
             "Migration and deployment contracts"
           )
-          deadline=$((SECONDS + 900))
+          deadline=$((SECONDS + 1800))
           while true; do
             runs="$(gh api \
               "repos/${GITHUB_REPOSITORY}/commits/${COMMIT_SHA}/check-runs?per_page=100")"
@@ -70,24 +164,9 @@ jobs:
             sleep 10
           done
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'push'
-        with:
-          fetch-depth: 0
-          ref: ${{ github.sha }}
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'workflow_dispatch'
-        with:
-          fetch-depth: 0
-          ref: main
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
       - name: Validate releasable main commit
         id: release
+        if: steps.decision.outputs.should_release == 'true'
         run: |
           set -euo pipefail
           git fetch --force --tags origin

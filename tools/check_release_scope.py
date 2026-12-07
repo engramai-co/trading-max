@@ -8,19 +8,27 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from release_scope import VERSION_SURFACES, is_non_product_path, normalize_version_surface
+try:
+    from tools.release_scope import (
+        VERSION_SURFACES,
+        is_non_product_path,
+        normalize_version_surface,
+    )
+except ModuleNotFoundError:
+    from release_scope import VERSION_SURFACES, is_non_product_path, normalize_version_surface
 
 GIT = shutil.which("git")
 REVISION_RE = re.compile(r"^(?:[0-9a-f]{40}|HEAD)$")
 
 
-def changed_paths(base: str, head: str) -> list[str]:
+def changed_paths(base: str, head: str, *, cwd: Path | None = None) -> list[str]:
     if GIT is None:
         raise RuntimeError("git executable is required")
     if REVISION_RE.fullmatch(base) is None or REVISION_RE.fullmatch(head) is None:
         raise ValueError("revisions must be full lowercase commit SHAs or HEAD")
-    result = subprocess.run(  # noqa: S603 - revisions are constrained above.
-        [GIT, "diff", "--name-only", "--diff-filter=ACDMRTUXB", f"{base}...{head}"],
+    result = subprocess.run(  # noqa: S603
+        [GIT, "diff", "--no-renames", "--name-only", "--diff-filter=ACDMRTUXB", f"{base}...{head}"],
+        cwd=cwd,
         check=True,
         capture_output=True,
         text=True,
@@ -28,11 +36,40 @@ def changed_paths(base: str, head: str) -> list[str]:
     return [line for line in result.stdout.splitlines() if line]
 
 
-def revision_content(revision: str, path: str) -> str:
+def _path_exists_in_revision(revision: str, path: str, *, cwd: Path | None = None) -> bool:
     if GIT is None:
         raise RuntimeError("git executable is required")
-    result = subprocess.run(  # noqa: S603 - revision is constrained in changed_paths.
+    probe = subprocess.run(  # noqa: S603
+        [GIT, "ls-tree", "--full-tree", "-z", revision, "--", path],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+    )
+    for raw_entry in probe.stdout.split(b"\0"):
+        if not raw_entry:
+            continue
+        meta_bytes, sep, path_bytes = raw_entry.partition(b"\t")
+        if not sep:
+            continue
+        entry_path = path_bytes.decode("utf-8", errors="surrogateescape")
+        if entry_path != path:
+            continue
+        meta_parts = meta_bytes.decode("ascii", errors="replace").split(" ")
+        if len(meta_parts) >= 2 and meta_parts[1] == "blob":
+            return True
+    return False
+
+
+def revision_content(revision: str, path: str, *, cwd: Path | None = None) -> str | None:
+    if GIT is None:
+        raise RuntimeError("git executable is required")
+    if REVISION_RE.fullmatch(revision) is None:
+        raise ValueError("revisions must be full lowercase commit SHAs or HEAD")
+    if not _path_exists_in_revision(revision, path, cwd=cwd):
+        return None
+    result = subprocess.run(  # noqa: S603
         [GIT, "show", f"{revision}:{path}"],
+        cwd=cwd,
         check=True,
         capture_output=True,
         text=True,
@@ -40,12 +77,24 @@ def revision_content(revision: str, path: str) -> str:
     return result.stdout
 
 
-def product_paths(base: str, head: str, paths: list[str]) -> list[str]:
+def product_paths(
+    base: str,
+    head: str,
+    paths: list[str],
+    *,
+    cwd: Path | None = None,
+) -> list[str]:
     product: list[str] = []
     for path in paths:
         if path in VERSION_SURFACES:
-            before = normalize_version_surface(path, revision_content(base, path))
-            after = normalize_version_surface(path, revision_content(head, path))
+            before_raw = revision_content(base, path, cwd=cwd)
+            after_raw = revision_content(head, path, cwd=cwd)
+            if before_raw is None or after_raw is None:
+                if before_raw != after_raw:
+                    product.append(path)
+                continue
+            before = normalize_version_surface(path, before_raw)
+            after = normalize_version_surface(path, after_raw)
             if before != after:
                 product.append(path)
             continue

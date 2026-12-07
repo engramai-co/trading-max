@@ -1,6 +1,11 @@
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
-from tools import check_public_history
+from tools import check_public_history, check_release_scope, check_repository_hygiene
 from tools.release_contract import (
     ROOT,
     ReleaseContractError,
@@ -222,7 +227,16 @@ def test_documentation_label_cannot_bypass_scope_or_patch_rules(
         "tools/check_release_scope.py",
         "deploy/macos/production-smoke.sh",
         "backend/tests/unit/test_release_contract.py",
+        "services/api/tests/test_release_workflow_scripts.py",
+        "hub/backend/tests/unit/test_release_contract.py",
+        "hub/api/tests/test_release_workflow_scripts.py",
         "apps/web/lib/chart-domain.test.ts",
+        "admin/pyproject.toml",
+        "admin/uv.lock",
+        "admin/src/trading_max_admin/__init__.py",
+        "admin/tests/test_isolation.py",
+        "apps/ios/Package.swift",
+        "apps/ios/TradingMax/App.swift",
     ],
 )
 def test_non_product_paths_do_not_require_a_release(path: str) -> None:
@@ -236,6 +250,8 @@ def test_non_product_paths_do_not_require_a_release(path: str) -> None:
         "apps/web/components/portfolio-charts.tsx",
         "backend/src/trading_max/analytics/performance.py",
         "services/api/trading_max_api/app.py",
+        "hub/backend/src/trading_max/analytics/performance.py",
+        "hub/api/trading_max_api/app.py",
         "deploy/macos/deploy.sh",
         "apps/web/package.json",
     ],
@@ -260,9 +276,47 @@ def test_product_paths_require_a_release(path: str) -> None:
             '[project]\nname = "trading-max"\nversion = "1.0.5"\n',
         ),
         (
+            "backend/pyproject.toml",
+            '[project]\nname = "trading-max-backend"\nversion = "1.0.4"\n',
+            '[project]\nname = "trading-max-backend"\nversion = "1.0.5"\n',
+        ),
+        (
+            "hub/backend/pyproject.toml",
+            '[project]\nname = "trading-max-backend"\nversion = "1.0.4"\n',
+            '[project]\nname = "trading-max-backend"\nversion = "1.0.5"\n',
+        ),
+        (
+            "hub/api/pyproject.toml",
+            '[project]\nname = "trading-max-api"\nversion = "1.0.4"\n',
+            '[project]\nname = "trading-max-api"\nversion = "1.0.5"\n',
+        ),
+        (
+            "services/api/pyproject.toml",
+            '[project]\nname = "trading-max-api"\nversion = "1.0.4"\n',
+            '[project]\nname = "trading-max-api"\nversion = "1.0.5"\n',
+        ),
+        (
             "backend/src/trading_max/__init__.py",
             '__version__ = "1.0.4"\n',
             '__version__ = "1.0.5"\n',
+        ),
+        (
+            "hub/backend/src/trading_max/__init__.py",
+            '__version__ = "1.0.4"\n',
+            '__version__ = "1.0.5"\n',
+        ),
+        (
+            "uv.lock",
+            (
+                '[[package]]\nname = "trading-max"\nversion = "1.0.4"\n'
+                '[[package]]\nname = "trading-max-backend"\nversion = "1.0.4"\n'
+                '[[package]]\nname = "trading-max-api"\nversion = "1.0.4"\n'
+            ),
+            (
+                '[[package]]\nname = "trading-max"\nversion = "1.0.5"\n'
+                '[[package]]\nname = "trading-max-backend"\nversion = "1.0.5"\n'
+                '[[package]]\nname = "trading-max-api"\nversion = "1.0.5"\n'
+            ),
         ),
     ],
 )
@@ -294,3 +348,302 @@ def test_historical_releases_use_the_current_public_history_policy() -> None:
     assert "Validate current public-history policy" in workflow
     assert 'git worktree add --detach "$policy_root" origin/main' in workflow
     assert 'python "$policy_root/tools/check_public_history.py"' in workflow
+
+
+def _git_run(repo: Path, *args: str) -> str:
+    git = shutil.which("git")
+    assert git is not None
+    completed = subprocess.run(  # noqa: S603
+        [git, *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return completed.stdout.strip()
+
+
+def _write_file(repo: Path, rel_path: str, content: str) -> None:
+    target = repo / rel_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+
+
+def _commit_all(repo: Path, message: str) -> str:
+    _git_run(repo, "add", "-A")
+    _git_run(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--quiet",
+        "-m",
+        message,
+    )
+    return _git_run(repo, "rev-parse", "HEAD")
+
+
+def _init_repo(repo: Path) -> None:
+    _git_run(repo, "init", "--quiet", "-b", "main")
+
+
+def test_check_release_scope_handles_old_layout_new_layout_add_delete_and_renames(
+    tmp_path: Path,
+) -> None:
+    _init_repo(tmp_path)
+    _write_file(tmp_path, "VERSION", "1.97.20\n")
+    _write_file(
+        tmp_path,
+        "backend/pyproject.toml",
+        '[project]\nname = "trading-max-backend"\nversion = "1.97.20"\n',
+    )
+    _write_file(
+        tmp_path,
+        "backend/src/trading_max/__init__.py",
+        '__version__ = "1.97.20"\n',
+    )
+    _write_file(tmp_path, "backend/src/trading_max/mod.py", "VALUE = 1\n")
+    _write_file(tmp_path, "backend/tests/unit/test_mod.py", "def test_ok(): pass\n")
+    base_old = _commit_all(tmp_path, "old layout baseline")
+
+    _write_file(tmp_path, "VERSION", "1.97.21\n")
+    _write_file(
+        tmp_path,
+        "backend/pyproject.toml",
+        '[project]\nname = "trading-max-backend"\nversion = "1.97.21"\n',
+    )
+    _write_file(
+        tmp_path,
+        "backend/src/trading_max/__init__.py",
+        '__version__ = "1.97.21"\n',
+    )
+    _write_file(tmp_path, "admin/src/trading_max_admin/__init__.py", '__version__ = "0.1.0"\n')
+    _write_file(tmp_path, "apps/ios/TradingMax/App.swift", "struct App {}\n")
+    old_non_product = _commit_all(tmp_path, "old layout version bump plus admin and ios")
+    paths = check_release_scope.changed_paths(base_old, old_non_product, cwd=tmp_path)
+    assert check_release_scope.product_paths(base_old, old_non_product, paths, cwd=tmp_path) == []
+
+    _write_file(
+        tmp_path,
+        "services/api/pyproject.toml",
+        '[project]\nname = "trading-max-api"\nversion = "1.97.21"\n',
+    )
+    added_surface = _commit_all(tmp_path, "add services api pyproject")
+    added_paths = check_release_scope.changed_paths(old_non_product, added_surface, cwd=tmp_path)
+    assert check_release_scope.product_paths(
+        old_non_product, added_surface, added_paths, cwd=tmp_path
+    ) == ["services/api/pyproject.toml"]
+
+    (tmp_path / "hub/backend/tests/unit").mkdir(parents=True, exist_ok=True)
+    _git_run(tmp_path, "mv", "backend/tests/unit/test_mod.py", "hub/backend/tests/unit/test_mod.py")
+    test_move = _commit_all(tmp_path, "move backend test to hub")
+    test_move_paths = check_release_scope.changed_paths(added_surface, test_move, cwd=tmp_path)
+    assert (
+        check_release_scope.product_paths(added_surface, test_move, test_move_paths, cwd=tmp_path)
+        == []
+    )
+
+    (tmp_path / "hub/backend/src/trading_max").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "hub/api").mkdir(parents=True, exist_ok=True)
+    _git_run(tmp_path, "mv", "backend/pyproject.toml", "hub/backend/pyproject.toml")
+    _git_run(
+        tmp_path,
+        "mv",
+        "backend/src/trading_max/__init__.py",
+        "hub/backend/src/trading_max/__init__.py",
+    )
+    _git_run(tmp_path, "mv", "services/api/pyproject.toml", "hub/api/pyproject.toml")
+    moved_surfaces = _commit_all(tmp_path, "move version surfaces into hub")
+    moved_paths = check_release_scope.changed_paths(test_move, moved_surfaces, cwd=tmp_path)
+    assert sorted(
+        check_release_scope.product_paths(test_move, moved_surfaces, moved_paths, cwd=tmp_path)
+    ) == [
+        "backend/pyproject.toml",
+        "backend/src/trading_max/__init__.py",
+        "hub/api/pyproject.toml",
+        "hub/backend/pyproject.toml",
+        "hub/backend/src/trading_max/__init__.py",
+        "services/api/pyproject.toml",
+    ]
+
+    _write_file(tmp_path, "VERSION", "1.97.22\n")
+    _write_file(
+        tmp_path,
+        "hub/backend/pyproject.toml",
+        '[project]\nname = "trading-max-backend"\nversion = "1.97.22"\n',
+    )
+    _write_file(
+        tmp_path,
+        "hub/backend/src/trading_max/__init__.py",
+        '__version__ = "1.97.22"\n',
+    )
+    _write_file(
+        tmp_path,
+        "hub/api/pyproject.toml",
+        '[project]\nname = "trading-max-api"\nversion = "1.97.22"\n',
+    )
+    _write_file(tmp_path, "hub/api/tests/test_api.py", "def test_api(): pass\n")
+    new_layout_version_only = _commit_all(tmp_path, "new layout version only and hub api test")
+    new_paths = check_release_scope.changed_paths(
+        moved_surfaces, new_layout_version_only, cwd=tmp_path
+    )
+    assert (
+        check_release_scope.product_paths(
+            moved_surfaces, new_layout_version_only, new_paths, cwd=tmp_path
+        )
+        == []
+    )
+
+    _write_file(
+        tmp_path,
+        "hub/api/pyproject.toml",
+        '[project]\nname = "trading-max-api"\nversion = "1.97.22"\ndependencies = ["httpx"]\n',
+    )
+    new_layout_dep = _commit_all(tmp_path, "new layout hub api dependency change")
+    dep_paths = check_release_scope.changed_paths(
+        new_layout_version_only, new_layout_dep, cwd=tmp_path
+    )
+    assert check_release_scope.product_paths(
+        new_layout_version_only, new_layout_dep, dep_paths, cwd=tmp_path
+    ) == ["hub/api/pyproject.toml"]
+
+    _git_run(tmp_path, "rm", "hub/api/pyproject.toml")
+    deleted_surface = _commit_all(tmp_path, "delete hub api pyproject")
+    deleted_paths = check_release_scope.changed_paths(new_layout_dep, deleted_surface, cwd=tmp_path)
+    assert check_release_scope.product_paths(
+        new_layout_dep, deleted_surface, deleted_paths, cwd=tmp_path
+    ) == ["hub/api/pyproject.toml"]
+
+    _git_run(tmp_path, "mv", "backend/src/trading_max/mod.py", "admin/src/trading_max_admin/mod.py")
+    moved_out_of_product = _commit_all(tmp_path, "move product module into admin")
+    moved_out_paths = check_release_scope.changed_paths(
+        deleted_surface, moved_out_of_product, cwd=tmp_path
+    )
+    assert check_release_scope.product_paths(
+        deleted_surface, moved_out_of_product, moved_out_paths, cwd=tmp_path
+    ) == ["backend/src/trading_max/mod.py"]
+
+    github_output = tmp_path / "github_output.txt"
+    cli_result = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            str(ROOT / "tools" / "check_release_scope.py"),
+            "--base",
+            moved_surfaces,
+            "--head",
+            new_layout_version_only,
+            "--github-output",
+            str(github_output),
+        ],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "non-product change; release skipped" in cli_result.stdout
+    assert "release_required=false\n" in github_output.read_text(encoding="utf-8")
+
+
+def test_public_history_accepts_hub_admin_ios_allowlists_and_rejects_violations(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        check_public_history,
+        "historical_paths",
+        lambda: {
+            "backend/src/trading_max/reference/data/gics-nodes-2026.json",
+            "hub/backend/src/trading_max/reference/data/gics-nodes-2026.json",
+            "hub/backend/src/trading_max/reference/data/leak.sqlite",
+            "hub/backend/data/private.json",
+            "hub/api/.env",
+            "admin/.env.example",
+            "admin/.env",
+            "admin/.env.ovh",
+            "admin/data/state.json",
+            "admin/probes.sqlite",
+            "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/icon.png",
+            "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/leak.sqlite",
+            "apps/ios/screenshot.png",
+            "apps/ios/DerivedData/build.txt",
+            "apps/ios/TradingMax.xcodeproj/xcuserdata/dev.plist",
+            "apps/ios/signing.p12",
+            "apps/ios/dev.mobileprovision",
+            "apps/ios/cert.cer",
+        },
+    )
+    assert check_public_history.path_violations() == [
+        "admin/.env: environment file exists in history",
+        "admin/.env.ovh: environment file exists in history",
+        "admin/data/state.json: runtime or generated material exists in history",
+        "admin/probes.sqlite: binary or data artifact exists in history",
+        "apps/ios/DerivedData/build.txt: runtime or generated material exists in history",
+        "apps/ios/TradingMax.xcodeproj/xcuserdata/dev.plist: runtime or generated material exists in history",
+        "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/leak.sqlite: binary or data artifact exists in history",
+        "apps/ios/cert.cer: binary or data artifact exists in history",
+        "apps/ios/dev.mobileprovision: binary or data artifact exists in history",
+        "apps/ios/screenshot.png: binary or data artifact exists in history",
+        "apps/ios/signing.p12: binary or data artifact exists in history",
+        "hub/api/.env: environment file exists in history",
+        "hub/backend/data/private.json: runtime or generated material exists in history",
+        "hub/backend/src/trading_max/reference/data/leak.sqlite: runtime or generated material exists in history",
+    ]
+
+
+def test_repository_hygiene_covers_hub_admin_and_ios_while_preserving_legacy_rules(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    assert "backend/" in check_repository_hygiene.PRODUCT_ROOTS
+    assert "services/" in check_repository_hygiene.PRODUCT_ROOTS
+    assert "hub/" in check_repository_hygiene.PRODUCT_ROOTS
+    assert "admin/" in check_repository_hygiene.PRODUCT_ROOTS
+    assert "apps/" in check_repository_hygiene.PRODUCT_ROOTS
+
+    files = [
+        "backend/src/trading_max/reference/data/gics-nodes-2026.json",
+        "hub/backend/src/trading_max/reference/data/gics-nodes-2026.json",
+        "hub/backend/src/trading_max/reference/data/leak.sqlite",
+        "hub/backend/data/private.json",
+        "hub/api/.env.local",
+        "admin/.env.example",
+        "admin/.env",
+        "admin/.env.ovh",
+        "admin/runtime/probe.json",
+        "admin/state.sqlite3",
+        "apps/web/public/brand/logo.png",
+        "apps/desktop/src-tauri/icons/icon.png",
+        "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/icon.png",
+        "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/leak.db",
+        "apps/ios/screenshot.png",
+        "apps/ios/DerivedData/cache.txt",
+        "apps/ios/TradingMax.xcodeproj/xcuserdata/user.plist",
+        "apps/ios/release.p12",
+        "apps/ios/profile.mobileprovision",
+        "apps/ios/apple.cer",
+    ]
+    for rel_path in files:
+        _write_file(tmp_path, rel_path, "ok\n")
+
+    monkeypatch.setattr(check_repository_hygiene, "ROOT", tmp_path)
+    monkeypatch.setattr(check_repository_hygiene, "tracked_files", lambda: files)
+
+    assert check_repository_hygiene.violations() == [
+        "admin/.env",
+        "admin/.env.ovh",
+        "admin/runtime/probe.json",
+        "admin/state.sqlite3: blocked binary/data artifact",
+        "apps/ios/DerivedData/cache.txt",
+        "apps/ios/TradingMax.xcodeproj/xcuserdata/user.plist",
+        "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/leak.db: blocked binary/data artifact",
+        "apps/ios/apple.cer: blocked binary/data artifact",
+        "apps/ios/profile.mobileprovision: blocked binary/data artifact",
+        "apps/ios/release.p12: blocked binary/data artifact",
+        "apps/ios/screenshot.png: blocked binary/data artifact",
+        "hub/api/.env.local",
+        "hub/backend/data/private.json",
+        "hub/backend/src/trading_max/reference/data/leak.sqlite",
+    ]

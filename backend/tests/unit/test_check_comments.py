@@ -1497,6 +1497,280 @@ def test_should_skip_path_preserves_leading_dot_directories() -> None:
     assert cc.should_skip_path(".turbo/foo.py") is True
     assert cc.should_skip_path("./contracts/foo.py") is True
     assert cc.should_skip_path("././benchmarks/foo.py") is True
+    assert (
+        cc.should_skip_path("hub/backend/src/trading_max/synthesis/_pi/node_modules/a.js") is True
+    )
     assert cc.should_skip_path(".contracts/foo.py") is False
     assert cc.should_skip_path(".benchmarks/foo.py") is False
     assert cc.should_skip_path(".build/foo.py") is False
+
+
+def test_base_ref_allows_pure_rename_and_rename_with_edits_and_blocks_increases(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _init_git_repo(tmp_path)
+    original_body = (
+        "# c1\n"
+        "# c2\n"
+        "def compute(alpha: int, beta: int) -> int:\n"
+        "    total = alpha + beta\n"
+        "    scaled = total * 2\n"
+        "    adjusted = scaled + 10\n"
+        "    return adjusted\n"
+    )
+    _write(tmp_path, "backend/src/mod.py", original_body)
+    _write(tmp_path, "backend/src/other.py", "# existing\nVALUE = 1\n")
+    _write(
+        tmp_path,
+        "backend/src/clean.py",
+        "def helper(x: int) -> int:\n    y = x + 1\n    z = y * 3\n    return z\n",
+    )
+    baseline = tmp_path / "tools" / "comment-baseline.json"
+    assert cc.main(["--root", str(tmp_path), "--baseline", str(baseline), "--init-baseline"]) == 0
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "base with baseline")
+    base_sha = _git(tmp_path, "rev-parse", "HEAD")
+    capsys.readouterr()
+
+    _git(tmp_path, "checkout", "-b", "pure-rename")
+    (tmp_path / "hub" / "backend" / "src").mkdir(parents=True, exist_ok=True)
+    _git(tmp_path, "mv", "backend/src/mod.py", "hub/backend/src/mod.py")
+    assert (
+        cc.main(
+            [
+                "--root",
+                str(tmp_path),
+                "--baseline",
+                str(baseline),
+                "--update-baseline",
+                "--base-ref",
+                base_sha,
+            ]
+        )
+        == 0
+    )
+    assert json.loads(baseline.read_text(encoding="utf-8")) == {
+        "backend/src/other.py": 1,
+        "hub/backend/src/mod.py": 2,
+    }
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "pure rename")
+    assert cc.main(["--root", str(tmp_path), "--base-ref", base_sha]) == 0
+    capsys.readouterr()
+
+    edited_same_comments = (
+        "# c1\n"
+        "# c2\n"
+        "def compute(alpha: int, beta: int) -> int:\n"
+        "    total = alpha + beta\n"
+        "    scaled = total * 2\n"
+        "    adjusted = scaled + 20\n"
+        "    return adjusted\n"
+    )
+    _write(tmp_path, "hub/backend/src/mod.py", edited_same_comments)
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "rename plus content modification")
+    assert cc.main(["--root", str(tmp_path), "--base-ref", base_sha]) == 0
+    capsys.readouterr()
+
+    edited_fewer_comments = (
+        "# c1\n"
+        "def compute(alpha: int, beta: int) -> int:\n"
+        "    total = alpha + beta\n"
+        "    scaled = total * 2\n"
+        "    adjusted = scaled + 20\n"
+        "    return adjusted\n"
+    )
+    _write(tmp_path, "hub/backend/src/mod.py", edited_fewer_comments)
+    assert cc.main(["--root", str(tmp_path), "--base-ref", base_sha]) == 1
+    assert "Stale comment baseline for hub/backend/src/mod.py" in capsys.readouterr().err
+    assert (
+        cc.main(
+            [
+                "--root",
+                str(tmp_path),
+                "--baseline",
+                str(baseline),
+                "--update-baseline",
+                "--base-ref",
+                base_sha,
+            ]
+        )
+        == 0
+    )
+    assert json.loads(baseline.read_text(encoding="utf-8")) == {
+        "backend/src/other.py": 1,
+        "hub/backend/src/mod.py": 1,
+    }
+    assert cc.main(["--root", str(tmp_path), "--base-ref", base_sha]) == 0
+    capsys.readouterr()
+
+    increased_comments = (
+        "# c1\n"
+        "# c2\n"
+        "# c3\n"
+        "def compute(alpha: int, beta: int) -> int:\n"
+        "    total = alpha + beta\n"
+        "    scaled = total * 2\n"
+        "    adjusted = scaled + 20\n"
+        "    return adjusted\n"
+    )
+    _write(tmp_path, "hub/backend/src/mod.py", increased_comments)
+    assert (
+        cc.main(
+            [
+                "--root",
+                str(tmp_path),
+                "--baseline",
+                str(baseline),
+                "--update-baseline",
+                "--base-ref",
+                base_sha,
+            ]
+        )
+        == 1
+    )
+    assert "hub/backend/src/mod.py" in capsys.readouterr().err
+
+    baseline.write_text(
+        json.dumps({"backend/src/other.py": 1, "hub/backend/src/mod.py": 3}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "rename with increased comments and forged baseline")
+    assert cc.main(["--root", str(tmp_path), "--base-ref", base_sha]) == 1
+    err = capsys.readouterr().err
+    assert "increased from 2 to 3" in err
+    assert "hub/backend/src/mod.py" in err
+
+
+def test_base_ref_rename_preserves_security_against_copy_overwrite_and_unrelated_edits(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _init_git_repo(tmp_path)
+    body_a = (
+        "# only one\n"
+        "def alpha_fn(x: int) -> int:\n"
+        "    step1 = x + 10\n"
+        "    step2 = step1 * 2\n"
+        "    return step2\n"
+    )
+    body_b = (
+        "# b1\n"
+        "# b2\n"
+        "# b3\n"
+        "def beta_fn(y: int) -> int:\n"
+        "    step1 = y + 20\n"
+        "    step2 = step1 * 5\n"
+        "    return step2\n"
+    )
+    clean_body = (
+        "def clean_fn(z: int) -> int:\n"
+        "    step1 = z + 30\n"
+        "    step2 = step1 * 7\n"
+        "    return step2\n"
+    )
+    _write(tmp_path, "a.py", body_a)
+    _write(tmp_path, "b.py", body_b)
+    _write(tmp_path, "clean.py", clean_body)
+    baseline = tmp_path / "tools" / "comment-baseline.json"
+    assert cc.main(["--root", str(tmp_path), "--baseline", str(baseline), "--init-baseline"]) == 0
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "initial")
+    base_sha = _git(tmp_path, "rev-parse", "HEAD")
+    capsys.readouterr()
+
+    _git(tmp_path, "checkout", "-b", "copy-not-rename", base_sha)
+    _write(tmp_path, "a_copy.py", body_a)
+    baseline.write_text(
+        json.dumps({"a.py": 1, "a_copy.py": 1, "b.py": 3}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "copy instead of rename")
+    assert cc.main(["--root", str(tmp_path), "--base-ref", base_sha]) == 1
+    assert "a_copy.py" in capsys.readouterr().err
+
+    _git(tmp_path, "checkout", "-b", "rename-clean-and-add-comment", base_sha)
+    _git(tmp_path, "mv", "clean.py", "moved_clean.py")
+    _write(tmp_path, "moved_clean.py", "# added after rename\n" + clean_body)
+    baseline.write_text(
+        json.dumps({"a.py": 1, "b.py": 3, "moved_clean.py": 1}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "rename clean file and add comment")
+    assert cc.main(["--root", str(tmp_path), "--base-ref", base_sha]) == 1
+    assert "moved_clean.py" in capsys.readouterr().err
+
+    _git(tmp_path, "checkout", "-b", "rename-plus-unrelated-inflation", base_sha)
+    _git(tmp_path, "mv", "a.py", "moved_a.py")
+    _write(tmp_path, "b.py", "# extra\n" + body_b)
+    baseline.write_text(
+        json.dumps({"b.py": 4, "moved_a.py": 1}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "valid rename with unrelated baseline bump")
+    assert cc.main(["--root", str(tmp_path), "--base-ref", base_sha]) == 1
+    err = capsys.readouterr().err
+    assert "b.py" in err
+    assert "moved_a.py" not in err
+
+
+def test_remap_baseline_for_renames_handles_swap_chain_and_overwrite() -> None:
+    assert cc.remap_baseline_for_renames(
+        {"a.py": 1, "b.py": 3},
+        {"a.py": "b.py", "b.py": "a.py"},
+    ) == {"a.py": 3, "b.py": 1}
+    assert cc.remap_baseline_for_renames(
+        {"a.py": 1, "b.py": 3},
+        {"a.py": "b.py", "b.py": "c.py"},
+    ) == {"b.py": 1, "c.py": 3}
+    assert cc.remap_baseline_for_renames(
+        {"a.py": 1, "b.py": 3},
+        {"a.py": "b.py"},
+    ) == {"b.py": 1}
+    assert (
+        cc.remap_baseline_for_renames(
+            {"b.py": 3},
+            {"clean.py": "b.py"},
+        )
+        == {}
+    )
+
+
+def test_base_ref_rename_works_in_shallow_clone(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    origin = tmp_path / "origin.git"
+    _git(tmp_path, "init", "--bare", "-b", "main", str(origin))
+    _git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+
+    seed = tmp_path / "seed"
+    _init_git_repo(seed)
+    _git(seed, "remote", "add", "origin", origin.as_uri())
+    _write(seed, "backend/src/mod.py", "# legacy\nVALUE = 1\n")
+    _write(seed, "tools/comment-baseline.json", '{\n  "backend/src/mod.py": 1\n}\n')
+    _git(seed, "add", ".")
+    _git(seed, "commit", "-m", "base")
+    base_sha = _git(seed, "rev-parse", "HEAD")
+    _git(seed, "push", "-u", "origin", "main")
+
+    _git(seed, "checkout", "-b", "move-branch")
+    (seed / "hub" / "backend" / "src").mkdir(parents=True, exist_ok=True)
+    _git(seed, "mv", "backend/src/mod.py", "hub/backend/src/mod.py")
+    _write(seed, "tools/comment-baseline.json", '{\n  "hub/backend/src/mod.py": 1\n}\n')
+    _git(seed, "add", ".")
+    _git(seed, "commit", "-m", "move mod")
+    _git(seed, "push", "origin", "move-branch")
+
+    shallow = tmp_path / "shallow"
+    _git(tmp_path, "clone", "--depth=1", "--branch", "move-branch", origin.as_uri(), str(shallow))
+    _git(shallow, "fetch", "--no-tags", "--depth=1", "origin", base_sha)
+
+    assert cc.main(["--root", str(shallow), "--base-ref", base_sha]) == 0
+    assert base_sha[:12] in capsys.readouterr().out

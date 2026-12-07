@@ -11,11 +11,14 @@ PRODUCT_ROOTS = (
     ".github/",
     "backend/",
     "services/",
+    "hub/",
     "apps/",
+    "admin/",
     "contracts/",
     "deploy/",
 )
 BLOCKED_COMPONENTS = {
+    "DerivedData",
     "runtime",
     "data",
     "outputs",
@@ -24,6 +27,7 @@ BLOCKED_COMPONENTS = {
     "snapshots",
     "generated",
     "logs",
+    "xcuserdata",
 }
 BLOCKED_NAMES = {
     ".env",
@@ -31,6 +35,10 @@ BLOCKED_NAMES = {
     "config.local.json",
     "credentials.json",
     "secrets.json",
+}
+ALLOWED_ENV_EXAMPLE_PATHS = {
+    ".env.example",
+    "admin/.env.example",
 }
 PRIVATE_DOCUMENT_ROOTS = (
     ".codegraph/",
@@ -59,10 +67,13 @@ PRIVATE_TOOL_PATHS = {
 HARDCODED_HOME_MARKERS = ("/Users/", "/home/")
 PRIVATE_MARKERS = (".ts.net",)
 BLOCKED_BINARY_SUFFIXES = {
+    ".cer",
     ".csv",
     ".db",
     ".jpeg",
     ".jpg",
+    ".mobileprovision",
+    ".p12",
     ".pdf",
     ".png",
     ".sqlite",
@@ -73,12 +84,34 @@ ALLOWED_PUBLIC_BINARY_PREFIXES = (
     "apps/desktop/src-tauri/icons/",
     "docs/assets/",
 )
-ALLOWED_REFERENCE_DATA_PREFIXES = ("backend/src/trading_max/reference/data/",)
+ALLOWED_IOS_ASSET_SUFFIXES = {".png"}
+ALLOWED_REFERENCE_DATA_PREFIXES = (
+    "backend/src/trading_max/reference/data/",
+    "hub/backend/src/trading_max/reference/data/",
+)
 
 
 def is_versioned_reference_data(path: str) -> bool:
     """Return whether a tracked JSON file is packaged, read-only reference data."""
     return Path(path).suffix.lower() == ".json" and path.startswith(ALLOWED_REFERENCE_DATA_PREFIXES)
+
+
+def is_allowed_ios_asset(path: str) -> bool:
+    """Return whether a tracked PNG lives inside an iOS Xcode asset catalog."""
+    parsed = Path(path)
+    return (
+        path.startswith("apps/ios/")
+        and "Assets.xcassets" in parsed.parts
+        and parsed.suffix.lower() in ALLOWED_IOS_ASSET_SUFFIXES
+    )
+
+
+def is_blocked_env_file(path: str) -> bool:
+    """Return whether a tracked path is a secret environment file outside allowed templates."""
+    if path in ALLOWED_ENV_EXAMPLE_PATHS:
+        return False
+    name = Path(path).name
+    return name == ".env" or name.startswith(".env.")
 
 
 def tracked_files() -> list[str]:
@@ -109,11 +142,13 @@ def violations() -> list[str]:
         ) and not is_versioned_reference_data(path):
             found.append(path)
             continue
-        if Path(path).name in BLOCKED_NAMES:
+        if Path(path).name in BLOCKED_NAMES or is_blocked_env_file(path):
             found.append(path)
             continue
-        if Path(path).suffix.lower() in BLOCKED_BINARY_SUFFIXES and not path.startswith(
-            ALLOWED_PUBLIC_BINARY_PREFIXES
+        if (
+            Path(path).suffix.lower() in BLOCKED_BINARY_SUFFIXES
+            and not path.startswith(ALLOWED_PUBLIC_BINARY_PREFIXES)
+            and not is_allowed_ios_asset(path)
         ):
             found.append(f"{path}: blocked binary/data artifact")
             continue

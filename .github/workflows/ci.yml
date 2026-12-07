@@ -199,6 +199,46 @@ jobs:
           npm run build -- --analyze
           npm run check:initial-bundle
 
+  admin:
+    name: Admin (isolated)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Sync, test, and verify admin isolation
+        run: |
+          set -euo pipefail
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "$workdir"' EXIT
+          cp -R admin "$workdir/admin"
+          cd "$workdir"
+          uv sync --frozen --project admin
+          uv run --project admin ruff check admin
+          uv run --project admin ruff format --check admin
+          uv run --project admin pytest admin/tests
+          uv run --project admin python - <<'PY'
+          import importlib.util
+
+          for forbidden in ("trading_max", "trading_max_api"):
+              try:
+                  __import__(forbidden)
+              except ModuleNotFoundError:
+                  pass
+              else:
+                  raise SystemExit(
+                      f"unexpectedly imported {forbidden} in isolated admin environment"
+                  )
+              assert importlib.util.find_spec(forbidden) is None, forbidden
+          PY
+
   operations:
     name: Migration and deployment contracts
     needs: changes
