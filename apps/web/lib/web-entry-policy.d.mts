@@ -43,7 +43,6 @@ export declare function parseRequestTarget(
 ):
   | { ok: true; authority: ParsedAuthority | null; normalizedPath: string | null }
   | { ok: false };
-export declare function isDesktopMode(env?: Record<string, string | undefined>): boolean;
 export declare function isHostAllowed(
   parsed: HostEntry,
   entries: ReadonlyArray<HostEntry>,

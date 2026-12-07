@@ -3,7 +3,7 @@ import { connection } from "next/server";
 import { ColorSchemeScript } from "@/components/color-scheme-script";
 import { colorSchemeHtmlProps, DEFAULT_COLOR_SCHEME, THEME_COLOR_BY_SCHEME } from "@/lib/color-scheme";
 import { isLocalWorkstationMode } from "@/lib/local-workstation";
-import { desktopSnapshotCache, snapshotCacheScope } from "@/lib/snapshot-cache-server";
+import { snapshotCacheScope } from "@/lib/snapshot-cache-server";
 
 import { PresentationShell } from "@/workspace/presentation-shell";
 import { SettingsDraftProvider } from "@/workspace/settings-draft-provider";
@@ -43,10 +43,7 @@ const shellScrollClass = [
   "has-[.mx-app]:[scroll-padding-block:var(--shell-topbar-height)_var(--shell-dock-clearance)]",
   "dock-viewport:[--shell-topbar-height:calc(64px+var(--shell-safe-top))] dock-viewport:[--mx-mobile-dock-height:68px] dock-viewport:[--shell-dock-clearance:max(var(--shell-measured-dock-height,0px),calc(var(--mx-mobile-dock-height)+var(--shell-safe-bottom)))]",
   "landscape-dock:[--mx-mobile-dock-height:48px]",
-  "landscape-dock:[&:not([data-desktop-chrome=overlay],:has(.mx-topbar-more[aria-expanded=true])):has(.mx-topbar[data-scroll-down]:not(:focus-within))]:[--shell-sticky-height:0px]",
-  "data-[desktop-chrome=overlay]:[--shell-topbar-height:28px]",
-  "data-[desktop-chrome=overlay]:has-[.mx-desktop-app_.mx-topbar_:is(.mx-assistant-trigger,.mx-tag)]:[--shell-topbar-height:69px]",
-  "data-[desktop-chrome=overlay]:has-[.mx-desktop-app_.mx-topbar_:is(.mx-assistant-trigger,.mx-tag)]:pointer-coarse:[--shell-topbar-height:73px]",
+  "landscape-dock:[&:not(:has(.mx-topbar-more[aria-expanded=true])):has(.mx-topbar[data-scroll-down]:not(:focus-within))]:[--shell-sticky-height:0px]",
 ].join(" ");
 
 export default async function RootLayout({
@@ -54,7 +51,6 @@ export default async function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   await connection();
   const scope = snapshotCacheScope();
-  const desktopCache = await desktopSnapshotCache(scope);
   return (
     <html
       lang="zh-CN"
@@ -70,10 +66,10 @@ export default async function RootLayout({
         <ColorSchemeScript defaultColorScheme={DEFAULT_COLOR_SCHEME} overviewScope={scope} />
       </head>
       <body className="[:where(&_[data-assistant-evidence])]:[outline:2px_solid_var(--ring)] [:where(&_[data-assistant-evidence])]:outline-offset-3 [:where(&_[data-assistant-evidence])]:[scroll-margin-top:70px]">
-        <TradingMaxProvider key={scope} scope={scope} desktopCache={desktopCache}>
+        <TradingMaxProvider key={scope} scope={scope}>
           <LocaleProvider>
             <SettingsDraftProvider>
-              <PresentationShell localWorkspace={isLocalWorkstationMode()} demonstration={process.env.TRADING_MAX_ENV === "desktop-preview"}>{children}</PresentationShell>
+              <PresentationShell localWorkspace={isLocalWorkstationMode()}>{children}</PresentationShell>
             </SettingsDraftProvider>
           </LocaleProvider>
         </TradingMaxProvider>

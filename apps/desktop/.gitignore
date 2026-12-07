@@ -1,6 +1,0 @@
-/payload/
-/.payload-staging-*/
-/.payload.lock
-/src-tauri/target/
-/src-tauri/gen/
-/vendor/

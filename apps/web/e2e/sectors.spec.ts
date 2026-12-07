@@ -1228,17 +1228,6 @@ test.describe("market index layer", () => {
     await expect(page.locator("#index-card-msci-acwi .mx-index-freshness")).toContainText(/未更新|Stale/);
   });
 
-  test("the desktop demo serves only its seeded Europe sector data", async ({ page }) => {
-    const demo = process.env.DESKTOP_DEMO_QA_URL;
-    test.skip(!demo?.startsWith("http://127.0.0.1:"), "Requires the isolated desktop demo.");
-    await page.route("**/api/backend/sectors?market=eu", (route) => route.fulfill({ json: fixture("eu") }));
-    await page.goto(new URL("/desktop/sectors?market=eu", demo).href);
-    await expect(page.locator(".mx-sector-block:visible, .mx-sector-list a:visible").first()).toBeVisible();
-    await expect(page.locator(".mx-index-cards")).toHaveCount(0);
-    await page.getByRole("button", { name: /板块数据来源|Sector data sources/ }).click();
-    await expect(page.getByText(/均为演示数据|are synthetic/)).toBeVisible();
-  });
-
   test("Markets defaults to Global and the sector switch persists in the URL", async ({ page }, testInfo) => {
     await mockIndices(page);
     await page.goto("/sectors");
@@ -1302,17 +1291,6 @@ test.describe("market index layer", () => {
       await expect(page.locator(`#index-card-${indexCard}`)).toBeVisible();
       await expect(page.locator(".mx-sector-block:visible, .mx-sector-list a:visible")).toHaveCount(11);
     }
-  });
-
-  test("Global discloses the desktop demo’s missing quote data", async ({ page }) => {
-    const demo = process.env.DESKTOP_DEMO_QA_URL;
-    test.skip(!demo?.startsWith("http://127.0.0.1:"), "Requires the isolated desktop demo.");
-    await page.goto(new URL("/desktop/sectors", demo).href);
-    await expect(page.getByRole("heading", { name: /演示不包含全球行情|Global quotes aren’t included in the demo/ })).toBeVisible();
-    await expect(page.locator(".mx-global-rows")).toHaveCount(0);
-    await page.getByRole("group", { name: /全球视图|Global view/ }).getByRole("button", { name: /板块|Sectors/ }).click();
-    await expect(page).toHaveURL(/\/desktop\/sectors\?view=sectors$/);
-    await expect(page.getByRole("heading", { name: /演示不包含全球板块行情|Global sector quotes aren’t included in the demo/ })).toBeVisible();
   });
 
   test("research can open an index by its provider ticker", async ({ page }) => {

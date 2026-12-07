@@ -3,8 +3,6 @@ vi.mock("server-only", () => ({}));
 vi.mock("./backend", () => ({ backendFetch: vi.fn() }));
 import { backendFetch } from "./backend";
 import { readPreparedHistory } from "./history-server";
-vi.mock("./snapshot-cache-server", () => ({ rememberDesktopSnapshot: vi.fn() }));
-import { rememberDesktopSnapshot } from "./snapshot-cache-server";
 import { GET } from "@/app/api/backend/dashboard/history/route";
 
 const fetchMock = vi.mocked(backendFetch);
@@ -75,24 +73,6 @@ describe("snapshot-pinned history queries", () => {
     expect((await load(original,"&page=1")).status).toBe(404);
     expect((await load(successor)).status).toBe(200);
     expect((await load(successor,"&page=1")).status).toBe(200);
-  });
-  it("keeps hintless archived charts out of the desktop live cache", async () => {
-    const remember = vi.mocked(rememberDesktopSnapshot);
-    remember.mockClear();
-    let archived = false;
-    fetchMock.mockImplementation(async (path, init) => {
-      const run = new URL(path,"http://api").searchParams.get("run_id")!;
-      const result = init?.method === "HEAD" ? new Response(null,{status:204}) : response(run);
-      if (archived) result.headers.set("X-History-Retained","1");
-      return result;
-    });
-    const load = (id:string) => GET(new Request("http://localhost/?runId="+id));
-    expect((await load("desktop-warmed-live")).status).toBe(200);
-    expect(remember).toHaveBeenCalledOnce();
-    archived = true;
-    expect((await load("desktop-archived-only")).status).toBe(200);
-    expect((await load("desktop-warmed-live")).status).toBe(200);
-    expect(remember).toHaveBeenCalledOnce();
   });
   it("checks retention before returning cached charts and exact rows", async () => {
     const query = "http://localhost/?runId=prunable&retained=1";

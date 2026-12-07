@@ -8,7 +8,6 @@ import { formatCalendarDate, formatDateTime } from "@/ui/formatters";
 import { Help, Tag, useCopy } from "./foundation";
 import { DataBasis } from "./reading-card";
 import type { MarketPhase } from "./sectors-data";
-import { DemoAsOf, useDemonstration } from "./demonstration";
 
 export const sectorClockClass = [
   "mx-sectors-clock m-0 flex flex-wrap items-center gap-x-[8px] gap-y-[4px] text-[0.8125rem] text-muted-foreground",
@@ -45,7 +44,6 @@ export function usePhaseNames(): Record<MarketPhase, string> {
 export function SectorSources({ source }: { source: SectorBoard["source"] }) {
   const t = useCopy();
   const { locale } = useLocale();
-  const demonstration = useDemonstration();
   const method = (
     <p>
       {t(
@@ -54,10 +52,6 @@ export function SectorSources({ source }: { source: SectorBoard["source"] }) {
       )}
     </p>
   );
-  if (demonstration) return <>
-    {method}
-    <DataBasis>{t("成分股、权重和涨跌均为演示数据。", "Constituents, weights and price moves are synthetic.")}</DataBasis>
-  </>;
   const published = formatCalendarDate(source.asOf, locale);
   const prices = source.prices.replace(
     "IEX real-time / SIP", t("IEX 实时 / SIP", "IEX real-time / SIP"),
@@ -96,7 +90,6 @@ export function SessionClock({ status, board, phase, phaseName, monitorOn, refre
 }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
-  const demonstration = useDemonstration();
   const failed = Boolean(status.lastErrorAt && (!board || Date.parse(status.lastErrorAt) >= Date.parse(board.fetchedAt)));
   const unsettled = board != null && !board.complete && (phase === "closed" || phase === "pre-open")
     && board.sessionDate === status.sessionDate;
@@ -113,10 +106,6 @@ export function SessionClock({ status, board, phase, phaseName, monitorOn, refre
       : t("板块报价已恢复更新", "Sector quotes are updating again"));
   }, [stale, t]);
 
-  if (demonstration) return board ? <div className={sectorClockClass}>
-    <DemoAsOf date={board.asOf} />
-    {sources && <Help label={t("板块数据来源", "Sector data sources")}><SectorSources source={board.source} /></Help>}
-  </div> : null;
   return (
     <div className={sectorClockClass}>
       <div role="status" className="sr-only">{announcement}</div>

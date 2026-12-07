@@ -1,6 +1,6 @@
 # Local installation and web app (PWA)
 
-The Tauri macOS desktop App was retired on 5 December 2026 and its installers were withdrawn. Run Trading Max locally from source and open it in a browser or as an installed web app.
+Run Trading Max locally from source and open it in a browser or as an installed web app. (The former Tauri macOS desktop App was retired on 5 December 2026 and removed from `main`; see [docs/archive/desktop-tauri.md](../archive/desktop-tauri.md).)
 
 ## Requirements
 
@@ -66,7 +66,7 @@ Open **Settings** (`/settings`) — never paste API keys into chat, flags, files
 
 ## First sync and diagnostics
 
-1. Open **Data status** (`/health`) and check for an active or completed initial refresh first: if interactive `onboard` both connected a Trading 212 profile and installed macOS login services, it already queued `scope=all` via `/v1/jobs/refresh`. Otherwise start the first sync once from **Overview** (when empty) or **Data status** (**Start update**). Keep services running until the job finishes.
+1. Open **Settings → Accounts & data** (`/settings`) or **Data status** (`/health`) and check for an active or completed initial refresh first: if interactive `onboard` both connected a Trading 212 profile and installed macOS login services, it already queued `scope=all` via `/v1/jobs/refresh`. Otherwise start the first sync once from the setup panel in **Settings → Accounts & data**, **Overview** (when empty), or **Data status** (**Start update**). Keep services running until the job finishes.
 2. **Configuration check** (`doctor` checks checkout, canonical remote, bootstrap env and schema — not live providers or running servers; diagnostic DB copies cap WAL at 64 MiB):
    ```bash
    # Offline check:
@@ -81,7 +81,7 @@ Open **Settings** (`/settings`) — never paste API keys into chat, flags, files
    curl -s http://127.0.0.1:8421/ready
    ```
 4. **Verify workspace routes:** `/`, `/holdings`, `/analytics`, `/sectors`, `/research`, `/review`, `/health`, `/settings`.
-5. **Confirm real broker totals** against Trading 212 before treating setup as complete.
+5. **Confirm real broker totals** against Trading 212 in the **Settings → Accounts & data** setup panel before treating setup as complete.
 6. **First-sync recovery:** cash-only CSV export windows may legitimately omit ticker, quantity and price columns. Deterministic CSV/auth errors stop without automatic retries; transient network errors use bounded retries. Preserve the last valid snapshot; never delete the state directory to force a refresh.
 
 ## Upgrades, rollback and uninstall

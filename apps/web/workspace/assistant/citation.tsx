@@ -2,13 +2,11 @@
 
 import { ArrowRight } from "lucide-react";
 import { useContext, useId, useRef, useState, type ComponentProps } from "react";
-import { usePathname } from "next/navigation";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { overlayHoverDelay, overlayCloseDelay } from "@/components/ui/tooltip";
 import { useLocale } from "@/components/locale-provider";
 import { useFinePointer } from "@/ui/pointer";
 import { useBreakpoint } from "@/lib/hooks";
-import { presentationLink } from "../desktop-routing";
 import Link from "../link";
 import { isImeComposing } from "../shortcut-platform";
 import { OverlayPopupContainer } from "../overlay";
@@ -33,12 +31,9 @@ const citationTriggerClass = [
 type Navigate = NonNullable<ComponentProps<typeof Link>["onNavigate"]>;
 
 export function useAssistantRecordNavigation() {
-  const pathname = usePathname();
   const {open, closeForCitation} = useAssistant();
   return (href: string) => {
-    const route = presentationLink(pathname, href);
-    if (route.separate) return;
-    beginCitationNavigation(route.href);
+    beginCitationNavigation(href);
     if (open && document.querySelector("#mx-assistant-panel[aria-modal='true']")) closeForCitation();
   };
 }
@@ -54,7 +49,6 @@ export function Citation({ evidence, observation, onNavigate, container, onOpenL
   const t = (zh: string, en: string) => locale === "zh" ? zh : en;
   const word = sourceLabel(evidence, t);
   const preview = citationPreview(evidence, locale, timeZone, observation);
-  const pathname = usePathname();
   const fine = useFinePointer();
   const phone = useBreakpoint("phone");
   const id = useId();
@@ -70,8 +64,7 @@ export function Citation({ evidence, observation, onNavigate, container, onOpenL
   if (!preview) return <span className={readingSourceClass}>{word}</span>;
 
   const href = preview.href && phone && !preview.external ? phoneRecordHref(preview.href) : preview.href;
-  const route = href ? presentationLink(pathname, href) : null;
-  const newTab = preview.external || route?.separate;
+  const newTab = preview.external;
   const tabHint = newTab ? t("（在新标签页中打开）", " (opens in a new tab)") : "";
   const actionName = id + "-action " + id + "-details";
   const openRecord = <>
@@ -131,7 +124,7 @@ export function Citation({ evidence, observation, onNavigate, container, onOpenL
       {preview.scope && <p className={citationContextClass}>{preview.scope}</p>}
       {preview.fact && <p className="mx-citation-fact">{preview.fact}</p>}
       {preview.credit && <p className={citationContextClass}>{preview.credit}</p>}
-      {!href || !route ? <>
+      {!href ? <>
         <button type="button" ref={node => { record.current = node; }} className={citationActionClass + " phone-viewport:[.mx-reading-sheet_&]:min-h-[44px]"}
           aria-labelledby={actionName} onClick={() => {
             if (onOpenLocalRecord?.()) dismiss();
@@ -140,12 +133,12 @@ export function Citation({ evidence, observation, onNavigate, container, onOpenL
         <p role="status" className={unavailable ? citationContextClass : "sr-only"}>
           {unavailable ? t("引用的记录暂不可用", "Cited record unavailable") : ""}
         </p>
-      </> : newTab ? <a ref={node => { record.current = node; }} className={citationActionClass} aria-labelledby={actionName} href={route.href}
+      </> : newTab ? <a ref={node => { record.current = node; }} className={citationActionClass} aria-labelledby={actionName} href={href}
         target="_blank" rel="noreferrer" onClick={event => dismiss(event.detail === 0 ? "keyboard" : touchTrigger.current ? "touch" : undefined)}>{openRecord}</a>
         : <Link ref={node => { record.current = node; }} className={citationActionClass} aria-labelledby={actionName} href={href} prefetch={false}
           onNavigate={event => {
             dismiss();
-            onNavigate?.(event, route.href);
+            onNavigate?.(event, href);
           }}>{openRecord}</Link>}
     </PopoverContent>
   </Popover>;

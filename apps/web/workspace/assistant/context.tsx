@@ -7,7 +7,6 @@ import { api } from "../data";
 import { withTimeoutSignal } from "../abort";
 import { assistantSettingsChange, assistantSettingsKey, assistantStatusKey } from "../assistant-settings";
 import type { AssistantSettings, AssistantStatus } from "@/lib/types";
-import { desktopPage } from "../desktop-routing";
 import type { Reading } from "./evidence";
 
 export type TurnObservation = {
@@ -204,7 +203,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   function continueInSidebar(card: RoleCard, draft = "") {
     if (!ready && !chatReady) return;
     revalidate();
-    const page = (desktopPage(location.pathname) ?? location.pathname.slice(1)) || "overview";
+    const page = location.pathname.slice(1) || "overview";
     const origin = card.origin ?? {page, search: location.search, snapshotId: card.reading?.snapshotId ?? undefined};
     const touch = touchInput.current;
     setHandoff(previous => ({ card: {...card, origin}, draft, sequence: (previous?.sequence ?? 0) + 1, touch }));

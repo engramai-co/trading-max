@@ -347,19 +347,19 @@ export function Help({
 
 const pageRhythm = [
   "mx-page gap-[22px]",
-  "min-[1600px]:[&:not(.mx-global-page,.mx-desktop-surface_*)]:gap-[26px]",
-  "phone-viewport:[&:not(.mx-global-page,.mx-desktop-surface_*)]:gap-(--mx-space-section)",
+  "min-[1600px]:[&:not(.mx-global-page)]:gap-[26px]",
+  "phone-viewport:[&:not(.mx-global-page)]:gap-(--mx-space-section)",
 ].join(" ");
 const pageHeading = [
   "mx-page-heading flex items-end justify-between gap-[20px] pb-[8px]",
-  "tablet-viewport:[&:not(:is(.mx-overview-page,.mx-research-page,.mx-desktop-surface)_*,.mx-page-tools)]:items-start",
+  "tablet-viewport:[&:not(:is(.mx-overview-page,.mx-research-page)_*,.mx-page-tools)]:items-start",
   "phone-viewport:[&:not(:is(.mx-overview-page,.mx-health-page)_*)]:flex-col",
   "phone-viewport:gap-(--mx-space-heading) phone-viewport:pb-0 phone-viewport:mb-[calc(var(--mx-space-heading)-var(--mx-space-section))]",
-  "phone-viewport:[&:is(.mx-health-page_*)]:flex-wrap phone-viewport:[&:is(.mx-health-page_*):not(.mx-desktop-surface_*)]:items-center",
+  "phone-viewport:[&:is(.mx-health-page_*)]:flex-wrap phone-viewport:[&:is(.mx-health-page_*)]:items-center",
 ].join(" ");
 const pageTitleClass = "text-[1.75rem] tracking-[-0.02em] font-semibold leading-[1.29] wrap-anywhere";
 const pageDescriptionClass = "mt-[10px] text-[0.75rem] leading-[1.8] text-(color:--mx-muted) phone-viewport:mt-(--mx-space-tight) phone-viewport:text-(length:--mx-text-body) phone-viewport:font-normal phone-viewport:leading-[1.5]";
-const pageTools = " mx-page-tools justify-start [&:where(:not(.mx-desktop-surface_*))]:items-center phone-viewport:[&:is(.mx-research-page_*)]:items-start pb-0";
+const pageTools = " mx-page-tools justify-start [:where(&)]:items-center phone-viewport:[&:is(.mx-research-page_*)]:items-start pb-0";
 
 export function Page({
   eyebrow,

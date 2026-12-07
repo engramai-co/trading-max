@@ -1,5 +1,3 @@
-import { portfolioHistoryKey } from "@/lib/dashboard-query";
-import { rememberDesktopSnapshot } from "@/lib/snapshot-cache-server";
 import { privateJsonResponse } from "@/lib/backend-proxy";
 import { HistoryRequestError, readPreparedHistory } from "@/lib/history-server";
 import { PORTFOLIO_RANGES } from "@/lib/portfolio/history";
@@ -27,10 +25,9 @@ export async function GET(request: Request) {
   try {
     const selection = { runId, range, scope } as HistorySelection;
     const retained = params.get("retained") === "1";
-    const { prepared, archived } = await readPreparedHistory(selection, retained);
+    const { prepared } = await readPreparedHistory(selection, retained);
     if (page != null) return privateJsonResponse(historyPage(prepared, Number(page)));
     const chart = openings.length ? { ...prepared.chart, openings: pnlsAt(prepared, openings) } : prepared.chart;
-    if (!retained && !archived) rememberDesktopSnapshot(portfolioHistoryKey(selection, openings), chart);
     return privateJsonResponse(chart);
   } catch (error) {
     return privateJsonResponse({ detail: "History could not be loaded. Please retry." },

@@ -47,7 +47,6 @@ Accepted
    - `holding-market-closed.spec.ts`: clone the screen-mounted holdings tree into a probe before resizing for `print` media emulation, mirroring real browsers that change print viewport width without remounting React.
    - `overview-phone.spec.ts`, `decision-review.spec.ts`: exclude descendants of closed `details:not([open])` (except direct `<summary>`) from hit-area overlap checks because some engines retain layout boxes for unreachable disclosure content; rely on Chromium's native Scroll-to-Text-Fragment reveal path to verify closed `<details>` searchability.
    - `local-onboarding.spec.ts`: inspect `document.styleSheets` CSSOM rules for separate `<progress>` vendor pseudo-elements because `getComputedStyle` cannot read internal progress fills.
-   - `desktop-surfaces.spec.ts`: mask the synchronously rendered `.mx-plot` container rather than the lazy ECharts `<canvas>` so visual diff captures never race chart initialization.
 
 ## Consequences
 

@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { activityState } from "@/workspace/desktop-status";
 
 import {
   deriveHealthDecision,
@@ -164,8 +163,6 @@ describe("health status model", () => {
 
   it("treats a new local workspace as setup without declaring data ready", () => {
     expect(tone(emptyLocal(), true)).toBe("setup");
-    expect(activityState(emptyLocal(), true).tone).toBe("setup");
-    expect(activityState(emptyLocal()).tone).toBe("degraded");
     expect(tone(emptyLocal())).toBe("degraded");
   });
 
@@ -385,7 +382,6 @@ describe("scope failures, probe availability, and stale snapshot independence", 
     const olderService = details({ jobs: [quickSuccess, slowFailure] });
 
     expect(deriveHealthDecision(olderService)).toMatchObject({ tone: "degraded", failures: [slowFailure] });
-    expect(activityState(olderService)).toMatchObject({ tone: "degraded", failures: [slowFailure] });
   });
 
   it("uses start time, creation time and job ID to resolve legacy terminal outcomes", () => {
@@ -483,7 +479,6 @@ describe("scope failures, probe availability, and stale snapshot independence", 
     expect(decision.serviceHealthy).toBe(true);
     expect(decision.scheduleUnavailable).toBe(true);
     expect(decision.jobsUnavailable).toBe(true);
-    expect(deriveHealthDecision(partialProbeFailure, { readOnly: true }).stale).toBe(false);
   });
 
   it("keeps an unhealthy worker's queue visible without declaring the update in progress", () => {
@@ -496,7 +491,6 @@ describe("scope failures, probe availability, and stale snapshot independence", 
     const state = deriveHealthDecision(stalled);
     expect(state.queued).toBe(1);
     expect(state.tone).toBe("degraded");
-    expect(activityState(stalled).tone).toBe("degraded");
 
     const healthy = { ...stalled, health: { ...stalled.health!, worker } };
     expect(deriveHealthDecision(healthy).tone).toBe("running");

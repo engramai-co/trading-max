@@ -278,18 +278,4 @@ test.describe("dashboard readings", () => {
     await expect(chart).toBeVisible();
     await expect(retry).toHaveCount(0);
   });
-
-  test("the desktop preview loads the dashboard and performance views", async ({ page }) => {
-    const demo = process.env.DESKTOP_DEMO_QA_URL;
-    test.skip(!demo?.startsWith("http://127.0.0.1:"), "Requires an isolated desktop preview.");
-    await page.goto(new URL("/desktop", demo).href);
-    await expect(page.locator(".mx-overview-portfolio time.mx-freshness")).toBeVisible();
-    await expect(page.locator(".mx-overview-history [data-tm-chart-ready=true]")).toBeVisible();
-    await page.goto(new URL("/desktop/analytics?view=returns", demo).href);
-    await expect(page.getByRole("combobox", { name: "Benchmark", exact: true })).toHaveText("S&P 500 · VOO");
-    await expect(page.locator("[data-tm-chart-ready=true]").first()).toBeVisible();
-    await page.getByRole("tab", { name: "Risk profile" }).click();
-    await expect(page.locator(".mx-risk-basis")).toContainText("All available history");
-    await expect(page.locator(".mx-performance-risk [data-tm-chart-ready=true]")).toBeVisible();
-  });
 });

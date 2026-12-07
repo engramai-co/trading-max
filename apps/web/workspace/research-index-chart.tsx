@@ -99,8 +99,8 @@ export const riskSeriesLayout = [
   "research-index-phone:[&>section+section]:border-border",
 ].join(" ");
 
-export function ResearchIndexChart({ index, catalogue, snapshotId, preview = false, demonstration = false }: {
-  index: IndexIdentity; catalogue: IndexIdentity[]; snapshotId?: string; preview?: boolean; demonstration?: boolean;
+export function ResearchIndexChart({ index, catalogue, snapshotId, preview = false }: {
+  index: IndexIdentity; catalogue: IndexIdentity[]; snapshotId?: string; preview?: boolean;
 }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
@@ -112,7 +112,7 @@ export function ResearchIndexChart({ index, catalogue, snapshotId, preview = fal
   const [log, setLog] = useState(false);
   const [compare, setCompare] = useState<string[]>([]);
   const period = preview ? "3M" : range;
-  const hasRange = index.ranges.includes(period) && !demonstration;
+  const hasRange = index.ranges.includes(period);
   const available = catalogue.filter((item) => comparableSeries(index, item, period));
   const peers = compare.flatMap((id) => {
     const match = available.find((item) => item.id === id);
@@ -180,7 +180,7 @@ export function ResearchIndexChart({ index, catalogue, snapshotId, preview = fal
     observationCount: positions.length,
   };
   const chart = useRef<ECharts | null>(null);
-  const security = !demonstration && history?.publishedSeriesId
+  const security = history?.publishedSeriesId
     ? {ticker: index.symbol || "INDEX", index_id: index.id, published_series_id: history.publishedSeriesId} : null;
   const moments = useKeyMoments(!preview && daily ? security : null, dates[0]?.slice(0, 10), dates.at(-1)?.slice(0, 10) ?? "", snapshotId);
   const momentPoints = moments.items.flatMap(moment => {

@@ -460,7 +460,7 @@ export function unresolvedScopeFailures(
 
 export function deriveHealthDecision(
   details: HealthDetails | null | undefined,
-  { localWorkspace = false, readOnly = false } = {},
+  { localWorkspace = false } = {},
 ) {
   const health = details?.health;
   const readiness = details?.readiness;
@@ -504,7 +504,7 @@ export function deriveHealthDecision(
     : "ready";
   const snapshot = latestRunId ? "published" : tone === "setup" ? "setup" : "unpublished";
   const age = health?.artifactAgeSeconds;
-  const stale = !readOnly && snapshot === "published" && age != null && age > 86_400;
+  const stale = snapshot === "published" && age != null && age > 86_400;
   const checkedTime = Date.parse(details?.checkedAt ?? "");
   const snapshotTime = snapshot === "published" && age != null && Number.isFinite(age) &&
     Number.isFinite(checkedTime)

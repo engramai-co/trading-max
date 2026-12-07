@@ -9,7 +9,7 @@ import Link from "@/workspace/link";
 export default function ErrorPage() {
   const t = useCopy();
   const pathname = usePathname();
-  const overviewFailed = pathname === "/" || pathname === "/desktop";
+  const overviewFailed = pathname === "/";
   const title = t("这一页暂时无法显示", "This page could not be displayed");
   const heading = useRef<HTMLHeadingElement>(null);
   const [reloading, setReloading] = useState(false);

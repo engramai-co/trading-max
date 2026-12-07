@@ -143,7 +143,7 @@ test.describe("performance reading popup", () => {
   test("places the value keys between P&L and drawdown in GBP and percent", async ({ page, isMobile }) => {
     await mockHistory(page);
     if (isMobile) await page.setViewportSize({ width: 320, height: 740 });
-    await page.goto(`${isMobile ? "" : "/desktop"}/analytics?view=money`);
+    await page.goto("/analytics?view=money");
     const timeline = page.locator(".mx-money-timeline");
     const plot = timeline.locator("[data-tm-chart-ready=true]");
     const legend = timeline.locator(".mx-chart-legend");

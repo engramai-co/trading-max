@@ -115,10 +115,8 @@ function isConnectedIntegration(integration?: IntegrationSummary) {
 
 export function SettingsWorkspace({
   localWorkspace = false,
-  desktop = false,
 }: {
   localWorkspace?: boolean;
-  desktop?: boolean;
 }) {
   const t = useCopy();
   const { params, update } = useRouteState();
@@ -253,22 +251,14 @@ export function SettingsWorkspace({
   const onboarding = params.get("onboarding") === "1";
   function integrationFallback(section: "accounts" | "models" | "preferences") {
     return query.isPending
-      ? <SettingsLoading section={section} desktop={desktop} onboarding={onboarding} />
+      ? <SettingsLoading section={section} onboarding={onboarding} />
       : <QueryError retry={query.refetch} error={query.error} />;
   }
 
   return (
     <Page
       className="mx-settings-page"
-      title={desktop ? t("工作区设置", "Workspace settings") : t("设置", "Settings")}
-      description={
-        desktop
-          ? t(
-              "账户连接与更新计划保存在当前服务；App 的启动与连接切换在 ⌘, 中管理。",
-              "Accounts and schedules belong to the selected service. Manage App startup and workspace switching with ⌘,.",
-            )
-          : undefined
-      }
+      title={t("设置", "Settings")}
     >
       <TabsScope
         value={view}
@@ -354,7 +344,7 @@ export function SettingsWorkspace({
               )}
             </>
           ) : view === "accounts" && integrationFallback("accounts")}
-          {data && !desktop && params.get("onboarding") !== "1" && (
+          {data && params.get("onboarding") !== "1" && (
             <CfdImports active={view === "accounts"} file={cfdFile} onFileChange={setCfdFile} />
           )}
         </TabsContent>

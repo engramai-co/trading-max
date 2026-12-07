@@ -35,7 +35,6 @@ Manual scopes: `all`, `accounts`, `research`, `cfd`, plus `live`/`intraday`/`per
 | `apps/web/ui/` | Shared chart wrappers and `brand-mark.tsx` |
 | `apps/web/lib/` | Proxy helpers, generated `api-schema.ts`, pure `lib/portfolio/` math + parity fixtures |
 | `apps/web/scripts/`, `apps/web/e2e/`, `apps/web/tests/` | Architecture/bundle/audit checks, Playwright E2E specs and loading benchmark |
-| `apps/desktop/` | **Frozen/retired** Tauri desktop shell (`1.97.16`, tag `archive/tauri-final-2026-12`; scheduled for deletion; excluded from CI and `VERSION`) |
 | `services/api/trading_max_api/` | FastAPI app, `routes/`, `projections/` (no route/FastAPI/dashboard imports), `agent/` (MaxAI runtime), schedulers and `worker_main.py` |
 | `backend/src/trading_max/` | Pure `domain/`, `application/` stages, `analytics/`, `ingestion/`, `reference/` (+ `reference/data/`), `research/`, `portfolio_math/` (Python parity port), `llm/`, `synthesis/` (+ `_pi/` Node OAuth helper), `infrastructure/` (stores, chunks, read-only packs, redaction), `worker/` |
 | `backend/migrations/` | Sequential SQL migrations for `trading_max.db` (`0001`–`0030`) |
@@ -51,6 +50,6 @@ Manual scopes: `all`, `accounts`, `research`, `cfd`, plus `live`/`intraday`/`per
 
 - `uv run python tools/generate_openapi.py` → `contracts/openapi.json`
 - `npm --prefix apps/web run generate:api-types` → `apps/web/lib/api-schema.ts`
-- Active lockfiles: `uv.lock`, `apps/web/package-lock.json`, `backend/src/trading_max/synthesis/_pi/package-lock.json`. Product version checks align `VERSION` across 11 non-desktop surfaces (`tools/release_contract.py`); desktop `Cargo.lock` and `apps/desktop/package-lock.json` are frozen at `1.97.16`.
+- Active lockfiles: `uv.lock`, `apps/web/package-lock.json`, `backend/src/trading_max/synthesis/_pi/package-lock.json`. Product version checks align `VERSION` across 11 surfaces (`tools/release_contract.py`).
 
 Setup: [local installation](../installation/local-installation.md) · Upgrades: [deploy/local/README.md](../../deploy/local/README.md) · API: [docs/api/README.md](../api/README.md).

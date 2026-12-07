@@ -24,10 +24,10 @@ Repository utilities under `tools/` build and serve synthetic broker previews fo
 3. **Standalone script invocation and repository checks.**
    - [`tools/evaluate_assistant.py`](../../tools/evaluate_assistant.py) and [`tools/generate_openapi.py`](../../tools/generate_openapi.py) prepend the repository root and `backend/src` to `sys.path` at import time so operators and CI can run them directly by file path from a fresh checkout without remembering the two-package `PYTHONPATH`.
    - [`tools/check_public_history.py`](../../tools/check_public_history.py) exempts the historical Next.js API route path containing a `snapshots` segment because it is source code in Git history, not runtime snapshot data.
-   - [`tools/release_contract.py`](../../tools/release_contract.py) omits the Tauri desktop App manifests from `project_versions()` because the desktop App is frozen at `archive/tauri-final-2026-12` and no longer tracks the product version.
+   - [`tools/release_contract.py`](../../tools/release_contract.py) aligns `VERSION` across the 11 active Python/TypeScript/OpenAPI surfaces (the retired Tauri desktop App was removed from `main` and archived at `archive/tauri-final-2026-12`).
 
 ## Consequences
 
 - Preview builders fail fast on unsupported splits or stage errors instead of silently leaving mismatched artifacts.
 - Regenerating `apps/web/workspace/global-market-geometry.ts` reproduces consistent framing and European regional boundaries.
-- Release version checks continue to pass without touching the frozen `apps/desktop/` tree.
+- Release version checks cover the active web, API, backend, and OpenAPI surfaces.

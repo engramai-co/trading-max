@@ -17,7 +17,6 @@ import type { ResearchShell } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { formatCalendarDate, formatCurrency, formatDateTime, formatDeltaPercent, formatNumber, formatPercent } from "@/ui/formatters";
 import { api, readApi, safeUrl } from "./data";
-import { useDemonstration } from "./demonstration";
 import { EvidenceTable } from "./evidence-table";
 import { Empty, Facts, Help, Page, Panel, Pending, QueryError, QueryReadStatus, TabPanel, Tabs, TabsScope, Tip, useCopy } from "./foundation";
 import Link from "./link";
@@ -55,7 +54,6 @@ function variantLabel(index: IndexIdentity, t: Copy) {
 export function IndexResearchWorkspace() {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
-  const demonstration = useDemonstration();
   const assistant = useAssistant();
   const { params, update } = useRouteState("push");
   const [finder, setFinder] = useState(false);
@@ -92,7 +90,7 @@ export function IndexResearchWorkspace() {
   const shell = useQuery({
     queryKey: researchShellKey,
     queryFn: ({ signal }) => readApi<ResearchShell>("/research/shell", signal),
-    enabled: listOpen || assistant.ready && !demonstration,
+    enabled: listOpen || assistant.ready,
     retry: 0,
   });
   const instruments = shell.data?.instruments ?? [];
@@ -101,14 +99,14 @@ export function IndexResearchWorkspace() {
   const overview = useQuery({
     queryKey: ["index-research", id, "overview"],
     queryFn: ({ signal }) => api<IndexResearch>(`/indices/${id}/research?view=overview`, { signal }),
-    enabled: Boolean(index && !demonstration),
+    enabled: Boolean(index),
     staleTime: 60_000,
     retry: 0,
   });
   const selected = useQuery({
     queryKey: ["index-research", id, view],
     queryFn: ({ signal }) => api<IndexResearch>(`/indices/${id}/research?view=${view}`, { signal }),
-    enabled: Boolean(index && (view === "tracking" || view === "constituents") && !demonstration),
+    enabled: Boolean(index && (view === "tracking" || view === "constituents")),
     staleTime: 60_000,
     retry: 0,
   });
@@ -177,7 +175,7 @@ export function IndexResearchWorkspace() {
                     ? formatCalendarDate(quote.sessionDate, locale)
                     : formatDateTime(quote.asOf, locale, timeZone)}
                 </small>}
-              </div> : !overview.isPending || demonstration ? <span>{t("无报价", "No quote")}</span> : null}
+              </div> : !overview.isPending ? <span>{t("无报价", "No quote")}</span> : null}
             </Panel>
             <TabsScope value={view} onChange={(next) => update({ view: next === "overview" ? null : next })}>
               <Tabs label={t("研究视角", "Research perspectives")} value={view}
@@ -187,12 +185,12 @@ export function IndexResearchWorkspace() {
                 failed={overview.isError} ready={!!overview.data && !overview.isError} error={overview.error} />}
               {view !== "overview" && view !== "price" && <QueryReadStatus key={id + view} label={name}
                 failed={selected.isError} ready={!!selected.data && !selected.isError} error={selected.error} />}
-              {view === "price" ? <ResearchIndexChart key={index.id} index={index} catalogue={catalogue} snapshotId={shell.data?.status.runId ?? undefined} demonstration={demonstration} />
+              {view === "price" ? <ResearchIndexChart key={index.id} index={index} catalogue={catalogue} snapshotId={shell.data?.status.runId ?? undefined} />
                 : view === "overview" ? <>
-                  <ResearchIndexChart key={index.id} index={index} catalogue={catalogue} snapshotId={shell.data?.status.runId ?? undefined} preview demonstration={demonstration} />
+                  <ResearchIndexChart key={index.id} index={index} catalogue={catalogue} snapshotId={shell.data?.status.runId ?? undefined} preview />
                   {overview.isError ? <QueryError retry={overview.refetch} /> : overview.data
                     ? <IndexOverview index={index} data={overview.data} /> : null}
-                </> : selected.isPending && !demonstration ? <Pending shape="research" quiet />
+                </> : selected.isPending ? <Pending shape="research" quiet />
                   : selected.isError ? <QueryError retry={selected.refetch} />
                     : view === "constituents" ? <IndexMembers index={index} basket={selected.data?.composition} />
                       : <TrackingProducts products={selected.data?.products ?? []} />}

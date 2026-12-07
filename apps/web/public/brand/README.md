@@ -16,7 +16,7 @@ Solid `T + M` monogram: the `T` bar spans the full width, its stem stands flat b
 - `trading-max-social.svg` — 1200 × 630 social preview.
 - `trading-max-engram-lockup.svg` — optional `an Engram project` lockup.
 
-`apps/web/app/icon.svg` switches with system appearance; the workspace rail renders the same paths from `apps/web/ui/brand-mark.tsx`. (Frozen `apps/desktop/splash/icon*.svg` assets are retired with the desktop App.)
+`apps/web/app/icon.svg` switches with system appearance; the workspace rail renders the same paths from `apps/web/ui/brand-mark.tsx`.
 
 ## Rules
 

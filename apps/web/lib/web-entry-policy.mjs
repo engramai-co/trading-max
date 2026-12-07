@@ -284,14 +284,6 @@ export function parseRequestTarget(rawUrl, method = "GET") {
   return { ok: true, authority, normalizedPath };
 }
 
-export function isDesktopMode(env = process.env) {
-  if ((env.TRADING_MAX_DESKTOP_SUPERVISOR_PID ?? "").trim()) {
-    return true;
-  }
-  const tradingMaxEnv = (env.TRADING_MAX_ENV ?? "").trim().toLowerCase();
-  return tradingMaxEnv === "desktop-preview" || tradingMaxEnv === "desktop-local";
-}
-
 export function isHostAllowed(parsed, entries) {
   return entries.some(
     (entry) => entry.host === parsed.host && (entry.port === null || entry.port === parsed.port),
@@ -305,15 +297,6 @@ export function resolveHostPolicy(env = process.env) {
     warnings.push(
       `[host-guard] WARNING: ignoring invalid TRADING_MAX_ALLOWED_HOSTS entries: ${extra.invalid.join(", ")}`,
     );
-  }
-
-  if (isDesktopMode(env)) {
-    return {
-      enforced: true,
-      mode: "desktop",
-      entries: [...LOOPBACK_ENTRIES, ...extra.entries],
-      warning: warnings.length > 0 ? warnings.join("\n") : null,
-    };
   }
 
   const deploymentMode = (env.TRADING_MAX_DEPLOYMENT_MODE ?? "").trim().toLowerCase();

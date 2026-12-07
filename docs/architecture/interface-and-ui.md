@@ -13,7 +13,7 @@ Interactive pages read typed per-view endpoints under `GET /v1/dashboard/lens/{v
 
 **Retained snapshot citations:** pass `runId` (forwarded by BFF as `run_id`) together with `detail=summary` on `overview`, `holdings-positions`, `holdings-lookthrough`, `analytics` (`projection=risk`), `review` and `account-analysis` (`A`/`B` only; `account=C` returns HTTP 422).
 
-**Other product lenses:** Markets (`/sectors` → `/api/backend/sectors`, `/api/backend/indices/[[...path]]`), ETF portfolio evidence (`/v1/dashboard/etfs`, `/v1/dashboard/etfs/{isin}`), Research (`/v1/research/**`, `/v2/research/**`), MaxAI assistant (`/api/backend/assistant/**`), Settings (`/v1/settings/**`), and Data status (`/health`). Legacy generated `Narrative` panels are unmounted (`SHOW_AI_ANALYSIS = false`). In browser mode Data status never polls on portfolio pages (only the frozen `/desktop` shell polls `/api/backend/health/details` every 15 s).
+**Other product lenses:** Markets (`/sectors` → `/api/backend/sectors`, `/api/backend/indices/[[...path]]`), ETF portfolio evidence (`/v1/dashboard/etfs`, `/v1/dashboard/etfs/{isin}`), Research (`/v1/research/**`, `/v2/research/**`), MaxAI assistant (`/api/backend/assistant/**`), Settings (`/v1/settings/**`), and Data status (`/health`). Legacy generated `Narrative` panels are unmounted (`SHOW_AI_ANALYSIS = false`). Data status does not poll on portfolio pages.
 
 ## On-demand portfolio history
 
@@ -26,9 +26,9 @@ Summary lenses omit embedded intraday history (which exceeds ~15 MB on long-runn
 
 ## Web routes and shell
 
-Browser pages (`apps/web/app/`): `/` (Overview), `/holdings` (Holdings), `/analytics` (Performance & risk / mobile Returns), `/sectors` (Markets), `/research` (Research), `/review` (Review), `/account-analysis` (compatibility redirect to `/review`), `/health` (Data status), `/settings` (Settings). Frozen Tauri routes `/desktop/**` and `GET /api/desktop` remain only until desktop removal lands.
+Browser pages (`apps/web/app/`): `/` (Overview), `/holdings` (Holdings), `/analytics` (Performance & risk / mobile Returns), `/sectors` (Markets), `/research` (Research), `/review` (Review), `/account-analysis` (compatibility redirect to `/review`), `/health` (Data status), `/settings` (Settings). Retired `/desktop/**` routes redirect to the corresponding web routes (preserving query parameters) for one release, and `GET /api/desktop` returns HTTP 404.
 
-- **Navigation:** desktop uses an **icon-only rail** with tooltip hints (`NavigationHint`, `aria-label`); small screens use a bottom dock plus a non-modal `DropdownMenu` (`modal={false}`). Global search (`mx-topbar-search`) sits in the top bar on both desktop and mobile viewports in browser mode.
+- **Navigation:** desktop uses an **icon-only rail** with tooltip hints (`NavigationHint`, `aria-label`); small screens use a bottom dock plus a non-modal `DropdownMenu` (`modal={false}`). Global search (`mx-topbar-search`) sits in the top bar on both desktop and mobile viewports.
 - **MaxAI assistant:** mounted globally via `<AssistantEntry />` and `<AssistantPanel />` (`apps/web/workspace/assistant/`), covering the visual viewport and dock on phones.
 - **Overview sector card:** defaults to US (`mx-overview-market`) and switches across Global (MSCI ACWI weighted map) and 10 regional markets (`us`, `eu`, `uk`, `hk`, `kr`, `jp`, `tw`, `in`, `ca`, `au`); weighted treemap activates on non-phone fine pointers.
 - **Settings tabs:** Accounts & data (Trading 212, optional Alpaca Market data, optional EODHD index data, CFD import), Model connections, MaxAI assistant, Update schedule (3 schedule toggles + new-evidence notices switch), Preferences.

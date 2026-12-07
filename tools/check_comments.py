@@ -41,7 +41,6 @@ SKIP_PREFIXES = (
     ".cache/",
     ".run/",
     ".turbo/",
-    "apps/desktop/src-tauri/target/",
     "apps/web/.next/",
     "apps/web/.run/",
     "apps/web/.turbo/",

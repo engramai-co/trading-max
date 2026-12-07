@@ -123,6 +123,6 @@ Frontend dependency audit: `npm --prefix apps/web run audit:dependencies`. It te
 - Note compatibility, migration, privacy and rollback impact in the pull request.
 - Contributions are distributed under the [Apache License 2.0](LICENSE).
 
-## Desktop App (frozen)
+## Retired Tauri desktop App
 
-The Tauri desktop App (`apps/desktop`) is frozen at `1.97.16` (tagged `archive/tauri-final-2026-12`) and scheduled for removal from `main`. Public installers, update feeds and manifests were withdrawn on 5 December 2026. CI no longer builds it, Dependabot no longer updates it, and it does not track `VERSION`. Do not change `apps/desktop` or publish desktop packages.
+The Tauri desktop App (`apps/desktop`) was retired on 5 December 2026 and removed from `main`. Public installers, update feeds and manifests were withdrawn, and the final `1.97.16` tree is archived at tag `archive/tauri-final-2026-12` (see [docs/archive/desktop-tauri.md](docs/archive/desktop-tauri.md)).

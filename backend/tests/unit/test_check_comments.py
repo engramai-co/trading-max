@@ -405,7 +405,7 @@ def test_skipped_paths_and_sql_reporting(tmp_path: Path) -> None:
 
     assert cc.should_skip_path("uv.lock")
     assert cc.should_skip_path("apps/web/package-lock.json")
-    assert cc.should_skip_path("apps/desktop/sparkle.lock.json")
+    assert cc.should_skip_path("apps/web/custom.lock.json")
 
     summary = cc.scan_repository(tmp_path)
     assert summary.files_scanned == 1
@@ -865,7 +865,6 @@ def test_explicit_path_skips_preserve_first_party_folders_and_extensionless_shel
     _write(tmp_path, "target/gen.py", "# skipped root target\n")
     _write(tmp_path, "coverage/report.js", "// skipped root coverage\n")
     _write(tmp_path, "apps/web/coverage/lcov.js", "// skipped web coverage\n")
-    _write(tmp_path, "apps/desktop/src-tauri/target/gen.py", "# skipped tauri target\n")
 
     summary = cc.scan_repository(tmp_path)
     assert summary.counts_by_file == {

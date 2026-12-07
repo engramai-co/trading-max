@@ -16,7 +16,6 @@ import { currency, percent, tone } from "@/workspace/data";
 import { quoteValue } from "./financial-values";
 import { minus } from "./reading-figures";
 import { companyLogoSrc, Panel, Tag, UpdateFailure, useCopy } from "./foundation";
-import { DemoAsOf, useDemonstration } from "./demonstration";
 import Link from "./link";
 import { researchActionsClass, securityAmountClass } from "./research-styles";
 import { lensFallback, priceBasis, type PriceTime } from "./research-price-basis";
@@ -35,8 +34,6 @@ function useMinuteClock() {
 function PriceTimeLabel({ time }: { time: PriceTime }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
-  const demonstration = useDemonstration();
-  if (demonstration) return <DemoAsOf date={time.kind === "close" ? time.date : time.asOf} />;
   const when =
     time.kind === "close"
       ? formatCalendarDate(time.date, locale) + t("收盘", " close")

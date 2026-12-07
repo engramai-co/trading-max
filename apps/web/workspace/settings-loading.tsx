@@ -7,9 +7,8 @@ import { LoadingStatus, useCopy } from "./foundation";
 
 type SettingsSection = "accounts" | "models" | "assistant" | "automation" | "preferences";
 
-export function SettingsLoading({ section, desktop = false, onboarding = false }: {
+export function SettingsLoading({ section, onboarding = false }: {
   section: SettingsSection | "cfd" | "local-onboarding";
-  desktop?: boolean;
   onboarding?: boolean;
 }) {
   const t = useCopy();
@@ -45,14 +44,14 @@ export function SettingsLoading({ section, desktop = false, onboarding = false }
     <div className="relative flex min-w-0 flex-col gap-[22px] max-[767px]:gap-6" data-settings-loading={section}>
       <LoadingStatus label={label} />
       {section === "accounts" && <>
-        {panel(`${desktop ? "min-h-[264px]" : "min-h-[265px]"} max-[767px]:min-h-[333px]`, (
+        {panel("min-h-[265px] max-[767px]:min-h-[333px]", (
           <div className="grid grid-cols-2 gap-[18px] max-[767px]:grid-cols-1 max-[767px]:gap-0">{connection}{connection}</div>
         ))}
         {!onboarding && <>
-          {panel(`${desktop ? "min-h-[154px]" : "min-h-[156px]"} ${chinese ? "max-[767px]:min-h-[133px]" : "max-[767px]:min-h-[136px]"}`, row)}
-          {panel(`${desktop ? "min-h-[218px]" : "min-h-[220px]"} max-[767px]:min-h-[206px]`, row)}
-          {panel(`${desktop ? "min-h-[200px]" : "min-h-[202px]"} max-[767px]:min-h-[181px]`, row)}
-          {!desktop && cfdPanel()}
+          {panel(`min-h-[156px] ${chinese ? "max-[767px]:min-h-[133px]" : "max-[767px]:min-h-[136px]"}`, row)}
+          {panel("min-h-[220px] max-[767px]:min-h-[206px]", row)}
+          {panel("min-h-[202px] max-[767px]:min-h-[181px]", row)}
+          {cfdPanel()}
         </>}
       </>}
       {section === "local-onboarding" &&
@@ -69,7 +68,7 @@ export function SettingsLoading({ section, desktop = false, onboarding = false }
       {section === "models" && <>
         {panel(chinese
           ? "min-h-[314px] max-[767px]:min-h-[609px]"
-          : desktop ? "min-h-[332px]" : "min-h-[314px] max-[767px]:min-h-[667px]", (
+          : "min-h-[314px] max-[767px]:min-h-[667px]", (
           <div className="grid grid-cols-3 gap-[18px] max-[767px]:grid-cols-1 max-[767px]:gap-12">{connection}{connection}{connection}</div>
         ))}
         {panel(chinese ? "min-h-[371px] max-[767px]:min-h-[368px]" : "min-h-[371px] max-[767px]:min-h-[388px]", <div className="mt-12 grid gap-8">{field}{heading}{control}</div>)}

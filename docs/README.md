@@ -33,5 +33,5 @@
 
 ## Archive
 
-- [Retired Tauri desktop App](archive/desktop-tauri.md) — historical design summary (`archive/tauri-final-2026-12`; installers withdrawn 5 December 2026).
+- [Retired Tauri desktop App](archive/desktop-tauri.md) — historical summary and archived release/QA notes (removed from `main`; preserved at `archive/tauri-final-2026-12`).
 - [Legacy onboarding archive](archive/onboarding/README.md) — existing-installation triage reference and pointer to the archived onboarding runbook.

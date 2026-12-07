@@ -1,7 +1,5 @@
 import { NextResponse } from "next/server";
 
-import { researchLensKey } from "@/lib/dashboard-query";
-import { rememberDesktopSnapshotResponse } from "@/lib/snapshot-cache-server";
 import { proxyToBackend } from "@/lib/backend-proxy";
 
 export const dynamic = "force-dynamic";
@@ -34,12 +32,10 @@ export async function GET(
   }
   const detail = params.get("detail") ?? "full";
   const preview = params.get("preview") === "true";
-  const revision = params.get("revision");
   if (!["full", "summary", "seasonality", "documents"].includes(detail))
     return NextResponse.json({ detail: "Unsupported detail" }, { status: 400 });
   return proxyToBackend(
     `/v1/research/${encodeURIComponent(ticker)}/lens/${view}?limit=${requested}&detail=${detail}${preview ? "&preview=true" : ""}`,
     { signal: request.signal },
-    requested === 30 && !preview ? (response) => rememberDesktopSnapshotResponse(researchLensKey(ticker, view, detail, revision), response) : undefined,
   );
 }

@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import Link from "./link";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocale } from "@/components/locale-provider";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -27,7 +27,6 @@ import {
   shortRunId,
   type HealthLocale,
 } from "@/lib/health";
-import { useDashboardLens } from "@/lib/dashboard-lenses";
 import type { HealthDetails, JobOutcomes, RefreshJob } from "@/lib/types";
 import { formatDateTime } from "@/ui/formatters";
 import { api, ApiError, isReadTimeout, jsonRequest, number, readApi } from "@/workspace/data";
@@ -49,7 +48,6 @@ import {
 import { useOptionalAssistant } from "./assistant/context";
 import { PageInspection } from "./assistant/inspection-entry";
 import { useSearchParams } from "next/navigation";
-import { DemoAsOf } from "./demonstration";
 import { collapseRoutineRuns } from "./job-history";
 import { HealthRuntimePanel } from "./health-runtime";
 import { JobOutcomeSummary } from "./job-outcomes";
@@ -70,13 +68,13 @@ function activeTask(job: RefreshJob | null | undefined) {
   return job?.status === "queued" || job?.status === "running";
 }
 
-export function HealthWorkspace({ localWorkspace = false, desktop = false, initialScope = "all", readOnly = false }: { localWorkspace?: boolean; desktop?: boolean; initialScope?: RefreshJob["scope"]; readOnly?: boolean }) {
+export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: boolean }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
-  const demoSnapshot = useDashboardLens("overview", undefined, readOnly, { detail: "summary" });
+  const params = useSearchParams();
+  const initialScope: RefreshJob["scope"] = params?.get("scope") === "cfd" ? "cfd" : "all";
   const [scope, setScope] = useState<RefreshJob["scope"]>(initialScope);
   const assistantReady = useOptionalAssistant()?.ready ?? false;
-  const params=useSearchParams();
   const linkedJob = params?.get("job") ?? null;
   const [selected, setSelected] = useState<string | null>(linkedJob);
   const [lastLinkedJob, setLastLinkedJob] = useState(linkedJob);
@@ -111,7 +109,6 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
   const [diagnosis, setDiagnosis] = useState<string | null>(null);
   const [filter, setFilter] = useState("all");
   const [everyRun, setEveryRun] = useState(false);
-  const [controlsOpen, setControlsOpen] = useState(initialScope !== "all");
   const start = useMutation({
     mutationFn: () =>
       api<RefreshJob>(
@@ -124,13 +121,6 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
       void query.refetch({ cancelRefetch: false });
     },
   });
-  const Controls = desktop ? Disclosure : Fragment;
-  const Actions = desktop ? "div" : Fragment;
-  const controlsProps = desktop ? {
-    className: "mx-activity-controls [&>.mx-panel]:mx-5 [&>.mx-panel]:mb-5 " + statusCardClass,
-    open: controlsOpen,
-    onToggle: (event: React.SyntheticEvent<HTMLDetailsElement>) => setControlsOpen(event.currentTarget.open),
-  } : {};
   const [manualChecking, setManualChecking] = useState(false);
   const manualCheckingRef = useRef(false);
   const [announcement, setAnnouncement] = useState("");
@@ -146,7 +136,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
   ];
   const scopeLabel = (value: string) => scopes.find((item) => item.value === value)?.label ?? value;
   const data = query.data;
-  const viewOptions = { localWorkspace, readOnly, locale, t, scopeLabel };
+  const viewOptions = { localWorkspace, locale, t, scopeLabel };
   const statusView = summarizeHealthView(data, query.error, viewOptions);
   const { semanticKey, liveMessage } = statusView;
   useEffect(() => {
@@ -224,7 +214,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
     setSelected(id);
   }
   function why(issue: string, label: string, location: string) {
-    if (!assistantReady || readOnly) return null;
+    if (!assistantReady) return null;
     const key = location + issue;
     return <div className="mx-inspection-anchor"><button type="button" className="mx-why" aria-expanded={diagnosis===key}
       onClick={() => setDiagnosis(diagnosis===key ? null : key)}>✦ {t("为什么","Why")}</button>
@@ -339,10 +329,9 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
   return (
     <Page
       title={t("数据状态", "Data status")}
-      description={readOnly ? t("这是只读演示，展示示例资料，不会执行账户更新。", "This read-only demo displays synthetic records and does not run account updates.") : undefined}
-      className={["mx-health-page", statusAlertClass, statusMotionClass, desktop ? "mx-activity-page" : ""].join(" ")}
+      className={["mx-health-page", statusAlertClass, statusMotionClass].join(" ")}
       actions={
-        <Actions {...(desktop ? { className: "flex flex-wrap items-center gap-mx-sm" } : {})}>{desktop && <Button variant="outline" onClick={() => setControlsOpen((open) => !open)}>{readOnly ? t("查看服务详情", "Service details") : t("更新数据", "Update data")}</Button>}<Button
+        <Button
           ref={checkTrigger}
           variant="outline"
           loading={manualChecking}
@@ -352,7 +341,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
         >
           <RotateCw size={16} aria-hidden="true" />
           {t("重新检查", "Check now")}
-        </Button></Actions>
+        </Button>
       }
     >
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
@@ -374,17 +363,17 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
           <Card as="section" appearance="plain" className={[
             "mx-health-hero group/status flex items-center [min-inline-size:0]",
             statusCardClass,
-            desktop ? "gap-mx-md px-[22px] py-5" : "gap-[22px] p-7",
+            "gap-[22px] p-7",
             "phone-viewport:grid phone-viewport:grid-cols-[32px_minmax(0,1fr)] phone-viewport:[align-items:start] phone-viewport:gap-(--mx-space-items) phone-viewport:p-(--mx-space-panel)",
             "[&>[data-slot=badge]]:ms-auto [&>[data-slot=badge]]:flex-none phone-viewport:[&>[data-slot=badge]]:hidden",
-            desktop ? "[&_h2]:text-[1.1875rem] [&_p]:mb-1.5" : "[&_h2]:text-[1.4375rem] [&_p]:mb-3",
+            "[&_h2]:text-[1.4375rem] [&_p]:mb-3",
             "[&_h2]:font-[550] [&_h2]:tracking-[-0.022em]",
             "phone-viewport:[&_h2]:text-(length:--mx-text-page) phone-viewport:[&_h2]:leading-[1.25] phone-viewport:[&_h2]:font-semibold phone-viewport:[&_h2]:tracking-[-0.025em]",
             "[&_p]:mt-2 [&_p]:text-[0.75rem] [&_p]:leading-[1.8] [&_p]:text-muted-foreground",
             "phone-viewport:[&_p]:text-(length:--mx-text-body) phone-viewport:[&_p]:leading-[1.5] phone-viewport:[&_p]:font-normal",
             "phone-viewport:[&_:is(h2,p)+.mx-freshness]:mt-(--mx-space-tight)",
           ].join(" ")} data-ready={tone === "ready" && !stale ? "" : undefined}>
-            <div className={"mx-health-symbol grid flex-none place-items-center rounded-[var(--radius-control)] bg-muted text-warning phone-viewport:size-[32px] group-data-[ready]/status:text-foreground " + (desktop ? "size-[40px]" : "size-[70px]")}>
+            <div className="mx-health-symbol grid size-[70px] flex-none place-items-center rounded-[var(--radius-control)] bg-muted text-warning phone-viewport:size-[32px] group-data-[ready]/status:text-foreground">
               {tone === "running" ? (
                 <Activity aria-hidden="true" size={20} />
               ) : showStaleHeadline ? (
@@ -400,9 +389,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
             <div className="[min-inline-size:0] [overflow-wrap:break-word]">
               <h2>{title}</h2>
               {subtitle && <p>{subtitle}</p>}
-              {readOnly && tone === "ready" ? (
-                <DemoAsOf date={demoSnapshot.data?.brokerAsOf} />
-              ) : snapshotTime ? (
+              {snapshotTime ? (
                 <Freshness date={snapshotTime} label={t("已发布快照", "Published snapshot")} />
               ) : serviceIssue || !lastSuccess ? (
                 <Freshness date={data.checkedAt} label={t("检查时间", "Checked")} />
@@ -431,7 +418,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
               {t("运行组件版本不一致", "Running component versions differ")}
             </Notice>
           )}
-          {!readOnly && failures.length > 0 && <Notice tone="warn">
+          {failures.length > 0 && <Notice tone="warn">
             <div className={toolbarClass}>
               <span>
                 {t("需要检查的范围：", "Scopes needing attention: ")}
@@ -452,18 +439,13 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
               )}
             </div>
           </Notice>}
-          <Controls {...controlsProps}>
-          {desktop && <HealthSummary>{t("更新范围、服务与计划", "Update scope, service & schedule")}</HealthSummary>}
-          <div className={[
-            "mx-health-grid grid-cols-2 gap-[22px] tablet-viewport:grid-cols-[minmax(0,1fr)] phone-viewport:gap-(--mx-space-section)",
-            desktop ? "mx-5 mb-5 flex flex-col" : "grid",
-          ].join(" ")}>
+          <div className="mx-health-grid grid grid-cols-2 gap-[22px] tablet-viewport:grid-cols-[minmax(0,1fr)] phone-viewport:gap-(--mx-space-section)">
             <Panel
               title={t("更新数据", "Update data")}
             >
               <div className="flex flex-col gap-mx-md">
                 {tone === "setup" ? <>
-                  <Notice>{desktop && initialScope === "cfd" ? t("CSV 已保存。请先完成账户的首次同步，再更新 CFD 复盘，以便核对账户间的转账。", "Your CSV is saved. Complete the first account sync before updating CFD review so transfers between accounts can be reconciled.") : t("从账户连接开始；首次同步完成后再核对金额。", "Start by connecting an account, then check balances after the first sync.")}</Notice>
+                  <Notice>{t("从账户连接开始；首次同步完成后再核对金额。", "Start by connecting an account, then check balances after the first sync.")}</Notice>
                   <div className="flex flex-wrap items-center gap-mx-md"><Link href="/settings?tab=accounts&onboarding=1" data-slot="button" className={buttonVariants()}>{t("继续设置账户", "Continue account setup")}</Link></div>
                 </> : <>
                 <SelectPicker
@@ -499,7 +481,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
                   <Button
                     loading={start.isPending}
                     loadingLabel={t("正在开始…", "Starting…")}
-                    disabled={readOnly || query.isError || !data.health || queued > 0 || running > 0}
+                    disabled={query.isError || !data.health || queued > 0 || running > 0}
                     onClick={(event) => {
                       jobTrigger.current = event.currentTarget;
                       start.mutate();
@@ -555,7 +537,6 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
             )}
           </div>
           {serviceIssue && schedule}
-          </Controls>
           <Panel
             title={t("更新记录", "Update history")}
             action={
@@ -579,7 +560,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
               )
             }
           >
-            {!desktop && (queued > 0 || running > 0) && <div className={metricGridClass + " " + threeMetricGridClass}>
+            {(queued > 0 || running > 0) && <div className={metricGridClass + " " + threeMetricGridClass}>
               <Metric
                 label={t("等待执行", "In queue")}
                 value={number(queued, 0)}
@@ -600,7 +581,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
                 ).map(({ job: j, repeats }) => {
                   const row = <Button
                       variant="ghost"
-                      className="mx-job-row w-full justify-start gap-[18px] rounded-none border-0 border-t border-border px-0 py-5 text-left font-normal leading-[inherit] whitespace-normal max-phone:gap-2.5 [.mx-activity-page_&]:py-[18px]"
+                      className="mx-job-row w-full justify-start gap-[18px] rounded-none border-0 border-t border-border px-0 py-5 text-left font-normal leading-[inherit] whitespace-normal max-phone:gap-2.5"
                       key={j.jobId}
                       onClick={(event) => openJob(j.jobId, event.currentTarget)}
                     >
@@ -637,7 +618,7 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
                       )}
                       <ArrowRight aria-hidden="true" size={18} />
                     </Button>;
-                  return assistantReady && !readOnly && ["failed","interrupted"].includes(j.status)
+                  return assistantReady && ["failed","interrupted"].includes(j.status)
                     ? <div className="mx-job-with-why" key={j.jobId}>{row}{why(j.jobId,scopes.find(item=>item.value===j.scope)?.label ?? j.scope,"history:")}</div> : row;
                 })}
               </div>
@@ -651,21 +632,17 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
                 title={
                   data.jobs.length
                     ? t("没有符合筛选的任务", "No matching tasks")
-                    : desktop && readOnly
-                      ? t("演示不执行更新任务", "The demo does not run updates")
-                      : snapshot === "setup"
-                        ? t("完成设置后才会有记录", "Update history starts after setup")
-                        : t("暂无更新任务记录", "No update jobs recorded")
+                    : snapshot === "setup"
+                      ? t("完成设置后才会有记录", "Update history starts after setup")
+                      : t("暂无更新任务记录", "No update jobs recorded")
                 }
                 description={data.jobs.length
                   ? t("选择其他状态查看任务。", "Choose another status to find updates.")
-                  : readOnly
-                    ? t("此处显示工作区采集的进度和结果。", "This list shows collection progress and results for your workspace.")
-                    : snapshot === "published"
-                      ? t("现有快照仍可查看。开始更新后，任务会显示在这里。", "The published snapshot remains available. New jobs will appear here after you start an update.")
-                      : snapshot === "setup"
-                        ? t("先在设置中连接账户，再开始首次同步。", "Connect an account in Settings to start your first sync.")
-                        : t("在上方选择范围并开始更新；如果无法启动，请检查服务状态。", "Choose a scope and start an update above. If it cannot start, check the service status.")}
+                  : snapshot === "published"
+                    ? t("现有快照仍可查看。开始更新后，任务会显示在这里。", "The published snapshot remains available. New jobs will appear here after you start an update.")
+                    : snapshot === "setup"
+                      ? t("先在设置中连接账户，再开始首次同步。", "Connect an account in Settings to start your first sync.")
+                      : t("在上方选择范围并开始更新；如果无法启动，请检查服务状态。", "Choose a scope and start an update above. If it cannot start, check the service status.")}
               />
             )}
           </Panel>
@@ -794,7 +771,6 @@ export function HealthWorkspace({ localWorkspace = false, desktop = false, initi
                 className="h-auto py-2 whitespace-normal text-center"
                 onClick={() => {
                   setScope(job.scope);
-                  setControlsOpen(true);
                   setSelected(null);
                 }}
               >
@@ -925,13 +901,12 @@ function summarizeHealthView(
   error: unknown,
   options: {
     localWorkspace: boolean;
-    readOnly: boolean;
     locale: HealthLocale;
     t: (zh: string, en: string) => string;
     scopeLabel: (scope: string) => string;
   },
 ) {
-  const { readOnly, locale, t, scopeLabel } = options;
+  const { locale, t, scopeLabel } = options;
   const decision = deriveHealthDecision(data, options);
   const {
     tone, snapshot, stale, serviceHealthy, failures, eventFailures,
@@ -939,8 +914,7 @@ function summarizeHealthView(
   } = decision;
   const staleAge = formatAge(data?.health?.artifactAgeSeconds, locale);
   const showStaleHeadline = stale && serviceHealthy && !failures.length && !eventFailures.length && !versionMismatch && tone !== "running";
-  const title = readOnly && tone === "ready" ? t("演示快照", "Demo snapshot")
-    : tone === "setup" ? t("等待首次同步", "Awaiting first sync")
+  const title = tone === "setup" ? t("等待首次同步", "Awaiting first sync")
     : tone === "running" ? t("正在更新你的数据", "Your data is updating")
     : tone === "unavailable" ? t("需要启动本地服务", "Start your local service")
     : showStaleHeadline ? locale === "zh"
@@ -962,7 +936,7 @@ function summarizeHealthView(
   ) : null;
   const liveParts = [title];
   if (stale && !showStaleHeadline && subtitle) liveParts.push(subtitle);
-  if (!readOnly && failures.length > 0) {
+  if (failures.length > 0) {
     liveParts.push(t("需要检查的范围：", "Scopes needing attention: ") + failures.map((job) => scopeLabel(job.scope)).join(" · "));
   }
   for (const event of eventFailures) {

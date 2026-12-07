@@ -871,7 +871,7 @@ class TypedJobManager:
     def start_worker_lanes(
         self, *, worker_id: str | None, lease_seconds: int, poll_seconds: float
     ) -> threading.Thread:
-        """Start the same trigger-isolated worker lanes for desktop and dedicated use."""
+        """Start the same trigger-isolated worker lanes for local and dedicated use."""
         lanes = [("", MAIN_LANE_TRIGGERS), ("-live", LIVE_LANE_TRIGGERS)]
         if self._has_analysis_lane:
             lanes.append(("-analysis", ANALYSIS_LANE_TRIGGERS))

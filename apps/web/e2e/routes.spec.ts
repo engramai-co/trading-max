@@ -78,6 +78,21 @@ test.describe("portfolio workspace", () => {
     await expect(main.getByRole("heading", { level: 2, name: /未找到此指数|Index not found/ })).toBeVisible();
   });
 
+  test("retired desktop routes redirect with query parameters and /api/desktop returns 404", async ({ page, request }) => {
+    const apiResponse = await request.get("/api/desktop");
+    expect(apiResponse.status()).toBe(404);
+
+    for (const [source, expected] of [
+      ["/desktop?range=1M", "/?range=1M"],
+      ["/desktop/activity?scope=cfd", "/health?scope=cfd"],
+      ["/desktop/settings?tab=models", "/settings?tab=models"],
+      ["/desktop/imports", "/settings?tab=accounts"],
+    ] as const) {
+      await page.goto(source);
+      await expect(page).toHaveURL((url) => url.pathname + url.search === expected);
+    }
+  });
+
   test("a route render error names the tab, offers a safe route and reloads fresh reads", async ({ page, isMobile }) => {
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     let malformed = true;

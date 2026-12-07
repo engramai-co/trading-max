@@ -23,7 +23,7 @@ ENGINEERING_FILES = (
     "THIRD_PARTY_NOTICES.md",
     "TRADEMARKS.md",
     "VERSION",
-    "docs/installation/desktop-onboarding.md",
+    "docs/installation/local-installation.md",
     "docs/archive/onboarding/README.md",
 )
 LICENSE_FILES = ("LICENSE", "LICENSE.md", "LICENSE.txt")

@@ -1,15 +1,12 @@
 "use client";
 
-import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { useLocale } from "@/components/locale-provider";
 import { useMediaQuery } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { formatCalendarDate, formatDateTime, formatDeltaPercent, formatNumber } from "@/ui/formatters";
-import { presentationLink } from "./desktop-routing";
-import { Empty, Help, Pending, QueryError, QueryReadStatus, Tag, useCopy, useEscapeLayer } from "./foundation";
+import { Help, Pending, QueryError, QueryReadStatus, Tag, useCopy, useEscapeLayer } from "./foundation";
 import { CHINA_MAP_INDEX, globalHeatStyle, globalMarketReading, useGlobalContribution, type GlobalMapMarket } from "./global-markets-data";
 import { MARKET_PATHS, WIDE_WORLD_VIEWBOX, WORLD_LAND, WORLD_VIEWBOX } from "./global-market-geometry";
 import { PageInspection } from "./assistant/inspection-entry";
@@ -118,10 +115,9 @@ const globalRowLinkClass = cn(globalRowClass,
 const inspectionStatusClass = "text-[12px] font-medium text-muted-foreground";
 const disableMapShapeTouch = "phone-viewport:pointer-coarse:pointer-events-none";
 
-export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (market: MapMarket, fromMap: boolean) => void }) {
+export function GlobalMarkets({ onMarket }: { onMarket: (market: MapMarket, fromMap: boolean) => void }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
-  const pathname = usePathname();
   const touchMap = useMediaQuery("(max-width: 767px) and (pointer: coarse)");
   const [wide, setWide] = useState(false);
   const [phoneHit, setPhoneHit] = useState(100);
@@ -160,7 +156,7 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
     return () => document.removeEventListener("click", outside);
   }, [close, inspection]);
   const title = t("对 MSCI 全球的贡献", "Contribution to MSCI ACWI");
-  const query = useGlobalContribution(!demo);
+  const query = useGlobalContribution(true);
   const answer = query.data;
   const {ready} = useAssistant();
   const [openingObservation,setOpeningObservation] = useState<string | null>(null);
@@ -220,7 +216,7 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
     observer.observe(host);
     observer.observe(svg);
     return () => observer.disconnect();
-  }, [demo]);
+  }, []);
   useEscapeLayer(inspection != null, mapHost, () => {
     if (popover.current?.contains(document.activeElement)) trigger.current?.focus();
     close();
@@ -286,9 +282,6 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
     event.preventDefault();
     onMarket(market, fromMap);
   };
-  if (demo) return <Card as="section">
-    <Empty headingLevel={2} title={t("演示不包含全球行情", "Global quotes aren’t included in the demo")} />
-  </Card>;
   const rows = answer?.rows ?? [];
   const total = answer?.acwiMove;
   const residual = answer?.residual;
@@ -385,7 +378,7 @@ export function GlobalMarkets({ demo, onMarket }: { demo: boolean; onMarket: (ma
             const selected = active === market || (active === "em" && EM_MARKETS.has(market));
             const style = globalHeatStyle(move);
             const regionTone = reading?.notOpen || move == null ? undefined : changeTone(move);
-            return <a key={market} href={presentationLink(pathname, url(market)).href}
+            return <a key={market} href={url(market)}
               className={"mx-global-region " + worldRegionClass}
               tabIndex={0}
               data-market={market}

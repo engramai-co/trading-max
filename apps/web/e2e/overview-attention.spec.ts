@@ -68,21 +68,20 @@ test.describe("overview update attention", () => {
     await expect(page.locator(".mx-attention")).toHaveCount(0);
   });
 
-  test("status latency never blocks the portfolio, and desktop links open activity", async ({ page }) => {
+  test("status latency never blocks the portfolio, and attention links open data status", async ({ page }) => {
     const { promise: gate, resolve: release } = Promise.withResolvers<void>();
     await page.route("**/api/backend/refresh/attention", async (route) => {
       await gate;
       await route.fulfill({ json: failing });
     });
     try {
-      await page.goto("/desktop?range=1D");
+      await page.goto("/?range=1D");
       await expect(page.locator(".mx-overview-totals")).toContainText("£2,000.00");
       await expect(page.locator(".mx-attention")).toHaveCount(0);
     } finally {
       release();
     }
     const warning = page.locator(".mx-attention").getByRole("link", { name: /账户更新连续失败/ });
-    await expect(warning).toHaveAttribute("href", "/desktop/activity");
-    await expect(warning).toHaveAttribute("target", "_blank");
+    await expect(warning).toHaveAttribute("href", "/health");
   });
 });

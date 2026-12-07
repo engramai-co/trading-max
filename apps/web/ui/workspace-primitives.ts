@@ -126,7 +126,7 @@ export const periodControlClass = [
   "mx-period-control [:where(&)]:flex [:where(&)]:items-center [:where(&)]:flex-wrap [:where(&)]:justify-end [:where(&)]:[gap:8px_14px]",
   "phone-viewport:pointer-coarse:[:where(&)]:w-full",
   "phone-viewport:[:where(.mx-page_&)]:[gap:var(--mx-space-group)_var(--mx-space-items)]",
-  "desktop-aux-compact:[:where(&)]:justify-start",
+  "max-[700px]:[:where(&)]:justify-start",
 ].join(" ");
 
 export const periodSpanClass = [

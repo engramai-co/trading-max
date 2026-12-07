@@ -100,9 +100,8 @@ export function adaptWorldSectors(answer: GlobalSectorBoard) {
   return { board, groups, strongest };
 }
 
-export function GlobalSectors({ query, demo, phone, sector, onSelect, hrefFor, onOpen, returnTo, onFocused }: {
+export function GlobalSectors({ query, phone, sector, onSelect, hrefFor, onOpen, returnTo, onFocused }: {
   query: ReturnType<typeof useGlobalSectors>;
-  demo: boolean;
   phone: boolean;
   sector: string | null;
   onSelect: (key: string) => void;
@@ -115,9 +114,6 @@ export function GlobalSectors({ query, demo, phone, sector, onSelect, hrefFor, o
   const { locale, timeZone } = useLocale();
   const answer = query.data;
   const adapted = useMemo(() => answer ? adaptWorldSectors(answer) : null, [answer]);
-  if (demo) return <Card as="section">
-    <Empty headingLevel={2} title={t("演示不包含全球板块行情", "Global sector quotes aren’t included in the demo")} />
-  </Card>;
   const status = <QueryReadStatus label={t("全球板块地图", "Global sector map")} failed={!query.isPending && !adapted} ready={!!adapted} error={query.error} />;
   if (query.isPending) return <>{status}<Pending /></>;
   if (!answer || !adapted) return <>{status}<QueryError retry={query.refetch} /></>;
