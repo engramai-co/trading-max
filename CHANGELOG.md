@@ -4,6 +4,18 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.22] - 2026-12-07
+
+### Removed
+
+- The desktop App (Tauri) is retired from the main line. Its code, build scripts and desktop-only switches are gone. Old `/desktop/...` addresses redirect to the matching web page, keeping their query, for one more release, and `/api/desktop` returns 404. The last desktop source stays under the `archive/tauri-final-2026-12` tag.
+
+### Changed
+
+- A local source install runs its first sync from the web app without the desktop App. The first-sync panel sits at the top of Settings → Accounts & data until you confirm the broker totals, and it no longer links to the data status page.
+- A balance confirmation now belongs to the exact accounts and credentials used in that refresh and to this state database. Changing or removing an account, replacing a key, or recreating the database asks for a new confirmation.
+- Older source installs that read their broker keys from earlier Keychain items or environment settings keep updating, and their first-sync panel shows the same accounts the worker syncs.
+
 ## [1.97.21] - 2026-12-07
 
 ### Changed
