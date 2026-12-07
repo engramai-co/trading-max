@@ -131,10 +131,10 @@ describe("authority and request-target parsing", () => {
       normalizedPath: null,
     });
     expect(parseRequestTarget("*", "GET")).toEqual({ ok: false });
-    expect(parseRequestTarget(`http://${TAILNET_DNS}.:3413/api/desktop?x=1`, "GET")).toMatchObject({
+    expect(parseRequestTarget(`http://${TAILNET_DNS}.:3413/api/backend/health?x=1`, "GET")).toMatchObject({
       ok: true,
       authority: { host: TAILNET_DNS, port: "3413" },
-      normalizedPath: "/api/desktop?x=1",
+      normalizedPath: "/api/backend/health?x=1",
     });
     expect(parseRequestTarget(`https://[${TAILNET_IPV6}]/`, "GET")).toMatchObject({
       ok: true,
@@ -143,8 +143,8 @@ describe("authority and request-target parsing", () => {
     });
 
     for (const bad of [
-      "//attacker.example/api/desktop",
-      "/\\attacker.example/api/desktop",
+      "//attacker.example/api/backend/health",
+      "/\\attacker.example/api/backend/health",
       "http://127.0.0.1:3413//attacker.example",
       "http://user@127.0.0.1:3413/",
       "ftp://127.0.0.1:3413/",
@@ -314,26 +314,16 @@ describe("host allowlist policy and fail-open behavior", () => {
     expect(warn).toHaveBeenCalledOnce();
   });
 
-  it("keeps desktop App and local workstation modes strictly enforced on loopback", () => {
-    for (const env of [
-      { TRADING_MAX_DESKTOP_SUPERVISOR_PID: "4242", PORT: "3498", TRADING_MAX_TAILNET_HOSTS: TAILNET_DNS },
-      { TRADING_MAX_ENV: "desktop-preview", TRADING_MAX_TAILNET_HOSTS: TAILNET_DNS },
-      { TRADING_MAX_ENV: "desktop-local", TRADING_MAX_TAILNET_HOSTS: TAILNET_DNS },
-      { TRADING_MAX_DEPLOYMENT_MODE: "local_workstation" },
-    ]) {
-      const policy = resolveHostPolicy(env);
-      expect(policy.enforced).toBe(true);
-      expect(evaluateHostRequest({ hostHeader: "127.0.0.1:3498", policy }).allowed).toBe(true);
-      expect(evaluateHostRequest({ hostHeader: "localhost:3498", policy }).allowed).toBe(true);
-      expect(evaluateHostRequest({ hostHeader: "[::1]:3498", policy }).allowed).toBe(true);
-      expect(evaluateHostRequest({ hostHeader: "attacker.example:3498", policy })).toMatchObject({
-        allowed: false,
-        status: 403,
-      });
-      if (env.TRADING_MAX_TAILNET_HOSTS) {
-        expect(evaluateHostRequest({ hostHeader: TAILNET_DNS, policy }).allowed).toBe(false);
-      }
-    }
+  it("keeps local workstation mode strictly enforced on loopback", () => {
+    const policy = resolveHostPolicy({ TRADING_MAX_DEPLOYMENT_MODE: "local_workstation" });
+    expect(policy.enforced).toBe(true);
+    expect(evaluateHostRequest({ hostHeader: "127.0.0.1:3498", policy }).allowed).toBe(true);
+    expect(evaluateHostRequest({ hostHeader: "localhost:3498", policy }).allowed).toBe(true);
+    expect(evaluateHostRequest({ hostHeader: "[::1]:3498", policy }).allowed).toBe(true);
+    expect(evaluateHostRequest({ hostHeader: "attacker.example:3498", policy })).toMatchObject({
+      allowed: false,
+      status: 403,
+    });
   });
 });
 
@@ -415,7 +405,7 @@ describe("Next.js proxy and standalone HTTP guard", () => {
 
       const protoRel = await sendRawSocketRequest(
         port,
-        `GET //attacker.example/api/desktop HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`,
+        `GET //attacker.example/api/backend/health HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`,
       );
       expect(protoRel).toContain("HTTP/1.1 403 Forbidden");
 
@@ -469,10 +459,10 @@ describe("Next.js proxy and standalone HTTP guard", () => {
 
       const allowedAbs = await sendRawSocketRequest(
         port,
-        `GET http://${TAILNET_DNS}.:${port}/api/desktop HTTP/1.1\r\nHost: ${TAILNET_DNS}:${port}\r\nConnection: close\r\n\r\n`,
+        `GET http://${TAILNET_DNS}.:${port}/api/backend/health HTTP/1.1\r\nHost: ${TAILNET_DNS}:${port}\r\nConnection: close\r\n\r\n`,
       );
       expect(allowedAbs).toContain("HTTP/1.1 200 OK");
-      expect(allowedAbs).toContain('"/api/desktop"');
+      expect(allowedAbs).toContain('"/api/backend/health"');
 
       expect(
         inspectRawHttpRequest(
@@ -633,7 +623,7 @@ server.on("connect", (_req, socket) => {
 });
 function request(port, hostHeader) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: "127.0.0.1", port, path: "/api/desktop", method: "GET", headers: { Host: hostHeader } }, (res) => {
+    const req = http.request({ host: "127.0.0.1", port, path: "/api/backend/health", method: "GET", headers: { Host: hostHeader } }, (res) => {
       res.resume();
       res.on("end", () => resolve(res.statusCode));
     });

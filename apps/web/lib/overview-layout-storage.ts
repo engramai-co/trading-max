@@ -165,7 +165,7 @@ export function overviewLayoutInitScript(scope: string) {
     if (changed) localStorage.setItem(config.activeKey, config.workspace);
     var legacy;
     try { legacy = sessionStorage; } catch (error) {}
-    if (!/^\\/(?:desktop\\/?)?$/.test(location.pathname)) {
+    if (location.pathname !== "/") {
       if (changed) prepare(localStorage, legacy, config.prefix, config.workspace, config.previousWorkspace,
         undefined, validate, config.bounds, config.generationSuffix);
       return;

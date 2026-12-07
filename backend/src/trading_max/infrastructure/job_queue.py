@@ -1483,6 +1483,7 @@ class SqliteJobQueue:
         *,
         snapshot_run_id: str,
         account_evidence: Mapping[str, AccountEvidence] | None = None,
+        synced_accounts: Mapping[str, str] | None = None,
     ) -> JobRecord:
         return self._finish(
             job_id,
@@ -1490,7 +1491,39 @@ class SqliteJobQueue:
             status=JobStatus.SUCCEEDED,
             snapshot_run_id=snapshot_run_id,
             account_evidence=account_evidence,
+            synced_accounts=synced_accounts,
         )
+
+    def synced_account_fingerprints(
+        self,
+        job_id: str,
+        snapshot_run_id: str,
+    ) -> dict[str, str] | None:
+        with self.database.read() as connection:
+            row = connection.execute(
+                "SELECT account_fingerprints_json FROM job_sync_accounts "
+                "WHERE job_id = ? AND snapshot_run_id = ?",
+                (job_id, snapshot_run_id),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            parsed = json.loads(row["account_fingerprints_json"])
+        except (TypeError, ValueError):
+            return None
+        if (
+            not isinstance(parsed, dict)
+            or not parsed
+            or any(
+                not isinstance(profile, str)
+                or not profile
+                or not isinstance(fingerprint, str)
+                or not fingerprint
+                for profile, fingerprint in parsed.items()
+            )
+        ):
+            return None
+        return dict(sorted(parsed.items()))
 
     def fail(
         self,
@@ -1670,6 +1703,43 @@ class SqliteJobQueue:
                     job_id,
                 ),
             )
+            snapshot_run_id = values.get("snapshot_run_id")
+            synced_accounts = values.get("synced_accounts")
+            if (
+                status == JobStatus.SUCCEEDED
+                and isinstance(snapshot_run_id, str)
+                and snapshot_run_id
+                and isinstance(synced_accounts, Mapping)
+                and synced_accounts
+            ):
+                normalized_accounts = {
+                    str(profile): str(fingerprint)
+                    for profile, fingerprint in sorted(synced_accounts.items())
+                    if isinstance(profile, str)
+                    and profile
+                    and isinstance(fingerprint, str)
+                    and fingerprint
+                }
+                if normalized_accounts:
+                    connection.execute(
+                        "INSERT INTO job_sync_accounts("
+                        "job_id, snapshot_run_id, account_fingerprints_json, recorded_at"
+                        ") VALUES (?, ?, ?, ?) "
+                        "ON CONFLICT(job_id) DO UPDATE SET "
+                        "snapshot_run_id = excluded.snapshot_run_id, "
+                        "account_fingerprints_json = excluded.account_fingerprints_json, "
+                        "recorded_at = excluded.recorded_at",
+                        (
+                            job_id,
+                            snapshot_run_id,
+                            json.dumps(
+                                normalized_accounts,
+                                sort_keys=True,
+                                separators=(",", ":"),
+                            ),
+                            _iso(now),
+                        ),
+                    )
             if evidence := values.get("account_evidence"):
                 job = connection.execute(
                     "SELECT trigger, scope, skip_sync, started_at FROM jobs WHERE job_id = ?",

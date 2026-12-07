@@ -51,8 +51,6 @@
 
 /* Review account columns follow the width of their panel. */
 @custom-variant review-accounts-compact (@container review-accounts (max-width: 570px));
-/* The desktop App's auxiliary windows switch to a compact layout at 700px and narrower. */
-@custom-variant desktop-aux-compact (@media (max-width: 700px));
 /* The reading index adapts to its container when side panels share the viewport. */
 @custom-variant research-reading-narrow (@container research-reading (max-width: 920px));
 @custom-variant research-reading-wide (@container research-reading (min-width: 921px));
@@ -149,7 +147,6 @@
     }
   }
 }
-@custom-variant app-chrome (&:where(html[data-desktop-chrome="overlay"] .mx-desktop-app, html[data-desktop-chrome="overlay"] .mx-desktop-app *));
 @custom-variant narrow-viewport {
   @media (max-width: --theme(--mx-bp-narrow-max)) {
     @slot;

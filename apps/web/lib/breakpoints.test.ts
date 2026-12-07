@@ -99,8 +99,5 @@ describe("breakpoints single source of truth", () => {
     expect(variantQuery("research-index-phone")).toBe(MEDIA_QUERIES.researchIndexPhone);
     expect(definition("narrow-english-dock"))
       .toMatch(/^\{\s*@media \(max-width: 359px\) \{\s*&:where\(html\[lang\^="en"\] \*\) \{\s*@slot;/u);
-    expect(definition("app-chrome")).toMatch(
-      /^\(&:where\(html\[data-desktop-chrome="overlay"\] \.mx-desktop-app, html\[data-desktop-chrome="overlay"\] \.mx-desktop-app \*\)\);/u,
-    );
   });
 });

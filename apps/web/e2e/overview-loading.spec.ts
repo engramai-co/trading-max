@@ -663,13 +663,13 @@ test.describe("Overview loading and recovery", () => {
     }
   });
 
-  test("the native minimum and compact desktop keep the dated move in its column", async ({ page, isMobile }) => {
+  test("compact and standard desktop widths keep the dated move in its column", async ({ page, isMobile }) => {
     test.skip(isMobile, "The wide ledger layout");
     await mockOverview(page, { holdingCount: () => 40, mixedQuoteDates: true });
     await page.route("**/api/backend/health/details", route => route.fulfill({ json: {
       checkedAt: saturday, health: null, readiness: null, refresh: null, jobs: [], errors: [],
     } }));
-    await page.goto("/desktop");
+    await page.goto("/");
     await expect(page.getByRole("link", { name: /SYN39/ })).toBeVisible();
     for (const width of [1280, 900]) {
       await page.setViewportSize({ width, height: 900 });
@@ -985,16 +985,12 @@ test.describe("Overview loading and recovery", () => {
     expect(await measure()).toEqual(first);
   });
 
-  test("a healthy Overview and the demo have no empty warning slot", async ({ page }) => {
+  test("a healthy Overview has no empty warning slot", async ({ page }) => {
     await mockOverview(page, { warning: false });
     await page.clock.setFixedTime(new Date(lens.brokerAsOf));
-    for (const path of ["/", "/desktop"] as const) {
-      const demo = process.env.DESKTOP_DEMO_QA_URL;
-      if (path === "/desktop" && !demo) continue;
-      await page.goto(path === "/desktop" ? new URL(path, demo).href : path);
-      await expect(page.locator(".mx-overview-totals")).toBeVisible();
-      await expect(page.locator(".mx-overview-portfolio :is(.mx-attention, .mx-overview-attention-slot, .mx-overview-attention-placeholder)")).toHaveCount(0);
-    }
+    await page.goto("/");
+    await expect(page.locator(".mx-overview-totals")).toBeVisible();
+    await expect(page.locator(".mx-overview-portfolio :is(.mx-attention, .mx-overview-attention-slot, .mx-overview-attention-placeholder)")).toHaveCount(0);
   });
 
   test("a failed range request keeps the prior session date by the phone reading", async ({ page, isMobile }) => {

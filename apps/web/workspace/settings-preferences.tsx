@@ -14,7 +14,7 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import Link from "./link";
 import { isValidTimeZone, useLocale } from "@/components/locale-provider";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import type {
   AutomationSettings,
   CfdImportStatus,
@@ -277,14 +277,10 @@ const cfdUploadKey = [...cfdImportsKey, "upload"] as const;
 
 export function CfdImports({
   active = true,
-  desktop = false,
-  readOnly = false,
   file: controlledFile,
   onFileChange,
 }: {
   active?: boolean;
-  desktop?: boolean;
-  readOnly?: boolean;
   file?: File | null;
   onFileChange?: Dispatch<SetStateAction<File | null>>;
 }) {
@@ -363,7 +359,7 @@ export function CfdImports({
                       { value: "active", label: t("仍在使用", "Still active") },
                       { value: "retired", label: t("已停止使用", "Retired") },
                     ]}
-                    disabled={preference.isPending || readOnly}
+                    disabled={preference.isPending}
                     onChange={(v) => v && preference.mutate(v)}
                   />
                 </div>
@@ -384,13 +380,6 @@ export function CfdImports({
                       : data.warnings.join(" · ")}
                   </Notice>
                 )}
-                {desktop && (
-                  <ol className="mx-import-steps m-0 flex list-none gap-[18px] border-b border-b-border p-0 pb-[18px] text-[12px] text-muted-foreground [&>[data-current=true]]:font-semibold [&>[data-current=true]]:text-link" aria-label={t("导入步骤", "Import steps")}>
-                    <li data-current={!file && !imported}>{t("1 · 选择 CSV", "1 · Choose CSV")}</li>
-                    <li data-current={Boolean(file)}>{t("2 · 确认导入", "2 · Import")}</li>
-                    <li data-current={Boolean(imported)}>{t("3 · 更新复盘", "3 · Update review")}</li>
-                  </ol>
-                )}
                 <div className={settingsImportDropClass}>
                   <Upload size={20} className="m-[3px] self-center text-link" aria-hidden="true" />
                   <FilePicker
@@ -404,12 +393,12 @@ export function CfdImports({
                       setImported(null);
                       upload.reset();
                     }}
-                    disabled={importing || readOnly}
+                    disabled={importing}
                   />
                   <Button
                     type="button"
                     className="col-start-2 justify-self-start max-[767px]:col-start-1"
-                    disabled={!file || readOnly}
+                    disabled={!file}
                     loading={importing}
                     loadingLabel={t("导入中…", "Importing…")}
                     onClick={() => {
@@ -419,15 +408,6 @@ export function CfdImports({
                     <Upload size={16} aria-hidden="true" />
                     {t("导入账本", "Import ledger")}
                   </Button>
-                  {desktop && file && (
-                    <p className="min-w-0 wrap-anywhere text-xs leading-[1.9] text-muted-foreground col-start-2 max-[767px]:col-start-1">
-                      {file.name} · {number(file.size / 1024, 1)} KB ·{" "}
-                      {t(
-                        "确认后写入当前工作区，重复文件会跳过。",
-                        "Import into this workspace; duplicate files will be skipped.",
-                      )}
-                    </p>
-                  )}
                 </div>
                 {upload.isError && (
                   <Notice tone="bad">
@@ -449,20 +429,6 @@ export function CfdImports({
                           "File imported. Update the CFD review snapshot from Data status.",
                         )}
                   </Notice>
-                )}
-                {desktop && imported && (
-                  <div className="flex flex-wrap items-center gap-mx-md">
-                    <Link href="/health?scope=cfd" data-slot="button" className={buttonVariants()}>
-                      {t("更新 CFD 复盘", "Update CFD review")}
-                    </Link>
-                    <Link
-                      href="/review?account=C"
-                      data-slot="button"
-                      className={buttonVariants({ variant: "ghost" })}
-                    >
-                      {t("查看复盘", "View review")}
-                    </Link>
-                  </div>
                 )}
                 {preference.isError && (
                   <Notice tone="bad">

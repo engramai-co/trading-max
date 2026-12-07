@@ -1,6 +1,5 @@
 "use client";
 
-import { usePathname } from "next/navigation";
 import {
   createContext,
   useCallback,
@@ -17,8 +16,6 @@ import {
   DEFAULT_COLOR_SCHEME,
   THEME_COLOR_BY_SCHEME,
   isColorScheme,
-  isDesktopAppearancePath,
-  preferenceForPath,
   type ColorScheme,
   type ResolvedColorScheme,
 } from "@/lib/color-scheme";
@@ -79,13 +76,9 @@ function syncMetaTag(name: string, content: string) {
   }
 }
 
-function currentPathname() {
-  return typeof window === "undefined" ? "" : window.location?.pathname ?? "";
-}
-
 function applyColorSchemeAttribute(scheme: ColorScheme) {
   if (typeof document === "undefined") return;
-  const resolved = resolveColorScheme(preferenceForPath(scheme, currentPathname()), readOsColorScheme());
+  const resolved = resolveColorScheme(scheme, readOsColorScheme());
   if (document.documentElement.getAttribute(COLOR_SCHEME_ATTRIBUTE) !== resolved) {
     document.documentElement.setAttribute(COLOR_SCHEME_ATTRIBUTE, resolved);
   }
@@ -187,7 +180,6 @@ function subscribeOs(listener: () => void) {
 }
 
 function writeStoredPreference(value: ColorScheme, keepTransitions = false) {
-  if (isDesktopAppearancePath(currentPathname())) return;
   const prev = ensurePreferenceInitialized();
   currentPreference = value;
   try {
@@ -206,7 +198,6 @@ function clearStoredPreference(
   defaultValue: ColorScheme = DEFAULT_COLOR_SCHEME,
   keepTransitions = false,
 ) {
-  if (isDesktopAppearancePath(currentPathname())) return;
   const prev = ensurePreferenceInitialized(defaultValue);
   currentPreference = defaultValue;
   try {
@@ -250,13 +241,11 @@ export function ColorSchemeProvider({
   children: ReactNode;
   defaultColorScheme?: ColorScheme;
 }>) {
-  const pathname = usePathname();
-  const storedPreference = useSyncExternalStore(
+  const colorScheme = useSyncExternalStore(
     subscribePreference,
     () => ensurePreferenceInitialized(defaultColorScheme),
     () => defaultColorScheme,
   );
-  const colorScheme = preferenceForPath(storedPreference, pathname ?? currentPathname());
   const osColorScheme = useSyncExternalStore(
     subscribeOs,
     readOsColorScheme,
@@ -268,7 +257,7 @@ export function ColorSchemeProvider({
     ensureWindowListeners();
     applyColorSchemeAttribute(ensurePreferenceInitialized(defaultColorScheme));
     notifyPreferenceListeners();
-  }, [defaultColorScheme, pathname]);
+  }, [defaultColorScheme]);
 
   const setColorScheme = useCallback(
     (value: ColorScheme, options?: { keepTransitions?: boolean }) => {
@@ -333,10 +322,9 @@ export function useColorScheme(): ColorSchemeContextValue {
     writeStoredPreference(live === "dark" ? "light" : "dark");
   }, []);
   if (context) return context;
-  const fallbackScheme = preferenceForPath(fallbackPreference, currentPathname());
   return {
-    colorScheme: fallbackScheme,
-    resolvedColorScheme: resolveColorScheme(fallbackScheme, fallbackOs ?? "dark"),
+    colorScheme: fallbackPreference,
+    resolvedColorScheme: resolveColorScheme(fallbackPreference, fallbackOs ?? "dark"),
     osColorScheme: fallbackOs,
     setColorScheme,
     clearColorScheme,
@@ -359,5 +347,5 @@ export function useComputedColorScheme(
     () => defaultValue,
   );
   return context?.resolvedColorScheme
-    ?? resolveColorScheme(preferenceForPath(colorScheme, currentPathname()), osColorScheme);
+    ?? resolveColorScheme(colorScheme, osColorScheme);
 }

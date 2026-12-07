@@ -36,13 +36,11 @@ import { useEvidenceHighlight } from "./assistant/highlight";
 import { AssistantEntry, AssistantPanel } from "./assistant/shell";
 import { useAssistant } from "./assistant/context";
 import { useWorkspaceProfile } from "./profile";
-import { Tip, Tag, useCopy } from "./foundation";
+import { Tip, useCopy } from "./foundation";
 import { isImeComposing } from "./shortcut-platform";
 
 import { researchShellKey } from "@/lib/dashboard-query";
 import { useBuildNavigation } from "@/ui/publication-provider";
-import { desktopPage, presentationLink } from "./desktop-routing";
-import { DesktopStatus } from "./desktop-surfaces";
 import { documentTitle, useDocumentTitle } from "./document-title";
 import { useBrowserOnline } from "@/ui/query-client";
 import { useIndexCatalog } from "./market-indices-data";
@@ -66,7 +64,7 @@ const workspace = [
 const sidebar = [
   "mx-sidebar fixed inset-y-0 left-0 z-(--z-nav) flex [inline-size:var(--shell-rail-width)] flex-col overflow-y-auto",
   "[scroll-padding-block:8px] [border-inline-end:1px_solid_var(--sidebar-border)] bg-sidebar px-[12px] pt-mx-lg pb-mx-md text-sidebar-foreground",
-  "dock-viewport:hidden app-chrome:pt-[36px] print:hidden",
+  "dock-viewport:hidden print:hidden",
 ].join(" ");
 
 const topbar = [
@@ -75,7 +73,7 @@ const topbar = [
   "in-[html[data-scrolled]]:border-b-border",
   "dock-viewport:gap-[8px] dock-viewport:pt-(--shell-safe-top) dock-viewport:pl-[max(8px,var(--shell-safe-left))] dock-viewport:pr-[max(8px,var(--shell-safe-right))]",
   "landscape-dock:inset-bs-[calc(var(--shell-sticky-height)-var(--shell-topbar-height))]",
-  "app-chrome:z-[120] app-chrome:has-[:is(.mx-assistant-trigger,.mx-tag)]:pt-[28px] print:hidden",
+  "print:hidden",
 ].join(" ");
 
 const topbarTitle = [
@@ -116,16 +114,15 @@ function SearchRouteObserver({ onChange }: { onChange: (search: string) => void 
   return null;
 }
 
-export function WorkspaceShell({ children, desktop = false, localWorkspace = false, demonstration = false }: { children: React.ReactNode; desktop?: boolean; localWorkspace?: boolean; demonstration?: boolean }) {
+export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const t = useCopy();
   const assistant = useAssistant();
   const compactAssistant = useBreakpoint("compactDesktop");
   const assistantOverlay = compactAssistant && assistant.open;
   const dock = useBreakpoint("phoneDock");
-  const actualPathname = usePathname();
+  const pathname = usePathname();
   const [routeSearch, setRouteSearch] = useState("");
   const params = new URLSearchParams(routeSearch);
-  const pathname = desktop ? "/" + (desktopPage(actualPathname) ?? "") : actualPathname;
   useEvidenceHighlight(pathname, routeSearch);
   const profile = useWorkspaceProfile();
   const router = useRouter();
@@ -284,13 +281,13 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
   }, [searchOpen]);
   useEffect(() => {
     const destination = pendingSearchFocus.current;
-    if (!destination || searchOpen || destination.pathname !== actualPathname || destination.search !== routeSearch) return;
+    if (!destination || searchOpen || destination.pathname !== pathname || destination.search !== routeSearch) return;
     const frame = requestAnimationFrame(() => {
       pendingSearchFocus.current = null;
       mainRef.current?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [actualPathname, routeSearch, searchOpen]);
+  }, [pathname, routeSearch, searchOpen]);
   function closeSearch() {
     restoreSearchFocus.current = true;
     setSearchOpen(false);
@@ -394,17 +391,15 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
     ? t("没有找到“", "No results for “") + findText + "”"
     : undefined;
   function navigate(item: CommandResult, keyboard: boolean) {
-    const route = presentationLink(actualPathname, item.href);
-    restoreSearchFocus.current = route.separate;
+    restoreSearchFocus.current = false;
     setSearchOpen(false);
-    if (route.separate) window.open(route.href, "_blank", "noopener");
-    else if (item.replace) window.history.replaceState(null, "", route.href);
-    else if (!navigateBuild?.(route.href)) {
+    if (item.replace) window.history.replaceState(null, "", item.href);
+    else if (!navigateBuild?.(item.href)) {
       if (keyboard && item.group !== "securities") {
-        const destination = new URL(route.href, window.location.href);
+        const destination = new URL(item.href, window.location.href);
         pendingSearchFocus.current = { pathname: destination.pathname, search: destination.searchParams.toString() };
       }
-      router.push(route.href);
+      router.push(item.href);
     }
   }
   function revealPageFocus(event: FocusEvent<HTMLElement>) {
@@ -477,7 +472,7 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
   const more = (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger
-        className={buttonVariants({ variant: "ghost", size: "icon", className: "mx-topbar-more hidden! dock-viewport:inline-flex! app-chrome:hidden! " + shellFocus })}
+        className={buttonVariants({ variant: "ghost", size: "icon", className: "mx-topbar-more hidden! dock-viewport:inline-flex! " + shellFocus })}
         aria-label={t("更多", "More")}
       >
         <Ellipsis size={20} aria-hidden="true" />
@@ -496,21 +491,17 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
             {active?.href === n.href && <Check className="ml-auto" size={16} aria-hidden="true" />}
           </DropdownMenuItem>
         ))}
-        {!desktop && (
-          <>
-            <DropdownMenuSeparator role="separator" />
-            <DropdownMenuItem
-              className={menuItem}
-              aria-label={nextLocale.action}
-              onClick={() => setLocale(nextLocale.value)}
-            >
-              <Globe size={18} className="size-[18px]" aria-hidden="true" />
-              <span lang={nextLocale.lang}>{nextLocale.label}</span>
-            </DropdownMenuItem>
-            <DropdownMenuSeparator role="separator" />
-            {appearanceItems}
-          </>
-        )}
+        <DropdownMenuSeparator role="separator" />
+        <DropdownMenuItem
+          className={menuItem}
+          aria-label={nextLocale.action}
+          onClick={() => setLocale(nextLocale.value)}
+        >
+          <Globe size={18} className="size-[18px]" aria-hidden="true" />
+          <span lang={nextLocale.lang}>{nextLocale.label}</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator role="separator" />
+        {appearanceItems}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -557,7 +548,7 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
     </Tip>
   );
   return (
-    <div className={desktop ? workspace + " mx-desktop-app app-chrome:[--shell-page-top:20px]" : workspace} data-assistant-open={assistant.open || undefined}>
+    <div className={workspace} data-assistant-open={assistant.open || undefined}>
       <Suspense fallback={null}><SearchRouteObserver onChange={setRouteSearch} /></Suspense>
       <a className={skipLink} href="#main-content" inert={assistantOverlay || undefined}>
         {t("跳到正文", "Skip to content")}
@@ -565,19 +556,18 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
       <aside className={sidebar} inert={assistantOverlay || undefined}>
         <Link
           href="/"
-          className={buttonVariants({ variant: "ghost", size: "icon", className: "mx-brand self-center [margin-block-end:24px] app-chrome:hidden! " + shellFocus })}
+          className={buttonVariants({ variant: "ghost", size: "icon", className: "mx-brand self-center [margin-block-end:24px] " + shellFocus })}
           aria-label={t("Trading Max · 组合总览", "Trading Max · Overview")}
         >
           <BrandMark size={32} className="mx-brand-symbol block shrink-0" />
         </Link>
-        {desktop && searchTrigger("mx-sidebar-search hidden! self-center w-[48px]! min-w-[48px]! h-[48px]! p-0! app-chrome:flex! app-chrome:[margin-block:4px_8px] app-chrome:text-sidebar-foreground!", "right")}
         <nav aria-label={t("主导航", "Primary navigation")}>
           {links([0, 1])}
         </nav>
         <div className="mx-sidebar-bottom mt-auto pt-mx-lg">
-          {desktop ? <DesktopStatus localWorkspace={localWorkspace} demonstration={demonstration} /> : <nav className="[border-top:1px_solid_var(--sidebar-border)] pt-[12px]" aria-label={t("工作区管理", "Workspace management")}>
+          <nav className="[border-top:1px_solid_var(--sidebar-border)] pt-[12px]" aria-label={t("工作区管理", "Workspace management")}>
             {links([2])}
-          </nav>}
+          </nav>
         </div>
 
       </aside>
@@ -591,11 +581,10 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
             <span className="mx-breadcrumb-divider hidden" aria-hidden="true">/</span>
             <strong className={topbarTitle}>{active?.label}</strong>
           </div>
-          <div className="mx-topbar-actions flex items-center gap-[4px] app-chrome:[&>:not(.mx-assistant-trigger,.mx-tag)]:hidden!">
-            {demonstration && <Tag>{t("演示数据", "Demo data")}</Tag>}
+          <div className="mx-topbar-actions flex items-center gap-[4px]">
             <AssistantEntry />
             {searchTrigger("mx-topbar-search", "bottom-end")}
-            {!desktop && <Button
+            <Button
               className={topbarPreference + " " + shellFocus}
               variant="ghost"
               size="icon"
@@ -603,8 +592,8 @@ export function WorkspaceShell({ children, desktop = false, localWorkspace = fal
               onClick={() => setLocale(nextLocale.value)}
             >
               <Globe size={20} aria-hidden="true" />
-            </Button>}
-            {!desktop && theme}
+            </Button>
+            {theme}
             {more}
           </div>
         </header>

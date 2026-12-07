@@ -3,7 +3,7 @@
 import { hashKey, IsRestoringProvider, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import {
-  isSnapshotEntry, packSnapshotCache, readSnapshotCache, snapshotCacheStorageKey, type SnapshotCacheEntry,
+  isSnapshotEntry, packSnapshotCache, readSnapshotCache, snapshotCacheStorageKey,
 } from "@/lib/snapshot-cache";
 
 const SnapshotCacheScope = createContext<string | undefined>(undefined);
@@ -12,25 +12,22 @@ export function useSnapshotCacheScope() {
   return useContext(SnapshotCacheScope);
 }
 
-export function SnapshotCacheProvider({ scope, desktop, children }: {
+export function SnapshotCacheProvider({ scope, children }: {
   scope: string;
-  desktop: { entries: SnapshotCacheEntry[] } | null;
   children: ReactNode;
 }) {
   const client = useQueryClient();
   const [restoring, setRestoring] = useState(true);
   useLayoutEffect(() => {
     let storage: Storage | undefined;
-    let restored = desktop?.entries ?? [];
-    if (!desktop) {
-      try {
-        storage = window.localStorage;
-        const raw = storage.getItem(snapshotCacheStorageKey);
-        restored = readSnapshotCache(raw, scope);
-        if (raw && !restored.length) storage.removeItem(snapshotCacheStorageKey);
-      } catch {
-        storage = undefined;
-      }
+    let restored: ReturnType<typeof readSnapshotCache> = [];
+    try {
+      storage = window.localStorage;
+      const raw = storage.getItem(snapshotCacheStorageKey);
+      restored = readSnapshotCache(raw, scope);
+      if (raw && !restored.length) storage.removeItem(snapshotCacheStorageKey);
+    } catch {
+      storage = undefined;
     }
 
     for (const { key, data, updatedAt } of restored) {
@@ -73,7 +70,7 @@ export function SnapshotCacheProvider({ scope, desktop, children }: {
       window.removeEventListener("pagehide", flush);
       flush();
     };
-  }, [client, desktop, scope]);
+  }, [client, scope]);
 
   return <SnapshotCacheScope.Provider value={scope}>
     <IsRestoringProvider value={restoring}>{children}</IsRestoringProvider>

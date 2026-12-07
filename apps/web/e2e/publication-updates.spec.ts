@@ -1,13 +1,13 @@
 import { expect, test } from "@playwright/test";
 
-test("desktop settings retain a draft through a publication outage and recovery", async ({ page }) => {
+test("settings retain a draft through a publication outage and recovery", async ({ page }) => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL?.startsWith("http://127.0.0.1:"), "Use an isolated synthetic local build.");
   await page.clock.install();
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   let checks = 0;
   let settingsReads = 0;
   let available = true;
-  let latestRunId = "synthetic-desktop-one";
+  let latestRunId = "synthetic-publication-one";
   await page.route("**/api/backend/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/health")) {
@@ -23,7 +23,7 @@ test("desktop settings retain a draft through a publication outage and recovery"
     return route.fulfill({ status: 404, json: {} });
   });
 
-  await page.goto("/desktop/settings");
+  await page.goto("/settings");
   await page.getByRole("button", { name: "Connect account: Invest", exact: true }).click();
   const dialog = page.getByRole("dialog");
   const draft = dialog.getByLabel(/^API Key ID/);
@@ -38,20 +38,20 @@ test("desktop settings retain a draft through a publication outage and recovery"
   await expect(draft).toBeFocused();
 
   available = true;
-  latestRunId = "synthetic-desktop-two";
+  latestRunId = "synthetic-publication-two";
   await page.clock.fastForward(61_000);
   await expect.poll(() => checks).toBe(3);
   await expect(draft).toHaveValue("synthetic-test-id");
   await expect(draft).toBeFocused();
-  await expect(page).toHaveURL(/\/desktop\/settings$/);
+  await expect(page).toHaveURL(/\/settings$/);
   expect(settingsReads).toBe(1);
 });
 
 test.describe("web build changes", () => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL?.startsWith("http://127.0.0.1:"), "Use an isolated production build.");
 
-  test("waits for a same-window workspace link, leaving query controls and desktop windows alone", async ({ page, request, isMobile }) => {
-    test.skip(isMobile, "Desktop tools are not shown at phone widths.");
+  test("waits for a same-window workspace link, leaving query controls alone", async ({ page, request, isMobile }) => {
+    test.skip(isMobile, "Uses desktop navigation links.");
     const response = await request.get("/api/backend/health");
     const builtId = response.headers()["x-trading-max-web-build"];
     expect(builtId).toMatch(/^[a-f0-9-]{36}$/);
@@ -73,7 +73,7 @@ test.describe("web build changes", () => {
       if (path.endsWith("/profile")) return route.fulfill({ json: { accountLabels: {} } });
       return route.fulfill({ status: 404, json: {} });
     });
-    await page.goto("/desktop/holdings");
+    await page.goto("/holdings");
     await expect.poll(() => checks).toBe(1);
     await page.evaluate(() => { document.body.dataset.oldDocument = "yes"; });
     buildId = "synthetic-new-build";
@@ -83,19 +83,11 @@ test.describe("web build changes", () => {
     await expect(page.locator("body")).toHaveAttribute("data-old-document", "yes");
     const lookthrough = page.getByRole("tab", { name: /Look.through/i });
     await lookthrough.click();
-    await expect(page).toHaveURL(/\/desktop\/holdings\?view=lookthrough/);
-    await expect(page.locator("body")).toHaveAttribute("data-old-document", "yes");
-
-    const [settings] = await Promise.all([
-      page.waitForEvent("popup"),
-      page.locator('.mx-desktop-tools a[href="/desktop/settings"]').click(),
-    ]);
-    await expect(settings).toHaveURL(/\/desktop\/settings$/);
-    await settings.close();
+    await expect(page).toHaveURL(/\/holdings\?view=lookthrough/);
     await expect(page.locator("body")).toHaveAttribute("data-old-document", "yes");
 
     await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: /Research/ }).click();
-    await expect(page).toHaveURL(/\/desktop\/research$/);
+    await expect(page).toHaveURL(/\/research$/);
     await expect(page.locator("body")).not.toHaveAttribute("data-old-document", "yes");
   });
 

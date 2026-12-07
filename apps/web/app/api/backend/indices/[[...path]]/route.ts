@@ -7,7 +7,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ path
   const overview = path.length === 1 && ["catalog", "global-contribution", "global-sectors"].includes(path[0]);
   const detail = path.length === 2 && /^[a-z0-9-]{1,60}$/.test(path[0])
     && ["history", "context", "research"].includes(path[1]);
-  if ((path.length && !overview && !detail) || (process.env.TRADING_MAX_ENV === "desktop-preview" && path[0] !== "catalog")) {
+  if (path.length && !overview && !detail) {
     return privateJsonResponse({ detail: "Indices unavailable" }, { status: 404 });
   }
   const input = new URL(request.url).searchParams;

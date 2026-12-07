@@ -66,6 +66,8 @@ class DurableWorker:
         stop_event: threading.Event | None = None,
         account_evidence: Callable[[JobRecord, tuple[str, ...]], dict[str, AccountEvidence]]
         | None = None,
+        synced_accounts: Callable[[JobRecord, tuple[str, ...]], dict[str, str] | None]
+        | None = None,
         build_info: RuntimeBuildInfo | None = None,
     ) -> None:
         self.queue = queue
@@ -78,6 +80,7 @@ class DurableWorker:
         self.on_job_started = on_job_started
         self.on_job_finished = on_job_finished
         self.account_evidence = account_evidence
+        self.synced_accounts = synced_accounts
         self.stop_event = stop_event
         self.allowed_triggers = tuple(allowed_triggers) if allowed_triggers is not None else None
         self.worker_version = (
@@ -188,6 +191,11 @@ class DurableWorker:
             if self.account_evidence is not None
             else None
         )
+        synced = (
+            self.synced_accounts(claimed.record, upstream_artifact_ids)
+            if self.synced_accounts is not None
+            else None
+        )
         for delay in (0.1, 0.2, 0.4, None):
             try:
                 self.queue.complete(
@@ -195,6 +203,7 @@ class DurableWorker:
                     self.worker_id,
                     snapshot_run_id=snapshot_run_id,
                     account_evidence=evidence,
+                    synced_accounts=synced,
                 )
                 return
             except QueueConflict:

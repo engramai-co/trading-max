@@ -1,9 +1,7 @@
-"""Verify CORS and origin enforcement across web, desktop, workspace, demo, and dev modes."""
+"""Verify CORS and origin enforcement across web, workspace, and dev modes."""
 
 from __future__ import annotations
 
-import importlib.util
-import json
 from pathlib import Path
 
 import pytest
@@ -13,19 +11,6 @@ from trading_max.cli import _bootstrap_defaults
 from services.api.trading_max_api.app import create_app
 from services.api.trading_max_api.config import DEFAULT_ALLOWED_ORIGINS, Settings
 from services.api.trading_max_api.credentials import InMemoryCredentialStore
-
-ROOT = Path(__file__).resolve().parents[3]
-
-
-def _load_supervisor():
-    spec = importlib.util.spec_from_file_location(
-        "desktop_supervisor_cors_test",
-        ROOT / "apps/desktop/scripts/supervisor.py",
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _assert_origin_allowed(client: TestClient, auth: dict[str, str], origin: str) -> None:
@@ -145,7 +130,7 @@ def test_production_mode_keeps_default_3412_origins_working(
         for disallowed in (
             "http://127.0.0.1:3413",
             "http://localhost:3000",
-            "tauri://localhost",
+            "app://localhost",
             "https://workspace.example.net",
         ):
             _assert_origin_rejected_in_production(client, auth, disallowed)
@@ -213,43 +198,6 @@ def test_cli_bootstrap_preserves_explicit_3413_while_rejecting_3412(
             _assert_origin_rejected_in_production(client, auth, rejected)
 
 
-@pytest.mark.parametrize("workspace_id", [None, "synthetic-workspace-id"])
-def test_desktop_demo_and_local_workspace_modes(
-    tmp_path: Path,
-    monkeypatch,
-    workspace_id: str | None,
-) -> None:
-    supervisor = _load_supervisor()
-    env = supervisor.clean_environment(
-        tmp_path / "state",
-        42100,
-        42101,
-        "synthetic-token",
-        workspace_id=workspace_id,
-    )
-    for key in (
-        "TRADING_MAX_ENV",
-        "TRADING_MAX_DATA_ROOT",
-        "TRADING_MAX_API_TOKEN",
-        "TRADING_MAX_ALLOWED_ORIGINS",
-    ):
-        monkeypatch.setenv(key, env[key])
-
-    supervised_settings = Settings.from_env()
-    supervised_app = create_app(supervised_settings, credential_store=InMemoryCredentialStore())
-    with TestClient(supervised_app, base_url="http://127.0.0.1:42100") as client:
-        auth = {"Authorization": "Bearer synthetic-token"}
-        assert client.get("/health", headers=auth).status_code == 200
-
-        web_origin = "http://127.0.0.1:42101"
-        _assert_origin_allowed(client, auth, web_origin)
-
-        for disallowed in (*DEFAULT_ALLOWED_ORIGINS, "tauri://localhost"):
-            resp = client.get("/health", headers={**auth, "Origin": disallowed})
-            assert resp.status_code == 200
-            assert "access-control-allow-origin" not in resp.headers
-
-
 def test_dev_server_mode_preserves_3412_cors_while_serving_proxy_requests(
     tmp_path: Path,
     monkeypatch,
@@ -287,9 +235,3 @@ def test_dev_server_mode_preserves_3412_cors_while_serving_proxy_requests(
             )
             assert preflight.status_code == 400
             assert "access-control-allow-origin" not in preflight.headers
-
-
-def test_desktop_tauri_csp_restricts_native_webview_connections_to_ipc() -> None:
-    tauri_config = json.loads((ROOT / "apps/desktop/src-tauri/tauri.conf.json").read_text())
-    csp = tauri_config["app"]["security"]["csp"]
-    assert "connect-src ipc: http://ipc.localhost" in csp

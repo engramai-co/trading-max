@@ -531,7 +531,16 @@ def health(
         data_freshness = None
         try:
             preferences = getattr(request.app.state, "settings_repository", None)
-            profiles = broker_profiles_loader(preferences)() if preferences is not None else None
+            credential_store = getattr(request.app.state, "credential_store", None)
+            profiles = (
+                broker_profiles_loader(
+                    preferences,
+                    credential_store,
+                    deployment_mode=settings.deployment_mode,
+                )()
+                if preferences is not None
+                else None
+            )
             data_freshness = evaluate_runtime_freshness(
                 store=store,
                 latest=latest,

@@ -308,38 +308,6 @@ describe("color-scheme script and provider", () => {
     expect(html).toBe("<span>dark:dark:dark:null</span>");
   });
 
-  it.each(["/desktop", "/desktop/settings", "/desktop/activity", "/desktop/imports"])(
-    "uses System for a fresh light appearance at %s before and after hydration",
-    (pathname) => {
-      const env = createFakeBrowser({ pathname, prefersDark: false });
-      new Function(colorSchemeInitScript())();
-      expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("light");
-      expect(env.metaContents.get("color-scheme")).toBe("light");
-      expect(env.metaContents.get("theme-color")).toBe(THEME_COLOR_BY_SCHEME.light);
-
-      let latest = "";
-      function Probe() {
-        const { colorScheme, resolvedColorScheme } = useColorScheme();
-        const computed = useComputedColorScheme();
-        useEffect(() => {
-          latest = `${colorScheme}:${resolvedColorScheme}:${computed}`;
-        });
-        return null;
-      }
-      const root = createRoot(env.fakeDocument.createElement("div") as unknown as Element);
-      act(() => root.render(el(ColorSchemeProvider, { children: el(Probe) })));
-      expect(latest).toBe("auto:light:light");
-      act(() => env.dispatchStorage("dark"));
-      expect(latest).toBe("auto:light:light");
-      expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("light");
-      expect(env.storage.get(COLOR_SCHEME_STORAGE_KEY)).toBe("dark");
-      act(() => env.setPrefersDark(true));
-      expect(latest).toBe("auto:dark:dark");
-      expect(env.metaContents.get("theme-color")).toBe(THEME_COLOR_BY_SCHEME.dark);
-      act(() => root.unmount());
-    },
-  );
-
   it("follows OS and cross-tab appearance changes on the web", () => {
     expect(resolveColorScheme("auto", "dark")).toBe("dark");
     expect(resolveColorScheme("light", "dark")).toBe("light");

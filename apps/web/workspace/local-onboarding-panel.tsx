@@ -8,7 +8,13 @@ import { useId, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import type { DashboardLens } from "@/lib/types";
 import { api, currency, jsonRequest } from "./data";
-import { applyLocalWorkspaceConfirmation, fetchLocalWorkspaceStatus, LOCAL_ONBOARDING_QUERY_KEY, type LocalWorkspaceStatus } from "./local-onboarding-query";
+import {
+  applyLocalWorkspaceConfirmation,
+  isLocalWorkspaceUnavailableError,
+  localWorkspaceQueryOptions,
+  parseLocalWorkspaceStatus,
+  type LocalWorkspaceStatus,
+} from "./local-onboarding-query";
 import { Notice, Panel, Pending, QueryError, QueryReadStatus, StatusMessage, useCopy } from "./foundation";
 
 export default function LocalOnboarding({ showAccountLink = false, pending }: {
@@ -20,11 +26,7 @@ export default function LocalOnboarding({ showAccountLink = false, pending }: {
   const syncStatusId = useId();
   const confirmErrorId = useId();
   const statusErrorId = useId();
-  const query = useQuery({
-    queryKey: LOCAL_ONBOARDING_QUERY_KEY,
-    queryFn: ({ signal }) => fetchLocalWorkspaceStatus(signal),
-    refetchInterval: 3000, retry: 1,
-  });
+  const query = useQuery(localWorkspaceQueryOptions());
   const start = useMutation({
     mutationFn: () => api("/local-workspace/refresh", jsonRequest("POST", {})),
     onSuccess: () => { void query.refetch(); },
@@ -35,7 +37,7 @@ export default function LocalOnboarding({ showAccountLink = false, pending }: {
       void applyLocalWorkspaceConfirmation(client, data);
     },
   });
-  const data = query.data;
+  const data = parseLocalWorkspaceStatus(query.data);
   const stale = Boolean(data && (query.isRefetchError || query.failureCount > 0));
   const statusError = stale ? t("未能刷新工作区状态。", "Workspace status could not be refreshed.") : undefined;
   const job = data?.latestFullJob;
@@ -59,7 +61,7 @@ export default function LocalOnboarding({ showAccountLink = false, pending }: {
     ? t("上次同步未完成。已保存的连接和数据仍在，可以查看原因后重试。", "The last sync did not complete. Saved connections and data remain available; check its status and retry.")
     : null;
   const readinessError = readinessBlocked
-    ? t("同步任务已结束，数据就绪检查尚未通过。请查看数据状态。", "The sync finished, but readiness checks have not passed. Check Data status.")
+    ? t("同步任务已结束，数据就绪检查尚未通过。请检查本地服务后重试。", "The sync finished, but readiness checks have not passed. Check the local service and retry.")
     : null;
   const waitingForWorker = t("等待任务开始", "Waiting for the worker");
   const syncing = t("正在同步…", "Syncing…");
@@ -72,13 +74,20 @@ export default function LocalOnboarding({ showAccountLink = false, pending }: {
         ? t("首次同步已完成，请核对下方账户价值并完成设置。", "First sync finished. Compare the updated account balances below to complete setup.")
         : undefined);
 
+  if (query.isError && isLocalWorkspaceUnavailableError(query.error)) return null;
+  if (query.isSuccess && !data) return null;
+  if (query.isError && query.data !== undefined && !data) return null;
+  if (data?.confirmed) return null;
+
   const status = <QueryReadStatus label={setupTitle} failed={query.isError && !data}
     refreshFailureMessage={statusError} ready={Boolean(data) && !stale} error={query.error} />;
-  if (!data) return <>{status}{query.isPending ? pending : <QueryError retry={query.refetch} error={query.error} />}</>;
+  if (!data) {
+    return <>{status}{query.isPending ? pending : <QueryError retry={query.refetch} error={query.error} showDataStatusLink={false} />}</>;
+  }
 
   const step1Current = !stale && !connected;
-  const step2Current = !stale && connected && !data.canConfirm && !data.confirmed;
-  const step3Current = !stale && data.canConfirm && !data.confirmed;
+  const step2Current = !stale && connected && !data.canConfirm;
+  const step3Current = !stale && data.canConfirm;
   const showProgress = !stale && (active || ((failed || readinessBlocked) && total > 0));
   const hasSyncAlert = !stale && Boolean(syncError || readinessError || startError);
 
@@ -98,14 +107,14 @@ export default function LocalOnboarding({ showAccountLink = false, pending }: {
           aria-describedby={hasSyncAlert ? syncStatusId : undefined}
           className={`text-[0.8125rem] leading-[1.45] ${step2Current ? "font-bold" : "font-normal"}`}
         >
-          {data.canConfirm || data.confirmed ? "✓" : "2"} {t("首次同步", "First sync")}
+          {data.canConfirm ? "✓" : "2"} {t("首次同步", "First sync")}
         </li>
         <li
           aria-current={step3Current ? "step" : undefined}
           aria-describedby={confirm.isError ? confirmErrorId : undefined}
           className={`text-[0.8125rem] leading-[1.45] ${step3Current ? "font-bold" : "font-normal"}`}
         >
-          {data.confirmed ? "✓" : "3"} {t("核对金额", "Check balances")}
+          {"3"} {t("核对金额", "Check balances")}
         </li>
       </ol>
       {statusError && <Notice tone="warn">
@@ -120,7 +129,7 @@ export default function LocalOnboarding({ showAccountLink = false, pending }: {
         >{t("重试", "Retry")}</Button>
       </Notice>}
       {!stale && !connected && <Notice>{t("先连接 Invest 或 ISA 账户。测试通过后再保存，只需连接你实际使用的账户。密钥只保存在这台 Mac 的钥匙串里。", "Connect Invest or ISA first. Test before saving, and connect only the accounts you use. Credentials stay in this Mac’s Keychain.")}</Notice>}
-      {!stale && connected && !failed && !data.confirmed && !data.canConfirm && !active && <Notice>{t("账户已连接。接下来同步账户、交易记录与公开市场数据；首次同步可能需要几分钟。", "Your account is connected. Sync accounts, transactions and public market data next; the first run can take a few minutes.")}</Notice>}
+      {!stale && connected && !failed && !data.canConfirm && !active && <Notice>{t("账户已连接。接下来同步账户、交易记录与公开市场数据；首次同步可能需要几分钟。", "Your account is connected. Sync accounts, transactions and public market data next; the first run can take a few minutes.")}</Notice>}
       {showProgress && <div>
         <p className="mb-mx-sm text-[0.8125rem] leading-[1.45]">
           {active ? syncing : readinessBlocked ? t("同步已结束", "Sync finished") : t("同步已停止", "Sync stopped")}{" "}
@@ -134,7 +143,7 @@ export default function LocalOnboarding({ showAccountLink = false, pending }: {
             [&:indeterminate::-webkit-progress-value]:animate-sync-indeterminate [&:indeterminate::-moz-progress-bar]:animate-sync-indeterminate
             motion-reduce:[&:indeterminate::-webkit-progress-value]:[animation-duration:10s]
             motion-reduce:[&:indeterminate::-moz-progress-bar]:[animation-duration:10s]" aria-label={progressLabel} />}
-        {active && <p className="mt-mx-sm text-xs leading-[1.4] text-muted-foreground">{t("可离开此页面；请保持 App 打开和网络连接。", "You can leave this page; keep the App open and connected.")}</p>}
+        {active && <p className="mt-mx-sm text-xs leading-[1.4] text-muted-foreground">{t("可离开此页面；请保持本地服务运行和网络连接。", "You can leave this page; keep the local service running and connected.")}</p>}
       </div>}
       {hasSyncAlert && <div id={syncStatusId} className="flex flex-col gap-mx-md">
         {syncError && <Notice tone="warn">{syncError}</Notice>}
@@ -142,7 +151,7 @@ export default function LocalOnboarding({ showAccountLink = false, pending }: {
         {startError && <Notice tone="warn">{startError}</Notice>}
       </div>}
       {confirmError && <div id={confirmErrorId}><Notice tone="warn">{confirmError}</Notice></div>}
-      {data.canConfirm && !data.confirmed && data.readiness.latestRunId && (
+      {data.canConfirm && data.readiness.latestRunId && (
         <BalanceConfirmation
           key={data.readiness.latestRunId}
           runId={data.readiness.latestRunId}
@@ -152,25 +161,24 @@ export default function LocalOnboarding({ showAccountLink = false, pending }: {
           disabled={stale}
         />
       )}
-      {!stale && data.confirmed && <Notice tone="good">{t("账户金额已核对，工作区设置完成。", "Balances checked. Your workspace is set up.")}</Notice>}
-      <div className="flex flex-wrap items-center gap-mx-md">
-        {showAccountLink && <Link href="/settings?tab=accounts&onboarding=1" data-slot="button" className={buttonVariants({ variant: "secondary" })}>{t("账户连接", "Account connections")}</Link>}
-        {!data.confirmed && !data.canConfirm && (
-          <Button
-            type="button"
-            aria-describedby={stale ? statusErrorId : hasSyncAlert ? syncStatusId : undefined}
-            disabled={stale || !connected || active}
-            loading={start.isPending}
-            loadingLabel={t("正在开始…", "Starting…")}
-            onClick={() => start.mutate()}
-          >
-            {failed ? t("重试同步", "Retry sync") : t("开始首次同步", "Start first sync")}
-          </Button>
-        )}
-        {!stale && data.confirmed && ready && <Link href="/" data-slot="button" className={buttonVariants()}>{t("进入工作区", "Open workspace")}</Link>}
-        {job && <Link href="/health" data-slot="button" className={buttonVariants({ variant: "ghost" })}>{t("查看同步详情", "View sync details")}</Link>}
-      </div>
-      <p className="text-xs leading-[1.4] text-muted-foreground">{t("App 打开期间可在「更新计划」开启自动记录。退出 App 或 Mac 休眠后暂停更新；模型与 Alpaca 都是可选项。", "Enable automatic recording in Update schedule while the App is open. Updates pause when you quit or the Mac sleeps. Models and Alpaca are optional.")}</p>
+      {(showAccountLink || !data.canConfirm) && (
+        <div className="flex flex-wrap items-center gap-mx-md">
+          {showAccountLink && <Link href="/settings?tab=accounts&onboarding=1" data-slot="button" className={buttonVariants({ variant: "secondary" })}>{t("账户连接", "Account connections")}</Link>}
+          {!data.canConfirm && (
+            <Button
+              type="button"
+              aria-describedby={stale ? statusErrorId : hasSyncAlert ? syncStatusId : undefined}
+              disabled={stale || !connected || active}
+              loading={start.isPending}
+              loadingLabel={t("正在开始…", "Starting…")}
+              onClick={() => start.mutate()}
+            >
+              {failed ? t("重试同步", "Retry sync") : t("开始首次同步", "Start first sync")}
+            </Button>
+          )}
+        </div>
+      )}
+      <p className="text-xs leading-[1.4] text-muted-foreground">{t("可在「更新计划」开启自动记录；本地服务停止或 Mac 休眠时暂停更新。模型与 Alpaca 都是可选项。", "Enable automatic recording in Update schedule. Updates pause when the local service stops or the Mac sleeps. Models and Alpaca are optional.")}</p>
     </div>
   </Panel></>;
 }
@@ -204,7 +212,7 @@ function BalanceConfirmation({
   return <>
     <QueryReadStatus label={t("核对账户金额", "Balance check")} failed={!query.isPending && !valid}
       ready={valid && accounts.length > 0} error={query.error} />
-    {query.isPending ? <Pending /> : !valid ? <QueryError retry={query.refetch} error={query.error} />
+    {query.isPending ? <Pending /> : !valid ? <QueryError retry={query.refetch} error={query.error} showDataStatusLink={false} />
       : <div className="flex flex-col gap-mx-md">
         <p className="text-[0.8125rem] leading-[1.45]">{t("请对照 Trading 212，确认下面的账户价值合理。", "Compare these account values with Trading 212 before continuing.")}</p>
         {accounts.map((account) => <div key={account.code} className="flex flex-wrap items-center justify-between gap-mx-md"><p className="text-[0.9375rem] leading-[1.55]">{account.code === "A" ? "Invest" : "ISA"}</p><p className="text-[0.9375rem] leading-[1.55] font-semibold tabular-nums">{currency(account.totalValueGbp, "GBP", 2)}</p></div>)}

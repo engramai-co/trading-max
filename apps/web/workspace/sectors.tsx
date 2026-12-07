@@ -12,7 +12,6 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import type { SectorBoardResponse, SectorGroupingKind, SectorMarketCode } from "@/lib/types";
 import { formatDateTime } from "@/ui/formatters";
 import { api } from "@/workspace/data";
-import { useDemonstration } from "./demonstration";
 import { Empty, Page, Panel, Pending, Segments, useCopy } from "./foundation";
 import { GlobalMarkets } from "./global-markets";
 import { GlobalSectors, GlobalViewSwitch, globalView, useGlobalSectors } from "./global-sectors";
@@ -24,7 +23,7 @@ import { SessionClock, useMinute, usePhaseNames } from "./sectors-clock";
 import { SectorDetail, SectorList } from "./sectors-detail";
 import { SectorMap, sectorListLayout, sectorMapLayout } from "./sectors-map";
 import { SectorMarketSwitch } from "./sectors-market-switch";
-import { SECTOR_MARKETS, marketPhase, sectorMarket, strongestGroup } from "./sectors-data";
+import { marketPhase, sectorMarket, strongestGroup } from "./sectors-data";
 
 const sectorToolbar = [
   "mx-sectors-bar flex w-full flex-wrap items-center gap-x-[18px] gap-y-3 max-[767px]:gap-2",
@@ -46,7 +45,6 @@ export function SectorsWorkspace() {
 
 function CurrentSectors() {
   const t = useCopy();
-  const demonstration = useDemonstration();
   const { locale, timeZone } = useLocale();
   const { params, update: updateRoute } = useRouteState();
   const { update: pushRoute } = useRouteState("push");
@@ -54,19 +52,15 @@ function CurrentSectors() {
     updateRoute({region:null,observed:null,snapshotId:null,evidence:null,...values},state);
   const phone = useBreakpoint("phone");
   const now = useMinute();
-  const openedIndex = demonstration ? null : params.get("index");
+  const openedIndex = params.get("index");
   const range = INDEX_RANGES.find((item) => item === params.get("range")) ?? "1Y";
   const indexReturn = useRef<{ id: string; scroll: number; left: number } | null>(null);
-  const demoMarkets = SECTOR_MARKETS.filter((market) => !["tw", "in", "ca", "au"].includes(market));
-  const demoMarket = demoMarkets.find((market) => market === params.get("market"));
-  const requested: IndexScope = (demonstration
-    ? demoMarket
-    : indexMarket(params.get("market"))) ?? "global";
+  const requested: IndexScope = indexMarket(params.get("market")) ?? "global";
   const previousMarket = useRef(requested);
   const requestedBoard = sectorMarket(requested);
   const indicesOnly = requestedBoard === null;
   const view = globalView(params.get("view"));
-  const world = useGlobalSectors(!demonstration && requested === "global" && view === "sectors" && !openedIndex);
+  const world = useGlobalSectors(requested === "global" && view === "sectors" && !openedIndex);
   const query = useQuery({
     queryKey: ["workspace-sectors", requestedBoard],
     enabled: requestedBoard !== null,
@@ -150,7 +144,7 @@ function CurrentSectors() {
           update({ market: value, view: null, sector: null, index: null, range: null, currency: null, compare: null });
         }
       }}
-      options={(demonstration ? ["global" as const, ...demoMarkets] : INDEX_MARKETS).map((value) => {
+      options={INDEX_MARKETS.map((value) => {
         const boardMarket = sectorMarket(value);
         const short = boardMarket ? shortNames[boardMarket] : undefined;
         return {
@@ -272,16 +266,14 @@ function CurrentSectors() {
       <Empty
         headingLevel={2}
         title={locale === "zh" ? `还没有${names[market]}板块数据` : `No ${names[market]} sector data yet`}
-        description={demonstration
-          ? t("演示不包含此市场的板块。可切换到有演示数据的市场。", "This market isn’t in the demo. Switch to another market to see a sample board.")
-          : boardIssue === "no_coverage"
+        description={boardIssue === "no_coverage"
             ? t("本市场没有可用的板块篮子或交易日历。可查看上方指数，或切换到其他市场。", "No supported sector basket or market calendar is available here. Use the index list above or choose another market.")
             : boardIssue === "not_configured"
               ? t("板块采集尚未配置。请在更新计划中开启自动采集。", "Sector collection isn’t configured. Enable collection in the update schedule.")
               : boardIssue === "fetch_failed"
                 ? t("最近一次采集未能取得行情。请重试读取，或在数据状态查看下一次采集。", "The last collection could not retrieve quotes. Retry loading or check Data status for the next collection.")
                 : t("尚未发布板块快照。", "No sector snapshot has been published yet.") + " " + sectorNext}
-        action={demonstration ? undefined : boardIssue === "not_configured"
+        action={boardIssue === "not_configured"
           ? <Link href="/settings?tab=automation" data-slot="button" className={buttonVariants({ variant: "secondary" })}>{t("打开设置", "Open settings")}</Link>
           : boardIssue === "fetch_failed"
             ? <Button variant="secondary" onClick={() => void query.refetch()} loading={query.isFetching} loadingLabel={t("读取中…", "Loading…")}>{t("重试读取", "Retry loading")}</Button>
@@ -297,14 +289,14 @@ function CurrentSectors() {
           <SectorMap groups={groups} kind={kind} selected={selected} onSelect={select}
             label={locale === "zh" ? `${names[market]}板块地图` : `${names[market]} sector map`} />
           {detail && <SectorDetail key={market + kind + detail.key} group={detail} board={board}
-            inspection={demonstration || refreshFailed ? undefined : {market,observed:board.fetchedAt,selected:Boolean(explicit)}}
+            inspection={refreshFailed ? undefined : {market,observed:board.fetchedAt,selected:Boolean(explicit)}}
             sessions={status?.sessions ?? []} kind={kind}
             openSubgroup={subgroup?.group === detail.key ? subgroup.key : null} />}
         </div>
       )}
       {phone && <div className={sectorListLayout} data-fetching={query.isPlaceholderData ? "" : undefined}>
         {phoneDetail ? (
-          <SectorDetail key={phoneDetail.key} group={phoneDetail} board={board} inspection={demonstration || refreshFailed ? undefined : {market,observed:board.fetchedAt,selected:true}} sessions={status?.sessions ?? []}
+          <SectorDetail key={phoneDetail.key} group={phoneDetail} board={board} inspection={refreshFailed ? undefined : {market,observed:board.fetchedAt,selected:true}} sessions={status?.sessions ?? []}
             kind={kind} openSubgroup={null} focusOnOpen />
         ) : (
           <SectorList groups={groups} board={board} sessions={status?.sessions ?? []} kind={kind}
@@ -340,7 +332,7 @@ function CurrentSectors() {
         )
       }
     >
-      {!demonstration && !drilled && (!openedIndex || !phone) && (
+      {!drilled && (!openedIndex || !phone) && (
         <IndexStrip market={wanted} globalClock={view === "sectors" ? world.data ?? null : undefined} marketName={rejected ? names[wanted] : undefined} selected={openedIndex} open={(event, index) => {
           if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
@@ -377,9 +369,9 @@ function CurrentSectors() {
             <p className="mx-index-note m-0 text-[0.8125rem] text-muted-foreground">{t("板块篮子：", "Sector basket: ")}{board.source.universe}</p>
           )}
           {market === "global" ? (view === "sectors"
-            ? <GlobalSectors query={world} demo={demonstration} phone={phone} sector={globalSector}
+            ? <GlobalSectors query={world} phone={phone} sector={globalSector}
                 onSelect={select} hrefFor={sectorHref} onOpen={openSector} returnTo={returnTo} onFocused={() => setReturnTo(null)} />
-            : <GlobalMarkets demo={demonstration} onMarket={(value, fromMap) => {
+            : <GlobalMarkets onMarket={(value, fromMap) => {
                 const globalMarketReturn: GlobalMarketReturn = {
                   market: value, trigger: fromMap ? "map" : "row", scroll: window.scrollY,
                 };

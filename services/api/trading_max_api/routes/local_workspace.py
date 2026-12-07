@@ -1,18 +1,18 @@
-"""Desktop-only first-sync progress and an explicit, durable balance confirmation."""
+"""Local-workstation first-sync progress and explicit, durable balance confirmation."""
 
 from __future__ import annotations
 
 import json
 import os
 import tempfile
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
-from trading_max.desktop_workspace import WorkspaceError, read_manifest
 
-from ..credentials import CredentialStoreError
+from ..broker_runtime import connected_broker_accounts
 from ..job_errors import JobConflict
 from ..models import ApiModel, JobRecord, JobStatus, ReadinessResponse
 from .dependencies import app_service, require_write_auth
@@ -37,37 +37,75 @@ class LocalWorkspaceStatus(ApiModel):
     confirmed: bool
 
 
-def _workspace(request: Request) -> tuple[Path, dict]:
+@dataclass(frozen=True, slots=True)
+class _WorkspaceSnapshot:
+    root: Path
+    binding: dict[str, str]
+    accounts: list[str]
+    fingerprints: dict[str, str]
+    readiness: ReadinessResponse
+    latest_full_job: JobRecord | None
+    active_job_id: str | None
+    synced_fingerprints: dict[str, str] | None
+    can_confirm: bool
+    confirmed: bool
+
+
+def _workspace(request: Request) -> Path:
     settings = app_service(request, "settings")
-    identifier = os.environ.get("TRADING_MAX_DESKTOP_WORKSPACE_ID")
-    if not identifier or settings.deployment_mode != "local_workstation":
-        raise HTTPException(status_code=404, detail="local desktop workspace required")
-    try:
-        manifest = read_manifest(settings.data_root)
-    except (OSError, WorkspaceError) as exc:
-        raise HTTPException(status_code=409, detail="workspace identity unavailable") from exc
-    if manifest["id"] != identifier:
-        raise HTTPException(status_code=409, detail="workspace identity changed")
-    return settings.data_root, manifest
+    if settings.deployment_mode != "local_workstation":
+        raise HTTPException(status_code=404, detail="local workstation mode required")
+    raw = settings.data_root.expanduser()
+    if raw.is_symlink() or not raw.is_dir():
+        raise HTTPException(status_code=409, detail="local state root unavailable")
+    return raw.resolve()
 
 
-def _connections(request: Request) -> tuple[list[str], dict[str, str]]:
-    accounts, fingerprints = [], {}
-    for item in app_service(request, "settings_repository").list_integrations():
-        if (
-            item.provider == "trading212"
-            and item.configured
-            and item.enabled
-            and not item.needs_secret
-        ):
-            try:
-                available = bool(app_service(request, "credential_store").get(item.integration_id))
-            except CredentialStoreError:
-                available = False
-            if available:
-                accounts.append(item.profile)
-                fingerprints[item.profile] = f"{item.credential_fingerprint}:{item.revision}"
-    return sorted(accounts), fingerprints
+def _state_binding(request: Request, root: Path) -> dict[str, str]:
+    store = app_service(request, "credential_store")
+    service = getattr(store, "service", None)
+    repository = app_service(request, "settings_repository")
+    reader = getattr(repository, "state_instance_id", None)
+    instance_id = reader() if callable(reader) else None
+    if not isinstance(instance_id, str) or not instance_id.strip():
+        raise HTTPException(status_code=503, detail="local state instance identity unavailable")
+    return {
+        "state_root": str(root),
+        "state_instance_id": instance_id.strip(),
+        "credential_service": service if isinstance(service, str) else "",
+    }
+
+
+def _connections(request: Request) -> tuple[list[str], dict[str, str], datetime | None]:
+    settings = app_service(request, "settings")
+    return connected_broker_accounts(
+        app_service(request, "settings_repository"),
+        app_service(request, "credential_store"),
+        deployment_mode=settings.deployment_mode,
+    )
+
+
+def _synced_fingerprints(request: Request, full: JobRecord | None) -> dict[str, str] | None:
+    if full is None or not full.snapshot_run_id:
+        return None
+    jobs = app_service(request, "jobs")
+    reader = getattr(jobs, "synced_account_fingerprints", None)
+    if not callable(reader):
+        return None
+    raw = reader(full.job_id, full.snapshot_run_id)
+    if (
+        not isinstance(raw, dict)
+        or not raw
+        or any(
+            not isinstance(profile, str)
+            or not profile
+            or not isinstance(fingerprint, str)
+            or not fingerprint
+            for profile, fingerprint in raw.items()
+        )
+    ):
+        return None
+    return dict(sorted(raw.items()))
 
 
 def _receipt(root: Path) -> dict:
@@ -81,52 +119,81 @@ def _receipt(root: Path) -> dict:
         return {}
 
 
-@router.get("/v1/local-workspace", response_model=LocalWorkspaceStatus)
-def local_workspace(request: Request) -> LocalWorkspaceStatus:
-    root, manifest = _workspace(request)
-    accounts, fingerprints = _connections(request)
+def _remove_matching_receipt(path: Path, expected: dict[str, object]) -> None:
+    if _receipt(path.parent) == expected:
+        path.unlink(missing_ok=True)
+
+
+def _evaluate_workspace(request: Request) -> _WorkspaceSnapshot:
+    root = _workspace(request)
+    binding = _state_binding(request, root)
+    accounts, fingerprints, updated_at = _connections(request)
     jobs = app_service(request, "jobs")
     full, _ = jobs.latest_refreshes()
+    active_job_id = jobs.active_job_id
     state = readiness(request)
-    connections = app_service(request, "settings_repository").list_integrations()
-    updated_at = max(
-        (
-            item.updated_at
-            for item in connections
-            if item.provider == "trading212" and item.profile in accounts
-        ),
-        default=None,
-    )
+    synced_fingerprints = _synced_fingerprints(request, full)
     can_confirm = bool(
         accounts
+        and fingerprints
         and state.status == "ready"
-        and not jobs.active_job_id
+        and state.latest_run_id
+        and not active_job_id
         and full
         and full.status == JobStatus.SUCCEEDED
         and not full.skip_sync
         and full.scope in {"all", "accounts"}
         and full.snapshot_run_id == state.latest_run_id
         and full.started_at
-        and updated_at
-        and full.started_at >= updated_at
+        and (updated_at is None or full.started_at >= updated_at)
+        and synced_fingerprints is not None
+        and synced_fingerprints == fingerprints
     )
     receipt = _receipt(root)
+    receipt_accounts = receipt.get("accounts")
     confirmed = bool(
         accounts
-        and receipt.get("workspace_id") == manifest["id"]
-        and receipt.get("accounts") == fingerprints
+        and fingerprints
+        and state.latest_run_id
+        and isinstance(receipt.get("state_instance_id"), str)
+        and receipt.get("state_instance_id") == binding["state_instance_id"]
+        and receipt.get("state_root") == binding["state_root"]
+        and receipt.get("credential_service") == binding["credential_service"]
+        and isinstance(receipt_accounts, dict)
+        and receipt_accounts == fingerprints
+        and isinstance(receipt.get("run_id"), str)
         and receipt.get("run_id")
     )
-    return LocalWorkspaceStatus(
-        name=manifest["name"],
-        path=str(root),
-        connected_accounts=accounts,
+    return _WorkspaceSnapshot(
+        root=root,
+        binding=binding,
+        accounts=accounts,
+        fingerprints=fingerprints,
         readiness=state,
         latest_full_job=full,
-        active_job_id=jobs.active_job_id,
+        active_job_id=active_job_id,
+        synced_fingerprints=synced_fingerprints,
         can_confirm=can_confirm,
         confirmed=confirmed,
     )
+
+
+def _status_response(snapshot: _WorkspaceSnapshot) -> LocalWorkspaceStatus:
+    return LocalWorkspaceStatus(
+        name=snapshot.root.name or str(snapshot.root),
+        path=str(snapshot.root),
+        connected_accounts=snapshot.accounts,
+        readiness=snapshot.readiness,
+        latest_full_job=snapshot.latest_full_job,
+        active_job_id=snapshot.active_job_id,
+        can_confirm=snapshot.can_confirm,
+        confirmed=snapshot.confirmed,
+    )
+
+
+@router.get("/v1/local-workspace", response_model=LocalWorkspaceStatus)
+def local_workspace(request: Request) -> LocalWorkspaceStatus:
+    return _status_response(_evaluate_workspace(request))
 
 
 @router.post(
@@ -135,34 +202,68 @@ def local_workspace(request: Request) -> LocalWorkspaceStatus:
     dependencies=[Depends(require_write_auth)],
 )
 def confirm_workspace(body: WorkspaceConfirmation, request: Request) -> LocalWorkspaceStatus:
-    root, manifest = _workspace(request)
-    current = local_workspace(request)
-    if not current.can_confirm or current.readiness.latest_run_id != body.run_id:
+    snapshot = _evaluate_workspace(request)
+    if (
+        not snapshot.can_confirm
+        or snapshot.readiness.latest_run_id != body.run_id
+        or snapshot.synced_fingerprints is None
+        or snapshot.synced_fingerprints != snapshot.fingerprints
+    ):
         raise HTTPException(
             status_code=409,
             detail="Complete a successful account refresh before confirming the current totals",
         )
-    _, fingerprints = _connections(request)
-    value = {
-        "workspace_id": manifest["id"],
+    validated_accounts = dict(snapshot.synced_fingerprints)
+    value: dict[str, object] = {
+        "state_root": snapshot.binding["state_root"],
+        "state_instance_id": snapshot.binding["state_instance_id"],
+        "credential_service": snapshot.binding["credential_service"],
         "run_id": body.run_id,
-        "accounts": fingerprints,
+        "accounts": validated_accounts,
         "confirmed_at": datetime.now(UTC).isoformat(),
     }
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=root, prefix=".workspace-confirmation-", delete=False
+            mode="w",
+            encoding="utf-8",
+            dir=snapshot.root,
+            prefix=".workspace-confirmation-",
+            delete=False,
         ) as output:
             temporary = Path(output.name)
             json.dump(value, output)
             output.flush()
             os.fsync(output.fileno())
-        temporary.replace(root / RECEIPT)
+        current = _evaluate_workspace(request)
+        if (
+            not current.can_confirm
+            or current.readiness.latest_run_id != body.run_id
+            or current.binding != snapshot.binding
+            or current.synced_fingerprints != validated_accounts
+            or current.fingerprints != validated_accounts
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Account connections changed before confirmation completed",
+            )
+        temporary.replace(snapshot.root / RECEIPT)
+        temporary = None
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-    return local_workspace(request)
+    confirmed_status = _evaluate_workspace(request)
+    if (
+        not confirmed_status.confirmed
+        or confirmed_status.binding != snapshot.binding
+        or confirmed_status.fingerprints != validated_accounts
+    ):
+        _remove_matching_receipt(snapshot.root / RECEIPT, value)
+        raise HTTPException(
+            status_code=409,
+            detail="Account connections changed before confirmation completed",
+        )
+    return _status_response(confirmed_status)
 
 
 @router.post(
@@ -173,7 +274,7 @@ def confirm_workspace(body: WorkspaceConfirmation, request: Request) -> LocalWor
 )
 def first_refresh(request: Request) -> JobRecord:
     _workspace(request)
-    accounts, _ = _connections(request)
+    accounts, _, _ = _connections(request)
     if not accounts:
         raise HTTPException(status_code=409, detail="Connect and save a Trading 212 account first")
     jobs = app_service(request, "jobs")

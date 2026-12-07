@@ -83,7 +83,6 @@ BLOCKED_BINARY_SUFFIXES = {
 }
 ALLOWED_PUBLIC_BINARY_PREFIXES = (
     "apps/web/public/brand/",
-    "apps/desktop/src-tauri/icons/",
     "docs/assets/",
 )
 ALLOWED_IOS_ASSET_SUFFIXES = {".png"}

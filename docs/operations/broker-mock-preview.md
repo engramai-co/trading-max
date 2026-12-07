@@ -41,8 +41,6 @@ Open <http://127.0.0.1:3415>. Keep `--web-port`, `PORT` and `PORTFOLIO_BACKEND_U
 
 Run from `apps/web` with `PLAYWRIGHT_BASE_URL=http://127.0.0.1:3415`. Without a reachable backend, ~70 specs fail environmentally. Read the summary's failed count (the tail lists failures, not skips).
 
-To exercise the 8 specs gated on `DESKTOP_DEMO_QA_URL` (remaining until frozen Tauri desktop surfaces are removed), run a second standalone web server on a free loopback port with `TRADING_MAX_ENV=desktop-preview` pointed at the same backend.
-
 ## Resume, markers and refresh scopes
 
 - **Resume:** pass `--resume` to retry an interrupted build (`--broker-fixture` is still required by the CLI parser, though tickers are read from `preview-build.json`). Retried stages invalidate their dependents even on failure. Start a fresh state root when changing fixtures.

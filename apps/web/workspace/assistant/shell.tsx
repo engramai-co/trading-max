@@ -21,8 +21,6 @@ const panelClass = [
   "fixed z-(--z-sidebar) flex w-(--mx-assistant-dock-width) flex-col overflow-hidden bg-card text-[14px]/[inherit] text-foreground tabular-nums [&[hidden]]:hidden",
   "[border-inline-start:1px_solid_var(--panel-edge)] [--assistant-inline:22px]",
   "[inset:0_0_0_auto] dock-viewport:[inset-block:var(--assistant-viewport-top,0px)_auto] dock-viewport:[block-size:var(--assistant-viewport-height,100%)]",
-  "[html[data-desktop-chrome=overlay]_&]:[inset-block-start:28px]",
-  "desktop:[html[data-desktop-chrome=overlay]_.mx-desktop-app:has(.mx-topbar_:is(.mx-assistant-trigger,.mx-tag))_&]:top-(--shell-topbar-height)",
   "[&_:where(button,a,textarea,summary,[tabindex]):where(:focus-visible)]:[outline:2px_solid_var(--ring)]",
   "[&_:where(button,a,textarea,summary,[tabindex]):where(:focus-visible)]:outline-offset-2",
   "compact-viewport:z-(--z-dialog) compact-viewport:w-[min(100%,var(--mx-assistant-dock-width))]",

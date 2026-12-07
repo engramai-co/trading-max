@@ -248,6 +248,13 @@ class Trading212Credentials(DomainModel):
     api_key: str = Field(min_length=1)
     api_secret: str = Field(min_length=1)
 
+    def fingerprint(self) -> str:
+        canonical = json.dumps(
+            {"api_key": self.api_key, "api_secret": self.api_secret},
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
+
     @classmethod
     def from_sources(cls, profile: str) -> Self:
         normalized = _profile_token(profile)

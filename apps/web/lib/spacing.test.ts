@@ -8,7 +8,7 @@ const themeCssPath = resolve(webRoot, "app/shadcn-theme.css");
 const CONVERTED_SPACING_SITES: ReadonlyArray<readonly [string, readonly string[]]> = [
   ["app/error.tsx", ["gap-mx-md"]],
   ["workspace/foundation.tsx", ["gap-mx-md"]],
-  ["workspace/health.tsx", ["gap-mx-xs", "gap-mx-sm", "gap-mx-md", "gap-mx-lg"]],
+  ["workspace/health.tsx", ["gap-mx-xs", "gap-mx-md", "gap-mx-lg"]],
   ["workspace/holdings.tsx", ["gap-mx-sm"]],
   ["workspace/local-onboarding-panel.tsx", ["gap-mx-md", "gap-mx-lg", "gap-mx-xl", "mb-mx-sm", "mt-mx-sm"]],
   ["workspace/look-through.tsx", ["gap-mx-sm", "gap-mx-md", "gap-mx-lg", "mb-mx-md", "mt-mx-lg"]],

@@ -122,12 +122,17 @@ class BrokerPreviewStage:
 def start_preview_workers(jobs: TypedJobManager, state: Path, *, poll_seconds: float) -> None:
     from trading_max.application.stages import StageRegistry
 
-    jobs.registry = StageRegistry(
-        [
-            BrokerPreviewStage(state) if name == "broker.sync" else jobs.registry.get(name)
-            for name in jobs.registry.names()
-        ]
-    )
+    def preview_profiles() -> tuple[str, ...]:
+        return ("invest", "isa")
+
+    jobs._broker_profiles_loader = preview_profiles
+    stages = []
+    for name in jobs.registry.names():
+        stage = BrokerPreviewStage(state) if name == "broker.sync" else jobs.registry.get(name)
+        if name == "accounts.snapshot" and hasattr(stage, "profiles_loader"):
+            stage.profiles_loader = preview_profiles
+        stages.append(stage)
+    jobs.registry = StageRegistry(stages)
     jobs.start_worker_lanes(
         worker_id="broker-preview-worker", lease_seconds=90, poll_seconds=poll_seconds
     )
@@ -144,6 +149,7 @@ def main() -> None:
         raise ValueError("serve only a built broker-only mock preview")
     os.environ["TRADING_MAX_DATA_ROOT"] = str(state)
     os.environ["TRADING_MAX_LOG_DIR"] = str(state / "logs")
+    os.environ["TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP"] = "false"
     import uvicorn
 
     from services.api.trading_max_api.app import create_app

@@ -5,8 +5,24 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { publicationFromHealth, watchPublications } from "@/lib/publication";
 import { refreshPublicationQueries } from "@/lib/publication-queries";
 import { webBuildHeader, webBuildId } from "@/lib/web-build";
-import { isWorkspacePath } from "@/workspace/desktop-routing";
 import type { HealthDetails } from "@/lib/types";
+
+const WORKSPACE_PAGES = new Set([
+  "",
+  "holdings",
+  "analytics",
+  "sectors",
+  "research",
+  "review",
+  "account-analysis",
+  "settings",
+  "health",
+]);
+
+function isWorkspacePath(pathname: string) {
+  const path = pathname.replace(/\/$/, "");
+  return WORKSPACE_PAGES.has(path.slice(1));
+}
 
 type PublicationStatus = {
   failed: boolean;

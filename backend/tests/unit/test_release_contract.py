@@ -774,7 +774,6 @@ def test_repository_hygiene_covers_hub_admin_and_ios_while_preserving_legacy_rul
         "admin/runtime/probe.json",
         "admin/state.sqlite3",
         "apps/web/public/brand/logo.png",
-        "apps/desktop/src-tauri/icons/icon.png",
         "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/icon.png",
         "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/leak.db",
         "apps/ios/screenshot.png",
@@ -817,8 +816,6 @@ def test_repository_hygiene_unconditionally_rejects_signing_material_in_asset_di
         "docs/assets/signing.p12",
         "apps/web/public/brand/logo.png",
         "apps/web/public/brand/profile.mobileprovision",
-        "apps/desktop/src-tauri/icons/icon.png",
-        "apps/desktop/src-tauri/icons/cert.cer",
         "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/icon.png",
         "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/cert.cer",
     ]
@@ -829,8 +826,24 @@ def test_repository_hygiene_unconditionally_rejects_signing_material_in_asset_di
     monkeypatch.setattr(check_repository_hygiene, "tracked_files", lambda: files)
 
     assert check_repository_hygiene.violations() == [
-        "apps/desktop/src-tauri/icons/cert.cer: blocked signing artifact",
         "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/cert.cer: blocked signing artifact",
         "apps/web/public/brand/profile.mobileprovision: blocked signing artifact",
         "docs/assets/signing.p12: blocked signing artifact",
     ]
+
+
+def test_local_installation_first_sync_guide_matches_empty_workspace_actions() -> None:
+    guide = (ROOT / "docs" / "installation" / "local-installation.md").read_text(encoding="utf-8")
+    section = guide.split("## First sync and diagnostics", maxsplit=1)[1].split("## ", maxsplit=1)[
+        0
+    ]
+    onboarding_panel = (
+        ROOT / "apps" / "web" / "workspace" / "local-onboarding-panel.tsx"
+    ).read_text(encoding="utf-8")
+    health_view = (ROOT / "apps" / "web" / "workspace" / "health.tsx").read_text(encoding="utf-8")
+
+    assert "Start first sync" in onboarding_panel
+    assert "Continue account setup" in health_view
+    assert "Settings → Accounts & data → Start first sync" in section
+    assert "Continue account setup" in section
+    assert "Data status** (**Start update**)" not in section

@@ -441,6 +441,22 @@ class SettingsRepository:
             ).fetchall()
         return [self._summary(row) for row in rows]
 
+    def state_instance_id(self) -> str:
+        with self.database.read() as connection:
+            row = connection.execute(
+                "SELECT instance_id FROM state_instance WHERE singleton = 1"
+            ).fetchone()
+        if row is None or not isinstance(row["instance_id"], str) or not row["instance_id"]:
+            raise RuntimeError("state instance identity was not initialized")
+        return row["instance_id"]
+
+    def has_broker_settings_history(self) -> bool:
+        with self.database.read() as connection:
+            row = connection.execute(
+                "SELECT 1 FROM settings_audit WHERE integration_id LIKE 'trading212:%' LIMIT 1"
+            ).fetchone()
+        return row is not None
+
     def get_integration(
         self, provider: str, profile: str | None = None
     ) -> IntegrationSummary | None:

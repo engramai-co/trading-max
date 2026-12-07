@@ -92,17 +92,12 @@ test.describe("workspace shell styling", () => {
     );
   });
 
-  test("phone status headings keep their surface's flex direction", async ({ page, isMobile }) => {
+  test("phone status headings keep row flex direction", async ({ page, isMobile }) => {
     test.skip(!isMobile);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/health");
     const heading = page.locator(".mx-health-page > .mx-page-heading");
     await expect(heading).toHaveCSS("flex-direction", "row");
-    await page.goto("/desktop/activity");
-    await expect(heading).toHaveCSS("flex-direction", "column");
-    expect(await heading.evaluate((element) =>
-      [...element.classList].some((className) => className.endsWith(":flex-row")),
-    )).toBe(false);
   });
 });
 
@@ -648,18 +643,6 @@ test.describe("workspace navigation refinements", () => {
     await openSearch(page);
     expect(directories).toBe(loaded);
     expect(writes).toEqual([]);
-  });
-
-  test("desktop search preserves separate management windows", async ({ page }) => {
-    await page.goto("/desktop");
-    const input = await openSearch(page);
-    await input.fill("settings");
-    const popup = page.waitForEvent("popup");
-    await page.keyboard.press("Enter");
-    const settings = await popup;
-    await expect(settings).toHaveURL(/\/desktop\/settings$/);
-    await expect(page).toHaveURL(/\/desktop$/);
-    await settings.close();
   });
 
   test("mobile navigation uses legible short labels, visible selection and constant stroke across pointer and keyboard navigation", async ({ page }, testInfo) => {

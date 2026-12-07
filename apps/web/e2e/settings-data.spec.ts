@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { IntegrationOverview, IntegrationSummary } from "../lib/types";
+import { requireLocalWorkstation } from "./local-workstation";
 
 function alpaca(enabled: boolean, revision = 1): IntegrationSummary {
   return {
@@ -1171,8 +1172,8 @@ test.describe("Settings review", () => {
     await expect(page.getByRole("dialog", { name: "Connect OpenAI" })).toBeVisible();
   });
 
-  test("cached local readiness cannot confirm balances after polling fails", async ({ page }) => {
-    test.skip(process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID !== "synthetic-settings-review", "Requires the synthetic local onboarding preview.");
+  test("cached local readiness cannot confirm balances after polling fails", async ({ page, request }) => {
+    await requireLocalWorkstation(request);
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     let available = true;
     let writes = 0;

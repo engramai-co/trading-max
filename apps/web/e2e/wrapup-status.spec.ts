@@ -43,20 +43,6 @@ test.describe("data status and scheduled updates", () => {
     await expect(page.getByRole("heading", { name: "SYNTH", exact: true })).toBeVisible();
   });
 
-  test("the App activity hero retains its subtitle spacing", async ({ page, isMobile }) => {
-    if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
-    await mockHealth(page, () => {
-      const payload = healthFixture({ jobs: [failedJob] });
-      return { ...payload, health: { ...payload.health, artifactAgeSeconds: 432_000 } };
-    });
-    await page.goto("/desktop/activity");
-    const subtitle = page.locator(".mx-health-hero p");
-    await expect(subtitle).toHaveText("The last published snapshot is 5d old.");
-    await expect(subtitle).toHaveCSS("margin-top", "8px");
-    await expect(subtitle).toHaveCSS("margin-bottom", "6px");
-    await expect(subtitle).toHaveCSS("font-size", isMobile ? "13px" : "12px");
-  });
-
   test("the first Data Status failure is announced without moving focus", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     const { promise: gate, resolve: release } = Promise.withResolvers<void>();
@@ -157,27 +143,26 @@ test.describe("data status and scheduled updates", () => {
     await expect(performance.locator("dd")).toHaveText("Disabled");
   });
 
-  for (const path of ["/health", "/desktop/activity"]) {
-    test(`polling and a keyboard check preserve focus on ${path}`, async ({ page }) => {
-      await page.clock.install();
-      let requests = 0;
-      let failed = false;
-      let newsFailed = false;
-      let gate: Promise<void> | undefined;
-      await mockHealth(page, async () => {
-        const poll = requests++;
-        await gate;
-        const payload = healthFixture({ jobs: failed ? [failedJob] : [] });
-        return {
-          ...payload,
-          health: {
-            ...payload.health,
-            artifactAgeSeconds: 60 + poll * 5,
-            eventRefreshes: newsFailed ? [{ kind: "news", failedSources: 1, failures: [{ source: "Fixture news" }] }] : [],
-          },
-        };
-      });
-      await page.goto(path);
+  test("polling and a keyboard check preserve focus on /health", async ({ page }) => {
+    await page.clock.install();
+    let requests = 0;
+    let failed = false;
+    let newsFailed = false;
+    let gate: Promise<void> | undefined;
+    await mockHealth(page, async () => {
+      const poll = requests++;
+      await gate;
+      const payload = healthFixture({ jobs: failed ? [failedJob] : [] });
+      return {
+        ...payload,
+        health: {
+          ...payload.health,
+          artifactAgeSeconds: 60 + poll * 5,
+          eventRefreshes: newsFailed ? [{ kind: "news", failedSources: 1, failures: [{ source: "Fixture news" }] }] : [],
+        },
+      };
+    });
+    await page.goto("/health");
       await expect(page.getByRole("heading", { name: "Your data service is ready" })).toBeVisible();
 
       const announcer = page.locator(".sr-only[role=status][aria-live=polite]");
@@ -227,8 +212,7 @@ test.describe("data status and scheduled updates", () => {
       await page.clock.fastForward(30_100);
       await expect(announcer).toContainText("Security news · 1 source refresh failed · Fixture news");
       await expect(checkNow).toBeFocused();
-    });
-  }
+  });
 
   test("long job and stage diagnostics wrap at 320 px and double in size with text scaling", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });

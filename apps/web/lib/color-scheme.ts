@@ -4,15 +4,6 @@ export type ResolvedColorScheme = "light" | "dark";
 export const COLOR_SCHEME_STORAGE_KEY = "mantine-color-scheme-value";
 export const COLOR_SCHEME_ATTRIBUTE = "data-tm-color-scheme";
 export const DEFAULT_COLOR_SCHEME: ColorScheme = "dark";
-const DESKTOP_PATH = /^\/desktop(?:\/|$)/;
-
-export function isDesktopAppearancePath(pathname: string): boolean {
-  return DESKTOP_PATH.test(pathname);
-}
-
-export function preferenceForPath(preference: ColorScheme, pathname: string): ColorScheme {
-  return isDesktopAppearancePath(pathname) ? "auto" : preference;
-}
 
 export const THEME_COLOR_BY_SCHEME: Record<ResolvedColorScheme, string> = {
   dark: "#09090b",
@@ -39,7 +30,6 @@ export function colorSchemeInitScript(
     _v = window.localStorage.getItem(${JSON.stringify(storageKey)});
   } catch (e) {}
   var _s = _v === "light" || _v === "dark" || _v === "auto" ? _v : ${JSON.stringify(fallback)};
-  if (${DESKTOP_PATH}.test(window.location?.pathname ?? "")) _s = "auto";
   var _d = false;
   try {
     _d = typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;

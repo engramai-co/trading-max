@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -536,7 +537,10 @@ def test_cross_channel_publish_does_not_mask_stale_empty_partial_or_404_sources(
     assert macro_lines["ons-cancelled"].status == "never_succeeded"
     assert macro_lines["ons-cancelled"].failed is True
 
-    app = create_app(settings, credential_store=InMemoryCredentialStore())
+    app = create_app(
+        replace(settings, deployment_mode="personal_tailnet"),
+        credential_store=InMemoryCredentialStore(),
+    )
     with TestClient(app) as client:
         plain_payload = client.get("/health").json()
         assert "dataFreshness" not in plain_payload
@@ -1621,25 +1625,25 @@ def test_explicit_empty_broker_profiles_and_disabled_accounts_are_preserved(
         assert by_id[sid].failed is False
         assert by_id[sid].counts.expected == 0
 
-    monkeypatch.setenv("TRADING_MAX_DESKTOP_WORKSPACE_ID", "synthetic-workspace")
-    desk_repo = SettingsRepository(tmp_path / "desktop")
+    local_repo = SettingsRepository(tmp_path / "local")
     try:
-        assert broker_profiles_loader(desk_repo)() == ()
-        desk_report = evaluate_runtime_freshness(
+        assert broker_profiles_loader(local_repo, deployment_mode="local_workstation")() == ()
+        local_report = evaluate_runtime_freshness(
             store=store,
             latest=manifest,
             settings=settings,
-            broker_profiles=broker_profiles_loader(desk_repo)(),
+            broker_profiles=broker_profiles_loader(
+                local_repo, deployment_mode="local_workstation"
+            )(),
             now=now,
         )
         assert (
-            next(s for s in desk_report.sources if s.source_id == "broker_live").counts.expected
+            next(s for s in local_report.sources if s.source_id == "broker_live").counts.expected
             == 0
         )
     finally:
-        desk_repo.close()
+        local_repo.close()
 
-    monkeypatch.delenv("TRADING_MAX_DESKTOP_WORKSPACE_ID", raising=False)
     repo = SettingsRepository(tmp_path / "disabled-last")
     try:
         repo.save_integration(
@@ -1651,12 +1655,12 @@ def test_explicit_empty_broker_profiles_and_disabled_accounts_are_preserved(
             credential_fingerprint="synthetic-fingerprint",
             test_status="succeeded",
         )
-        assert broker_profiles_loader(repo)() == ()
+        assert broker_profiles_loader(repo, deployment_mode="personal_tailnet")() == ()
         dis_report = evaluate_runtime_freshness(
             store=store,
             latest=manifest,
             settings=settings,
-            broker_profiles=broker_profiles_loader(repo)(),
+            broker_profiles=broker_profiles_loader(repo, deployment_mode="personal_tailnet")(),
             now=now,
         )
         assert (

@@ -1275,6 +1275,49 @@ def test_broker_sync_use_case_persists_only_verified_export(
     assert (tmp_path / "invest" / "latest_export.json").is_file()
 
 
+def test_broker_sync_computes_credential_fingerprint_only_when_requested(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = 0
+    original_fingerprint = Trading212Credentials.fingerprint
+
+    def counting_fingerprint(self: Trading212Credentials) -> str:
+        nonlocal calls
+        calls += 1
+        return original_fingerprint(self)
+
+    monkeypatch.setattr(Trading212Credentials, "fingerprint", counting_fingerprint)
+    today = datetime.now(UTC).date()
+    service = Trading212BrokerSync(
+        credentials_factory=lambda _: _credentials(),
+        client_factory=lambda _credentials, _environment: _FakeClient(_snapshot_payload()),
+        store_factory=lambda profile: ManagedAccountStore(profile, data_root=tmp_path),
+    )
+
+    production_result = service.sync(
+        BrokerSyncRequest(
+            profile="invest",
+            export_start=today,
+            export_end=today,
+            history_floor=today,
+        )
+    )
+    assert production_result.credential_fingerprint is None
+    assert calls == 0
+
+    local_result = service.sync(
+        BrokerSyncRequest(
+            profile="invest",
+            export_start=today,
+            export_end=today,
+            history_floor=today,
+            include_credential_fingerprint=True,
+        )
+    )
+    assert local_result.credential_fingerprint == original_fingerprint(_credentials())
+    assert calls == 1
+
+
 @pytest.mark.parametrize("pending_pie_cash", [False, True])
 def test_first_strict_sync_accepts_reserved_or_pending_pie_cash(
     tmp_path: Path, pending_pie_cash: bool

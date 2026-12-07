@@ -52,6 +52,7 @@ import { IndexMarketData } from "./settings-index-data";
 import { ReconstructionMarketData } from "./settings-market-data";
 
 import { LocalOnboarding } from "./local-onboarding";
+import { LOCAL_ONBOARDING_QUERY_KEY } from "./local-onboarding-query";
 import { ASSISTANT_NAME } from "./assistant-settings";
 import {
   reconcileModelRoutingDraft,
@@ -114,10 +115,8 @@ function isConnectedIntegration(integration?: IntegrationSummary) {
 
 export function SettingsWorkspace({
   localWorkspace = false,
-  desktop = false,
 }: {
   localWorkspace?: boolean;
-  desktop?: boolean;
 }) {
   const t = useCopy();
   const { params, update } = useRouteState();
@@ -196,6 +195,7 @@ export function SettingsWorkspace({
     });
   }
 
+  const showLocalOnboarding = localWorkspace && data?.deploymentMode !== "personal_tailnet";
   const integrationNotices = (
     <>
       {saved && (
@@ -207,7 +207,7 @@ export function SettingsWorkspace({
             )
           ) : saved.kind === "broker" ? (
             <>
-              {localWorkspace
+              {showLocalOnboarding
                 ? t(
                     "凭据已保存。请完成首次同步并核对账户金额，数据就绪后即可查看。",
                     "Credentials saved. Complete the first sync and check balances to make data ready.",
@@ -216,7 +216,7 @@ export function SettingsWorkspace({
                     "凭据已保存。数据将在下一次更新通过就绪检查后可用。",
                     "Credentials saved. Data becomes ready after the next update passes readiness checks.",
                   )}{" "}
-              {localWorkspace ? (
+              {showLocalOnboarding ? (
                 <a href="#local-onboarding" className={textLinkClass}>
                   {t("前往首次同步", "Go to first sync")}
                 </a>
@@ -251,22 +251,14 @@ export function SettingsWorkspace({
   const onboarding = params.get("onboarding") === "1";
   function integrationFallback(section: "accounts" | "models" | "preferences") {
     return query.isPending
-      ? <SettingsLoading section={section} desktop={desktop} onboarding={onboarding} />
+      ? <SettingsLoading section={section} onboarding={onboarding} />
       : <QueryError retry={query.refetch} error={query.error} />;
   }
 
   return (
     <Page
       className="mx-settings-page"
-      title={desktop ? t("工作区设置", "Workspace settings") : t("设置", "Settings")}
-      description={
-        desktop
-          ? t(
-              "账户连接与更新计划保存在当前服务；App 的启动与连接切换在 ⌘, 中管理。",
-              "Accounts and schedules belong to the selected service. Manage App startup and workspace switching with ⌘,.",
-            )
-          : undefined
-      }
+      title={t("设置", "Settings")}
     >
       <TabsScope
         value={view}
@@ -284,8 +276,8 @@ export function SettingsWorkspace({
         />
         <TabsContent value="accounts" keepMounted className={settingsTabPanelClass}>
           {view === "accounts" && integrationNotices}
-          {view === "accounts" && localWorkspace && (
-            <LocalOnboarding pending={<SettingsLoading section="local-onboarding" />} />
+          {view === "accounts" && showLocalOnboarding && (
+            <LocalOnboarding pending={onboarding ? <SettingsLoading section="local-onboarding" /> : null} />
           )}
           {data && view === "accounts" ? (
             <>
@@ -352,7 +344,7 @@ export function SettingsWorkspace({
               )}
             </>
           ) : view === "accounts" && integrationFallback("accounts")}
-          {data && !desktop && params.get("onboarding") !== "1" && (
+          {data && params.get("onboarding") !== "1" && (
             <CfdImports active={view === "accounts"} file={cfdFile} onFileChange={setCfdFile} />
           )}
         </TabsContent>
@@ -551,6 +543,9 @@ export function SettingsWorkspace({
                   setConnection(null);
                   setSaved({ kind, result });
                   void client.invalidateQueries({ queryKey: settingsKey });
+                  if (kind === "broker") {
+                    void client.invalidateQueries({ queryKey: LOCAL_ONBOARDING_QUERY_KEY });
+                  }
                 }}
               />
             )}

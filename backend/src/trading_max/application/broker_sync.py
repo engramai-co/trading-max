@@ -61,6 +61,7 @@ class BrokerSyncRequest(DomainModel):
     coverage_note: str = ""
     history_floor: date = date(2016, 1, 1)
     complete_history: bool = True
+    include_credential_fingerprint: bool = False
 
 
 class BrokerSyncResult(DomainModel):
@@ -72,6 +73,7 @@ class BrokerSyncResult(DomainModel):
     export_path: str
     snapshot: BrokerSnapshot
     reconciliation: ReconciliationResult
+    credential_fingerprint: str | None = None
 
 
 class _Client(Protocol):
@@ -355,6 +357,9 @@ class Trading212BrokerSync:
             export_path=str(destination),
             snapshot=snapshot,
             reconciliation=reconciliation,
+            credential_fingerprint=(
+                credentials.fingerprint() if request.include_credential_fingerprint else None
+            ),
         )
 
     def snapshot_only(

@@ -22,7 +22,7 @@ def test_build_info_falls_back_to_package_version_without_git(tmp_path: Path, mo
     assert info == RuntimeBuildInfo(version=__version__, git_commit=None, build_time=None)
 
 
-def test_build_info_reads_release_and_desktop_stamped_files_and_env_overrides(
+def test_build_info_reads_release_and_stamped_files_and_env_overrides(
     tmp_path: Path, monkeypatch
 ) -> None:
     monkeypatch.delenv("TRADING_MAX_BUILD_VERSION", raising=False)
@@ -47,9 +47,9 @@ def test_build_info_reads_release_and_desktop_stamped_files_and_env_overrides(
         build_time="2026-12-03T07:00:00Z",
     )
 
-    desktop_root = tmp_path / "desktop"
-    desktop_root.mkdir()
-    (desktop_root / "build-info.json").write_text(
+    stamped_root = tmp_path / "stamped"
+    stamped_root.mkdir()
+    (stamped_root / "build-info.json").write_text(
         json.dumps(
             {
                 "product_version": "1.98.0",
@@ -59,7 +59,7 @@ def test_build_info_reads_release_and_desktop_stamped_files_and_env_overrides(
         ),
         encoding="utf-8",
     )
-    assert get_runtime_build_info(root=desktop_root) == RuntimeBuildInfo(
+    assert get_runtime_build_info(root=stamped_root) == RuntimeBuildInfo(
         version="1.98.0",
         git_commit="fedcba9876543210fedcba9876543210fedcba98",
         build_time="2026-12-03T07:15:00Z",
@@ -73,7 +73,7 @@ def test_build_info_reads_release_and_desktop_stamped_files_and_env_overrides(
         git_commit="0123456789abcdef0123456789abcdef01234567",
         build_time="2026-12-03T07:00:00Z",
     )
-    assert get_runtime_build_info(root=desktop_root) == RuntimeBuildInfo(
+    assert get_runtime_build_info(root=stamped_root) == RuntimeBuildInfo(
         version="1.98.0",
         git_commit="fedcba9876543210fedcba9876543210fedcba98",
         build_time="2026-12-03T07:15:00Z",

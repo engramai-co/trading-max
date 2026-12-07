@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { requireLocalWorkstation } from "./local-workstation";
 
 const currentRun = "synthetic-confirmed-run";
 const state = {
@@ -8,9 +9,8 @@ const state = {
   readiness: { status: "ready", latestRunId: currentRun },
 };
 
-test("indeterminate first sync keeps its native progress cycle under reduced motion", async ({ page, browserName }) => {
-  test.skip(process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID !== "synthetic-onboarding",
-    "Requires the synthetic first-sync workspace preview.");
+test("indeterminate first sync keeps its native progress cycle under reduced motion", async ({ page, request, browserName }) => {
+  await requireLocalWorkstation(request);
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   await page.route("**/api/backend/local-workspace", route => route.fulfill({ json: {
     ...state, activeJobId: "synthetic-first-sync", canConfirm: false, readiness: { status: "not_ready" },
@@ -47,9 +47,8 @@ test("indeterminate first sync keeps its native progress cycle under reduced mot
   }
 });
 
-test("idle local setup announces a failed poll and successful retry with cached status", async ({ page }) => {
-  test.skip(process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID !== "synthetic-onboarding",
-    "Requires the synthetic first-sync workspace preview.");
+test("idle local setup announces a failed poll and successful retry with cached status", async ({ page, request }) => {
+  await requireLocalWorkstation(request);
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   const idle = { ...state, canConfirm: false, readiness: { status: "not_ready" } };
   let available = true;
@@ -84,9 +83,8 @@ test("idle local setup announces a failed poll and successful retry with cached 
 });
 
 for (const trigger of ["retry", "reconnect"] as const) {
-  test(`first-sync balance ${trigger} announces recovery only after validating the run`, async ({ page, context }) => {
-    test.skip(process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID !== "synthetic-onboarding",
-      "Requires the synthetic first-sync workspace preview.");
+  test(`first-sync balance ${trigger} announces recovery only after validating the run`, async ({ page, request, context }) => {
+    await requireLocalWorkstation(request);
     let balanceRun = "synthetic-wrong-run";
     let reads = 0;
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
@@ -126,10 +124,55 @@ for (const trigger of ["retry", "reconnect"] as const) {
   });
 }
 
-test("a failed setup chunk leaves App accounts mounted and can be retried", async ({ page }) => {
-  const base = process.env.DESKTOP_DEMO_QA_URL;
-  test.skip(!base || process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID !== "synthetic-onboarding",
-    "Requires the synthetic first-sync App preview.");
+test("first-sync panel sits at the top of Accounts & data without health links or App copy and hides after confirmation", async ({ page, request }) => {
+  await requireLocalWorkstation(request);
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  let confirmed = false;
+  await page.route("**/api/backend/local-workspace", route => route.fulfill({ json: {
+    ...state,
+    confirmed,
+    canConfirm: !confirmed,
+    latestFullJob: {
+      jobId: "synthetic-full-job",
+      scope: "all",
+      skipSync: false,
+      trigger: "on_demand",
+      status: "succeeded",
+      createdAt: "2026-11-26T00:00:00Z",
+      snapshotRunId: currentRun,
+      stages: [],
+    },
+  } }));
+  await page.route("**/api/backend/local-workspace/confirm", route => {
+    confirmed = true;
+    return route.fulfill({ json: { ...state, confirmed: true, canConfirm: false } });
+  });
+  await page.route("**/api/backend/dashboard/lens/overview?detail=summary", route => route.fulfill({ json: {
+    runId: currentRun, totalValueGbp: 2_050,
+    accounts: [{ code: "A", isInvestable: true, totalValueGbp: 2_050 }],
+  } }));
+
+  await page.goto("/settings?tab=accounts");
+  const panel = page.getByRole("tabpanel", { name: "Accounts & data" });
+  const setup = panel.locator("#local-onboarding");
+  await expect(setup).toBeVisible();
+  const headings = await panel.locator("section.mx-panel h2").allTextContents();
+  expect(headings[0]).toBe("Set up your local workspace");
+  expect(headings[1]).toMatch(/Trading.212 accounts/);
+  await expect(setup.locator('a[href*="/health"]')).toHaveCount(0);
+  await expect(setup).not.toContainText(/View sync details|while the App is open|keep the App open/);
+
+  await setup.getByRole("checkbox", { name: /account values are plausible/ }).check();
+  await setup.getByRole("button", { name: "Finish setup", exact: true }).click();
+  await expect(setup).toHaveCount(0);
+
+  await page.reload();
+  await expect(panel.getByRole("heading", { name: /Trading.212 accounts/ })).toBeVisible();
+  await expect(panel.locator("#local-onboarding")).toHaveCount(0);
+});
+
+test("a failed setup chunk leaves Settings accounts mounted and can be retried", async ({ page, request }) => {
+  await requireLocalWorkstation(request);
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   await page.route("**/api/backend/local-workspace", route => route.fulfill({ json: {
     ...state, canConfirm: false, readiness: { status: "not_ready" },
@@ -145,7 +188,7 @@ test("a failed setup chunk leaves App accounts mounted and can be retried", asyn
     await route.fulfill({ response });
   });
 
-  await page.goto(new URL("/desktop/settings?tab=preferences", base).href);
+  await page.goto("/settings?tab=preferences");
   await page.getByRole("tab", { name: "Accounts & data" }).click();
   const accounts = page.getByRole("heading", { name: /Trading.212 accounts/ });
   await expect(accounts).toBeVisible();

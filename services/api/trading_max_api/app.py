@@ -50,7 +50,7 @@ from .agent.tools import build_assistant_toolset
 from .alert_monitor import AlertMonitor, LiveAlertStore
 from .artifacts import ArtifactStore
 from .assistant_settings import ASSISTANT_CONSENT_REVISION
-from .broker_runtime import broker_profiles_loader
+from .broker_runtime import broker_account_fingerprints_loader, broker_profiles_loader
 from .config import Settings
 from .credentials import (
     CredentialStore,
@@ -471,10 +471,30 @@ def create_app(
     def assistant_enabled():
         return preferences.get_profile().assistant_enabled
 
+    broker_fingerprints = (
+        broker_account_fingerprints_loader(
+            preferences,
+            credentials,
+            deployment_mode=settings.deployment_mode,
+        )
+        if settings.deployment_mode == "local_workstation"
+        else None
+    )
     jobs = TypedJobManager(
         store,
         watchlist,
-        broker_profiles_loader=broker_profiles_loader(preferences),
+        broker_profiles_loader=broker_profiles_loader(
+            preferences,
+            credentials,
+            deployment_mode=settings.deployment_mode,
+        ),
+        recompute_broker_profiles_loader=broker_profiles_loader(
+            preferences,
+            credentials,
+            deployment_mode=settings.deployment_mode,
+            include_retained_snapshots=True,
+        ),
+        broker_account_fingerprints_loader=broker_fingerprints,
         assistant_enabled=assistant_enabled,
         market_service=MarketResearchService(
             prices=market_prices, assistant_enabled=assistant_enabled

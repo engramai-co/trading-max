@@ -306,17 +306,6 @@ test("choose, reset and test both tiers on one consented connection", async ({ p
   expect(writes.at(-1)).toMatchObject({ complexRoute: "ollama/local/second" });
 });
 
-test("both model tiers are visible in the App window", async ({ page, isMobile }) => {
-  const preview = process.env.DESKTOP_DEMO_QA_URL;
-  test.skip(isMobile || !preview?.startsWith("http://127.0.0.1:"), "Requires a local App window preview.");
-  await page.setViewportSize({ width: 900, height: 700 });
-  await open(page, "zh", true, { url: new URL("/desktop/settings?tab=assistant", preview!).href });
-  await expect(page.getByRole("combobox", { name: "简单任务" })).toHaveValue("openai/model-a");
-  await expect(page.getByRole("combobox", { name: "复杂任务" }).locator("option:checked")).toHaveText("默认 · model-pro");
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-});
-
-
 function activate(locator: Locator, isMobile: boolean) {
   return isMobile ? locator.tap() : locator.click();
 }
@@ -371,49 +360,43 @@ test("an unavailable complex selection survives a quick-model change until reset
   expect(writes.at(-1)).toMatchObject({ complexRoute: null });
 });
 
-for (const presentation of ["web", "app"] as const) {
-  test(`test and save a second freeform model in the ${presentation} surface`, async ({ page, isMobile }) => {
-    const preview = process.env.DESKTOP_DEMO_QA_URL;
-    test.skip(presentation === "app" && (isMobile || !preview?.startsWith("http://127.0.0.1:")), "Requires a local App window preview.");
-    if (presentation === "app") await page.setViewportSize({ width: 900, height: 700 });
-    const { registrations, writes } = await open(page, "en", true, {
-      url: presentation === "app" ? new URL("/desktop/settings?tab=assistant", preview!).href : undefined,
-      failingModel: "local/failing", freeformOnly: true,
-      initial: { ...consentedOllama, route: "ollama/local/model" },
-    });
-    const add = page.getByRole("button", { name: "Add model" });
-    const complex = page.getByRole("combobox", { name: "Complex tasks" });
-    await expect(complex.getByRole("option")).toHaveText(["Default · local/model", "local/model"]);
-    if (isMobile) {
-      expect((await add.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      await add.tap();
-    } else {
-      await add.focus();
-      await add.press("Enter");
-    }
-    const dialog = page.getByRole("dialog", { name: "Add model" });
-    const input = dialog.getByRole("textbox", { name: "Model ID" });
-    await expect(input).toBeFocused();
-    await expect(dialog).toHaveCSS("opacity", "1");
-    expect(await new AxeBuilder({ page }).include('[role="dialog"]').analyze().then((result) => result.violations)).toEqual([]);
-    await input.fill("local/failing");
-    await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
-    expect(registrations).toEqual([]);
-    await input.press("Enter");
-    await expect(dialog.getByRole("alert")).toHaveText("This model could not call a tool.");
-    expect(registrations).toHaveLength(1);
-    await input.fill("local/second");
-    await activate(dialog.getByRole("button", { name: "Test and save" }), isMobile);
-    await expect(dialog).toBeHidden();
-    await expect(complex.getByRole("option")).toHaveText(["Default · local/model", "local/model", "local/second"]);
-    await expect(complex).toHaveValue("");
-    expect(registrations.at(-1)).toEqual({ model: "local/second", expectedRevision: 1 });
-    expect(writes).toHaveLength(0);
-    await complex.selectOption("ollama/local/second");
-    await expect(complex).toHaveValue("ollama/local/second");
-    expect(writes.at(-1)).toMatchObject({ complexRoute: "ollama/local/second", expectedRevision: 2 });
+test("test and save a second freeform model", async ({ page, isMobile }) => {
+  const { registrations, writes } = await open(page, "en", true, {
+    failingModel: "local/failing", freeformOnly: true,
+    initial: { ...consentedOllama, route: "ollama/local/model" },
   });
-}
+  const add = page.getByRole("button", { name: "Add model" });
+  const complex = page.getByRole("combobox", { name: "Complex tasks" });
+  await expect(complex.getByRole("option")).toHaveText(["Default · local/model", "local/model"]);
+  if (isMobile) {
+    expect((await add.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await add.tap();
+  } else {
+    await add.focus();
+    await add.press("Enter");
+  }
+  const dialog = page.getByRole("dialog", { name: "Add model" });
+  const input = dialog.getByRole("textbox", { name: "Model ID" });
+  await expect(input).toBeFocused();
+  await expect(dialog).toHaveCSS("opacity", "1");
+  expect(await new AxeBuilder({ page }).include('[role="dialog"]').analyze().then((result) => result.violations)).toEqual([]);
+  await input.fill("local/failing");
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  expect(registrations).toEqual([]);
+  await input.press("Enter");
+  await expect(dialog.getByRole("alert")).toHaveText("This model could not call a tool.");
+  expect(registrations).toHaveLength(1);
+  await input.fill("local/second");
+  await activate(dialog.getByRole("button", { name: "Test and save" }), isMobile);
+  await expect(dialog).toBeHidden();
+  await expect(complex.getByRole("option")).toHaveText(["Default · local/model", "local/model", "local/second"]);
+  await expect(complex).toHaveValue("");
+  expect(registrations.at(-1)).toEqual({ model: "local/second", expectedRevision: 1 });
+  expect(writes).toHaveLength(0);
+  await complex.selectOption("ollama/local/second");
+  await expect(complex).toHaveValue("ollama/local/second");
+  expect(writes.at(-1)).toMatchObject({ complexRoute: "ollama/local/second", expectedRevision: 2 });
+});
 
 
 for (const registrationConflict of [403, 409] as const) {

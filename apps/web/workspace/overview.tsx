@@ -47,8 +47,7 @@ import { usePortfolioHistory } from "@/lib/portfolio-history-query";
 import { ReadingBoundary, useReadingBoundary } from "@/ui/charts/reading";
 import { usePublicationFailure, useUnavailablePublicationRetry } from "@/ui/publication-provider";
 import { useCurrentDay } from "./current-day";
-import { DemoAsOf, useDemonstration } from "./demonstration";
-import { fetchLocalWorkspaceStatus, LOCAL_ONBOARDING_QUERY_KEY } from "./local-onboarding-query";
+import { fetchLocalWorkspaceStatus, LOCAL_ONBOARDING_QUERY_KEY, parseLocalWorkspaceStatus } from "./local-onboarding-query";
 import { LocalOnboarding } from "./local-onboarding";
 import { OverviewHoldings } from "./overview-holdings";
 import { hasOverviewAccountData, useOverviewLayout, useSaveOverviewLayout } from "./overview-layout";
@@ -163,11 +162,9 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
   const incoming = query.data;
   const reading = useReadingBoundary();
   const runtime = useChartRuntime();
-  const demonstration = useDemonstration();
   const refresh = useQuery({
     queryKey: ["refresh-attention"],
     queryFn: ({ signal }) => api<RefreshAttention>("/refresh/attention", { signal }),
-    enabled: !demonstration,
     staleTime: 30_000,
     refetchInterval: 60_000,
     retry: 1,
@@ -198,7 +195,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
     queryKey: LOCAL_ONBOARDING_QUERY_KEY,
     queryFn: ({ signal }) => fetchLocalWorkspaceStatus(signal),
     enabled: localWorkspace && !data && query.isError,
-    retry: 1,
+    retry: 0,
   });
   const checkingOnboarding = localWorkspace && !data && query.isError && localOnboarding.isPending;
   const initialWaiting = !shown && (
@@ -258,7 +255,14 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
     "--mx-overview-brief-size": px(briefHeight),
     "--mx-overview-brief-display": briefHeight === undefined ? undefined : "block",
   } as CSSProperties;
-  if (initialError && localWorkspace && localOnboarding.data && !localOnboarding.data.confirmed) {
+  const localOnboardingStatus = parseLocalWorkspaceStatus(localOnboarding.data);
+  if (
+    initialError &&
+    localWorkspace &&
+    localOnboardingStatus &&
+    !localOnboardingStatus.confirmed &&
+    !localOnboardingStatus.readiness.latestRunId
+  ) {
     return <LocalOnboarding showAccountLink />;
   }
   if (data && !accounts.length && data.totalValueGbp == null)
@@ -283,7 +287,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
   const cash = scope === "total" ? data?.totalCashGbp : selected?.cashGbp;
   const value =
     scope === "total" ? data?.totalValueGbp : selected?.totalValueGbp;
-  const attention = demonstration ? [] : attentionItems({ brokerAsOf: data?.brokerAsOf, refresh: refresh.data, now });
+  const attention = attentionItems({ brokerAsOf: data?.brokerAsOf, refresh: refresh.data, now });
   return (
     <ReadingBoundary.Provider value={reading.report}><div ref={overview} className={cn(layoutBootstrap, "relative grid gap-[inherit]")} style={pendingStyle}
       data-summary-reserved={!!reservedLayout || undefined}
@@ -320,7 +324,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
                 {initialWaiting ? offline ? <span className={waitingAsOfClass}>{offlineLabel}</span>
                     : <WaitingAsOf label={t("正在读取账户价值…", "Loading account value…")} />
                   : initialError ? null
-                    : demonstration ? <DemoAsOf date={data?.brokerAsOf} /> : <Freshness date={data?.brokerAsOf} />}
+                    : <Freshness date={data?.brokerAsOf} />}
                 {summaryFailure && <UpdateFailure {...summaryFailure} />}
                 {offline && !initialWaiting && <span className={waitingAsOfClass}>{offlineLabel}</span>}
               </span>
@@ -691,7 +695,7 @@ function OverviewHistory({
                 </span>
               )}
               {money.pnl != null && <EstimateTag points={points} />}
-              <TextLink href={portfolioPerformanceHref(scope, range)} className="ml-auto desktop-aux-compact:ml-0 phone-viewport:px-0">
+              <TextLink href={portfolioPerformanceHref(scope, range)} className="ml-auto max-[700px]:ml-0 phone-viewport:px-0">
                 <ChartLine aria-hidden="true" size={16} />
                 {t("收益分析", "View performance")}
               </TextLink>
