@@ -866,6 +866,7 @@ class TypedJobManager:
         valuation_assumptions=None,
         intraday_history_loader_factory=None,
         broker_profiles_loader=None,
+        recompute_broker_profiles_loader=None,
         broker_account_fingerprints_loader=None,
     ) -> None:
         from trading_max.application import TypedWorkerRuntime
@@ -873,6 +874,7 @@ class TypedJobManager:
         self.store = store
         self.watchlist = watchlist
         self._broker_profiles_loader = broker_profiles_loader
+        self._recompute_broker_profiles_loader = recompute_broker_profiles_loader
         self._broker_account_fingerprints_loader = broker_account_fingerprints_loader
         self.database = SqliteDatabase(
             store.data_root / "trading_max.db",
@@ -894,6 +896,7 @@ class TypedJobManager:
             valuation_assumptions=valuation_assumptions,
             intraday_history_loader_factory=intraday_history_loader_factory,
             broker_profiles_loader=broker_profiles_loader,
+            recompute_broker_profiles_loader=recompute_broker_profiles_loader,
             broker_account_fingerprints_loader=broker_account_fingerprints_loader,
             stop_event=self._stop,
             on_snapshot_published=on_snapshot_published,

@@ -101,7 +101,15 @@ def _run_typed_worker(settings: Settings) -> None:
         watchlist,
         assistant_enabled=lambda: preferences.get_profile().assistant_enabled,
         broker_profiles_loader=broker_profiles_loader(
-            preferences, deployment_mode=settings.deployment_mode
+            preferences,
+            credentials,
+            deployment_mode=settings.deployment_mode,
+        ),
+        recompute_broker_profiles_loader=broker_profiles_loader(
+            preferences,
+            credentials,
+            deployment_mode=settings.deployment_mode,
+            include_retained_snapshots=True,
         ),
         broker_account_fingerprints_loader=broker_fingerprints,
         intraday_interval_seconds=settings.intraday_interval_seconds,

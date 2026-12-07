@@ -484,7 +484,15 @@ def create_app(
         store,
         watchlist,
         broker_profiles_loader=broker_profiles_loader(
-            preferences, deployment_mode=settings.deployment_mode
+            preferences,
+            credentials,
+            deployment_mode=settings.deployment_mode,
+        ),
+        recompute_broker_profiles_loader=broker_profiles_loader(
+            preferences,
+            credentials,
+            deployment_mode=settings.deployment_mode,
+            include_retained_snapshots=True,
         ),
         broker_account_fingerprints_loader=broker_fingerprints,
         assistant_enabled=assistant_enabled,

@@ -61,10 +61,13 @@ def connected_broker_accounts(
         latest_updated_at: datetime | None = None
         for item in configured:
             if item.enabled and not item.needs_secret:
-                try:
-                    secret = credential_store.get(item.integration_id)
-                except CredentialStoreError:
+                if credential_store is None:
                     secret = None
+                else:
+                    try:
+                        secret = credential_store.get(item.integration_id)
+                    except CredentialStoreError:
+                        secret = None
                 if secret:
                     accounts.append(item.profile)
                     fingerprints[item.profile] = (
@@ -121,26 +124,41 @@ def _retained_broker_profiles(data_root: Path | None) -> tuple[str, ...]:
     return tuple(found)
 
 
-def broker_profiles_loader(preferences, *, deployment_mode: str = "local_workstation"):
-    def profiles():
+def broker_profiles_loader(
+    preferences,
+    credential_store=None,
+    *,
+    deployment_mode: str = "local_workstation",
+    include_retained_snapshots: bool = False,
+):
+    def profiles() -> tuple[str, ...]:
+        if deployment_mode != "local_workstation":
+            integrations = [
+                item for item in preferences.list_integrations() if item.provider == "trading212"
+            ]
+            configured = [item for item in integrations if item.configured]
+            if configured:
+                return tuple(
+                    sorted(
+                        item.profile
+                        for item in configured
+                        if item.enabled and not item.needs_secret
+                    )
+                )
+            return ("invest", "isa")
+        accounts, _, _ = connected_broker_accounts(
+            preferences,
+            credential_store,
+            deployment_mode=deployment_mode,
+        )
+        if accounts or not include_retained_snapshots:
+            return tuple(accounts)
         integrations = [
             item for item in preferences.list_integrations() if item.provider == "trading212"
         ]
-        configured = [item for item in integrations if item.configured]
-        if configured:
-            return tuple(
-                sorted(
-                    item.profile for item in configured if item.enabled and not item.needs_secret
-                )
-            )
-        if deployment_mode != "local_workstation":
-            return ("invest", "isa")
         history = getattr(preferences, "has_broker_settings_history", None)
         if integrations or (callable(history) and history()):
             return ()
-        legacy = _legacy_verified_broker_accounts()
-        if legacy:
-            return tuple(sorted(legacy))
         return _retained_broker_profiles(_state_root_from_preferences(preferences))
 
     return profiles

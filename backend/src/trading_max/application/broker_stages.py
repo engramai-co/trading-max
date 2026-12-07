@@ -135,6 +135,7 @@ class BrokerSyncStage:
                 history_floor=date.fromisoformat(
                     os.environ.get("TRADING_MAX_BROKER_EXPORT_FLOOR", "2016-01-01")
                 ),
+                include_credential_fingerprint=collect_fingerprints,
             )
             try:
                 result = self.sync.sync(request)
