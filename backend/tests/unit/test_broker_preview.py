@@ -240,3 +240,63 @@ def test_preview_workers_execute_live_jobs_on_the_live_lane(tmp_path, monkeypatc
         assert lane == ["broker-preview-worker-live"]
     finally:
         assert jobs.close()
+
+
+def test_serve_broker_preview_disables_legacy_credential_lookup_when_env_is_true(
+    tmp_path, monkeypatch
+):
+    import os
+    import sys
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+    from trading_max.credentials import DEFAULT_CREDENTIAL_SERVICE
+    from trading_max.ingestion.brokers import trading212
+
+    from services.api.trading_max_api import credentials as api_credentials
+    from tools import serve_broker_preview
+
+    prepare_destination(tmp_path)
+    monkeypatch.setenv("TRADING_MAX_CREDENTIAL_SERVICE", DEFAULT_CREDENTIAL_SERVICE)
+    monkeypatch.setenv("TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP", "true")
+
+    native_calls: list[tuple[str, object]] = []
+
+    def forbid_keyring(service: str, account: str):
+        native_calls.append(("keyring", (service, account)))
+        raise AssertionError("broker preview must not call native keyring")
+
+    def forbid_security(arguments, **_kwargs):
+        native_calls.append(("security", tuple(arguments)))
+        raise AssertionError("broker preview must not call native security CLI")
+
+    monkeypatch.setitem(sys.modules, "keyring", SimpleNamespace(get_password=forbid_keyring))
+    monkeypatch.setattr(trading212.subprocess, "run", forbid_security)
+    monkeypatch.setattr(api_credentials.subprocess, "run", forbid_security)
+
+    served: list[tuple[str, int]] = []
+
+    def fake_uvicorn_run(app, *, host: str, port: int) -> None:
+        served.append((host, port))
+        assert os.environ["TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP"] == "false"
+        with TestClient(app) as client:
+            health = client.get("/health?include_freshness=true")
+            assert health.status_code == 200
+            workspace = client.get("/v1/local-workspace")
+            assert workspace.status_code == 200
+            assert workspace.json()["connectedAccounts"] == []
+            integrations = client.get("/v1/settings/integrations")
+            assert integrations.status_code == 200
+
+    monkeypatch.setitem(sys.modules, "uvicorn", SimpleNamespace(run=fake_uvicorn_run))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["serve_broker_preview.py", "--state-root", str(tmp_path), "--port", "8424"],
+    )
+
+    serve_broker_preview.main()
+
+    assert served == [("127.0.0.1", 8424)]
+    assert native_calls == []
+    assert os.environ["TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP"] == "false"

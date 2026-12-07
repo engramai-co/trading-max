@@ -143,6 +143,7 @@ class LegacyAwareCredentialStore:
 
     def __init__(self, primary: KeyringCredentialStore) -> None:
         self.primary = primary
+        self.service = primary.service
         self.legacy_deepseek = KeyringCredentialStore(service="com.engram.trading-max.deepseek")
 
     def get(self, reference: str) -> str | None:

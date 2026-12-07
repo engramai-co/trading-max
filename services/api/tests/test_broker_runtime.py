@@ -17,7 +17,11 @@ from trading_max.ingestion.brokers.trading212 import (
     ReconciliationResult,
 )
 
-from services.api.trading_max_api.broker_runtime import broker_profiles_loader
+from services.api.trading_max_api.broker_runtime import (
+    broker_profiles_loader,
+    connected_broker_accounts,
+)
+from services.api.trading_max_api.credentials import InMemoryCredentialStore
 from services.api.trading_max_api.settings import SettingsRepository
 
 
@@ -235,3 +239,44 @@ def test_fresh_empty_workspace_and_disconnected_settings_keep_empty_profile_list
         )
     finally:
         retained.close()
+
+
+def test_legacy_verified_accounts_align_worker_and_panel_when_only_one_profile_has_credentials(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("TRADING_MAX_CREDENTIAL_SERVICE", DEFAULT_CREDENTIAL_SERVICE)
+    monkeypatch.delenv("TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP", raising=False)
+    monkeypatch.delenv("T212_INVEST_API_KEY", raising=False)
+    monkeypatch.delenv("T212_INVEST_API_SECRET", raising=False)
+    monkeypatch.delenv("T212_ISA_API_KEY", raising=False)
+    monkeypatch.delenv("T212_ISA_API_SECRET", raising=False)
+    _stub_empty_keychain(
+        monkeypatch,
+        {
+            (trading212.KEYCHAIN_SERVICE, "invest"): json.dumps(
+                {"api_key": "synthetic-key", "api_secret": "synthetic-secret"}
+            ),
+        },
+    )
+
+    state_root = tmp_path / "partial-legacy"
+    for profile in ("invest", "isa"):
+        snapshots = state_root / "trading212" / profile / "snapshots"
+        snapshots.mkdir(parents=True)
+        (snapshots / "snapshot_20260101T000000Z.json").write_text("{}", encoding="utf-8")
+
+    settings = SettingsRepository(state_root)
+    try:
+        worker_profiles = broker_profiles_loader(settings, deployment_mode="local_workstation")()
+        panel_accounts, fingerprints, updated_at = connected_broker_accounts(
+            settings,
+            InMemoryCredentialStore(),
+            deployment_mode="local_workstation",
+        )
+        assert worker_profiles == ("invest",)
+        assert panel_accounts == ["invest"]
+        assert list(fingerprints) == ["invest"]
+        assert fingerprints["invest"].startswith("legacy:0:")
+        assert updated_at is None
+    finally:
+        settings.close()

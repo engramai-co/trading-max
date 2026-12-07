@@ -87,6 +87,15 @@ def _run_typed_worker(settings: Settings) -> None:
         except Exception:
             LOGGER.exception("failed to enqueue additive snapshot synthesis")
 
+    broker_fingerprints = (
+        broker_account_fingerprints_loader(
+            preferences,
+            credentials,
+            deployment_mode=settings.deployment_mode,
+        )
+        if settings.deployment_mode == "local_workstation"
+        else None
+    )
     jobs = TypedJobManager(
         store,
         watchlist,
@@ -94,9 +103,7 @@ def _run_typed_worker(settings: Settings) -> None:
         broker_profiles_loader=broker_profiles_loader(
             preferences, deployment_mode=settings.deployment_mode
         ),
-        broker_account_fingerprints_loader=broker_account_fingerprints_loader(
-            preferences, credentials
-        ),
+        broker_account_fingerprints_loader=broker_fingerprints,
         intraday_interval_seconds=settings.intraday_interval_seconds,
         intraday_retention_days=settings.intraday_retention_days,
         on_snapshot_published=on_snapshot_published,

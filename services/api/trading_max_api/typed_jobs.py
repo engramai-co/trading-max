@@ -788,15 +788,24 @@ def _synced_account_fingerprints(
             continue
         if ref.key != SELECTION_KEY:
             continue
-        raw = artifacts.get_json(artifact_id).payload.get("account_fingerprints")
+        payload = artifacts.get_json(artifact_id).payload
+        profiles = payload.get("profiles")
+        raw = payload.get("account_fingerprints")
         if (
-            isinstance(raw, dict)
+            isinstance(profiles, list)
+            and profiles
+            and all(
+                isinstance(profile, str) and profile in {"invest", "isa"} for profile in profiles
+            )
+            and len(set(profiles)) == len(profiles)
+            and isinstance(raw, dict)
             and raw
+            and set(raw) == set(profiles)
             and all(
                 isinstance(profile, str)
                 and profile in {"invest", "isa"}
                 and isinstance(fingerprint, str)
-                and bool(fingerprint)
+                and bool(fingerprint.strip())
                 for profile, fingerprint in raw.items()
             )
         ):
@@ -864,6 +873,7 @@ class TypedJobManager:
         self.store = store
         self.watchlist = watchlist
         self._broker_profiles_loader = broker_profiles_loader
+        self._broker_account_fingerprints_loader = broker_account_fingerprints_loader
         self.database = SqliteDatabase(
             store.data_root / "trading_max.db",
             migrations_dir=default_migrations_dir(),
@@ -997,7 +1007,11 @@ class TypedJobManager:
             stop_event=self._stop,
             allowed_triggers=allowed_triggers,
             account_evidence=partial(_verified_account_evidence, self.store),
-            synced_accounts=partial(_synced_account_fingerprints, self.store),
+            synced_accounts=(
+                partial(_synced_account_fingerprints, self.store)
+                if self._broker_account_fingerprints_loader is not None
+                else None
+            ),
         )
 
     @property

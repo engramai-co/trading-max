@@ -102,15 +102,21 @@ class BrokerSyncStage:
 
     def run(self, context: StageContext) -> StageResult:
         profiles = self.profiles_loader() if self.profiles_loader else self.profiles
-        if not profiles or any(profile not in {"invest", "isa"} for profile in profiles):
+        if (
+            not profiles
+            or any(profile not in {"invest", "isa"} for profile in profiles)
+            or len(set(profiles)) != len(profiles)
+        ):
             raise StageExecutionError("broker.no_accounts", "connect an account before syncing")
         if context.trigger == "intraday":
             return self._run_intraday(profiles)
         start, end = self._window()
+        collect_fingerprints = self.account_fingerprints_loader is not None
         configured_fingerprints = (
-            dict(self.account_fingerprints_loader()) if self.account_fingerprints_loader else {}
+            dict(self.account_fingerprints_loader()) if collect_fingerprints else {}
         )
         synced_fingerprints: dict[str, str] = {}
+        fingerprints_complete = collect_fingerprints
         refs = []
         warnings: list[str] = []
         for profile in profiles:
@@ -150,16 +156,18 @@ class BrokerSyncStage:
                     _safe_broker_stage_message(profile, stage_code, exc),
                     retryable=retryable,
                 ) from exc
-            actual_secret_fp = getattr(result, "credential_fingerprint", None)
-            expected_fp = configured_fingerprints.get(profile)
-            if isinstance(expected_fp, str) and expected_fp:
-                if isinstance(actual_secret_fp, str) and actual_secret_fp:
-                    prefix = expected_fp.rsplit(":", 1)[0]
-                    synced_fingerprints[profile] = f"{prefix}:{actual_secret_fp}"
+            if collect_fingerprints:
+                actual_secret_fp = getattr(result, "credential_fingerprint", None)
+                if isinstance(actual_secret_fp, str) and actual_secret_fp.strip():
+                    actual_secret_fp = actual_secret_fp.strip()
+                    expected_fp = configured_fingerprints.get(profile)
+                    if isinstance(expected_fp, str) and expected_fp and ":" in expected_fp:
+                        prefix = expected_fp.rsplit(":", 1)[0]
+                        synced_fingerprints[profile] = f"{prefix}:{actual_secret_fp}"
+                    else:
+                        synced_fingerprints[profile] = f"legacy:0:{actual_secret_fp}"
                 else:
-                    synced_fingerprints[profile] = expected_fp
-            elif isinstance(actual_secret_fp, str) and actual_secret_fp:
-                synced_fingerprints[profile] = f"legacy:0:{actual_secret_fp}"
+                    fingerprints_complete = False
             payload = result.snapshot.model_dump(mode="json", by_alias=False)
             artifact = self.artifacts.put_json(
                 key=broker_snapshot_key(profile, intraday=False),
@@ -177,7 +185,12 @@ class BrokerSyncStage:
             )
             refs.append(artifact.ref)
 
-        refs.append(self._selection(profiles, account_fingerprints=synced_fingerprints))
+        recorded_fingerprints = (
+            synced_fingerprints
+            if fingerprints_complete and set(synced_fingerprints) == set(profiles)
+            else None
+        )
+        refs.append(self._selection(profiles, account_fingerprints=recorded_fingerprints))
         return StageResult(artifacts=tuple(refs), warnings=tuple(warnings))
 
     def _selection(self, profiles, *, account_fingerprints: dict[str, str] | None = None):

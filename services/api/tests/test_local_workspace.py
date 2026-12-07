@@ -2,6 +2,8 @@
 
 import json
 import shutil
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -10,9 +12,13 @@ from unittest.mock import Mock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from trading_max.application.account_selection import SELECTION_KEY
 from trading_max.application.broker_stages import BrokerSyncStage
 from trading_max.application.broker_sync import BrokerSyncResult
-from trading_max.application.stages import StageContext, StageRegistry, StageResult
+from trading_max.application.research_stages import TypedPublishSnapshotStage
+from trading_max.application.stages import StageRegistry
+from trading_max.credentials import DEFAULT_CREDENTIAL_SERVICE
+from trading_max.ingestion.brokers import trading212
 from trading_max.ingestion.brokers.trading212 import (
     BrokerAccountSummary,
     BrokerSnapshot,
@@ -20,18 +26,21 @@ from trading_max.ingestion.brokers.trading212 import (
     Trading212Credentials,
 )
 
+from services.api.trading_max_api import worker_main
+from services.api.trading_max_api.app import create_app
 from services.api.trading_max_api.artifacts import ArtifactStore
 from services.api.trading_max_api.broker_runtime import (
     broker_account_fingerprints_loader,
     broker_profiles_loader,
     broker_secret_fingerprint,
 )
+from services.api.trading_max_api.config import Settings
 from services.api.trading_max_api.credentials import InMemoryCredentialStore, secret_fingerprint
 from services.api.trading_max_api.models import IntegrationSummary, JobRecord, JobStatus
 from services.api.trading_max_api.routes import local_workspace as local_workspace_route
 from services.api.trading_max_api.routes.local_workspace import RECEIPT, router
 from services.api.trading_max_api.settings import SettingsRepository
-from services.api.trading_max_api.typed_jobs import TypedJobManager
+from services.api.trading_max_api.typed_jobs import TypedJobManager, _synced_account_fingerprints
 from services.api.trading_max_api.watchlist import WatchlistStore
 
 
@@ -41,6 +50,57 @@ def _account_fp(credential_fp: str, revision: int, secret: str) -> str:
 
 def _t212_secret(api_key: str, api_secret: str) -> str:
     return json.dumps({"api_key": api_key, "api_secret": api_secret}, separators=(",", ":"))
+
+
+def _synthetic_broker_result(
+    state_root,
+    profile: str,
+    *,
+    credential_fingerprint: str | None,
+) -> BrokerSyncResult:
+    snapshot = BrokerSnapshot(
+        profile=profile,
+        environment="live",
+        fetched_at=datetime.now(UTC),
+        account=BrokerAccountSummary(
+            currency="GBP",
+            total_value=Decimal("100"),
+            cash_available=Decimal("100"),
+            investments_value=Decimal("0"),
+            investments_cost=Decimal("0"),
+            realized_profit_loss=Decimal("0"),
+            unrealized_profit_loss=Decimal("0"),
+        ),
+        positions=[],
+    )
+    return BrokerSyncResult(
+        profile=profile,
+        environment="live",
+        snapshot_path=str(state_root / f"{profile}.json"),
+        export_path=str(state_root / f"{profile}.csv"),
+        snapshot=snapshot,
+        reconciliation=ReconciliationResult(
+            status="verified",
+            checked_at=datetime.now(UTC),
+            tolerance=Decimal("0"),
+            ledger_instruments=0,
+            api_instruments=0,
+        ),
+        credential_fingerprint=credential_fingerprint,
+    )
+
+
+def _stub_legacy_keychain(monkeypatch, entries: dict[tuple[str, str], str] | None = None) -> None:
+    store = entries if entries is not None else {}
+
+    def lookup(service: str, account: str) -> str | None:
+        return store.get((service, account))
+
+    def fake_security(arguments: list[str], **_kwargs) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(arguments, 44, "", "item not found")
+
+    monkeypatch.setitem(sys.modules, "keyring", SimpleNamespace(get_password=lookup))
+    monkeypatch.setattr(trading212.subprocess, "run", fake_security)
 
 
 @pytest.fixture
@@ -438,23 +498,6 @@ def test_real_worker_records_synced_fingerprints_and_rejects_stale_confirmations
                 credential_fingerprint=creds.fingerprint(),
             )
 
-    class PublishStage:
-        name = "snapshot.publish"
-        version = "snapshot-v2"
-        dependencies: tuple[str, ...] = ()
-
-        def run(self, context: StageContext) -> StageResult:
-            artifacts = [
-                store.immutable_artifacts.get_ref(aid) for aid in context.upstream_artifact_ids
-            ]
-            published = store.immutable_snapshots.publish(
-                scope=context.scope,
-                source=f"{context.trigger}:{context.job_id}",
-                artifacts=artifacts,
-                prepare=context.prepare_publication,
-            )
-            return StageResult(metadata={"snapshot_run_id": published.manifest.run_id})
-
     jobs = TypedJobManager(
         store,
         watchlist,
@@ -477,7 +520,11 @@ def test_real_worker_records_synced_fingerprints_and_rejects_stale_confirmations
                 preferences, credentials
             ),
         )
-        jobs.registry = StageRegistry([broker_stage, PublishStage()])
+        publish_stage = TypedPublishSnapshotStage(
+            store.immutable_artifacts,
+            store.immutable_snapshots,
+        )
+        jobs.registry = StageRegistry([broker_stage, publish_stage])
         worker = jobs._build_worker(worker_id="synthetic-worker", lease_seconds=60)
 
         def run_account_sync() -> str:
@@ -487,7 +534,7 @@ def test_real_worker_records_synced_fingerprints_and_rejects_stale_confirmations
                 skip_sync=False,
                 stages=[
                     ("broker.sync", broker_stage.version),
-                    ("snapshot.publish", PublishStage.version),
+                    ("snapshot.publish", publish_stage.version),
                 ],
             )
             assert worker.run_once()
@@ -511,6 +558,7 @@ def test_real_worker_records_synced_fingerprints_and_rejects_stale_confirmations
 
         with TestClient(app) as client:
             first_run = run_account_sync()
+            assert store.read_json(first_run, SELECTION_KEY) == {"profiles": ["invest", "isa"]}
             status = client.get("/v1/local-workspace").json()
             assert status["connectedAccounts"] == ["invest", "isa"]
             assert status["canConfirm"] and not status["confirmed"]
@@ -637,3 +685,617 @@ def test_workspace_api_absent_in_personal_tailnet_mode(local_client):
         ).status_code
         == 404
     )
+
+
+def test_personal_tailnet_real_broker_and_publish_stages_omit_fingerprints_and_extra_reads(
+    tmp_path,
+):
+    state_root = tmp_path / "tailnet-state"
+    state_root.mkdir()
+    invest_secret = _t212_secret("synthetic-invest-key", "synthetic-invest-secret")
+
+    class CountingCredentialStore(InMemoryCredentialStore):
+        def __init__(self, values):
+            super().__init__(values)
+            self.get_calls: list[str] = []
+
+        def get(self, reference: str) -> str | None:
+            self.get_calls.append(reference)
+            return super().get(reference)
+
+    credentials = CountingCredentialStore({"trading212:invest": invest_secret})
+    preferences = SettingsRepository(state_root)
+    try:
+        preferences.save_integration(
+            provider="trading212",
+            profile="invest",
+            enabled=True,
+            model=None,
+            base_url=None,
+            credential_fingerprint=secret_fingerprint(invest_secret),
+            test_status="succeeded",
+        )
+    finally:
+        preferences.close()
+
+    app = create_app(
+        Settings(
+            data_root=state_root,
+            deployment_mode="personal_tailnet",
+            api_token="synthetic-token",
+            embedded_worker=False,
+            llm_provider="fake",
+            dashboard_prewarm_seconds=0,
+        ),
+        credential_store=credentials,
+    )
+    jobs = app.state.jobs
+    assert jobs._broker_account_fingerprints_loader is None
+    broker_stage = jobs.registry.get("broker.sync")
+    publish_stage = jobs.registry.get("snapshot.publish")
+    assert isinstance(broker_stage, BrokerSyncStage)
+    assert isinstance(publish_stage, TypedPublishSnapshotStage)
+    assert broker_stage.account_fingerprints_loader is None
+
+    class RealContractFakeSync:
+        def sync(self, request):
+            raw = credentials.get(f"trading212:{request.profile}")
+            assert raw is not None
+            parsed = json.loads(raw)
+            creds = Trading212Credentials(
+                profile=request.profile,
+                api_key=parsed["api_key"],
+                api_secret=parsed["api_secret"],
+            )
+            return _synthetic_broker_result(
+                state_root,
+                request.profile,
+                credential_fingerprint=creds.fingerprint(),
+            )
+
+    broker_stage.sync = RealContractFakeSync()
+    jobs.registry = StageRegistry([broker_stage, publish_stage])
+    worker = jobs._build_worker(worker_id="tailnet-worker", lease_seconds=60)
+    assert worker.synced_accounts is None
+
+    credentials.get_calls.clear()
+    with TestClient(app) as client:
+        queued = jobs.queue.enqueue(
+            "accounts",
+            trigger="on_demand",
+            skip_sync=False,
+            stages=[
+                ("broker.sync", broker_stage.version),
+                ("snapshot.publish", publish_stage.version),
+            ],
+        )
+        assert worker.run_once()
+        finished = jobs.get(queued.job_id)
+        assert finished.status == JobStatus.SUCCEEDED
+        assert finished.snapshot_run_id
+
+        assert credentials.get_calls == ["trading212:invest"]
+
+        domain_finished = jobs.queue.get(queued.job_id)
+        broker_record = next(
+            stage for stage in domain_finished.stages if stage.name == "broker.sync"
+        )
+        stage_selection = next(
+            app.state.store.immutable_artifacts.get_json(aid).payload
+            for aid in broker_record.artifact_ids
+            if app.state.store.immutable_artifacts.get_ref(aid).key == SELECTION_KEY
+        )
+        assert stage_selection == {"profiles": ["invest"]}
+
+        published_selection = app.state.store.read_json(finished.snapshot_run_id, SELECTION_KEY)
+        assert published_selection == {"profiles": ["invest"]}
+
+        manifest = app.state.store.latest_manifest()
+        assert manifest is not None
+        for ref in manifest.artifacts:
+            payload = app.state.store.read_json(manifest.run_id, ref.key)
+            assert "account_fingerprints" not in payload
+
+        artifact_response = client.get("/v1/artifacts/account/selection.json")
+        assert artifact_response.status_code == 200
+        assert artifact_response.json()["payload"] == {"profiles": ["invest"]}
+        assert "account_fingerprints" not in artifact_response.text
+
+        assert jobs.synced_account_fingerprints(finished.job_id, finished.snapshot_run_id) is None
+        with jobs.database.read() as connection:
+            count = connection.execute("SELECT COUNT(*) FROM job_sync_accounts").fetchone()[0]
+        assert count == 0
+
+
+def test_worker_main_installs_fingerprint_loader_only_in_local_workstation(tmp_path, monkeypatch):
+    captured: list[object] = []
+
+    class StopAfterInit(Exception):
+        pass
+
+    class CapturingJobManager:
+        def __init__(self, *_args, **kwargs):
+            captured.append(kwargs.get("broker_account_fingerprints_loader"))
+            raise StopAfterInit()
+
+    monkeypatch.setattr(worker_main, "TypedJobManager", CapturingJobManager)
+    monkeypatch.setattr(worker_main, "default_credential_store", InMemoryCredentialStore)
+
+    for mode in ("personal_tailnet", "local_workstation"):
+        root = tmp_path / mode
+        root.mkdir()
+        with pytest.raises(StopAfterInit):
+            worker_main._run_typed_worker(
+                Settings(
+                    data_root=root,
+                    deployment_mode=mode,
+                    api_token="synthetic-token",
+                    llm_provider="fake",
+                )
+            )
+
+    assert captured[0] is None
+    assert callable(captured[1])
+
+
+@pytest.mark.parametrize("mode", ["all_missing", "partial_missing", "blank_fingerprint"])
+def test_missing_or_partial_sync_fingerprints_preserve_refresh_but_return_409_on_confirm(
+    tmp_path, mode
+):
+    state_root = tmp_path / f"missing-fp-{mode}"
+    state_root.mkdir()
+    store = ArtifactStore(state_root)
+    watchlist = WatchlistStore(state_root)
+    preferences = SettingsRepository(state_root)
+    invest_secret = _t212_secret("synthetic-invest-key", "synthetic-invest-secret")
+    isa_secret = _t212_secret("synthetic-isa-key", "synthetic-isa-secret")
+    credentials = InMemoryCredentialStore(
+        {
+            "trading212:invest": invest_secret,
+            "trading212:isa": isa_secret,
+        }
+    )
+    for profile, secret in (("invest", invest_secret), ("isa", isa_secret)):
+        preferences.save_integration(
+            provider="trading212",
+            profile=profile,
+            enabled=True,
+            model=None,
+            base_url=None,
+            credential_fingerprint=secret_fingerprint(secret),
+            test_status="succeeded",
+        )
+
+    class IncompleteFingerprintSync:
+        def sync(self, request):
+            if mode == "all_missing":
+                fp = None
+            elif mode == "partial_missing":
+                fp = (
+                    broker_secret_fingerprint(invest_secret)
+                    if request.profile == "invest"
+                    else None
+                )
+            else:
+                fp = (
+                    broker_secret_fingerprint(invest_secret)
+                    if request.profile == "invest"
+                    else "   "
+                )
+            return _synthetic_broker_result(
+                state_root,
+                request.profile,
+                credential_fingerprint=fp,
+            )
+
+    jobs = TypedJobManager(
+        store,
+        watchlist,
+        broker_profiles_loader=broker_profiles_loader(
+            preferences, deployment_mode="local_workstation"
+        ),
+        broker_account_fingerprints_loader=broker_account_fingerprints_loader(
+            preferences, credentials, deployment_mode="local_workstation"
+        ),
+    )
+    try:
+        broker_stage = BrokerSyncStage(
+            state_root,
+            store.immutable_artifacts,
+            sync=IncompleteFingerprintSync(),
+            profiles_loader=broker_profiles_loader(
+                preferences, deployment_mode="local_workstation"
+            ),
+            account_fingerprints_loader=broker_account_fingerprints_loader(
+                preferences, credentials, deployment_mode="local_workstation"
+            ),
+        )
+        publish_stage = TypedPublishSnapshotStage(
+            store.immutable_artifacts,
+            store.immutable_snapshots,
+        )
+        jobs.registry = StageRegistry([broker_stage, publish_stage])
+        worker = jobs._build_worker(worker_id="incomplete-fp-worker", lease_seconds=60)
+
+        queued = jobs.queue.enqueue(
+            "accounts",
+            trigger="on_demand",
+            skip_sync=False,
+            stages=[
+                ("broker.sync", broker_stage.version),
+                ("snapshot.publish", publish_stage.version),
+            ],
+        )
+        assert worker.run_once()
+        finished = jobs.get(queued.job_id)
+        assert finished.status == JobStatus.SUCCEEDED
+        assert finished.snapshot_run_id
+
+        assert store.read_json(finished.snapshot_run_id, "raw/trading212/invest.json")
+        assert store.read_json(finished.snapshot_run_id, "raw/trading212/isa.json")
+        assert store.read_json(finished.snapshot_run_id, SELECTION_KEY) == {
+            "profiles": ["invest", "isa"]
+        }
+        assert jobs.synced_account_fingerprints(finished.job_id, finished.snapshot_run_id) is None
+
+        app = FastAPI()
+        app.include_router(router)
+        app.state.settings = SimpleNamespace(
+            data_root=state_root,
+            deployment_mode="local_workstation",
+            api_token="synthetic-token",
+        )
+        app.state.settings_repository = preferences
+        app.state.credential_store = credentials
+        app.state.store = store
+        app.state.bootstrap_error = None
+        app.state.jobs = jobs
+
+        with TestClient(app) as client:
+            status = client.get("/v1/local-workspace").json()
+            assert status["connectedAccounts"] == ["invest", "isa"]
+            assert not status["canConfirm"]
+            assert not status["confirmed"]
+
+            confirm = client.post(
+                "/v1/local-workspace/confirm",
+                json={"runId": finished.snapshot_run_id},
+                headers={"Authorization": "Bearer synthetic-token"},
+            )
+            assert confirm.status_code == 409
+            assert not (state_root / RECEIPT).exists()
+    finally:
+        jobs.close()
+        preferences.close()
+
+
+@pytest.mark.parametrize(
+    "selection_payload",
+    [
+        {"profiles": ["invest", "isa"], "account_fingerprints": {"invest": "fp:1:abc"}},
+        {
+            "profiles": ["invest"],
+            "account_fingerprints": {"invest": "fp:1:abc", "isa": "fp:1:def"},
+        },
+        {"profiles": ["invest"], "account_fingerprints": {"invest": "   "}},
+    ],
+)
+def test_synced_account_fingerprints_requires_exact_selected_profile_key_set(
+    tmp_path, selection_payload
+):
+    store = ArtifactStore(tmp_path)
+    artifact = store.immutable_artifacts.put_json(
+        key=SELECTION_KEY,
+        payload=selection_payload,
+        kind="account_selection",
+        producer_version="broker-sync-v4",
+    )
+    job = SimpleNamespace(trigger="on_demand", scope="accounts", skip_sync=False)
+    assert _synced_account_fingerprints(store, job, (artifact.ref.artifact_id,)) is None
+
+
+def test_legacy_keychain_source_install_refreshes_and_confirms_with_worker_accounts(
+    tmp_path, monkeypatch
+):
+    state_root = tmp_path / "legacy-keychain-workspace"
+    state_root.mkdir()
+    for profile in ("invest", "isa"):
+        snapshots = state_root / "trading212" / profile / "snapshots"
+        snapshots.mkdir(parents=True)
+        (snapshots / "snapshot_20260101T000000Z.json").write_text(
+            json.dumps(
+                {
+                    "fetched_at_utc": "2026-01-01T00:00:00Z",
+                    "account_summary": {
+                        "currency": "GBP",
+                        "totalValue": 100,
+                        "cash": {"availableToTrade": 100},
+                        "investments": {
+                            "currentValue": 0,
+                            "totalCost": 0,
+                            "realizedProfitLoss": 0,
+                            "unrealizedProfitLoss": 0,
+                        },
+                    },
+                    "positions": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    monkeypatch.setenv("TRADING_MAX_CREDENTIAL_SERVICE", DEFAULT_CREDENTIAL_SERVICE)
+    monkeypatch.delenv("TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP", raising=False)
+    monkeypatch.delenv("T212_INVEST_API_KEY", raising=False)
+    monkeypatch.delenv("T212_INVEST_API_SECRET", raising=False)
+    monkeypatch.delenv("T212_ISA_API_KEY", raising=False)
+    monkeypatch.delenv("T212_ISA_API_SECRET", raising=False)
+
+    legacy_entries = {
+        (trading212.KEYCHAIN_SERVICE, "invest"): _t212_secret(
+            "synthetic-legacy-invest-key", "synthetic-legacy-invest-secret"
+        ),
+        (trading212.LEGACY_KEYCHAIN_SERVICE, "isa"): _t212_secret(
+            "synthetic-legacy-isa-key", "synthetic-legacy-isa-secret"
+        ),
+    }
+    _stub_legacy_keychain(monkeypatch, legacy_entries)
+
+    store = ArtifactStore(state_root)
+    watchlist = WatchlistStore(state_root)
+    preferences = SettingsRepository(state_root)
+    credentials = InMemoryCredentialStore()
+    profiles_loader = broker_profiles_loader(preferences, deployment_mode="local_workstation")
+    fingerprints_loader = broker_account_fingerprints_loader(
+        preferences, credentials, deployment_mode="local_workstation"
+    )
+
+    class LegacyBrokerSync:
+        def sync(self, request):
+            creds = Trading212Credentials.from_sources(request.profile)
+            return _synthetic_broker_result(
+                state_root,
+                request.profile,
+                credential_fingerprint=creds.fingerprint(),
+            )
+
+    jobs = TypedJobManager(
+        store,
+        watchlist,
+        broker_profiles_loader=profiles_loader,
+        broker_account_fingerprints_loader=fingerprints_loader,
+    )
+    try:
+        broker_stage = BrokerSyncStage(
+            state_root,
+            store.immutable_artifacts,
+            sync=LegacyBrokerSync(),
+            profiles_loader=profiles_loader,
+            account_fingerprints_loader=fingerprints_loader,
+        )
+        publish_stage = TypedPublishSnapshotStage(
+            store.immutable_artifacts,
+            store.immutable_snapshots,
+        )
+        jobs.registry = StageRegistry([broker_stage, publish_stage])
+        worker = jobs._build_worker(worker_id="legacy-keychain-worker", lease_seconds=60)
+
+        app = FastAPI()
+        app.include_router(router)
+        app.state.settings = SimpleNamespace(
+            data_root=state_root,
+            deployment_mode="local_workstation",
+            api_token="synthetic-token",
+        )
+        app.state.settings_repository = preferences
+        app.state.credential_store = credentials
+        app.state.store = store
+        app.state.bootstrap_error = None
+        app.state.jobs = jobs
+
+        with TestClient(app) as client:
+            assert profiles_loader() == ("invest", "isa")
+            initial = client.get("/v1/local-workspace").json()
+            assert initial["connectedAccounts"] == ["invest", "isa"]
+            assert not initial["canConfirm"]
+            assert not initial["confirmed"]
+
+            original_stage_specs = jobs._stage_specs
+            jobs._stage_specs = lambda scope, *, skip_sync, trigger="on_demand": [
+                ("broker.sync", broker_stage.version, "Sync broker data"),
+                ("snapshot.publish", publish_stage.version, "Publish immutable snapshot"),
+            ]
+            try:
+                refresh = client.post(
+                    "/v1/local-workspace/refresh",
+                    json={},
+                    headers={"Authorization": "Bearer synthetic-token"},
+                )
+            finally:
+                jobs._stage_specs = original_stage_specs
+            assert refresh.status_code == 202
+            job_id = refresh.json()["jobId"]
+
+            assert worker.run_once()
+            finished = jobs.get(job_id)
+            assert finished.status == JobStatus.SUCCEEDED
+            assert finished.snapshot_run_id
+
+            assert store.read_json(finished.snapshot_run_id, SELECTION_KEY) == {
+                "profiles": ["invest", "isa"]
+            }
+
+            after_sync = client.get("/v1/local-workspace").json()
+            assert after_sync["connectedAccounts"] == ["invest", "isa"]
+            assert after_sync["canConfirm"]
+            assert not after_sync["confirmed"]
+
+            confirmed = client.post(
+                "/v1/local-workspace/confirm",
+                json={"runId": finished.snapshot_run_id},
+                headers={"Authorization": "Bearer synthetic-token"},
+            )
+            assert confirmed.status_code == 200
+            assert confirmed.json()["confirmed"]
+            assert client.get("/v1/local-workspace").json()["confirmed"]
+
+            legacy_entries[(trading212.KEYCHAIN_SERVICE, "invest")] = _t212_secret(
+                "synthetic-legacy-invest-key", "synthetic-rotated-secret"
+            )
+            after_rotation = client.get("/v1/local-workspace").json()
+            assert not after_rotation["confirmed"]
+            assert not after_rotation["canConfirm"]
+            assert (
+                client.post(
+                    "/v1/local-workspace/confirm",
+                    json={"runId": finished.snapshot_run_id},
+                    headers={"Authorization": "Bearer synthetic-token"},
+                ).status_code
+                == 409
+            )
+    finally:
+        jobs.close()
+        preferences.close()
+
+
+def test_legacy_env_source_install_confirms_while_fresh_empty_workspace_stays_unconnected(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("TRADING_MAX_CREDENTIAL_SERVICE", DEFAULT_CREDENTIAL_SERVICE)
+    monkeypatch.delenv("TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP", raising=False)
+    monkeypatch.setenv("T212_INVEST_API_KEY", "synthetic-env-key")
+    monkeypatch.setenv("T212_INVEST_API_SECRET", "synthetic-env-secret")
+    monkeypatch.delenv("T212_ISA_API_KEY", raising=False)
+    monkeypatch.delenv("T212_ISA_API_SECRET", raising=False)
+    _stub_legacy_keychain(monkeypatch)
+
+    legacy_root = tmp_path / "legacy-env-workspace"
+    legacy_root.mkdir()
+    store = ArtifactStore(legacy_root)
+    watchlist = WatchlistStore(legacy_root)
+    preferences = SettingsRepository(legacy_root)
+    credentials = InMemoryCredentialStore()
+    profiles_loader = broker_profiles_loader(preferences, deployment_mode="local_workstation")
+    fingerprints_loader = broker_account_fingerprints_loader(
+        preferences, credentials, deployment_mode="local_workstation"
+    )
+
+    class EnvBrokerSync:
+        def sync(self, request):
+            creds = Trading212Credentials.from_sources(request.profile)
+            return _synthetic_broker_result(
+                legacy_root,
+                request.profile,
+                credential_fingerprint=creds.fingerprint(),
+            )
+
+    jobs = TypedJobManager(
+        store,
+        watchlist,
+        broker_profiles_loader=profiles_loader,
+        broker_account_fingerprints_loader=fingerprints_loader,
+    )
+    try:
+        broker_stage = BrokerSyncStage(
+            legacy_root,
+            store.immutable_artifacts,
+            sync=EnvBrokerSync(),
+            profiles_loader=profiles_loader,
+            account_fingerprints_loader=fingerprints_loader,
+        )
+        publish_stage = TypedPublishSnapshotStage(
+            store.immutable_artifacts,
+            store.immutable_snapshots,
+        )
+        jobs.registry = StageRegistry([broker_stage, publish_stage])
+        worker = jobs._build_worker(worker_id="legacy-env-worker", lease_seconds=60)
+
+        app = FastAPI()
+        app.include_router(router)
+        app.state.settings = SimpleNamespace(
+            data_root=legacy_root,
+            deployment_mode="local_workstation",
+            api_token="synthetic-token",
+        )
+        app.state.settings_repository = preferences
+        app.state.credential_store = credentials
+        app.state.store = store
+        app.state.bootstrap_error = None
+        app.state.jobs = jobs
+
+        with TestClient(app) as client:
+            assert client.get("/v1/local-workspace").json()["connectedAccounts"] == ["invest"]
+            jobs._stage_specs = lambda scope, *, skip_sync, trigger="on_demand": [
+                ("broker.sync", broker_stage.version, "Sync broker data"),
+                ("snapshot.publish", publish_stage.version, "Publish immutable snapshot"),
+            ]
+            refresh = client.post(
+                "/v1/local-workspace/refresh",
+                json={},
+                headers={"Authorization": "Bearer synthetic-token"},
+            )
+            assert refresh.status_code == 202
+            assert worker.run_once()
+            finished = jobs.get(refresh.json()["jobId"])
+            assert finished.status == JobStatus.SUCCEEDED
+            assert finished.snapshot_run_id
+
+            status = client.get("/v1/local-workspace").json()
+            assert status["connectedAccounts"] == ["invest"]
+            assert status["canConfirm"]
+            assert not status["confirmed"]
+
+            confirm = client.post(
+                "/v1/local-workspace/confirm",
+                json={"runId": finished.snapshot_run_id},
+                headers={"Authorization": "Bearer synthetic-token"},
+            )
+            assert confirm.status_code == 200
+            assert confirm.json()["confirmed"]
+            assert client.get("/v1/local-workspace").json()["confirmed"]
+    finally:
+        jobs.close()
+        preferences.close()
+
+    monkeypatch.delenv("T212_INVEST_API_KEY", raising=False)
+    monkeypatch.delenv("T212_INVEST_API_SECRET", raising=False)
+    empty_root = tmp_path / "fresh-empty-workspace"
+    empty_root.mkdir()
+    empty_store = ArtifactStore(empty_root)
+    empty_prefs = SettingsRepository(empty_root)
+    empty_jobs = TypedJobManager(
+        empty_store,
+        WatchlistStore(empty_root),
+        broker_profiles_loader=broker_profiles_loader(
+            empty_prefs, deployment_mode="local_workstation"
+        ),
+    )
+    try:
+        empty_app = FastAPI()
+        empty_app.include_router(router)
+        empty_app.state.settings = SimpleNamespace(
+            data_root=empty_root,
+            deployment_mode="local_workstation",
+            api_token="synthetic-token",
+        )
+        empty_app.state.settings_repository = empty_prefs
+        empty_app.state.credential_store = InMemoryCredentialStore()
+        empty_app.state.store = empty_store
+        empty_app.state.bootstrap_error = None
+        empty_app.state.jobs = empty_jobs
+
+        with TestClient(empty_app) as client:
+            state = client.get("/v1/local-workspace").json()
+            assert state["connectedAccounts"] == []
+            assert not state["canConfirm"]
+            assert not state["confirmed"]
+            assert (
+                client.post(
+                    "/v1/local-workspace/refresh",
+                    json={},
+                    headers={"Authorization": "Bearer synthetic-token"},
+                ).status_code
+                == 409
+            )
+    finally:
+        empty_jobs.close()
+        empty_prefs.close()

@@ -32,38 +32,69 @@ def broker_secret_fingerprint(secret: str) -> str:
     return secret_fingerprint(secret)
 
 
+def _legacy_verified_broker_accounts() -> dict[str, str]:
+    if not legacy_credential_lookup_enabled():
+        return {}
+    resolved: dict[str, str] = {}
+    for profile in ("invest", "isa"):
+        try:
+            credentials = Trading212Credentials.from_sources(profile)
+        except Trading212CredentialsError:
+            continue
+        resolved[profile] = f"legacy:0:{credentials.fingerprint()}"
+    return dict(sorted(resolved.items()))
+
+
 def connected_broker_accounts(
     preferences,
     credential_store,
+    *,
+    deployment_mode: str = "local_workstation",
 ) -> tuple[list[str], dict[str, str], datetime | None]:
-    accounts: list[str] = []
-    fingerprints: dict[str, str] = {}
-    latest_updated_at: datetime | None = None
-    for item in preferences.list_integrations():
-        if (
-            item.provider == "trading212"
-            and item.configured
-            and item.enabled
-            and not item.needs_secret
-        ):
-            try:
-                secret = credential_store.get(item.integration_id)
-            except CredentialStoreError:
-                secret = None
-            if secret:
-                accounts.append(item.profile)
-                fingerprints[item.profile] = (
-                    f"{item.credential_fingerprint}:{item.revision}:"
-                    f"{broker_secret_fingerprint(secret)}"
-                )
-                if latest_updated_at is None or item.updated_at > latest_updated_at:
-                    latest_updated_at = item.updated_at
-    return sorted(accounts), dict(sorted(fingerprints.items())), latest_updated_at
+    integrations = [
+        item for item in preferences.list_integrations() if item.provider == "trading212"
+    ]
+    configured = [item for item in integrations if item.configured]
+    if configured:
+        accounts: list[str] = []
+        fingerprints: dict[str, str] = {}
+        latest_updated_at: datetime | None = None
+        for item in configured:
+            if item.enabled and not item.needs_secret:
+                try:
+                    secret = credential_store.get(item.integration_id)
+                except CredentialStoreError:
+                    secret = None
+                if secret:
+                    accounts.append(item.profile)
+                    fingerprints[item.profile] = (
+                        f"{item.credential_fingerprint}:{item.revision}:"
+                        f"{broker_secret_fingerprint(secret)}"
+                    )
+                    if latest_updated_at is None or item.updated_at > latest_updated_at:
+                        latest_updated_at = item.updated_at
+        return sorted(accounts), dict(sorted(fingerprints.items())), latest_updated_at
+    if deployment_mode != "local_workstation":
+        return [], {}, None
+    history = getattr(preferences, "has_broker_settings_history", None)
+    if integrations or (callable(history) and history()):
+        return [], {}, None
+    legacy = _legacy_verified_broker_accounts()
+    return sorted(legacy), legacy, None
 
 
-def broker_account_fingerprints_loader(preferences, credential_store):
+def broker_account_fingerprints_loader(
+    preferences,
+    credential_store,
+    *,
+    deployment_mode: str = "local_workstation",
+):
     def fingerprints() -> dict[str, str]:
-        _, current, _ = connected_broker_accounts(preferences, credential_store)
+        _, current, _ = connected_broker_accounts(
+            preferences,
+            credential_store,
+            deployment_mode=deployment_mode,
+        )
         return current
 
     return fingerprints
@@ -90,18 +121,6 @@ def _retained_broker_profiles(data_root: Path | None) -> tuple[str, ...]:
     return tuple(found)
 
 
-def _legacy_broker_profiles(preferences) -> tuple[str, ...]:
-    found = set(_retained_broker_profiles(_state_root_from_preferences(preferences)))
-    if legacy_credential_lookup_enabled():
-        for profile in ("invest", "isa"):
-            try:
-                Trading212Credentials.from_sources(profile)
-            except Trading212CredentialsError:
-                continue
-            found.add(profile)
-    return tuple(sorted(found))
-
-
 def broker_profiles_loader(preferences, *, deployment_mode: str = "local_workstation"):
     def profiles():
         integrations = [
@@ -119,6 +138,9 @@ def broker_profiles_loader(preferences, *, deployment_mode: str = "local_worksta
         history = getattr(preferences, "has_broker_settings_history", None)
         if integrations or (callable(history) and history()):
             return ()
-        return _legacy_broker_profiles(preferences)
+        legacy = _legacy_verified_broker_accounts()
+        if legacy:
+            return tuple(sorted(legacy))
+        return _retained_broker_profiles(_state_root_from_preferences(preferences))
 
     return profiles

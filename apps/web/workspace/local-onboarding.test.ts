@@ -154,6 +154,44 @@ describe("LocalOnboardingPanel", () => {
     expect(html).not.toContain("退出 App");
     expect(html).toContain("本地服务");
   });
+
+  it("shows confirmation for a refreshed legacy install and hides after confirmation", async () => {
+    const client = createQueryClient();
+    client.setQueryData(
+      LOCAL_ONBOARDING_QUERY_KEY,
+      confirmedStatus({
+        connectedAccounts: ["invest", "isa"],
+        canConfirm: true,
+        confirmed: false,
+      }),
+    );
+    const beforeConfirmHtml = renderToStaticMarkup(
+      el(
+        QueryClientProvider,
+        { client },
+        el(LocaleProvider, { children: el(LocalOnboardingPanel, { pending: null }) }),
+      ),
+    );
+    expect(beforeConfirmHtml).toContain('id="local-onboarding"');
+
+    await applyLocalWorkspaceConfirmation(
+      client,
+      confirmedStatus({
+        connectedAccounts: ["invest", "isa"],
+        canConfirm: true,
+        confirmed: true,
+      }),
+    );
+    const afterConfirmHtml = renderToStaticMarkup(
+      el(
+        QueryClientProvider,
+        { client },
+        el(LocaleProvider, { children: el(LocalOnboardingPanel, { pending: null }) }),
+      ),
+    );
+    expect(afterConfirmHtml).toBe("");
+    client.clear();
+  });
 });
 
 describe("localWorkspaceQueryOptions polling", () => {

@@ -69,7 +69,7 @@ from trading_max.research.market import (
     TechnicalResearchBatch,
 )
 
-from .account_selection import ACCOUNT_PROFILES
+from .account_selection import ACCOUNT_PROFILES, SELECTION_KEY
 from .broker_stages import broker_snapshot_key
 from .errors import StageExecutionError
 from .nav_stages import (
@@ -1600,6 +1600,26 @@ class TypedPublishSnapshotStage:
                     if not key.startswith(("account/etfs/", "account/etf_holdings/"))
                 }
             refs_by_key.update({ref.key: ref for ref in new_refs})
+            selection_ref = refs_by_key.get(SELECTION_KEY)
+            if selection_ref is not None:
+                selection_payload = self.artifacts.get_json(selection_ref.artifact_id).payload
+                if (
+                    isinstance(selection_payload, dict)
+                    and "account_fingerprints" in selection_payload
+                ):
+                    cleaned_selection = {
+                        key: value
+                        for key, value in selection_payload.items()
+                        if key != "account_fingerprints"
+                    }
+                    refs_by_key[SELECTION_KEY] = self.artifacts.put_json(
+                        key=SELECTION_KEY,
+                        payload=cleaned_selection,
+                        kind=selection_ref.kind,
+                        as_of=selection_ref.as_of,
+                        producer_version=selection_ref.producer_version,
+                        quality=selection_ref.quality,
+                    ).ref
             exposure = next(
                 (ref for ref in new_refs if ref.key == "account/lookthrough_metrics.json"), None
             )

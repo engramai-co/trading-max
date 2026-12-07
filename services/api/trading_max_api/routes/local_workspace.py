@@ -77,9 +77,11 @@ def _state_binding(request: Request, root: Path) -> dict[str, str]:
 
 
 def _connections(request: Request) -> tuple[list[str], dict[str, str], datetime | None]:
+    settings = app_service(request, "settings")
     return connected_broker_accounts(
         app_service(request, "settings_repository"),
         app_service(request, "credential_store"),
+        deployment_mode=settings.deployment_mode,
     )
 
 
@@ -143,8 +145,7 @@ def _evaluate_workspace(request: Request) -> _WorkspaceSnapshot:
         and full.scope in {"all", "accounts"}
         and full.snapshot_run_id == state.latest_run_id
         and full.started_at
-        and updated_at
-        and full.started_at >= updated_at
+        and (updated_at is None or full.started_at >= updated_at)
         and synced_fingerprints is not None
         and synced_fingerprints == fingerprints
     )
