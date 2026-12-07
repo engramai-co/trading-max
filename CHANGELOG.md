@@ -4,6 +4,19 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.23] - 2026-12-07
+
+### Upgrade
+
+- `deploy/local/upgrade.sh` reads each version's own layout and module name, so it can upgrade across the coming releases that import the API as `trading_max_api` and move the backend into `hub/`, and it can roll back, `--recover` and `--restore-backup` across them. Source installs on 1.97.22 or earlier should run `deploy/local/upgrade.sh v1.97.23` first, then upgrade to later versions. See `deploy/local/README.md`.
+
+### Fixed
+
+- Upgrades stop only this checkout's own API and worker processes. A process from another checkout, or one whose origin cannot be confirmed, blocks the upgrade before anything stops instead of being stopped. Python options such as `-u` or `-X dev` no longer hide a running worker.
+- A failed upgrade restores the previous web build only after checking its build ID, keeps the backup when anything is missing, and puts back a sign-in helper folder that existed before the upgrade, including its links and file permissions.
+- An upgrade interrupted while writing its own progress file can be recovered.
+- The worker no longer hangs when it receives a second stop signal while shutting down.
+
 ## [1.97.22] - 2026-12-07
 
 ### Removed

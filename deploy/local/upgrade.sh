@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+SCRIPT_PATH="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
+SCRIPT_DEFAULT_ROOT=""
+if [[ -d "$SCRIPT_DIR/../.." ]]; then
+  SCRIPT_DEFAULT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
+fi
+APP_ROOT_OVERRIDE="${TRADING_MAX_APP_ROOT:-}"
+APP_ROOT="$SCRIPT_DEFAULT_ROOT"
 
 ACTION="upgrade"
 TARGET_TAG=""
@@ -33,6 +40,21 @@ ONLINE_BACKUP_DIR=""
 BACKUP_DIR=""
 SAVED_RUNTIME_DIR=""
 SAVED_RUNTIME_COMPLETE=0
+PREVIOUS_BACKEND_REL=""
+TARGET_BACKEND_REL=""
+PREVIOUS_PI_NM_SAVED=0
+TARGET_PI_NM_PREEXISTED=1
+TARGET_PI_NM_CREATED=0
+TARGET_PI_NM_STASH_DIR=""
+TARGET_PI_NM_STASHED=0
+TARGET_PI_NM_STASH_SHA256=""
+TARGET_PI_NM_RESTORING=0
+TARGET_PI_NM_RESTORE_TMP_DIR=""
+CURRENT_JOURNAL_PHASE=""
+PREVIOUS_RUNTIME_VERIFIED=0
+PREVIOUS_RUNTIME_SOURCE=""
+PREVIOUS_VERIFIED_COMMIT=""
+PREVIOUS_VERIFIED_WEB_BUILD_ID=""
 SAVED_PLISTS_DIR=""
 QUIESCENT_FINGERPRINT_FILE=""
 QUIESCENT_FINGERPRINT_SHA256=""
@@ -100,7 +122,7 @@ Usage:
   deploy/local/upgrade.sh [--state-root <path>] --restore-backup <backup-dir> [--allow-online-backup]
 
 Upgrade a local Trading Max workstation checkout to a vMAJOR.MINOR.PATCH tag.
-Respects TRADING_MAX_STATE_ROOT and works in both login-service and foreground modes.
+Respects TRADING_MAX_STATE_ROOT and TRADING_MAX_APP_ROOT, and works in both login-service and foreground modes.
 Pass --trust-local-tag only in offline/air-gapped checkouts without a canonical remote.
 Pass --allow-online-backup with --restore-backup only to intentionally choose an earlier pre-stop online backup.
 EOF
@@ -130,6 +152,1096 @@ import sys
 from pathlib import Path
 
 print(Path(sys.argv[1]).expanduser().resolve(strict=False))
+PY
+}
+
+commit_backend_rel() {
+  local commit="${1:-HEAD}"
+  local hub_migs
+  hub_migs="$(git -C "$APP_ROOT" ls-tree --name-only "$commit" -- hub/backend/migrations/ 2>/dev/null || true)"
+  if printf '%s\n' "$hub_migs" | grep -q '\.sql$' \
+    && git -C "$APP_ROOT" cat-file -e "${commit}:hub/backend/src/trading_max/__init__.py" 2>/dev/null; then
+    if [[ "$commit" != "HEAD" ]] || [[ -f "$APP_ROOT/hub/backend/src/trading_max/__init__.py" && ! -L "$APP_ROOT/hub/backend/src/trading_max/__init__.py" ]]; then
+      printf '%s\n' "hub/backend"
+      return 0
+    fi
+  fi
+  printf '%s\n' "backend"
+}
+
+checkout_backend_rel() {
+  commit_backend_rel "HEAD"
+}
+
+cleanup_stale_other_layout_pi() {
+  local active_backend_rel="$1"
+  local cleanup_backend_rel="${2:-}"
+  if [[ -z "$cleanup_backend_rel" || "$cleanup_backend_rel" == "$active_backend_rel" ]]; then
+    return 0
+  fi
+  if [[ "$cleanup_backend_rel" != "backend" && "$cleanup_backend_rel" != "hub/backend" ]]; then
+    return 0
+  fi
+  local py
+  py="$(resolve_python)"
+  "$py" - "$APP_ROOT" "$active_backend_rel" "$cleanup_backend_rel" <<'PY'
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+app_root = Path(sys.argv[1]).resolve(strict=True)
+active_rel = sys.argv[2]
+cleanup_rel = sys.argv[3]
+if cleanup_rel == active_rel or cleanup_rel not in {"backend", "hub/backend"}:
+    raise SystemExit(0)
+
+migs = subprocess.run(
+    ["git", "-C", str(app_root), "ls-tree", "--name-only", "HEAD", "--", f"{cleanup_rel}/migrations/"],
+    capture_output=True,
+    text=True,
+    check=False,
+)
+if migs.returncode != 0 or any(line.strip().endswith(".sql") for line in migs.stdout.splitlines()):
+    raise SystemExit(0)
+
+init_chk = subprocess.run(
+    ["git", "-C", str(app_root), "cat-file", "-e", f"HEAD:{cleanup_rel}/src/trading_max/__init__.py"],
+    capture_output=True,
+    text=True,
+    check=False,
+)
+if init_chk.returncode == 0:
+    raise SystemExit(0)
+
+rel_parts = Path(cleanup_rel).parts + ("src", "trading_max", "synthesis", "_pi", "node_modules")
+cur = app_root
+for part in rel_parts:
+    cur = cur / part
+    if not (cur.exists() or cur.is_symlink()):
+        raise SystemExit(0)
+    if cur.is_symlink():
+        raise SystemExit(0)
+    try:
+        resolved = cur.resolve(strict=True)
+    except OSError:
+        raise SystemExit(0)
+    if resolved != cur or app_root not in resolved.parents:
+        raise SystemExit(0)
+
+if not cur.is_dir():
+    raise SystemExit(0)
+
+shutil.rmtree(cur)
+parent = cur.parent
+while parent != app_root:
+    if parent.is_symlink() or not parent.is_dir():
+        break
+    try:
+        resolved_parent = parent.resolve(strict=True)
+    except OSError:
+        break
+    if resolved_parent != parent or app_root not in resolved_parent.parents:
+        break
+    try:
+        parent.rmdir()
+    except OSError:
+        break
+    parent = parent.parent
+PY
+}
+
+rollback_target_pi_cleanup_rel() {
+  local active_backend_rel="${1:-}"
+  if [[ "$TARGET_PI_NM_PREEXISTED" != "0" || "$TARGET_PI_NM_CREATED" != "1" ]]; then
+    return 0
+  fi
+  if [[ -n "$TARGET_BACKEND_REL" && "$TARGET_BACKEND_REL" != "$active_backend_rel" ]]; then
+    printf '%s\n' "$TARGET_BACKEND_REL"
+  fi
+}
+
+target_pi_nm_stash_pending() {
+  if [[ -z "$TARGET_PI_NM_STASH_DIR" ]]; then
+    [[ "$TARGET_PI_NM_STASHED" == "1" || "$TARGET_PI_NM_RESTORING" == "1" ]]
+    return $?
+  fi
+  if [[ -f "$TARGET_PI_NM_STASH_DIR/restored.ok" && ! -L "$TARGET_PI_NM_STASH_DIR/restored.ok" ]]; then
+    return 1
+  fi
+  if [[ -e "$TARGET_PI_NM_STASH_DIR/node_modules" || -L "$TARGET_PI_NM_STASH_DIR/node_modules" || "$TARGET_PI_NM_STASHED" == "1" || "$TARGET_PI_NM_RESTORING" == "1" ]]; then
+    return 0
+  fi
+  return 1
+}
+
+cleanup_owned_target_pi_restore_tmp_bash() {
+  if [[ -z "$TARGET_PI_NM_RESTORE_TMP_DIR" ]]; then
+    return 0
+  fi
+  local py fp_lib
+  py="$(resolve_python)"
+  fp_lib="$TMP_WORK_DIR/tm_fp_lib.py"
+  _write_fingerprint_lib "$fp_lib"
+  if "$py" - "$APP_ROOT" "$TARGET_BACKEND_REL" "$TX_ID" "$TARGET_PI_NM_STASH_SHA256" "$TARGET_PI_NM_RESTORE_TMP_DIR" "$TMP_WORK_DIR" <<'PY'
+import sys
+from pathlib import Path
+
+fp_lib_dir = sys.argv[6]
+if fp_lib_dir not in sys.path:
+    sys.path.insert(0, fp_lib_dir)
+import tm_fp_lib
+
+ok = tm_fp_lib.cleanup_owned_target_pi_restore_tmp(
+    Path(sys.argv[1]),
+    sys.argv[2],
+    sys.argv[3],
+    sys.argv[4],
+    sys.argv[5],
+)
+raise SystemExit(0 if ok else 1)
+PY
+  then
+    TARGET_PI_NM_RESTORE_TMP_DIR=""
+    return 0
+  fi
+  warn "Refusing to remove unverified target helper restore temp path: $TARGET_PI_NM_RESTORE_TMP_DIR"
+  return 1
+}
+
+stash_preexisting_target_pi_nm() {
+  if [[ "$TARGET_PI_NM_PREEXISTED" != "1" || -z "$TARGET_BACKEND_REL" || "$TARGET_BACKEND_REL" == "$PREVIOUS_BACKEND_REL" ]]; then
+    return 0
+  fi
+  if [[ "$TARGET_BACKEND_REL" != "backend" && "$TARGET_BACKEND_REL" != "hub/backend" ]]; then
+    return 1
+  fi
+  local target_pi_nm="$APP_ROOT/${TARGET_BACKEND_REL}/src/trading_max/synthesis/_pi/node_modules"
+  if [[ ! -e "$target_pi_nm" && ! -L "$target_pi_nm" ]]; then
+    return 0
+  fi
+  local py
+  py="$(resolve_python)"
+  if ! "$py" - "$APP_ROOT" "$TARGET_BACKEND_REL" <<'PY'
+import sys
+from pathlib import Path
+
+app_root = Path(sys.argv[1]).resolve(strict=True)
+target_backend_rel = sys.argv[2]
+parent_parts = Path(target_backend_rel).parts + ("src", "trading_max", "synthesis", "_pi")
+cur = app_root
+for part in parent_parts:
+    cur = cur / part
+    if cur.is_symlink() or not cur.is_dir():
+        raise SystemExit(f"unsafe target helper parent path: {cur}")
+    resolved = cur.resolve(strict=True)
+    if resolved != cur or app_root not in resolved.parents:
+        raise SystemExit(f"target helper parent escapes checkout: {cur}")
+PY
+  then
+    return 1
+  fi
+  local stash_dir="$GIT_DIR/upgrade-target-pi-${TX_ID}"
+  if [[ -L "$stash_dir" ]]; then
+    warn "Refusing symlink target helper stash path: $stash_dir"
+    return 1
+  fi
+  mkdir -p "$stash_dir" || return 1
+  chmod 700 "$stash_dir" || return 1
+  TARGET_PI_NM_STASH_DIR="$stash_dir"
+  TARGET_PI_NM_STASHED=0
+  TARGET_PI_NM_STASH_SHA256=""
+  TARGET_PI_NM_RESTORING=0
+  TARGET_PI_NM_RESTORE_TMP_DIR=""
+  write_journal "building" "" || {
+    TARGET_PI_NM_STASH_DIR=""
+    return 1
+  }
+  local fp_lib="$TMP_WORK_DIR/tm_fp_lib.py"
+  _write_fingerprint_lib "$fp_lib"
+  local script_file="$TMP_WORK_DIR/stash-target-helper.py"
+  cat >"$script_file" <<'PY'
+from __future__ import annotations
+
+import errno
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+fp_lib_dir = sys.argv[5]
+if fp_lib_dir not in sys.path:
+    sys.path.insert(0, fp_lib_dir)
+import tm_fp_lib
+
+app_root = Path(sys.argv[1]).resolve(strict=True)
+target_backend_rel = sys.argv[2]
+stash_dir = Path(sys.argv[3])
+is_macos_host = sys.argv[4] == "1"
+
+if target_backend_rel not in {"backend", "hub/backend"}:
+    raise SystemExit(1)
+if stash_dir.is_symlink() or not stash_dir.is_dir():
+    raise SystemExit(1)
+
+parent_parts = Path(target_backend_rel).parts + ("src", "trading_max", "synthesis", "_pi")
+cur = app_root
+for part in parent_parts:
+    cur = cur / part
+    if cur.is_symlink() or not cur.is_dir():
+        raise SystemExit(f"unsafe target helper parent path: {cur}")
+    resolved = cur.resolve(strict=True)
+    if resolved != cur or app_root not in resolved.parents:
+        raise SystemExit(f"target helper parent escapes checkout: {cur}")
+
+src = cur / "node_modules"
+if not (src.exists() or src.is_symlink()):
+    raise SystemExit(1)
+
+if src.is_symlink():
+    kind = "symlink"
+elif src.is_dir():
+    kind = "dir"
+elif src.is_file():
+    kind = "file"
+else:
+    raise SystemExit(f"unsupported target helper entry type: {src}")
+
+content_entries = tm_fp_lib.collect_entry_identity(src)
+content_sha256 = tm_fp_lib.digest_entry_identity(content_entries)
+
+stash_item = stash_dir / "node_modules"
+partial_item = stash_dir / ".partial-node_modules"
+manifest_path = stash_dir / "manifest.json"
+if stash_item.exists() or stash_item.is_symlink():
+    raise SystemExit(f"stash destination already exists: {stash_item}")
+if partial_item.is_symlink() or partial_item.is_file():
+    partial_item.unlink()
+elif partial_item.is_dir():
+    shutil.rmtree(partial_item)
+
+
+def fsync_dir(path: Path) -> None:
+    try:
+        dfd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+
+
+def write_manifest() -> None:
+    payload = (
+        json.dumps(
+            {
+                "complete": True,
+                "backend_rel": target_backend_rel,
+                "rel_path": f"{target_backend_rel}/src/trading_max/synthesis/_pi/node_modules",
+                "kind": kind,
+                "content_sha256": content_sha256,
+                "entries": content_entries,
+            },
+            indent=2,
+        )
+        + "\n"
+    ).encode("utf-8")
+    tmp = stash_dir / f".manifest.{os.getpid()}.tmp"
+    with tmp.open("wb") as fh:
+        fh.write(payload)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, manifest_path)
+    fsync_dir(stash_dir)
+    fsync_dir(cur)
+
+
+def copy_tree(src_dir: Path, dst_dir: Path) -> None:
+    if is_macos_host and sys.platform == "darwin":
+        res = subprocess.run(
+            ["/bin/cp", "-cRp", str(src_dir), str(dst_dir)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0:
+            return
+        if dst_dir.is_symlink() or dst_dir.is_file():
+            dst_dir.unlink()
+        elif dst_dir.is_dir():
+            shutil.rmtree(dst_dir)
+    shutil.copytree(src_dir, dst_dir, symlinks=True)
+
+
+try:
+    os.rename(src, stash_item)
+except OSError as exc:
+    if exc.errno != errno.EXDEV:
+        raise
+    if kind == "symlink":
+        os.symlink(os.readlink(src), partial_item)
+        shutil.copystat(src, partial_item, follow_symlinks=False)
+    elif kind == "dir":
+        copy_tree(src, partial_item)
+    else:
+        shutil.copy2(src, partial_item, follow_symlinks=False)
+    copied_entries = tm_fp_lib.collect_entry_identity(partial_item)
+    if copied_entries != content_entries or tm_fp_lib.digest_entry_identity(copied_entries) != content_sha256:
+        raise SystemExit(f"stashed target helper copy digest mismatch: {partial_item}")
+    os.rename(partial_item, stash_item)
+    write_manifest()
+    if kind == "dir":
+        shutil.rmtree(src)
+    else:
+        src.unlink()
+    fsync_dir(cur)
+else:
+    write_manifest()
+PY
+  local macos_flag="0"
+  if is_macos; then
+    macos_flag="1"
+  fi
+  if ! run_supervised "stash-target-helper" "$APP_ROOT" "$py" "$script_file" "$APP_ROOT" "$TARGET_BACKEND_REL" "$stash_dir" "$macos_flag" "$TMP_WORK_DIR"; then
+    rm -f "$script_file"
+    return 1
+  fi
+  rm -f "$script_file"
+  local stash_sha=""
+  stash_sha="$("$py" - "$stash_dir/manifest.json" <<'PY' 2>/dev/null || true
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+if p.is_file() and not p.is_symlink():
+    data = json.loads(p.read_text(encoding="utf-8"))
+    print(str(data.get("content_sha256") or "").strip())
+PY
+)"
+  if [[ -z "$stash_sha" ]]; then
+    warn "Saved target helper manifest is missing content_sha256: $stash_dir/manifest.json"
+    return 1
+  fi
+  TARGET_PI_NM_STASH_SHA256="$stash_sha"
+  TARGET_PI_NM_STASHED=1
+  write_journal "building" "" || return 1
+  log "Saved preexisting target helper directory to $TARGET_PI_NM_STASH_DIR"
+  return 0
+}
+
+restore_stashed_target_pi_nm() {
+  if [[ -z "$TARGET_PI_NM_STASH_DIR" ]]; then
+    if [[ "$TARGET_PI_NM_STASHED" == "1" || "$TARGET_PI_NM_RESTORING" == "1" ]]; then
+      warn "Journal records stashed target helper directory, but stash path is missing"
+      return 1
+    fi
+    return 0
+  fi
+  if [[ -L "$TARGET_PI_NM_STASH_DIR" ]]; then
+    warn "Refusing symlink target helper stash path: $TARGET_PI_NM_STASH_DIR"
+    return 1
+  fi
+  if [[ ! -d "$TARGET_PI_NM_STASH_DIR" ]]; then
+    if [[ "$TARGET_PI_NM_STASHED" != "1" && "$TARGET_PI_NM_RESTORING" != "1" ]]; then
+      return 0
+    fi
+    if [[ "$TARGET_PI_NM_RESTORING" != "1" || -z "$TARGET_PI_NM_STASH_SHA256" ]]; then
+      warn "Saved preexisting target helper directory is missing: $TARGET_PI_NM_STASH_DIR"
+      return 1
+    fi
+  fi
+  if [[ -d "$TARGET_PI_NM_STASH_DIR" && -f "$TARGET_PI_NM_STASH_DIR/restored.ok" && ! -L "$TARGET_PI_NM_STASH_DIR/restored.ok" ]]; then
+    if [[ -n "$TARGET_PI_NM_RESTORE_TMP_DIR" ]]; then
+      cleanup_owned_target_pi_restore_tmp_bash || true
+    fi
+    return 0
+  fi
+  local active_backend_rel journal_phase py fp_lib macos_flag
+  active_backend_rel="$(checkout_backend_rel)"
+  journal_phase="${CURRENT_JOURNAL_PHASE:-${RECOVER_PHASE:-rolling_back}}"
+  py="$(resolve_python)"
+  fp_lib="$TMP_WORK_DIR/tm_fp_lib.py"
+  _write_fingerprint_lib "$fp_lib"
+  macos_flag="0"
+  if is_macos; then
+    macos_flag="1"
+  fi
+  local script_file="$TMP_WORK_DIR/restore-target-helper.py"
+  local result_file="$TMP_WORK_DIR/restore-target-helper-result.json"
+  rm -f "$result_file"
+  cat >"$script_file" <<'PY'
+from __future__ import annotations
+
+import errno
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+mode = sys.argv[1]
+app_root = Path(sys.argv[2]).resolve(strict=True)
+git_dir = Path(sys.argv[3]).resolve(strict=True)
+active_backend_rel = sys.argv[4]
+target_backend_rel = sys.argv[5]
+stash_dir = Path(sys.argv[6])
+stashed_recorded = sys.argv[7] == "1"
+restoring_recorded = sys.argv[8] == "1"
+recorded_sha256 = sys.argv[9].strip()
+tx_id = sys.argv[10].strip()
+recorded_restore_tmp_dir = sys.argv[11].strip()
+is_macos_host = sys.argv[12] == "1"
+fp_lib_dir = sys.argv[13]
+result_file = Path(sys.argv[14])
+
+if fp_lib_dir not in sys.path:
+    sys.path.insert(0, fp_lib_dir)
+import tm_fp_lib
+
+if stash_dir.is_symlink():
+    raise SystemExit(1)
+
+restored_marker = stash_dir / "restored.ok"
+if stash_dir.is_dir() and restored_marker.is_file() and not restored_marker.is_symlink():
+    result_file.write_text(
+        json.dumps(
+            {
+                "status": "done",
+                "content_sha256": recorded_sha256,
+                "target_backend_rel": target_backend_rel,
+                "tmp_cleaned": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    raise SystemExit(0)
+
+manifest_path = stash_dir / "manifest.json"
+manifest = {}
+if stash_dir.is_dir() and manifest_path.is_file() and not manifest_path.is_symlink():
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise SystemExit(1)
+
+manifest_backend_rel = str(manifest.get("backend_rel") or "").strip()
+if manifest_backend_rel:
+    if target_backend_rel and manifest_backend_rel != target_backend_rel:
+        raise SystemExit(1)
+    target_backend_rel = manifest_backend_rel
+
+if target_backend_rel not in {"backend", "hub/backend"}:
+    raise SystemExit(1)
+if target_backend_rel == active_backend_rel:
+    raise SystemExit(1)
+
+manifest_sha256 = str(manifest.get("content_sha256") or "").strip()
+if recorded_sha256 and manifest_sha256 and recorded_sha256 != manifest_sha256:
+    raise SystemExit("target helper digest mismatch between journal and manifest")
+expected_sha256 = recorded_sha256 or manifest_sha256
+expected_entries: list[dict[str, object]] | None = None
+if "entries" in manifest:
+    raw_entries = manifest.get("entries")
+    if not isinstance(raw_entries, list):
+        raise SystemExit("invalid target helper identity manifest entries")
+    entries_sha256 = tm_fp_lib.digest_entry_identity(raw_entries)
+    if expected_sha256 and entries_sha256 != expected_sha256:
+        raise SystemExit("target helper identity manifest digest mismatch")
+    expected_sha256 = expected_sha256 or entries_sha256
+    expected_entries = raw_entries
+
+stash_item = stash_dir / "node_modules"
+partial_item = stash_dir / ".partial-node_modules"
+parent_parts = Path(target_backend_rel).parts + ("src", "trading_max", "synthesis", "_pi")
+
+
+def fsync_dir(path: Path) -> None:
+    try:
+        dfd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+
+
+def ensure_stash_dir_exists() -> None:
+    if stash_dir.is_symlink():
+        raise SystemExit(f"refusing symlink stash dir: {stash_dir}")
+    if stash_dir.is_dir():
+        return
+    if stash_dir.exists():
+        raise SystemExit(f"invalid non-directory stash path: {stash_dir}")
+    if stash_dir.parent.resolve(strict=True) != git_dir:
+        raise SystemExit(f"refusing to recreate stash dir outside git dir: {stash_dir}")
+    os.mkdir(stash_dir, 0o700)
+    fsync_dir(stash_dir.parent)
+
+
+def mark_restored() -> None:
+    ensure_stash_dir_exists()
+    if partial_item.is_symlink() or partial_item.is_file():
+        partial_item.unlink()
+    elif partial_item.is_dir():
+        shutil.rmtree(partial_item)
+    tmp = stash_dir / f".restored.{os.getpid()}.tmp"
+    with tmp.open("wb") as fh:
+        fh.write(b"restored\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, restored_marker)
+    fsync_dir(stash_dir)
+
+
+def validate_existing_parent() -> Path | None:
+    cur = app_root
+    for part in parent_parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise SystemExit(f"unsafe symlink in target helper restore path: {cur}")
+        if not cur.exists():
+            return None
+        if not cur.is_dir():
+            raise SystemExit(f"non-directory in target helper restore path: {cur}")
+        resolved = cur.resolve(strict=True)
+        if resolved != cur or app_root not in resolved.parents:
+            raise SystemExit(f"target helper restore parent escapes checkout: {cur}")
+    return cur
+
+
+def ensure_safe_parent() -> Path:
+    cur = app_root
+    for part in parent_parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise SystemExit(f"unsafe symlink in target helper restore path: {cur}")
+        if cur.exists():
+            if not cur.is_dir():
+                raise SystemExit(f"non-directory in target helper restore path: {cur}")
+            resolved = cur.resolve(strict=True)
+            if resolved != cur or app_root not in resolved.parents:
+                raise SystemExit(f"target helper restore parent escapes checkout: {cur}")
+    cur.mkdir(parents=True, exist_ok=True)
+    resolved_parent = cur.resolve(strict=True)
+    if resolved_parent != cur or app_root not in resolved_parent.parents:
+        raise SystemExit(f"target helper restore parent escapes checkout: {cur}")
+    return cur
+
+
+def entry_matches_expected(path: Path, sha_hex: str) -> bool:
+    actual_entries = tm_fp_lib.collect_entry_identity(path)
+    if tm_fp_lib.digest_entry_identity(actual_entries) != sha_hex:
+        return False
+    if expected_entries is not None and actual_entries != expected_entries:
+        return False
+    return True
+
+
+def dst_matches_expected(sha_hex: str) -> bool:
+    if not sha_hex:
+        return False
+    cur = validate_existing_parent()
+    if cur is None:
+        return False
+    dst = cur / "node_modules"
+    if not (dst.exists() or dst.is_symlink()):
+        return False
+    if not dst.is_symlink() and dst.is_dir():
+        resolved_dst = dst.resolve(strict=True)
+        if resolved_dst != dst or app_root not in resolved_dst.parents:
+            raise SystemExit(f"target helper path escapes checkout: {dst}")
+    try:
+        return entry_matches_expected(dst, sha_hex)
+    except OSError:
+        return False
+
+
+def remove_existing_dst(dst: Path) -> None:
+    if dst.is_symlink() or dst.is_file():
+        dst.unlink()
+    elif dst.is_dir():
+        resolved_dst = dst.resolve(strict=True)
+        if resolved_dst != dst or app_root not in resolved_dst.parents:
+            raise SystemExit(f"target helper path escapes checkout: {dst}")
+        shutil.rmtree(dst)
+
+
+def remove_stash_item() -> None:
+    if not stash_dir.is_dir():
+        return
+    if stash_item.is_symlink() or stash_item.is_file():
+        stash_item.unlink()
+    elif stash_item.is_dir():
+        shutil.rmtree(stash_item)
+
+
+def copy_tree(src_dir: Path, dst_dir: Path) -> None:
+    if is_macos_host and sys.platform == "darwin":
+        res = subprocess.run(
+            ["/bin/cp", "-cRp", str(src_dir), str(dst_dir)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0:
+            return
+        if dst_dir.is_symlink() or dst_dir.is_file():
+            dst_dir.unlink()
+        elif dst_dir.is_dir():
+            shutil.rmtree(dst_dir)
+    shutil.copytree(src_dir, dst_dir, symlinks=True)
+
+
+def write_owner_marker(stage_dir: Path, sha_hex: str) -> None:
+    payload = (
+        json.dumps(
+            {
+                "transaction_id": tx_id,
+                "backend_rel": target_backend_rel,
+                "stash_sha256": sha_hex,
+                "dir_name": stage_dir.name,
+            },
+            indent=2,
+        )
+        + "\n"
+    ).encode("utf-8")
+    tmp = stage_dir / f".owner.{os.getpid()}.tmp"
+    with tmp.open("wb") as fh:
+        fh.write(payload)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, stage_dir / ".tm-upgrade-owner.json")
+    fsync_dir(stage_dir)
+
+
+if mode == "prepare":
+    if restoring_recorded and expected_sha256 and dst_matches_expected(expected_sha256):
+        remove_stash_item()
+        tmp_cleaned = tm_fp_lib.cleanup_owned_target_pi_restore_tmp(
+            app_root,
+            target_backend_rel,
+            tx_id,
+            expected_sha256,
+            recorded_restore_tmp_dir,
+        )
+        mark_restored()
+        result_file.write_text(
+            json.dumps(
+                {
+                    "status": "done",
+                    "content_sha256": expected_sha256,
+                    "target_backend_rel": target_backend_rel,
+                    "tmp_cleaned": tmp_cleaned,
+                }
+            ),
+            encoding="utf-8",
+        )
+        raise SystemExit(0)
+
+    if not stash_dir.is_dir() or not (stash_item.exists() or stash_item.is_symlink()):
+        if stashed_recorded or restoring_recorded:
+            raise SystemExit(f"stashed target helper is missing: {stash_item}")
+        tmp_cleaned = tm_fp_lib.cleanup_owned_target_pi_restore_tmp(
+            app_root,
+            target_backend_rel,
+            tx_id,
+            expected_sha256,
+            recorded_restore_tmp_dir,
+        )
+        mark_restored()
+        result_file.write_text(
+            json.dumps(
+                {
+                    "status": "done",
+                    "content_sha256": "",
+                    "target_backend_rel": target_backend_rel,
+                    "tmp_cleaned": tmp_cleaned,
+                }
+            ),
+            encoding="utf-8",
+        )
+        raise SystemExit(0)
+
+    actual_entries = tm_fp_lib.collect_entry_identity(stash_item)
+    actual_sha = tm_fp_lib.digest_entry_identity(actual_entries)
+    if expected_sha256 and actual_sha != expected_sha256:
+        raise SystemExit(f"stashed target helper digest mismatch: {stash_item}")
+    if expected_entries is not None and actual_entries != expected_entries:
+        raise SystemExit(f"stashed target helper identity mismatch: {stash_item}")
+    result_file.write_text(
+        json.dumps(
+            {
+                "status": "ready",
+                "content_sha256": actual_sha,
+                "target_backend_rel": target_backend_rel,
+                "tmp_cleaned": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+    raise SystemExit(0)
+
+if mode == "rename":
+    if not stash_dir.is_dir() or not (stash_item.exists() or stash_item.is_symlink()):
+        raise SystemExit(f"stashed target helper is missing: {stash_item}")
+    tm_fp_lib.cleanup_owned_target_pi_restore_tmp(
+        app_root,
+        target_backend_rel,
+        tx_id,
+        expected_sha256,
+        recorded_restore_tmp_dir,
+    )
+    cur = ensure_safe_parent()
+    dst = cur / "node_modules"
+    remove_existing_dst(dst)
+    try:
+        os.rename(stash_item, dst)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        result_file.write_text(
+            json.dumps({"status": "exdev", "parent_dir": str(cur)}),
+            encoding="utf-8",
+        )
+        raise SystemExit(0)
+    fsync_dir(cur)
+    mark_restored()
+    result_file.write_text(json.dumps({"status": "done"}), encoding="utf-8")
+    raise SystemExit(0)
+
+if mode == "cross_device":
+    if not expected_sha256 or not recorded_restore_tmp_dir or not tx_id:
+        raise SystemExit("missing required cross-device restore metadata")
+    if not stash_dir.is_dir() or not (stash_item.exists() or stash_item.is_symlink()):
+        raise SystemExit(f"stashed target helper is missing: {stash_item}")
+    cur = ensure_safe_parent()
+    stage_dir = Path(recorded_restore_tmp_dir)
+    expected_prefix = f".tm-upgrade-restore-{tx_id}-"
+    if stage_dir.parent.resolve(strict=True) != cur or not stage_dir.name.startswith(expected_prefix):
+        raise SystemExit(f"invalid cross-device restore temp dir: {stage_dir}")
+    os.mkdir(stage_dir, 0o700)
+    write_owner_marker(stage_dir, expected_sha256)
+    fsync_dir(cur)
+    staged_item = stage_dir / "node_modules"
+    dst = cur / "node_modules"
+    try:
+        if stash_item.is_symlink():
+            os.symlink(os.readlink(stash_item), staged_item)
+            shutil.copystat(stash_item, staged_item, follow_symlinks=False)
+        elif stash_item.is_dir():
+            copy_tree(stash_item, staged_item)
+        elif stash_item.is_file():
+            shutil.copy2(stash_item, staged_item, follow_symlinks=False)
+        else:
+            raise SystemExit(f"unsupported stashed target helper entry type: {stash_item}")
+        if not entry_matches_expected(staged_item, expected_sha256):
+            raise SystemExit(f"cross-device staged target helper digest mismatch: {staged_item}")
+        remove_existing_dst(dst)
+        os.rename(staged_item, dst)
+        fsync_dir(cur)
+    except BaseException:
+        if not dst_matches_expected(expected_sha256):
+            tm_fp_lib.cleanup_owned_target_pi_restore_tmp(
+                app_root,
+                target_backend_rel,
+                tx_id,
+                expected_sha256,
+                str(stage_dir),
+            )
+        raise
+    remove_stash_item()
+    tm_fp_lib.cleanup_owned_target_pi_restore_tmp(
+        app_root,
+        target_backend_rel,
+        tx_id,
+        expected_sha256,
+        str(stage_dir),
+    )
+    mark_restored()
+    result_file.write_text(json.dumps({"status": "done"}), encoding="utf-8")
+    raise SystemExit(0)
+
+raise SystemExit(f"unsupported restore target helper mode: {mode}")
+PY
+  if ! run_supervised "restore-target-helper-prepare" "$APP_ROOT" "$py" "$script_file" "prepare" \
+    "$APP_ROOT" "$GIT_DIR" "$active_backend_rel" "$TARGET_BACKEND_REL" "$TARGET_PI_NM_STASH_DIR" \
+    "$TARGET_PI_NM_STASHED" "$TARGET_PI_NM_RESTORING" "$TARGET_PI_NM_STASH_SHA256" "$TX_ID" \
+    "$TARGET_PI_NM_RESTORE_TMP_DIR" "$macos_flag" "$TMP_WORK_DIR" "$result_file"; then
+    rm -f "$script_file" "$result_file"
+    return 1
+  fi
+  local prep_json prep_status prep_sha prep_rel prep_tmp_cleaned
+  prep_json="$(cat "$result_file")"
+  prep_status="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("status",""))' "$prep_json")"
+  prep_sha="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("content_sha256",""))' "$prep_json")"
+  prep_rel="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_backend_rel",""))' "$prep_json")"
+  prep_tmp_cleaned="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("tmp_cleaned") else "0")' "$prep_json")"
+  if [[ -n "$prep_rel" && -z "$TARGET_BACKEND_REL" ]]; then
+    TARGET_BACKEND_REL="$prep_rel"
+  fi
+  if [[ "$prep_status" == "done" ]]; then
+    if [[ "$prep_tmp_cleaned" == "1" ]]; then
+      TARGET_PI_NM_RESTORE_TMP_DIR=""
+    fi
+    rm -f "$script_file" "$result_file"
+    log "Restored preexisting target helper directory from $TARGET_PI_NM_STASH_DIR"
+    return 0
+  fi
+  if [[ "$prep_status" != "ready" || -z "$prep_sha" ]]; then
+    rm -f "$script_file" "$result_file"
+    return 1
+  fi
+  TARGET_PI_NM_STASH_SHA256="$prep_sha"
+  TARGET_PI_NM_RESTORING=1
+  if ! write_journal "$journal_phase" ""; then
+    rm -f "$script_file" "$result_file"
+    return 1
+  fi
+  rm -f "$result_file"
+  if ! run_supervised "restore-target-helper" "$APP_ROOT" "$py" "$script_file" "rename" \
+    "$APP_ROOT" "$GIT_DIR" "$active_backend_rel" "$prep_rel" "$TARGET_PI_NM_STASH_DIR" \
+    "$TARGET_PI_NM_STASHED" "$TARGET_PI_NM_RESTORING" "$TARGET_PI_NM_STASH_SHA256" "$TX_ID" \
+    "$TARGET_PI_NM_RESTORE_TMP_DIR" "$macos_flag" "$TMP_WORK_DIR" "$result_file"; then
+    rm -f "$script_file" "$result_file"
+    return 1
+  fi
+  local rename_json rename_status parent_dir
+  rename_json="$(cat "$result_file")"
+  rename_status="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("status",""))' "$rename_json")"
+  if [[ "$rename_status" == "done" ]]; then
+    TARGET_PI_NM_RESTORE_TMP_DIR=""
+    rm -f "$script_file" "$result_file"
+    log "Restored preexisting target helper directory from $TARGET_PI_NM_STASH_DIR"
+    return 0
+  fi
+  if [[ "$rename_status" != "exdev" ]]; then
+    rm -f "$script_file" "$result_file"
+    return 1
+  fi
+  parent_dir="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("parent_dir",""))' "$rename_json")"
+  local stage_dir=""
+  stage_dir="$("$py" - "$parent_dir" "$TX_ID" <<'PY'
+import secrets
+import sys
+from pathlib import Path
+
+parent = Path(sys.argv[1])
+tx_id = sys.argv[2]
+for _ in range(64):
+    cand = parent / f".tm-upgrade-restore-{tx_id}-{secrets.token_hex(8)}"
+    if not (cand.exists() or cand.is_symlink()):
+        print(str(cand))
+        raise SystemExit(0)
+raise SystemExit("failed to allocate unique cross-device restore temp dir")
+PY
+)" || {
+    rm -f "$script_file" "$result_file"
+    return 1
+  }
+  TARGET_PI_NM_RESTORE_TMP_DIR="$stage_dir"
+  if ! write_journal "$journal_phase" ""; then
+    rm -f "$script_file" "$result_file"
+    return 1
+  fi
+  rm -f "$result_file"
+  if ! run_supervised "restore-target-helper-cross-device" "$APP_ROOT" "$py" "$script_file" "cross_device" \
+    "$APP_ROOT" "$GIT_DIR" "$active_backend_rel" "$prep_rel" "$TARGET_PI_NM_STASH_DIR" \
+    "$TARGET_PI_NM_STASHED" "$TARGET_PI_NM_RESTORING" "$TARGET_PI_NM_STASH_SHA256" "$TX_ID" \
+    "$TARGET_PI_NM_RESTORE_TMP_DIR" "$macos_flag" "$TMP_WORK_DIR" "$result_file"; then
+    rm -f "$script_file" "$result_file"
+    return 1
+  fi
+  TARGET_PI_NM_RESTORE_TMP_DIR=""
+  rm -f "$script_file" "$result_file"
+  log "Restored preexisting target helper directory from $TARGET_PI_NM_STASH_DIR"
+  return 0
+}
+
+verify_checkout_runtime_for_commit() {
+  local expected_commit="$1"
+  local saved_dir="${2:-}"
+  local runtime_source="${3:-}"
+  local expected_web_build_id="${4:-}"
+  if [[ -z "$expected_commit" ]]; then
+    return 1
+  fi
+  local py
+  py="$(resolve_python)"
+  "$py" - "$APP_ROOT" "$expected_commit" "$saved_dir" "$runtime_source" "$expected_web_build_id" <<'PY'
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+app_root = Path(sys.argv[1]).resolve(strict=True)
+expected_commit = sys.argv[2].strip()
+saved_dir = Path(sys.argv[3]) if sys.argv[3].strip() else None
+runtime_source = sys.argv[4].strip()
+expected_web_build_id = sys.argv[5].strip()
+
+head_res = subprocess.run(
+    ["git", "-C", str(app_root), "rev-parse", "HEAD"],
+    capture_output=True,
+    text=True,
+    check=False,
+)
+if head_res.returncode != 0 or head_res.stdout.strip() != expected_commit:
+    raise SystemExit(1)
+
+def commit_backend_rel(root: Path, commit: str) -> str:
+    migs = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "--name-only", commit, "--", "hub/backend/migrations/"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    init_chk = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "-e", f"{commit}:hub/backend/src/trading_max/__init__.py"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if (
+        migs.returncode == 0
+        and any(line.strip().endswith(".sql") for line in migs.stdout.splitlines())
+        and init_chk.returncode == 0
+    ):
+        return "hub/backend"
+    return "backend"
+
+backend_rel = commit_backend_rel(app_root, expected_commit)
+tm_init = app_root / backend_rel / "src/trading_max/__init__.py"
+if tm_init.is_symlink() or not tm_init.is_file():
+    raise SystemExit(1)
+
+build_id_path = app_root / "apps/web/.next/BUILD_ID"
+server_js_path = app_root / "apps/web/.next/standalone/server.js"
+pi_marker_path = app_root / backend_rel / "src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json"
+venv_python = app_root / ".venv/bin/python"
+
+if build_id_path.is_symlink() or not build_id_path.is_file():
+    raise SystemExit(1)
+build_id_val = build_id_path.read_text(encoding="utf-8").strip()
+if not build_id_val:
+    raise SystemExit(1)
+if server_js_path.is_symlink() or not server_js_path.is_file():
+    raise SystemExit(1)
+if pi_marker_path.is_symlink() or not pi_marker_path.is_file():
+    raise SystemExit(1)
+if not venv_python.exists() or not os.access(venv_python, os.X_OK):
+    raise SystemExit(1)
+
+bid_verified = False
+
+build_info_path = app_root / ".build-info.json"
+if build_info_path.exists() or build_info_path.is_symlink():
+    if build_info_path.is_symlink() or not build_info_path.is_file():
+        raise SystemExit(1)
+    try:
+        binfo = json.loads(build_info_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit(1)
+    if not isinstance(binfo, dict):
+        raise SystemExit(1)
+    recorded_commit = str(binfo.get("git_commit") or "").strip()
+    if recorded_commit and recorded_commit != expected_commit:
+        raise SystemExit(1)
+    if runtime_source == "rebuilt" and recorded_commit != expected_commit:
+        raise SystemExit(1)
+    recorded_bid = str(binfo.get("web_build_id") or "").strip()
+    if recorded_bid:
+        if recorded_bid != build_id_val:
+            raise SystemExit(1)
+        if recorded_commit == expected_commit:
+            bid_verified = True
+    elif runtime_source == "rebuilt":
+        raise SystemExit(1)
+elif runtime_source == "rebuilt":
+    raise SystemExit(1)
+
+if expected_web_build_id:
+    if build_id_val != expected_web_build_id:
+        raise SystemExit(1)
+    bid_verified = True
+
+if runtime_source != "rebuilt" and saved_dir is not None and not saved_dir.is_symlink() and (saved_dir / "manifest.json").is_file():
+    try:
+        smanifest = json.loads((saved_dir / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit(1)
+    if not isinstance(smanifest, dict):
+        raise SystemExit(1)
+    if smanifest.get("complete"):
+        saved_map = smanifest.get("saved") or {}
+        if saved_map.get("apps/web/node_modules") and not (app_root / "apps/web/node_modules").is_dir():
+            raise SystemExit(1)
+        saved_bid_path = saved_dir / "apps/web/.next/BUILD_ID"
+        if saved_bid_path.is_symlink() or not saved_bid_path.is_file():
+            raise SystemExit(1)
+        saved_bid_val = saved_bid_path.read_text(encoding="utf-8").strip()
+        if not saved_bid_val or saved_bid_val != build_id_val:
+            raise SystemExit(1)
+        manifest_bid = str(smanifest.get("web_build_id") or "").strip()
+        if manifest_bid and manifest_bid != saved_bid_val:
+            raise SystemExit(1)
+        bid_verified = True
+
+if not bid_verified:
+    raise SystemExit(1)
+
+run_api = subprocess.run(
+    ["git", "-C", str(app_root), "show", f"{expected_commit}:deploy/local/run-api.sh"],
+    capture_output=True,
+    text=True,
+    check=False,
+)
+api_mod = ""
+if run_api.returncode == 0:
+    if re.search(r"(?:^|\s)-m\s+services\.api\.trading_max_api(?:\s|$)", run_api.stdout):
+        api_mod = "services.api.trading_max_api"
+    elif re.search(r"(?:^|\s)-m\s+trading_max_api(?:\s|$)", run_api.stdout):
+        api_mod = "trading_max_api"
+
+probe_env = os.environ.copy()
+probe_env.pop("PYTHONPATH", None)
+probe_code = (
+    "import importlib, sys\n"
+    "from pathlib import Path\n"
+    "app_root = Path(sys.argv[1]).resolve()\n"
+    "expected_src = (app_root / sys.argv[2] / 'src').resolve()\n"
+    "api_mod = sys.argv[3]\n"
+    "import trading_max\n"
+    "tm_file = Path(trading_max.__file__).resolve()\n"
+    "if expected_src not in tm_file.parents:\n"
+    "    raise SystemExit(1)\n"
+    "if api_mod:\n"
+    "    mod = importlib.import_module(api_mod)\n"
+    "    mod_file = Path(mod.__file__).resolve()\n"
+    "    if app_root not in mod_file.parents:\n"
+    "        raise SystemExit(1)\n"
+)
+probe = subprocess.run(
+    [str(venv_python), "-c", probe_code, str(app_root), backend_rel, api_mod],
+    cwd=str(app_root),
+    env=probe_env,
+    capture_output=True,
+    text=True,
+    check=False,
+)
+if probe.returncode != 0:
+    raise SystemExit(1)
 PY
 }
 
@@ -969,6 +2081,11 @@ write_journal() {
   local py
   py="$(resolve_python)"
   local active_pgids_file="${TMP_WORK_DIR:+$TMP_WORK_DIR/active-pgids.json}"
+  local state_journal_arg="$STATE_JOURNAL_FILE"
+  if [[ "$phase" == "restoring" && ! -d "$STATE_ROOT" ]]; then
+    state_journal_arg=""
+  fi
+  local py_rc=0
   "$py" - "$phase" "$last_error" "$TX_ID" "$TX_TOKEN" "$TX_STARTED_EPOCH" \
     "$APP_ROOT" "$STATE_ROOT" "$MODE" "$LOADED_SERVICES" "$SAVED_PLISTS_DIR" \
     "$PREVIOUS_COMMIT" "$PREVIOUS_BRANCH" "$PREVIOUS_TAG" "$PREVIOUS_LABEL" "$CURRENT_VERSION" \
@@ -976,9 +2093,14 @@ write_journal() {
     "$SAVED_RUNTIME_DIR" "$SAVED_RUNTIME_COMPLETE" "$SETUP_ENTERED" "$SETUP_SUCCEEDED" \
     "$CANDIDATE_WRITERS_STARTED" "$FOREGROUND_WAS_RUNNING" "$QUIESCENT_FINGERPRINT_FILE" \
     "$PREVIOUS_MIGRATIONS_FILE" "$ACTIVE_SUBPROCESSES_JSON" \
-    "$CHECKOUT_JOURNAL_FILE" "$STATE_JOURNAL_FILE" \
+    "$CHECKOUT_JOURNAL_FILE" "$state_journal_arg" \
     "$QUIESCENT_FINGERPRINT_SHA256" "$ONLINE_FINGERPRINT_FILE" "$ONLINE_FINGERPRINT_SHA256" \
-    "$RESTORE_SWAP_JSON" "$LAST_RESTORED_SWAP_ID" "$active_pgids_file" <<'PY'
+    "$RESTORE_SWAP_JSON" "$LAST_RESTORED_SWAP_ID" "$active_pgids_file" \
+    "$PREVIOUS_BACKEND_REL" "$TARGET_BACKEND_REL" "$PREVIOUS_PI_NM_SAVED" "$PREVIOUS_RUNTIME_VERIFIED" \
+    "$TARGET_PI_NM_PREEXISTED" "$TARGET_PI_NM_CREATED" "$PREVIOUS_RUNTIME_SOURCE" \
+    "$PREVIOUS_VERIFIED_COMMIT" "$PREVIOUS_VERIFIED_WEB_BUILD_ID" \
+    "$TARGET_PI_NM_STASH_DIR" "$TARGET_PI_NM_STASHED" \
+    "$TARGET_PI_NM_STASH_SHA256" "$TARGET_PI_NM_RESTORING" "$TARGET_PI_NM_RESTORE_TMP_DIR" <<'PY' || py_rc=$?
 from __future__ import annotations
 
 import json
@@ -1025,7 +2147,21 @@ from pathlib import Path
     restore_swap_json,
     last_restored_swap_id,
     active_pgids_path_str,
-) = sys.argv[1:38]
+    prev_backend_rel,
+    target_backend_rel,
+    prev_pi_nm_saved,
+    prev_runtime_verified,
+    target_pi_nm_preexisted,
+    target_pi_nm_created,
+    prev_runtime_source,
+    prev_verified_commit,
+    prev_verified_web_build_id,
+    target_pi_nm_stash_dir,
+    target_pi_nm_stashed,
+    target_pi_nm_stash_sha256,
+    target_pi_nm_restoring,
+    target_pi_nm_restore_tmp_dir,
+) = sys.argv[1:52]
 
 try:
     active_subprocesses = json.loads(active_subprocesses_json or "[]")
@@ -1081,6 +2217,20 @@ payload = {
     "backup_dir": backup_dir,
     "saved_runtime_dir": saved_runtime_dir,
     "saved_runtime_complete": saved_runtime_complete == "1",
+    "previous_backend_rel": prev_backend_rel or None,
+    "target_backend_rel": target_backend_rel or None,
+    "previous_pi_nm_saved": prev_pi_nm_saved == "1",
+    "target_pi_nm_preexisted": target_pi_nm_preexisted != "0",
+    "target_pi_nm_created": target_pi_nm_created == "1",
+    "target_pi_nm_stash_dir": target_pi_nm_stash_dir,
+    "target_pi_nm_stashed": target_pi_nm_stashed == "1",
+    "target_pi_nm_stash_sha256": target_pi_nm_stash_sha256 or "",
+    "target_pi_nm_restoring": target_pi_nm_restoring == "1",
+    "target_pi_nm_restore_tmp_dir": target_pi_nm_restore_tmp_dir or "",
+    "previous_runtime_verified": prev_runtime_verified == "1",
+    "previous_runtime_source": prev_runtime_source or None,
+    "previous_verified_commit": prev_verified_commit or None,
+    "previous_verified_web_build_id": prev_verified_web_build_id or None,
     "setup_entered": setup_entered == "1",
     "setup_succeeded": setup_succeeded == "1",
     "candidate_writers_started": candidate_writers_started == "1",
@@ -1116,6 +2266,11 @@ for dest_str in (checkout_journal, state_journal):
     except OSError:
         pass
 PY
+  if [[ "$py_rc" -ne 0 ]]; then
+    return "$py_rc"
+  fi
+  CURRENT_JOURNAL_PHASE="$phase"
+  return 0
 }
 
 cleanup_transaction_artifacts() {
@@ -1130,6 +2285,18 @@ cleanup_transaction_artifacts() {
     rm -rf "$SAVED_PLISTS_DIR" || warn "Failed to remove temporary saved plists $SAVED_PLISTS_DIR (re-run --recover to retry cleanup)"
     if [[ ! -e "$SAVED_PLISTS_DIR" ]]; then
       SAVED_PLISTS_DIR=""
+    fi
+  fi
+  if [[ -n "$TARGET_PI_NM_RESTORE_TMP_DIR" ]]; then
+    cleanup_owned_target_pi_restore_tmp_bash || true
+  fi
+  if [[ -n "$TARGET_PI_NM_STASH_DIR" && ! -L "$TARGET_PI_NM_STASH_DIR" && -d "$TARGET_PI_NM_STASH_DIR" ]]; then
+    rm -rf "$TARGET_PI_NM_STASH_DIR" || warn "Failed to remove temporary target helper backup $TARGET_PI_NM_STASH_DIR (re-run --recover to retry cleanup)"
+    if [[ ! -e "$TARGET_PI_NM_STASH_DIR" ]]; then
+      TARGET_PI_NM_STASH_DIR=""
+      TARGET_PI_NM_STASHED=0
+      TARGET_PI_NM_STASH_SHA256=""
+      TARGET_PI_NM_RESTORING=0
     fi
   fi
   if [[ -n "$QUIESCENT_FINGERPRINT_FILE" && -f "$QUIESCENT_FINGERPRINT_FILE" ]]; then
@@ -1148,8 +2315,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+import shutil
 import sqlite3
 import stat
+import subprocess
 import sys
 from contextlib import closing
 from pathlib import Path
@@ -1157,6 +2327,7 @@ from pathlib import Path
 SQLITE_MAGIC = b"SQLite format 3\x00"
 SQLITE_SUFFIXES = {".db", ".sqlite", ".sqlite3"}
 CHUNK_SIZE = 65536
+INTERRUPTED_JOURNAL_TMP_RE = re.compile(r"^\.upgrade-journal\.json\.[1-9][0-9]*\.tmp\Z")
 
 TRANSIENT_REL_PATHS = {
     Path("runtime/start.pid"),
@@ -1185,6 +2356,19 @@ def is_transient(rel_path: Path) -> bool:
     if len(rel_path.parts) >= 2 and rel_path.parts[0] == "runtime" and rel_path.parts[1] == ".start.init.lock":
         return True
     return False
+
+
+def is_interrupted_journal_tmp(root_dir: Path, rel_path: Path) -> bool:
+    if len(rel_path.parts) != 2 or rel_path.parts[0] != "runtime":
+        return False
+    if INTERRUPTED_JOURNAL_TMP_RE.match(rel_path.name) is None:
+        return False
+    try:
+        parent_st = os.lstat(root_dir / "runtime")
+        st = os.lstat(root_dir / rel_path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(parent_st.st_mode) and stat.S_ISREG(st.st_mode)
 
 
 def is_ephemeral_for_fingerprint(rel_path: Path) -> bool:
@@ -1233,6 +2417,156 @@ def _feed_bytes(h: hashlib._Hash, tag: bytes, data: bytes) -> None:
         mv = memoryview(data)
         for off in range(0, len(mv), CHUNK_SIZE):
             h.update(mv[off : off + CHUNK_SIZE])
+
+
+def _identity_record(rel_path: str, path: Path, st: os.stat_result) -> dict[str, object]:
+    mode = f"{stat.S_IMODE(st.st_mode):04o}"
+    if stat.S_ISLNK(st.st_mode):
+        return {
+            "path": rel_path,
+            "type": "symlink",
+            "mode": mode,
+            "target": os.readlink(path),
+        }
+    if stat.S_ISREG(st.st_mode):
+        return {
+            "path": rel_path,
+            "type": "file",
+            "mode": mode,
+            "size": st.st_size,
+            "sha256": sha256_file(path),
+        }
+    if stat.S_ISDIR(st.st_mode):
+        return {
+            "path": rel_path,
+            "type": "dir",
+            "mode": mode,
+        }
+    raise SystemExit(f"unsupported target helper entry type: {path}")
+
+
+def collect_entry_identity(root: Path) -> list[dict[str, object]]:
+    root_st = os.lstat(root)
+    entries: list[dict[str, object]] = [_identity_record(".", root, root_st)]
+    if not stat.S_ISDIR(root_st.st_mode):
+        return entries
+    stack: list[tuple[Path, str]] = [(root, "")]
+    while stack:
+        cur_dir, rel_prefix = stack.pop()
+        for name in sorted(os.listdir(cur_dir)):
+            child = cur_dir / name
+            rel_path = f"{rel_prefix}/{name}" if rel_prefix else name
+            child_st = os.lstat(child)
+            entries.append(_identity_record(rel_path, child, child_st))
+            if stat.S_ISDIR(child_st.st_mode):
+                stack.append((child, rel_path))
+    entries[1:] = sorted(entries[1:], key=lambda item: os.fsencode(str(item["path"])))
+    return entries
+
+
+def digest_entry_identity(entries: list[dict[str, object]]) -> str:
+    h = hashlib.sha256()
+    _feed_bytes(h, b"V", b"identity-manifest-v1")
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise SystemExit("invalid target helper identity entry")
+        rel_path = entry.get("path")
+        kind = entry.get("type")
+        mode = entry.get("mode")
+        if not isinstance(rel_path, str) or not isinstance(kind, str) or not isinstance(mode, str):
+            raise SystemExit("invalid target helper identity entry fields")
+        _feed_bytes(h, b"P", os.fsencode(rel_path))
+        _feed_bytes(h, b"K", kind.encode("ascii"))
+        _feed_bytes(h, b"M", mode.encode("ascii"))
+        if kind == "file":
+            size = entry.get("size")
+            file_sha = entry.get("sha256")
+            if not isinstance(size, int) or isinstance(size, bool) or not isinstance(file_sha, str):
+                raise SystemExit("invalid target helper file identity entry")
+            _feed_bytes(h, b"S", str(size).encode("ascii"))
+            _feed_bytes(h, b"H", file_sha.encode("ascii"))
+        elif kind == "symlink":
+            target = entry.get("target")
+            if not isinstance(target, str):
+                raise SystemExit("invalid target helper symlink identity entry")
+            _feed_bytes(h, b"T", os.fsencode(target))
+        elif kind == "dir":
+            pass
+        else:
+            raise SystemExit(f"unsupported target helper identity type: {kind}")
+    return h.hexdigest()
+
+
+def compute_entry_digest(root: Path) -> str:
+    return digest_entry_identity(collect_entry_identity(root))
+
+
+def cleanup_owned_target_pi_restore_tmp(
+    app_root: Path,
+    target_backend_rel: str,
+    tx_id: str,
+    expected_sha256: str,
+    recorded_tmp_dir: str,
+) -> bool:
+    if not recorded_tmp_dir:
+        return True
+    tmp_path = Path(recorded_tmp_dir)
+    if not (tmp_path.exists() or tmp_path.is_symlink()):
+        return True
+    if not tx_id or target_backend_rel not in {"backend", "hub/backend"}:
+        return False
+    try:
+        resolved_root = app_root.resolve(strict=True)
+    except OSError:
+        return False
+    parent_parts = Path(target_backend_rel).parts + ("src", "trading_max", "synthesis", "_pi")
+    cur = resolved_root
+    for part in parent_parts:
+        cur = cur / part
+        if cur.is_symlink() or not cur.is_dir():
+            return False
+        resolved_cur = cur.resolve(strict=True)
+        if resolved_cur != cur or resolved_root not in resolved_cur.parents:
+            return False
+    if tmp_path.is_symlink() or not tmp_path.is_dir():
+        return False
+    try:
+        if tmp_path.parent.resolve(strict=True) != cur:
+            return False
+        resolved_tmp = tmp_path.resolve(strict=True)
+    except OSError:
+        return False
+    if resolved_tmp != cur / tmp_path.name or resolved_root not in resolved_tmp.parents:
+        return False
+    if not tmp_path.name.startswith(f".tm-upgrade-restore-{tx_id}-"):
+        return False
+    owner_path = resolved_tmp / ".tm-upgrade-owner.json"
+    if owner_path.is_symlink() or not owner_path.is_file():
+        return False
+    try:
+        owner = json.loads(owner_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(owner, dict):
+        return False
+    if owner.get("transaction_id") != tx_id:
+        return False
+    if owner.get("backend_rel") != target_backend_rel:
+        return False
+    if owner.get("dir_name") != tmp_path.name:
+        return False
+    if expected_sha256 and owner.get("stash_sha256") != expected_sha256:
+        return False
+    shutil.rmtree(resolved_tmp)
+    try:
+        dfd = os.open(cur, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+    return True
 
 
 def _feed_cell(h: hashlib._Hash, val: object) -> None:
@@ -1298,14 +2632,59 @@ def hash_sqlite_tables(conn: sqlite3.Connection) -> dict[str, str]:
     return hashes
 
 
+def checkout_backend_rel(app_root: Path) -> str:
+    migs = subprocess.run(
+        ["git", "-C", str(app_root), "ls-tree", "--name-only", "HEAD", "--", "hub/backend/migrations/"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    init_chk = subprocess.run(
+        ["git", "-C", str(app_root), "cat-file", "-e", "HEAD:hub/backend/src/trading_max/__init__.py"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    hub_init = app_root / "hub/backend/src/trading_max/__init__.py"
+    if (
+        migs.returncode == 0
+        and any(item.strip().endswith(".sql") for item in migs.stdout.splitlines())
+        and init_chk.returncode == 0
+        and hub_init.is_file()
+        and not hub_init.is_symlink()
+    ):
+        return "hub/backend"
+    return "backend"
+
+
+def commit_migrations(app_root: Path, commit: str) -> set[str]:
+    for rel in ("hub/backend/migrations/", "backend/migrations/"):
+        files = subprocess.check_output(
+            ["git", "-C", str(app_root), "ls-tree", "--name-only", commit, "--", rel],
+            text=True,
+        ).splitlines()
+        migs = {Path(item).name for item in files if item.strip().endswith(".sql")}
+        if migs:
+            return migs
+    return set()
+
+
 def verify_snapshot_readonly(root_dir: Path, app_root: Path, env_values: dict[str, str]) -> None:
     """Verify latest.json, snapshot manifest, and referenced artifacts without creating .publication.lock."""
     latest_path = root_dir / "latest.json"
     if not latest_path.is_file():
         return
-    backend_src = str(app_root / "backend/src")
-    if backend_src not in sys.path:
-        sys.path.insert(0, backend_src)
+    backend_rel = checkout_backend_rel(app_root)
+    for candidate in (
+        app_root / backend_rel / "src",
+        app_root / "hub/backend/src",
+        app_root / "backend/src",
+    ):
+        if (candidate / "trading_max" / "__init__.py").is_file():
+            backend_src = str(candidate)
+            if backend_src not in sys.path:
+                sys.path.insert(0, backend_src)
+            break
     from trading_max.domain import SnapshotManifest
     from trading_max.infrastructure import ContentAddressedArtifactStore, compressed_json
 
@@ -1581,23 +2960,76 @@ PY
   fi
 }
 
+is_trading_max_checkout_root() {
+  local dir="$1"
+  [[ -d "$dir" && -f "$dir/pyproject.toml" && -f "$dir/VERSION" && -d "$dir/deploy/local" ]] || return 1
+  grep -Eq '^[[:space:]]*name[[:space:]]*=[[:space:]]*"trading-max"[[:space:]]*$' "$dir/pyproject.toml" || return 1
+  if [[ -f "$dir/hub/backend/src/trading_max/__init__.py" && -d "$dir/hub/backend/migrations" ]]; then
+    return 0
+  fi
+  if [[ -f "$dir/backend/src/trading_max/__init__.py" && -d "$dir/backend/migrations" ]]; then
+    return 0
+  fi
+  return 1
+}
+
 check_checkout_root() {
   if ! command -v git >/dev/null 2>&1; then
     die 65 "git is required"
   fi
-  local top_level
-  if ! top_level="$(git -C "$APP_ROOT" rev-parse --show-toplevel 2>/dev/null)"; then
-    die 65 "not a Git checkout: $APP_ROOT"
+  local in_checkout_root=""
+  local script_git_top=""
+  if script_git_top="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null)"; then
+    script_git_top="$(cd "$script_git_top" && pwd -P)"
+    if [[ "$SCRIPT_PATH" == "$script_git_top/deploy/local/upgrade.sh" ]] && is_trading_max_checkout_root "$script_git_top"; then
+      in_checkout_root="$script_git_top"
+    fi
   fi
-  if [[ "$(resolve_abs_path "$top_level")" != "$(resolve_abs_path "$APP_ROOT")" ]]; then
-    die 65 "run upgrade.sh from the repository root checkout: $top_level"
+
+  local top_level=""
+  if [[ -n "$APP_ROOT_OVERRIDE" ]]; then
+    if [[ ! -d "$APP_ROOT_OVERRIDE" ]]; then
+      die 65 "TRADING_MAX_APP_ROOT is not a directory: $APP_ROOT_OVERRIDE"
+    fi
+    local cand_root
+    cand_root="$(cd "$APP_ROOT_OVERRIDE" && pwd -P)"
+    if ! top_level="$(git -C "$cand_root" rev-parse --show-toplevel 2>/dev/null)"; then
+      die 65 "not a Git checkout: $cand_root"
+    fi
+    top_level="$(cd "$top_level" && pwd -P)"
+    if [[ "$top_level" != "$cand_root" ]]; then
+      die 65 "TRADING_MAX_APP_ROOT must point to the repository root checkout: $top_level"
+    fi
+    if ! is_trading_max_checkout_root "$cand_root"; then
+      die 65 "not a Trading Max checkout: $cand_root"
+    fi
+    if [[ -n "$in_checkout_root" && "$cand_root" != "$in_checkout_root" ]]; then
+      die 65 "TRADING_MAX_APP_ROOT ($cand_root) conflicts with checkout script root ($in_checkout_root); unset TRADING_MAX_APP_ROOT or run a standalone copy of upgrade.sh"
+    fi
+    APP_ROOT="$cand_root"
+  else
+    if [[ -z "$APP_ROOT" || ! -d "$APP_ROOT" ]]; then
+      die 65 "not a Git checkout: ${APP_ROOT:-$SCRIPT_DIR}"
+    fi
+    APP_ROOT="$(cd "$APP_ROOT" && pwd -P)"
+    if ! top_level="$(git -C "$APP_ROOT" rev-parse --show-toplevel 2>/dev/null)"; then
+      die 65 "not a Git checkout: $APP_ROOT"
+    fi
+    top_level="$(cd "$top_level" && pwd -P)"
+    if [[ "$top_level" != "$APP_ROOT" ]]; then
+      die 65 "run upgrade.sh from the repository root checkout: $top_level"
+    fi
+    if ! is_trading_max_checkout_root "$APP_ROOT"; then
+      die 65 "not a Trading Max checkout: $APP_ROOT"
+    fi
   fi
+
   local raw_git_dir
   raw_git_dir="$(git -C "$APP_ROOT" rev-parse --git-dir)"
   if [[ "$raw_git_dir" == /* ]]; then
-    GIT_DIR="$(resolve_abs_path "$raw_git_dir")"
+    GIT_DIR="$(cd "$raw_git_dir" && pwd -P)"
   else
-    GIT_DIR="$(resolve_abs_path "$APP_ROOT/$raw_git_dir")"
+    GIT_DIR="$(cd "$APP_ROOT/$raw_git_dir" && pwd -P)"
   fi
   CHECKOUT_JOURNAL_FILE="$GIT_DIR/trading-max-upgrade-journal.json"
 }
@@ -1638,6 +3070,30 @@ launchctl = sys.argv[6]
 uid = sys.argv[7]
 default_sr = Path(sys.argv[8]).expanduser().resolve(strict=False)
 lsof_bin = shutil.which("lsof") or "/usr/sbin/lsof"
+
+
+ALLOWED_LOCAL_SCRIPTS = (
+    "deploy/local/start.sh",
+    "deploy/local/run-api.sh",
+    "deploy/local/run-worker.sh",
+    "deploy/local/run-web.sh",
+)
+allowed_script_paths = {(app_root / rel).resolve(strict=False) for rel in ALLOWED_LOCAL_SCRIPTS}
+
+
+def _plist_program_script(prog_args: list[object]) -> Path | None:
+    if not prog_args or not isinstance(prog_args[0], str):
+        return None
+    first = prog_args[0].strip()
+    if not first:
+        return None
+    first_name = Path(first).name
+    if first_name in {"sh", "bash", "zsh", "dash", "ash"}:
+        for arg in prog_args[1:]:
+            if isinstance(arg, str) and arg.strip() and not arg.startswith("-"):
+                return Path(arg.strip()).expanduser().resolve(strict=False)
+        return None
+    return Path(first).expanduser().resolve(strict=False)
 
 
 def _checkout_from_script(raw_path: str) -> Path | None:
@@ -1756,11 +3212,19 @@ for name in ("api", "worker", "web", "backup"):
                     )
             prog_args = payload.get("ProgramArguments") or []
             if isinstance(prog_args, list) and prog_args and isinstance(prog_args[0], str):
-                script_co = _checkout_from_script(prog_args[0])
-                if script_co is not None and script_co != app_root:
-                    raise SystemExit(
-                        f"installed LaunchAgent {plist_path.name} program belongs to another checkout ({script_co} != {app_root})"
-                    )
+                prog_script = _plist_program_script(prog_args)
+                if not is_legacy:
+                    expected_script = (app_root / f"deploy/local/run-{name}.sh").resolve(strict=False)
+                    if prog_script != expected_script:
+                        raise SystemExit(
+                            f"installed LaunchAgent {plist_path.name} program belongs to another checkout ({prog_script} != {expected_script})"
+                        )
+                elif prog_script is not None and prog_script not in allowed_script_paths:
+                    script_co = _checkout_from_script(str(prog_script))
+                    if script_co is not None and script_co != app_root:
+                        raise SystemExit(
+                            f"installed LaunchAgent {plist_path.name} program belongs to another checkout ({script_co} != {app_root})"
+                        )
             if not is_legacy and rec_mode == "foreground":
                 raise SystemExit(
                     f"installed LaunchAgent {plist_path.name} conflicts with foreground upgrade journal"
@@ -1801,11 +3265,14 @@ for name in ("api", "worker", "web", "backup"):
             )
     m_prog = re.search(r"(?m)^\s*program\s*=\s*(.+?)\s*$", stdout)
     if m_prog:
-        prog_co = _checkout_from_script(m_prog.group(1).strip().strip('"'))
-        if prog_co is not None and prog_co != app_root:
-            raise SystemExit(
-                f"loaded LaunchAgent {label} belongs to another checkout ({prog_co} != {app_root})"
-            )
+        prog_val = m_prog.group(1).strip().strip('"')
+        prog_res = Path(prog_val).expanduser().resolve(strict=False) if prog_val else None
+        if prog_res not in allowed_script_paths:
+            prog_co = _checkout_from_script(prog_val)
+            if prog_co is not None and prog_co != app_root:
+                raise SystemExit(
+                    f"loaded LaunchAgent {label} belongs to another checkout ({prog_co} != {app_root})"
+                )
     m_path = re.search(r"(?m)^\s*path\s*=\s*(.+?)\s*$", stdout)
     if m_path:
         loaded_plist = Path(m_path.group(1).strip().strip('"')).expanduser().resolve(strict=False)
@@ -2326,13 +3793,18 @@ if cur_sv is not None and tgt_sv is not None and tgt_sv < cur_sv:
         f"refusing downgrade from {current_ver} to {target_ver}; restore a pre-upgrade backup instead"
     )
 
-target_files = subprocess.check_output(
-    ["git", "-C", str(app_root), "ls-tree", "--name-only", target_commit, "--", "backend/migrations/"],
-    text=True,
-).splitlines()
-target_migrations = {
-    Path(item).name for item in target_files if item.strip().endswith(".sql")
-}
+target_migrations = set()
+for mig_rel in ("hub/backend/migrations/", "backend/migrations/"):
+    target_files = subprocess.check_output(
+        ["git", "-C", str(app_root), "ls-tree", "--name-only", target_commit, "--", mig_rel],
+        text=True,
+    ).splitlines()
+    found = {
+        Path(item).name for item in target_files if item.strip().endswith(".sql")
+    }
+    if found:
+        target_migrations = found
+        break
 
 if db_path.is_file():
     wal_path = db_path.with_name(db_path.name + "-wal")
@@ -2393,6 +3865,8 @@ PY
   else
     PREVIOUS_LABEL="${PREVIOUS_COMMIT:0:12}"
   fi
+  PREVIOUS_BACKEND_REL="$(commit_backend_rel "$PREVIOUS_COMMIT")"
+  TARGET_BACKEND_REL="$(commit_backend_rel "$TARGET_COMMIT")"
 }
 
 check_tools() {
@@ -2471,11 +3945,38 @@ if mode == "service" and not (ver[0] == 22 and ver >= (22, 19, 0)):
         f"Node.js 22 LTS (22.19 or newer) is required for macOS login services (found {version_str} at {node_bin})"
     )
 
+def commit_backend_rel(root: Path, commit: str) -> str:
+    res = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "--name-only", commit, "--", "hub/backend/migrations/"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    init_chk = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "-e", f"{commit}:hub/backend/src/trading_max/__init__.py"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if (
+        res.returncode == 0
+        and any(item.strip().endswith(".sql") for item in res.stdout.splitlines())
+        and init_chk.returncode == 0
+    ):
+        if commit != "HEAD" or (
+            (root / "hub/backend/src/trading_max/__init__.py").is_file()
+            and not (root / "hub/backend/src/trading_max/__init__.py").is_symlink()
+        ):
+            return "hub/backend"
+    return "backend"
+
+current_pi_pkg = app_root / commit_backend_rel(app_root, "HEAD") / "src/trading_max/synthesis/_pi/package.json"
+target_pi_rel = f"{commit_backend_rel(app_root, target_commit)}/src/trading_max/synthesis/_pi/package.json"
 files_to_check = [
     ("current web", (app_root / "apps/web/package.json").read_text(encoding="utf-8") if (app_root / "apps/web/package.json").is_file() else ""),
-    ("current oauth helper", (app_root / "backend/src/trading_max/synthesis/_pi/package.json").read_text(encoding="utf-8") if (app_root / "backend/src/trading_max/synthesis/_pi/package.json").is_file() else ""),
+    ("current oauth helper", current_pi_pkg.read_text(encoding="utf-8") if current_pi_pkg.is_file() else ""),
 ]
-for label, git_path in (("target web", "apps/web/package.json"), ("target oauth helper", "backend/src/trading_max/synthesis/_pi/package.json")):
+for label, git_path in (("target web", "apps/web/package.json"), ("target oauth helper", target_pi_rel)):
     res = subprocess.run(
         ["git", "-C", str(app_root), "show", f"{target_commit}:{git_path}"],
         capture_output=True,
@@ -2544,6 +4045,8 @@ _inspect_processes_py() {
   "$py" - "$mode_arg" "$APP_ROOT" "$STATE_ROOT" "$API_PORT" "$WEB_PORT" \
     "$api_pids" "$web_pids" "$LAUNCHCTL" "$(id -u)" "$LABEL_PREFIX" "$extra_json" \
     "$default_sr" "$macos_flag" <<'PY'
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -2585,7 +4088,8 @@ def ps_info(pid: str) -> dict | None:
     if len(rest_tokens) < 6:
         return None
     lstart = " ".join(rest_tokens[:5])
-    comm = Path(rest_tokens[5]).name
+    comm_full = rest_tokens[5].strip()
+    comm = Path(comm_full).name
     args_res = subprocess.run(
         ["ps", "-p", pid, "-o", "args="],
         capture_output=True,
@@ -2599,6 +4103,7 @@ def ps_info(pid: str) -> dict | None:
         "pgid": pgid,
         "lstart": lstart,
         "comm": comm,
+        "comm_full": comm_full,
         "args": args,
     }
 
@@ -2635,6 +4140,21 @@ def all_processes() -> list[dict]:
     return out
 
 def all_processes_with_args() -> list[dict]:
+    comm_by_pid: dict[str, str] = {}
+    comm_res = subprocess.run(
+        ["ps", "-axo", "pid=,comm="],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if comm_res.returncode == 0:
+        for raw in comm_res.stdout.splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            parts = line.split(None, 1)
+            if len(parts) == 2 and parts[0].isdigit():
+                comm_by_pid[parts[0]] = parts[1].strip()
     res = subprocess.run(
         ["ps", "-axo", "pid=,ppid=,pgid=,state=,lstart=,args="],
         capture_output=True,
@@ -2658,13 +4178,15 @@ def all_processes_with_args() -> list[dict]:
         if len(rest_tokens) < 6:
             continue
         args = rest_tokens[5]
-        comm = Path(args.split()[0]).name if args.split() else ""
+        comm_full = comm_by_pid.get(p_id, "")
+        comm = Path(comm_full).name if comm_full else (Path(args.split()[0]).name if args.split() else "")
         out.append({
             "pid": p_id,
             "ppid": ppid,
             "pgid": pgid,
             "lstart": " ".join(rest_tokens[:5]),
             "comm": comm,
+            "comm_full": comm_full,
             "args": args,
         })
     return out
@@ -2790,27 +4312,624 @@ def collect_descendants(ancestor: str, procs: list[dict]) -> list[dict]:
                 queue.append(child["pid"])
     return result
 
-def exact_script_match(args: str, suffix: str, pid: str | None = None) -> bool:
-    expected = str(app_root / suffix)
-    if re.search(r"(?:^|\s)" + re.escape(expected) + r"(?:\s|$)", args) is not None:
+SHELL_NAMES = {"sh", "bash", "zsh", "dash", "ash"}
+NODE_NAMES = {"node", "nodejs"}
+LOCAL_SCRIPT_SUFFIXES = (
+    "deploy/local/start.sh",
+    "deploy/local/run-api.sh",
+    "deploy/local/run-worker.sh",
+    "deploy/local/run-web.sh",
+)
+MACOS_SCRIPT_SUFFIXES = (
+    "deploy/macos/run-api.sh",
+    "deploy/macos/run-worker.sh",
+    "deploy/macos/run-web.sh",
+)
+WEB_SERVER_SUFFIXES = (
+    "apps/web/.next/standalone/server.js",
+    "web/.next/standalone/server.js",
+)
+API_WORKER_MODULES = {
+    "services.api.trading_max_api",
+    "services.api.trading_max_api.worker_main",
+    "trading_max_api",
+    "trading_max_api.worker_main",
+}
+UVICORN_APP_TARGETS = {
+    "services.api.trading_max_api.app:app",
+    "trading_max_api.app:app",
+}
+UVICORN_VALUE_FLAGS = {
+    "--host",
+    "--port",
+    "--uds",
+    "--fd",
+    "--loop",
+    "--http",
+    "--ws",
+    "--lifespan",
+    "--interface",
+    "--env-file",
+    "--log-config",
+    "--log-level",
+    "--workers",
+    "--app-dir",
+    "--root-path",
+    "--forwarded-allow-ips",
+    "--reload-dir",
+    "--reload-include",
+    "--reload-exclude",
+    "--reload-delay",
+    "--header",
+    "--timeout-keep-alive",
+    "--timeout-graceful-shutdown",
+}
+
+def proc_argv_from_procfs(pid: str) -> list[str] | None:
+    cmdline = Path(f"/proc/{pid}/cmdline")
+    if not cmdline.is_file():
+        return None
+    try:
+        raw = cmdline.read_bytes()
+    except OSError:
+        return None
+    if not raw:
+        return None
+    parts = [chunk.decode("utf-8", errors="surrogateescape") for chunk in raw.split(b"\x00")]
+    while parts and parts[-1] == "":
+        parts.pop()
+    return parts or None
+
+def is_python_exe(exe: str) -> bool:
+    name = Path(exe).name.lower()
+    return re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", name) is not None
+
+def split_exe_and_rest(args: str, comm_full: str) -> tuple[str, str]:
+    text = args.strip()
+    if not text:
+        return "", ""
+    if comm_full:
+        if text == comm_full:
+            return comm_full, ""
+        if text.startswith(comm_full + " "):
+            return comm_full, text[len(comm_full) + 1:].lstrip()
+        base = Path(comm_full).name
+        if text == base:
+            return comm_full, ""
+        if text.startswith(base + " "):
+            return comm_full, text[len(base) + 1:].lstrip()
+    parts = text.split(None, 1)
+    return parts[0], (parts[1].lstrip() if len(parts) > 1 else "")
+
+def pop_token(text: str) -> tuple[str, str]:
+    s = text.lstrip()
+    if not s:
+        return "", ""
+    parts = s.split(None, 1)
+    return parts[0], (parts[1].lstrip() if len(parts) > 1 else "")
+
+def is_plausible_single_abs_path(cand: str) -> bool:
+    if not cand.startswith("/"):
+        return False
+    if " " not in cand and "\t" not in cand:
         return True
-    if pid is not None and re.search(r"(?:^|\s)" + re.escape(suffix) + r"(?:\s|$)", args) is not None:
-        return proc_cwd(pid) == str(app_root)
+    p = Path(cand)
+    if p.exists() or p.is_symlink():
+        return True
+    if not p.parent.exists():
+        return False
+    tokens = cand.split()
+    acc = ""
+    for tok in tokens[:-1]:
+        if tok.startswith("-"):
+            return False
+        acc = f"{acc} {tok}" if acc else tok
+        if Path(acc).is_file():
+            return False
+    return True
+
+def extract_leading_path_matching(rest: str, suffixes: tuple[str, ...]) -> tuple[str, str, str] | None:
+    s = rest.lstrip()
+    if not s:
+        return None
+    for suf in suffixes:
+        m_rel = re.match(rf"^(?P<p>(?:\./)?{re.escape(suf)})(?:\s+(?P<after>.*)|$)", s)
+        if m_rel:
+            return m_rel.group("p"), suf, (m_rel.group("after") or "").lstrip()
+    if s.startswith("/"):
+        for suf in suffixes:
+            m_abs = re.search(rf"/{re.escape(suf)}(?:\s|$)", s)
+            if not m_abs:
+                continue
+            end_pos = m_abs.end() - 1 if s[m_abs.end() - 1].isspace() else m_abs.end()
+            cand = s[:end_pos]
+            if is_plausible_single_abs_path(cand):
+                return cand, suf, s[end_pos:].lstrip()
+    first, after = pop_token(s)
+    suf = match_script_suffix(first, suffixes)
+    if suf is not None:
+        return first, suf, after
+    return None
+
+def extract_leading_any_exe(rest: str) -> tuple[str, str]:
+    s = rest.lstrip()
+    if not s:
+        return "", ""
+    if s.startswith("/"):
+        for m in re.finditer(r"/(?:python(?:\d+(?:\.\d+)*)?|sh|bash|zsh|dash|ash|node|nodejs|uvicorn|trading-max|uv|env)(?:\s|$)", s):
+            end_pos = m.end() - 1 if s[m.end() - 1].isspace() else m.end()
+            cand = s[:end_pos]
+            if is_plausible_single_abs_path(cand):
+                return cand, s[end_pos:].lstrip()
+        matched_script = extract_leading_path_matching(s, LOCAL_SCRIPT_SUFFIXES + MACOS_SCRIPT_SUFFIXES)
+        if matched_script is not None:
+            return matched_script[0], matched_script[2]
+    return pop_token(s)
+
+def check_uvicorn_tokens(tokens: list[str]) -> bool:
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok == "--":
+            idx += 1
+            return idx < len(tokens) and tokens[idx] in UVICORN_APP_TARGETS
+        if tok in UVICORN_VALUE_FLAGS:
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        return tok in UVICORN_APP_TARGETS
     return False
 
-def is_tm_component_args(args: str) -> bool:
-    if "pytest" in args or "test_local_upgrade" in args or "upgrade.sh" in args:
-        return False
-    return bool(
-        re.search(r"(?:^|\s|/)deploy/local/(?:start|run-api|run-worker|run-web)\.sh(?:\s|$)", args)
-        or re.search(r"(?:^|\s)-m\s+services\.api\.trading_max_api(?:\.worker_main)?(?:\s|$)", args)
-        or re.search(r"(?:^|\s)-m\s+trading_max\.cli(?:\s|$)", args)
-        or re.search(r"(?:^|\s)trading-max\s+(?:setup|onboard|doctor)(?:\s|$)", args)
-        or "apps/web/.next/standalone/server.js" in args
-    )
+def check_trading_max_cli_tokens(tokens: list[str]) -> bool:
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        return tok in {"setup", "onboard", "doctor"}
+    return False
+
+def match_script_suffix(raw_path: str, suffixes: tuple[str, ...]) -> str | None:
+    p = raw_path.strip()
+    for suf in suffixes:
+        if p == suf or p == f"./{suf}" or p.endswith(f"/{suf}"):
+            return suf
+    return None
+
+class CmdCursor:
+    def __init__(self, *, argv: list[str] | None = None, args: str = "", comm_full: str = "") -> None:
+        self.argv = argv
+        self.idx = 0
+        self.rest = args.strip() if argv is None else ""
+        self.comm_full = comm_full if argv is None else ""
+
+    def has_more(self) -> bool:
+        if self.argv is not None:
+            return self.idx < len(self.argv)
+        return bool(self.rest)
+
+    def pop_initial_exe(self) -> str:
+        if self.argv is not None:
+            if self.idx >= len(self.argv):
+                return ""
+            exe = self.argv[self.idx]
+            self.idx += 1
+            return exe
+        exe, rest = split_exe_and_rest(self.rest, self.comm_full)
+        self.rest = rest
+        self.comm_full = ""
+        return exe
+
+    def pop_any_exe(self) -> str:
+        if self.argv is not None:
+            if self.idx >= len(self.argv):
+                return ""
+            exe = self.argv[self.idx]
+            self.idx += 1
+            return exe
+        exe, rest = extract_leading_any_exe(self.rest)
+        self.rest = rest
+        return exe
+
+    def peek_token(self) -> str:
+        if self.argv is not None:
+            return self.argv[self.idx] if self.idx < len(self.argv) else ""
+        tok, _ = pop_token(self.rest)
+        return tok
+
+    def pop_token(self) -> str:
+        if self.argv is not None:
+            if self.idx >= len(self.argv):
+                return ""
+            tok = self.argv[self.idx]
+            self.idx += 1
+            return tok
+        tok, rest = pop_token(self.rest)
+        self.rest = rest
+        return tok
+
+    def pop_script_matching(self, suffixes: tuple[str, ...]) -> tuple[str, str] | None:
+        if self.argv is not None:
+            if self.idx >= len(self.argv):
+                return None
+            raw = self.argv[self.idx]
+            suf = match_script_suffix(raw, suffixes)
+            if suf is None:
+                return None
+            self.idx += 1
+            return raw, suf
+        matched = extract_leading_path_matching(self.rest, suffixes)
+        if matched is None:
+            return None
+        path, suf, after = matched
+        self.rest = after
+        return path, suf
+
+    def remaining_tokens(self) -> list[str]:
+        if self.argv is not None:
+            return self.argv[self.idx :]
+        return self.rest.split()
+
+    def clone_with_prefix(self, first_tok: str) -> CmdCursor:
+        if self.argv is not None:
+            return CmdCursor(argv=[first_tok, *self.argv[self.idx :]])
+        return CmdCursor(args=f"{first_tok} {self.rest}".strip(), comm_full=first_tok)
+
+def classify_cursor(cursor: CmdCursor, *, allow_bare_start_sh: bool = False) -> dict | None:
+    exe = cursor.pop_initial_exe()
+    if not exe:
+        return None
+    while Path(exe).name == "env":
+        if not cursor.has_more():
+            return None
+        while cursor.has_more():
+            tok = cursor.peek_token()
+            if tok == "--":
+                cursor.pop_token()
+                break
+            if tok in {"-u", "-C", "-P"}:
+                cursor.pop_token()
+                cursor.pop_token()
+                continue
+            if tok.startswith("-") or ("=" in tok and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tok)):
+                cursor.pop_token()
+                continue
+            break
+        exe = cursor.pop_any_exe()
+        if not exe:
+            return None
+    if Path(exe).name == "uv":
+        if cursor.pop_token() != "run":
+            return None
+        while cursor.has_more():
+            tok = cursor.peek_token()
+            if tok == "--":
+                cursor.pop_token()
+                break
+            if tok in {"--package", "--group", "--directory", "--project", "--python"}:
+                cursor.pop_token()
+                cursor.pop_token()
+                continue
+            if tok.startswith("-"):
+                cursor.pop_token()
+                continue
+            break
+        exe = cursor.pop_any_exe()
+        if not exe:
+            return None
+
+    exe_name = Path(exe).name
+    if is_python_exe(exe):
+        while cursor.has_more():
+            tok = cursor.peek_token()
+            if not tok.startswith("-"):
+                break
+            if tok == "-":
+                return None
+            cursor.pop_token()
+            if tok == "--":
+                break
+            if tok.startswith("--"):
+                if tok in {"--help", "--help-env", "--help-xoptions", "--help-all", "--version"}:
+                    return None
+                if tok == "--check-hash-based-pycs":
+                    if not cursor.has_more():
+                        return None
+                    cursor.pop_token()
+                continue
+            flags = tok[1:]
+            pos = 0
+            while pos < len(flags):
+                ch = flags[pos]
+                if ch == "c":
+                    return None
+                if ch == "m":
+                    if pos + 1 < len(flags):
+                        mod = flags[pos + 1 :]
+                    else:
+                        mod = cursor.pop_token()
+                    if not mod:
+                        return None
+                    if mod in API_WORKER_MODULES:
+                        return {"kind": "api_or_worker", "exe": exe, "module": mod, "script_path": "", "script_rel": ""}
+                    if mod == "trading_max.cli":
+                        return {"kind": "cli", "exe": exe, "module": mod, "script_path": "", "script_rel": ""}
+                    if mod == "uvicorn" and check_uvicorn_tokens(cursor.remaining_tokens()):
+                        return {"kind": "api_or_worker", "exe": exe, "module": "uvicorn", "script_path": "", "script_rel": ""}
+                    return None
+                if ch in {"W", "X"}:
+                    if pos + 1 < len(flags):
+                        break
+                    if not cursor.has_more():
+                        return None
+                    cursor.pop_token()
+                    break
+                pos += 1
+        if not cursor.has_more():
+            return None
+        matched_tool = cursor.pop_script_matching(("uvicorn", "trading-max", "node", "nodejs", "uv"))
+        if matched_tool is None:
+            return None
+        tool_path, tool_name = matched_tool
+        if tool_name == "uvicorn" and check_uvicorn_tokens(cursor.remaining_tokens()):
+            return {"kind": "api_or_worker", "exe": exe, "module": "uvicorn", "script_path": tool_path, "script_rel": ""}
+        if tool_name == "trading-max" and check_trading_max_cli_tokens(cursor.remaining_tokens()):
+            return {"kind": "cli", "exe": exe, "module": "trading-max", "script_path": tool_path, "script_rel": ""}
+        if tool_name in NODE_NAMES or tool_name == "uv":
+            return classify_cursor(cursor.clone_with_prefix(tool_path), allow_bare_start_sh=allow_bare_start_sh)
+        return None
+
+    if exe_name == "uvicorn":
+        if check_uvicorn_tokens(cursor.remaining_tokens()):
+            return {"kind": "api_or_worker", "exe": exe, "module": "uvicorn", "script_path": exe, "script_rel": ""}
+        return None
+
+    if exe_name == "trading-max":
+        if check_trading_max_cli_tokens(cursor.remaining_tokens()):
+            return {"kind": "cli", "exe": exe, "module": "trading-max", "script_path": exe, "script_rel": ""}
+        return None
+
+    if exe_name in SHELL_NAMES:
+        while cursor.has_more():
+            tok = cursor.peek_token()
+            if not tok.startswith("-") and not tok.startswith("+"):
+                break
+            if tok == "--":
+                cursor.pop_token()
+                break
+            if tok in {"-o", "+o"}:
+                cursor.pop_token()
+                cursor.pop_token()
+                continue
+            if re.fullmatch(r"[-+][A-Za-z]+", tok):
+                if "c" in tok or "s" in tok:
+                    return None
+                cursor.pop_token()
+                continue
+            if tok.startswith("-"):
+                return None
+            break
+        if not cursor.has_more():
+            return None
+        matched_local = cursor.pop_script_matching(LOCAL_SCRIPT_SUFFIXES)
+        if matched_local is not None:
+            return {"kind": "local_script", "exe": exe, "module": "", "script_path": matched_local[0], "script_rel": matched_local[1]}
+        matched_macos = cursor.pop_script_matching(MACOS_SCRIPT_SUFFIXES)
+        if matched_macos is not None:
+            return {"kind": "macos_script", "exe": exe, "module": "", "script_path": matched_macos[0], "script_rel": matched_macos[1]}
+        if allow_bare_start_sh:
+            first_tok = cursor.peek_token()
+            if first_tok in {"start.sh", "./start.sh"}:
+                return {"kind": "local_script", "exe": exe, "module": "", "script_path": "", "script_rel": "deploy/local/start.sh"}
+        return None
+
+    if exe_name in NODE_NAMES:
+        while cursor.has_more():
+            tok = cursor.peek_token()
+            if not tok.startswith("-"):
+                break
+            cursor.pop_token()
+            if tok == "--":
+                break
+            if tok in {"-e", "--eval", "-p", "--print", "-c", "--check"}:
+                return None
+            if tok in {"-r", "--require", "--import", "--loader", "--conditions", "-C", "--env-file"}:
+                cursor.pop_token()
+                continue
+            continue
+        if not cursor.has_more():
+            return None
+        matched_web = cursor.pop_script_matching(WEB_SERVER_SUFFIXES)
+        if matched_web is not None:
+            return {"kind": "web_server", "exe": exe, "module": "", "script_path": matched_web[0], "script_rel": matched_web[1]}
+        return None
+
+    suf_local = match_script_suffix(exe, LOCAL_SCRIPT_SUFFIXES)
+    if suf_local is not None:
+        return {"kind": "local_script", "exe": exe, "module": "", "script_path": exe, "script_rel": suf_local}
+    suf_macos = match_script_suffix(exe, MACOS_SCRIPT_SUFFIXES)
+    if suf_macos is not None:
+        return {"kind": "macos_script", "exe": exe, "module": "", "script_path": exe, "script_rel": suf_macos}
+    return None
+
+def classify_tm_process(p: dict, *, allow_bare_start_sh: bool = False) -> dict | None:
+    pid = p.get("pid", "")
+    argv = proc_argv_from_procfs(pid) if pid else None
+    if argv is not None:
+        cursor = CmdCursor(argv=argv)
+    else:
+        cursor = CmdCursor(args=p.get("args", ""), comm_full=p.get("comm_full", ""))
+    return classify_cursor(cursor, allow_bare_start_sh=allow_bare_start_sh)
 
 def path_in_dir(p: Path, root: Path) -> bool:
-    return p == root or root in p.parents
+    rr = root.resolve(strict=False)
+    if p == rr or rr in p.parents:
+        return True
+    rp = p.resolve(strict=False)
+    return rp == rr or rr in rp.parents
+
+def normalize_keep_leaf(raw: str, base_cwd: str = "") -> Path | None:
+    val = raw.strip()
+    if not val:
+        return None
+    p = Path(val).expanduser()
+    if not p.is_absolute():
+        if not base_cwd:
+            return None
+        p = Path(base_cwd) / p
+    norm = Path(os.path.normpath(str(p)))
+    return norm.parent.resolve(strict=False) / norm.name
+
+def nearest_git_root(path: Path | None, *, keep_leaf: bool = False) -> Path | None:
+    if path is None:
+        return None
+    if keep_leaf:
+        cur = path.parent.resolve(strict=False)
+    else:
+        resolved = path.resolve(strict=False)
+        cur = resolved if resolved.is_dir() else resolved.parent
+    for cand in (cur, *cur.parents):
+        if (cand / ".git").exists():
+            return cand.resolve(strict=False)
+    return None
+
+def is_venv_bin_path(exe_norm: Path) -> bool:
+    if len(exe_norm.parts) < 3 or exe_norm.parent.name != "bin":
+        return False
+    venv_dir = exe_norm.parents[1]
+    return (venv_dir / "pyvenv.cfg").is_file() or venv_dir.name in {".venv", "venv"}
+
+def is_tm_checkout_dir(root: Path) -> bool:
+    if (root / "deploy" / "local" / "upgrade.sh").is_file():
+        return True
+    if (root / "backend" / "src" / "trading_max" / "__init__.py").is_file():
+        return True
+    if (root / "hub" / "backend" / "src" / "trading_max" / "__init__.py").is_file():
+        return True
+    return False
+
+def script_checkout_root(script_norm: Path, script_rel: str) -> Path | None:
+    rel_parts = Path(script_rel).parts
+    if not rel_parts or len(script_norm.parts) <= len(rel_parts):
+        return None
+    cand = script_norm.parents[len(rel_parts) - 1]
+    try:
+        if script_norm.relative_to(cand) != Path(script_rel):
+            return None
+    except ValueError:
+        return None
+    return cand.resolve(strict=False)
+
+def looks_like_tm_pythonpath_entry(entry_path: Path) -> bool:
+    if entry_path.parts[-2:] in {("backend", "src"), ("hub", "api"), ("services", "api")}:
+        return True
+    if entry_path.parts[-3:] == ("hub", "backend", "src"):
+        return True
+    if (entry_path / "trading_max" / "__init__.py").is_file():
+        return True
+    if (entry_path / "trading_max_api" / "__init__.py").is_file():
+        return True
+    if (entry_path / "services" / "api" / "trading_max_api" / "__init__.py").is_file():
+        return True
+    if (entry_path / "deploy" / "local" / "upgrade.sh").is_file():
+        return True
+    return False
+
+def classify_app_ownership(p: dict, parsed: dict) -> str:
+    cwd_root: Path | None = None
+    non_cwd_roots: list[Path] = []
+    foreign_evidence = False
+    pid = p["pid"]
+    cwd = proc_cwd(pid)
+    if cwd:
+        cwd_path = Path(cwd).resolve(strict=False)
+        cwd_root = nearest_git_root(cwd_path, keep_leaf=False)
+        if cwd_root is not None and cwd_root != app_root:
+            foreign_evidence = True
+
+    kind = parsed.get("kind") or ""
+    exe_raw = parsed.get("exe") or ""
+    if kind in {"api_or_worker", "cli"} and exe_raw and ("/" in exe_raw or exe_raw.startswith(".")):
+        exe_norm = normalize_keep_leaf(exe_raw, cwd)
+        if exe_norm is not None:
+            if is_venv_bin_path(exe_norm):
+                exe_root = nearest_git_root(exe_norm, keep_leaf=True)
+                if exe_root is not None:
+                    non_cwd_roots.append(exe_root)
+                    if exe_root != app_root:
+                        foreign_evidence = True
+                else:
+                    foreign_evidence = True
+            else:
+                exe_root = nearest_git_root(exe_norm, keep_leaf=True)
+                if exe_root is not None and (exe_root == app_root or is_tm_checkout_dir(exe_root)):
+                    non_cwd_roots.append(exe_root)
+                    if exe_root != app_root:
+                        foreign_evidence = True
+
+    script_raw = parsed.get("script_path") or ""
+    script_rel = parsed.get("script_rel") or ""
+    if script_raw:
+        s_norm = normalize_keep_leaf(script_raw, cwd)
+        if s_norm is not None:
+            g_root = nearest_git_root(s_norm, keep_leaf=True)
+            if script_rel:
+                s_root = script_checkout_root(s_norm, script_rel)
+                if s_root is not None:
+                    non_cwd_roots.append(s_root)
+                    if s_root != app_root:
+                        foreign_evidence = True
+                if g_root is not None:
+                    non_cwd_roots.append(g_root)
+                    if g_root != app_root:
+                        foreign_evidence = True
+                if s_root is None and g_root is None:
+                    foreign_evidence = True
+            elif is_venv_bin_path(s_norm):
+                if g_root is not None:
+                    non_cwd_roots.append(g_root)
+                    if g_root != app_root:
+                        foreign_evidence = True
+                else:
+                    foreign_evidence = True
+            elif g_root is not None and (g_root == app_root or is_tm_checkout_dir(g_root)):
+                non_cwd_roots.append(g_root)
+                if g_root != app_root:
+                    foreign_evidence = True
+
+    pp = proc_env_vars(pid).get("PYTHONPATH", "")
+    if pp:
+        for raw_entry in pp.split(os.pathsep):
+            raw_entry = raw_entry.strip()
+            if not raw_entry:
+                continue
+            ep_raw = Path(raw_entry).expanduser()
+            if not ep_raw.is_absolute():
+                if not cwd:
+                    continue
+                ep_raw = Path(cwd) / ep_raw
+            ep = ep_raw.resolve(strict=False)
+            pp_root = nearest_git_root(ep, keep_leaf=False)
+            if pp_root is not None:
+                non_cwd_roots.append(pp_root)
+                if pp_root != app_root:
+                    foreign_evidence = True
+            elif looks_like_tm_pythonpath_entry(ep):
+                foreign_evidence = True
+
+    if foreign_evidence:
+        return "other_app"
+    all_roots = ([cwd_root] if cwd_root is not None else []) + non_cwd_roots
+    if not all_roots:
+        return "unknown"
+    if any(r != app_root for r in all_roots):
+        return "other_app"
+    if not non_cwd_roots:
+        return "cwd_only"
+    return "this_app"
 
 def infer_process_state_root(pid: str, by_parent: dict[str, list[dict]]) -> str:
     env_sr = proc_env_state_root(pid)
@@ -2823,24 +4942,11 @@ def infer_process_state_root(pid: str, by_parent: dict[str, list[dict]]) -> str:
             s = str(open_p)
             if s.endswith(marker):
                 return str(Path(s[:-len(marker)]).resolve(strict=False))
-    # Fallback to child processes (e.g. /bin/bash start.sh hides env on macOS SIP).
     for child in by_parent.get(pid, []):
         c_sr = proc_env_state_root(child["pid"])
         if c_sr:
             return c_sr
     return ""
-
-def belongs_to_this_app(p: dict) -> bool:
-    args = p.get("args", "")
-    if str(app_root) in args:
-        return True
-    cwd = proc_cwd(p["pid"])
-    if cwd == str(app_root):
-        return True
-    pp = proc_env_vars(p["pid"]).get("PYTHONPATH", "")
-    if str(app_root) in pp:
-        return True
-    return False
 
 procs_all = all_processes_with_args()
 by_pid = {p["pid"]: p for p in procs_all}
@@ -2848,7 +4954,6 @@ by_parent: dict[str, list[dict]] = {}
 for p in procs_all:
     by_parent.setdefault(p["ppid"], []).append(p)
 
-# Exclude ourselves and all our ancestors (e.g., pytest runner, parent shell).
 self_pid = str(os.getpid())
 ancestor_pids: set[str] = set()
 cur = self_pid
@@ -2865,21 +4970,33 @@ def scan_unowned_tm_writers(owned_pids: set[str]) -> tuple[list[dict], list[str]
             continue
         if is_descendant(pid, self_pid, by_pid):
             continue
-        if not is_tm_component_args(p["args"]):
+        parsed = classify_tm_process(p)
+        if parsed is None:
             continue
-        is_app = belongs_to_this_app(p)
+        ownership = classify_app_ownership(p, parsed)
         inferred_sr = infer_process_state_root(pid, by_parent)
         if inferred_sr == str(state_root):
-            if is_app:
+            if ownership == "this_app":
                 same_app_state_orphans.append(p)
-            else:
-                blockers.append(f"other checkout writer on {state_root}: pid {pid} ({p['comm']})")
-        elif not inferred_sr and is_app:
-            if state_root == DEFAULT_STATE:
-                same_app_state_orphans.append(p)
+            elif ownership == "cwd_only":
+                blockers.append(
+                    f"ambiguous writer on {state_root} (only cwd matches {app_root}; stop pid {pid} manually before retrying): pid {pid} ({p['comm']})"
+                )
             else:
                 blockers.append(
-                    f"unverified Trading Max process in {app_root} with unknown state root: pid {pid} ({p['comm']})"
+                    f"other checkout writer on {state_root} (stop pid {pid} manually before retrying): pid {pid} ({p['comm']})"
+                )
+        elif not inferred_sr:
+            if ownership == "this_app":
+                if state_root == DEFAULT_STATE:
+                    same_app_state_orphans.append(p)
+                else:
+                    blockers.append(
+                        f"unverified Trading Max process in {app_root} with unknown state root (stop pid {pid} manually before retrying): pid {pid} ({p['comm']})"
+                    )
+            elif ownership == "cwd_only" and state_root == DEFAULT_STATE:
+                blockers.append(
+                    f"ambiguous writer with unknown state root (only cwd matches {app_root}; stop pid {pid} manually before retrying): pid {pid} ({p['comm']})"
                 )
     return same_app_state_orphans, blockers
 
@@ -2953,7 +5070,6 @@ if mode_arg == "service":
     )
     raise SystemExit(0)
 
-# mode_arg == "foreground"
 def verify_launcher(pid: str, meta: dict[str, str] | None) -> dict:
     info = ps_info(pid)
     if info is None:
@@ -2973,9 +5089,17 @@ def verify_launcher(pid: str, meta: dict[str, str] | None) -> dict:
         raise SystemExit(
             f"live PID {pid} ({info['comm']}) in start.pid has no matching start.meta ownership record; refusing to terminate"
         )
-    if not (exact_script_match(info["args"], "deploy/local/start.sh", pid) or (
-        "start.sh" in info["args"].split() and proc_cwd(pid) == str(app_root)
-    )):
+    parsed_launcher = classify_tm_process(info, allow_bare_start_sh=True)
+    launcher_ownership = classify_app_ownership(info, parsed_launcher) if parsed_launcher is not None else "unknown"
+    allowed_launcher_ownership = {"this_app"}
+    if parsed_launcher is not None and not parsed_launcher.get("script_path") and meta.get("app_root"):
+        allowed_launcher_ownership.add("cwd_only")
+    if (
+        parsed_launcher is None
+        or parsed_launcher.get("kind") != "local_script"
+        or parsed_launcher.get("script_rel") != "deploy/local/start.sh"
+        or launcher_ownership not in allowed_launcher_ownership
+    ):
         raise SystemExit(
             f"stale start.pid ({pid}): running process {info['comm']} is not Trading Max start.sh"
         )
@@ -3027,15 +5151,29 @@ for port, pid in listener_items:
     else:
         ppid = info["ppid"]
         parent_info = ps_info(ppid) if ppid and ppid != "1" else None
+        parsed_info = classify_tm_process(info)
         is_our_component = (
-            ("services.api.trading_max_api" in info["args"] or exact_script_match(info["args"], "apps/web/.next/standalone/server.js"))
-            and proc_cwd(pid) == str(app_root)
+            parsed_info is not None
+            and (
+                parsed_info.get("kind") in {"api_or_worker", "web_server"}
+                or (
+                    parsed_info.get("kind") == "local_script"
+                    and parsed_info.get("script_rel") in {"deploy/local/run-api.sh", "deploy/local/run-web.sh"}
+                )
+            )
+            and classify_app_ownership(info, parsed_info) == "this_app"
+        )
+        parsed_parent = classify_tm_process(parent_info) if parent_info is not None else None
+        is_our_parent = (
+            parent_info is not None
+            and parsed_parent is not None
+            and parsed_parent.get("kind") == "local_script"
+            and parsed_parent.get("script_rel") == "deploy/local/start.sh"
+            and classify_app_ownership(parent_info, parsed_parent) == "this_app"
         )
         env_sr = proc_env_state_root(pid)
         if (
-            parent_info is not None
-            and exact_script_match(parent_info["args"], "deploy/local/start.sh")
-            and proc_cwd(ppid) == str(app_root)
+            is_our_parent
             and infer_process_state_root(ppid, by_parent) == str(state_root)
             and is_our_component
         ):
@@ -3540,7 +5678,9 @@ PY
 }
 
 is_previous_install_runnable() {
-  [[ -f "$APP_ROOT/apps/web/.next/BUILD_ID" && -f "$APP_ROOT/apps/web/.next/standalone/server.js" && -f "$APP_ROOT/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json" && -x "$APP_ROOT/.venv/bin/python" ]]
+  local backend_rel
+  backend_rel="$(checkout_backend_rel)"
+  [[ -f "$APP_ROOT/apps/web/.next/BUILD_ID" && -f "$APP_ROOT/apps/web/.next/standalone/server.js" && -f "$APP_ROOT/${backend_rel}/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json" && -x "$APP_ROOT/.venv/bin/python" ]]
 }
 
 save_previous_runtime() {
@@ -3559,14 +5699,48 @@ import subprocess
 import sys
 from pathlib import Path
 
-app_root = Path(sys.argv[1])
+app_root = Path(sys.argv[1]).resolve(strict=True)
 dst_root = Path(sys.argv[2])
 is_macos_host = sys.argv[3] == "1"
+
+def checkout_backend_rel(root: Path) -> str:
+    migs = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "--name-only", "HEAD", "--", "hub/backend/migrations/"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    init_chk = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "-e", "HEAD:hub/backend/src/trading_max/__init__.py"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    hub_init = root / "hub/backend/src/trading_max/__init__.py"
+    if (
+        migs.returncode == 0
+        and any(p.strip().endswith(".sql") for p in migs.stdout.splitlines())
+        and init_chk.returncode == 0
+        and hub_init.is_file()
+        and not hub_init.is_symlink()
+    ):
+        return "hub/backend"
+    return "backend"
+
+head_commit = subprocess.check_output(
+    ["git", "-C", str(app_root), "rev-parse", "HEAD"],
+    text=True,
+).strip()
+backend_rel = checkout_backend_rel(app_root)
+if not (app_root / backend_rel / "src/trading_max/__init__.py").is_file():
+    raise SystemExit(f"missing backend source tree for {backend_rel}")
+pi_nm_rel = f"{backend_rel}/src/trading_max/synthesis/_pi/node_modules"
+pi_marker_rel = f"{pi_nm_rel}/@earendil-works/pi-ai/package.json"
 
 ITEMS = [
     ("apps/web/.next", "dir"),
     ("apps/web/node_modules", "dir"),
-    ("backend/src/trading_max/synthesis/_pi/node_modules", "dir"),
+    (pi_nm_rel, "dir"),
     (".venv", "dir"),
     (".build-info.json", "file"),
 ]
@@ -3574,7 +5748,7 @@ ITEMS = [
 was_runnable = (
     (app_root / "apps/web/.next/BUILD_ID").is_file()
     and (app_root / "apps/web/.next/standalone/server.js").is_file()
-    and (app_root / "backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json").is_file()
+    and (app_root / pi_marker_rel).is_file()
     and (app_root / ".venv/bin/python").exists()
 )
 
@@ -3589,22 +5763,26 @@ saved = {}
 for rel, kind in ITEMS:
     src = app_root / rel
     dst = dst_root / rel
-    if kind == "dir" and src.is_dir():
+    if kind == "dir" and src.is_dir() and not src.is_symlink():
         dst.parent.mkdir(parents=True, exist_ok=True)
         copy_tree(src, dst)
         saved[rel] = True
-    elif kind == "file" and src.is_file():
+    elif kind == "file" and src.is_file() and not src.is_symlink():
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst, follow_symlinks=False)
         saved[rel] = True
     else:
         saved[rel] = False
 
+saved_web_build_id = ""
+saved_bid_file = dst_root / "apps/web/.next/BUILD_ID"
+if saved_bid_file.is_file() and not saved_bid_file.is_symlink():
+    saved_web_build_id = saved_bid_file.read_text(encoding="utf-8").strip()
+
 complete = (
-    (dst_root / "apps/web/.next/BUILD_ID").is_file()
-    and bool((dst_root / "apps/web/.next/BUILD_ID").read_text(encoding="utf-8").strip())
+    bool(saved_web_build_id)
     and (dst_root / "apps/web/.next/standalone/server.js").is_file()
-    and (dst_root / "backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json").is_file()
+    and (dst_root / pi_marker_rel).is_file()
     and (dst_root / ".venv/bin/python").exists()
     and os.access(dst_root / ".venv/bin/python", os.X_OK)
 )
@@ -3612,7 +5790,19 @@ if was_runnable and not complete:
     raise SystemExit("saved runtime snapshot failed completeness verification")
 
 (dst_root / "manifest.json").write_text(
-    json.dumps({"saved": saved, "complete": complete, "was_runnable": was_runnable}, indent=2) + "\n",
+    json.dumps(
+        {
+            "saved": saved,
+            "complete": complete,
+            "was_runnable": was_runnable,
+            "backend_rel": backend_rel,
+            "previous_commit": head_commit,
+            "web_build_id": saved_web_build_id or None,
+            "pi_nm_saved": bool(saved.get(pi_nm_rel)),
+        },
+        indent=2,
+    )
+    + "\n",
     encoding="utf-8",
 )
 PY
@@ -3625,13 +5815,17 @@ PY
     SAVED_RUNTIME_DIR="$tx_runtime_dir"
     if [[ -f "$tx_runtime_dir/manifest.json" ]]; then
       SAVED_RUNTIME_COMPLETE="$("$py" -c 'import json,sys; print("1" if json.loads(open(sys.argv[1]).read()).get("complete") else "0")' "$tx_runtime_dir/manifest.json" 2>/dev/null || printf '0')"
+      PREVIOUS_BACKEND_REL="$("$py" -c 'import json,sys; print(json.loads(open(sys.argv[1]).read()).get("backend_rel") or "")' "$tx_runtime_dir/manifest.json" 2>/dev/null || printf '%s' "$PREVIOUS_BACKEND_REL")"
+      PREVIOUS_PI_NM_SAVED="$("$py" -c 'import json,sys; print("1" if json.loads(open(sys.argv[1]).read()).get("pi_nm_saved") else "0")' "$tx_runtime_dir/manifest.json" 2>/dev/null || printf '0')"
     else
       SAVED_RUNTIME_COMPLETE=0
+      PREVIOUS_PI_NM_SAVED=0
     fi
     if is_previous_install_runnable && [[ "$SAVED_RUNTIME_COMPLETE" != "1" ]]; then
       rm -rf "$tx_runtime_dir"
       SAVED_RUNTIME_DIR=""
       SAVED_RUNTIME_COMPLETE=0
+      PREVIOUS_PI_NM_SAVED=0
       return 1
     fi
     return 0
@@ -3640,11 +5834,12 @@ PY
   rm -rf "$tx_runtime_dir"
   SAVED_RUNTIME_DIR=""
   SAVED_RUNTIME_COMPLETE=0
+  PREVIOUS_PI_NM_SAVED=0
   return 1
 }
 
 restore_previous_runtime() {
-  if [[ -z "$SAVED_RUNTIME_DIR" || ! -d "$SAVED_RUNTIME_DIR" || "$SAVED_RUNTIME_COMPLETE" != "1" ]]; then
+  if [[ -z "$SAVED_RUNTIME_DIR" || -L "$SAVED_RUNTIME_DIR" || ! -d "$SAVED_RUNTIME_DIR" || "$SAVED_RUNTIME_COMPLETE" != "1" ]]; then
     return 1
   fi
   log "Restoring saved previous runtime artifacts offline from $SAVED_RUNTIME_DIR"
@@ -3653,16 +5848,91 @@ restore_previous_runtime() {
   local script_file="$TMP_WORK_DIR/restore-runtime.py"
   cat >"$script_file" <<'PY'
 import json
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-app_root = Path(sys.argv[1])
+app_root = Path(sys.argv[1]).resolve(strict=True)
 src_root = Path(sys.argv[2])
 is_macos_host = sys.argv[3] == "1"
-manifest = json.loads((src_root / "manifest.json").read_text(encoding="utf-8"))
-if not manifest.get("complete"):
+if src_root.is_symlink() or not src_root.is_dir():
+    raise SystemExit(1)
+manifest_path = src_root / "manifest.json"
+if manifest_path.is_symlink() or not manifest_path.is_file():
+    raise SystemExit(1)
+manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+if not isinstance(manifest, dict) or not manifest.get("complete"):
+    raise SystemExit(1)
+
+def checkout_backend_rel(root: Path) -> str:
+    migs = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "--name-only", "HEAD", "--", "hub/backend/migrations/"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    init_chk = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "-e", "HEAD:hub/backend/src/trading_max/__init__.py"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    hub_init = root / "hub/backend/src/trading_max/__init__.py"
+    if (
+        migs.returncode == 0
+        and any(p.strip().endswith(".sql") for p in migs.stdout.splitlines())
+        and init_chk.returncode == 0
+        and hub_init.is_file()
+        and not hub_init.is_symlink()
+    ):
+        return "hub/backend"
+    return "backend"
+
+head_commit = subprocess.check_output(
+    ["git", "-C", str(app_root), "rev-parse", "HEAD"],
+    text=True,
+).strip()
+backend_rel = checkout_backend_rel(app_root)
+manifest_backend_rel = str(manifest.get("backend_rel") or "").strip()
+if manifest_backend_rel and manifest_backend_rel != backend_rel:
+    raise SystemExit(1)
+manifest_prev_commit = str(manifest.get("previous_commit") or "").strip()
+if manifest_prev_commit and manifest_prev_commit != head_commit:
+    raise SystemExit(1)
+
+pi_nm_rel = f"{backend_rel}/src/trading_max/synthesis/_pi/node_modules"
+pi_marker_rel = f"{pi_nm_rel}/@earendil-works/pi-ai/package.json"
+
+saved_map = manifest.get("saved")
+if not isinstance(saved_map, dict) or not saved_map:
+    raise SystemExit(1)
+for required_rel in ("apps/web/.next", pi_nm_rel, ".venv"):
+    if not saved_map.get(required_rel):
+        raise SystemExit(1)
+
+for rel, present in saved_map.items():
+    if not present:
+        continue
+    src = src_root / rel
+    if not (src.is_dir() or src.is_file()):
+        raise SystemExit(1)
+
+saved_bid_file = src_root / "apps/web/.next/BUILD_ID"
+if saved_bid_file.is_symlink() or not saved_bid_file.is_file():
+    raise SystemExit(1)
+saved_bid_val = saved_bid_file.read_text(encoding="utf-8").strip()
+if not saved_bid_val:
+    raise SystemExit(1)
+manifest_web_bid = str(manifest.get("web_build_id") or "").strip()
+if manifest_web_bid and manifest_web_bid != saved_bid_val:
+    raise SystemExit(1)
+if not (src_root / "apps/web/.next/standalone/server.js").is_file():
+    raise SystemExit(1)
+if not (src_root / pi_marker_rel).is_file():
+    raise SystemExit(1)
+if not (src_root / ".venv/bin/python").exists() or not os.access(src_root / ".venv/bin/python", os.X_OK):
     raise SystemExit(1)
 
 def copy_tree(src: Path, dst: Path) -> None:
@@ -3672,37 +5942,31 @@ def copy_tree(src: Path, dst: Path) -> None:
             return
     shutil.copytree(src, dst, symlinks=True)
 
-for rel, present in manifest.get("saved", {}).items():
+for rel, present in saved_map.items():
     src = src_root / rel
     dst = app_root / rel
     if not present:
-        if dst.is_dir():
-            shutil.rmtree(dst)
-        elif dst.is_file() or dst.is_symlink():
+        if dst.is_symlink() or dst.is_file():
             dst.unlink()
+        elif dst.is_dir():
+            shutil.rmtree(dst)
         continue
     if src.is_dir():
-        if dst.exists():
+        if dst.is_symlink() or dst.is_file():
+            dst.unlink()
+        elif dst.exists():
             shutil.rmtree(dst)
         dst.parent.mkdir(parents=True, exist_ok=True)
         copy_tree(src, dst)
     elif src.is_file():
+        if dst.is_symlink() or dst.is_file():
+            dst.unlink()
+        elif dst.is_dir():
+            shutil.rmtree(dst)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst, follow_symlinks=False)
-
-if not (app_root / "apps/web/.next/BUILD_ID").is_file() or not (app_root / "apps/web/.next/standalone/server.js").is_file():
-    raise SystemExit(1)
-if not (app_root / "backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json").is_file():
-    raise SystemExit(1)
-probe = subprocess.run(
-    [str(app_root / ".venv/bin/python"), "-c", "import trading_max"],
-    cwd=str(app_root),
-    capture_output=True,
-    text=True,
-    check=False,
-)
-if probe.returncode != 0:
-    raise SystemExit(1)
+    else:
+        raise SystemExit(1)
 PY
   local macos_flag="0"
   if is_macos; then
@@ -3710,7 +5974,22 @@ PY
   fi
   if run_supervised "restore-runtime" "$APP_ROOT" "$py" "$script_file" "$APP_ROOT" "$SAVED_RUNTIME_DIR" "$macos_flag"; then
     rm -f "$script_file"
-    return 0
+    local active_backend_rel
+    active_backend_rel="$(checkout_backend_rel)"
+    local cleanup_rel
+    cleanup_rel="$(rollback_target_pi_cleanup_rel "$active_backend_rel")"
+    if [[ -n "$cleanup_rel" && "$cleanup_rel" != "$active_backend_rel" ]]; then
+      cleanup_stale_other_layout_pi "$active_backend_rel" "$cleanup_rel" || true
+    fi
+    local head_now saved_bid=""
+    head_now="$(git -C "$APP_ROOT" rev-parse HEAD 2>/dev/null || true)"
+    if [[ -f "$SAVED_RUNTIME_DIR/apps/web/.next/BUILD_ID" && ! -L "$SAVED_RUNTIME_DIR/apps/web/.next/BUILD_ID" ]]; then
+      saved_bid="$(tr -d '[:space:]' <"$SAVED_RUNTIME_DIR/apps/web/.next/BUILD_ID" 2>/dev/null || true)"
+    fi
+    if [[ -n "$saved_bid" ]] && verify_checkout_runtime_for_commit "$head_now" "$SAVED_RUNTIME_DIR" "saved" "$saved_bid"; then
+      return 0
+    fi
+    return 1
   fi
   rm -f "$script_file"
   return 1
@@ -4083,9 +6362,16 @@ commit = subprocess.run(
     text=True,
     check=True,
 ).stdout.strip()
+build_id_path = app_root / "apps/web/.next/BUILD_ID"
+if build_id_path.is_symlink() or not build_id_path.is_file():
+    raise SystemExit("missing apps/web/.next/BUILD_ID when stamping .build-info.json")
+web_build_id = build_id_path.read_text(encoding="utf-8").strip()
+if not web_build_id:
+    raise SystemExit("empty apps/web/.next/BUILD_ID when stamping .build-info.json")
 payload = {
     "version": version or None,
     "git_commit": commit or None,
+    "web_build_id": web_build_id,
     "build_time": datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
 }
 (app_root / ".build-info.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -4093,17 +6379,32 @@ PY
 }
 
 build_current_checkout() {
+  local cleanup_backend_rel="${1:-}"
+  local is_target_build="${2:-0}"
   log "Rebuilding Python and web artifacts"
   rm -rf "$APP_ROOT/apps/web/.next" || return $?
   NEXT_TELEMETRY_DISABLED=1 run_supervised "uv-sync" "$APP_ROOT" uv sync --all-packages --frozen || return $?
+  if [[ "$is_target_build" == "1" && -n "$TARGET_BACKEND_REL" && "$TARGET_BACKEND_REL" != "$PREVIOUS_BACKEND_REL" ]]; then
+    if [[ "$TARGET_PI_NM_PREEXISTED" == "0" ]]; then
+      TARGET_PI_NM_CREATED=1
+      write_journal "building" "" || return $?
+    else
+      stash_preexisting_target_pi_nm || return $?
+    fi
+  fi
   NEXT_TELEMETRY_DISABLED=1 run_supervised "oauth-install" "$APP_ROOT" npm run oauth:install || return $?
   NEXT_TELEMETRY_DISABLED=1 run_supervised "web-ci" "$APP_ROOT" npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund || return $?
   NEXT_TELEMETRY_DISABLED=1 run_supervised "web-build" "$APP_ROOT" npm --prefix apps/web run build || return $?
   if [[ ! -f "$APP_ROOT/apps/web/.next/BUILD_ID" || ! -f "$APP_ROOT/apps/web/.next/standalone/server.js" ]]; then
     return 1
   fi
-  if [[ ! -f "$APP_ROOT/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json" ]]; then
+  local backend_rel
+  backend_rel="$(checkout_backend_rel)"
+  if [[ ! -f "$APP_ROOT/${backend_rel}/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json" ]]; then
     return 1
+  fi
+  if [[ -n "$cleanup_backend_rel" && "$cleanup_backend_rel" != "$backend_rel" ]]; then
+    cleanup_stale_other_layout_pi "$backend_rel" "$cleanup_backend_rel" || true
   fi
   stamp_build_info || return $?
 }
@@ -4342,6 +6643,9 @@ if not expected_commit:
 
 build_id_path = app_root / "apps/web/.next/BUILD_ID"
 expected_build_id = build_id_path.read_text(encoding="utf-8").strip() if build_id_path.is_file() else ""
+stamped_web_build_id = str(stamped_info.get("web_build_id") or "").strip()
+if stamped_web_build_id and expected_build_id and stamped_web_build_id != expected_build_id:
+    raise RuntimeError(f".build-info.json web_build_id {stamped_web_build_id} != BUILD_ID {expected_build_id}")
 
 api_url_host = f"[{api_host}]" if ":" in api_host and not api_host.startswith("[") else api_host
 ready_url = f"http://{api_url_host}:{api_port}/ready"
@@ -4603,13 +6907,7 @@ if expected_fp_sha and tm_fp_lib.sha256_file(fp_file) != expected_fp_sha:
     raise SystemExit("quiescent fingerprint file sha256 mismatch")
 
 baseline = json.loads(fp_file.read_text(encoding="utf-8"))
-prev_files = subprocess.check_output(
-    ["git", "-C", str(app_root), "ls-tree", "--name-only", prev_commit, "--", "backend/migrations/"],
-    text=True,
-).splitlines()
-prev_supported_migrations = {
-    Path(item).name for item in prev_files if item.strip().endswith(".sql")
-}
+prev_supported_migrations = tm_fp_lib.commit_migrations(app_root, prev_commit)
 
 is_ephemeral = tm_fp_lib.is_ephemeral_for_fingerprint
 is_sqlite_db = tm_fp_lib.is_sqlite_db
@@ -4755,6 +7053,8 @@ for rel_file, expected_sha in base_files.items():
 
 for rel_file in current_files:
     if rel_file not in base_files:
+        if tm_fp_lib.is_interrupted_journal_tmp(state_root, Path(rel_file)):
+            continue
         raise SystemExit(f"unexpected persistent file added during failed upgrade: {rel_file}")
 
 latest_path = state_root / "latest.json"
@@ -4795,6 +7095,9 @@ print_separated_recovery_guidance() {
   else
     warn "  [Dependencies] rebuild with: uv sync --all-packages --frozen && npm run oauth:install && npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund && npm --prefix apps/web run build"
   fi
+  if target_pi_nm_stash_pending && [[ -n "$TARGET_PI_NM_STASH_DIR" && -d "$TARGET_PI_NM_STASH_DIR" ]]; then
+    warn "                 saved preexisting target helper retained at: $TARGET_PI_NM_STASH_DIR"
+  fi
   warn "  [Data]         state root: $STATE_ROOT"
   if [[ -n "$BACKUP_DIR" ]]; then
     warn "                 verified post-stop backup: $BACKUP_DIR"
@@ -4806,6 +7109,10 @@ print_separated_recovery_guidance() {
 }
 
 restore_previous_git_and_runtime() {
+  PREVIOUS_RUNTIME_VERIFIED=0
+  PREVIOUS_RUNTIME_SOURCE=""
+  PREVIOUS_VERIFIED_COMMIT=""
+  PREVIOUS_VERIFIED_WEB_BUILD_ID=""
   local py
   py="$(resolve_python)"
   rm -rf "$APP_ROOT/apps/web/.next" || return 1
@@ -4836,10 +7143,47 @@ restore_previous_git_and_runtime() {
     return 1
   fi
 
+  restore_stashed_target_pi_nm || return 1
+
+  local active_backend_rel cleanup_rel
+  active_backend_rel="$(checkout_backend_rel)"
+  cleanup_rel="$(rollback_target_pi_cleanup_rel "$active_backend_rel")"
   if restore_previous_runtime; then
-    return 0
+    local saved_bid=""
+    if [[ -f "$SAVED_RUNTIME_DIR/apps/web/.next/BUILD_ID" && ! -L "$SAVED_RUNTIME_DIR/apps/web/.next/BUILD_ID" ]]; then
+      saved_bid="$(tr -d '[:space:]' <"$SAVED_RUNTIME_DIR/apps/web/.next/BUILD_ID" 2>/dev/null || true)"
+    fi
+    if [[ -n "$saved_bid" ]] && verify_checkout_runtime_for_commit "$PREVIOUS_COMMIT" "$SAVED_RUNTIME_DIR" "saved" "$saved_bid"; then
+      PREVIOUS_RUNTIME_SOURCE="saved"
+      PREVIOUS_VERIFIED_COMMIT="$PREVIOUS_COMMIT"
+      PREVIOUS_VERIFIED_WEB_BUILD_ID="$saved_bid"
+      PREVIOUS_RUNTIME_VERIFIED=1
+      return 0
+    fi
+    return 1
   fi
-  build_current_checkout || return 1
+  build_current_checkout "$cleanup_rel" "0" || return 1
+  local rebuilt_bid=""
+  rebuilt_bid="$("$py" - "$APP_ROOT/.build-info.json" <<'PY' 2>/dev/null || true
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+if p.is_file() and not p.is_symlink():
+    data = json.loads(p.read_text(encoding="utf-8"))
+    print(str(data.get("web_build_id") or "").strip())
+PY
+)"
+  if [[ -z "$rebuilt_bid" ]]; then
+    return 1
+  fi
+  if ! verify_checkout_runtime_for_commit "$PREVIOUS_COMMIT" "" "rebuilt" "$rebuilt_bid"; then
+    return 1
+  fi
+  PREVIOUS_RUNTIME_SOURCE="rebuilt"
+  PREVIOUS_VERIFIED_COMMIT="$PREVIOUS_COMMIT"
+  PREVIOUS_VERIFIED_WEB_BUILD_ID="$rebuilt_bid"
+  PREVIOUS_RUNTIME_VERIFIED=1
+  return 0
 }
 
 compensate_pre_checkout_services() {
@@ -4925,10 +7269,18 @@ rollback() {
     if [[ "$MODE" == "service" ]]; then
       unload_all_service_plists
     fi
+    PREVIOUS_RUNTIME_VERIFIED=0
+    PREVIOUS_RUNTIME_SOURCE=""
+    PREVIOUS_VERIFIED_COMMIT=""
+    PREVIOUS_VERIFIED_WEB_BUILD_ID=""
     local code_restored=0
     if restore_previous_git_and_runtime; then
       code_restored=1
     else
+      PREVIOUS_RUNTIME_VERIFIED=0
+      PREVIOUS_RUNTIME_SOURCE=""
+      PREVIOUS_VERIFIED_COMMIT=""
+      PREVIOUS_VERIFIED_WEB_BUILD_ID=""
       warn "Failed to restore previous checkout/runtime artifacts while keeping services stopped"
     fi
     write_journal "stopped_incompatible" "$failure_reason; state changed after setup"
@@ -5004,6 +7356,14 @@ rollback() {
       cleanup_temp
       return 1
     fi
+  fi
+
+  if target_pi_nm_stash_pending; then
+    warn "CRITICAL: preexisting target helper stash was not restored; preserving transaction artifacts"
+    write_journal "rollback_failed" "$failure_reason; preexisting target helper stash not restored" || true
+    release_locks
+    cleanup_temp
+    return 1
   fi
 
   if ! write_journal "rolled_back" "$failure_reason"; then
@@ -5294,10 +7654,14 @@ if not cj_active and not sj_active:
         j_app = Path(str(doc.get("app_root") or "")).expanduser().resolve(strict=False) if doc.get("app_root") else None
         j_sr = Path(str(doc.get("state_root") or "")).expanduser().resolve(strict=False) if doc.get("state_root") else None
         if j_app == app_root and j_sr == state_root:
-            for key in ("saved_runtime_dir", "saved_plists_dir", "quiescent_fingerprint_file", "online_fingerprint_file"):
+            for key in ("saved_runtime_dir", "saved_plists_dir", "target_pi_nm_stash_dir", "target_pi_nm_restore_tmp_dir", "quiescent_fingerprint_file", "online_fingerprint_file"):
                 val = str(doc.get(key) or "").strip()
                 if val and Path(val).exists():
                     leftover[key] = val
+                    if key == "target_pi_nm_restore_tmp_dir":
+                        leftover["transaction_id"] = str(doc.get("transaction_id") or "").strip()
+                        leftover["target_backend_rel"] = str(doc.get("target_backend_rel") or "").strip()
+                        leftover["target_pi_nm_stash_sha256"] = str(doc.get("target_pi_nm_stash_sha256") or "").strip()
     print(json.dumps({"none": True, "leftover": leftover}))
     raise SystemExit(0)
 
@@ -5353,7 +7717,7 @@ if counterpart is not None and counterpart.get("phase") in TERMINAL:
     merged_term = dict(counterpart)
     merged_term["pending_terminal"] = pending_terminal
     merged_term["diverged"] = False
-    for key in ("saved_runtime_dir", "saved_plists_dir", "quiescent_fingerprint_file", "online_fingerprint_file"):
+    for key in ("saved_runtime_dir", "saved_plists_dir", "target_pi_nm_stash_dir", "target_pi_nm_restore_tmp_dir", "quiescent_fingerprint_file", "online_fingerprint_file"):
         if not merged_term.get(key) and primary.get(key):
             merged_term[key] = primary[key]
     print(json.dumps({"none": False, "data": merged_term}))
@@ -5410,11 +7774,52 @@ for key in (
     "online_fingerprint_sha256",
     "saved_runtime_dir",
     "saved_plists_dir",
+    "target_pi_nm_stash_dir",
+    "previous_backend_rel",
+    "target_backend_rel",
     "restore_swap",
     "last_restored_swap_id",
 ):
     if not merged.get(key) and counterpart and counterpart.get(key):
         merged[key] = counterpart[key]
+merged["previous_pi_nm_saved"] = any(bool(d.get("previous_pi_nm_saved")) for d in docs)
+target_pi_preexisted = not (bool(docs) and all(d.get("target_pi_nm_preexisted") is False for d in docs))
+merged["target_pi_nm_preexisted"] = target_pi_preexisted
+merged["target_pi_nm_created"] = (not target_pi_preexisted) and any(d.get("target_pi_nm_created") is True for d in docs)
+merged["target_pi_nm_stashed"] = any(d.get("target_pi_nm_stashed") is True for d in docs)
+stash_shas = {
+    str(d.get("target_pi_nm_stash_sha256") or "").strip()
+    for d in docs
+    if str(d.get("target_pi_nm_stash_sha256") or "").strip()
+}
+if len(stash_shas) > 1:
+    raise SystemExit(f"journal mismatch on target_pi_nm_stash_sha256: {sorted(stash_shas)}")
+merged["target_pi_nm_stash_sha256"] = next(iter(stash_shas)) if stash_shas else ""
+merged["target_pi_nm_restoring"] = any(d.get("target_pi_nm_restoring") is True for d in docs)
+restore_tmp_candidates = [
+    str(d.get("target_pi_nm_restore_tmp_dir") or "").strip()
+    for d in docs
+    if str(d.get("target_pi_nm_restore_tmp_dir") or "").strip()
+]
+merged["target_pi_nm_restore_tmp_dir"] = next(
+    (p for p in restore_tmp_candidates if Path(p).exists() or Path(p).is_symlink()),
+    restore_tmp_candidates[0] if restore_tmp_candidates else "",
+)
+verified_sources = {str(d.get("previous_runtime_source") or "").strip() for d in docs}
+verified_commits = {str(d.get("previous_verified_commit") or "").strip() for d in docs}
+verified_bids = {str(d.get("previous_verified_web_build_id") or "").strip() for d in docs}
+runtime_verified = (
+    not diverged
+    and bool(docs)
+    and all(bool(d.get("previous_runtime_verified")) for d in docs)
+    and len(verified_sources) == 1
+    and len(verified_commits) == 1
+    and len(verified_bids) == 1
+)
+merged["previous_runtime_verified"] = runtime_verified
+merged["previous_runtime_source"] = next(iter(verified_sources)) if runtime_verified else None
+merged["previous_verified_commit"] = next(iter(verified_commits)) if runtime_verified else None
+merged["previous_verified_web_build_id"] = next(iter(verified_bids)) if runtime_verified else None
 merged["phase"] = phase
 merged["setup_entered"] = setup_entered
 merged["setup_succeeded"] = setup_succeeded
@@ -5457,6 +7862,20 @@ PY
   BACKUP_DIR="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("backup_dir",""))' "$parsed")"
   SAVED_RUNTIME_DIR="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("saved_runtime_dir",""))' "$parsed")"
   SAVED_RUNTIME_COMPLETE="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("saved_runtime_complete") else "0")' "$parsed")"
+  PREVIOUS_BACKEND_REL="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("previous_backend_rel") or "")' "$parsed")"
+  TARGET_BACKEND_REL="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_backend_rel") or "")' "$parsed")"
+  PREVIOUS_PI_NM_SAVED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("previous_pi_nm_saved") else "0")' "$parsed")"
+  TARGET_PI_NM_PREEXISTED="$("$py" -c 'import json,sys; print("0" if json.loads(sys.argv[1]).get("target_pi_nm_preexisted") is False else "1")' "$parsed")"
+  TARGET_PI_NM_CREATED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("target_pi_nm_created") is True else "0")' "$parsed")"
+  TARGET_PI_NM_STASH_DIR="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_pi_nm_stash_dir") or "")' "$parsed")"
+  TARGET_PI_NM_STASHED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("target_pi_nm_stashed") is True else "0")' "$parsed")"
+  TARGET_PI_NM_STASH_SHA256="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_pi_nm_stash_sha256") or "")' "$parsed")"
+  TARGET_PI_NM_RESTORING="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("target_pi_nm_restoring") is True else "0")' "$parsed")"
+  TARGET_PI_NM_RESTORE_TMP_DIR="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_pi_nm_restore_tmp_dir") or "")' "$parsed")"
+  PREVIOUS_RUNTIME_VERIFIED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("previous_runtime_verified") else "0")' "$parsed")"
+  PREVIOUS_RUNTIME_SOURCE="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("previous_runtime_source") or "")' "$parsed")"
+  PREVIOUS_VERIFIED_COMMIT="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("previous_verified_commit") or "")' "$parsed")"
+  PREVIOUS_VERIFIED_WEB_BUILD_ID="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("previous_verified_web_build_id") or "")' "$parsed")"
   SETUP_ENTERED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("setup_entered") else "0")' "$parsed")"
   SETUP_SUCCEEDED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("setup_succeeded") else "0")' "$parsed")"
   CANDIDATE_WRITERS_STARTED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("candidate_writers_started") else "0")' "$parsed")"
@@ -5472,6 +7891,7 @@ PY
   LAST_RESTORED_SWAP_ID="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("last_restored_swap_id") or "")' "$parsed")"
   PENDING_TERMINAL_PHASE="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("pending_terminal") or "")' "$parsed")"
   RECOVER_PHASE="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("phase",""))' "$parsed")"
+  CURRENT_JOURNAL_PHASE="$RECOVER_PHASE"
   return 0
 }
 
@@ -5485,6 +7905,11 @@ recover_from_journal() {
     if [[ -n "$LEFTOVER_CLEANUP_JSON" && "$LEFTOVER_CLEANUP_JSON" != "{}" ]]; then
       SAVED_RUNTIME_DIR="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("saved_runtime_dir",""))' "$LEFTOVER_CLEANUP_JSON")"
       SAVED_PLISTS_DIR="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("saved_plists_dir",""))' "$LEFTOVER_CLEANUP_JSON")"
+      TARGET_PI_NM_STASH_DIR="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_pi_nm_stash_dir",""))' "$LEFTOVER_CLEANUP_JSON")"
+      TARGET_PI_NM_RESTORE_TMP_DIR="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_pi_nm_restore_tmp_dir",""))' "$LEFTOVER_CLEANUP_JSON")"
+      TX_ID="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("transaction_id",""))' "$LEFTOVER_CLEANUP_JSON")"
+      TARGET_BACKEND_REL="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_backend_rel",""))' "$LEFTOVER_CLEANUP_JSON")"
+      TARGET_PI_NM_STASH_SHA256="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_pi_nm_stash_sha256",""))' "$LEFTOVER_CLEANUP_JSON")"
       QUIESCENT_FINGERPRINT_FILE="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("quiescent_fingerprint_file",""))' "$LEFTOVER_CLEANUP_JSON")"
       ONLINE_FINGERPRINT_FILE="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("online_fingerprint_file",""))' "$LEFTOVER_CLEANUP_JSON")"
       cleanup_transaction_artifacts
@@ -5847,11 +8272,7 @@ if not main_db.is_file():
 if not tm_fp_lib.has_sqlite_magic(main_db):
     raise SystemExit(f"backup main database is invalid or corrupt: {main_db}")
 
-supported_files = subprocess.check_output(
-    ["git", "-C", str(app_root), "ls-tree", "--name-only", expected_commit, "--", "backend/migrations/"],
-    text=True,
-).splitlines()
-supported_migrations = {Path(item).name for item in supported_files if item.strip().endswith(".sql")}
+supported_migrations = tm_fp_lib.commit_migrations(app_root, expected_commit)
 
 # Never silently skip a corrupt secondary .db/.sqlite/.sqlite3 file!
 for r_str, _, f_names in os.walk(backup_dir, followlinks=False, onerror=tm_fp_lib.raise_walk_error):
@@ -5940,12 +8361,32 @@ PY
   validated_manifest="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1])["manifest_path"])' "$validated_info")"
   validated_kind="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1])["backup_kind"])' "$validated_info")"
 
-  local cur_head=""
-  cur_head="$(git -C "$APP_ROOT" rev-parse HEAD 2>/dev/null || true)"
-  if [[ "$has_journal" -eq 1 && -n "$PREVIOUS_COMMIT" && "$cur_head" != "$PREVIOUS_COMMIT" ]]; then
-    log "Restoring checkout from $cur_head back to $PREVIOUS_LABEL ($PREVIOUS_COMMIT) before state swap"
-    if ! restore_previous_git_and_runtime; then
-      die 1 "failed to restore previous code/runtime to $PREVIOUS_COMMIT before swapping state directory"
+  if [[ "$has_journal" -eq 1 ]]; then
+    if [[ -z "$PREVIOUS_COMMIT" ]]; then
+      die 1 "upgrade journal is missing previous_commit; refusing restore and preserving backups"
+    fi
+    local cur_head=""
+    cur_head="$(git -C "$APP_ROOT" rev-parse HEAD 2>/dev/null || true)"
+    local need_code_runtime_restore=0
+    if [[ "$cur_head" != "$PREVIOUS_COMMIT" ]]; then
+      need_code_runtime_restore=1
+    elif [[ "$PREVIOUS_RUNTIME_VERIFIED" != "1" ]]; then
+      need_code_runtime_restore=1
+    elif [[ -n "$PREVIOUS_VERIFIED_COMMIT" && "$PREVIOUS_VERIFIED_COMMIT" != "$PREVIOUS_COMMIT" ]]; then
+      need_code_runtime_restore=1
+    elif ! verify_checkout_runtime_for_commit "$PREVIOUS_COMMIT" "$SAVED_RUNTIME_DIR" "$PREVIOUS_RUNTIME_SOURCE" "$PREVIOUS_VERIFIED_WEB_BUILD_ID"; then
+      need_code_runtime_restore=1
+    elif target_pi_nm_stash_pending; then
+      need_code_runtime_restore=1
+    fi
+    if [[ "$need_code_runtime_restore" -eq 1 ]]; then
+      log "Restoring checkout and runtime for $PREVIOUS_LABEL ($PREVIOUS_COMMIT) before state swap"
+      if ! restore_previous_git_and_runtime; then
+        die 1 "failed to restore and verify previous code/runtime for $PREVIOUS_COMMIT before swapping state directory; backups preserved"
+      fi
+      if [[ -n "$RECOVER_PHASE" && "$RECOVER_PHASE" != "restoring" ]]; then
+        write_journal "$RECOVER_PHASE" "restored previous checkout and runtime; proceeding to state swap" || die 1 "failed to persist verified runtime status in journal"
+      fi
     fi
   fi
 
@@ -6387,6 +8828,15 @@ PY
   LAST_RESTORED_SWAP_ID="$swap_id"
   RESTORE_SWAP_JSON=""
 
+  if [[ "$has_journal" -eq 1 ]]; then
+    if ! verify_checkout_runtime_for_commit "$PREVIOUS_COMMIT" "$SAVED_RUNTIME_DIR" "$PREVIOUS_RUNTIME_SOURCE" "$PREVIOUS_VERIFIED_WEB_BUILD_ID"; then
+      die 1 "previous checkout runtime verification failed before closing journal; backups preserved"
+    fi
+    if target_pi_nm_stash_pending; then
+      die 1 "stashed target helper directory was not restored before closing journal; backups preserved"
+    fi
+  fi
+
   local audit_details
   audit_details="$("$py" -c 'import json,sys; print(json.dumps({"backup_dir": sys.argv[1], "backup_kind": sys.argv[2], "preserved_failed_state": sys.argv[3], "swap_id": sys.argv[4]}))' "$validated_backup" "$validated_kind" "$failed_copy" "$swap_id")"
   append_audit_record "restored_from_backup" "$audit_details" || die 1 "failed to record restore audit entry"
@@ -6442,6 +8892,7 @@ on_signal_during_cutover() {
 
 main() {
   parse_args "$@"
+  check_checkout_root
   TMP_WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/trading-max-upgrade.XXXXXXXX")"
   chmod 700 "$TMP_WORK_DIR"
   trap cleanup_temp EXIT
@@ -6451,7 +8902,6 @@ main() {
   py="$(resolve_python)"
   TX_TOKEN="$("$py" -c 'import secrets; print(secrets.token_hex(16))')"
 
-  check_checkout_root
   acquire_lock_file "$GIT_DIR/trading-max-upgrade.lock" "checkout" CHECKOUT_LOCK_PID
 
   if [[ "$ACTION" == "recover" ]]; then
@@ -6506,11 +8956,16 @@ from pathlib import Path
 app_root = Path(sys.argv[1])
 target_commit = sys.argv[2]
 fp = json.loads(Path(sys.argv[3]).read_text(encoding="utf-8"))
-target_files = subprocess.check_output(
-    ["git", "-C", str(app_root), "ls-tree", "--name-only", target_commit, "--", "backend/migrations/"],
-    text=True,
-).splitlines()
-target_migrations = {Path(item).name for item in target_files if item.strip().endswith(".sql")}
+target_migrations = set()
+for mig_rel in ("hub/backend/migrations/", "backend/migrations/"):
+    target_files = subprocess.check_output(
+        ["git", "-C", str(app_root), "ls-tree", "--name-only", target_commit, "--", mig_rel],
+        text=True,
+    ).splitlines()
+    found = {Path(item).name for item in target_files if item.strip().endswith(".sql")}
+    if found:
+        target_migrations = found
+        break
 db_migs = set((fp.get("dbs") or {}).get("trading_max.db", {}).get("migrations") or [])
 unknown = sorted(db_migs - target_migrations)
 if unknown:
@@ -6532,7 +8987,24 @@ PY
     die 1 "failed to snapshot previous runtime artifacts for offline rollback; services restored"
   fi
 
+  TARGET_PI_NM_PREEXISTED=1
+  TARGET_PI_NM_CREATED=0
+  TARGET_PI_NM_STASH_DIR=""
+  TARGET_PI_NM_STASHED=0
+  TARGET_PI_NM_STASH_SHA256=""
+  TARGET_PI_NM_RESTORING=0
+  TARGET_PI_NM_RESTORE_TMP_DIR=""
+  if [[ -n "$TARGET_BACKEND_REL" && "$TARGET_BACKEND_REL" != "$PREVIOUS_BACKEND_REL" ]]; then
+    if [[ ! -e "$APP_ROOT/${TARGET_BACKEND_REL}/src/trading_max/synthesis/_pi/node_modules" && ! -L "$APP_ROOT/${TARGET_BACKEND_REL}/src/trading_max/synthesis/_pi/node_modules" ]]; then
+      TARGET_PI_NM_PREEXISTED=0
+    fi
+  fi
+
   CUTOVER_STARTED=1
+  PREVIOUS_RUNTIME_VERIFIED=0
+  PREVIOUS_RUNTIME_SOURCE=""
+  PREVIOUS_VERIFIED_COMMIT=""
+  PREVIOUS_VERIFIED_WEB_BUILD_ID=""
   if ! write_journal "checkout" ""; then
     CUTOVER_STARTED=0
     compensate_pre_checkout_services "failed to persist checkout journal" || true
@@ -6547,7 +9019,11 @@ PY
     rollback "failed to persist building journal" || true
     exit 1
   fi
-  if ! build_current_checkout; then
+  local build_cleanup_rel=""
+  if [[ "$PREVIOUS_PI_NM_SAVED" -eq 1 && -n "$PREVIOUS_BACKEND_REL" && "$PREVIOUS_BACKEND_REL" != "$TARGET_BACKEND_REL" ]]; then
+    build_cleanup_rel="$PREVIOUS_BACKEND_REL"
+  fi
+  if ! build_current_checkout "$build_cleanup_rel" "1"; then
     rollback "build failed on $TARGET_TAG" || true
     exit 1
   fi

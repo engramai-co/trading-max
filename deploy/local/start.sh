@@ -847,7 +847,19 @@ if [[ ! -f "$APP_ROOT/apps/web/.next/BUILD_ID" || ! -f "$APP_ROOT/apps/web/.next
   _run_supervised_start npm --prefix apps/web ci --no-audit --no-fund
   _run_supervised_start npm --prefix apps/web run build
 fi
-if [[ ! -f "$APP_ROOT/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json" ]]; then
+if command -v git >/dev/null 2>&1 && git -C "$APP_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if git -C "$APP_ROOT" cat-file -e HEAD:hub/backend/src/trading_max/synthesis/_pi/package.json 2>/dev/null \
+    && [[ -f "$APP_ROOT/hub/backend/src/trading_max/synthesis/_pi/package.json" && ! -L "$APP_ROOT/hub/backend/src/trading_max/synthesis/_pi/package.json" ]]; then
+    PI_HELPER_DIR="$APP_ROOT/hub/backend/src/trading_max/synthesis/_pi"
+  else
+    PI_HELPER_DIR="$APP_ROOT/backend/src/trading_max/synthesis/_pi"
+  fi
+elif [[ -f "$APP_ROOT/hub/backend/src/trading_max/synthesis/_pi/package.json" ]]; then
+  PI_HELPER_DIR="$APP_ROOT/hub/backend/src/trading_max/synthesis/_pi"
+else
+  PI_HELPER_DIR="$APP_ROOT/backend/src/trading_max/synthesis/_pi"
+fi
+if [[ ! -f "$PI_HELPER_DIR/node_modules/@earendil-works/pi-ai/package.json" ]]; then
   _run_supervised_start npm run oauth:install
 fi
 
