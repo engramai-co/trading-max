@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.21] - 2026-12-07
+
+### Changed
+
+- The Hub finds its migrations, its repository root and the sign-in helper the same way wherever the code sits, ahead of moving the backend into `hub/`. A database whose migrations folder is missing or empty now fails at startup.
+- Two valuation scenario types have distinct names, so the API contract no longer contains module paths. The JSON returned by the API is unchanged.
+
 ## [1.97.20] - 2026-12-07
 
 ### Changed
