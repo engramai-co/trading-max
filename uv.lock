@@ -1264,7 +1264,7 @@ dev = [
 
 [[package]]
 name = "trading-max-api"
-version = "1.97.22"
+version = "1.97.23"
 source = { editable = "services/api" }
 dependencies = [
     { name = "anyio" },
