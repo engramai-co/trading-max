@@ -10,7 +10,7 @@ import threading
 from trading_max.infrastructure import get_runtime_build_info, get_sqlite_runtime_info
 
 from .artifacts import ArtifactStore
-from .broker_runtime import broker_profiles_loader
+from .broker_runtime import broker_account_fingerprints_loader, broker_profiles_loader
 from .config import Settings
 from .credentials import default_credential_store
 from .logging_setup import (
@@ -93,6 +93,9 @@ def _run_typed_worker(settings: Settings) -> None:
         assistant_enabled=lambda: preferences.get_profile().assistant_enabled,
         broker_profiles_loader=broker_profiles_loader(
             preferences, deployment_mode=settings.deployment_mode
+        ),
+        broker_account_fingerprints_loader=broker_account_fingerprints_loader(
+            preferences, credentials
         ),
         intraday_interval_seconds=settings.intraday_interval_seconds,
         intraday_retention_days=settings.intraday_retention_days,

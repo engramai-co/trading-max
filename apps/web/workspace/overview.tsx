@@ -47,7 +47,7 @@ import { usePortfolioHistory } from "@/lib/portfolio-history-query";
 import { ReadingBoundary, useReadingBoundary } from "@/ui/charts/reading";
 import { usePublicationFailure, useUnavailablePublicationRetry } from "@/ui/publication-provider";
 import { useCurrentDay } from "./current-day";
-import { fetchLocalWorkspaceStatus, LOCAL_ONBOARDING_QUERY_KEY } from "./local-onboarding-query";
+import { fetchLocalWorkspaceStatus, LOCAL_ONBOARDING_QUERY_KEY, parseLocalWorkspaceStatus } from "./local-onboarding-query";
 import { LocalOnboarding } from "./local-onboarding";
 import { OverviewHoldings } from "./overview-holdings";
 import { hasOverviewAccountData, useOverviewLayout, useSaveOverviewLayout } from "./overview-layout";
@@ -255,14 +255,13 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
     "--mx-overview-brief-size": px(briefHeight),
     "--mx-overview-brief-display": briefHeight === undefined ? undefined : "block",
   } as CSSProperties;
+  const localOnboardingStatus = parseLocalWorkspaceStatus(localOnboarding.data);
   if (
     initialError &&
     localWorkspace &&
-    localOnboarding.data &&
-    typeof localOnboarding.data.confirmed === "boolean" &&
-    !localOnboarding.data.confirmed &&
-    localOnboarding.data.readiness &&
-    !localOnboarding.data.readiness.latestRunId
+    localOnboardingStatus &&
+    !localOnboardingStatus.confirmed &&
+    !localOnboardingStatus.readiness.latestRunId
   ) {
     return <LocalOnboarding showAccountLink />;
   }

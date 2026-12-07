@@ -27,7 +27,7 @@ from trading_max.analytics import (
 from trading_max.analytics.etf_projection import ETF_SUMMARY_KEY, ETFPortfolio
 from trading_max.analytics.intraday import DEFAULT_INTRADAY_RETENTION_DAYS
 from trading_max.analytics.lookthrough import LookthroughService
-from trading_max.application.account_selection import ACCOUNT_PROFILES
+from trading_max.application.account_selection import ACCOUNT_PROFILES, SELECTION_KEY
 from trading_max.application.broker_stages import broker_snapshot_key
 from trading_max.application.stages import StageRegistry
 from trading_max.application.taxonomy_stages import RawTaxonomyCatalogProvider
@@ -775,6 +775,36 @@ def _verified_account_evidence(
     return evidence
 
 
+def _synced_account_fingerprints(
+    store: ArtifactStore, job: DomainJobRecord, artifact_ids: tuple[str, ...]
+) -> dict[str, str] | None:
+    if job.trigger in LIVE_LANE_TRIGGERS or job.scope not in {"all", "accounts"} or job.skip_sync:
+        return None
+    artifacts = store.immutable_artifacts
+    for artifact_id in reversed(artifact_ids):
+        try:
+            ref = artifacts.get_ref(artifact_id)
+        except FileNotFoundError:
+            continue
+        if ref.key != SELECTION_KEY:
+            continue
+        raw = artifacts.get_json(artifact_id).payload.get("account_fingerprints")
+        if (
+            isinstance(raw, dict)
+            and raw
+            and all(
+                isinstance(profile, str)
+                and profile in {"invest", "isa"}
+                and isinstance(fingerprint, str)
+                and bool(fingerprint)
+                for profile, fingerprint in raw.items()
+            )
+        ):
+            return dict(sorted(raw.items()))
+        return None
+    return None
+
+
 def process_account_check(
     queue: SqliteJobQueue, registry: StageRegistry, store: ArtifactStore
 ) -> None:
@@ -827,6 +857,7 @@ class TypedJobManager:
         valuation_assumptions=None,
         intraday_history_loader_factory=None,
         broker_profiles_loader=None,
+        broker_account_fingerprints_loader=None,
     ) -> None:
         from trading_max.application import TypedWorkerRuntime
 
@@ -853,6 +884,7 @@ class TypedJobManager:
             valuation_assumptions=valuation_assumptions,
             intraday_history_loader_factory=intraday_history_loader_factory,
             broker_profiles_loader=broker_profiles_loader,
+            broker_account_fingerprints_loader=broker_account_fingerprints_loader,
             stop_event=self._stop,
             on_snapshot_published=on_snapshot_published,
             extra_stages=extras,
@@ -965,6 +997,7 @@ class TypedJobManager:
             stop_event=self._stop,
             allowed_triggers=allowed_triggers,
             account_evidence=partial(_verified_account_evidence, self.store),
+            synced_accounts=partial(_synced_account_fingerprints, self.store),
         )
 
     @property
@@ -1228,6 +1261,11 @@ class TypedJobManager:
             _api_record(full) if full is not None else None,
             _api_record(intraday) if intraday is not None else None,
         )
+
+    def synced_account_fingerprints(
+        self, job_id: str, snapshot_run_id: str
+    ) -> dict[str, str] | None:
+        return self.queue.synced_account_fingerprints(job_id, snapshot_run_id)
 
     def refresh_attention(self, *, now: datetime | None = None) -> RefreshAttention:
         checked_at = now or datetime.now(UTC)

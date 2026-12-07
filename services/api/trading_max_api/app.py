@@ -50,7 +50,7 @@ from .agent.tools import build_assistant_toolset
 from .alert_monitor import AlertMonitor, LiveAlertStore
 from .artifacts import ArtifactStore
 from .assistant_settings import ASSISTANT_CONSENT_REVISION
-from .broker_runtime import broker_profiles_loader
+from .broker_runtime import broker_account_fingerprints_loader, broker_profiles_loader
 from .config import Settings
 from .credentials import (
     CredentialStore,
@@ -476,6 +476,9 @@ def create_app(
         watchlist,
         broker_profiles_loader=broker_profiles_loader(
             preferences, deployment_mode=settings.deployment_mode
+        ),
+        broker_account_fingerprints_loader=broker_account_fingerprints_loader(
+            preferences, credentials
         ),
         assistant_enabled=assistant_enabled,
         market_service=MarketResearchService(

@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { IntegrationOverview, IntegrationSummary } from "../lib/types";
+import { requireLocalWorkstation } from "./local-workstation";
 
 function alpaca(enabled: boolean, revision = 1): IntegrationSummary {
   return {
@@ -1172,10 +1173,7 @@ test.describe("Settings review", () => {
   });
 
   test("cached local readiness cannot confirm balances after polling fails", async ({ page, request }) => {
-    test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a synthetic local web preview.");
-    const integrations = await request.get("/api/backend/settings/integrations");
-    const mode = integrations.ok() ? (await integrations.json() as { deploymentMode?: string }).deploymentMode : null;
-    test.skip(mode !== "local_workstation", "Requires a local_workstation backend.");
+    await requireLocalWorkstation(request);
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     let available = true;
     let writes = 0;

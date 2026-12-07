@@ -149,6 +149,7 @@ def main() -> None:
         raise ValueError("serve only a built broker-only mock preview")
     os.environ["TRADING_MAX_DATA_ROOT"] = str(state)
     os.environ["TRADING_MAX_LOG_DIR"] = str(state / "logs")
+    os.environ.setdefault("TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP", "false")
     import uvicorn
 
     from services.api.trading_max_api.app import create_app

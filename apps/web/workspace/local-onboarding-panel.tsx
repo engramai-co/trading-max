@@ -7,8 +7,14 @@ import Link from "./link";
 import { useId, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import type { DashboardLens } from "@/lib/types";
-import { api, ApiError, currency, jsonRequest } from "./data";
-import { applyLocalWorkspaceConfirmation, fetchLocalWorkspaceStatus, LOCAL_ONBOARDING_QUERY_KEY, type LocalWorkspaceStatus } from "./local-onboarding-query";
+import { api, currency, jsonRequest } from "./data";
+import {
+  applyLocalWorkspaceConfirmation,
+  isLocalWorkspaceUnavailableError,
+  localWorkspaceQueryOptions,
+  parseLocalWorkspaceStatus,
+  type LocalWorkspaceStatus,
+} from "./local-onboarding-query";
 import { Notice, Panel, Pending, QueryError, QueryReadStatus, StatusMessage, useCopy } from "./foundation";
 
 export default function LocalOnboarding({ showAccountLink = false, pending }: {
@@ -20,12 +26,7 @@ export default function LocalOnboarding({ showAccountLink = false, pending }: {
   const syncStatusId = useId();
   const confirmErrorId = useId();
   const statusErrorId = useId();
-  const query = useQuery({
-    queryKey: LOCAL_ONBOARDING_QUERY_KEY,
-    queryFn: ({ signal }) => fetchLocalWorkspaceStatus(signal),
-    refetchInterval: (current) => (current.state.data?.confirmed ? false : 3000),
-    retry: (failureCount, error) => !(error instanceof ApiError && error.status === 404) && failureCount < 1,
-  });
+  const query = useQuery(localWorkspaceQueryOptions());
   const start = useMutation({
     mutationFn: () => api("/local-workspace/refresh", jsonRequest("POST", {})),
     onSuccess: () => { void query.refetch(); },
@@ -36,10 +37,7 @@ export default function LocalOnboarding({ showAccountLink = false, pending }: {
       void applyLocalWorkspaceConfirmation(client, data);
     },
   });
-  const raw = query.data;
-  const data = raw && typeof raw.confirmed === "boolean" && Array.isArray(raw.connectedAccounts) && raw.readiness
-    ? raw
-    : undefined;
+  const data = parseLocalWorkspaceStatus(query.data);
   const stale = Boolean(data && (query.isRefetchError || query.failureCount > 0));
   const statusError = stale ? t("未能刷新工作区状态。", "Workspace status could not be refreshed.") : undefined;
   const job = data?.latestFullJob;
@@ -76,8 +74,9 @@ export default function LocalOnboarding({ showAccountLink = false, pending }: {
         ? t("首次同步已完成，请核对下方账户价值并完成设置。", "First sync finished. Compare the updated account balances below to complete setup.")
         : undefined);
 
-  if (query.isError && query.error instanceof ApiError && query.error.status === 404) return null;
+  if (query.isError && isLocalWorkspaceUnavailableError(query.error)) return null;
   if (query.isSuccess && !data) return null;
+  if (query.isError && query.data !== undefined && !data) return null;
   if (data?.confirmed) return null;
 
   const status = <QueryReadStatus label={setupTitle} failed={query.isError && !data}

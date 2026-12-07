@@ -64,12 +64,14 @@ class BrokerSyncStage:
         sync: Trading212BrokerSync | None = None,
         profiles: tuple[str, ...] = ("invest", "isa"),
         profiles_loader=None,
+        account_fingerprints_loader=None,
         stop_event: Event | None = None,
     ) -> None:
         self.state_root = state_root.expanduser().resolve()
         self.artifacts = artifacts
         self.profiles = profiles
         self.profiles_loader = profiles_loader
+        self.account_fingerprints_loader = account_fingerprints_loader
         self.sync = sync or Trading212BrokerSync(
             store_factory=lambda profile: self._store(profile),
             stop_event=stop_event,
@@ -105,6 +107,10 @@ class BrokerSyncStage:
         if context.trigger == "intraday":
             return self._run_intraday(profiles)
         start, end = self._window()
+        configured_fingerprints = (
+            dict(self.account_fingerprints_loader()) if self.account_fingerprints_loader else {}
+        )
+        synced_fingerprints: dict[str, str] = {}
         refs = []
         warnings: list[str] = []
         for profile in profiles:
@@ -144,6 +150,16 @@ class BrokerSyncStage:
                     _safe_broker_stage_message(profile, stage_code, exc),
                     retryable=retryable,
                 ) from exc
+            actual_secret_fp = getattr(result, "credential_fingerprint", None)
+            expected_fp = configured_fingerprints.get(profile)
+            if isinstance(expected_fp, str) and expected_fp:
+                if isinstance(actual_secret_fp, str) and actual_secret_fp:
+                    prefix = expected_fp.rsplit(":", 1)[0]
+                    synced_fingerprints[profile] = f"{prefix}:{actual_secret_fp}"
+                else:
+                    synced_fingerprints[profile] = expected_fp
+            elif isinstance(actual_secret_fp, str) and actual_secret_fp:
+                synced_fingerprints[profile] = f"legacy:0:{actual_secret_fp}"
             payload = result.snapshot.model_dump(mode="json", by_alias=False)
             artifact = self.artifacts.put_json(
                 key=broker_snapshot_key(profile, intraday=False),
@@ -161,13 +177,16 @@ class BrokerSyncStage:
             )
             refs.append(artifact.ref)
 
-        refs.append(self._selection(profiles))
+        refs.append(self._selection(profiles, account_fingerprints=synced_fingerprints))
         return StageResult(artifacts=tuple(refs), warnings=tuple(warnings))
 
-    def _selection(self, profiles):
+    def _selection(self, profiles, *, account_fingerprints: dict[str, str] | None = None):
+        payload: dict[str, object] = {"profiles": list(profiles)}
+        if account_fingerprints:
+            payload["account_fingerprints"] = dict(sorted(account_fingerprints.items()))
         return self.artifacts.put_json(
             key=SELECTION_KEY,
-            payload={"profiles": list(profiles)},
+            payload=payload,
             kind="account_selection",
             producer_version=self.version,
             quality=ArtifactQuality(status="verified"),

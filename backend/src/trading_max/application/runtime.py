@@ -71,6 +71,7 @@ class TypedWorkerRuntime:
         extra_stages: Iterable[object] = (),
         intraday_history_loader_factory=None,
         broker_profiles_loader=None,
+        broker_account_fingerprints_loader=None,
         broker_sync: Trading212BrokerSync | None = None,
         stop_event: Event | None = None,
         estimate_history: EstimateHistory | None = None,
@@ -94,6 +95,7 @@ class TypedWorkerRuntime:
         self.intraday_retention_days = intraday_retention_days
         self.intraday_history_loader_factory = intraday_history_loader_factory
         self.broker_profiles_loader = broker_profiles_loader
+        self.broker_account_fingerprints_loader = broker_account_fingerprints_loader
         self.broker_sync = broker_sync
         self.stop_event = stop_event
         self.extra_stages = tuple(extra_stages)
@@ -110,6 +112,7 @@ class TypedWorkerRuntime:
                     sync=self.broker_sync,
                     stop_event=self.stop_event,
                     profiles_loader=self.broker_profiles_loader,
+                    account_fingerprints_loader=self.broker_account_fingerprints_loader,
                 ),
                 AccountSnapshotStage(
                     self.state_root, self.artifacts, profiles_loader=self.broker_profiles_loader

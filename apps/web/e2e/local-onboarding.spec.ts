@@ -1,4 +1,5 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { requireLocalWorkstation } from "./local-workstation";
 
 const currentRun = "synthetic-confirmed-run";
 const state = {
@@ -7,20 +8,6 @@ const state = {
   canConfirm: true, confirmed: false,
   readiness: { status: "ready", latestRunId: currentRun },
 };
-
-async function requireLocalWorkstation(request: APIRequestContext) {
-  test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a synthetic local web preview.");
-  test.skip(
-    (process.env.TRADING_MAX_DEPLOYMENT_MODE ?? "").trim().toLowerCase() === "personal_tailnet",
-    "Local first-sync onboarding is disabled in personal_tailnet mode.",
-  );
-  const response = await request.get("/api/backend/settings/integrations");
-  const overview = response.ok() ? (await response.json() as { deploymentMode?: string }) : null;
-  test.skip(
-    overview?.deploymentMode !== "local_workstation",
-    "Requires a local_workstation backend.",
-  );
-}
 
 test("indeterminate first sync keeps its native progress cycle under reduced motion", async ({ page, request, browserName }) => {
   await requireLocalWorkstation(request);

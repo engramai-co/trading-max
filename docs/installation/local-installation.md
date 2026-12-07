@@ -66,7 +66,7 @@ Open **Settings** (`/settings`) — never paste API keys into chat, flags, files
 
 ## First sync and diagnostics
 
-1. Open **Settings → Accounts & data** (`/settings`) or **Data status** (`/health`) and check for an active or completed initial refresh first: if interactive `onboard` both connected a Trading 212 profile and installed macOS login services, it already queued `scope=all` via `/v1/jobs/refresh`. Otherwise start the first sync once from the setup panel in **Settings → Accounts & data**, **Overview** (when empty), or **Data status** (**Start update**). Keep services running until the job finishes.
+1. Open **Settings → Accounts & data** (`/settings`) or **Data status** (`/health`) and check for an active or completed initial refresh first: if interactive `onboard` both connected a Trading 212 profile and installed macOS login services, it already queued `scope=all` via `/v1/jobs/refresh`. Otherwise start the first sync once from **Settings → Accounts & data → Start first sync** (or **Overview** when empty; on an empty workspace, **Data status** shows **Continue account setup**, which opens **Settings → Accounts & data**). Keep services running until the job finishes.
 2. **Configuration check** (`doctor` checks checkout, canonical remote, bootstrap env and schema — not live providers or running servers; diagnostic DB copies cap WAL at 64 MiB):
    ```bash
    # Offline check:

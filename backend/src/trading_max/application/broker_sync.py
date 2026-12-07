@@ -72,6 +72,7 @@ class BrokerSyncResult(DomainModel):
     export_path: str
     snapshot: BrokerSnapshot
     reconciliation: ReconciliationResult
+    credential_fingerprint: str | None = None
 
 
 class _Client(Protocol):
@@ -355,6 +356,7 @@ class Trading212BrokerSync:
             export_path=str(destination),
             snapshot=snapshot,
             reconciliation=reconciliation,
+            credential_fingerprint=credentials.fingerprint(),
         )
 
     def snapshot_only(

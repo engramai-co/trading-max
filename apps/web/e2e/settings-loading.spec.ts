@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import type { IntegrationOverview, IntegrationSummary } from "../lib/types";
+import { requireLocalWorkstation } from "./local-workstation";
 
 type Locale = "en" | "zh";
 
@@ -81,12 +82,8 @@ for (const tested of ["untested", "tested"] as const) {
 }
 
 for (const locale of ["en", "zh"] as const) {
-  test(`Settings review reserves local onboarding in ${locale}`, async ({ page, isMobile }) => {
-    test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a synthetic web preview.");
-    test.skip(
-      (process.env.TRADING_MAX_DEPLOYMENT_MODE ?? "").trim().toLowerCase() === "personal_tailnet",
-      "Requires local_workstation mode.",
-    );
+  test(`Settings review reserves local onboarding in ${locale}`, async ({ page, isMobile, request }) => {
+    await requireLocalWorkstation(request);
     await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
     await page.addInitScript((value) => {
       localStorage.setItem("trading_max-locale", value);
