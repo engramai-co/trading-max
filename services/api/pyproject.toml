@@ -14,7 +14,7 @@ dependencies = [
     "pydantic>=2.11,<3",
     "pydantic-ai-slim==2.77.0",
     "starlette>=0.46,<2",
-    "trading-max-backend>=1.97.21",
+    "trading-max-backend>=1.97.22",
     "uvicorn[standard]>=0.52,<1",
     "yfinance>=0.2.54",
 ]
