@@ -13,5 +13,6 @@ source "$ENV_FILE"
 set +a
 export HOSTNAME=127.0.0.1
 export PORT="${TRADING_MAX_WEB_PORT:-3413}"
+export TRADING_MAX_DEPLOYMENT_MODE="${TRADING_MAX_DEPLOYMENT_MODE:-local_workstation}"
 export TRADING_MAX_DATA_ROOT="${TRADING_MAX_DATA_ROOT:-$STATE_ROOT}"
 exec "${TRADING_MAX_NODE_BINARY:-node}" "$APP_ROOT/apps/web/.next/standalone/server.js"

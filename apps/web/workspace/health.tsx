@@ -957,8 +957,8 @@ function summarizeHealthView(
     "更新完成前，仍可查看上一次成功发布的快照。",
     "Your last successfully published snapshot stays available while the update runs.",
   ) : t(
-    "正在准备首次账户数据。完成后即可查看资产与收益；请保持 App 打开和网络连接。",
-    "Preparing your first account data. Investments and returns will appear when it finishes; keep the App open and connected.",
+    "正在准备首次账户数据。完成后即可查看资产与收益；请保持本地服务运行和网络连接。",
+    "Preparing your first account data. Investments and returns will appear when it finishes; keep the local service running and connected.",
   ) : null;
   const liveParts = [title];
   if (stale && !showStaleHeadline && subtitle) liveParts.push(subtitle);

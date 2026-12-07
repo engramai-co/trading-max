@@ -474,7 +474,9 @@ def create_app(
     jobs = TypedJobManager(
         store,
         watchlist,
-        broker_profiles_loader=broker_profiles_loader(preferences),
+        broker_profiles_loader=broker_profiles_loader(
+            preferences, deployment_mode=settings.deployment_mode
+        ),
         assistant_enabled=assistant_enabled,
         market_service=MarketResearchService(
             prices=market_prices, assistant_enabled=assistant_enabled

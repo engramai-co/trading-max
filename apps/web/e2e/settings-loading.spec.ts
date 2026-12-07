@@ -18,6 +18,13 @@ async function reservedPanel(page: Page, isMobile: boolean, scope: Scope, tab: s
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
   const request = tab === "assistant" ? "assistant" : tab === "automation" ? "automation" : "integrations";
+  if (tab === "accounts") {
+    await page.route("**/api/backend/local-workspace", (route) => route.fulfill({ json: {
+      name: "Synthetic workspace", path: "/synthetic/workspace", connectedAccounts: ["invest"],
+      readiness: { status: "ready", latestRunId: "synthetic-run" },
+      latestFullJob: null, activeJobId: null, confirmed: true, canConfirm: false,
+    } }));
+  }
   await page.route("**/api/backend/settings/" + request, async (route) => {
     await held;
     return respond(route);
@@ -61,7 +68,6 @@ for (const tab of ["accounts", "models", "assistant", "automation", "preferences
     for (const locale of ["en", "zh"] as const) {
       test(`Settings review reserves the ${scope} ${tab} panel on first load in ${locale}`, async ({ page, isMobile }) => {
         test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a synthetic web preview.");
-        test.skip(Boolean(process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID), "Compare the standard Settings workspace.");
         test.skip(scope === "app" && (isMobile || !process.env.DESKTOP_DEMO_QA_URL), "Requires the desktop preview.");
         const { before, after, panels } = await reservedPanel(page, isMobile, scope, tab, locale, (route) => route.continue());
         expectReserved(before, after, panels);
@@ -75,7 +81,6 @@ for (const tested of ["untested", "tested"] as const) {
     for (const locale of ["en", "zh"] as const) {
       test(`Settings review reserves the ${scope} accounts panel for ${tested} connected accounts in ${locale}`, async ({ page, isMobile, request }) => {
         test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a synthetic web preview.");
-        test.skip(Boolean(process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID), "Compare the standard Settings workspace.");
         test.skip(scope === "app" && (isMobile || !process.env.DESKTOP_DEMO_QA_URL), "Requires the desktop preview.");
         const overview = await (await request.get("/api/backend/settings/integrations")).json() as IntegrationOverview;
         overview.integrations = [
@@ -92,7 +97,11 @@ for (const tested of ["untested", "tested"] as const) {
 for (const scope of ["web", "app"] as const) {
   for (const locale of ["en", "zh"] as const) {
     test(`Settings review reserves local onboarding in ${scope} in ${locale}`, async ({ page, isMobile }) => {
-      test.skip(process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID !== "synthetic-settings-review", "Requires the synthetic local onboarding preview.");
+      test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a synthetic web preview.");
+      test.skip(
+        (process.env.TRADING_MAX_DEPLOYMENT_MODE ?? "").trim().toLowerCase() === "personal_tailnet",
+        "Requires local_workstation mode.",
+      );
       test.skip(scope === "app" && (isMobile || !process.env.DESKTOP_DEMO_QA_URL), "Requires the desktop preview.");
       await page.setViewportSize(scope === "app" ? { width: 1280, height: 820 } :
         isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });

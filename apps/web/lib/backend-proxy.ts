@@ -32,13 +32,20 @@ function firstHeaderToken(value: string): string | null {
   return first || null;
 }
 
-function supervisedLoopbackOrigin(): string | null {
+function localLoopbackOrigins(): Set<string> | null {
   if (
     process.env.HOSTNAME === "127.0.0.1"
-    && process.env.TRADING_MAX_DESKTOP_SUPERVISOR_PID
     && process.env.PORT
+    && (process.env.TRADING_MAX_DEPLOYMENT_MODE ?? "").trim().toLowerCase() === "local_workstation"
+    && !(process.env.TRADING_MAX_ALLOWED_HOSTS ?? "").trim()
+    && !(process.env.TRADING_MAX_TAILNET_HOSTS ?? "").trim()
   ) {
-    return parseHttpOrigin(`http://127.0.0.1:${process.env.PORT}`);
+    const origins = new Set<string>();
+    for (const host of ["127.0.0.1", "localhost", "[::1]"]) {
+      const origin = parseHttpOrigin(`http://${host}:${process.env.PORT}`);
+      if (origin) origins.add(origin);
+    }
+    return origins.size ? origins : null;
   }
   return null;
 }
@@ -58,10 +65,10 @@ function requestHostOrigin(request: Request, proto: string): string | null {
 }
 
 function expectedRequestOrigin(request: Request): string | null {
-  const supervised = supervisedLoopbackOrigin();
-  if (supervised) {
+  const loopback = localLoopbackOrigins();
+  if (loopback) {
     const hostOrigin = requestHostOrigin(request, "http");
-    return hostOrigin === supervised ? supervised : null;
+    return hostOrigin && loopback.has(hostOrigin) ? hostOrigin : null;
   }
 
   let requestUrl: URL;
@@ -153,8 +160,8 @@ export function validateWriteRequest(
     );
   }
 
-  const supervised = supervisedLoopbackOrigin();
-  if (supervised && expectedRequestOrigin(request) === null) {
+  const loopback = localLoopbackOrigins();
+  if (loopback && expectedRequestOrigin(request) === null) {
     return Response.json(
       {
         detail: {

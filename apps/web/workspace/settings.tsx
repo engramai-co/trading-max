@@ -52,6 +52,7 @@ import { IndexMarketData } from "./settings-index-data";
 import { ReconstructionMarketData } from "./settings-market-data";
 
 import { LocalOnboarding } from "./local-onboarding";
+import { LOCAL_ONBOARDING_QUERY_KEY } from "./local-onboarding-query";
 import { ASSISTANT_NAME } from "./assistant-settings";
 import {
   reconcileModelRoutingDraft,
@@ -196,6 +197,7 @@ export function SettingsWorkspace({
     });
   }
 
+  const showLocalOnboarding = localWorkspace && data?.deploymentMode !== "personal_tailnet";
   const integrationNotices = (
     <>
       {saved && (
@@ -207,7 +209,7 @@ export function SettingsWorkspace({
             )
           ) : saved.kind === "broker" ? (
             <>
-              {localWorkspace
+              {showLocalOnboarding
                 ? t(
                     "凭据已保存。请完成首次同步并核对账户金额，数据就绪后即可查看。",
                     "Credentials saved. Complete the first sync and check balances to make data ready.",
@@ -216,7 +218,7 @@ export function SettingsWorkspace({
                     "凭据已保存。数据将在下一次更新通过就绪检查后可用。",
                     "Credentials saved. Data becomes ready after the next update passes readiness checks.",
                   )}{" "}
-              {localWorkspace ? (
+              {showLocalOnboarding ? (
                 <a href="#local-onboarding" className={textLinkClass}>
                   {t("前往首次同步", "Go to first sync")}
                 </a>
@@ -284,8 +286,8 @@ export function SettingsWorkspace({
         />
         <TabsContent value="accounts" keepMounted className={settingsTabPanelClass}>
           {view === "accounts" && integrationNotices}
-          {view === "accounts" && localWorkspace && (
-            <LocalOnboarding pending={<SettingsLoading section="local-onboarding" />} />
+          {view === "accounts" && showLocalOnboarding && (
+            <LocalOnboarding pending={onboarding ? <SettingsLoading section="local-onboarding" /> : null} />
           )}
           {data && view === "accounts" ? (
             <>
@@ -551,6 +553,9 @@ export function SettingsWorkspace({
                   setConnection(null);
                   setSaved({ kind, result });
                   void client.invalidateQueries({ queryKey: settingsKey });
+                  if (kind === "broker") {
+                    void client.invalidateQueries({ queryKey: LOCAL_ONBOARDING_QUERY_KEY });
+                  }
                 }}
               />
             )}

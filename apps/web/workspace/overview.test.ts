@@ -178,6 +178,20 @@ describe("OverviewWorkspace error, freshness, and local onboarding states", () =
     expect(html).not.toContain("账户价值暂不可用");
   });
 
+  it("keeps the overview error UI when a snapshot already exists on an unconfirmed local workspace", () => {
+    const html = render(el(OverviewWorkspace, { localWorkspace: true }), (client) => {
+      client.setQueryData(
+        LOCAL_ONBOARDING_QUERY_KEY,
+        workspaceStatus({
+          confirmed: false,
+          readiness: { ...workspaceStatus().readiness, status: "ready", latestRunId: "run-1" },
+        }),
+      );
+    });
+    expect(html).toContain("账户价值暂不可用");
+    expect(html).not.toContain("开始使用你的本地工作区");
+  });
+
   it("shows indeterminate first sync until the active job reports stages", async () => {
     const job: NonNullable<LocalWorkspaceStatus["latestFullJob"]> = {
       jobId: "synthetic-sync-job",

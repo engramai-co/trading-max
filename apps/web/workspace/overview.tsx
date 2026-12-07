@@ -198,7 +198,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
     queryKey: LOCAL_ONBOARDING_QUERY_KEY,
     queryFn: ({ signal }) => fetchLocalWorkspaceStatus(signal),
     enabled: localWorkspace && !data && query.isError,
-    retry: 1,
+    retry: 0,
   });
   const checkingOnboarding = localWorkspace && !data && query.isError && localOnboarding.isPending;
   const initialWaiting = !shown && (
@@ -258,7 +258,15 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
     "--mx-overview-brief-size": px(briefHeight),
     "--mx-overview-brief-display": briefHeight === undefined ? undefined : "block",
   } as CSSProperties;
-  if (initialError && localWorkspace && localOnboarding.data && !localOnboarding.data.confirmed) {
+  if (
+    initialError &&
+    localWorkspace &&
+    localOnboarding.data &&
+    typeof localOnboarding.data.confirmed === "boolean" &&
+    !localOnboarding.data.confirmed &&
+    localOnboarding.data.readiness &&
+    !localOnboarding.data.readiness.latestRunId
+  ) {
     return <LocalOnboarding showAccountLink />;
   }
   if (data && !accounts.length && data.totalValueGbp == null)

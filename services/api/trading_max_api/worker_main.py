@@ -91,7 +91,9 @@ def _run_typed_worker(settings: Settings) -> None:
         store,
         watchlist,
         assistant_enabled=lambda: preferences.get_profile().assistant_enabled,
-        broker_profiles_loader=broker_profiles_loader(preferences),
+        broker_profiles_loader=broker_profiles_loader(
+            preferences, deployment_mode=settings.deployment_mode
+        ),
         intraday_interval_seconds=settings.intraday_interval_seconds,
         intraday_retention_days=settings.intraday_retention_days,
         on_snapshot_published=on_snapshot_published,

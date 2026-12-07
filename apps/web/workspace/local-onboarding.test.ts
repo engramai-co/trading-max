@@ -1,14 +1,26 @@
-import { QueryObserver } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
+import { createElement as el } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { LocaleProvider } from "@/components/locale-provider";
 import { dashboardLensLatestKey, dashboardLensSnapshotKey } from "@/lib/dashboard-query";
+import { isLocalWorkstationMode } from "@/lib/local-workstation";
 import { createQueryClient } from "@/ui/query-client";
+import { ApiError } from "./data";
+import LocalOnboardingPanel from "./local-onboarding-panel";
 import {
   applyLocalWorkspaceConfirmation,
   LOCAL_ONBOARDING_QUERY_KEY,
   type LocalWorkspaceStatus,
 } from "./local-onboarding-query";
 
-function confirmedStatus(): LocalWorkspaceStatus {
+vi.mock("next/navigation", () => ({ usePathname: () => "/settings" }));
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+function confirmedStatus(overrides: Partial<LocalWorkspaceStatus> = {}): LocalWorkspaceStatus {
   return {
     name: "Local test workspace",
     path: "/tmp/synthetic-workspace",
@@ -43,8 +55,93 @@ function confirmedStatus(): LocalWorkspaceStatus {
     activeJobId: null,
     canConfirm: false,
     confirmed: true,
+    ...overrides,
   };
 }
+
+function renderPanel(setup: (client: QueryClient) => void) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  setup(client);
+  return renderToStaticMarkup(
+    el(
+      QueryClientProvider,
+      { client },
+      el(LocaleProvider, { children: el(LocalOnboardingPanel, { pending: null }) }),
+    ),
+  );
+}
+
+describe("isLocalWorkstationMode", () => {
+  it("enables local onboarding by deployment mode rather than desktop environment variables", () => {
+    expect(isLocalWorkstationMode({ NODE_ENV: "test" })).toBe(true);
+    expect(isLocalWorkstationMode({ NODE_ENV: "test", TRADING_MAX_DEPLOYMENT_MODE: "local_workstation" })).toBe(true);
+    expect(isLocalWorkstationMode({ NODE_ENV: "test", TRADING_MAX_DEPLOYMENT_MODE: "personal_tailnet" })).toBe(false);
+    expect(isLocalWorkstationMode({
+      NODE_ENV: "test",
+      TRADING_MAX_DEPLOYMENT_MODE: "personal_tailnet",
+      TRADING_MAX_DESKTOP_WORKSPACE_ID: "legacy-id",
+    })).toBe(false);
+  });
+});
+
+describe("LocalOnboardingPanel", () => {
+  it("hides completely when confirmed or when the backend returns 404", async () => {
+    const confirmedHtml = renderPanel((client) => {
+      client.setQueryData(LOCAL_ONBOARDING_QUERY_KEY, confirmedStatus({ confirmed: true }));
+    });
+    expect(confirmedHtml).toBe("");
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Infinity } },
+    });
+    await client.fetchQuery({
+      queryKey: LOCAL_ONBOARDING_QUERY_KEY,
+      queryFn: () => Promise.reject(new ApiError("Not Found", 404)),
+      retry: false,
+    }).catch(() => undefined);
+    const unavailableHtml = renderToStaticMarkup(
+      el(
+        QueryClientProvider,
+        { client },
+        el(LocaleProvider, { children: el(LocalOnboardingPanel, { pending: null }) }),
+      ),
+    );
+    expect(unavailableHtml).toBe("");
+  });
+
+  it("renders unconfirmed status without /health links or legacy App copy", () => {
+    const job: NonNullable<LocalWorkspaceStatus["latestFullJob"]> = {
+      jobId: "synthetic-job",
+      createdAt: "2026-11-26T00:00:00Z",
+      schemaVersion: 2,
+      scope: "all",
+      skipSync: false,
+      trigger: "on_demand",
+      status: "running",
+      stages: [{ name: "account", label: "Account", status: "running" }],
+    };
+    const html = renderPanel((client) => {
+      client.setQueryData(
+        LOCAL_ONBOARDING_QUERY_KEY,
+        confirmedStatus({
+          confirmed: false,
+          canConfirm: false,
+          activeJobId: "synthetic-job",
+          latestFullJob: job,
+        }),
+      );
+    });
+    expect(html).toContain('id="local-onboarding"');
+    expect(html).not.toContain('href="/health"');
+    expect(html).not.toContain("查看同步详情");
+    expect(html).not.toContain("保持 App 打开");
+    expect(html).not.toContain("App 打开期间");
+    expect(html).not.toContain("退出 App");
+    expect(html).toContain("本地服务");
+  });
+});
 
 describe("applyLocalWorkspaceConfirmation", () => {
   it("refreshes only the exact live overview summary key while keeping historical snapshots and other lenses", async () => {

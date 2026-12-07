@@ -267,15 +267,26 @@ describe("write request origin and content-type guard", () => {
     expect(backendFetch).toHaveBeenCalledTimes(quotedCommaCases.length);
   });
 
-  it("enforces exact supervised loopback origin and host when desktop supervisor is active", async () => {
+  it("enforces exact loopback origin and host in local_workstation mode without custom hosts", async () => {
     vi.stubEnv("HOSTNAME", "127.0.0.1");
     vi.stubEnv("PORT", "43123");
-    vi.stubEnv("TRADING_MAX_DESKTOP_SUPERVISOR_PID", "9999");
+    vi.stubEnv("TRADING_MAX_DEPLOYMENT_MODE", "local_workstation");
 
     expect(validateWriteRequest(writeRequest(
       { "Content-Type": "application/json", Origin: "http://127.0.0.1:43123" },
       "http://127.0.0.1:43123/api/backend/local-workspace/refresh",
     ))).toBeNull();
+
+    expect(validateWriteRequest(writeRequest(
+      { "Content-Type": "application/json", Origin: "http://localhost:43123", Host: "localhost:43123" },
+      "http://localhost:43123/api/backend/local-workspace/refresh",
+    ))).toBeNull();
+
+    const crossLoopback = validateWriteRequest(writeRequest(
+      { "Content-Type": "application/json", Origin: "http://localhost:43123", Host: "127.0.0.1:43123" },
+      "http://127.0.0.1:43123/api/backend/local-workspace/refresh",
+    ));
+    expect(crossLoopback?.status).toBe(403);
 
     const rebind = validateWriteRequest(writeRequest(
       {
@@ -298,6 +309,17 @@ describe("write request origin and content-type guard", () => {
       "http://127.0.0.1:43123/api/backend/local-workspace/refresh",
     ));
     expect(spoofed?.status).toBe(403);
+
+    vi.stubEnv("TRADING_MAX_DEPLOYMENT_MODE", "personal_tailnet");
+    expect(validateWriteRequest(writeRequest(
+      {
+        "Content-Type": "application/json",
+        Origin: "https://workspace.example.net",
+        "X-Forwarded-Host": "workspace.example.net",
+        "X-Forwarded-Proto": "https",
+      },
+      "http://127.0.0.1:43123/api/backend/watchlist",
+    ))).toBeNull();
   });
 
   it("rejects cross-site DELETE requests before contacting backend", async () => {

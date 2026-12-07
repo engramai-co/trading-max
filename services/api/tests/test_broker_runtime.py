@@ -2,11 +2,10 @@ from services.api.trading_max_api.broker_runtime import broker_profiles_loader
 from services.api.trading_max_api.settings import SettingsRepository
 
 
-def test_desktop_profiles_are_resolved_after_connection_is_saved(tmp_path, monkeypatch):
-    monkeypatch.setenv("TRADING_MAX_DESKTOP_WORKSPACE_ID", "synthetic-workspace")
+def test_local_workstation_profiles_are_resolved_after_connection_is_saved(tmp_path):
     settings = SettingsRepository(tmp_path)
     try:
-        load = broker_profiles_loader(settings)
+        load = broker_profiles_loader(settings, deployment_mode="local_workstation")
         assert load() == ()
         for profile in ("invest", "isa"):
             settings.save_integration(
@@ -25,10 +24,12 @@ def test_desktop_profiles_are_resolved_after_connection_is_saved(tmp_path, monke
         settings.close()
 
 
-def test_legacy_source_profiles_remain_compatible(tmp_path, monkeypatch):
-    monkeypatch.delenv("TRADING_MAX_DESKTOP_WORKSPACE_ID", raising=False)
+def test_personal_tailnet_profiles_remain_compatible(tmp_path):
     settings = SettingsRepository(tmp_path)
     try:
-        assert broker_profiles_loader(settings)() == ("invest", "isa")
+        assert broker_profiles_loader(settings, deployment_mode="personal_tailnet")() == (
+            "invest",
+            "isa",
+        )
     finally:
         settings.close()

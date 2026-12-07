@@ -1,4 +1,4 @@
-"""Desktop-only first-sync progress and an explicit, durable balance confirmation."""
+"""Local-workstation first-sync progress and explicit, durable balance confirmation."""
 
 from __future__ import annotations
 
@@ -10,9 +10,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
-from trading_max.desktop_workspace import WorkspaceError, read_manifest
 
-from ..credentials import CredentialStoreError
+from ..credentials import CredentialStoreError, secret_fingerprint
 from ..job_errors import JobConflict
 from ..models import ApiModel, JobRecord, JobStatus, ReadinessResponse
 from .dependencies import app_service, require_write_auth
@@ -37,22 +36,28 @@ class LocalWorkspaceStatus(ApiModel):
     confirmed: bool
 
 
-def _workspace(request: Request) -> tuple[Path, dict]:
+def _workspace(request: Request) -> Path:
     settings = app_service(request, "settings")
-    identifier = os.environ.get("TRADING_MAX_DESKTOP_WORKSPACE_ID")
-    if not identifier or settings.deployment_mode != "local_workstation":
-        raise HTTPException(status_code=404, detail="local desktop workspace required")
-    try:
-        manifest = read_manifest(settings.data_root)
-    except (OSError, WorkspaceError) as exc:
-        raise HTTPException(status_code=409, detail="workspace identity unavailable") from exc
-    if manifest["id"] != identifier:
-        raise HTTPException(status_code=409, detail="workspace identity changed")
-    return settings.data_root, manifest
+    if settings.deployment_mode != "local_workstation":
+        raise HTTPException(status_code=404, detail="local workstation mode required")
+    raw = settings.data_root.expanduser()
+    if raw.is_symlink() or not raw.is_dir():
+        raise HTTPException(status_code=409, detail="local state root unavailable")
+    return raw.resolve()
+
+
+def _state_binding(request: Request, root: Path) -> dict[str, str]:
+    store = app_service(request, "credential_store")
+    service = getattr(store, "service", None)
+    return {
+        "state_root": str(root),
+        "credential_service": service if isinstance(service, str) else "",
+    }
 
 
 def _connections(request: Request) -> tuple[list[str], dict[str, str]]:
     accounts, fingerprints = [], {}
+    credential_store = app_service(request, "credential_store")
     for item in app_service(request, "settings_repository").list_integrations():
         if (
             item.provider == "trading212"
@@ -61,12 +66,14 @@ def _connections(request: Request) -> tuple[list[str], dict[str, str]]:
             and not item.needs_secret
         ):
             try:
-                available = bool(app_service(request, "credential_store").get(item.integration_id))
+                secret = credential_store.get(item.integration_id)
             except CredentialStoreError:
-                available = False
-            if available:
+                secret = None
+            if secret:
                 accounts.append(item.profile)
-                fingerprints[item.profile] = f"{item.credential_fingerprint}:{item.revision}"
+                fingerprints[item.profile] = (
+                    f"{item.credential_fingerprint}:{item.revision}:{secret_fingerprint(secret)}"
+                )
     return sorted(accounts), fingerprints
 
 
@@ -83,7 +90,8 @@ def _receipt(root: Path) -> dict:
 
 @router.get("/v1/local-workspace", response_model=LocalWorkspaceStatus)
 def local_workspace(request: Request) -> LocalWorkspaceStatus:
-    root, manifest = _workspace(request)
+    root = _workspace(request)
+    binding = _state_binding(request, root)
     accounts, fingerprints = _connections(request)
     jobs = app_service(request, "jobs")
     full, _ = jobs.latest_refreshes()
@@ -113,12 +121,15 @@ def local_workspace(request: Request) -> LocalWorkspaceStatus:
     receipt = _receipt(root)
     confirmed = bool(
         accounts
-        and receipt.get("workspace_id") == manifest["id"]
+        and state.latest_run_id
+        and receipt.get("state_root") == binding["state_root"]
+        and receipt.get("credential_service") == binding["credential_service"]
         and receipt.get("accounts") == fingerprints
+        and isinstance(receipt.get("run_id"), str)
         and receipt.get("run_id")
     )
     return LocalWorkspaceStatus(
-        name=manifest["name"],
+        name=root.name or str(root),
         path=str(root),
         connected_accounts=accounts,
         readiness=state,
@@ -135,16 +146,18 @@ def local_workspace(request: Request) -> LocalWorkspaceStatus:
     dependencies=[Depends(require_write_auth)],
 )
 def confirm_workspace(body: WorkspaceConfirmation, request: Request) -> LocalWorkspaceStatus:
-    root, manifest = _workspace(request)
+    root = _workspace(request)
     current = local_workspace(request)
     if not current.can_confirm or current.readiness.latest_run_id != body.run_id:
         raise HTTPException(
             status_code=409,
             detail="Complete a successful account refresh before confirming the current totals",
         )
+    binding = _state_binding(request, root)
     _, fingerprints = _connections(request)
     value = {
-        "workspace_id": manifest["id"],
+        "state_root": binding["state_root"],
+        "credential_service": binding["credential_service"],
         "run_id": body.run_id,
         "accounts": fingerprints,
         "confirmed_at": datetime.now(UTC).isoformat(),

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { connection } from "next/server";
 import { ColorSchemeScript } from "@/components/color-scheme-script";
 import { colorSchemeHtmlProps, DEFAULT_COLOR_SCHEME, THEME_COLOR_BY_SCHEME } from "@/lib/color-scheme";
+import { isLocalWorkstationMode } from "@/lib/local-workstation";
 import { desktopSnapshotCache, snapshotCacheScope } from "@/lib/snapshot-cache-server";
 
 import { PresentationShell } from "@/workspace/presentation-shell";
@@ -72,7 +73,7 @@ export default async function RootLayout({
         <TradingMaxProvider key={scope} scope={scope} desktopCache={desktopCache}>
           <LocaleProvider>
             <SettingsDraftProvider>
-              <PresentationShell localWorkspace={Boolean(process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID)} demonstration={process.env.TRADING_MAX_ENV === "desktop-preview"}>{children}</PresentationShell>
+              <PresentationShell localWorkspace={isLocalWorkstationMode()} demonstration={process.env.TRADING_MAX_ENV === "desktop-preview"}>{children}</PresentationShell>
             </SettingsDraftProvider>
           </LocaleProvider>
         </TradingMaxProvider>

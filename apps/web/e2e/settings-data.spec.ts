@@ -1171,8 +1171,11 @@ test.describe("Settings review", () => {
     await expect(page.getByRole("dialog", { name: "Connect OpenAI" })).toBeVisible();
   });
 
-  test("cached local readiness cannot confirm balances after polling fails", async ({ page }) => {
-    test.skip(process.env.TRADING_MAX_DESKTOP_WORKSPACE_ID !== "synthetic-settings-review", "Requires the synthetic local onboarding preview.");
+  test("cached local readiness cannot confirm balances after polling fails", async ({ page, request }) => {
+    test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a synthetic local web preview.");
+    const integrations = await request.get("/api/backend/settings/integrations");
+    const mode = integrations.ok() ? (await integrations.json() as { deploymentMode?: string }).deploymentMode : null;
+    test.skip(mode !== "local_workstation", "Requires a local_workstation backend.");
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     let available = true;
     let writes = 0;
