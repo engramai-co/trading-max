@@ -235,9 +235,13 @@ def _read_migration_versions(database_path: Path, *, immutable: bool = False) ->
         connection.close()
 
 
-def _latest_packaged_migration() -> str:
+def _latest_packaged_migration(app_root: Path | None = None) -> str:
     try:
-        migrations_dir = default_migrations_dir()
+        migrations_dir = (
+            default_migrations_dir(checkout_root=app_root)
+            if app_root is not None
+            else default_migrations_dir()
+        )
     except FileNotFoundError as exc:
         raise ValueError("packaged database migrations are unavailable") from exc
     migrations = sorted(migrations_dir.glob("*.sql"))
@@ -271,7 +275,7 @@ def doctor(
     versions: list[str] | None = None
     inspection_limitation: str | None = None
     try:
-        expected_schema = _latest_packaged_migration()
+        expected_schema = _latest_packaged_migration(resolved_app_root)
         versions = _migration_versions(database_path)
     except _InspectionLimited as exc:
         inspection_limitation = str(exc)

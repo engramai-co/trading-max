@@ -20,8 +20,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .infrastructure.durable_files import atomic_bytes, sync_directory
-from .infrastructure.paths import repository_root
-from .llm.device_login import PI_ROOT
+from .infrastructure.paths import backend_package_root
 
 _NAME = re.compile(r"([0-9a-f]{64})-(444|555)")
 
@@ -32,18 +31,14 @@ def file_digest(path: Path) -> str:
 
 
 def _pi_node_modules_roots(release: Path) -> list[Path]:
-    roots: list[Path] = []
-    repo = repository_root()
-    if repo is not None and PI_ROOT.is_relative_to(repo):
-        roots.append(release / PI_ROOT.relative_to(repo) / "node_modules")
-    for pattern in (
-        "*/src/trading_max/synthesis/_pi/node_modules",
-        "*/*/src/trading_max/synthesis/_pi/node_modules",
-    ):
-        for match in sorted(release.glob(pattern)):
-            if match not in roots:
-                roots.append(match)
-    return roots
+    resolved_release = release.resolve()
+    backend_root = backend_package_root(resolved_release)
+    if backend_root is None:
+        return []
+    relative_backend = backend_root.relative_to(resolved_release)
+    return [
+        release / relative_backend / "src" / "trading_max" / "synthesis" / "_pi" / "node_modules"
+    ]
 
 
 def candidates(release: Path, minimum_bytes: int = 1) -> Iterator[Path]:

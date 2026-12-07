@@ -149,3 +149,53 @@ def test_build_info_candidate_roots_follow_repository_root_and_wheel_fallback(
         git_commit=None,
         build_time=None,
     )
+
+
+def test_build_info_ignores_unrelated_host_uv_workspace_build_stamp(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import trading_max.infrastructure.build_info as build_info_module
+
+    host_project = tmp_path / "unrelated-tool"
+    host_project.mkdir()
+    (host_project / "VERSION").write_text("9.9.9\n", encoding="utf-8")
+    (host_project / "pyproject.toml").write_text(
+        '[project]\nname = "unrelated-tool"\n\n[tool.uv.workspace]\nmembers = ["pkg"]\n',
+        encoding="utf-8",
+    )
+    (host_project / ".build-info.json").write_text(
+        json.dumps(
+            {
+                "version": "9.9.9",
+                "git_commit": "foreign-stamp",
+                "build_time": "2026-12-07T00:00:00Z",
+            }
+        ),
+        encoding="utf-8",
+    )
+    installed_module = (
+        host_project
+        / ".venv"
+        / "lib"
+        / "python3.12"
+        / "site-packages"
+        / "trading_max"
+        / "infrastructure"
+        / "build_info.py"
+    )
+    installed_module.parent.mkdir(parents=True)
+    installed_module.write_text("", encoding="utf-8")
+
+    outside_cwd = tmp_path / "outside"
+    outside_cwd.mkdir()
+    monkeypatch.chdir(outside_cwd)
+    monkeypatch.delenv("TRADING_MAX_BUILD_VERSION", raising=False)
+    monkeypatch.delenv("TRADING_MAX_BUILD_COMMIT", raising=False)
+    monkeypatch.delenv("TRADING_MAX_BUILD_TIME", raising=False)
+    monkeypatch.setattr(build_info_module, "__file__", str(installed_module))
+
+    assert get_runtime_build_info() == RuntimeBuildInfo(
+        version=__version__,
+        git_commit=None,
+        build_time=None,
+    )

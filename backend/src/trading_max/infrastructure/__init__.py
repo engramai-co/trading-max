@@ -10,7 +10,12 @@ from .artifacts import (
 from .build_info import RuntimeBuildInfo, get_runtime_build_info
 from .fund_holdings import OfficialFundHoldingsProvider
 from .job_queue import ClaimedJob, SqliteJobQueue
-from .paths import is_repository_root, repository_root
+from .paths import (
+    backend_package_root,
+    is_repository_root,
+    repository_root,
+    workspace_member_root,
+)
 from .redaction import (
     ALLOWED_CANCEL_REASONS,
     ALLOWED_DIAGNOSTIC_FIELDS,
@@ -81,6 +86,7 @@ __all__ = [
     "StoredArtifact",
     "StoredBytes",
     "StoredSnapshot",
+    "backend_package_root",
     "check_python_sqlite",
     "default_migrations_dir",
     "derive_error_code",
@@ -106,4 +112,5 @@ __all__ = [
     "redact_url",
     "repository_root",
     "sanitize_cancel_reason",
+    "workspace_member_root",
 ]

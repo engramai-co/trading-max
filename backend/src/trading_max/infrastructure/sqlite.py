@@ -9,9 +9,25 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from .paths import backend_package_root
+
 
 def _has_sql_migrations(directory: Path) -> bool:
     return directory.is_dir() and any(directory.glob("*.sql"))
+
+
+def _checkout_migrations_dir(checkout_root: Path) -> Path:
+    backend_root = backend_package_root(checkout_root)
+    if backend_root is None:
+        raise FileNotFoundError(f"packaged database migrations are unavailable: {checkout_root}")
+    candidate = backend_root / "migrations"
+    if (
+        candidate.is_symlink()
+        or not candidate.resolve().is_relative_to(backend_root)
+        or not _has_sql_migrations(candidate)
+    ):
+        raise FileNotFoundError(f"packaged database migrations are unavailable: {checkout_root}")
+    return candidate.resolve()
 
 
 def _migration_candidates(anchor: Path | None) -> list[Path]:
@@ -38,8 +54,16 @@ def _migration_candidates(anchor: Path | None) -> list[Path]:
     return candidates
 
 
-def default_migrations_dir(anchor: Path | None = None) -> Path:
-    """Return the directory containing packaged or source SQLite migrations."""
+def default_migrations_dir(
+    anchor: Path | None = None,
+    *,
+    checkout_root: Path | None = None,
+) -> Path:
+    """Return the directory containing packaged, source, or checkout SQLite migrations."""
+    if anchor is not None and checkout_root is not None:
+        raise ValueError("specify either anchor or checkout_root, not both")
+    if checkout_root is not None:
+        return _checkout_migrations_dir(checkout_root)
     for candidate in _migration_candidates(anchor):
         if _has_sql_migrations(candidate):
             return candidate
