@@ -144,6 +144,12 @@ jobs:
             uv run python tools/check_comments.py
           fi
 
+      - name: Fetch release tag v1.97.20 for upgrade tests
+        run: |
+          if ! git rev-parse --verify --quiet "refs/tags/v1.97.20^{commit}" >/dev/null; then
+            git fetch --no-tags --depth=1 origin refs/tags/v1.97.20:refs/tags/v1.97.20
+          fi
+
       - name: API test suite
         run: uv run pytest services/api/tests
 

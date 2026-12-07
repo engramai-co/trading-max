@@ -43,7 +43,12 @@ SAVED_RUNTIME_COMPLETE=0
 PREVIOUS_BACKEND_REL=""
 TARGET_BACKEND_REL=""
 PREVIOUS_PI_NM_SAVED=0
+TARGET_PI_NM_PREEXISTED=1
+TARGET_PI_NM_CREATED=0
 PREVIOUS_RUNTIME_VERIFIED=0
+PREVIOUS_RUNTIME_SOURCE=""
+PREVIOUS_VERIFIED_COMMIT=""
+PREVIOUS_VERIFIED_WEB_BUILD_ID=""
 SAVED_PLISTS_DIR=""
 QUIESCENT_FINGERPRINT_FILE=""
 QUIESCENT_FINGERPRINT_SHA256=""
@@ -242,15 +247,27 @@ while parent != app_root:
 PY
 }
 
+rollback_target_pi_cleanup_rel() {
+  local active_backend_rel="${1:-}"
+  if [[ "$TARGET_PI_NM_PREEXISTED" != "0" || "$TARGET_PI_NM_CREATED" != "1" ]]; then
+    return 0
+  fi
+  if [[ -n "$TARGET_BACKEND_REL" && "$TARGET_BACKEND_REL" != "$active_backend_rel" ]]; then
+    printf '%s\n' "$TARGET_BACKEND_REL"
+  fi
+}
+
 verify_checkout_runtime_for_commit() {
   local expected_commit="$1"
   local saved_dir="${2:-}"
+  local runtime_source="${3:-}"
+  local expected_web_build_id="${4:-}"
   if [[ -z "$expected_commit" ]]; then
     return 1
   fi
   local py
   py="$(resolve_python)"
-  "$py" - "$APP_ROOT" "$expected_commit" "$saved_dir" <<'PY'
+  "$py" - "$APP_ROOT" "$expected_commit" "$saved_dir" "$runtime_source" "$expected_web_build_id" <<'PY'
 from __future__ import annotations
 
 import json
@@ -263,6 +280,8 @@ from pathlib import Path
 app_root = Path(sys.argv[1]).resolve(strict=True)
 expected_commit = sys.argv[2].strip()
 saved_dir = Path(sys.argv[3]) if sys.argv[3].strip() else None
+runtime_source = sys.argv[4].strip()
+expected_web_build_id = sys.argv[5].strip()
 
 head_res = subprocess.run(
     ["git", "-C", str(app_root), "rev-parse", "HEAD"],
@@ -316,29 +335,63 @@ if pi_marker_path.is_symlink() or not pi_marker_path.is_file():
 if not venv_python.exists() or not os.access(venv_python, os.X_OK):
     raise SystemExit(1)
 
+bid_verified = False
+
 build_info_path = app_root / ".build-info.json"
-if build_info_path.is_file() and not build_info_path.is_symlink():
+if build_info_path.exists() or build_info_path.is_symlink():
+    if build_info_path.is_symlink() or not build_info_path.is_file():
+        raise SystemExit(1)
     try:
         binfo = json.loads(build_info_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise SystemExit(1)
+    if not isinstance(binfo, dict):
+        raise SystemExit(1)
     recorded_commit = str(binfo.get("git_commit") or "").strip()
     if recorded_commit and recorded_commit != expected_commit:
         raise SystemExit(1)
+    if runtime_source == "rebuilt" and recorded_commit != expected_commit:
+        raise SystemExit(1)
+    recorded_bid = str(binfo.get("web_build_id") or "").strip()
+    if recorded_bid:
+        if recorded_bid != build_id_val:
+            raise SystemExit(1)
+        if recorded_commit == expected_commit:
+            bid_verified = True
+    elif runtime_source == "rebuilt":
+        raise SystemExit(1)
+elif runtime_source == "rebuilt":
+    raise SystemExit(1)
 
-if saved_dir is not None and not saved_dir.is_symlink() and (saved_dir / "manifest.json").is_file():
+if expected_web_build_id:
+    if build_id_val != expected_web_build_id:
+        raise SystemExit(1)
+    bid_verified = True
+
+if runtime_source != "rebuilt" and saved_dir is not None and not saved_dir.is_symlink() and (saved_dir / "manifest.json").is_file():
     try:
         smanifest = json.loads((saved_dir / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        smanifest = {}
+        raise SystemExit(1)
+    if not isinstance(smanifest, dict):
+        raise SystemExit(1)
     if smanifest.get("complete"):
         saved_map = smanifest.get("saved") or {}
         if saved_map.get("apps/web/node_modules") and not (app_root / "apps/web/node_modules").is_dir():
             raise SystemExit(1)
-        if not build_info_path.is_file():
-            saved_bid = saved_dir / "apps/web/.next/BUILD_ID"
-            if saved_bid.is_file() and saved_bid.read_text(encoding="utf-8").strip() != build_id_val:
-                raise SystemExit(1)
+        saved_bid_path = saved_dir / "apps/web/.next/BUILD_ID"
+        if saved_bid_path.is_symlink() or not saved_bid_path.is_file():
+            raise SystemExit(1)
+        saved_bid_val = saved_bid_path.read_text(encoding="utf-8").strip()
+        if not saved_bid_val or saved_bid_val != build_id_val:
+            raise SystemExit(1)
+        manifest_bid = str(smanifest.get("web_build_id") or "").strip()
+        if manifest_bid and manifest_bid != saved_bid_val:
+            raise SystemExit(1)
+        bid_verified = True
+
+if not bid_verified:
+    raise SystemExit(1)
 
 run_api = subprocess.run(
     ["git", "-C", str(app_root), "show", f"{expected_commit}:deploy/local/run-api.sh"],
@@ -1230,7 +1283,9 @@ write_journal() {
     "$CHECKOUT_JOURNAL_FILE" "$STATE_JOURNAL_FILE" \
     "$QUIESCENT_FINGERPRINT_SHA256" "$ONLINE_FINGERPRINT_FILE" "$ONLINE_FINGERPRINT_SHA256" \
     "$RESTORE_SWAP_JSON" "$LAST_RESTORED_SWAP_ID" "$active_pgids_file" \
-    "$PREVIOUS_BACKEND_REL" "$TARGET_BACKEND_REL" "$PREVIOUS_PI_NM_SAVED" "$PREVIOUS_RUNTIME_VERIFIED" <<'PY'
+    "$PREVIOUS_BACKEND_REL" "$TARGET_BACKEND_REL" "$PREVIOUS_PI_NM_SAVED" "$PREVIOUS_RUNTIME_VERIFIED" \
+    "$TARGET_PI_NM_PREEXISTED" "$TARGET_PI_NM_CREATED" "$PREVIOUS_RUNTIME_SOURCE" \
+    "$PREVIOUS_VERIFIED_COMMIT" "$PREVIOUS_VERIFIED_WEB_BUILD_ID" <<'PY'
 from __future__ import annotations
 
 import json
@@ -1281,7 +1336,12 @@ from pathlib import Path
     target_backend_rel,
     prev_pi_nm_saved,
     prev_runtime_verified,
-) = sys.argv[1:42]
+    target_pi_nm_preexisted,
+    target_pi_nm_created,
+    prev_runtime_source,
+    prev_verified_commit,
+    prev_verified_web_build_id,
+) = sys.argv[1:47]
 
 try:
     active_subprocesses = json.loads(active_subprocesses_json or "[]")
@@ -1340,7 +1400,12 @@ payload = {
     "previous_backend_rel": prev_backend_rel or None,
     "target_backend_rel": target_backend_rel or None,
     "previous_pi_nm_saved": prev_pi_nm_saved == "1",
+    "target_pi_nm_preexisted": target_pi_nm_preexisted != "0",
+    "target_pi_nm_created": target_pi_nm_created == "1",
     "previous_runtime_verified": prev_runtime_verified == "1",
+    "previous_runtime_source": prev_runtime_source or None,
+    "previous_verified_commit": prev_verified_commit or None,
+    "previous_verified_web_build_id": prev_verified_web_build_id or None,
     "setup_entered": setup_entered == "1",
     "setup_succeeded": setup_succeeded == "1",
     "candidate_writers_started": candidate_writers_started == "1",
@@ -2972,6 +3037,8 @@ _inspect_processes_py() {
   "$py" - "$mode_arg" "$APP_ROOT" "$STATE_ROOT" "$API_PORT" "$WEB_PORT" \
     "$api_pids" "$web_pids" "$LAUNCHCTL" "$(id -u)" "$LABEL_PREFIX" "$extra_json" \
     "$default_sr" "$macos_flag" <<'PY'
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -3370,6 +3437,10 @@ def extract_leading_path_matching(rest: str, suffixes: tuple[str, ...]) -> tuple
             cand = s[:end_pos]
             if is_plausible_single_abs_path(cand):
                 return cand, suf, s[end_pos:].lstrip()
+    first, after = pop_token(s)
+    suf = match_script_suffix(first, suffixes)
+    if suf is not None:
+        return first, suf, after
     return None
 
 def extract_leading_any_exe(rest: str) -> tuple[str, str]:
@@ -3420,313 +3491,250 @@ def match_script_suffix(raw_path: str, suffixes: tuple[str, ...]) -> str | None:
             return suf
     return None
 
-def classify_from_argv(argv: list[str], *, allow_bare_start_sh: bool = False) -> dict | None:
-    if not argv:
+class CmdCursor:
+    def __init__(self, *, argv: list[str] | None = None, args: str = "", comm_full: str = "") -> None:
+        self.argv = argv
+        self.idx = 0
+        self.rest = args.strip() if argv is None else ""
+        self.comm_full = comm_full if argv is None else ""
+
+    def has_more(self) -> bool:
+        if self.argv is not None:
+            return self.idx < len(self.argv)
+        return bool(self.rest)
+
+    def pop_initial_exe(self) -> str:
+        if self.argv is not None:
+            if self.idx >= len(self.argv):
+                return ""
+            exe = self.argv[self.idx]
+            self.idx += 1
+            return exe
+        exe, rest = split_exe_and_rest(self.rest, self.comm_full)
+        self.rest = rest
+        self.comm_full = ""
+        return exe
+
+    def pop_any_exe(self) -> str:
+        if self.argv is not None:
+            if self.idx >= len(self.argv):
+                return ""
+            exe = self.argv[self.idx]
+            self.idx += 1
+            return exe
+        exe, rest = extract_leading_any_exe(self.rest)
+        self.rest = rest
+        return exe
+
+    def peek_token(self) -> str:
+        if self.argv is not None:
+            return self.argv[self.idx] if self.idx < len(self.argv) else ""
+        tok, _ = pop_token(self.rest)
+        return tok
+
+    def pop_token(self) -> str:
+        if self.argv is not None:
+            if self.idx >= len(self.argv):
+                return ""
+            tok = self.argv[self.idx]
+            self.idx += 1
+            return tok
+        tok, rest = pop_token(self.rest)
+        self.rest = rest
+        return tok
+
+    def pop_script_matching(self, suffixes: tuple[str, ...]) -> tuple[str, str] | None:
+        if self.argv is not None:
+            if self.idx >= len(self.argv):
+                return None
+            raw = self.argv[self.idx]
+            suf = match_script_suffix(raw, suffixes)
+            if suf is None:
+                return None
+            self.idx += 1
+            return raw, suf
+        matched = extract_leading_path_matching(self.rest, suffixes)
+        if matched is None:
+            return None
+        path, suf, after = matched
+        self.rest = after
+        return path, suf
+
+    def remaining_tokens(self) -> list[str]:
+        if self.argv is not None:
+            return self.argv[self.idx :]
+        return self.rest.split()
+
+    def clone_with_prefix(self, first_tok: str) -> CmdCursor:
+        if self.argv is not None:
+            return CmdCursor(argv=[first_tok, *self.argv[self.idx :]])
+        return CmdCursor(args=f"{first_tok} {self.rest}".strip(), comm_full=first_tok)
+
+def classify_cursor(cursor: CmdCursor, *, allow_bare_start_sh: bool = False) -> dict | None:
+    exe = cursor.pop_initial_exe()
+    if not exe:
         return None
-    idx = 0
-    while idx < len(argv) and Path(argv[idx]).name == "env":
-        idx += 1
-        while idx < len(argv):
-            tok = argv[idx]
+    while Path(exe).name == "env":
+        if not cursor.has_more():
+            return None
+        while cursor.has_more():
+            tok = cursor.peek_token()
             if tok == "--":
-                idx += 1
+                cursor.pop_token()
                 break
             if tok in {"-u", "-C", "-P"}:
-                idx += 2
+                cursor.pop_token()
+                cursor.pop_token()
                 continue
             if tok.startswith("-") or ("=" in tok and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tok)):
-                idx += 1
+                cursor.pop_token()
                 continue
             break
-    if idx >= len(argv):
-        return None
-    if Path(argv[idx]).name == "uv" and idx + 1 < len(argv) and argv[idx + 1] == "run":
-        idx += 2
-        while idx < len(argv):
-            tok = argv[idx]
-            if tok == "--":
-                idx += 1
-                break
-            if tok in {"--package", "--group", "--directory", "--project", "--python"}:
-                idx += 2
-                continue
-            if tok.startswith("-"):
-                idx += 1
-                continue
-            break
-    if idx >= len(argv):
-        return None
-
-    exe = argv[idx]
-    exe_name = Path(exe).name
-    rest_args = argv[idx + 1 :]
-
-    if is_python_exe(exe):
-        i = 0
-        while i < len(rest_args):
-            tok = rest_args[i]
-            if tok == "--":
-                i += 1
-                break
-            if tok == "-c" or tok.startswith("-c"):
-                return None
-            if tok == "-m" or tok.startswith("-m"):
-                mod = tok[2:] if len(tok) > 2 else (rest_args[i + 1] if i + 1 < len(rest_args) else "")
-                after_mod = rest_args[i + 1 :] if len(tok) > 2 else rest_args[i + 2 :]
-                if mod in API_WORKER_MODULES:
-                    return {"kind": "api_or_worker", "exe": exe, "module": mod, "script_path": "", "script_rel": ""}
-                if mod == "trading_max.cli":
-                    return {"kind": "cli", "exe": exe, "module": mod, "script_path": "", "script_rel": ""}
-                if mod == "uvicorn" and check_uvicorn_tokens(after_mod):
-                    return {"kind": "api_or_worker", "exe": exe, "module": "uvicorn", "script_path": "", "script_rel": ""}
-                return None
-            if tok in {"-W", "-X", "--check-hash-based-pycs"}:
-                i += 2
-                continue
-            if tok.startswith(("-W", "-X", "--check-hash-based-pycs=")):
-                i += 1
-                continue
-            if re.fullmatch(r"-[bBdEhiIOPqsSuvVx]+", tok):
-                i += 1
-                continue
-            if tok.startswith("-"):
-                return None
-            break
-        if i >= len(rest_args):
+        exe = cursor.pop_any_exe()
+        if not exe:
             return None
-        script = rest_args[i]
-        script_name = Path(script).name
-        tail = rest_args[i + 1 :]
-        if script_name == "uvicorn" and check_uvicorn_tokens(tail):
-            return {"kind": "api_or_worker", "exe": exe, "module": "uvicorn", "script_path": script, "script_rel": ""}
-        if script_name == "trading-max" and check_trading_max_cli_tokens(tail):
-            return {"kind": "cli", "exe": exe, "module": "trading-max", "script_path": script, "script_rel": ""}
-        if script_name in NODE_NAMES or script_name == "uv":
-            return classify_from_argv([script, *tail], allow_bare_start_sh=allow_bare_start_sh)
-        return None
-
-    if exe_name == "uvicorn":
-        if check_uvicorn_tokens(rest_args):
-            return {"kind": "api_or_worker", "exe": exe, "module": "uvicorn", "script_path": exe, "script_rel": ""}
-        return None
-
-    if exe_name == "trading-max":
-        if check_trading_max_cli_tokens(rest_args):
-            return {"kind": "cli", "exe": exe, "module": "trading-max", "script_path": exe, "script_rel": ""}
-        return None
-
-    if exe_name in SHELL_NAMES:
-        i = 0
-        while i < len(rest_args):
-            tok = rest_args[i]
-            if tok == "--":
-                i += 1
-                break
-            if tok in {"-o", "+o"}:
-                i += 2
-                continue
-            if re.fullmatch(r"[-+][A-Za-z]+", tok):
-                if "c" in tok or "s" in tok:
-                    return None
-                i += 1
-                continue
-            if tok.startswith("-"):
-                return None
-            break
-        if i >= len(rest_args):
-            return None
-        script = rest_args[i]
-        suf_local = match_script_suffix(script, LOCAL_SCRIPT_SUFFIXES)
-        if suf_local is not None:
-            return {"kind": "local_script", "exe": exe, "module": "", "script_path": script, "script_rel": suf_local}
-        suf_macos = match_script_suffix(script, MACOS_SCRIPT_SUFFIXES)
-        if suf_macos is not None:
-            return {"kind": "macos_script", "exe": exe, "module": "", "script_path": script, "script_rel": suf_macos}
-        if allow_bare_start_sh and script in {"start.sh", "./start.sh"}:
-            return {"kind": "local_script", "exe": exe, "module": "", "script_path": "", "script_rel": "deploy/local/start.sh"}
-        return None
-
-    if exe_name in NODE_NAMES:
-        i = 0
-        while i < len(rest_args):
-            tok = rest_args[i]
-            if tok == "--":
-                i += 1
-                break
-            if tok in {"-e", "--eval", "-p", "--print", "-c", "--check"}:
-                return None
-            if tok in {"-r", "--require", "--import", "--loader", "--conditions", "-C", "--env-file"}:
-                i += 2
-                continue
-            if tok.startswith("-"):
-                i += 1
-                continue
-            break
-        if i >= len(rest_args):
-            return None
-        script = rest_args[i]
-        suf_web = match_script_suffix(script, WEB_SERVER_SUFFIXES)
-        if suf_web is not None:
-            return {"kind": "web_server", "exe": exe, "module": "", "script_path": script, "script_rel": suf_web}
-        return None
-
-    suf_local = match_script_suffix(exe, LOCAL_SCRIPT_SUFFIXES)
-    if suf_local is not None:
-        return {"kind": "local_script", "exe": exe, "module": "", "script_path": exe, "script_rel": suf_local}
-    suf_macos = match_script_suffix(exe, MACOS_SCRIPT_SUFFIXES)
-    if suf_macos is not None:
-        return {"kind": "macos_script", "exe": exe, "module": "", "script_path": exe, "script_rel": suf_macos}
-    return None
-
-def classify_from_args_string(args: str, comm_full: str, *, allow_bare_start_sh: bool = False) -> dict | None:
-    exe, rest = split_exe_and_rest(args, comm_full)
-    if not exe:
-        return None
-    while Path(exe).name == "env" and rest:
-        tok, after = pop_token(rest)
-        if tok == "--":
-            exe, rest = extract_leading_any_exe(after)
-            break
-        if tok in {"-u", "-C", "-P"}:
-            _, rest = pop_token(after)
-            continue
-        if tok.startswith("-") or ("=" in tok and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tok)):
-            rest = after
-            continue
-        exe, rest = extract_leading_any_exe(rest)
-        break
-    if not exe:
-        return None
     if Path(exe).name == "uv":
-        sub, after = pop_token(rest)
-        if sub != "run":
+        if cursor.pop_token() != "run":
             return None
-        cur = after
-        while cur:
-            tok, nxt = pop_token(cur)
+        while cursor.has_more():
+            tok = cursor.peek_token()
             if tok == "--":
-                cur = nxt
+                cursor.pop_token()
                 break
             if tok in {"--package", "--group", "--directory", "--project", "--python"}:
-                _, cur = pop_token(nxt)
+                cursor.pop_token()
+                cursor.pop_token()
                 continue
             if tok.startswith("-"):
-                cur = nxt
+                cursor.pop_token()
                 continue
             break
-        exe, rest = extract_leading_any_exe(cur)
+        exe = cursor.pop_any_exe()
         if not exe:
             return None
 
     exe_name = Path(exe).name
     if is_python_exe(exe):
-        cur = rest
-        while cur:
-            tok, nxt = pop_token(cur)
-            if tok == "--":
-                cur = nxt
+        while cursor.has_more():
+            tok = cursor.peek_token()
+            if not tok.startswith("-"):
                 break
-            if tok == "-c" or tok.startswith("-c"):
+            if tok == "-":
                 return None
-            if tok == "-m" or tok.startswith("-m"):
-                if len(tok) > 2:
-                    mod, after_mod = tok[2:], nxt
-                else:
-                    mod, after_mod = pop_token(nxt)
-                if mod in API_WORKER_MODULES:
-                    return {"kind": "api_or_worker", "exe": exe, "module": mod, "script_path": "", "script_rel": ""}
-                if mod == "trading_max.cli":
-                    return {"kind": "cli", "exe": exe, "module": mod, "script_path": "", "script_rel": ""}
-                if mod == "uvicorn" and check_uvicorn_tokens(after_mod.split()):
-                    return {"kind": "api_or_worker", "exe": exe, "module": "uvicorn", "script_path": "", "script_rel": ""}
-                return None
-            if tok in {"-W", "-X", "--check-hash-based-pycs"}:
-                _, cur = pop_token(nxt)
+            cursor.pop_token()
+            if tok == "--":
+                break
+            if tok.startswith("--"):
+                if tok in {"--help", "--help-env", "--help-xoptions", "--help-all", "--version"}:
+                    return None
+                if tok == "--check-hash-based-pycs":
+                    if not cursor.has_more():
+                        return None
+                    cursor.pop_token()
                 continue
-            if tok.startswith(("-W", "-X", "--check-hash-based-pycs=")):
-                cur = nxt
-                continue
-            if re.fullmatch(r"-[bBdEhiIOPqsSuvVx]+", tok):
-                cur = nxt
-                continue
-            if tok.startswith("-"):
-                return None
-            break
-        if not cur:
+            flags = tok[1:]
+            pos = 0
+            while pos < len(flags):
+                ch = flags[pos]
+                if ch == "c":
+                    return None
+                if ch == "m":
+                    if pos + 1 < len(flags):
+                        mod = flags[pos + 1 :]
+                    else:
+                        mod = cursor.pop_token()
+                    if not mod:
+                        return None
+                    if mod in API_WORKER_MODULES:
+                        return {"kind": "api_or_worker", "exe": exe, "module": mod, "script_path": "", "script_rel": ""}
+                    if mod == "trading_max.cli":
+                        return {"kind": "cli", "exe": exe, "module": mod, "script_path": "", "script_rel": ""}
+                    if mod == "uvicorn" and check_uvicorn_tokens(cursor.remaining_tokens()):
+                        return {"kind": "api_or_worker", "exe": exe, "module": "uvicorn", "script_path": "", "script_rel": ""}
+                    return None
+                if ch in {"W", "X"}:
+                    if pos + 1 < len(flags):
+                        break
+                    if not cursor.has_more():
+                        return None
+                    cursor.pop_token()
+                    break
+                pos += 1
+        if not cursor.has_more():
             return None
-        matched_tool = extract_leading_path_matching(cur, ("uvicorn", "trading-max", "node", "nodejs", "uv"))
+        matched_tool = cursor.pop_script_matching(("uvicorn", "trading-max", "node", "nodejs", "uv"))
         if matched_tool is None:
             return None
-        tool_path, tool_name, tail = matched_tool
-        if tool_name == "uvicorn" and check_uvicorn_tokens(tail.split()):
+        tool_path, tool_name = matched_tool
+        if tool_name == "uvicorn" and check_uvicorn_tokens(cursor.remaining_tokens()):
             return {"kind": "api_or_worker", "exe": exe, "module": "uvicorn", "script_path": tool_path, "script_rel": ""}
-        if tool_name == "trading-max" and check_trading_max_cli_tokens(tail.split()):
+        if tool_name == "trading-max" and check_trading_max_cli_tokens(cursor.remaining_tokens()):
             return {"kind": "cli", "exe": exe, "module": "trading-max", "script_path": tool_path, "script_rel": ""}
         if tool_name in NODE_NAMES or tool_name == "uv":
-            return classify_from_args_string(f"{tool_path} {tail}".strip(), tool_path, allow_bare_start_sh=allow_bare_start_sh)
+            return classify_cursor(cursor.clone_with_prefix(tool_path), allow_bare_start_sh=allow_bare_start_sh)
         return None
 
     if exe_name == "uvicorn":
-        if check_uvicorn_tokens(rest.split()):
+        if check_uvicorn_tokens(cursor.remaining_tokens()):
             return {"kind": "api_or_worker", "exe": exe, "module": "uvicorn", "script_path": exe, "script_rel": ""}
         return None
 
     if exe_name == "trading-max":
-        if check_trading_max_cli_tokens(rest.split()):
+        if check_trading_max_cli_tokens(cursor.remaining_tokens()):
             return {"kind": "cli", "exe": exe, "module": "trading-max", "script_path": exe, "script_rel": ""}
         return None
 
     if exe_name in SHELL_NAMES:
-        cur = rest
-        while cur:
-            tok, nxt = pop_token(cur)
+        while cursor.has_more():
+            tok = cursor.peek_token()
+            if not tok.startswith("-") and not tok.startswith("+"):
+                break
             if tok == "--":
-                cur = nxt
+                cursor.pop_token()
                 break
             if tok in {"-o", "+o"}:
-                _, cur = pop_token(nxt)
+                cursor.pop_token()
+                cursor.pop_token()
                 continue
             if re.fullmatch(r"[-+][A-Za-z]+", tok):
                 if "c" in tok or "s" in tok:
                     return None
-                cur = nxt
+                cursor.pop_token()
                 continue
             if tok.startswith("-"):
                 return None
             break
-        if not cur:
+        if not cursor.has_more():
             return None
-        matched_local = extract_leading_path_matching(cur, LOCAL_SCRIPT_SUFFIXES)
+        matched_local = cursor.pop_script_matching(LOCAL_SCRIPT_SUFFIXES)
         if matched_local is not None:
             return {"kind": "local_script", "exe": exe, "module": "", "script_path": matched_local[0], "script_rel": matched_local[1]}
-        matched_macos = extract_leading_path_matching(cur, MACOS_SCRIPT_SUFFIXES)
+        matched_macos = cursor.pop_script_matching(MACOS_SCRIPT_SUFFIXES)
         if matched_macos is not None:
             return {"kind": "macos_script", "exe": exe, "module": "", "script_path": matched_macos[0], "script_rel": matched_macos[1]}
         if allow_bare_start_sh:
-            first_tok, _ = pop_token(cur)
+            first_tok = cursor.peek_token()
             if first_tok in {"start.sh", "./start.sh"}:
                 return {"kind": "local_script", "exe": exe, "module": "", "script_path": "", "script_rel": "deploy/local/start.sh"}
         return None
 
     if exe_name in NODE_NAMES:
-        cur = rest
-        while cur:
-            tok, nxt = pop_token(cur)
+        while cursor.has_more():
+            tok = cursor.peek_token()
+            if not tok.startswith("-"):
+                break
+            cursor.pop_token()
             if tok == "--":
-                cur = nxt
                 break
             if tok in {"-e", "--eval", "-p", "--print", "-c", "--check"}:
                 return None
             if tok in {"-r", "--require", "--import", "--loader", "--conditions", "-C", "--env-file"}:
-                _, cur = pop_token(nxt)
+                cursor.pop_token()
                 continue
-            if tok.startswith("-"):
-                cur = nxt
-                continue
-            break
-        if not cur:
+            continue
+        if not cursor.has_more():
             return None
-        matched_web = extract_leading_path_matching(cur, WEB_SERVER_SUFFIXES)
+        matched_web = cursor.pop_script_matching(WEB_SERVER_SUFFIXES)
         if matched_web is not None:
             return {"kind": "web_server", "exe": exe, "module": "", "script_path": matched_web[0], "script_rel": matched_web[1]}
         return None
@@ -3743,12 +3751,10 @@ def classify_tm_process(p: dict, *, allow_bare_start_sh: bool = False) -> dict |
     pid = p.get("pid", "")
     argv = proc_argv_from_procfs(pid) if pid else None
     if argv is not None:
-        return classify_from_argv(argv, allow_bare_start_sh=allow_bare_start_sh)
-    return classify_from_args_string(
-        p.get("args", ""),
-        p.get("comm_full", ""),
-        allow_bare_start_sh=allow_bare_start_sh,
-    )
+        cursor = CmdCursor(argv=argv)
+    else:
+        cursor = CmdCursor(args=p.get("args", ""), comm_full=p.get("comm_full", ""))
+    return classify_cursor(cursor, allow_bare_start_sh=allow_bare_start_sh)
 
 def path_in_dir(p: Path, root: Path) -> bool:
     rr = root.resolve(strict=False)
@@ -3769,10 +3775,33 @@ def normalize_keep_leaf(raw: str, base_cwd: str = "") -> Path | None:
     norm = Path(os.path.normpath(str(p)))
     return norm.parent.resolve(strict=False) / norm.name
 
-def venv_checkout_root(exe_norm: Path) -> Path | None:
-    if len(exe_norm.parts) >= 3 and exe_norm.parent.name == "bin" and exe_norm.parents[1].name == ".venv":
-        return exe_norm.parents[2].resolve(strict=False)
+def nearest_git_root(path: Path | None, *, keep_leaf: bool = False) -> Path | None:
+    if path is None:
+        return None
+    if keep_leaf:
+        cur = path.parent.resolve(strict=False)
+    else:
+        resolved = path.resolve(strict=False)
+        cur = resolved if resolved.is_dir() else resolved.parent
+    for cand in (cur, *cur.parents):
+        if (cand / ".git").exists():
+            return cand.resolve(strict=False)
     return None
+
+def is_venv_bin_path(exe_norm: Path) -> bool:
+    if len(exe_norm.parts) < 3 or exe_norm.parent.name != "bin":
+        return False
+    venv_dir = exe_norm.parents[1]
+    return (venv_dir / "pyvenv.cfg").is_file() or venv_dir.name in {".venv", "venv"}
+
+def is_tm_checkout_dir(root: Path) -> bool:
+    if (root / "deploy" / "local" / "upgrade.sh").is_file():
+        return True
+    if (root / "backend" / "src" / "trading_max" / "__init__.py").is_file():
+        return True
+    if (root / "hub" / "backend" / "src" / "trading_max" / "__init__.py").is_file():
+        return True
+    return False
 
 def script_checkout_root(script_norm: Path, script_rel: str) -> Path | None:
     rel_parts = Path(script_rel).parts
@@ -3802,46 +3831,66 @@ def looks_like_tm_pythonpath_entry(entry_path: Path) -> bool:
     return False
 
 def classify_app_ownership(p: dict, parsed: dict) -> str:
-    this_evidence = False
-    other_evidence = False
+    cwd_root: Path | None = None
+    non_cwd_roots: list[Path] = []
+    foreign_evidence = False
     pid = p["pid"]
     cwd = proc_cwd(pid)
     if cwd:
         cwd_path = Path(cwd).resolve(strict=False)
-        if path_in_dir(cwd_path, app_root):
-            this_evidence = True
-        else:
-            other_evidence = True
+        cwd_root = nearest_git_root(cwd_path, keep_leaf=False)
+        if cwd_root is not None and cwd_root != app_root:
+            foreign_evidence = True
 
+    kind = parsed.get("kind") or ""
     exe_raw = parsed.get("exe") or ""
-    if exe_raw and ("/" in exe_raw or exe_raw.startswith(".")):
+    if kind in {"api_or_worker", "cli"} and exe_raw and ("/" in exe_raw or exe_raw.startswith(".")):
         exe_norm = normalize_keep_leaf(exe_raw, cwd)
         if exe_norm is not None:
-            if path_in_dir(exe_norm, app_root):
-                this_evidence = True
+            if is_venv_bin_path(exe_norm):
+                exe_root = nearest_git_root(exe_norm, keep_leaf=True)
+                if exe_root is not None:
+                    non_cwd_roots.append(exe_root)
+                    if exe_root != app_root:
+                        foreign_evidence = True
+                else:
+                    foreign_evidence = True
             else:
-                v_root = venv_checkout_root(exe_norm)
-                if v_root is not None and v_root != app_root:
-                    other_evidence = True
+                exe_root = nearest_git_root(exe_norm, keep_leaf=True)
+                if exe_root is not None and (exe_root == app_root or is_tm_checkout_dir(exe_root)):
+                    non_cwd_roots.append(exe_root)
+                    if exe_root != app_root:
+                        foreign_evidence = True
 
     script_raw = parsed.get("script_path") or ""
     script_rel = parsed.get("script_rel") or ""
     if script_raw:
         s_norm = normalize_keep_leaf(script_raw, cwd)
         if s_norm is not None:
+            g_root = nearest_git_root(s_norm, keep_leaf=True)
             if script_rel:
                 s_root = script_checkout_root(s_norm, script_rel)
                 if s_root is not None:
-                    if s_root == app_root:
-                        this_evidence = True
-                    else:
-                        other_evidence = True
-            elif path_in_dir(s_norm, app_root):
-                this_evidence = True
-            else:
-                v_root = venv_checkout_root(s_norm)
-                if v_root is not None and v_root != app_root:
-                    other_evidence = True
+                    non_cwd_roots.append(s_root)
+                    if s_root != app_root:
+                        foreign_evidence = True
+                if g_root is not None:
+                    non_cwd_roots.append(g_root)
+                    if g_root != app_root:
+                        foreign_evidence = True
+                if s_root is None and g_root is None:
+                    foreign_evidence = True
+            elif is_venv_bin_path(s_norm):
+                if g_root is not None:
+                    non_cwd_roots.append(g_root)
+                    if g_root != app_root:
+                        foreign_evidence = True
+                else:
+                    foreign_evidence = True
+            elif g_root is not None and (g_root == app_root or is_tm_checkout_dir(g_root)):
+                non_cwd_roots.append(g_root)
+                if g_root != app_root:
+                    foreign_evidence = True
 
     pp = proc_env_vars(pid).get("PYTHONPATH", "")
     if pp:
@@ -3849,19 +3898,30 @@ def classify_app_ownership(p: dict, parsed: dict) -> str:
             raw_entry = raw_entry.strip()
             if not raw_entry:
                 continue
-            ep = normalize_keep_leaf(raw_entry, cwd)
-            if ep is None:
-                continue
-            if path_in_dir(ep, app_root):
-                this_evidence = True
+            ep_raw = Path(raw_entry).expanduser()
+            if not ep_raw.is_absolute():
+                if not cwd:
+                    continue
+                ep_raw = Path(cwd) / ep_raw
+            ep = ep_raw.resolve(strict=False)
+            pp_root = nearest_git_root(ep, keep_leaf=False)
+            if pp_root is not None:
+                non_cwd_roots.append(pp_root)
+                if pp_root != app_root:
+                    foreign_evidence = True
             elif looks_like_tm_pythonpath_entry(ep):
-                other_evidence = True
+                foreign_evidence = True
 
-    if other_evidence:
+    if foreign_evidence:
         return "other_app"
-    if this_evidence:
-        return "this_app"
-    return "unknown"
+    all_roots = ([cwd_root] if cwd_root is not None else []) + non_cwd_roots
+    if not all_roots:
+        return "unknown"
+    if any(r != app_root for r in all_roots):
+        return "other_app"
+    if not non_cwd_roots:
+        return "cwd_only"
+    return "this_app"
 
 def infer_process_state_root(pid: str, by_parent: dict[str, list[dict]]) -> str:
     env_sr = proc_env_state_root(pid)
@@ -3910,14 +3970,25 @@ def scan_unowned_tm_writers(owned_pids: set[str]) -> tuple[list[dict], list[str]
         if inferred_sr == str(state_root):
             if ownership == "this_app":
                 same_app_state_orphans.append(p)
-            else:
-                blockers.append(f"other checkout writer on {state_root}: pid {pid} ({p['comm']})")
-        elif not inferred_sr and ownership == "this_app":
-            if state_root == DEFAULT_STATE:
-                same_app_state_orphans.append(p)
+            elif ownership == "cwd_only":
+                blockers.append(
+                    f"ambiguous writer on {state_root} (only cwd matches {app_root}; stop pid {pid} manually before retrying): pid {pid} ({p['comm']})"
+                )
             else:
                 blockers.append(
-                    f"unverified Trading Max process in {app_root} with unknown state root: pid {pid} ({p['comm']})"
+                    f"other checkout writer on {state_root} (stop pid {pid} manually before retrying): pid {pid} ({p['comm']})"
+                )
+        elif not inferred_sr:
+            if ownership == "this_app":
+                if state_root == DEFAULT_STATE:
+                    same_app_state_orphans.append(p)
+                else:
+                    blockers.append(
+                        f"unverified Trading Max process in {app_root} with unknown state root (stop pid {pid} manually before retrying): pid {pid} ({p['comm']})"
+                    )
+            elif ownership == "cwd_only" and state_root == DEFAULT_STATE:
+                blockers.append(
+                    f"ambiguous writer with unknown state root (only cwd matches {app_root}; stop pid {pid} manually before retrying): pid {pid} ({p['comm']})"
                 )
     return same_app_state_orphans, blockers
 
@@ -4011,11 +4082,15 @@ def verify_launcher(pid: str, meta: dict[str, str] | None) -> dict:
             f"live PID {pid} ({info['comm']}) in start.pid has no matching start.meta ownership record; refusing to terminate"
         )
     parsed_launcher = classify_tm_process(info, allow_bare_start_sh=True)
+    launcher_ownership = classify_app_ownership(info, parsed_launcher) if parsed_launcher is not None else "unknown"
+    allowed_launcher_ownership = {"this_app"}
+    if parsed_launcher is not None and not parsed_launcher.get("script_path") and meta.get("app_root"):
+        allowed_launcher_ownership.add("cwd_only")
     if (
         parsed_launcher is None
         or parsed_launcher.get("kind") != "local_script"
         or parsed_launcher.get("script_rel") != "deploy/local/start.sh"
-        or classify_app_ownership(info, parsed_launcher) != "this_app"
+        or launcher_ownership not in allowed_launcher_ownership
     ):
         raise SystemExit(
             f"stale start.pid ({pid}): running process {info['comm']} is not Trading Max start.sh"
@@ -4691,9 +4766,13 @@ for rel, kind in ITEMS:
     else:
         saved[rel] = False
 
+saved_web_build_id = ""
+saved_bid_file = dst_root / "apps/web/.next/BUILD_ID"
+if saved_bid_file.is_file() and not saved_bid_file.is_symlink():
+    saved_web_build_id = saved_bid_file.read_text(encoding="utf-8").strip()
+
 complete = (
-    (dst_root / "apps/web/.next/BUILD_ID").is_file()
-    and bool((dst_root / "apps/web/.next/BUILD_ID").read_text(encoding="utf-8").strip())
+    bool(saved_web_build_id)
     and (dst_root / "apps/web/.next/standalone/server.js").is_file()
     and (dst_root / pi_marker_rel).is_file()
     and (dst_root / ".venv/bin/python").exists()
@@ -4710,6 +4789,7 @@ if was_runnable and not complete:
             "was_runnable": was_runnable,
             "backend_rel": backend_rel,
             "previous_commit": head_commit,
+            "web_build_id": saved_web_build_id or None,
             "pi_nm_saved": bool(saved.get(pi_nm_rel)),
         },
         indent=2,
@@ -4831,9 +4911,14 @@ for rel, present in saved_map.items():
     if not (src.is_dir() or src.is_file()):
         raise SystemExit(1)
 
-if not (src_root / "apps/web/.next/BUILD_ID").is_file():
+saved_bid_file = src_root / "apps/web/.next/BUILD_ID"
+if saved_bid_file.is_symlink() or not saved_bid_file.is_file():
     raise SystemExit(1)
-if not (src_root / "apps/web/.next/BUILD_ID").read_text(encoding="utf-8").strip():
+saved_bid_val = saved_bid_file.read_text(encoding="utf-8").strip()
+if not saved_bid_val:
+    raise SystemExit(1)
+manifest_web_bid = str(manifest.get("web_build_id") or "").strip()
+if manifest_web_bid and manifest_web_bid != saved_bid_val:
     raise SystemExit(1)
 if not (src_root / "apps/web/.next/standalone/server.js").is_file():
     raise SystemExit(1)
@@ -4883,16 +4968,17 @@ PY
     rm -f "$script_file"
     local active_backend_rel
     active_backend_rel="$(checkout_backend_rel)"
-    local cleanup_rel="$TARGET_BACKEND_REL"
-    if [[ -z "$cleanup_rel" && -n "$TARGET_COMMIT" ]]; then
-      cleanup_rel="$(commit_backend_rel "$TARGET_COMMIT")"
-    fi
+    local cleanup_rel
+    cleanup_rel="$(rollback_target_pi_cleanup_rel "$active_backend_rel")"
     if [[ -n "$cleanup_rel" && "$cleanup_rel" != "$active_backend_rel" ]]; then
       cleanup_stale_other_layout_pi "$active_backend_rel" "$cleanup_rel" || true
     fi
-    local head_now
+    local head_now saved_bid=""
     head_now="$(git -C "$APP_ROOT" rev-parse HEAD 2>/dev/null || true)"
-    if verify_checkout_runtime_for_commit "$head_now" "$SAVED_RUNTIME_DIR"; then
+    if [[ -f "$SAVED_RUNTIME_DIR/apps/web/.next/BUILD_ID" && ! -L "$SAVED_RUNTIME_DIR/apps/web/.next/BUILD_ID" ]]; then
+      saved_bid="$(tr -d '[:space:]' <"$SAVED_RUNTIME_DIR/apps/web/.next/BUILD_ID" 2>/dev/null || true)"
+    fi
+    if [[ -n "$saved_bid" ]] && verify_checkout_runtime_for_commit "$head_now" "$SAVED_RUNTIME_DIR" "saved" "$saved_bid"; then
       return 0
     fi
     return 1
@@ -5268,9 +5354,16 @@ commit = subprocess.run(
     text=True,
     check=True,
 ).stdout.strip()
+build_id_path = app_root / "apps/web/.next/BUILD_ID"
+if build_id_path.is_symlink() or not build_id_path.is_file():
+    raise SystemExit("missing apps/web/.next/BUILD_ID when stamping .build-info.json")
+web_build_id = build_id_path.read_text(encoding="utf-8").strip()
+if not web_build_id:
+    raise SystemExit("empty apps/web/.next/BUILD_ID when stamping .build-info.json")
 payload = {
     "version": version or None,
     "git_commit": commit or None,
+    "web_build_id": web_build_id,
     "build_time": datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
 }
 (app_root / ".build-info.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -5279,9 +5372,14 @@ PY
 
 build_current_checkout() {
   local cleanup_backend_rel="${1:-}"
+  local is_target_build="${2:-0}"
   log "Rebuilding Python and web artifacts"
   rm -rf "$APP_ROOT/apps/web/.next" || return $?
   NEXT_TELEMETRY_DISABLED=1 run_supervised "uv-sync" "$APP_ROOT" uv sync --all-packages --frozen || return $?
+  if [[ "$is_target_build" == "1" && "$TARGET_PI_NM_PREEXISTED" == "0" && -n "$TARGET_BACKEND_REL" && "$TARGET_BACKEND_REL" != "$PREVIOUS_BACKEND_REL" ]]; then
+    TARGET_PI_NM_CREATED=1
+    write_journal "building" "" || return $?
+  fi
   NEXT_TELEMETRY_DISABLED=1 run_supervised "oauth-install" "$APP_ROOT" npm run oauth:install || return $?
   NEXT_TELEMETRY_DISABLED=1 run_supervised "web-ci" "$APP_ROOT" npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund || return $?
   NEXT_TELEMETRY_DISABLED=1 run_supervised "web-build" "$APP_ROOT" npm --prefix apps/web run build || return $?
@@ -5533,6 +5631,9 @@ if not expected_commit:
 
 build_id_path = app_root / "apps/web/.next/BUILD_ID"
 expected_build_id = build_id_path.read_text(encoding="utf-8").strip() if build_id_path.is_file() else ""
+stamped_web_build_id = str(stamped_info.get("web_build_id") or "").strip()
+if stamped_web_build_id and expected_build_id and stamped_web_build_id != expected_build_id:
+    raise RuntimeError(f".build-info.json web_build_id {stamped_web_build_id} != BUILD_ID {expected_build_id}")
 
 api_url_host = f"[{api_host}]" if ":" in api_host and not api_host.startswith("[") else api_host
 ready_url = f"http://{api_url_host}:{api_port}/ready"
@@ -5992,6 +6093,9 @@ print_separated_recovery_guidance() {
 
 restore_previous_git_and_runtime() {
   PREVIOUS_RUNTIME_VERIFIED=0
+  PREVIOUS_RUNTIME_SOURCE=""
+  PREVIOUS_VERIFIED_COMMIT=""
+  PREVIOUS_VERIFIED_WEB_BUILD_ID=""
   local py
   py="$(resolve_python)"
   rm -rf "$APP_ROOT/apps/web/.next" || return 1
@@ -6022,21 +6126,43 @@ restore_previous_git_and_runtime() {
     return 1
   fi
 
-  local cleanup_rel="$TARGET_BACKEND_REL"
-  if [[ -z "$cleanup_rel" && -n "$TARGET_COMMIT" ]]; then
-    cleanup_rel="$(commit_backend_rel "$TARGET_COMMIT")"
-  fi
+  local active_backend_rel cleanup_rel
+  active_backend_rel="$(checkout_backend_rel)"
+  cleanup_rel="$(rollback_target_pi_cleanup_rel "$active_backend_rel")"
   if restore_previous_runtime; then
-    if verify_checkout_runtime_for_commit "$PREVIOUS_COMMIT" "$SAVED_RUNTIME_DIR"; then
+    local saved_bid=""
+    if [[ -f "$SAVED_RUNTIME_DIR/apps/web/.next/BUILD_ID" && ! -L "$SAVED_RUNTIME_DIR/apps/web/.next/BUILD_ID" ]]; then
+      saved_bid="$(tr -d '[:space:]' <"$SAVED_RUNTIME_DIR/apps/web/.next/BUILD_ID" 2>/dev/null || true)"
+    fi
+    if [[ -n "$saved_bid" ]] && verify_checkout_runtime_for_commit "$PREVIOUS_COMMIT" "$SAVED_RUNTIME_DIR" "saved" "$saved_bid"; then
+      PREVIOUS_RUNTIME_SOURCE="saved"
+      PREVIOUS_VERIFIED_COMMIT="$PREVIOUS_COMMIT"
+      PREVIOUS_VERIFIED_WEB_BUILD_ID="$saved_bid"
       PREVIOUS_RUNTIME_VERIFIED=1
       return 0
     fi
     return 1
   fi
-  build_current_checkout "$cleanup_rel" || return 1
-  if ! verify_checkout_runtime_for_commit "$PREVIOUS_COMMIT" "$SAVED_RUNTIME_DIR"; then
+  build_current_checkout "$cleanup_rel" "0" || return 1
+  local rebuilt_bid=""
+  rebuilt_bid="$("$py" - "$APP_ROOT/.build-info.json" <<'PY' 2>/dev/null || true
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+if p.is_file() and not p.is_symlink():
+    data = json.loads(p.read_text(encoding="utf-8"))
+    print(str(data.get("web_build_id") or "").strip())
+PY
+)"
+  if [[ -z "$rebuilt_bid" ]]; then
     return 1
   fi
+  if ! verify_checkout_runtime_for_commit "$PREVIOUS_COMMIT" "" "rebuilt" "$rebuilt_bid"; then
+    return 1
+  fi
+  PREVIOUS_RUNTIME_SOURCE="rebuilt"
+  PREVIOUS_VERIFIED_COMMIT="$PREVIOUS_COMMIT"
+  PREVIOUS_VERIFIED_WEB_BUILD_ID="$rebuilt_bid"
   PREVIOUS_RUNTIME_VERIFIED=1
   return 0
 }
@@ -6125,11 +6251,17 @@ rollback() {
       unload_all_service_plists
     fi
     PREVIOUS_RUNTIME_VERIFIED=0
+    PREVIOUS_RUNTIME_SOURCE=""
+    PREVIOUS_VERIFIED_COMMIT=""
+    PREVIOUS_VERIFIED_WEB_BUILD_ID=""
     local code_restored=0
     if restore_previous_git_and_runtime; then
       code_restored=1
     else
       PREVIOUS_RUNTIME_VERIFIED=0
+      PREVIOUS_RUNTIME_SOURCE=""
+      PREVIOUS_VERIFIED_COMMIT=""
+      PREVIOUS_VERIFIED_WEB_BUILD_ID=""
       warn "Failed to restore previous checkout/runtime artifacts while keeping services stopped"
     fi
     write_journal "stopped_incompatible" "$failure_reason; state changed after setup"
@@ -6619,11 +6751,24 @@ for key in (
     if not merged.get(key) and counterpart and counterpart.get(key):
         merged[key] = counterpart[key]
 merged["previous_pi_nm_saved"] = any(bool(d.get("previous_pi_nm_saved")) for d in docs)
-merged["previous_runtime_verified"] = (
+target_pi_preexisted = not (bool(docs) and all(d.get("target_pi_nm_preexisted") is False for d in docs))
+merged["target_pi_nm_preexisted"] = target_pi_preexisted
+merged["target_pi_nm_created"] = (not target_pi_preexisted) and any(d.get("target_pi_nm_created") is True for d in docs)
+verified_sources = {str(d.get("previous_runtime_source") or "").strip() for d in docs}
+verified_commits = {str(d.get("previous_verified_commit") or "").strip() for d in docs}
+verified_bids = {str(d.get("previous_verified_web_build_id") or "").strip() for d in docs}
+runtime_verified = (
     not diverged
     and bool(docs)
     and all(bool(d.get("previous_runtime_verified")) for d in docs)
+    and len(verified_sources) == 1
+    and len(verified_commits) == 1
+    and len(verified_bids) == 1
 )
+merged["previous_runtime_verified"] = runtime_verified
+merged["previous_runtime_source"] = next(iter(verified_sources)) if runtime_verified else None
+merged["previous_verified_commit"] = next(iter(verified_commits)) if runtime_verified else None
+merged["previous_verified_web_build_id"] = next(iter(verified_bids)) if runtime_verified else None
 merged["phase"] = phase
 merged["setup_entered"] = setup_entered
 merged["setup_succeeded"] = setup_succeeded
@@ -6669,7 +6814,12 @@ PY
   PREVIOUS_BACKEND_REL="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("previous_backend_rel") or "")' "$parsed")"
   TARGET_BACKEND_REL="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_backend_rel") or "")' "$parsed")"
   PREVIOUS_PI_NM_SAVED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("previous_pi_nm_saved") else "0")' "$parsed")"
+  TARGET_PI_NM_PREEXISTED="$("$py" -c 'import json,sys; print("0" if json.loads(sys.argv[1]).get("target_pi_nm_preexisted") is False else "1")' "$parsed")"
+  TARGET_PI_NM_CREATED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("target_pi_nm_created") is True else "0")' "$parsed")"
   PREVIOUS_RUNTIME_VERIFIED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("previous_runtime_verified") else "0")' "$parsed")"
+  PREVIOUS_RUNTIME_SOURCE="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("previous_runtime_source") or "")' "$parsed")"
+  PREVIOUS_VERIFIED_COMMIT="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("previous_verified_commit") or "")' "$parsed")"
+  PREVIOUS_VERIFIED_WEB_BUILD_ID="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("previous_verified_web_build_id") or "")' "$parsed")"
   SETUP_ENTERED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("setup_entered") else "0")' "$parsed")"
   SETUP_SUCCEEDED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("setup_succeeded") else "0")' "$parsed")"
   CANDIDATE_WRITERS_STARTED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("candidate_writers_started") else "0")' "$parsed")"
@@ -7160,7 +7310,9 @@ PY
       need_code_runtime_restore=1
     elif [[ "$PREVIOUS_RUNTIME_VERIFIED" != "1" ]]; then
       need_code_runtime_restore=1
-    elif ! verify_checkout_runtime_for_commit "$PREVIOUS_COMMIT" "$SAVED_RUNTIME_DIR"; then
+    elif [[ -n "$PREVIOUS_VERIFIED_COMMIT" && "$PREVIOUS_VERIFIED_COMMIT" != "$PREVIOUS_COMMIT" ]]; then
+      need_code_runtime_restore=1
+    elif ! verify_checkout_runtime_for_commit "$PREVIOUS_COMMIT" "$SAVED_RUNTIME_DIR" "$PREVIOUS_RUNTIME_SOURCE" "$PREVIOUS_VERIFIED_WEB_BUILD_ID"; then
       need_code_runtime_restore=1
     fi
     if [[ "$need_code_runtime_restore" -eq 1 ]]; then
@@ -7613,7 +7765,7 @@ PY
   RESTORE_SWAP_JSON=""
 
   if [[ "$has_journal" -eq 1 ]]; then
-    if ! verify_checkout_runtime_for_commit "$PREVIOUS_COMMIT" "$SAVED_RUNTIME_DIR"; then
+    if ! verify_checkout_runtime_for_commit "$PREVIOUS_COMMIT" "$SAVED_RUNTIME_DIR" "$PREVIOUS_RUNTIME_SOURCE" "$PREVIOUS_VERIFIED_WEB_BUILD_ID"; then
       die 1 "previous checkout runtime verification failed before closing journal; backups preserved"
     fi
   fi
@@ -7768,8 +7920,19 @@ PY
     die 1 "failed to snapshot previous runtime artifacts for offline rollback; services restored"
   fi
 
+  TARGET_PI_NM_PREEXISTED=1
+  TARGET_PI_NM_CREATED=0
+  if [[ -n "$TARGET_BACKEND_REL" && "$TARGET_BACKEND_REL" != "$PREVIOUS_BACKEND_REL" ]]; then
+    if [[ ! -e "$APP_ROOT/${TARGET_BACKEND_REL}/src/trading_max/synthesis/_pi/node_modules" && ! -L "$APP_ROOT/${TARGET_BACKEND_REL}/src/trading_max/synthesis/_pi/node_modules" ]]; then
+      TARGET_PI_NM_PREEXISTED=0
+    fi
+  fi
+
   CUTOVER_STARTED=1
   PREVIOUS_RUNTIME_VERIFIED=0
+  PREVIOUS_RUNTIME_SOURCE=""
+  PREVIOUS_VERIFIED_COMMIT=""
+  PREVIOUS_VERIFIED_WEB_BUILD_ID=""
   if ! write_journal "checkout" ""; then
     CUTOVER_STARTED=0
     compensate_pre_checkout_services "failed to persist checkout journal" || true
@@ -7788,7 +7951,7 @@ PY
   if [[ "$PREVIOUS_PI_NM_SAVED" -eq 1 && -n "$PREVIOUS_BACKEND_REL" && "$PREVIOUS_BACKEND_REL" != "$TARGET_BACKEND_REL" ]]; then
     build_cleanup_rel="$PREVIOUS_BACKEND_REL"
   fi
-  if ! build_current_checkout "$build_cleanup_rel"; then
+  if ! build_current_checkout "$build_cleanup_rel" "1"; then
     rollback "build failed on $TARGET_TAG" || true
     exit 1
   fi
