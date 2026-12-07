@@ -66,14 +66,16 @@ PRIVATE_TOOL_PATHS = {
 }
 HARDCODED_HOME_MARKERS = ("/Users/", "/home/")
 PRIVATE_MARKERS = (".ts.net",)
-BLOCKED_BINARY_SUFFIXES = {
+BLOCKED_SIGNING_SUFFIXES = {
     ".cer",
+    ".mobileprovision",
+    ".p12",
+}
+BLOCKED_BINARY_SUFFIXES = {
     ".csv",
     ".db",
     ".jpeg",
     ".jpg",
-    ".mobileprovision",
-    ".p12",
     ".pdf",
     ".png",
     ".sqlite",
@@ -144,6 +146,9 @@ def violations() -> list[str]:
             continue
         if Path(path).name in BLOCKED_NAMES or is_blocked_env_file(path):
             found.append(path)
+            continue
+        if Path(path).suffix.lower() in BLOCKED_SIGNING_SUFFIXES:
+            found.append(f"{path}: blocked signing artifact")
             continue
         if (
             Path(path).suffix.lower() in BLOCKED_BINARY_SUFFIXES

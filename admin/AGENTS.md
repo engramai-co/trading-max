@@ -22,10 +22,11 @@ reporting package (`trading-max-admin`) deployed independently on the OVH VPS.
 ## Local checks
 
 ```bash
-uv sync --frozen --project admin
-uv run --project admin ruff check admin
-uv run --project admin ruff format --check admin
-uv run --project admin pytest admin/tests
+uv lock --check --project admin
+uv sync --locked --project admin
+uv run --no-sync --project admin ruff check admin
+uv run --no-sync --project admin ruff format --check admin
+uv run --no-sync --project admin pytest admin/tests
 ```
 
 Follow the repository-wide rules in [`AGENTS.md`](../AGENTS.md), including zero

@@ -107,10 +107,11 @@ uv run python tools/check_public_history.py
 `admin/` maintains its own `pyproject.toml` and `uv.lock` outside the root workspace:
 
 ```bash
-uv sync --frozen --project admin
-uv run --project admin ruff check admin
-uv run --project admin ruff format --check admin
-uv run --project admin pytest admin/tests
+uv lock --check --project admin
+uv sync --locked --project admin
+uv run --no-sync --project admin ruff check admin
+uv run --no-sync --project admin ruff format --check admin
+uv run --no-sync --project admin pytest admin/tests
 ```
 
 Frontend dependency audit: `npm --prefix apps/web run audit:dependencies`. It temporarily allows dev-only [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) (`picomatch`, no patched release) until `2026-12-18T00:00:00Z`; production dependencies and all other high/critical advisories still fail. Lint regression tests also verify the pinned [braces depth-limit patch](https://github.com/micromatch/braces/pull/72).

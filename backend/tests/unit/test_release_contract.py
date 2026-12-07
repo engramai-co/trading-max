@@ -237,6 +237,11 @@ def test_documentation_label_cannot_bypass_scope_or_patch_rules(
         "admin/tests/test_isolation.py",
         "apps/ios/Package.swift",
         "apps/ios/TradingMax/App.swift",
+        ".git-blame-ignore-revs",
+        "hub/backend/AGENTS.md",
+        "hub/api/AGENTS.md",
+        "apps/web/AGENTS.md",
+        "admin/AGENTS.md",
     ],
 )
 def test_non_product_paths_do_not_require_a_release(path: str) -> None:
@@ -548,33 +553,140 @@ def test_check_release_scope_handles_old_layout_new_layout_add_delete_and_rename
     assert "release_required=false\n" in github_output.read_text(encoding="utf-8")
 
 
+def test_check_release_scope_handles_non_ascii_paths_in_admin_and_ios(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    _write_file(repo, "VERSION", "1.97.20\n")
+    _write_file(repo, "README.md", "# Trading Max\n")
+    base = _commit_all(repo, "baseline")
+
+    _write_file(repo, "apps/ios/资产.swift", "struct Asset {}\n")
+    ios_commit = _commit_all(repo, "add non-ascii ios source")
+    ios_out = tmp_path / "ios_output.txt"
+    ios_cli = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            str(ROOT / "tools" / "check_release_scope.py"),
+            "--base",
+            base,
+            "--head",
+            ios_commit,
+            "--github-output",
+            str(ios_out),
+        ],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "non-product change; release skipped" in ios_cli.stdout
+    assert "release_required=false\n" in ios_out.read_text(encoding="utf-8")
+
+    _write_file(repo, "admin/探针.py", "PROBE = True\n")
+    admin_commit = _commit_all(repo, "add non-ascii admin source")
+    admin_out = tmp_path / "admin_output.txt"
+    admin_cli = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            str(ROOT / "tools" / "check_release_scope.py"),
+            "--base",
+            ios_commit,
+            "--head",
+            admin_commit,
+            "--github-output",
+            str(admin_out),
+        ],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "non-product change; release skipped" in admin_cli.stdout
+    assert "release_required=false\n" in admin_out.read_text(encoding="utf-8")
+
+    _write_file(repo, "hub/backend/src/资产.py", "VALUE = 1\n")
+    product_commit = _commit_all(repo, "add non-ascii product source")
+    product_out = tmp_path / "product_output.txt"
+    product_cli = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            str(ROOT / "tools" / "check_release_scope.py"),
+            "--base",
+            admin_commit,
+            "--head",
+            product_commit,
+            "--github-output",
+            str(product_out),
+        ],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "product release required" in product_cli.stdout
+    assert "- hub/backend/src/资产.py" in product_cli.stdout
+    assert "release_required=true\n" in product_out.read_text(encoding="utf-8")
+
+
+def test_check_release_scope_accepts_blame_ignore_and_nested_agents_docs(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    _write_file(repo, "VERSION", "1.97.20\n")
+    _write_file(repo, "AGENTS.md", "# Root\n")
+    base = _commit_all(repo, "baseline")
+
+    _write_file(repo, ".git-blame-ignore-revs", f"{base}\n")
+    _write_file(repo, "hub/backend/AGENTS.md", "# Hub Backend\n")
+    _write_file(repo, "hub/api/AGENTS.md", "# Hub API\n")
+    _write_file(repo, "apps/web/AGENTS.md", "# Web\n")
+    followup = _commit_all(repo, "add blame ignore and subdirectory agents docs")
+    github_output = tmp_path / "followup_output.txt"
+    cli_result = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            str(ROOT / "tools" / "check_release_scope.py"),
+            "--base",
+            base,
+            "--head",
+            followup,
+            "--github-output",
+            str(github_output),
+        ],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "non-product change; release skipped" in cli_result.stdout
+    assert "release_required=false\n" in github_output.read_text(encoding="utf-8")
+
+
 def test_public_history_accepts_hub_admin_ios_allowlists_and_rejects_violations(
     monkeypatch,
 ) -> None:
-    monkeypatch.setattr(
-        check_public_history,
-        "historical_paths",
-        lambda: {
-            "backend/src/trading_max/reference/data/gics-nodes-2026.json",
-            "hub/backend/src/trading_max/reference/data/gics-nodes-2026.json",
-            "hub/backend/src/trading_max/reference/data/leak.sqlite",
-            "hub/backend/data/private.json",
-            "hub/api/.env",
-            "admin/.env.example",
-            "admin/.env",
-            "admin/.env.ovh",
-            "admin/data/state.json",
-            "admin/probes.sqlite",
-            "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/icon.png",
-            "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/leak.sqlite",
-            "apps/ios/screenshot.png",
-            "apps/ios/DerivedData/build.txt",
-            "apps/ios/TradingMax.xcodeproj/xcuserdata/dev.plist",
-            "apps/ios/signing.p12",
-            "apps/ios/dev.mobileprovision",
-            "apps/ios/cert.cer",
-        },
-    )
+    paths = {
+        "backend/src/trading_max/reference/data/gics-nodes-2026.json",
+        "hub/backend/src/trading_max/reference/data/gics-nodes-2026.json",
+        "hub/backend/src/trading_max/reference/data/leak.sqlite",
+        "hub/backend/data/private.json",
+        "hub/api/.env",
+        "admin/.env.example",
+        "admin/.env",
+        "admin/.env.ovh",
+        "admin/data/state.json",
+        "admin/probes.sqlite",
+        "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/icon.png",
+        "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/leak.sqlite",
+        "apps/ios/screenshot.png",
+        "apps/ios/DerivedData/build.txt",
+        "apps/ios/TradingMax.xcodeproj/xcuserdata/dev.plist",
+        "apps/ios/signing.p12",
+        "apps/ios/dev.mobileprovision",
+        "apps/ios/cert.cer",
+    }
+    monkeypatch.setattr(check_public_history, "historical_paths", lambda: paths)
     assert check_public_history.path_violations() == [
         "admin/.env: environment file exists in history",
         "admin/.env.ovh: environment file exists in history",
@@ -583,12 +695,59 @@ def test_public_history_accepts_hub_admin_ios_allowlists_and_rejects_violations(
         "apps/ios/DerivedData/build.txt: runtime or generated material exists in history",
         "apps/ios/TradingMax.xcodeproj/xcuserdata/dev.plist: runtime or generated material exists in history",
         "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/leak.sqlite: binary or data artifact exists in history",
-        "apps/ios/cert.cer: binary or data artifact exists in history",
-        "apps/ios/dev.mobileprovision: binary or data artifact exists in history",
+        "apps/ios/cert.cer: signing material exists in history",
+        "apps/ios/dev.mobileprovision: signing material exists in history",
         "apps/ios/screenshot.png: binary or data artifact exists in history",
-        "apps/ios/signing.p12: binary or data artifact exists in history",
+        "apps/ios/signing.p12: signing material exists in history",
         "hub/api/.env: environment file exists in history",
         "hub/backend/data/private.json: runtime or generated material exists in history",
+        "hub/backend/src/trading_max/reference/data/leak.sqlite: runtime or generated material exists in history",
+    ]
+
+
+def test_public_history_unconditionally_rejects_signing_material_in_asset_dirs(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        check_public_history,
+        "historical_paths",
+        lambda: {
+            "docs/assets/overview.png",
+            "docs/assets/signing.p12",
+            "apps/web/public/brand/logo.png",
+            "apps/web/public/brand/profile.mobileprovision",
+            "apps/desktop/src-tauri/icons/icon.png",
+            "apps/desktop/src-tauri/icons/cert.cer",
+            "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/icon.png",
+            "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/cert.cer",
+            "backend/src/trading_max/reference/data/signing.p12",
+        },
+    )
+    assert check_public_history.path_violations() == [
+        "apps/desktop/src-tauri/icons/cert.cer: signing material exists in history",
+        "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/cert.cer: signing material exists in history",
+        "apps/web/public/brand/profile.mobileprovision: signing material exists in history",
+        "backend/src/trading_max/reference/data/signing.p12: signing material exists in history",
+        "docs/assets/signing.p12: signing material exists in history",
+    ]
+
+
+def test_public_history_preserves_legacy_reference_data_prefix_while_restricting_hub_data(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        check_public_history,
+        "historical_paths",
+        lambda: {
+            "backend/src/trading_max/reference/data/README.md",
+            "backend/src/trading_max/reference/data/gics-nodes-2026.json",
+            "hub/backend/src/trading_max/reference/data/gics-nodes-2026.json",
+            "hub/backend/src/trading_max/reference/data/README.md",
+            "hub/backend/src/trading_max/reference/data/leak.sqlite",
+        },
+    )
+    assert check_public_history.path_violations() == [
+        "hub/backend/src/trading_max/reference/data/README.md: runtime or generated material exists in history",
         "hub/backend/src/trading_max/reference/data/leak.sqlite: runtime or generated material exists in history",
     ]
 
@@ -639,11 +798,39 @@ def test_repository_hygiene_covers_hub_admin_and_ios_while_preserving_legacy_rul
         "apps/ios/DerivedData/cache.txt",
         "apps/ios/TradingMax.xcodeproj/xcuserdata/user.plist",
         "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/leak.db: blocked binary/data artifact",
-        "apps/ios/apple.cer: blocked binary/data artifact",
-        "apps/ios/profile.mobileprovision: blocked binary/data artifact",
-        "apps/ios/release.p12: blocked binary/data artifact",
+        "apps/ios/apple.cer: blocked signing artifact",
+        "apps/ios/profile.mobileprovision: blocked signing artifact",
+        "apps/ios/release.p12: blocked signing artifact",
         "apps/ios/screenshot.png: blocked binary/data artifact",
         "hub/api/.env.local",
         "hub/backend/data/private.json",
         "hub/backend/src/trading_max/reference/data/leak.sqlite",
+    ]
+
+
+def test_repository_hygiene_unconditionally_rejects_signing_material_in_asset_dirs(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    files = [
+        "docs/assets/overview.png",
+        "docs/assets/signing.p12",
+        "apps/web/public/brand/logo.png",
+        "apps/web/public/brand/profile.mobileprovision",
+        "apps/desktop/src-tauri/icons/icon.png",
+        "apps/desktop/src-tauri/icons/cert.cer",
+        "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/icon.png",
+        "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/cert.cer",
+    ]
+    for rel_path in files:
+        _write_file(tmp_path, rel_path, "ok\n")
+
+    monkeypatch.setattr(check_repository_hygiene, "ROOT", tmp_path)
+    monkeypatch.setattr(check_repository_hygiene, "tracked_files", lambda: files)
+
+    assert check_repository_hygiene.violations() == [
+        "apps/desktop/src-tauri/icons/cert.cer: blocked signing artifact",
+        "apps/ios/TradingMax/Assets.xcassets/AppIcon.appiconset/cert.cer: blocked signing artifact",
+        "apps/web/public/brand/profile.mobileprovision: blocked signing artifact",
+        "docs/assets/signing.p12: blocked signing artifact",
     ]

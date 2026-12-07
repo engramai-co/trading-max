@@ -44,6 +44,7 @@ NON_PRODUCT_PREFIXES = (
 
 NON_PRODUCT_FILES = {
     ".editorconfig",
+    ".git-blame-ignore-revs",
     ".gitattributes",
     ".gitignore",
     "AGENTS.md",

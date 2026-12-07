@@ -37,9 +37,6 @@ jobs:
 
       - name: Check whether release is needed
         id: decision
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
           git fetch --force --tags origin
@@ -49,10 +46,12 @@ jobs:
           version="$(tr -d '[:space:]' < VERSION)"
           tag="v${version}"
           commit="$(git rev-parse HEAD)"
-          if git rev-parse "$tag" >/dev/null 2>&1; then
-            tagged_commit="$(git rev-list -n 1 "$tag")"
-            if git merge-base --is-ancestor "$tagged_commit" "$commit"; then
-              echo "${tag} already covers version ${version}; skipping release for ${commit}"
+          if git rev-parse --verify --quiet "refs/tags/${tag}" >/dev/null; then
+            tagged_commit="$(git rev-list -n 1 "refs/tags/${tag}")"
+            if git merge-base --is-ancestor "$tagged_commit" origin/main \
+              && { git merge-base --is-ancestor "$tagged_commit" "$commit" \
+                || git merge-base --is-ancestor "$commit" "$tagged_commit"; }; then
+              echo "${tag} already covers version ${version} at ${tagged_commit}; skipping release for ${commit}"
               echo "should_release=false" >> "$GITHUB_OUTPUT"
               echo "tag=$tag" >> "$GITHUB_OUTPUT"
               exit 0
@@ -62,16 +61,9 @@ jobs:
           fi
 
           scope_base=""
-          if [ "${EVENT_NAME:-}" = "push" ] && [ -n "${BEFORE_SHA:-}" ] \
-            && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] \
-            && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null \
-            && git merge-base --is-ancestor "$BEFORE_SHA" HEAD 2>/dev/null; then
-            scope_base="$BEFORE_SHA"
-          else
-            previous_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)"
-            if [ -n "$previous_tag" ]; then
-              scope_base="$(git rev-list -n 1 "$previous_tag")"
-            fi
+          previous_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)"
+          if [ -n "$previous_tag" ]; then
+            scope_base="$(git rev-list -n 1 "$previous_tag")"
           fi
 
           if [ -n "$scope_base" ]; then
@@ -176,10 +168,12 @@ jobs:
           version="$(tr -d '[:space:]' < VERSION)"
           tag="v${version}"
           commit="$(git rev-parse HEAD)"
-          if git rev-parse "$tag" >/dev/null 2>&1; then
-            tagged_commit="$(git rev-list -n 1 "$tag")"
-            if git merge-base --is-ancestor "$tagged_commit" "$commit"; then
-              echo "${tag} already covers version ${version}; skipping release for ${commit}"
+          if git rev-parse --verify --quiet "refs/tags/${tag}" >/dev/null; then
+            tagged_commit="$(git rev-list -n 1 "refs/tags/${tag}")"
+            if git merge-base --is-ancestor "$tagged_commit" origin/main \
+              && { git merge-base --is-ancestor "$tagged_commit" "$commit" \
+                || git merge-base --is-ancestor "$commit" "$tagged_commit"; }; then
+              echo "${tag} already covers version ${version} at ${tagged_commit}; skipping release for ${commit}"
               echo "release=false" >> "$GITHUB_OUTPUT"
               echo "tag=$tag" >> "$GITHUB_OUTPUT"
               exit 0
@@ -200,7 +194,26 @@ jobs:
           git config user.name "engram-bot"
           git config user.email "engram-bot@users.noreply.github.com"
           git tag -a "$tag" -F /tmp/release-notes.md
-          git push origin "$tag"
+          if ! git push origin "refs/tags/${tag}"; then
+            git tag -d "$tag" >/dev/null 2>&1 || true
+            git fetch --force --tags origin
+            git fetch origin main --no-tags
+            if git rev-parse --verify --quiet "refs/tags/${tag}" >/dev/null; then
+              tagged_commit="$(git rev-list -n 1 "refs/tags/${tag}")"
+              if git merge-base --is-ancestor "$tagged_commit" origin/main \
+                && { git merge-base --is-ancestor "$tagged_commit" "$commit" \
+                  || git merge-base --is-ancestor "$commit" "$tagged_commit"; }; then
+                echo "${tag} was already pushed for version ${version} at ${tagged_commit}; skipping duplicate release for ${commit}"
+                echo "release=false" >> "$GITHUB_OUTPUT"
+                echo "tag=$tag" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              echo "$tag points to unrelated commit $tagged_commit"
+              exit 1
+            fi
+            echo "failed to push ${tag}"
+            exit 1
+          fi
           echo "release=true" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 

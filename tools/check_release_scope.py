@@ -27,13 +27,22 @@ def changed_paths(base: str, head: str, *, cwd: Path | None = None) -> list[str]
     if REVISION_RE.fullmatch(base) is None or REVISION_RE.fullmatch(head) is None:
         raise ValueError("revisions must be full lowercase commit SHAs or HEAD")
     result = subprocess.run(  # noqa: S603
-        [GIT, "diff", "--no-renames", "--name-only", "--diff-filter=ACDMRTUXB", f"{base}...{head}"],
+        [
+            GIT,
+            "diff",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            "--diff-filter=ACDMRTUXB",
+            f"{base}...{head}",
+        ],
         cwd=cwd,
         check=True,
         capture_output=True,
-        text=True,
     )
-    return [line for line in result.stdout.splitlines() if line]
+    return [
+        raw.decode("utf-8", errors="surrogateescape") for raw in result.stdout.split(b"\0") if raw
+    ]
 
 
 def _path_exists_in_revision(revision: str, path: str, *, cwd: Path | None = None) -> bool:
