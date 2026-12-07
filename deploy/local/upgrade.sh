@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if [[ -n "${TRADING_MAX_APP_ROOT:-}" ]]; then
+  if [[ -d "$TRADING_MAX_APP_ROOT" ]]; then
+    APP_ROOT="$(cd "$TRADING_MAX_APP_ROOT" && pwd)"
+  else
+    APP_ROOT="$TRADING_MAX_APP_ROOT"
+  fi
+else
+  APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+fi
 
 ACTION="upgrade"
 TARGET_TAG=""
@@ -100,7 +108,7 @@ Usage:
   deploy/local/upgrade.sh [--state-root <path>] --restore-backup <backup-dir> [--allow-online-backup]
 
 Upgrade a local Trading Max workstation checkout to a vMAJOR.MINOR.PATCH tag.
-Respects TRADING_MAX_STATE_ROOT and works in both login-service and foreground modes.
+Respects TRADING_MAX_STATE_ROOT and TRADING_MAX_APP_ROOT, and works in both login-service and foreground modes.
 Pass --trust-local-tag only in offline/air-gapped checkouts without a canonical remote.
 Pass --allow-online-backup with --restore-backup only to intentionally choose an earlier pre-stop online backup.
 EOF
@@ -131,6 +139,51 @@ from pathlib import Path
 
 print(Path(sys.argv[1]).expanduser().resolve(strict=False))
 PY
+}
+
+has_sql_files() {
+  local dir="$1"
+  local f
+  if [[ ! -d "$dir" ]]; then
+    return 1
+  fi
+  for f in "$dir"/*.sql; do
+    if [[ -f "$f" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+checkout_backend_rel() {
+  if has_sql_files "$APP_ROOT/hub/backend/migrations"; then
+    printf '%s\n' "hub/backend"
+  else
+    printf '%s\n' "backend"
+  fi
+}
+
+cleanup_stale_other_layout_pi() {
+  local active_backend_rel="$1"
+  local other_backend_rel="hub/backend"
+  if [[ "$active_backend_rel" == "hub/backend" ]]; then
+    other_backend_rel="backend"
+  fi
+  if has_sql_files "$APP_ROOT/${other_backend_rel}/migrations"; then
+    return 0
+  fi
+  local stale_nm="$APP_ROOT/${other_backend_rel}/src/trading_max/synthesis/_pi/node_modules"
+  if [[ ! -e "$stale_nm" && ! -L "$stale_nm" ]]; then
+    return 0
+  fi
+  rm -rf "$stale_nm" || return 1
+  local cur
+  cur="$(dirname "$stale_nm")"
+  while [[ "$cur" != "$APP_ROOT" && "$cur" != "/" && -d "$cur" ]]; do
+    rmdir "$cur" 2>/dev/null || break
+    cur="$(dirname "$cur")"
+  done
+  return 0
 }
 
 parse_args() {
@@ -1150,6 +1203,7 @@ import json
 import os
 import sqlite3
 import stat
+import subprocess
 import sys
 from contextlib import closing
 from pathlib import Path
@@ -1298,14 +1352,41 @@ def hash_sqlite_tables(conn: sqlite3.Connection) -> dict[str, str]:
     return hashes
 
 
+def checkout_backend_rel(app_root: Path) -> str:
+    hub_migs = app_root / "hub/backend/migrations"
+    if hub_migs.is_dir() and any(p.is_file() for p in hub_migs.glob("*.sql")):
+        return "hub/backend"
+    return "backend"
+
+
+def commit_migrations(app_root: Path, commit: str) -> set[str]:
+    for rel in ("hub/backend/migrations/", "backend/migrations/"):
+        files = subprocess.check_output(
+            ["git", "-C", str(app_root), "ls-tree", "--name-only", commit, "--", rel],
+            text=True,
+        ).splitlines()
+        migs = {Path(item).name for item in files if item.strip().endswith(".sql")}
+        if migs:
+            return migs
+    return set()
+
+
 def verify_snapshot_readonly(root_dir: Path, app_root: Path, env_values: dict[str, str]) -> None:
     """Verify latest.json, snapshot manifest, and referenced artifacts without creating .publication.lock."""
     latest_path = root_dir / "latest.json"
     if not latest_path.is_file():
         return
-    backend_src = str(app_root / "backend/src")
-    if backend_src not in sys.path:
-        sys.path.insert(0, backend_src)
+    backend_rel = checkout_backend_rel(app_root)
+    for candidate in (
+        app_root / backend_rel / "src",
+        app_root / "hub/backend/src",
+        app_root / "backend/src",
+    ):
+        if (candidate / "trading_max" / "__init__.py").is_file():
+            backend_src = str(candidate)
+            if backend_src not in sys.path:
+                sys.path.insert(0, backend_src)
+            break
     from trading_max.domain import SnapshotManifest
     from trading_max.infrastructure import ContentAddressedArtifactStore, compressed_json
 
@@ -1641,7 +1722,7 @@ lsof_bin = shutil.which("lsof") or "/usr/sbin/lsof"
 
 
 def _checkout_from_script(raw_path: str) -> Path | None:
-    suffix = re.search(r"/deploy/local/(?:start|run-api|run-worker|run-web)\.sh(?:\s|$)", raw_path)
+    suffix = re.search(r"/(?:hub/)?deploy/local/(?:start|run-api|run-worker|run-web)\.sh(?:\s|$)", raw_path)
     if not suffix:
         return None
     prefix_text = raw_path[: suffix.start()]
@@ -2326,13 +2407,18 @@ if cur_sv is not None and tgt_sv is not None and tgt_sv < cur_sv:
         f"refusing downgrade from {current_ver} to {target_ver}; restore a pre-upgrade backup instead"
     )
 
-target_files = subprocess.check_output(
-    ["git", "-C", str(app_root), "ls-tree", "--name-only", target_commit, "--", "backend/migrations/"],
-    text=True,
-).splitlines()
-target_migrations = {
-    Path(item).name for item in target_files if item.strip().endswith(".sql")
-}
+target_migrations = set()
+for mig_rel in ("hub/backend/migrations/", "backend/migrations/"):
+    target_files = subprocess.check_output(
+        ["git", "-C", str(app_root), "ls-tree", "--name-only", target_commit, "--", mig_rel],
+        text=True,
+    ).splitlines()
+    found = {
+        Path(item).name for item in target_files if item.strip().endswith(".sql")
+    }
+    if found:
+        target_migrations = found
+        break
 
 if db_path.is_file():
     wal_path = db_path.with_name(db_path.name + "-wal")
@@ -2471,11 +2557,30 @@ if mode == "service" and not (ver[0] == 22 and ver >= (22, 19, 0)):
         f"Node.js 22 LTS (22.19 or newer) is required for macOS login services (found {version_str} at {node_bin})"
     )
 
+def checkout_backend_rel(root: Path) -> str:
+    hub_migs = root / "hub/backend/migrations"
+    if hub_migs.is_dir() and any(p.is_file() for p in hub_migs.glob("*.sql")):
+        return "hub/backend"
+    return "backend"
+
+def commit_backend_rel(root: Path, commit: str) -> str:
+    res = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "--name-only", commit, "--", "hub/backend/migrations/"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode == 0 and any(item.strip().endswith(".sql") for item in res.stdout.splitlines()):
+        return "hub/backend"
+    return "backend"
+
+current_pi_pkg = app_root / checkout_backend_rel(app_root) / "src/trading_max/synthesis/_pi/package.json"
+target_pi_rel = f"{commit_backend_rel(app_root, target_commit)}/src/trading_max/synthesis/_pi/package.json"
 files_to_check = [
     ("current web", (app_root / "apps/web/package.json").read_text(encoding="utf-8") if (app_root / "apps/web/package.json").is_file() else ""),
-    ("current oauth helper", (app_root / "backend/src/trading_max/synthesis/_pi/package.json").read_text(encoding="utf-8") if (app_root / "backend/src/trading_max/synthesis/_pi/package.json").is_file() else ""),
+    ("current oauth helper", current_pi_pkg.read_text(encoding="utf-8") if current_pi_pkg.is_file() else ""),
 ]
-for label, git_path in (("target web", "apps/web/package.json"), ("target oauth helper", "backend/src/trading_max/synthesis/_pi/package.json")):
+for label, git_path in (("target web", "apps/web/package.json"), ("target oauth helper", target_pi_rel)):
     res = subprocess.run(
         ["git", "-C", str(app_root), "show", f"{target_commit}:{git_path}"],
         capture_output=True,
@@ -2798,15 +2903,26 @@ def exact_script_match(args: str, suffix: str, pid: str | None = None) -> bool:
         return proc_cwd(pid) == str(app_root)
     return False
 
+def is_tm_api_or_worker_args(args: str) -> bool:
+    return bool(
+        re.search(r"(?:^|\s)-m\s+(?:services\.api\.)?trading_max_api(?:\.worker_main)?(?:\s|$)", args)
+        or re.search(r"(?:^|\s)uvicorn\s+(?:services\.api\.)?trading_max_api\.app:app(?:\s|$)", args)
+    )
+
 def is_tm_component_args(args: str) -> bool:
-    if "pytest" in args or "test_local_upgrade" in args or "upgrade.sh" in args:
+    if (
+        re.search(r"(?:^|\s|/)pytest(?:\s|$)", args)
+        or "test_local_upgrade" in args
+        or re.search(r"(?:^|\s|/)upgrade\.sh(?:\s|$)", args)
+    ):
         return False
     return bool(
-        re.search(r"(?:^|\s|/)deploy/local/(?:start|run-api|run-worker|run-web)\.sh(?:\s|$)", args)
-        or re.search(r"(?:^|\s)-m\s+services\.api\.trading_max_api(?:\.worker_main)?(?:\s|$)", args)
+        re.search(r"(?:^|\s|/)(?:hub/)?deploy/local/(?:start|run-api|run-worker|run-web)\.sh(?:\s|$)", args)
+        or re.search(r"(?:^|\s|/)deploy/macos/(?:run-api|run-worker|run-web)\.sh(?:\s|$)", args)
+        or is_tm_api_or_worker_args(args)
         or re.search(r"(?:^|\s)-m\s+trading_max\.cli(?:\s|$)", args)
         or re.search(r"(?:^|\s)trading-max\s+(?:setup|onboard|doctor)(?:\s|$)", args)
-        or "apps/web/.next/standalone/server.js" in args
+        or re.search(r"(?:^|\s|/)(?:apps/)?web/\.next/standalone/server\.js(?:\s|$)", args)
     )
 
 def path_in_dir(p: Path, root: Path) -> bool:
@@ -2973,9 +3089,11 @@ def verify_launcher(pid: str, meta: dict[str, str] | None) -> dict:
         raise SystemExit(
             f"live PID {pid} ({info['comm']}) in start.pid has no matching start.meta ownership record; refusing to terminate"
         )
-    if not (exact_script_match(info["args"], "deploy/local/start.sh", pid) or (
-        "start.sh" in info["args"].split() and proc_cwd(pid) == str(app_root)
-    )):
+    if not (
+        exact_script_match(info["args"], "deploy/local/start.sh", pid)
+        or exact_script_match(info["args"], "hub/deploy/local/start.sh", pid)
+        or ("start.sh" in info["args"].split() and proc_cwd(pid) == str(app_root))
+    ):
         raise SystemExit(
             f"stale start.pid ({pid}): running process {info['comm']} is not Trading Max start.sh"
         )
@@ -3028,13 +3146,24 @@ for port, pid in listener_items:
         ppid = info["ppid"]
         parent_info = ps_info(ppid) if ppid and ppid != "1" else None
         is_our_component = (
-            ("services.api.trading_max_api" in info["args"] or exact_script_match(info["args"], "apps/web/.next/standalone/server.js"))
+            (
+                is_tm_api_or_worker_args(info["args"])
+                or exact_script_match(info["args"], "deploy/local/run-api.sh", pid)
+                or exact_script_match(info["args"], "hub/deploy/local/run-api.sh", pid)
+                or exact_script_match(info["args"], "deploy/local/run-web.sh", pid)
+                or exact_script_match(info["args"], "hub/deploy/local/run-web.sh", pid)
+                or exact_script_match(info["args"], "apps/web/.next/standalone/server.js", pid)
+                or exact_script_match(info["args"], "web/.next/standalone/server.js", pid)
+            )
             and proc_cwd(pid) == str(app_root)
         )
         env_sr = proc_env_state_root(pid)
         if (
             parent_info is not None
-            and exact_script_match(parent_info["args"], "deploy/local/start.sh")
+            and (
+                exact_script_match(parent_info["args"], "deploy/local/start.sh")
+                or exact_script_match(parent_info["args"], "hub/deploy/local/start.sh")
+            )
             and proc_cwd(ppid) == str(app_root)
             and infer_process_state_root(ppid, by_parent) == str(state_root)
             and is_our_component
@@ -3540,7 +3669,9 @@ PY
 }
 
 is_previous_install_runnable() {
-  [[ -f "$APP_ROOT/apps/web/.next/BUILD_ID" && -f "$APP_ROOT/apps/web/.next/standalone/server.js" && -f "$APP_ROOT/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json" && -x "$APP_ROOT/.venv/bin/python" ]]
+  local backend_rel
+  backend_rel="$(checkout_backend_rel)"
+  [[ -f "$APP_ROOT/apps/web/.next/BUILD_ID" && -f "$APP_ROOT/apps/web/.next/standalone/server.js" && -f "$APP_ROOT/${backend_rel}/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json" && -x "$APP_ROOT/.venv/bin/python" ]]
 }
 
 save_previous_runtime() {
@@ -3563,10 +3694,20 @@ app_root = Path(sys.argv[1])
 dst_root = Path(sys.argv[2])
 is_macos_host = sys.argv[3] == "1"
 
+def checkout_backend_rel(root: Path) -> str:
+    hub_migs = root / "hub/backend/migrations"
+    if hub_migs.is_dir() and any(p.is_file() for p in hub_migs.glob("*.sql")):
+        return "hub/backend"
+    return "backend"
+
+backend_rel = checkout_backend_rel(app_root)
+pi_nm_rel = f"{backend_rel}/src/trading_max/synthesis/_pi/node_modules"
+pi_marker_rel = f"{pi_nm_rel}/@earendil-works/pi-ai/package.json"
+
 ITEMS = [
     ("apps/web/.next", "dir"),
     ("apps/web/node_modules", "dir"),
-    ("backend/src/trading_max/synthesis/_pi/node_modules", "dir"),
+    (pi_nm_rel, "dir"),
     (".venv", "dir"),
     (".build-info.json", "file"),
 ]
@@ -3574,7 +3715,7 @@ ITEMS = [
 was_runnable = (
     (app_root / "apps/web/.next/BUILD_ID").is_file()
     and (app_root / "apps/web/.next/standalone/server.js").is_file()
-    and (app_root / "backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json").is_file()
+    and (app_root / pi_marker_rel).is_file()
     and (app_root / ".venv/bin/python").exists()
 )
 
@@ -3604,7 +3745,7 @@ complete = (
     (dst_root / "apps/web/.next/BUILD_ID").is_file()
     and bool((dst_root / "apps/web/.next/BUILD_ID").read_text(encoding="utf-8").strip())
     and (dst_root / "apps/web/.next/standalone/server.js").is_file()
-    and (dst_root / "backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json").is_file()
+    and (dst_root / pi_marker_rel).is_file()
     and (dst_root / ".venv/bin/python").exists()
     and os.access(dst_root / ".venv/bin/python", os.X_OK)
 )
@@ -3612,7 +3753,16 @@ if was_runnable and not complete:
     raise SystemExit("saved runtime snapshot failed completeness verification")
 
 (dst_root / "manifest.json").write_text(
-    json.dumps({"saved": saved, "complete": complete, "was_runnable": was_runnable}, indent=2) + "\n",
+    json.dumps(
+        {
+            "saved": saved,
+            "complete": complete,
+            "was_runnable": was_runnable,
+            "backend_rel": backend_rel,
+        },
+        indent=2,
+    )
+    + "\n",
     encoding="utf-8",
 )
 PY
@@ -3690,10 +3840,34 @@ for rel, present in manifest.get("saved", {}).items():
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst, follow_symlinks=False)
 
+def checkout_backend_rel(root: Path) -> str:
+    hub_migs = root / "hub/backend/migrations"
+    if hub_migs.is_dir() and any(p.is_file() for p in hub_migs.glob("*.sql")):
+        return "hub/backend"
+    return "backend"
+
+backend_rel = checkout_backend_rel(app_root)
+other_backend_rel = "backend" if backend_rel == "hub/backend" else "hub/backend"
+pi_marker_rel = f"{backend_rel}/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json"
+
 if not (app_root / "apps/web/.next/BUILD_ID").is_file() or not (app_root / "apps/web/.next/standalone/server.js").is_file():
     raise SystemExit(1)
-if not (app_root / "backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json").is_file():
+if not (app_root / pi_marker_rel).is_file():
     raise SystemExit(1)
+other_migs = app_root / other_backend_rel / "migrations"
+stale_pi_nm = app_root / other_backend_rel / "src/trading_max/synthesis/_pi/node_modules"
+if not (other_migs.is_dir() and any(p.is_file() for p in other_migs.glob("*.sql"))) and (stale_pi_nm.exists() or stale_pi_nm.is_symlink()):
+    if stale_pi_nm.is_symlink() or stale_pi_nm.is_file():
+        stale_pi_nm.unlink(missing_ok=True)
+    else:
+        shutil.rmtree(stale_pi_nm, ignore_errors=True)
+    cur = stale_pi_nm.parent
+    while cur != app_root and cur.is_dir():
+        try:
+            cur.rmdir()
+        except OSError:
+            break
+        cur = cur.parent
 probe = subprocess.run(
     [str(app_root / ".venv/bin/python"), "-c", "import trading_max"],
     cwd=str(app_root),
@@ -4102,9 +4276,12 @@ build_current_checkout() {
   if [[ ! -f "$APP_ROOT/apps/web/.next/BUILD_ID" || ! -f "$APP_ROOT/apps/web/.next/standalone/server.js" ]]; then
     return 1
   fi
-  if [[ ! -f "$APP_ROOT/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json" ]]; then
+  local backend_rel
+  backend_rel="$(checkout_backend_rel)"
+  if [[ ! -f "$APP_ROOT/${backend_rel}/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json" ]]; then
     return 1
   fi
+  cleanup_stale_other_layout_pi "$backend_rel" || true
   stamp_build_info || return $?
 }
 
@@ -4603,13 +4780,7 @@ if expected_fp_sha and tm_fp_lib.sha256_file(fp_file) != expected_fp_sha:
     raise SystemExit("quiescent fingerprint file sha256 mismatch")
 
 baseline = json.loads(fp_file.read_text(encoding="utf-8"))
-prev_files = subprocess.check_output(
-    ["git", "-C", str(app_root), "ls-tree", "--name-only", prev_commit, "--", "backend/migrations/"],
-    text=True,
-).splitlines()
-prev_supported_migrations = {
-    Path(item).name for item in prev_files if item.strip().endswith(".sql")
-}
+prev_supported_migrations = tm_fp_lib.commit_migrations(app_root, prev_commit)
 
 is_ephemeral = tm_fp_lib.is_ephemeral_for_fingerprint
 is_sqlite_db = tm_fp_lib.is_sqlite_db
@@ -5847,11 +6018,7 @@ if not main_db.is_file():
 if not tm_fp_lib.has_sqlite_magic(main_db):
     raise SystemExit(f"backup main database is invalid or corrupt: {main_db}")
 
-supported_files = subprocess.check_output(
-    ["git", "-C", str(app_root), "ls-tree", "--name-only", expected_commit, "--", "backend/migrations/"],
-    text=True,
-).splitlines()
-supported_migrations = {Path(item).name for item in supported_files if item.strip().endswith(".sql")}
+supported_migrations = tm_fp_lib.commit_migrations(app_root, expected_commit)
 
 # Never silently skip a corrupt secondary .db/.sqlite/.sqlite3 file!
 for r_str, _, f_names in os.walk(backup_dir, followlinks=False, onerror=tm_fp_lib.raise_walk_error):
@@ -6506,11 +6673,16 @@ from pathlib import Path
 app_root = Path(sys.argv[1])
 target_commit = sys.argv[2]
 fp = json.loads(Path(sys.argv[3]).read_text(encoding="utf-8"))
-target_files = subprocess.check_output(
-    ["git", "-C", str(app_root), "ls-tree", "--name-only", target_commit, "--", "backend/migrations/"],
-    text=True,
-).splitlines()
-target_migrations = {Path(item).name for item in target_files if item.strip().endswith(".sql")}
+target_migrations = set()
+for mig_rel in ("hub/backend/migrations/", "backend/migrations/"):
+    target_files = subprocess.check_output(
+        ["git", "-C", str(app_root), "ls-tree", "--name-only", target_commit, "--", mig_rel],
+        text=True,
+    ).splitlines()
+    found = {Path(item).name for item in target_files if item.strip().endswith(".sql")}
+    if found:
+        target_migrations = found
+        break
 db_migs = set((fp.get("dbs") or {}).get("trading_max.db", {}).get("migrations") or [])
 unknown = sorted(db_migs - target_migrations)
 if unknown:

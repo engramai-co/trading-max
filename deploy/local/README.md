@@ -9,6 +9,8 @@ deploy/local/upgrade.sh v1.97.19
 # Custom external state root:
 TRADING_MAX_STATE_ROOT=/path/to/trading-max-state deploy/local/upgrade.sh v1.97.19
 deploy/local/upgrade.sh --state-root /path/to/trading-max-state v1.97.19
+# Override checkout root if running a copied upgrade.sh outside the repository:
+TRADING_MAX_APP_ROOT=/path/to/trading-max /path/to/upgrade.sh v1.97.21
 ```
 
 Preconditions checked before stopping any service:
@@ -34,6 +36,23 @@ After `SIGKILL` or power loss, inspect the journal and run:
 ```bash
 deploy/local/upgrade.sh --recover
 ```
+
+### Upgrading across the Hub layout move
+
+`upgrade.sh` runs the full transaction from the script copy loaded at startup and does not re-execute the target tag's script. Releases before the bridge release only inspect `backend/migrations/` and only recognize `-m services.api.trading_max_api`, so they refuse upgrades to releases that move the Hub to `hub/backend/` and `hub/api/` and rename the API entry point to `-m trading_max_api`.
+
+Upgrade existing legacy-layout checkouts in two steps:
+
+1. Upgrade to the bridge release first (same legacy layout, dual-layout `upgrade.sh`):
+   ```bash
+   deploy/local/upgrade.sh <bridge-tag>
+   ```
+2. Upgrade from the bridge release to the `hub/` layout release:
+   ```bash
+   deploy/local/upgrade.sh <target-hub-tag>
+   ```
+
+New installations can check out and install a `hub/` layout release directly. Downgrades remain disallowed; automatic rollback on compatible failures, `--recover` and `--restore-backup` resolve each commit's layout independently (`backend/` vs `hub/backend/`) and recognize both `-m services.api.trading_max_api` and `-m trading_max_api` processes. If you invoke a copied bridge `upgrade.sh` from outside the checkout, pass `TRADING_MAX_APP_ROOT=/path/to/trading-max`.
 
 ## Rollback and state restore
 
@@ -66,7 +85,7 @@ export BACKUP_DIR="/path/to/Backups/Trading Max/upgrade-<timestamp>-<from>-to-<t
    - Verify ports and processes:
      ```bash
      lsof -nP -iTCP:8421 -iTCP:3413 -sTCP:LISTEN
-     pgrep -fl "services.api.trading_max_api"
+     pgrep -fl "trading_max_api"
      ```
 2. Restore (`--restore-backup` requires a quiescent post-stop backup by default; add `--allow-online-backup` to restore an online backup):
    ```bash

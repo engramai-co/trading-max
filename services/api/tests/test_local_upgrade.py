@@ -300,6 +300,20 @@ def _build_tool_shims(bin_dir: Path, checkout: Path) -> Path:
         "    if (CHECKOUT / 'FORCE_UV_FAIL').exists() or (CHECKOUT.parent / 'FORCE_UV_GLOBAL_FAIL').exists():\n"
         "        print('forced uv sync failure', file=sys.stderr)\n"
         "        raise SystemExit(37)\n"
+        "    py_wrapper = CHECKOUT / '.venv/bin/python'\n"
+        "    if py_wrapper.parent.is_dir():\n"
+        "        if (CHECKOUT / 'hub/backend/src/trading_max/__init__.py').is_file():\n"
+        '            py_paths = f\'{CHECKOUT / "hub" / "backend" / "src"}:{CHECKOUT / "hub" / "api"}:{CHECKOUT}\'\n'
+        "        else:\n"
+        '            py_paths = f\'{CHECKOUT / "backend" / "src"}:{CHECKOUT}\'\n'
+        "        py_wrapper.write_text(\n"
+        "            '#!/bin/sh\\n'\n"
+        "            f'export PYTHONPATH=\"{py_paths}${{PYTHONPATH:+:$PYTHONPATH}}\"\\n'\n"
+        "            'export PYTHON_KEYRING_BACKEND=\"${PYTHON_KEYRING_BACKEND:-keyring.backends.null.Keyring}\"\\n'\n"
+        '            f\'exec "{REAL_PYTHON}" "$@"\\n\',\n'
+        "            encoding='utf-8',\n"
+        "        )\n"
+        "        py_wrapper.chmod(0o755)\n"
         "    raise SystemExit(0)\n"
         "if args[0] == 'run':\n"
         "    rest = args[1:]\n"
@@ -310,7 +324,11 @@ def _build_tool_shims(bin_dir: Path, checkout: Path) -> Path:
         "    if not rest:\n"
         "        raise SystemExit(2)\n"
         "    env = os.environ.copy()\n"
-        "    env['PYTHONPATH'] = f'{CHECKOUT / \"backend\" / \"src\"}:{CHECKOUT}' + (f':{env[\"PYTHONPATH\"]}' if env.get('PYTHONPATH') else '')\n"
+        "    if (CHECKOUT / 'hub/backend/src/trading_max/__init__.py').is_file():\n"
+        '        py_paths = f\'{CHECKOUT / "hub" / "backend" / "src"}:{CHECKOUT / "hub" / "api"}:{CHECKOUT}\'\n'
+        "    else:\n"
+        '        py_paths = f\'{CHECKOUT / "backend" / "src"}:{CHECKOUT}\'\n'
+        "    env['PYTHONPATH'] = py_paths + (f':{env[\"PYTHONPATH\"]}' if env.get('PYTHONPATH') else '')\n"
         "    env.setdefault('PYTHON_KEYRING_BACKEND', 'keyring.backends.null.Keyring')\n"
         "    cmd = rest.pop(0)\n"
         "    if cmd == 'trading-max':\n"
@@ -342,7 +360,10 @@ def _build_tool_shims(bin_dir: Path, checkout: Path) -> Path:
         "    if (CHECKOUT / 'FORCE_OAUTH_FAIL').exists():\n"
         "        print('forced oauth install failure', file=sys.stderr)\n"
         "        raise SystemExit(1)\n"
-        "    pkg = CHECKOUT / 'backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json'\n"
+        "    if (CHECKOUT / 'hub/backend/src/trading_max/synthesis/_pi/package.json').is_file():\n"
+        "        pkg = CHECKOUT / 'hub/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json'\n"
+        "    else:\n"
+        "        pkg = CHECKOUT / 'backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json'\n"
         "    pkg.parent.mkdir(parents=True, exist_ok=True)\n"
         "    pkg.write_text(json.dumps({'version': 'synthetic'}), encoding='utf-8')\n"
         "    raise SystemExit(0)\n"
@@ -382,7 +403,8 @@ def _build_tool_shims(bin_dir: Path, checkout: Path) -> Path:
 
 
 def _set_package_version(checkout: Path, version: str) -> None:
-    init = checkout / "backend/src/trading_max/__init__.py"
+    hub_init = checkout / "hub/backend/src/trading_max/__init__.py"
+    init = hub_init if hub_init.is_file() else checkout / "backend/src/trading_max/__init__.py"
     text, count = re.subn(
         r'__version__ = "[^"]+"', f'__version__ = "{version}"', init.read_text(encoding="utf-8")
     )
@@ -5129,3 +5151,722 @@ def test_r4_p2_2_linux_foreground_upgrade_never_calls_launchctl(upgrade_env: dic
     assert svc_res.returncode == 65, svc_res.stdout + svc_res.stderr
     assert "macos" in svc_res.stderr.lower()
     assert not launchctl_marker.exists(), launchctl_marker.read_text(encoding="utf-8")
+
+
+def _create_hub_layout_tags(checkout: Path, bin_dir: Path, env: dict[str, str]) -> dict[str, str]:
+    """Add synthetic hub/ layout release tags using git mv and -m trading_max_api entry points."""
+    orig_head = _git("rev-parse", "HEAD", cwd=checkout)
+    orig_branch = _git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=checkout)
+    shutil.rmtree(
+        checkout / "backend/src/trading_max/synthesis/_pi/node_modules", ignore_errors=True
+    )
+
+    _git("checkout", "--detach", "refs/tags/v1.97.17", cwd=checkout)
+    (checkout / "hub").mkdir(exist_ok=True)
+    _git("mv", "backend", "hub/backend", cwd=checkout)
+    _git("mv", "services/api", "hub/api", cwd=checkout)
+    if (checkout / "services/__init__.py").is_file():
+        _git("rm", "-f", "services/__init__.py", cwd=checkout)
+
+    main_py = checkout / "hub/api/trading_max_api/__main__.py"
+    main_py.write_text(
+        main_py.read_text(encoding="utf-8").replace(
+            '"services.api.trading_max_api.app:app"',
+            '"trading_max_api.app:app"',
+        ),
+        encoding="utf-8",
+    )
+    for api_py in (checkout / "hub/api/trading_max_api").rglob("*.py"):
+        text = api_py.read_text(encoding="utf-8")
+        updated = text.replace(
+            'parents[3] / "backend" / "migrations"',
+            'parents[3] / "hub" / "backend" / "migrations"',
+        ).replace("services.api.trading_max_api", "trading_max_api")
+        if updated != text:
+            api_py.write_text(updated, encoding="utf-8")
+
+    cli_py = checkout / "hub/backend/src/trading_max/cli.py"
+    cli_text = cli_py.read_text(encoding="utf-8")
+    cli_updated = cli_text.replace(
+        'app_root / "backend" / "migrations"',
+        'app_root / "hub" / "backend" / "migrations"',
+    )
+    if cli_updated != cli_text:
+        cli_py.write_text(cli_updated, encoding="utf-8")
+
+    for script_name in (
+        "deploy/local/run-api.sh",
+        "deploy/local/run-worker.sh",
+        "deploy/local/start.sh",
+    ):
+        script_path = checkout / script_name
+        script_path.write_text(
+            script_path.read_text(encoding="utf-8").replace(
+                "-m services.api.trading_max_api",
+                "-m trading_max_api",
+            ),
+            encoding="utf-8",
+        )
+
+    pkg_json = checkout / "package.json"
+    pkg_json.write_text(
+        pkg_json.read_text(encoding="utf-8").replace(
+            "backend/src/trading_max/synthesis/_pi",
+            "hub/backend/src/trading_max/synthesis/_pi",
+        ),
+        encoding="utf-8",
+    )
+
+    gitignore = checkout / ".gitignore"
+    gi_text = gitignore.read_text(encoding="utf-8")
+    if "!hub/backend/src/trading_max/reference/data/" not in gi_text:
+        gitignore.write_text(
+            gi_text.rstrip()
+            + "\n!hub/backend/src/trading_max/reference/data/\n"
+            + "!hub/backend/src/trading_max/reference/data/*.json\n",
+            encoding="utf-8",
+        )
+
+    (checkout / "VERSION").write_text("1.97.22\n", encoding="utf-8")
+    _set_package_version(checkout, "1.97.22")
+    _git("add", "-A", cwd=checkout)
+    _git("commit", "-m", "synthetic hub layout v1.97.22", cwd=checkout)
+    _git("tag", "-a", "v1.97.22", "-m", "Synthetic 1.97.22", cwd=checkout)
+    v22_sha = _git("rev-parse", "HEAD", cwd=checkout)
+
+    (checkout / "VERSION").write_text("1.97.23\n", encoding="utf-8")
+    _set_package_version(checkout, "1.97.23")
+    hub_system_py = checkout / "hub/api/trading_max_api/routes/system.py"
+    hub_system_py.write_text(
+        hub_system_py.read_text(encoding="utf-8").replace(
+            'status="ready" if ready else "not_ready"',
+            'status="not_ready"',
+        ),
+        encoding="utf-8",
+    )
+    _git(
+        "add",
+        "VERSION",
+        "hub/backend/src/trading_max/__init__.py",
+        "hub/api/trading_max_api/routes/system.py",
+        cwd=checkout,
+    )
+    _git("commit", "-m", "synthetic hub layout broken readiness v1.97.23", cwd=checkout)
+    _git("tag", "-a", "v1.97.23", "-m", "Synthetic 1.97.23", cwd=checkout)
+    v23_sha = _git("rev-parse", "HEAD", cwd=checkout)
+
+    _git("checkout", "--detach", "refs/tags/v1.97.22", cwd=checkout)
+    (checkout / "VERSION").write_text("1.97.24\n", encoding="utf-8")
+    _set_package_version(checkout, "1.97.24")
+    (checkout / "hub/backend/migrations/0031_hub_upgrade_probe.sql").write_text(
+        "CREATE TABLE IF NOT EXISTS hub_upgrade_probe (id INTEGER PRIMARY KEY, note TEXT NOT NULL);\n",
+        encoding="utf-8",
+    )
+    hub_system_py.write_text(
+        hub_system_py.read_text(encoding="utf-8").replace(
+            'status="ready" if ready else "not_ready"',
+            'status="not_ready"',
+        ),
+        encoding="utf-8",
+    )
+    _git(
+        "add",
+        "VERSION",
+        "hub/backend/src/trading_max/__init__.py",
+        "hub/backend/migrations/0031_hub_upgrade_probe.sql",
+        "hub/api/trading_max_api/routes/system.py",
+        cwd=checkout,
+    )
+    _git("commit", "-m", "synthetic hub schema migration failing readiness v1.97.24", cwd=checkout)
+    _git("tag", "-a", "v1.97.24", "-m", "Synthetic 1.97.24", cwd=checkout)
+    v24_sha = _git("rev-parse", "HEAD", cwd=checkout)
+
+    _git("checkout", "--detach", "refs/tags/v1.97.22", cwd=checkout)
+    (checkout / "VERSION").write_text("1.97.25\n", encoding="utf-8")
+    _set_package_version(checkout, "1.97.25")
+    _git("add", "VERSION", "hub/backend/src/trading_max/__init__.py", cwd=checkout)
+    _git("commit", "-m", "synthetic hub layout v1.97.25", cwd=checkout)
+    _git("tag", "-a", "v1.97.25", "-m", "Synthetic 1.97.25", cwd=checkout)
+    v25_sha = _git("rev-parse", "HEAD", cwd=checkout)
+
+    _git("checkout", "-B", orig_branch, orig_head, cwd=checkout)
+    shutil.rmtree(checkout / "hub", ignore_errors=True)
+    subprocess.run(
+        [str(bin_dir / "npm"), "run", "oauth:install"],
+        cwd=checkout,
+        env=env,
+        check=True,
+        timeout=30,
+    )
+    return {
+        "v1.97.22": v22_sha,
+        "v1.97.23": v23_sha,
+        "v1.97.24": v24_sha,
+        "v1.97.25": v25_sha,
+    }
+
+
+def _ps_args_for_pids(pids: list[int]) -> list[str]:
+    out: list[str] = []
+    for pid in pids:
+        res = subprocess.run(
+            [PS, "-p", str(pid), "-o", "args="],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            out.append(res.stdout.strip())
+    return out
+
+
+def test_bridge_cross_layout_upgrade_downgrade_and_external_app_root(upgrade_env: dict) -> None:
+    """Bridge upgrade.sh upgrades legacy->hub and hub->hub, honors TRADING_MAX_APP_ROOT, and refuses downgrades."""
+    checkout = upgrade_env["checkout"]
+    state_root = upgrade_env["state_root"]
+    bin_dir = upgrade_env["bin_dir"]
+    tmp_path = upgrade_env["tmp_path"]
+    env = upgrade_env["env"]
+    api_port = upgrade_env["api_port"]
+    web_port = upgrade_env["web_port"]
+
+    tags = _create_hub_layout_tags(checkout, bin_dir, env)
+
+    copied_dir = tmp_path / "external-upgrade-runner"
+    copied_dir.mkdir()
+    copied_upgrade = copied_dir / "upgrade.sh"
+    shutil.copy2(checkout / "deploy/local/upgrade.sh", copied_upgrade)
+    copied_upgrade.chmod(0o755)
+
+    missing_root_res = subprocess.run(
+        ["/bin/bash", str(copied_upgrade), "--trust-local-tag", "v1.97.22"],
+        cwd=copied_dir,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert missing_root_res.returncode == 65
+    assert "not a Git checkout" in missing_root_res.stderr
+
+    fg_proc = subprocess.Popen(
+        ["/bin/bash", str(checkout / "deploy/local/start.sh")],
+        cwd=checkout,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        ready_before, web_before = _wait_ready(api_port, web_port)
+        assert ready_before["status"] == "ready"
+        assert web_before == "synthetic-1.97.16"
+
+        ext_env = {**env, "TRADING_MAX_APP_ROOT": str(checkout)}
+        up_hub = subprocess.run(
+            ["/bin/bash", str(copied_upgrade), "--trust-local-tag", "v1.97.22"],
+            cwd=copied_dir,
+            env=ext_env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert up_hub.returncode == 0, up_hub.stdout + up_hub.stderr
+        assert _git("rev-parse", "HEAD", cwd=checkout) == tags["v1.97.22"]
+        assert (checkout / "VERSION").read_text(encoding="utf-8").strip() == "1.97.22"
+        assert (checkout / "hub/backend/migrations/0001_initial.sql").is_file()
+        assert not (checkout / "backend/migrations").exists()
+        assert (
+            checkout
+            / "hub/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json"
+        ).is_file()
+        assert not (checkout / "backend/src/trading_max/synthesis/_pi/node_modules").exists()
+
+        ready_hub, web_hub = _wait_ready(api_port, web_port)
+        assert ready_hub["status"] == "ready"
+        assert web_hub == "synthetic-1.97.22"
+        health_hub = _fetch_json(f"http://127.0.0.1:{api_port}/health")
+        assert health_hub["api"]["version"] == "1.97.22"
+
+        new_fg_pid = int((state_root / "runtime/start.pid").read_text(encoding="utf-8").strip())
+        desc_pids, _ = _collect_descendants(new_fg_pid)
+        proc_args = _ps_args_for_pids([new_fg_pid, *desc_pids])
+        assert any("-m trading_max_api" in cmd for cmd in proc_args), proc_args
+        assert not any("services.api.trading_max_api" in cmd for cmd in proc_args), proc_args
+
+        downgrade_res = subprocess.run(
+            [
+                "/bin/bash",
+                str(checkout / "deploy/local/upgrade.sh"),
+                "--trust-local-tag",
+                "v1.97.17",
+            ],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        assert downgrade_res.returncode == 64
+        assert "refusing downgrade" in downgrade_res.stderr
+
+        up_hub2 = subprocess.run(
+            [
+                "/bin/bash",
+                str(checkout / "deploy/local/upgrade.sh"),
+                "--trust-local-tag",
+                "v1.97.25",
+            ],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert up_hub2.returncode == 0, up_hub2.stdout + up_hub2.stderr
+        assert _git("rev-parse", "HEAD", cwd=checkout) == tags["v1.97.25"]
+        ready_hub2, web_hub2 = _wait_ready(api_port, web_port)
+        assert ready_hub2["status"] == "ready"
+        assert web_hub2 == "synthetic-1.97.25"
+    finally:
+        if fg_proc.poll() is None:
+            _stop_pid_tree(fg_proc.pid)
+        pid_file = state_root / "runtime/start.pid"
+        if pid_file.is_file():
+            with suppress(Exception):
+                _stop_pid_tree(int(pid_file.read_text(encoding="utf-8").strip()))
+
+
+@MACOS_SERVICE_MODE
+def test_bridge_cross_layout_service_rollback_and_restore_backup(upgrade_env: dict) -> None:
+    """Failing hub upgrade rolls back offline to legacy layout, and incompatible migration restores across layouts."""
+    checkout = upgrade_env["checkout"]
+    state_root = upgrade_env["state_root"]
+    bin_dir = upgrade_env["bin_dir"]
+    env = upgrade_env["env"]
+    api_port = upgrade_env["api_port"]
+    web_port = upgrade_env["web_port"]
+    upgrade = str(checkout / "deploy/local/upgrade.sh")
+
+    tags = _create_hub_layout_tags(checkout, bin_dir, env)
+    prev_sha = _git("rev-parse", "HEAD", cwd=checkout)
+
+    subprocess.run(
+        [
+            sys.executable,
+            str(checkout / "deploy/local/install-macos-service.py"),
+            "install",
+            "--app-root",
+            str(checkout),
+            "--state-root",
+            str(state_root),
+        ],
+        cwd=checkout,
+        env=env,
+        check=True,
+        timeout=30,
+    )
+    ready_before, web_before = _wait_ready(api_port, web_port)
+    assert ready_before["status"] == "ready"
+    assert web_before == "synthetic-1.97.16"
+
+    calls_log = checkout.parent / "shim-calls.log"
+    calls_before = (
+        len(calls_log.read_text(encoding="utf-8").splitlines()) if calls_log.is_file() else 0
+    )
+    rb_env = {**env, "TRADING_MAX_UPGRADE_WAIT_SECONDS": "6"}
+    rb_res = subprocess.run(
+        ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.23"],
+        cwd=checkout,
+        env=rb_env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert rb_res.returncode != 0
+    assert _git("rev-parse", "HEAD", cwd=checkout) == prev_sha
+    assert (checkout / "VERSION").read_text(encoding="utf-8").strip() == "1.97.16"
+    assert (checkout / "backend/migrations/0001_initial.sql").is_file()
+    assert not (checkout / "hub/backend/migrations").exists()
+    assert (
+        checkout
+        / "backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json"
+    ).is_file()
+    assert not (checkout / "hub/backend/src/trading_max/synthesis/_pi/node_modules").exists()
+
+    ready_after_rb, web_after_rb = _wait_ready(api_port, web_port)
+    assert ready_after_rb["status"] == "ready"
+    assert web_after_rb == "synthetic-1.97.16"
+    new_calls = calls_log.read_text(encoding="utf-8").splitlines()[calls_before:]
+    assert sum(1 for line in new_calls if line.startswith("uv sync")) == 1, new_calls
+    assert sum(1 for line in new_calls if line == "npm run oauth:install") == 1, new_calls
+
+    journal = json.loads(
+        (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+    )
+    assert journal["phase"] == "rolled_back"
+
+    incompat_res = subprocess.run(
+        ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.24"],
+        cwd=checkout,
+        env=rb_env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert incompat_res.returncode != 0
+    journal2 = json.loads(
+        (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+    )
+    assert journal2["phase"] == "stopped_incompatible"
+    backup_dir = journal2["backup_dir"]
+    assert backup_dir and Path(backup_dir).is_dir()
+
+    _git("checkout", "--detach", tags["v1.97.24"], cwd=checkout)
+    assert (checkout / "hub/backend/migrations/0031_hub_upgrade_probe.sql").is_file()
+    restore_res = subprocess.run(
+        ["/bin/bash", upgrade, "--state-root", str(state_root), "--restore-backup", backup_dir],
+        cwd=checkout,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert restore_res.returncode == 0, restore_res.stdout + restore_res.stderr
+    assert _git("rev-parse", "HEAD", cwd=checkout) == prev_sha
+    assert (checkout / "backend/migrations/0001_initial.sql").is_file()
+    assert not (checkout / "hub/backend/migrations").exists()
+    assert (
+        checkout
+        / "backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json"
+    ).is_file()
+
+    with closing(sqlite3.connect(state_root / "trading_max.db")) as conn:
+        migs = {r[0] for r in conn.execute("SELECT version FROM schema_migrations").fetchall()}
+    assert "0031_hub_upgrade_probe.sql" not in migs
+    journal3 = json.loads(
+        (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+    )
+    assert journal3["phase"] == "restored"
+
+
+def test_bridge_cross_layout_sigkill_recover_back_to_old_layout(upgrade_env: dict) -> None:
+    """SIGKILL after checking out hub/ layout recovers offline via --recover back to legacy layout."""
+    checkout = upgrade_env["checkout"]
+    state_root = upgrade_env["state_root"]
+    bin_dir = upgrade_env["bin_dir"]
+    tmp_path = upgrade_env["tmp_path"]
+    env = upgrade_env["env"]
+    api_port = upgrade_env["api_port"]
+    web_port = upgrade_env["web_port"]
+    upgrade = str(checkout / "deploy/local/upgrade.sh")
+
+    _create_hub_layout_tags(checkout, bin_dir, env)
+    prev_sha = _git("rev-parse", "HEAD", cwd=checkout)
+
+    fg_proc = subprocess.Popen(
+        ["/bin/bash", str(checkout / "deploy/local/start.sh")],
+        cwd=checkout,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    pause_marker = tmp_path / "PAUSE_CROSS_LAYOUT_RECOVER"
+    paused_flag = tmp_path / "CROSS_LAYOUT_RECOVER_PAUSED"
+    uv_path = bin_dir / "uv"
+    orig_uv = uv_path.read_text(encoding="utf-8")
+    force_uv_fail = checkout.parent / "FORCE_UV_GLOBAL_FAIL"
+    force_npm_fail = checkout.parent / "FORCE_NPM_GLOBAL_FAIL"
+    p_up: subprocess.Popen[str] | None = None
+    try:
+        ready_before, web_before = _wait_ready(api_port, web_port)
+        assert ready_before["status"] == "ready"
+        assert web_before == "synthetic-1.97.16"
+
+        uv_path.write_text(
+            orig_uv.replace(
+                "if args[0] == 'sync':",
+                "if args[0] == 'sync':\n"
+                f"    if __import__('pathlib').Path({str(pause_marker)!r}).exists():\n"
+                f"        __import__('pathlib').Path({str(paused_flag)!r}).write_text('1', encoding='utf-8')\n"
+                "        import time as _t\n"
+                "        for _ in range(150):\n"
+                f"            if not __import__('pathlib').Path({str(pause_marker)!r}).exists(): break\n"
+                "            _t.sleep(0.1)",
+            ),
+            encoding="utf-8",
+        )
+        pause_marker.write_text("1", encoding="utf-8")
+        p_up = subprocess.Popen(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.22"],
+            cwd=checkout,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        deadline = time.monotonic() + 45.0
+        while not paused_flag.exists():
+            if p_up.poll() is not None:
+                pytest.fail(f"upgrade exited early before uv sync pause: {p_up.communicate()}")
+            if time.monotonic() > deadline:
+                pytest.fail("upgrade never paused during hub checkout uv sync")
+            time.sleep(0.05)
+
+        assert (checkout / "hub/backend/migrations/0001_initial.sql").is_file()
+        assert not (checkout / "backend/migrations").exists()
+
+        p_up.kill()
+        p_up.wait(timeout=5)
+        if p_up.stdout:
+            p_up.stdout.close()
+        pause_marker.unlink(missing_ok=True)
+        uv_path.write_text(orig_uv, encoding="utf-8")
+        time.sleep(0.4)
+
+        force_uv_fail.write_text("offline\n", encoding="utf-8")
+        force_npm_fail.write_text("offline\n", encoding="utf-8")
+
+        rec_res = subprocess.run(
+            ["/bin/bash", upgrade, "--recover"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=90,
+        )
+        assert rec_res.returncode == 0, rec_res.stdout + rec_res.stderr
+        assert _git("rev-parse", "HEAD", cwd=checkout) == prev_sha
+        assert (checkout / "VERSION").read_text(encoding="utf-8").strip() == "1.97.16"
+        assert (checkout / "backend/migrations/0001_initial.sql").is_file()
+        assert not (checkout / "hub/backend/migrations").exists()
+        assert (
+            checkout
+            / "backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json"
+        ).is_file()
+        assert not (checkout / "hub/backend/src/trading_max/synthesis/_pi/node_modules").exists()
+
+        ready_after, web_after = _wait_ready(api_port, web_port)
+        assert ready_after["status"] == "ready"
+        assert web_after == "synthetic-1.97.16"
+        journal = json.loads(
+            (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+        )
+        assert journal["phase"] == "rolled_back"
+    finally:
+        pause_marker.unlink(missing_ok=True)
+        paused_flag.unlink(missing_ok=True)
+        force_uv_fail.unlink(missing_ok=True)
+        force_npm_fail.unlink(missing_ok=True)
+        uv_path.write_text(orig_uv, encoding="utf-8")
+        if p_up is not None and p_up.poll() is None:
+            p_up.kill()
+            p_up.wait(timeout=5)
+        if fg_proc.poll() is None:
+            _stop_pid_tree(fg_proc.pid)
+        pid_file = state_root / "runtime/start.pid"
+        if pid_file.is_file():
+            with suppress(Exception):
+                _stop_pid_tree(int(pid_file.read_text(encoding="utf-8").strip()))
+
+
+def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: dict) -> None:
+    """Process inspection recognizes and stops both -m services.api.trading_max_api and -m trading_max_api writers."""
+    checkout = upgrade_env["checkout"]
+    state_root = upgrade_env["state_root"]
+    bin_dir = upgrade_env["bin_dir"]
+    tmp_path = upgrade_env["tmp_path"]
+    env = upgrade_env["env"]
+    api_port = upgrade_env["api_port"]
+    upgrade = str(checkout / "deploy/local/upgrade.sh")
+
+    _create_hub_layout_tags(checkout, bin_dir, env)
+
+    other_root = tmp_path / "other-new-proc-co"
+    other_root.mkdir()
+    checkout_other = _create_synthetic_checkout(other_root)
+    cross_new_worker = subprocess.Popen(
+        [
+            str(checkout_other / ".venv/bin/python"),
+            "-c",
+            "import time; time.sleep(30)",
+            "-m",
+            "trading_max_api.worker_main",
+        ],
+        cwd=checkout_other,
+        env={
+            **env,
+            "TRADING_MAX_DATA_ROOT": str(state_root),
+            "TRADING_MAX_STATE_ROOT": str(state_root),
+        },
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        time.sleep(0.4)
+        blocked_new = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.17"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        assert blocked_new.returncode == 65
+        assert "check failed" in blocked_new.stderr
+        assert cross_new_worker.poll() is None
+    finally:
+        if cross_new_worker.poll() is None:
+            _stop_pid_tree(cross_new_worker.pid)
+
+    other_run_worker = checkout_other / "deploy/local/run-worker.sh"
+    other_run_worker.write_text(
+        f'#!/bin/sh\n"{sys.executable}" -c "import time; time.sleep(30)"\n',
+        encoding="utf-8",
+    )
+    other_run_worker.chmod(0o755)
+    cross_run_script = subprocess.Popen(
+        ["/bin/sh", str(other_run_worker)],
+        cwd=checkout_other,
+        env={
+            **env,
+            "TRADING_MAX_DATA_ROOT": str(state_root),
+            "TRADING_MAX_STATE_ROOT": str(state_root),
+        },
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        time.sleep(0.4)
+        blocked_run = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.17"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        assert blocked_run.returncode == 65
+        assert "check failed" in blocked_run.stderr
+        assert cross_run_script.poll() is None
+    finally:
+        if cross_run_script.poll() is None:
+            _stop_pid_tree(cross_run_script.pid)
+
+    legacy_orphan = subprocess.Popen(
+        [
+            str(checkout / ".venv/bin/python"),
+            "-m",
+            "services.api.trading_max_api.worker_main",
+        ],
+        cwd=checkout,
+        env={
+            **env,
+            "TRADING_MAX_DATA_ROOT": str(state_root),
+            "TRADING_MAX_STATE_ROOT": str(state_root),
+        },
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        time.sleep(0.6)
+        assert legacy_orphan.poll() is None
+        res_to_hub = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.22"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert res_to_hub.returncode == 0, res_to_hub.stdout + res_to_hub.stderr
+        assert legacy_orphan.wait(timeout=5) is not None
+    finally:
+        if legacy_orphan.poll() is None:
+            _stop_pid_tree(legacy_orphan.pid)
+
+    (state_root / "runtime/start.pid").unlink(missing_ok=True)
+    (state_root / "runtime/start.meta").unlink(missing_ok=True)
+    new_orphan_worker = subprocess.Popen(
+        [
+            str(checkout / ".venv/bin/python"),
+            "-m",
+            "trading_max_api.worker_main",
+        ],
+        cwd=checkout,
+        env={
+            **env,
+            "TRADING_MAX_DATA_ROOT": str(state_root),
+            "TRADING_MAX_STATE_ROOT": str(state_root),
+        },
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    detached_new_api = subprocess.Popen(
+        [
+            str(checkout / ".venv/bin/python"),
+            "-m",
+            "trading_max_api",
+        ],
+        cwd=checkout,
+        env={
+            **env,
+            "TRADING_MAX_DATA_ROOT": str(state_root),
+            "TRADING_MAX_STATE_ROOT": str(state_root),
+        },
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            try:
+                _fetch_json(f"http://127.0.0.1:{api_port}/health")
+                break
+            except Exception:
+                time.sleep(0.2)
+        else:
+            pytest.fail("detached -m trading_max_api did not start listening")
+        assert new_orphan_worker.poll() is None
+        assert detached_new_api.poll() is None
+
+        res_to_v25 = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.25"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert res_to_v25.returncode == 0, res_to_v25.stdout + res_to_v25.stderr
+        assert new_orphan_worker.wait(timeout=5) is not None
+        assert detached_new_api.wait(timeout=5) is not None
+        assert (checkout / "VERSION").read_text(encoding="utf-8").strip() == "1.97.25"
+    finally:
+        if new_orphan_worker.poll() is None:
+            _stop_pid_tree(new_orphan_worker.pid)
+        if detached_new_api.poll() is None:
+            _stop_pid_tree(detached_new_api.pid)
+        pid_file = state_root / "runtime/start.pid"
+        if pid_file.is_file():
+            with suppress(Exception):
+                _stop_pid_tree(int(pid_file.read_text(encoding="utf-8").strip()))
