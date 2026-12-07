@@ -18,10 +18,7 @@ ALLOWED_BINARY_PREFIXES = (
 )
 ALLOWED_BINARY_PATHS = {"apps/desktop/src-tauri/icons/icon.png"}
 ALLOWED_IOS_ASSET_SUFFIXES = {".png"}
-ALLOWED_DATA_PREFIXES = (
-    "backend/src/trading_max/reference/data/",
-    "hub/backend/src/trading_max/reference/data/",
-)
+ALLOWED_DATA_PREFIXES = ("backend/src/trading_max/reference/data/",)
 ALLOWED_HUB_JSON_DATA_PREFIXES = ("hub/backend/src/trading_max/reference/data/",)
 ALLOWED_ENV_EXAMPLE_PATHS = {
     ".env.example",

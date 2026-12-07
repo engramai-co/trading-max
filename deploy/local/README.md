@@ -39,7 +39,7 @@ deploy/local/upgrade.sh --recover
 
 ### Upgrading across the Hub layout move
 
-`upgrade.sh` runs the full transaction from the script copy loaded at startup and does not re-execute the target tag's script. Releases before the bridge release only inspect `hub/backend/migrations/` and only recognize `-m services.api.trading_max_api`, so they refuse upgrades to releases that move the Hub to `hub/backend/` and `hub/api/` and rename the API entry point to `-m trading_max_api`.
+`upgrade.sh` runs the full transaction from the script copy loaded at startup and does not re-execute the target tag's script. Releases before the bridge release only inspect `backend/migrations/` and only recognize `-m services.api.trading_max_api`, so they refuse upgrades to releases that move the Hub to `hub/backend/` and `hub/api/` and rename the API entry point to `-m trading_max_api`.
 
 Upgrade existing legacy-layout checkouts in two steps:
 
@@ -52,7 +52,7 @@ Upgrade existing legacy-layout checkouts in two steps:
    deploy/local/upgrade.sh "${TARGET_TAG:?Set TARGET_TAG to the accepted hub-layout release tag}"
    ```
 
-New installations can check out and install a `hub/` layout release directly. Downgrades remain disallowed; automatic rollback on compatible failures, `--recover` and `--restore-backup` resolve each commit's layout independently (`hub/backend/` vs `hub/backend/`) and recognize both `-m services.api.trading_max_api` and `-m trading_max_api` processes. If you invoke a copied bridge `upgrade.sh` from outside the checkout, pass `TRADING_MAX_APP_ROOT=/path/to/trading-max`.
+New installations can check out and install a `hub/` layout release directly. Downgrades remain disallowed; automatic rollback on compatible failures, `--recover` and `--restore-backup` resolve each commit's layout independently (`backend/` vs `hub/backend/`) and recognize both `-m services.api.trading_max_api` and `-m trading_max_api` processes. If you invoke a copied bridge `upgrade.sh` from outside the checkout, pass `TRADING_MAX_APP_ROOT=/path/to/trading-max`.
 
 ## Rollback and state restore
 

@@ -151,11 +151,10 @@ codebase-wide modernization.
 Owner decision Q42 (7 December 2026): keep a single repository for Trading Max;
 `trading-max-ops` stays a separate repository.
 
-- **Today:** `backend/` and `services/api/` form the Hub, `apps/web` is the web
-  client, and `contracts/openapi.json` is the API contract.
-- **Target:** `hub/backend` and `hub/api` (moved later, not before the planned
-  step), `contracts/`, `apps/web`, `apps/ios` (new iOS code goes here from the
-  start), and `admin/` (operations dashboard, probes, and weekly email).
+- **Current:** `hub/backend` and `hub/api` form the Hub, `apps/web` is the web
+  client, `contracts/openapi.json` is the API contract, and `admin/` is the
+  standalone operations dashboard, probes, and weekly email package.
+- **Planned:** `apps/ios` (new iOS code goes here from the start).
 - **`admin/` isolation:** independent `pyproject.toml` and `uv.lock`, deployed
   and run separately on the OVH VPS; it may depend only on `contracts/` and must
   never import `trading_max` or Hub internals.

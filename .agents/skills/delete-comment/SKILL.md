@@ -129,8 +129,8 @@ Example:
 1. Confirm you did not alter runtime behaviour (except safe renames that replace a tautology) and did not delete required bare tool directives. When a reported comment is a directive with a trailing explanation (such as `# noqa: S603 - reason` or `// eslint-disable-next-line rule -- reason`), keep the bare directive if still needed and delete or move only the explanation.
 2. When deleting JSX comments (`{/* ... */}`), remove the empty braces `{}` as well so no empty JSX expression remains.
 3. Run the tests and linters for the area you touched:
-   - Python (`hub/backend/`): `uv run ruff check backend && uv run ruff format --check backend && uv run pytest hub/backend/tests`
-   - API (`hub/api/`): `uv run ruff check services/api && uv run ruff format --check services/api && uv run pytest hub/api/tests`
+   - Python (`hub/backend/`): `uv run ruff check hub/backend && uv run ruff format --check hub/backend && uv run pytest hub/backend/tests`
+   - API (`hub/api/`): `uv run ruff check hub/api && uv run ruff format --check hub/api && uv run pytest hub/api/tests`
    - Web (`apps/web/`): `npm --prefix apps/web run lint && npm --prefix apps/web run typecheck && npm --prefix apps/web run check:architecture && npm --prefix apps/web test`
    - Shell (`deploy/`): `for s in deploy/local/*.sh; do bash -n "$s"; done && for s in deploy/macos/*.sh; do zsh -n "$s"; done` (plus relevant deployment tests)
    - Tools (`tools/`): `uv run ruff check tools && uv run ruff format --check tools`

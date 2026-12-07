@@ -39,12 +39,13 @@ Manual scopes: `all`, `accounts`, `research`, `cfd`, plus `live`/`intraday`/`per
 | `hub/backend/src/trading_max/` | Pure `domain/`, `application/` stages, `analytics/`, `ingestion/`, `reference/` (+ `reference/data/`), `research/`, `portfolio_math/` (Python parity port), `llm/`, `synthesis/` (+ `_pi/` Node OAuth helper), `infrastructure/` (stores, chunks, read-only packs, redaction), `worker/` |
 | `hub/backend/migrations/` | Sequential SQL migrations for `trading_max.db` (`0001`–`0030`) |
 | `contracts/` | Generated `openapi.json` HTTP contract |
+| `admin/` | Standalone operations dashboard, probes and weekly reporting package (`admin/pyproject.toml`, `admin/uv.lock`; reads the Hub only via `contracts/openapi.json`) |
 | `deploy/local/` | Foreground launcher (`start.sh`), macOS login-service installer (`install-macos-service.py`) and transactional tag upgrader (`upgrade.sh`) |
 | `deploy/macos/` | Operator-managed unattended macOS LaunchAgent deployment (`deploy.sh`, `release-manager.py`, `configure-host.py`) |
 | `tools/` | OpenAPI generator, hygiene/doc/release checks, simulated-broker preview, data importers, MaxAI-Bench |
 | `hub/backend/tests/`, `hub/api/tests/` | Python unit, parity, canary and deployment tests |
 
-*Planned layout note: a later reorganisation will move `hub/backend/` and `hub/api/` under `hub/` and add `apps/ios/` and an independent `admin/` dashboard beside `contracts/` and `apps/web/`. Documentation describes the current layout until that move lands.*
+*Planned addition: `apps/ios/` will be added beside `apps/web/` when the iOS client lands.*
 
 ## Generated contracts and version surfaces
 

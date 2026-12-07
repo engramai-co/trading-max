@@ -63,6 +63,7 @@ data/
 !backend/src/trading_max/reference/data/
 !backend/src/trading_max/reference/data/*.json
 !hub/backend/src/trading_max/reference/data/
+hub/backend/src/trading_max/reference/data/*
 !hub/backend/src/trading_max/reference/data/*.json
 outputs/
 snapshots/

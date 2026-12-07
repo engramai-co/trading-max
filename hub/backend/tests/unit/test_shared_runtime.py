@@ -68,7 +68,7 @@ def test_mode_separation_exclusions_and_full_dependency_roots(tmp_path):
     web = release / "apps/web/.next/standalone/node_modules/pkg/index.js"
     web.parent.mkdir(parents=True)
     web.write_bytes(readonly.read_bytes())
-    pi = release / "hub/backend/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
+    pi = release / "backend/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
     pi.parent.mkdir(parents=True)
     pi.write_bytes(readonly.read_bytes())
     git = release / ".git/objects/pack/data.pack"
@@ -198,9 +198,7 @@ def test_pi_dependencies_are_shared_in_both_legacy_and_hub_layouts(tmp_path):
     _write_release_workspace(legacy_release, "backend")
     _write_release_workspace(hub_release, "hub/backend")
 
-    legacy_pi = (
-        legacy_release / "hub/backend/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
-    )
+    legacy_pi = legacy_release / "backend/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
     legacy_pi.parent.mkdir(parents=True)
     legacy_pi.write_bytes(payload)
 
@@ -219,9 +217,7 @@ def test_share_dependencies_ignores_non_workspace_pi_copies(tmp_path):
     payload = b"synthetic pi dependency" * 100
     _write_release_workspace(legacy_release, "backend")
 
-    official = (
-        legacy_release / "hub/backend/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
-    )
+    official = legacy_release / "backend/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
     official.parent.mkdir(parents=True)
     official.write_bytes(payload)
 
@@ -256,9 +252,7 @@ def test_share_dependencies_ignores_non_workspace_pi_copies(tmp_path):
     hub_official.parent.mkdir(parents=True)
     hub_official.write_bytes(payload)
 
-    stale_legacy = (
-        hub_release / "hub/backend/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
-    )
+    stale_legacy = hub_release / "backend/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
     stale_legacy.parent.mkdir(parents=True)
     stale_legacy.write_bytes(payload)
     stale_legacy.chmod(0o600)

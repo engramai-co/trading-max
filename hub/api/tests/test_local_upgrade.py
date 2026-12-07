@@ -636,6 +636,26 @@ def _rewrite_package_json_api_scripts(checkout: Path, *, legacy: bool) -> None:
         pkg_path.write_text(updated, encoding="utf-8")
 
 
+def _rewrite_package_json_oauth_prefix(checkout: Path, *, legacy: bool) -> None:
+    pkg_path = checkout / "package.json"
+    if not pkg_path.is_file():
+        return
+    text = pkg_path.read_text(encoding="utf-8")
+    if legacy:
+        updated = text.replace(
+            "hub/backend/src/trading_max/synthesis/_pi",
+            "backend/src/trading_max/synthesis/_pi",
+        )
+    else:
+        updated = re.sub(
+            r"(?<!hub/)backend/src/trading_max/synthesis/_pi",
+            "hub/backend/src/trading_max/synthesis/_pi",
+            text,
+        )
+    if updated != text:
+        pkg_path.write_text(updated, encoding="utf-8")
+
+
 def _rewrite_onboarding_api_module(backend_src_dir: Path, *, legacy: bool) -> None:
     onboarding_py = backend_src_dir / "trading_max" / "onboarding.py"
     if not onboarding_py.is_file():
@@ -661,7 +681,7 @@ def _configure_legacy_checkout_files(checkout: Path, *, version: str) -> None:
         encoding="utf-8",
     )
     (checkout / "services/api/pyproject.toml").unlink(missing_ok=True)
-    for init_rel in ("hub/api/__init__.py",):
+    for init_rel in ("services/__init__.py", "services/api/__init__.py"):
         init_dest = checkout / init_rel
         init_src = ROOT / init_rel
         init_dest.parent.mkdir(parents=True, exist_ok=True)
@@ -672,32 +692,41 @@ def _configure_legacy_checkout_files(checkout: Path, *, version: str) -> None:
     _rewrite_api_entrypoint_scripts(checkout, legacy=True)
     _rewrite_api_uvicorn_and_imports(checkout / "services/api/trading_max_api", legacy=True)
     _rewrite_package_json_api_scripts(checkout, legacy=True)
+    _rewrite_package_json_oauth_prefix(checkout, legacy=True)
     _rewrite_onboarding_api_module(checkout / "backend/src", legacy=True)
+
+
+_LEGACY_CHECKOUT_TREE_MAP: tuple[tuple[str, str], ...] = (
+    ("hub/backend/src", "backend/src"),
+    ("hub/backend/migrations", "backend/migrations"),
+    ("hub/api/trading_max_api", "services/api/trading_max_api"),
+    ("deploy/local", "deploy/local"),
+)
+_LEGACY_CHECKOUT_FILE_MAP: tuple[tuple[str, str], ...] = (
+    ("VERSION", "VERSION"),
+    (".gitignore", ".gitignore"),
+    ("hub/backend/pyproject.toml", "backend/pyproject.toml"),
+    ("package.json", "package.json"),
+    ("apps/web/package.json", "apps/web/package.json"),
+)
+
+
+def _copy_legacy_checkout_sources(checkout: Path) -> None:
+    for src_rel, dest_rel in _LEGACY_CHECKOUT_TREE_MAP:
+        shutil.copytree(ROOT / src_rel, checkout / dest_rel)
+    for src_rel, dest_rel in _LEGACY_CHECKOUT_FILE_MAP:
+        dest = checkout / dest_rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / src_rel, dest)
 
 
 def _create_synthetic_checkout(tmp_path: Path, *, dir_name: str = "checkout with spaces") -> Path:
     checkout = tmp_path / dir_name
     checkout.mkdir()
-    for rel in (
-        "hub/backend/src",
-        "hub/backend/migrations",
-        "hub/api/trading_max_api",
-        "deploy/local",
-    ):
-        shutil.copytree(ROOT / rel, checkout / rel)
-    for rel_file in (
-        "VERSION",
-        ".gitignore",
-        "backend/pyproject.toml",
-        "package.json",
-        "apps/web/package.json",
-    ):
-        dest = checkout / rel_file
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / rel_file, dest)
+    _copy_legacy_checkout_sources(checkout)
     _configure_legacy_checkout_files(checkout, version="1.97.16")
 
-    _configure_synthetic_venv(checkout, [checkout / "hub" / "backend" / "src", checkout])
+    _configure_synthetic_venv(checkout, [checkout / "backend" / "src", checkout])
 
     _git("init", "-b", "main", cwd=checkout)
     _git("config", "user.name", "CI", cwd=checkout)
@@ -711,7 +740,7 @@ def _create_synthetic_checkout(tmp_path: Path, *, dir_name: str = "checkout with
 
     (checkout / "VERSION").write_text("1.97.17\n", encoding="utf-8")
     _set_package_version(checkout, "1.97.17")
-    _git("add", "VERSION", "hub/backend/src/trading_max/__init__.py", cwd=checkout)
+    _git("add", "VERSION", "backend/src/trading_max/__init__.py", cwd=checkout)
     _git("commit", "-m", "synthetic v1.97.17", cwd=checkout)
     _git("tag", "-a", "v1.97.17", "-m", "Synthetic 1.97.17", cwd=checkout)
 
@@ -723,7 +752,7 @@ def _create_synthetic_checkout(tmp_path: Path, *, dir_name: str = "checkout with
 
     _git("checkout", "--detach", "refs/tags/v1.97.17", cwd=checkout)
     (checkout / "VERSION").write_text("1.97.19\n", encoding="utf-8")
-    system_py = checkout / "hub/api/trading_max_api/routes/system.py"
+    system_py = checkout / "services/api/trading_max_api/routes/system.py"
     system_py.write_text(
         system_py.read_text(encoding="utf-8").replace(
             'status="ready" if ready else "not_ready"',
@@ -731,13 +760,13 @@ def _create_synthetic_checkout(tmp_path: Path, *, dir_name: str = "checkout with
         ),
         encoding="utf-8",
     )
-    _git("add", "VERSION", "hub/api/trading_max_api/routes/system.py", cwd=checkout)
+    _git("add", "VERSION", "services/api/trading_max_api/routes/system.py", cwd=checkout)
     _git("commit", "-m", "synthetic broken readiness v1.97.19", cwd=checkout)
     _git("tag", "-a", "v1.97.19", "-m", "Synthetic 1.97.19", cwd=checkout)
 
     _git("checkout", "--detach", "refs/tags/v1.97.17", cwd=checkout)
     (checkout / "VERSION").write_text("1.97.20\n", encoding="utf-8")
-    (checkout / "hub/backend/migrations/0031_upgrade_probe.sql").write_text(
+    (checkout / "backend/migrations/0031_upgrade_probe.sql").write_text(
         "CREATE TABLE IF NOT EXISTS upgrade_schema_probe (id INTEGER PRIMARY KEY, note TEXT NOT NULL);\n",
         encoding="utf-8",
     )
@@ -751,8 +780,8 @@ def _create_synthetic_checkout(tmp_path: Path, *, dir_name: str = "checkout with
     _git(
         "add",
         "VERSION",
-        "hub/backend/migrations/0031_upgrade_probe.sql",
-        "hub/api/trading_max_api/routes/system.py",
+        "backend/migrations/0031_upgrade_probe.sql",
+        "services/api/trading_max_api/routes/system.py",
         cwd=checkout,
     )
     _git("commit", "-m", "synthetic schema migration failing readiness v1.97.20", cwd=checkout)
@@ -1590,13 +1619,13 @@ def test_schema_migration_failure_keeps_services_stopped_and_refuses_downgrade(
 
     _git("checkout", "--detach", "refs/tags/v1.97.17", cwd=checkout)
     (checkout / "VERSION").write_text("1.97.26\n", encoding="utf-8")
-    (checkout / "hub/backend/src/trading_max/__init__.py").write_text(
-        (checkout / "hub/backend/src/trading_max/__init__.py")
+    (checkout / "backend/src/trading_max/__init__.py").write_text(
+        (checkout / "backend/src/trading_max/__init__.py")
         .read_text(encoding="utf-8")
         .replace('__version__ = "1.97.17"', '__version__ = "1.97.26"'),
         encoding="utf-8",
     )
-    _git("add", "VERSION", "hub/backend/src/trading_max/__init__.py", cwd=checkout)
+    _git("add", "VERSION", "backend/src/trading_max/__init__.py", cwd=checkout)
     _git("commit", "-m", "synthetic v1.97.26", cwd=checkout)
     _git("tag", "-a", "v1.97.26", "-m", "Synthetic 1.97.26", cwd=checkout)
     _git("checkout", "--detach", "refs/tags/v1.97.17", cwd=checkout)
@@ -3001,8 +3030,8 @@ def test_post_setup_compatibility_row_mutation_missing_db_and_corrupt_artifact(
         sconn.commit()
 
     setup_marker_target = "def main(argv: list[str] | None = None) -> int:"
-    cli_py = checkout / "hub/backend/src/trading_max/cli.py"
-    sys_py = checkout / "hub/api/trading_max_api/routes/system.py"
+    cli_py = checkout / "backend/src/trading_max/cli.py"
+    sys_py = checkout / "services/api/trading_max_api/routes/system.py"
 
     def make_setup_mutator_tag(tag: str, ver: str, hook_code: str) -> None:
         _git("checkout", "--detach", "refs/tags/v1.97.17", cwd=checkout)
@@ -3026,8 +3055,8 @@ def test_post_setup_compatibility_row_mutation_missing_db_and_corrupt_artifact(
         _git(
             "add",
             "VERSION",
-            "hub/api/trading_max_api/routes/system.py",
-            "hub/backend/src/trading_max/cli.py",
+            "services/api/trading_max_api/routes/system.py",
+            "backend/src/trading_max/cli.py",
             cwd=checkout,
         )
         _git("commit", "-m", f"synthetic {tag}", cwd=checkout)
@@ -3572,8 +3601,8 @@ def test_verify_services_rejects_live_sleep_worker_with_stale_recent_heartbeat(
 
     _git("checkout", "--detach", "refs/tags/v1.97.17", cwd=checkout)
     (checkout / "VERSION").write_text("1.97.28\n", encoding="utf-8")
-    (checkout / "hub/backend/src/trading_max/__init__.py").write_text(
-        (checkout / "hub/backend/src/trading_max/__init__.py")
+    (checkout / "backend/src/trading_max/__init__.py").write_text(
+        (checkout / "backend/src/trading_max/__init__.py")
         .read_text(encoding="utf-8")
         .replace('__version__ = "1.97.17"', '__version__ = "1.97.28"'),
         encoding="utf-8",
@@ -3600,7 +3629,7 @@ def test_verify_services_rejects_live_sleep_worker_with_stale_recent_heartbeat(
     _git(
         "add",
         "VERSION",
-        "hub/backend/src/trading_max/__init__.py",
+        "backend/src/trading_max/__init__.py",
         "deploy/local/run-worker.sh",
         cwd=checkout,
     )
@@ -3637,19 +3666,19 @@ def _make_incompatible_migration_tag(
     tag = f"v{version}"
     _git("checkout", "--detach", "refs/tags/v1.97.16", cwd=checkout)
     (checkout / "VERSION").write_text(f"{version}\n", encoding="utf-8")
-    init_py = checkout / "hub/backend/src/trading_max/__init__.py"
+    init_py = checkout / "backend/src/trading_max/__init__.py"
     init_py.write_text(
         init_py.read_text(encoding="utf-8").replace(
             '__version__ = "1.97.16"', f'__version__ = "{version}"'
         ),
         encoding="utf-8",
     )
-    mig = checkout / f"hub/backend/migrations/0099_r3_{version.replace('.', '_')}.sql"
+    mig = checkout / f"backend/migrations/0099_r3_{version.replace('.', '_')}.sql"
     mig.write_text(
         f"CREATE TABLE IF NOT EXISTS r3_probe_{version.replace('.', '_')} (id INTEGER PRIMARY KEY);\n",
         encoding="utf-8",
     )
-    to_add = ["VERSION", "hub/backend/src/trading_max/__init__.py", str(mig.relative_to(checkout))]
+    to_add = ["VERSION", "backend/src/trading_max/__init__.py", str(mig.relative_to(checkout))]
     if fail_start:
         marker = checkout / "FORCE_START_FAIL_R3"
         marker.write_text("1\n", encoding="utf-8")
@@ -5446,15 +5475,7 @@ def _create_hub_layout_tags(checkout: Path, bin_dir: Path, env: dict[str, str]) 
 
     _rewrite_api_entrypoint_scripts(checkout, legacy=False)
     _rewrite_package_json_api_scripts(checkout, legacy=False)
-
-    pkg_json = checkout / "package.json"
-    pkg_json.write_text(
-        pkg_json.read_text(encoding="utf-8").replace(
-            "backend/src/trading_max/synthesis/_pi",
-            "hub/backend/src/trading_max/synthesis/_pi",
-        ),
-        encoding="utf-8",
-    )
+    _rewrite_package_json_oauth_prefix(checkout, legacy=False)
 
     (checkout / "pyproject.toml").write_text(
         _render_synthetic_root_pyproject(
@@ -6916,29 +6937,13 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
     checkout = tmp_path / "chain-checkout"
     checkout.mkdir()
 
-    for rel in (
-        "hub/backend/src",
-        "hub/backend/migrations",
-        "hub/api/trading_max_api",
-        "deploy/local",
-    ):
-        shutil.copytree(ROOT / rel, checkout / rel)
-    for rel_file in (
-        "VERSION",
-        ".gitignore",
-        "backend/pyproject.toml",
-        "package.json",
-        "apps/web/package.json",
-    ):
-        dest = checkout / rel_file
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / rel_file, dest)
+    _copy_legacy_checkout_sources(checkout)
     _configure_legacy_checkout_files(checkout, version="1.97.20")
 
     bridge_upgrade_bytes = (ROOT / "deploy/local/upgrade.sh").read_bytes()
     bridge_start_bytes = (ROOT / "deploy/local/start.sh").read_bytes()
 
-    _configure_synthetic_venv(checkout, [checkout / "hub" / "backend" / "src", checkout])
+    _configure_synthetic_venv(checkout, [checkout / "backend" / "src", checkout])
 
     _git("init", "-b", "main", cwd=checkout)
     _git("config", "user.name", "CI", cwd=checkout)
@@ -7025,12 +7030,15 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
         encoding="utf-8",
     )
     gi = checkout / ".gitignore"
-    gi.write_text(
-        gi.read_text(encoding="utf-8").rstrip()
-        + "\n!hub/backend/src/trading_max/reference/data/\n"
-        + "!hub/backend/src/trading_max/reference/data/*.json\n",
-        encoding="utf-8",
-    )
+    gi_text = gi.read_text(encoding="utf-8")
+    if "!hub/backend/src/trading_max/reference/data/" not in gi_text:
+        gi.write_text(
+            gi_text.rstrip()
+            + "\n!hub/backend/src/trading_max/reference/data/\n"
+            + "hub/backend/src/trading_max/reference/data/*\n"
+            + "!hub/backend/src/trading_max/reference/data/*.json\n",
+            encoding="utf-8",
+        )
     (checkout / "VERSION").write_text("1.97.26\n", encoding="utf-8")
     _set_package_version(checkout, "1.97.26")
     _git("add", "-A", cwd=checkout)
@@ -7046,14 +7054,7 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
         encoding="utf-8",
     )
     _write_synthetic_api_pyproject(checkout / "hub/api/pyproject.toml", version="1.97.27")
-    (checkout / "package.json").write_text(
-        (checkout / "package.json")
-        .read_text(encoding="utf-8")
-        .replace(
-            "backend/src/trading_max/synthesis/_pi", "hub/backend/src/trading_max/synthesis/_pi"
-        ),
-        encoding="utf-8",
-    )
+    _rewrite_package_json_oauth_prefix(checkout, legacy=False)
     (checkout / "VERSION").write_text("1.97.27\n", encoding="utf-8")
     _set_package_version(checkout, "1.97.27")
     _git("add", "-A", cwd=checkout)
@@ -7272,7 +7273,7 @@ def _worker_flag_probe_env(
     checkout = _create_synthetic_checkout(tmp_path)
     _configure_synthetic_venv(
         checkout,
-        [checkout / "hub" / "backend" / "src", checkout, checkout / "hub" / "api"],
+        [checkout / "backend" / "src", checkout, checkout / "services" / "api"],
     )
     launchctl = _build_mock_launchctl(bin_dir, home)
     node_bin = _build_tool_shims(bin_dir, checkout)
