@@ -34,9 +34,13 @@ also uses built-in public providers when the user requests or refreshes data:
 - public filing and issuer endpoints receive document requests, including
   SEC EDGAR and supported issuer or filing mirrors;
 - server-proxied company-logo services receive a ticker or domain request;
-- The configured AI provider (such as OpenCode, DeepSeek, or OpenAI) receives
-  the bounded portfolio or research context
-  needed for an explicitly configured analysis route.
+- hosted AI providers explicitly configured on an active analysis or assistant
+  route (OpenAI/ChatGPT, Anthropic, Google, assistant-only OpenRouter, or
+  legacy OpenCode/DeepSeek where explicitly retained) receive the bounded
+  portfolio or research context needed for that request;
+- optional local loopback model servers configured for MaxAI (Ollama or
+  LM Studio on `127.0.0.1` or `localhost`, with or without an API key) receive
+  the bounded assistant context locally without sending it to a remote host.
 
 The fake LLM provider sends no data externally. The application does not send
 the internal FastAPI token to any external provider.
@@ -48,16 +52,31 @@ terms are acceptable for their data.
 ## Retention, export, and deletion
 
 Immutable snapshots and analysis artifacts are retained in the external state
-root until the user removes them. Trading Max keeps no backup copies.
+root until the user removes them. Scheduled backups were removed in 1.97.16;
+`deploy/local/upgrade.sh` (from 1.97.19) saves local upgrade backups under
+`~/Backups/Trading Max` (or `TRADING_MAX_BACKUP_ROOT`) and does not delete them
+automatically.
 
 To delete all local product data, stop every Trading Max process, preserve any
-copy you need, remove the external state root, and delete the relevant Trading
-Max entries from the native credential manager. The desktop App also keeps
-upgrade recovery data, including data from a failed first start, in
-`workspace-recovery` inside its Application Support folder. Remove that folder
-too. Releases before 1.97.16 may
-also have left a `backups` directory beside the service and a `~/Backups/Trading Max`
-directory. Remove those as well.
+copy you need, and inspect every location that may hold account data before
+deleting the state root or checkout:
+
+- the active external state root;
+- any backup root configured via `TRADING_MAX_BACKUP_ROOT` as well as the
+  default `~/Backups/Trading Max` (including sibling `.<backup>.manifest.json`
+  files) and any pre-1.97.16 `backups` directory beside the service;
+- recorded `backup_dir`, `online_backup_dir` and `preserved_failed_state` paths
+  in `<state-root>/runtime/upgrade-history.jsonl`,
+  `<git-dir>/trading-max-upgrade-history.jsonl` and any upgrade journal;
+- sibling `<state-root>.before-restore-*` directories beside the state root
+  (left after a successful `--restore-backup`, even with default paths) and any
+  interrupted `<state-root>.restoring-*` staging directory;
+- relevant Trading Max entries in the native credential manager;
+- `workspace-recovery` inside a former desktop App's Application Support folder
+  (the desktop App was retired on 5 December 2026 and kept upgrade recovery
+  data there, including data from a failed first start).
+
+Confirm individually which backup or preserved-state copy to retain or remove.
 
 Uninstalling the macOS LaunchAgents deliberately preserves state.
 

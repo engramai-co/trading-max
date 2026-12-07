@@ -1,120 +1,56 @@
-# System overview
+# System overview and repository layout
 
-Trading Max 1.x is a local-first, single-user application with four runtime
-layers:
+Trading Max is a single-user, local-first, read-only investment workspace. All services bind to loopback (`127.0.0.1`) by default; secrets live in the OS credential manager; account state lives outside the checkout and outside Git.
 
-```text
-Next.js UI and BFF
-        │
-        ▼
-FastAPI control plane ──> SQLite queue and settings metadata
-        │
-        ▼
-Durable worker ──> broker, analytics, research, and optional LLM stages
-        │
-        ▼
-Immutable snapshot and analysis artifacts
-```
+## Runtime layers
 
-## Runtime boundaries
+1. **Web UI and BFF (`apps/web`, `127.0.0.1:3413`):** Next.js standalone server (also installable as a PWA via `manifest.ts`). Calls the API server-side with the internal write token so secrets never reach client JavaScript. Prepares chart histories and paginated records (`pageSize=20`) behind dual in-memory caches ([interface & UI](interface-and-ui.md)).
+2. **FastAPI control plane (`services/api`, `127.0.0.1:8421`):** Serves lens endpoints, OpenAPI schema, snapshot/artifact downloads and MaxAI chat. Writes refresh requests to `trading_max.db` and runs lightweight background schedulers and monitors: `scheduler`, `intraday_scheduler`, `performance_scheduler`, `alert_monitor` (off by default; 300 s held / 900 s watchlist), `sector_monitor` (on by default in `Settings.from_env()` via `TRADING_MAX_SECTOR_MONITOR_ENABLED`), `oauth_login` and `brief_writer`.
+3. **Durable worker (`services/api/trading_max_api/worker_main.py` + `backend/`):** Claims leased jobs in three trigger-isolated lanes (`main`, `-live`, `-analysis`), executes typed application stages and publishes immutable snapshots ([durable job runtime](durable-job-runtime.md)).
+4. **External state root:**
+   - `trading_max.db` (SQLite, migrations `0001_initial.sql`–`0030_assistant_model_tiers.sql`): `jobs`, `job_stages`, `job_events`, `worker_heartbeats`, `stage_cache`, `pending_account_check`, integration settings, LLM route policy, `research_estimate_history`, legacy synthesis state (`analysis_runs`, `analysis_latest`, `analysis_latest_lens`) and MaxAI tables (`assistant_preferences`, `assistant_conversations`, `assistant_conversation_entries`, `assistant_readings`, `assistant_brief_attempts`).
+   - Content-addressed immutable artifacts under `artifacts/sha256/` with atomic `latest.json` pointer (`SnapshotStore`). Default API manifest reads set `verify_artifacts=False` (no per-artifact checksum sweep). JSON readers (`get_json`/`get_ref`) and the `application/json` branch of artifact download routes verify checksums on read; non-JSON download requests only verify existence via `artifact_path()` and stream the loose file via `FileResponse` without re-hashing (`get_bytes()` checks sidecar digests when called directly). Rebuildable SQLite query caches (`history-query-cache-v1`, `retained-history-query-cache-v1`) and EODHD quota DB (`state/indices/eodhd-v1/budget.sqlite3`) sit alongside ([history storage](history-storage.md)).
 
-- `apps/web` renders the interface and proxies browser requests without
-  exposing backend write tokens or provider credentials.
-- `services/api` validates HTTP contracts, authorizes writes, schedules work,
-  and projects immutable artifacts into small interface lenses.
-- `backend` owns domain models, broker ingestion, analytics, reference data,
-  research, persistence, and worker execution.
-- SQLite stores durable job state and local settings metadata. Separate,
-  rebuildable SQLite indexes accelerate immutable-object lookup and selected
-  history queries; they do not replace the original financial records. Provider
-  secrets live in the operating-system credential manager.
+## Schedules and boundaries
 
-See [repository layout](repository-layout.md) for code ownership and generated
-files, and [interface lenses](interface-lenses.md) for the browser/API boundary.
+Fresh local installations start scheduled collection disabled. Three Settings schedule categories:
 
-The web and API bind to loopback in the supported local profile. Trading Max is
-not designed as a public-internet or multi-user service.
+- **Account state & intraday history (`live` / `intraday`):** broker-value anchor every `600` s (210-day retention).
+- **Performance calculations (`performance`):** daily NAV/performance replay every `1800` s (`skip_sync=True`).
+- **Research & daily reconciliation (`research`):** runs at `full_refresh_times` (default `06:30, 12:00, 17:30, 22:30` `Europe/London`). At `daily_reconciliation_time` (default `22:30`, required to be in `full_refresh_times`), the scheduler submits scope **`all`** (`skip_sync=False`, `trigger="reconciliation"`).
 
-## Snapshot publication
+Manual scopes: `all`, `accounts`, `research`, `cfd`, plus `live`/`intraday`/`performance`.
 
-Each successful publication creates an immutable snapshot manifest. Artifacts
-are content addressed and may reuse objects from earlier runs; a snapshot is
-not a full copy of the application state. A
-manifest records artifact identity, schema, checksums, dependencies, provenance,
-freshness, and quality. `latest.json` moves atomically only after every required
-artifact validates, so a failed refresh leaves the previous snapshot readable.
+- **AI boundary:** interactive read-only **MaxAI** assistant (`services/api/trading_max_api/agent/`) is opt-in and backed by Pydantic AI. Legacy snapshot-bound LLM synthesis defaults to disabled (`TRADING_MAX_LLM_ANALYSIS_ENABLED=false`; `decision_review` is the sole on-demand exemption).
+- **Backups:** standalone scheduled backups and pack-writing maintenance were removed in `v1.97.16`. Local workstation upgrades via `deploy/local/upgrade.sh` (`v1.97.19`) write pre-stop online and post-stop quiescent full-state backups under `~/Backups/Trading Max/`.
+- **Monitoring:** operational monitoring is moving out of the product workspace to a separate admin dashboard on an external VPS.
 
-Research and LLM artifacts bind to a snapshot identity rather than silently
-mutating dashboard values. Missing or stale inputs remain visible instead of
-being replaced with zero-value estimates.
+## Current repository layout
 
-## Refresh paths
+| Path | Ownership |
+|---|---|
+| `apps/web/app/` | Next.js App Router pages, BFF proxy routes (`/api/backend/**`), global CSS, `manifest.ts` |
+| `apps/web/workspace/` | Feature views, charts, overlays and MaxAI assistant UI (`workspace/assistant/`) |
+| `apps/web/components/ui/` | Tailwind CSS v4 + shadcn/ui (`base-luma`, `@base-ui/react`) primitives |
+| `apps/web/ui/` | Shared chart wrappers and `brand-mark.tsx` |
+| `apps/web/lib/` | Proxy helpers, generated `api-schema.ts`, pure `lib/portfolio/` math + parity fixtures |
+| `apps/web/scripts/`, `apps/web/e2e/`, `apps/web/tests/` | Architecture/bundle/audit checks, Playwright E2E specs and loading benchmark |
+| `apps/desktop/` | **Frozen/retired** Tauri desktop shell (`1.97.16`, tag `archive/tauri-final-2026-12`; scheduled for deletion; excluded from CI and `VERSION`) |
+| `services/api/trading_max_api/` | FastAPI app, `routes/`, `projections/` (no route/FastAPI/dashboard imports), `agent/` (MaxAI runtime), schedulers and `worker_main.py` |
+| `backend/src/trading_max/` | Pure `domain/`, `application/` stages, `analytics/`, `ingestion/`, `reference/` (+ `reference/data/`), `research/`, `portfolio_math/` (Python parity port), `llm/`, `synthesis/` (+ `_pi/` Node OAuth helper), `infrastructure/` (stores, chunks, read-only packs, redaction), `worker/` |
+| `backend/migrations/` | Sequential SQL migrations for `trading_max.db` (`0001`–`0030`) |
+| `contracts/` | Generated `openapi.json` HTTP contract |
+| `deploy/local/` | Foreground launcher (`start.sh`), macOS login-service installer (`install-macos-service.py`) and transactional tag upgrader (`upgrade.sh`) |
+| `deploy/macos/` | Operator-managed unattended macOS LaunchAgent deployment (`deploy.sh`, `release-manager.py`, `configure-host.py`) |
+| `tools/` | OpenAPI generator, hygiene/doc/release checks, simulated-broker preview, data importers, MaxAI-Bench |
+| `backend/tests/`, `services/api/tests/` | Python unit, parity, canary and deployment tests |
 
-Settings exposes three independent scheduled workloads:
+*Planned layout note: a later reorganisation will move `backend/` and `services/api/` under `hub/` and add `apps/ios/` and an independent `admin/` dashboard beside `contracts/` and `apps/web/`. Documentation describes the current layout until that move lands.*
 
-| Workload | Scope | Work performed |
-|---|---|---|
-| Account state & intraday history | `live` (`intraday` remains a compatibility alias) | Read current broker values, normalize accounts, append observed NAV, publish |
-| Performance calculations | `performance` | Reuse current broker inputs, replay account NAV and calculate returns/risk, publish |
-| Research & daily reconciliation | `research`, plus scheduled `accounts` reconciliation | Refresh research and position-dependent look-through, then reconcile official account history at the configured daily time |
+## Generated contracts and version surfaces
 
-A manual **full refresh** (`all`) runs the combined broker, account, reference,
-look-through, research and performance pipeline. The alert monitor is separate:
-it updates held positions more frequently than the wider watchlist and
-recomputes lightweight alerts. These are not three copies of one full job.
+- `uv run python tools/generate_openapi.py` → `contracts/openapi.json`
+- `npm --prefix apps/web run generate:api-types` → `apps/web/lib/api-schema.ts`
+- Active lockfiles: `uv.lock`, `apps/web/package-lock.json`, `backend/src/trading_max/synthesis/_pi/package-lock.json`. Product version checks align `VERSION` across 11 non-desktop surfaces (`tools/release_contract.py`); desktop `Cargo.lock` and `apps/desktop/package-lock.json` are frozen at `1.97.16`.
 
-The durable queue arbitrates priority and coalesces conflicting work. A busy
-live slot may retry while still current; expired live slots are never replayed
-as broker observations. See [worker and scheduler behavior](durable-job-runtime.md).
-Fresh local setup starts scheduled collection disabled; operator-managed hosts
-may have different retained preferences. Settings shows the effective schedule.
-
-## Performance semantics
-
-All money/P&L ranges share ending value, net contributions, period net P&L,
-and maximum P&L drawdown. Ranges through 6M use the unified intraday
-valuation history; YTD follows its elapsed span, while 1Y and All use daily
-values. Older daily-only coverage stays daily. Reconciled timestamped cash-flow
-evidence qualifies the P&L calculation. Missing evidence leaves P&L unavailable.
-The independent daily performance path remains authoritative for TWR; a
-percentage of opening account value is not TWR. See
-[unified NAV history](unified-nav-history.md).
-
-## History reads and storage
-
-The overview and performance summary load independently of chart history. A
-pinned history request uses the parent snapshot ID and selected range/scope;
-the browser receives chart points and fetches exact records a page at a time.
-P&L and drawdown are calculated before display sampling. Daily risk/TWR keep
-their independent history path.
-
-API manifest selection verifies the published pointer, manifest digest and typed
-index without reconstructing every referenced payload. Health/readiness therefore
-checks a valid publication and worker state; it is not a full content audit.
-Artifact reads still verify the bytes they consume. This keeps a new publication from
-turning a lightweight readiness probe into a historical-data reconstruction.
-
-Optional compressed envelopes, shared chunks and sealed object packs preserve
-original artifact bytes and provenance. Conversion is separately verified and
-requires compatible retained readers. Trading Max keeps no backups. Derived query caches can
-be rebuilt from snapshots. See [history storage](history-storage.md),
-[object packs](immutable-object-packs.md) and the
-[operator procedure](../operations/storage-maintenance.md).
-
-## LLM boundary
-
-LLM analysis is optional and additive. Routes select a trusted provider/model
-pair from persisted policy; the browser cannot supply arbitrary upstream URLs.
-Responses are validated against typed contracts and stored with input hashes,
-snapshot identity, provider, model, and timestamps. An LLM failure cannot roll
-back valid portfolio or research data.
-
-## Operations and recovery
-
-Local setup, health/readiness acceptance and optional macOS
-service installation are documented separately:
-
-- [Desktop onboarding](../installation/desktop-onboarding.md)
-- [Archived source/agent installation](../archive/onboarding/README.md)
-- [Durable job runtime](durable-job-runtime.md)
-- [Interface lenses](interface-lenses.md)
+Setup: [local installation](../installation/local-installation.md) · Upgrades: [deploy/local/README.md](../../deploy/local/README.md) · API: [docs/api/README.md](../api/README.md).

@@ -1,24 +1,12 @@
 # Deployment profiles
 
-The new user-facing entry is [desktop onboarding](../docs/installation/desktop-onboarding.md).
-These scripts remain available for existing source installations and operators;
-the former agent workflow is [archived](../docs/archive/onboarding/README.md).
+Start new installations with [local installation](../docs/installation/local-installation.md) (the Tauri desktop App was retired on 5 December 2026).
 
-Trading Max separates the guided local product from an advanced, unattended
-macOS service profile.
-
-| Directory | Audience | Network boundary | Supported entry point |
+| Directory | Audience | Network boundary | Entry point |
 |---|---|---|---|
-| `local/` | local users and coding agents | loopback only | `uv run --package trading-max-backend trading-max onboard` |
-| `macos/` | advanced operators | loopback services; optional private reverse proxy | exact protected-main SHA |
+| `local/` | Local single-user workstation (foreground or macOS login services) | Loopback only (`127.0.0.1`) | `trading-max onboard`, `deploy/local/start.sh`, `deploy/local/upgrade.sh` |
+| `macos/` | Operator-managed unattended macOS host | Loopback services; optional private reverse proxy (Tailscale) | `deploy/macos/deploy.sh <40-char main SHA>` |
 
-The local onboarding command never invokes `deploy/macos` or opens a LAN or
-public listener.
-Conversely, the advanced profile assumes the host, native credential store,
-LaunchAgents and external state root were provisioned deliberately;
-it is not the recommended first installation path.
+`deploy/local` never invokes `deploy/macos` or opens a LAN/public listener. `deploy/local/upgrade.sh` (from `v1.97.19`) handles in-place release-tag upgrades, pre/post-stop backups, rollback and uninstall; see [deploy/local/README.md](local/README.md).
 
-`deploy/macos/deploy.sh` is CI-provider neutral. It accepts only a full commit
-SHA reachable from `origin/main`, rebuilds from locked dependencies, applies
-database schema updates, performs health/readiness checks, and rolls back on
-failure. It is an operator tool, not a generic local updater.
+`deploy/macos/deploy.sh` is CI-provider neutral: it accepts only a full commit SHA reachable from `origin/main`, builds in a separate release directory from locked dependencies, runs additive schema migrations, verifies readiness and rolls back on failure. It is an operator tool, not a generic local updater; see [deploy/macos/README.md](macos/README.md).

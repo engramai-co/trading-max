@@ -1,66 +1,37 @@
 # Trading Max documentation
 
-Start with the task you want to complete. The product guides describe the
-current 1.x workspace; architecture pages describe its calculation and runtime
-contracts.
+## Install and use
 
-## Use Trading Max
+- [Local installation and web app (PWA)](installation/local-installation.md) — first-time source setup, login services, Safari Add to Dock / Home Screen, provider keys and first-sync checks.
+- [Local upgrades, rollback and uninstall](../deploy/local/README.md) — `deploy/local/upgrade.sh` (`v1.97.19`), backups and `--restore-backup`.
+- [Portfolio guide](guides/portfolio.md) — account scopes, holdings, look-through, Money & P&L, return comparison, Markets and Review.
+- [Research guide](guides/research.md) — searching stocks, funds and indices; financials, charts, technicals, estimates, valuation, options and journal.
+- [ETF coverage](guides/etf-coverage.md) — supported issuers, cache layout, tracking difference, overlap, HMRC reporting status, data rights and US ETF references.
+- [Data and metrics](guides/data-and-metrics.md) — data sources, optional Alpaca and EODHD feeds, currency/FX rules, intraday reconstruction and decision review.
+- [Support](../SUPPORT.md) · [Privacy](../PRIVACY.md) · [Security](../SECURITY.md)
 
-- [Desktop onboarding](installation/desktop-onboarding.md) — current App capabilities,
-  workspace entry, existing-service connection and the next enrolment step.
-- [Understand your portfolio](guides/portfolio.md) — account scope, holdings,
-  look-through, money and P&L, return comparison, and review.
-- [Research stocks, funds and indices](guides/research.md) — financials, price charts,
-  estimates, valuation scenarios, options, and the journal.
-- [ETF source coverage](guides/etf-coverage.md) — issuer discovery, complete
-  holdings, missing weights and unsupported fund structures.
-- [Understand the numbers](guides/data-and-metrics.md) — currencies, deposits and withdrawals,
-  return denominators, source coverage, and model limitations.
-- [Get help](../SUPPORT.md), [privacy](../PRIVACY.md), and
-  [security reporting](../SECURITY.md).
+## Architecture and API
 
-## Develop and integrate
+- [API and contracts](api/README.md) — generated OpenAPI contract (`contracts/openapi.json`), route groups, write auth and error semantics.
+- [System overview](architecture/system-overview.md) — runtime layers, schedulers/monitors, current repository layout and planned layout note.
+- [Durable job runtime](architecture/durable-job-runtime.md) — SQLite job queue, three worker lanes, publication recovery and concurrent sync rules.
+- [History storage](architecture/history-storage.md) — content-addressed artifacts, history/JSON chunking, `TMJSON1` compression, read-only object packs and query caches.
+- [Portfolio and broker](architecture/portfolio-and-broker.md) — Trading 212 ingestion, balance reconciliation, unified intraday NAV history and performance/risk formulas.
+- [Interface and UI](architecture/interface-and-ui.md) — dashboard lenses, pinned history BFF caching, workspace routes, Palette A / Tailwind v4 styling and composition charts.
+- [Markets and security master](architecture/markets-and-security-master.md) — index registry, sector boards, breadth/depth, OpenFIGI/Yahoo enrichment and GICS taxonomy.
+- [Research workspace](architecture/research-workspace.md) — lens projection tiers, caching/latency, estimate-history ledger, MaxAI readings, technical/options scoring and venue resolution.
+- [Company valuation](architecture/valuation-model.md) — statement valuation families, share-unit/ADR filing references, historical P/E screening, evidence tools, drafting and maintenance walk.
+- [Assistant and model transport](architecture/agent-runtime.md) — MaxAI runtime, Pydantic AI transport, ChatGPT device login, legacy synthesis, macro calendars and evaluation.
 
-- [Contributing and release checks](../CONTRIBUTING.md)
-- [System overview](architecture/system-overview.md) and
-  [repository layout and ownership](architecture/repository-layout.md)
-- [Desktop build and tests](../apps/desktop/README.md) and
-  [desktop runtime boundaries](architecture/desktop-preview-rfc.md)
-- [API and generated contracts](api/README.md)
-- [Market indices and benchmarks](architecture/market-indices.md)
-- [Interface lenses](architecture/interface-lenses.md) and
-  [UI experience](architecture/ui-experience.md)
-- [Research workspace](architecture/research-workspace.md),
-  [presentation](architecture/research-presentation.md), and
-  [latency boundaries](architecture/research-latency.md)
-- [Valuation model](architecture/valuation-model.md),
-  [valuation agent evidence](architecture/valuation-agent.md), and
-  [technical/options research](architecture/technical-research.md)
-- [Unified NAV history](architecture/unified-nav-history.md) and
-  [performance calculations](architecture/performance-metrics.md)
-- [Trading 212 ingestion](architecture/trading212-ingestion.md),
-  [security identity and GICS](architecture/security-master-and-gics.md), and
-  [optional LLM synthesis](architecture/llm-synthesis.md)
-- [Assistant agent runtime](architecture/agent-runtime.md)
+## Contribute and operate
 
-## Operate and recover
+- [Contributing](../CONTRIBUTING.md) · [UI components](../apps/web/components/ui/README.md) · [Portfolio math parity](../apps/web/lib/portfolio/parity/README.md) · [Brand assets](../apps/web/public/brand/README.md) · [MaxAI-Bench](../tools/assistant_eval_README.md)
+- [Deployment profiles](../deploy/README.md) · [Advanced macOS service deployment](../deploy/macos/README.md)
+- [Log redaction and allow-lists](operations/logging-redaction.md) — structured log allow-lists, exception reduction, canary tests and `0600` log permissions.
+- [Storage maintenance](operations/storage-maintenance.md) — rebuildable query caches, installation budget census and hard-linked shared runtime dependencies.
+- [Simulated-broker preview](operations/broker-mock-preview.md) — running and testing the web app against mock Trading 212 inputs with real market adapters.
 
-- [Deployment profiles](../deploy/README.md)
-- [Archived source/agent onboarding](archive/onboarding/README.md) — historical
-  installation instructions retained for existing source deployments.
-- [Advanced macOS upgrades and rollback](../deploy/macos/README.md)
-- [Durable jobs and worker recovery](architecture/durable-job-runtime.md)
-- [Storage maintenance](operations/storage-maintenance.md)
-  — query caches, the installation census and shared dependencies.
-- [Log redaction and field allow-list](operations/logging-redaction.md)
-  — structured log allow-lists, route templates, exception reduction and `0600` permissions.
-- [History storage and query cache](architecture/history-storage.md) and
-  [immutable object packs](architecture/immutable-object-packs.md)
-  — physical formats and logical identity.
-- [Space/time maintenance decision record](architecture/space-time-maintenance.md)
-  — implementation map and the constraints behind the current design.
-- [Broker-only development preview](operations/broker-mock-preview.md)
+## Archive
 
-Public documentation and demonstration screenshots belong in the repository.
-Account exports, provider caches, private journals, operational evidence, and
-personal audit/tutorial artifacts do not.
+- [Retired Tauri desktop App](archive/desktop-tauri.md) — historical design summary (`archive/tauri-final-2026-12`; installers withdrawn 5 December 2026).
+- [Legacy onboarding archive](archive/onboarding/README.md) — existing-installation triage reference and pointer to the archived onboarding runbook.

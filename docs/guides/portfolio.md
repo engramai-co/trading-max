@@ -1,128 +1,59 @@
-# Understand your portfolio
+# Portfolio guide
 
-[Documentation](../README.md) · [Data conventions](data-and-metrics.md)
+[Documentation](../README.md) · [Data and metrics](data-and-metrics.md)
 
-## Begin with account scope
+## Account scope
 
-Overview combines investing accounts and shows account value, unrealised P&L,
-today's return, period net P&L, today's US sectors, and every holding with its weight,
-latest move and research readings. Use the account selector to inspect an
-individual account; Review, scoped to one account, has the per-account figures. Invest and
-Stocks ISA remain distinct records even when the same holding appears in both.
+**Overview** (`/`) combines investing accounts (Invest and Stocks ISA remain separate records even for the same ticker) and shows account value, unrealised P&L, today's return, period net P&L, a switchable markets/sectors card (defaulting to US; switchable across Global and 10 regional markets) and all holdings with weight, latest move and research readings. Use the account selector to focus on a single account.
 
-Historical CFD records, where imported, are a separate realised-cash proxy.
-They are not reconstructed CFD positions and do not enter investing strategy
-risk statistics.
+Imported historical CFD records are kept separately as a realised-cash proxy for household net worth; they do not represent reconstructed CFD positions or enter Invest/ISA strategy risk metrics.
 
-## Direct holdings and look-through answer different questions
+## Direct holdings and look-through
 
-In **Holdings → Direct holdings**, filter or sort the holdings your broker
-reports. Open a holding for its account detail and research link.
-
-Switch to **Look-through** to inspect the underlying companies and
-allocations inside supported funds alongside direct holdings. This can reveal
-that several apparently different funds hold the same companies. An unresolved
-portion remains unresolved; a missing fund dataset is not a zero exposure.
-The [ETF coverage guide](etf-coverage.md) lists the supported issuer paths and
-explains the dates and completeness statuses shown under **Sources & coverage**.
-
-In country, sector and GICS sub-industry rankings, names wrap in full. Each bar's full
-background represents 100% of the allocation; the blue fill and percentage
-use the same scale. Switch to **Composition** and select a ring slice or a
-category name to keep its GBP value and weight visible. Small slices also have
-large list targets; **Other categories** expands the remaining breakdown.
-Arrow keys, Home and End select categories when the ring has focus.
+- **Holdings → Direct holdings** filters and sorts broker-reported positions with account details and research links.
+- **Holdings → Look-through** combines direct shares with issuer-published ETF constituents so overlap across funds is visible. Unresolved portions stay explicitly labelled rather than treated as zero exposure. Check **Sources & coverage** for issuer dates and completeness ([ETF coverage](etf-coverage.md)).
+- Non-company tabs (**Countries**, **Sectors**, **GICS sub-industries**) switch between **Details** (a table of category, GBP value and weight) and **Composition** (a doughnut ring paired with a persistent detail panel; **Other categories** expands the tail). **Companies** also supports **Composition** with direct vs via-funds GBP splits. When the ring has focus, use `ArrowLeft`, `ArrowRight`, `Home` and `End` to move selection.
 
 ## Read money and P&L
 
-In **Performance & risk → Money & P&L**, select an account and time range. The
-four headline measures use one basis across short and long ranges:
+In **Performance & risk → Money & P&L** (`/analytics`), four headline figures share one basis across every range:
 
-| Measure | Meaning |
+| Measure | Definition |
 |---|---|
-| Ending value | The last account value in the selected interval |
-| Net deposits | External deposits minus withdrawals during that interval |
+| Ending value | Last account value in the selected interval |
+| Net deposits | External deposits minus withdrawals during the interval |
 | Period net P&L | Ending value minus opening value minus net deposits |
-| Max P&L drawdown | Largest fall from the running peak of period net P&L |
+| Max P&L drawdown | Largest decline from the running peak of period net P&L |
 
-For example, an account that starts at £10,000, receives £1,000, and ends at
-£11,500 has £500 of period net P&L. Its £1,500 value increase includes the deposit.
-This example explains the arithmetic; it is not a live account record.
+Example: an account starting at £10,000, receiving £1,000 and ending at £11,500 has £500 of period net P&L (the £1,500 value gain includes the deposit).
 
-The GBP/% control changes the unit. **% of opening value** uses the positive
-opening account value as its denominator; it is not time-weighted return.
-When deposit and withdrawal evidence is incomplete, the app can still show value history
-but cannot certify the missing P&L. Open the title's help or exact records when
-you need the basis behind a point.
-
-The overview shows period net P&L from zero, using the same accounting cutoff
-as this detailed performance view. The detailed page also shows account value,
-cumulative net deposits, and P&L drawdown.
+The `GBP/%` toggle switches to **% of opening value** (dividing by positive opening value, not time-weighted return). Incomplete deposit/withdrawal evidence leaves value history visible while withholding affected P&L. Overview plots period net P&L from zero using the same cutoff; the detailed view adds account value, cumulative net deposits (dashed grey step line) and P&L drawdown.
 
 | Range | Display interval |
 |---|---|
-| 1D | 10 minutes |
-| 5D | 30 minutes |
-| 1M | 1 hour |
-| 3M | 2 hours |
-| 6M | 4 hours |
-| YTD | Follows elapsed span, becoming daily beyond six months |
-| 1Y / All | Daily |
+| `1D` | 10 minutes |
+| `5D` (API key `1W`) | 30 minutes |
+| `1M` | 1 hour |
+| `3M` | 2 hours |
+| `6M` | 4 hours |
+| `YTD` | Follows elapsed span; daily beyond six months |
+| `1Y` / `All` (API key `ALL`) | Daily |
 
-5D means five London weekdays; monthly ranges retain calendar-month boundaries.
-Weekends are folded in the display. Display sampling does not reduce the
-precision of P&L and drawdown calculations. Earlier daily-only data stays daily.
-Dashed sections show estimated values reconstructed from transactions, holdings
-and historical prices, including during collection outages. A notice identifies
-periods whose money P&L and drawdown include these estimates. Dotted connectors
-span intervals still without usable values; they do not invent intermediate
-readings. Hover or expand exact records to inspect each value's source.
+`5D` covers five `Europe/London` weekdays; monthly ranges keep calendar-month boundaries; weekends are folded in the display. P&L and drawdown compute on all stored observations before display sampling. Earlier daily-only data stays daily. Dashed lines mark reconstructed estimates (noted when included in headline metrics); dotted connectors bridge gaps without inventing observations.
 
-## Compare return and risk
+## Return comparison and risk
 
-**Return comparison** uses the reconciled daily performance path to compare
-returns adjusted for deposits and withdrawals with supported benchmarks. Check that the account,
-range, and currency are the ones you intend to compare.
+- **Return comparison** uses reconciled daily history to compare time-weighted returns (adjusted for external flows) against benchmarks.
+- **Risk profile** shows drawdown and risk ratios; insufficient valid observations leave ratios unavailable rather than zero.
 
-**Risk profile** adds drawdown and risk readings. Ratios need enough valid
-observations; an unavailable Sharpe or Sortino is not zero risk. Money P&L,
-unrealised P&L on holdings, and a return adjusted for deposits and withdrawals
-are distinct measures.
+## Markets and sectors
 
-## Watch today's sectors
+**Markets** (`/sectors`) displays global and regional index histories plus sector boards for 10 markets: US, Europe, UK, Japan, Hong Kong, Korea, Taiwan, India, Canada and Australia (plus index-only tabs for Global, Switzerland and China A). On desktop/fine pointers, block area tracks basket weight and colour tracks the session move; on phones, a ranked list leads to details. Each sector tracks advancing/declining counts, top-3 streaks, five-session ranks and your look-through exposure. **My themes** regroups US listings in your research list by theme.
 
-**Markets** shows global and regional index histories, plus sector moves for the
-US, Europe, UK, Japan, Hong Kong, Korea, Taiwan, India, Canada and Australia.
-On phones, start with the ranked list and tap a sector for details. Block area
-follows basket weight and colour
-follows the session's move. Each sector shows how many members are up and down and,
-while it keeps ranking in the top three, for how many sessions. Select a sector
-for its intraday path, leader, ranks over the last five sessions and your
-look-through exposure, then open an industry group to reach its companies.
-**My themes** regroups the US listings in your research list by your
-research themes.
-The overview carries the US sectors beside its period chart; each block opens
-that sector here.
-
-Constituents and weights come from iShares fund holdings; prices come from
-Yahoo and some exchanges are delayed. With **Research & daily reconciliation**
-enabled, boards refresh every 10–30 minutes while a market is open and settle
-after the close. A failed refresh or an unknown exchange calendar keeps the
-last board and says so beside its time.
+Constituents and weights come from iShares UK fund holdings. Prices come from Yahoo Finance (some exchanges delayed), except US boards use optional Alpaca real-time IEX marks and delayed SIP closes when enabled. Under **Research & daily reconciliation**, boards refresh every 10–30 minutes while open (20 m US/India, 30 m Europe, 10 m others) and settle 30 minutes after close.
 
 ## Review and refresh
 
-Review opens on every account: what buys, sells and same-day round trips did,
-each decision on a timeline, the decisions that helped and cost the most, and a
-recent record that puts each day's trades beside the holdings that moved while
-nothing was done. Choose an account beside the title for its money,
-attribution, trade quality, behaviour, phases and ending risk. Realised
-attribution requires matched opening and closing records. Historical imports
-may have less coverage than current holdings.
-Buy and sell decisions use completed closes and may be restated when the data
-provider corrects its history; see [decision review](data-and-metrics.md#decision-review).
+**Review** (`/review`) opens across all investing accounts, showing buy/sell/round-trip outcomes, a decision timeline, top/bottom decisions and daily trades beside unacted moves. Select one account beside the title for its money, **Attribution**, **Trade quality**, **Behaviour**, **Phases & events** and **Ending risk**. Decisions use completed exchange closes and may be restated if a provider revises history ([decision review](data-and-metrics.md#decision-review)).
 
-Use **Data status → Start update** to request a full update and follow the job.
-A request being accepted does not mean it has finished. On failure, the last
-published snapshot stays available. Check the failed stage before retrying.
-Never remove the state directory to force a refresh.
+Start manual refreshes from **Data status → Start update** (`/health`). Failed runs preserve the last valid snapshot; inspect the failed stage before retrying and never delete the state directory to force a refresh.
