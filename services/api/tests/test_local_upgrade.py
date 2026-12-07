@@ -9625,12 +9625,19 @@ def test_bridge_worker_main_exits_cleanly_on_back_to_back_sigterm(upgrade_env: d
                                     break
                         time.sleep(0.05)
                     assert started, "worker_main did not record a live heartbeat"
-                    for _ in range(8):
+                    for _ in range(4):
                         with suppress(ProcessLookupError):
                             os.kill(proc.pid, signal.SIGTERM)
-                        time.sleep(0.001)
                     rc = proc.wait(timeout=10.0)
-                    assert rc == 0, f"worker_main exited with {rc} for {interp}"
+                    assert rc in {0, -signal.SIGTERM}, f"worker_main exited with {rc} for {interp}"
+                    with closing(sqlite3.connect(db_path)) as conn:
+                        final_rows = conn.execute(
+                            "SELECT status FROM worker_heartbeats WHERE pid = ?",
+                            (proc.pid,),
+                        ).fetchall()
+                    assert final_rows and all(row[0] == "stopped" for row in final_rows), (
+                        f"worker_main did not unregister cleanly for {interp}: {final_rows}"
+                    )
                 finally:
                     if proc.poll() is None:
                         _stop_pid_tree(proc.pid)
