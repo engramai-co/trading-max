@@ -10,6 +10,12 @@ from .artifacts import (
 from .build_info import RuntimeBuildInfo, get_runtime_build_info
 from .fund_holdings import OfficialFundHoldingsProvider
 from .job_queue import ClaimedJob, SqliteJobQueue
+from .paths import (
+    backend_package_root,
+    is_repository_root,
+    repository_root,
+    workspace_member_root,
+)
 from .redaction import (
     ALLOWED_CANCEL_REASONS,
     ALLOWED_DIAGNOSTIC_FIELDS,
@@ -38,7 +44,7 @@ from .redaction import (
     sanitize_cancel_reason,
 )
 from .snapshots import SnapshotIntegrityError, SnapshotStore, StoredSnapshot
-from .sqlite import SqliteDatabase
+from .sqlite import SqliteDatabase, default_migrations_dir
 from .sqlite_version import (
     FIXED_BACKPORT_SOURCE_IDS,
     MINIMUM_SAFE_SQLITE_VERSION,
@@ -80,7 +86,9 @@ __all__ = [
     "StoredArtifact",
     "StoredBytes",
     "StoredSnapshot",
+    "backend_package_root",
     "check_python_sqlite",
+    "default_migrations_dir",
     "derive_error_code",
     "evaluate_sqlite_version",
     "format_exception_summary",
@@ -89,6 +97,7 @@ __all__ = [
     "get_runtime_build_info",
     "get_sqlite_runtime_info",
     "is_http_client_logger",
+    "is_repository_root",
     "parse_sqlite_version",
     "probe_python_sqlite",
     "redact_diagnostic_payload",
@@ -101,5 +110,7 @@ __all__ = [
     "redact_route",
     "redact_text",
     "redact_url",
+    "repository_root",
     "sanitize_cancel_reason",
+    "workspace_member_root",
 ]

@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import shutil
 import sqlite3
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
 import trading_max.cli as cli
 from trading_max.cli import main
 from trading_max.credentials import DEFAULT_CREDENTIAL_SERVICE
+from trading_max.infrastructure import SqliteDatabase, default_migrations_dir
 from trading_max.onboarding import OnboardingOptions
 from trading_max.source_checkout import SourceCheckout
 
@@ -511,3 +514,198 @@ def test_doctor_reports_installation_capacity_without_changing_records(
     assert main(["doctor", "--state-root", str(state_root)]) == expected
     assert "installation storage:" in capsys.readouterr().out
     assert capacity.read_bytes() == before
+
+
+def test_cli_handles_wheel_install_outside_repository_checkout(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    state_root = tmp_path / "state"
+    monkeypatch.setattr(cli, "repository_root", lambda _start=None: None)
+
+    assert main(["setup", "--state-root", str(state_root)]) == 0
+    capsys.readouterr()
+
+    assert main(["doctor", "--state-root", str(state_root)]) == 1
+    doctor_output = capsys.readouterr().out
+    assert "not a Trading Max source checkout" in doctor_output
+    assert "packaged database migrations are unavailable" not in doctor_output
+
+    assert main(["onboard", "--state-root", str(state_root), "--non-interactive"]) == 1
+    onboard_error = capsys.readouterr().err
+    assert "could not locate a Trading Max source checkout" in onboard_error
+
+
+def _git_checkout(root: Path, *arguments: str) -> str:
+    executable = shutil.which("git")
+    assert executable is not None
+    result = subprocess.run(  # noqa: S603
+        [executable, *arguments],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def _create_clean_checkout(
+    checkout: Path,
+    *,
+    backend_member: str,
+    migration_files: list[Path],
+    extra_migration: tuple[str, str] | None = None,
+) -> str:
+    checkout.mkdir(parents=True)
+    (checkout / "VERSION").write_text("1.97.20\n", encoding="utf-8")
+    (checkout / "pyproject.toml").write_text(
+        f'[project]\nname = "trading-max"\n\n[tool.uv.workspace]\nmembers = ["{backend_member}"]\n',
+        encoding="utf-8",
+    )
+    backend_dir = checkout / backend_member
+    migrations_dir = backend_dir / "migrations"
+    migrations_dir.mkdir(parents=True)
+    (backend_dir / "pyproject.toml").write_text(
+        '[project]\nname = "trading-max-backend"\n',
+        encoding="utf-8",
+    )
+    for source_migration in migration_files:
+        shutil.copy2(source_migration, migrations_dir / source_migration.name)
+    if extra_migration is not None:
+        name, sql = extra_migration
+        (migrations_dir / name).write_text(sql, encoding="utf-8")
+
+    _git_checkout(checkout, "init", "-b", "main")
+    _git_checkout(checkout, "config", "user.name", "Test")
+    _git_checkout(checkout, "config", "user.email", "test@example.com")
+    _git_checkout(
+        checkout, "remote", "add", "origin", "https://github.com/engramai-co/trading-max.git"
+    )
+    _git_checkout(checkout, "add", ".")
+    _git_checkout(checkout, "commit", "-m", "synthetic checkout fixture")
+    return _git_checkout(checkout, "rev-parse", "HEAD")
+
+
+def test_doctor_app_root_compares_against_target_checkout_migrations(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    all_migrations = sorted(default_migrations_dir().glob("*.sql"))
+    assert len(all_migrations) >= 2
+    older_latest = all_migrations[-2].name
+    current_latest = all_migrations[-1].name
+
+    older_checkout = tmp_path / "older-legacy-checkout"
+    older_commit = _create_clean_checkout(
+        older_checkout,
+        backend_member="backend",
+        migration_files=all_migrations[:-1],
+    )
+
+    newer_hub_checkout = tmp_path / "newer-hub-checkout"
+    newer_latest = "9999_future_schema.sql"
+    newer_commit = _create_clean_checkout(
+        newer_hub_checkout,
+        backend_member="hub/backend",
+        migration_files=all_migrations,
+        extra_migration=(newer_latest, "SELECT 1;\n"),
+    )
+
+    current_state = tmp_path / "current-state"
+    assert main(["setup", "--state-root", str(current_state)]) == 0
+    capsys.readouterr()
+
+    assert (
+        main(
+            [
+                "doctor",
+                "--state-root",
+                str(current_state),
+                "--app-root",
+                str(older_checkout),
+            ]
+        )
+        == 1
+    )
+    ahead_output = capsys.readouterr().out
+    assert f"engramai-co/trading-max@{older_commit[:12]}" in ahead_output
+    assert f"expected {older_latest}" in ahead_output
+    assert f"database schema is {current_latest}; source expects {older_latest}" in ahead_output
+    assert "configuration checks passed" not in ahead_output
+
+    older_state = tmp_path / "older-state"
+    assert main(["setup", "--state-root", str(older_state)]) == 0
+    (older_state / "trading_max.db").unlink()
+    older_db = SqliteDatabase(
+        older_state / "trading_max.db",
+        migrations_dir=older_checkout / "backend" / "migrations",
+    )
+    older_db.close()
+    capsys.readouterr()
+
+    assert (
+        main(
+            [
+                "doctor",
+                "--state-root",
+                str(older_state),
+                "--app-root",
+                str(older_checkout),
+            ]
+        )
+        == 0
+    )
+    matching_older_output = capsys.readouterr().out
+    assert f"schema: {older_latest} (expected {older_latest})" in matching_older_output
+    assert "doctor: configuration checks passed" in matching_older_output
+
+    assert (
+        main(
+            [
+                "doctor",
+                "--state-root",
+                str(current_state),
+                "--app-root",
+                str(newer_hub_checkout),
+            ]
+        )
+        == 1
+    )
+    behind_output = capsys.readouterr().out
+    assert f"engramai-co/trading-max@{newer_commit[:12]}" in behind_output
+    assert f"expected {newer_latest}" in behind_output
+    assert f"database schema is {current_latest}; source expects {newer_latest}" in behind_output
+    assert "configuration checks passed" not in behind_output
+
+    monkeypatch.setattr(cli, "repository_root", lambda _start=None: None)
+    assert (
+        main(
+            [
+                "doctor",
+                "--state-root",
+                str(older_state),
+                "--app-root",
+                str(older_checkout),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    unrelated_checkout = tmp_path / "unrelated-checkout"
+    unrelated_checkout.mkdir()
+    assert (
+        main(
+            [
+                "doctor",
+                "--state-root",
+                str(current_state),
+                "--app-root",
+                str(unrelated_checkout),
+            ]
+        )
+        == 1
+    )
+    assert "packaged database migrations are unavailable" in capsys.readouterr().out

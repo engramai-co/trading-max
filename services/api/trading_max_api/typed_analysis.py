@@ -9,7 +9,6 @@ import logging
 import secrets
 from collections.abc import Callable
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from trading_max.application import StageResult
@@ -17,6 +16,7 @@ from trading_max.infrastructure import (
     ContentAddressedArtifactStore,
     SqliteDatabase,
     SqliteJobQueue,
+    default_migrations_dir,
     format_exception_summary,
 )
 from trading_max.synthesis import (
@@ -47,7 +47,7 @@ from .taxonomy_workflow import TaxonomyWorkflowManager
 from .watchlist import WatchlistStore
 
 LOGGER = logging.getLogger(__name__)
-MIGRATIONS = Path(__file__).resolve().parents[3] / "backend" / "migrations"
+MIGRATIONS = default_migrations_dir()
 
 DEFINITIONS: dict[AnalysisLens, AnalysisDefinition] = {
     "daily_cio_brief": AnalysisDefinition(

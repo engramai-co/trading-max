@@ -184,3 +184,16 @@ def test_openapi_models_worker_heartbeat_and_sqlite_runtime_contract() -> None:
     dumped = mixed_readiness.model_dump(mode="json")
     assert dumped["sqlite"]["sourceId"] == "2026-04-09 00:00:00 synthetic-api"
     assert dumped["worker"]["sqlite"]["sourceId"] == "2025-07-30 19:33:53 synthetic-worker"
+
+
+def test_openapi_schema_names_contain_no_python_module_paths() -> None:
+    raw = CONTRACT.read_text(encoding="utf-8")
+    assert "services__api" not in raw
+    contract = json.loads(raw)
+    schemas = contract["components"]["schemas"]
+    module_qualified = [
+        name for name in schemas if "services__api" in name or "trading_max_api__" in name
+    ]
+    assert module_qualified == []
+    assert "ValuationScenarioResult" in schemas
+    assert "ValuationScenarioAssumptions" in schemas

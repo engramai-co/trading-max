@@ -29715,7 +29715,7 @@
           },
           "scenarios": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/ValuationScenario-Input"
+              "$ref": "#/components/schemas/ValuationScenarioAssumptions"
             },
             "title": "Scenarios",
             "type": "object"
@@ -29751,7 +29751,7 @@
           },
           "scenarios": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/services__api__trading_max_api__valuation_assumptions__ValuationScenario"
+              "$ref": "#/components/schemas/ValuationScenarioAssumptions"
             },
             "title": "Scenarios",
             "type": "object"
@@ -30514,7 +30514,7 @@
           },
           "scenarios": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/services__api__trading_max_api__dashboard_models__ValuationScenario"
+              "$ref": "#/components/schemas/ValuationScenarioResult"
             },
             "title": "Scenarios",
             "type": "object"
@@ -30627,7 +30627,7 @@
         "title": "ValuationRow",
         "type": "object"
       },
-      "ValuationScenario-Input": {
+      "ValuationScenarioAssumptions": {
         "properties": {
           "discountRate": {
             "anyOf": [
@@ -30737,7 +30737,153 @@
             "title": "Terminalpb"
           }
         },
-        "title": "ValuationScenario",
+        "title": "ValuationScenarioAssumptions",
+        "type": "object"
+      },
+      "ValuationScenarioResult": {
+        "properties": {
+          "discountRate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discountrate"
+          },
+          "exitFcfMultiple": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exitfcfmultiple"
+          },
+          "gordonMultiple": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gordonmultiple"
+          },
+          "initialRoe": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": -0.8,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initialroe"
+          },
+          "payout": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payout"
+          },
+          "rampYears": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rampyears"
+          },
+          "revenueCagr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenuecagr"
+          },
+          "shareCagr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sharecagr"
+          },
+          "targetFcfMargin": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targetfcfmargin"
+          },
+          "terminalPb": {
+            "anyOf": [
+              {
+                "maximum": 15.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminalpb"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "value10": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value10"
+          }
+        },
+        "title": "ValuationScenarioResult",
         "type": "object"
       },
       "ValuationSensitivity": {
@@ -31517,271 +31663,12 @@
         ],
         "title": "WorkspaceConfirmation",
         "type": "object"
-      },
-      "services__api__trading_max_api__dashboard_models__ValuationScenario": {
-        "properties": {
-          "discountRate": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Discountrate"
-          },
-          "exitFcfMultiple": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Exitfcfmultiple"
-          },
-          "gordonMultiple": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gordonmultiple"
-          },
-          "initialRoe": {
-            "anyOf": [
-              {
-                "maximum": 2.0,
-                "minimum": -0.8,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Initialroe"
-          },
-          "payout": {
-            "anyOf": [
-              {
-                "maximum": 1.0,
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Payout"
-          },
-          "rampYears": {
-            "anyOf": [
-              {
-                "maximum": 10.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rampyears"
-          },
-          "revenueCagr": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Revenuecagr"
-          },
-          "shareCagr": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sharecagr"
-          },
-          "targetFcfMargin": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Targetfcfmargin"
-          },
-          "terminalPb": {
-            "anyOf": [
-              {
-                "maximum": 15.0,
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Terminalpb"
-          },
-          "value": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Value"
-          },
-          "value10": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Value10"
-          }
-        },
-        "title": "ValuationScenario",
-        "type": "object"
-      },
-      "services__api__trading_max_api__valuation_assumptions__ValuationScenario": {
-        "properties": {
-          "discountRate": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Discountrate"
-          },
-          "exitFcfMultiple": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Exitfcfmultiple"
-          },
-          "initialRoe": {
-            "anyOf": [
-              {
-                "maximum": 2.0,
-                "minimum": -0.8,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Initialroe"
-          },
-          "payout": {
-            "anyOf": [
-              {
-                "maximum": 1.0,
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Payout"
-          },
-          "rampYears": {
-            "anyOf": [
-              {
-                "maximum": 10.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rampyears"
-          },
-          "revenueCagr": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Revenuecagr"
-          },
-          "shareCagr": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sharecagr"
-          },
-          "targetFcfMargin": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Targetfcfmargin"
-          },
-          "terminalPb": {
-            "anyOf": [
-              {
-                "maximum": 15.0,
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Terminalpb"
-          }
-        },
-        "title": "ValuationScenario",
-        "type": "object"
       }
     }
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.97.20"
+    "version": "1.97.21"
   },
   "openapi": "3.1.0",
   "paths": {

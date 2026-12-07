@@ -8,7 +8,10 @@ from trading_max.analytics.day_attribution import update_day_attribution
 
 from services.api.trading_max_api.artifacts import ArtifactStore
 from services.api.trading_max_api.dashboard import build_dashboard_data
-from services.api.trading_max_api.dashboard_models import DashboardResponse, ValuationScenario
+from services.api.trading_max_api.dashboard_models import (
+    DashboardResponse,
+    ValuationScenarioResult,
+)
 from services.api.trading_max_api.projections.nav import (
     latest_daily_return,
     latest_twr,
@@ -56,7 +59,7 @@ def test_explicitly_ineligible_nav_cannot_recreate_returns_or_money_pnl(reason: 
 
 
 def test_analyst_fallback_valuation_scenario_allows_missing_dcf_inputs() -> None:
-    scenario = ValuationScenario.model_validate(
+    scenario = ValuationScenarioResult.model_validate(
         {
             "method": "analyst-fallback",
             "value": 300.0,

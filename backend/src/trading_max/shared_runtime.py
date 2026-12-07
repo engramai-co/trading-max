@@ -20,6 +20,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .infrastructure.durable_files import atomic_bytes, sync_directory
+from .infrastructure.paths import backend_package_root
 
 _NAME = re.compile(r"([0-9a-f]{64})-(444|555)")
 
@@ -29,13 +30,24 @@ def file_digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _pi_node_modules_roots(release: Path) -> list[Path]:
+    resolved_release = release.resolve()
+    backend_root = backend_package_root(resolved_release)
+    if backend_root is None:
+        return []
+    relative_backend = backend_root.relative_to(resolved_release)
+    return [
+        release / relative_backend / "src" / "trading_max" / "synthesis" / "_pi" / "node_modules"
+    ]
+
+
 def candidates(release: Path, minimum_bytes: int = 1) -> Iterator[Path]:
     roots = [
         *release.glob(".venv/lib/python*/site-packages"),
         release / "apps/web/.next/standalone/node_modules",
         release / "apps/web/.next/standalone/.next/static",
         release / "apps/web/.next/standalone/public",
-        release / "backend/src/trading_max/synthesis/_pi/node_modules",
+        *_pi_node_modules_roots(release),
         release / ".git/objects/pack",
     ]
     for root in roots:

@@ -100,3 +100,36 @@ def test_legacy_or_custom_schedule_uses_its_final_slot_for_reconciliation(
     settings = Settings.from_env()
     settings.validate()
     assert settings.daily_reconciliation_time == ("09:15" if times is None else "17:00")
+
+
+def test_api_modules_share_single_source_migrations_and_repository_root(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from trading_max.infrastructure import default_migrations_dir, repository_root
+
+    from services.api.trading_max_api import (
+        analysis_repository,
+        config,
+        settings,
+        typed_analysis,
+    )
+
+    expected_migrations = default_migrations_dir()
+    assert (expected_migrations / "0001_initial.sql").is_file()
+    assert expected_migrations == settings.MIGRATIONS
+    assert expected_migrations == analysis_repository.MIGRATIONS
+    assert expected_migrations == typed_analysis.MIGRATIONS
+    assert repository_root() == APP_ROOT
+
+    monkeypatch.setattr(config, "APP_ROOT", None)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("TRADING_MAX_ENV", raising=False)
+    monkeypatch.delenv("TRADING_MAX_DATA_ROOT", raising=False)
+    assert config.default_data_root() == (tmp_path / "runtime").resolve()
+
+    monkeypatch.setenv("TRADING_MAX_ENV", "production")
+    external_state = tmp_path / "prod-state"
+    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(external_state))
+    assert config.default_data_root() == external_state.resolve()
+    prod_settings = Settings(data_root=external_state, api_token="synthetic-secret")
+    prod_settings.validate_runtime_mode()

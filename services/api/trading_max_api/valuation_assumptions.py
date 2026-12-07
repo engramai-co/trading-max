@@ -25,7 +25,7 @@ from .models import ApiModel, Field
 SEED_PATH = Path(__file__).with_name("valuation_assumptions_seed.json")
 
 
-class ValuationScenario(ApiModel):
+class ValuationScenarioAssumptions(ApiModel):
     ramp_years: int | None = Field(default=None, ge=1, le=10)
     initial_roe: float | None = Field(default=None, ge=-0.8, le=2)
     payout: float | None = Field(default=None, ge=0, le=1)
@@ -43,7 +43,7 @@ class ValuationCompanyAssumptions(ApiModel):
     name: str = ""
     source: str = "seed-v1"
     updated_at: datetime | None = None
-    scenarios: dict[str, ValuationScenario] = Field(default_factory=dict)
+    scenarios: dict[str, ValuationScenarioAssumptions] = Field(default_factory=dict)
 
 
 class ValuationAssumptionsState(ApiModel):
@@ -56,7 +56,7 @@ class ValuationAssumptionsState(ApiModel):
 
 class ValuationAssumptionsUpsertRequest(ApiModel):
     family: Family = "cash-flow"
-    scenarios: dict[str, ValuationScenario]
+    scenarios: dict[str, ValuationScenarioAssumptions]
     name: str | None = None
     source: str = "manual"
 
@@ -72,8 +72,8 @@ class ValuationAssumptionsHistoryEntry(ApiModel):
 
 
 def _scenario_diff(
-    before: dict[str, ValuationScenario] | None,
-    after: dict[str, ValuationScenario],
+    before: dict[str, ValuationScenarioAssumptions] | None,
+    after: dict[str, ValuationScenarioAssumptions],
 ) -> dict[str, dict[str, Any]]:
     before_dump = {
         name: scenario.model_dump(mode="json", by_alias=True)
@@ -265,5 +265,5 @@ __all__ = [
     "ValuationAssumptionsStore",
     "ValuationAssumptionsUpsertRequest",
     "ValuationCompanyAssumptions",
-    "ValuationScenario",
+    "ValuationScenarioAssumptions",
 ]

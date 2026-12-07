@@ -14,7 +14,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from pydantic_ai import CancellationToken
-from trading_max.infrastructure import SqliteDatabase
+from trading_max.infrastructure import SqliteDatabase, default_migrations_dir
 from trading_max.llm_defaults import (
     OPENAI_COMPLEX_MODEL,
     OPENAI_MIGRATABLE_PROVIDERS,
@@ -49,7 +49,7 @@ from .models import (
     UserProfilePatch,
 )
 
-MIGRATIONS = Path(__file__).resolve().parents[3] / "backend" / "migrations"
+MIGRATIONS = default_migrations_dir()
 DEFAULT_ACCOUNT_LABELS = {"A": "Invest", "B": "Stocks ISA", "C": "CFD"}
 
 
