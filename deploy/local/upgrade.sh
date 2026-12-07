@@ -47,6 +47,10 @@ TARGET_PI_NM_PREEXISTED=1
 TARGET_PI_NM_CREATED=0
 TARGET_PI_NM_STASH_DIR=""
 TARGET_PI_NM_STASHED=0
+TARGET_PI_NM_STASH_SHA256=""
+TARGET_PI_NM_RESTORING=0
+TARGET_PI_NM_RESTORE_TMP_DIR=""
+CURRENT_JOURNAL_PHASE=""
 PREVIOUS_RUNTIME_VERIFIED=0
 PREVIOUS_RUNTIME_SOURCE=""
 PREVIOUS_VERIFIED_COMMIT=""
@@ -261,15 +265,49 @@ rollback_target_pi_cleanup_rel() {
 
 target_pi_nm_stash_pending() {
   if [[ -z "$TARGET_PI_NM_STASH_DIR" ]]; then
-    [[ "$TARGET_PI_NM_STASHED" == "1" ]]
+    [[ "$TARGET_PI_NM_STASHED" == "1" || "$TARGET_PI_NM_RESTORING" == "1" ]]
     return $?
   fi
   if [[ -f "$TARGET_PI_NM_STASH_DIR/restored.ok" && ! -L "$TARGET_PI_NM_STASH_DIR/restored.ok" ]]; then
     return 1
   fi
-  if [[ -e "$TARGET_PI_NM_STASH_DIR/node_modules" || -L "$TARGET_PI_NM_STASH_DIR/node_modules" || "$TARGET_PI_NM_STASHED" == "1" ]]; then
+  if [[ -e "$TARGET_PI_NM_STASH_DIR/node_modules" || -L "$TARGET_PI_NM_STASH_DIR/node_modules" || "$TARGET_PI_NM_STASHED" == "1" || "$TARGET_PI_NM_RESTORING" == "1" ]]; then
     return 0
   fi
+  return 1
+}
+
+cleanup_owned_target_pi_restore_tmp_bash() {
+  if [[ -z "$TARGET_PI_NM_RESTORE_TMP_DIR" ]]; then
+    return 0
+  fi
+  local py fp_lib
+  py="$(resolve_python)"
+  fp_lib="$TMP_WORK_DIR/tm_fp_lib.py"
+  _write_fingerprint_lib "$fp_lib"
+  if "$py" - "$APP_ROOT" "$TARGET_BACKEND_REL" "$TX_ID" "$TARGET_PI_NM_STASH_SHA256" "$TARGET_PI_NM_RESTORE_TMP_DIR" "$TMP_WORK_DIR" <<'PY'
+import sys
+from pathlib import Path
+
+fp_lib_dir = sys.argv[6]
+if fp_lib_dir not in sys.path:
+    sys.path.insert(0, fp_lib_dir)
+import tm_fp_lib
+
+ok = tm_fp_lib.cleanup_owned_target_pi_restore_tmp(
+    Path(sys.argv[1]),
+    sys.argv[2],
+    sys.argv[3],
+    sys.argv[4],
+    sys.argv[5],
+)
+raise SystemExit(0 if ok else 1)
+PY
+  then
+    TARGET_PI_NM_RESTORE_TMP_DIR=""
+    return 0
+  fi
+  warn "Refusing to remove unverified target helper restore temp path: $TARGET_PI_NM_RESTORE_TMP_DIR"
   return 1
 }
 
@@ -314,12 +352,19 @@ PY
   chmod 700 "$stash_dir" || return 1
   TARGET_PI_NM_STASH_DIR="$stash_dir"
   TARGET_PI_NM_STASHED=0
+  TARGET_PI_NM_STASH_SHA256=""
+  TARGET_PI_NM_RESTORING=0
+  TARGET_PI_NM_RESTORE_TMP_DIR=""
   write_journal "building" "" || {
     TARGET_PI_NM_STASH_DIR=""
     return 1
   }
+  local fp_lib="$TMP_WORK_DIR/tm_fp_lib.py"
+  _write_fingerprint_lib "$fp_lib"
   local script_file="$TMP_WORK_DIR/stash-target-helper.py"
   cat >"$script_file" <<'PY'
+from __future__ import annotations
+
 import errno
 import json
 import os
@@ -327,6 +372,11 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+fp_lib_dir = sys.argv[5]
+if fp_lib_dir not in sys.path:
+    sys.path.insert(0, fp_lib_dir)
+import tm_fp_lib
 
 app_root = Path(sys.argv[1]).resolve(strict=True)
 target_backend_rel = sys.argv[2]
@@ -361,6 +411,8 @@ elif src.is_file():
 else:
     raise SystemExit(f"unsupported target helper entry type: {src}")
 
+content_sha256 = tm_fp_lib.compute_entry_digest(src)
+
 stash_item = stash_dir / "node_modules"
 partial_item = stash_dir / ".partial-node_modules"
 manifest_path = stash_dir / "manifest.json"
@@ -391,6 +443,7 @@ def write_manifest() -> None:
                 "backend_rel": target_backend_rel,
                 "rel_path": f"{target_backend_rel}/src/trading_max/synthesis/_pi/node_modules",
                 "kind": kind,
+                "content_sha256": content_sha256,
             },
             indent=2,
         )
@@ -431,6 +484,8 @@ except OSError as exc:
         copy_tree(src, partial_item)
     else:
         shutil.copy2(src, partial_item, follow_symlinks=False)
+    if tm_fp_lib.compute_entry_digest(partial_item) != content_sha256:
+        raise SystemExit(f"stashed target helper copy digest mismatch: {partial_item}")
     os.rename(partial_item, stash_item)
     write_manifest()
     if kind == "dir":
@@ -445,11 +500,26 @@ PY
   if is_macos; then
     macos_flag="1"
   fi
-  if ! run_supervised "stash-target-helper" "$APP_ROOT" "$py" "$script_file" "$APP_ROOT" "$TARGET_BACKEND_REL" "$stash_dir" "$macos_flag"; then
+  if ! run_supervised "stash-target-helper" "$APP_ROOT" "$py" "$script_file" "$APP_ROOT" "$TARGET_BACKEND_REL" "$stash_dir" "$macos_flag" "$TMP_WORK_DIR"; then
     rm -f "$script_file"
     return 1
   fi
   rm -f "$script_file"
+  local stash_sha=""
+  stash_sha="$("$py" - "$stash_dir/manifest.json" <<'PY' 2>/dev/null || true
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+if p.is_file() and not p.is_symlink():
+    data = json.loads(p.read_text(encoding="utf-8"))
+    print(str(data.get("content_sha256") or "").strip())
+PY
+)"
+  if [[ -z "$stash_sha" ]]; then
+    warn "Saved target helper manifest is missing content_sha256: $stash_dir/manifest.json"
+    return 1
+  fi
+  TARGET_PI_NM_STASH_SHA256="$stash_sha"
   TARGET_PI_NM_STASHED=1
   write_journal "building" "" || return 1
   log "Saved preexisting target helper directory to $TARGET_PI_NM_STASH_DIR"
@@ -458,7 +528,7 @@ PY
 
 restore_stashed_target_pi_nm() {
   if [[ -z "$TARGET_PI_NM_STASH_DIR" ]]; then
-    if [[ "$TARGET_PI_NM_STASHED" == "1" ]]; then
+    if [[ "$TARGET_PI_NM_STASHED" == "1" || "$TARGET_PI_NM_RESTORING" == "1" ]]; then
       warn "Journal records stashed target helper directory, but stash path is missing"
       return 1
     fi
@@ -469,21 +539,36 @@ restore_stashed_target_pi_nm() {
     return 1
   fi
   if [[ ! -d "$TARGET_PI_NM_STASH_DIR" ]]; then
-    if [[ "$TARGET_PI_NM_STASHED" == "1" ]]; then
+    if [[ "$TARGET_PI_NM_STASHED" != "1" && "$TARGET_PI_NM_RESTORING" != "1" ]]; then
+      return 0
+    fi
+    if [[ "$TARGET_PI_NM_RESTORING" != "1" || -z "$TARGET_PI_NM_STASH_SHA256" ]]; then
       warn "Saved preexisting target helper directory is missing: $TARGET_PI_NM_STASH_DIR"
       return 1
     fi
+  fi
+  if [[ -d "$TARGET_PI_NM_STASH_DIR" && -f "$TARGET_PI_NM_STASH_DIR/restored.ok" && ! -L "$TARGET_PI_NM_STASH_DIR/restored.ok" ]]; then
+    if [[ -n "$TARGET_PI_NM_RESTORE_TMP_DIR" ]]; then
+      cleanup_owned_target_pi_restore_tmp_bash || true
+    fi
     return 0
   fi
-  if [[ -f "$TARGET_PI_NM_STASH_DIR/restored.ok" && ! -L "$TARGET_PI_NM_STASH_DIR/restored.ok" ]]; then
-    return 0
-  fi
-  local active_backend_rel
+  local active_backend_rel journal_phase py fp_lib macos_flag
   active_backend_rel="$(checkout_backend_rel)"
-  local py
+  journal_phase="${CURRENT_JOURNAL_PHASE:-${RECOVER_PHASE:-rolling_back}}"
   py="$(resolve_python)"
+  fp_lib="$TMP_WORK_DIR/tm_fp_lib.py"
+  _write_fingerprint_lib "$fp_lib"
+  macos_flag="0"
+  if is_macos; then
+    macos_flag="1"
+  fi
   local script_file="$TMP_WORK_DIR/restore-target-helper.py"
+  local result_file="$TMP_WORK_DIR/restore-target-helper-result.json"
+  rm -f "$result_file"
   cat >"$script_file" <<'PY'
+from __future__ import annotations
+
 import errno
 import json
 import os
@@ -492,23 +577,46 @@ import subprocess
 import sys
 from pathlib import Path
 
-app_root = Path(sys.argv[1]).resolve(strict=True)
-active_backend_rel = sys.argv[2]
-target_backend_rel = sys.argv[3]
-stash_dir = Path(sys.argv[4])
-stashed_recorded = sys.argv[5] == "1"
-is_macos_host = sys.argv[6] == "1"
+mode = sys.argv[1]
+app_root = Path(sys.argv[2]).resolve(strict=True)
+git_dir = Path(sys.argv[3]).resolve(strict=True)
+active_backend_rel = sys.argv[4]
+target_backend_rel = sys.argv[5]
+stash_dir = Path(sys.argv[6])
+stashed_recorded = sys.argv[7] == "1"
+restoring_recorded = sys.argv[8] == "1"
+recorded_sha256 = sys.argv[9].strip()
+tx_id = sys.argv[10].strip()
+recorded_restore_tmp_dir = sys.argv[11].strip()
+is_macos_host = sys.argv[12] == "1"
+fp_lib_dir = sys.argv[13]
+result_file = Path(sys.argv[14])
 
-if stash_dir.is_symlink() or not stash_dir.is_dir():
+if fp_lib_dir not in sys.path:
+    sys.path.insert(0, fp_lib_dir)
+import tm_fp_lib
+
+if stash_dir.is_symlink():
     raise SystemExit(1)
 
 restored_marker = stash_dir / "restored.ok"
-if restored_marker.is_file() and not restored_marker.is_symlink():
+if stash_dir.is_dir() and restored_marker.is_file() and not restored_marker.is_symlink():
+    result_file.write_text(
+        json.dumps(
+            {
+                "status": "done",
+                "content_sha256": recorded_sha256,
+                "target_backend_rel": target_backend_rel,
+                "tmp_cleaned": True,
+            }
+        ),
+        encoding="utf-8",
+    )
     raise SystemExit(0)
 
 manifest_path = stash_dir / "manifest.json"
 manifest = {}
-if manifest_path.is_file() and not manifest_path.is_symlink():
+if stash_dir.is_dir() and manifest_path.is_file() and not manifest_path.is_symlink():
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict):
         raise SystemExit(1)
@@ -524,8 +632,14 @@ if target_backend_rel not in {"backend", "hub/backend"}:
 if target_backend_rel == active_backend_rel:
     raise SystemExit(1)
 
+manifest_sha256 = str(manifest.get("content_sha256") or "").strip()
+if recorded_sha256 and manifest_sha256 and recorded_sha256 != manifest_sha256:
+    raise SystemExit("target helper digest mismatch between journal and manifest")
+expected_sha256 = recorded_sha256 or manifest_sha256
+
 stash_item = stash_dir / "node_modules"
 partial_item = stash_dir / ".partial-node_modules"
+parent_parts = Path(target_backend_rel).parts + ("src", "trading_max", "synthesis", "_pi")
 
 
 def fsync_dir(path: Path) -> None:
@@ -539,7 +653,21 @@ def fsync_dir(path: Path) -> None:
         pass
 
 
+def ensure_stash_dir_exists() -> None:
+    if stash_dir.is_symlink():
+        raise SystemExit(f"refusing symlink stash dir: {stash_dir}")
+    if stash_dir.is_dir():
+        return
+    if stash_dir.exists():
+        raise SystemExit(f"invalid non-directory stash path: {stash_dir}")
+    if stash_dir.parent.resolve(strict=True) != git_dir:
+        raise SystemExit(f"refusing to recreate stash dir outside git dir: {stash_dir}")
+    os.mkdir(stash_dir, 0o700)
+    fsync_dir(stash_dir.parent)
+
+
 def mark_restored() -> None:
+    ensure_stash_dir_exists()
     if partial_item.is_symlink() or partial_item.is_file():
         partial_item.unlink()
     elif partial_item.is_dir():
@@ -554,38 +682,77 @@ def mark_restored() -> None:
     fsync_dir(stash_dir)
 
 
-if not (stash_item.exists() or stash_item.is_symlink()):
-    if stashed_recorded:
-        raise SystemExit(f"stashed target helper is missing: {stash_item}")
-    mark_restored()
-    raise SystemExit(0)
-
-parent_parts = Path(target_backend_rel).parts + ("src", "trading_max", "synthesis", "_pi")
-cur = app_root
-for part in parent_parts:
-    cur = cur / part
-    if cur.is_symlink():
-        raise SystemExit(f"unsafe symlink in target helper restore path: {cur}")
-    if cur.exists():
+def validate_existing_parent() -> Path | None:
+    cur = app_root
+    for part in parent_parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise SystemExit(f"unsafe symlink in target helper restore path: {cur}")
+        if not cur.exists():
+            return None
         if not cur.is_dir():
             raise SystemExit(f"non-directory in target helper restore path: {cur}")
         resolved = cur.resolve(strict=True)
         if resolved != cur or app_root not in resolved.parents:
             raise SystemExit(f"target helper restore parent escapes checkout: {cur}")
+    return cur
 
-cur.mkdir(parents=True, exist_ok=True)
-resolved_parent = cur.resolve(strict=True)
-if resolved_parent != cur or app_root not in resolved_parent.parents:
-    raise SystemExit(f"target helper restore parent escapes checkout: {cur}")
 
-dst = cur / "node_modules"
-if dst.is_symlink() or dst.is_file():
-    dst.unlink()
-elif dst.is_dir():
-    resolved_dst = dst.resolve(strict=True)
-    if resolved_dst != dst or app_root not in resolved_dst.parents:
-        raise SystemExit(f"target helper path escapes checkout: {dst}")
-    shutil.rmtree(dst)
+def ensure_safe_parent() -> Path:
+    cur = app_root
+    for part in parent_parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise SystemExit(f"unsafe symlink in target helper restore path: {cur}")
+        if cur.exists():
+            if not cur.is_dir():
+                raise SystemExit(f"non-directory in target helper restore path: {cur}")
+            resolved = cur.resolve(strict=True)
+            if resolved != cur or app_root not in resolved.parents:
+                raise SystemExit(f"target helper restore parent escapes checkout: {cur}")
+    cur.mkdir(parents=True, exist_ok=True)
+    resolved_parent = cur.resolve(strict=True)
+    if resolved_parent != cur or app_root not in resolved_parent.parents:
+        raise SystemExit(f"target helper restore parent escapes checkout: {cur}")
+    return cur
+
+
+def dst_matches_expected(sha_hex: str) -> bool:
+    if not sha_hex:
+        return False
+    cur = validate_existing_parent()
+    if cur is None:
+        return False
+    dst = cur / "node_modules"
+    if not (dst.exists() or dst.is_symlink()):
+        return False
+    if not dst.is_symlink() and dst.is_dir():
+        resolved_dst = dst.resolve(strict=True)
+        if resolved_dst != dst or app_root not in resolved_dst.parents:
+            raise SystemExit(f"target helper path escapes checkout: {dst}")
+    try:
+        return tm_fp_lib.compute_entry_digest(dst) == sha_hex
+    except OSError:
+        return False
+
+
+def remove_existing_dst(dst: Path) -> None:
+    if dst.is_symlink() or dst.is_file():
+        dst.unlink()
+    elif dst.is_dir():
+        resolved_dst = dst.resolve(strict=True)
+        if resolved_dst != dst or app_root not in resolved_dst.parents:
+            raise SystemExit(f"target helper path escapes checkout: {dst}")
+        shutil.rmtree(dst)
+
+
+def remove_stash_item() -> None:
+    if not stash_dir.is_dir():
+        return
+    if stash_item.is_symlink() or stash_item.is_file():
+        stash_item.unlink()
+    elif stash_item.is_dir():
+        shutil.rmtree(stash_item)
 
 
 def copy_tree(src_dir: Path, dst_dir: Path) -> None:
@@ -601,41 +768,264 @@ def copy_tree(src_dir: Path, dst_dir: Path) -> None:
     shutil.copytree(src_dir, dst_dir, symlinks=True)
 
 
-restore_tmp = cur / ".tm-upgrade-restoring-node_modules"
-if restore_tmp.is_symlink() or restore_tmp.is_file():
-    restore_tmp.unlink()
-elif restore_tmp.is_dir():
-    shutil.rmtree(restore_tmp)
+def write_owner_marker(stage_dir: Path, sha_hex: str) -> None:
+    payload = (
+        json.dumps(
+            {
+                "transaction_id": tx_id,
+                "backend_rel": target_backend_rel,
+                "stash_sha256": sha_hex,
+                "dir_name": stage_dir.name,
+            },
+            indent=2,
+        )
+        + "\n"
+    ).encode("utf-8")
+    tmp = stage_dir / f".owner.{os.getpid()}.tmp"
+    with tmp.open("wb") as fh:
+        fh.write(payload)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, stage_dir / ".tm-upgrade-owner.json")
+    fsync_dir(stage_dir)
 
-try:
-    os.rename(stash_item, dst)
-except OSError as exc:
-    if exc.errno != errno.EXDEV:
+
+if mode == "prepare":
+    if restoring_recorded and expected_sha256 and dst_matches_expected(expected_sha256):
+        remove_stash_item()
+        tmp_cleaned = tm_fp_lib.cleanup_owned_target_pi_restore_tmp(
+            app_root,
+            target_backend_rel,
+            tx_id,
+            expected_sha256,
+            recorded_restore_tmp_dir,
+        )
+        mark_restored()
+        result_file.write_text(
+            json.dumps(
+                {
+                    "status": "done",
+                    "content_sha256": expected_sha256,
+                    "target_backend_rel": target_backend_rel,
+                    "tmp_cleaned": tmp_cleaned,
+                }
+            ),
+            encoding="utf-8",
+        )
+        raise SystemExit(0)
+
+    if not stash_dir.is_dir() or not (stash_item.exists() or stash_item.is_symlink()):
+        if stashed_recorded or restoring_recorded:
+            raise SystemExit(f"stashed target helper is missing: {stash_item}")
+        tmp_cleaned = tm_fp_lib.cleanup_owned_target_pi_restore_tmp(
+            app_root,
+            target_backend_rel,
+            tx_id,
+            expected_sha256,
+            recorded_restore_tmp_dir,
+        )
+        mark_restored()
+        result_file.write_text(
+            json.dumps(
+                {
+                    "status": "done",
+                    "content_sha256": "",
+                    "target_backend_rel": target_backend_rel,
+                    "tmp_cleaned": tmp_cleaned,
+                }
+            ),
+            encoding="utf-8",
+        )
+        raise SystemExit(0)
+
+    actual_sha = tm_fp_lib.compute_entry_digest(stash_item)
+    if expected_sha256 and actual_sha != expected_sha256:
+        raise SystemExit(f"stashed target helper digest mismatch: {stash_item}")
+    result_file.write_text(
+        json.dumps(
+            {
+                "status": "ready",
+                "content_sha256": actual_sha,
+                "target_backend_rel": target_backend_rel,
+                "tmp_cleaned": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+    raise SystemExit(0)
+
+if mode == "rename":
+    if not stash_dir.is_dir() or not (stash_item.exists() or stash_item.is_symlink()):
+        raise SystemExit(f"stashed target helper is missing: {stash_item}")
+    tm_fp_lib.cleanup_owned_target_pi_restore_tmp(
+        app_root,
+        target_backend_rel,
+        tx_id,
+        expected_sha256,
+        recorded_restore_tmp_dir,
+    )
+    cur = ensure_safe_parent()
+    dst = cur / "node_modules"
+    remove_existing_dst(dst)
+    try:
+        os.rename(stash_item, dst)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        result_file.write_text(
+            json.dumps({"status": "exdev", "parent_dir": str(cur)}),
+            encoding="utf-8",
+        )
+        raise SystemExit(0)
+    fsync_dir(cur)
+    mark_restored()
+    result_file.write_text(json.dumps({"status": "done"}), encoding="utf-8")
+    raise SystemExit(0)
+
+if mode == "cross_device":
+    if not expected_sha256 or not recorded_restore_tmp_dir or not tx_id:
+        raise SystemExit("missing required cross-device restore metadata")
+    if not stash_dir.is_dir() or not (stash_item.exists() or stash_item.is_symlink()):
+        raise SystemExit(f"stashed target helper is missing: {stash_item}")
+    cur = ensure_safe_parent()
+    stage_dir = Path(recorded_restore_tmp_dir)
+    expected_prefix = f".tm-upgrade-restore-{tx_id}-"
+    if stage_dir.parent.resolve(strict=True) != cur or not stage_dir.name.startswith(expected_prefix):
+        raise SystemExit(f"invalid cross-device restore temp dir: {stage_dir}")
+    os.mkdir(stage_dir, 0o700)
+    write_owner_marker(stage_dir, expected_sha256)
+    fsync_dir(cur)
+    staged_item = stage_dir / "node_modules"
+    dst = cur / "node_modules"
+    try:
+        if stash_item.is_symlink():
+            os.symlink(os.readlink(stash_item), staged_item)
+        elif stash_item.is_dir():
+            copy_tree(stash_item, staged_item)
+        elif stash_item.is_file():
+            shutil.copy2(stash_item, staged_item, follow_symlinks=False)
+        else:
+            raise SystemExit(f"unsupported stashed target helper entry type: {stash_item}")
+        if tm_fp_lib.compute_entry_digest(staged_item) != expected_sha256:
+            raise SystemExit(f"cross-device staged target helper digest mismatch: {staged_item}")
+        remove_existing_dst(dst)
+        os.rename(staged_item, dst)
+        fsync_dir(cur)
+    except BaseException:
+        if not dst_matches_expected(expected_sha256):
+            tm_fp_lib.cleanup_owned_target_pi_restore_tmp(
+                app_root,
+                target_backend_rel,
+                tx_id,
+                expected_sha256,
+                str(stage_dir),
+            )
         raise
-    if stash_item.is_symlink():
-        os.symlink(os.readlink(stash_item), restore_tmp)
-    elif stash_item.is_dir():
-        copy_tree(stash_item, restore_tmp)
-    else:
-        shutil.copy2(stash_item, restore_tmp, follow_symlinks=False)
-    os.rename(restore_tmp, dst)
-    if stash_item.is_dir() and not stash_item.is_symlink():
-        shutil.rmtree(stash_item)
-    else:
-        stash_item.unlink()
+    remove_stash_item()
+    tm_fp_lib.cleanup_owned_target_pi_restore_tmp(
+        app_root,
+        target_backend_rel,
+        tx_id,
+        expected_sha256,
+        str(stage_dir),
+    )
+    mark_restored()
+    result_file.write_text(json.dumps({"status": "done"}), encoding="utf-8")
+    raise SystemExit(0)
 
-fsync_dir(cur)
-mark_restored()
+raise SystemExit(f"unsupported restore target helper mode: {mode}")
 PY
-  local macos_flag="0"
-  if is_macos; then
-    macos_flag="1"
-  fi
-  if ! run_supervised "restore-target-helper" "$APP_ROOT" "$py" "$script_file" "$APP_ROOT" "$active_backend_rel" "$TARGET_BACKEND_REL" "$TARGET_PI_NM_STASH_DIR" "$TARGET_PI_NM_STASHED" "$macos_flag"; then
-    rm -f "$script_file"
+  if ! run_supervised "restore-target-helper-prepare" "$APP_ROOT" "$py" "$script_file" "prepare" \
+    "$APP_ROOT" "$GIT_DIR" "$active_backend_rel" "$TARGET_BACKEND_REL" "$TARGET_PI_NM_STASH_DIR" \
+    "$TARGET_PI_NM_STASHED" "$TARGET_PI_NM_RESTORING" "$TARGET_PI_NM_STASH_SHA256" "$TX_ID" \
+    "$TARGET_PI_NM_RESTORE_TMP_DIR" "$macos_flag" "$TMP_WORK_DIR" "$result_file"; then
+    rm -f "$script_file" "$result_file"
     return 1
   fi
-  rm -f "$script_file"
+  local prep_json prep_status prep_sha prep_rel prep_tmp_cleaned
+  prep_json="$(cat "$result_file")"
+  prep_status="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("status",""))' "$prep_json")"
+  prep_sha="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("content_sha256",""))' "$prep_json")"
+  prep_rel="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_backend_rel",""))' "$prep_json")"
+  prep_tmp_cleaned="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("tmp_cleaned") else "0")' "$prep_json")"
+  if [[ -n "$prep_rel" && -z "$TARGET_BACKEND_REL" ]]; then
+    TARGET_BACKEND_REL="$prep_rel"
+  fi
+  if [[ "$prep_status" == "done" ]]; then
+    if [[ "$prep_tmp_cleaned" == "1" ]]; then
+      TARGET_PI_NM_RESTORE_TMP_DIR=""
+    fi
+    rm -f "$script_file" "$result_file"
+    log "Restored preexisting target helper directory from $TARGET_PI_NM_STASH_DIR"
+    return 0
+  fi
+  if [[ "$prep_status" != "ready" || -z "$prep_sha" ]]; then
+    rm -f "$script_file" "$result_file"
+    return 1
+  fi
+  TARGET_PI_NM_STASH_SHA256="$prep_sha"
+  TARGET_PI_NM_RESTORING=1
+  if ! write_journal "$journal_phase" ""; then
+    rm -f "$script_file" "$result_file"
+    return 1
+  fi
+  rm -f "$result_file"
+  if ! run_supervised "restore-target-helper" "$APP_ROOT" "$py" "$script_file" "rename" \
+    "$APP_ROOT" "$GIT_DIR" "$active_backend_rel" "$prep_rel" "$TARGET_PI_NM_STASH_DIR" \
+    "$TARGET_PI_NM_STASHED" "$TARGET_PI_NM_RESTORING" "$TARGET_PI_NM_STASH_SHA256" "$TX_ID" \
+    "$TARGET_PI_NM_RESTORE_TMP_DIR" "$macos_flag" "$TMP_WORK_DIR" "$result_file"; then
+    rm -f "$script_file" "$result_file"
+    return 1
+  fi
+  local rename_json rename_status parent_dir
+  rename_json="$(cat "$result_file")"
+  rename_status="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("status",""))' "$rename_json")"
+  if [[ "$rename_status" == "done" ]]; then
+    TARGET_PI_NM_RESTORE_TMP_DIR=""
+    rm -f "$script_file" "$result_file"
+    log "Restored preexisting target helper directory from $TARGET_PI_NM_STASH_DIR"
+    return 0
+  fi
+  if [[ "$rename_status" != "exdev" ]]; then
+    rm -f "$script_file" "$result_file"
+    return 1
+  fi
+  parent_dir="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("parent_dir",""))' "$rename_json")"
+  local stage_dir=""
+  stage_dir="$("$py" - "$parent_dir" "$TX_ID" <<'PY'
+import secrets
+import sys
+from pathlib import Path
+
+parent = Path(sys.argv[1])
+tx_id = sys.argv[2]
+for _ in range(64):
+    cand = parent / f".tm-upgrade-restore-{tx_id}-{secrets.token_hex(8)}"
+    if not (cand.exists() or cand.is_symlink()):
+        print(str(cand))
+        raise SystemExit(0)
+raise SystemExit("failed to allocate unique cross-device restore temp dir")
+PY
+)" || {
+    rm -f "$script_file" "$result_file"
+    return 1
+  }
+  TARGET_PI_NM_RESTORE_TMP_DIR="$stage_dir"
+  if ! write_journal "$journal_phase" ""; then
+    rm -f "$script_file" "$result_file"
+    return 1
+  fi
+  rm -f "$result_file"
+  if ! run_supervised "restore-target-helper-cross-device" "$APP_ROOT" "$py" "$script_file" "cross_device" \
+    "$APP_ROOT" "$GIT_DIR" "$active_backend_rel" "$prep_rel" "$TARGET_PI_NM_STASH_DIR" \
+    "$TARGET_PI_NM_STASHED" "$TARGET_PI_NM_RESTORING" "$TARGET_PI_NM_STASH_SHA256" "$TX_ID" \
+    "$TARGET_PI_NM_RESTORE_TMP_DIR" "$macos_flag" "$TMP_WORK_DIR" "$result_file"; then
+    rm -f "$script_file" "$result_file"
+    return 1
+  fi
+  TARGET_PI_NM_RESTORE_TMP_DIR=""
+  rm -f "$script_file" "$result_file"
   log "Restored preexisting target helper directory from $TARGET_PI_NM_STASH_DIR"
   return 0
 }
@@ -1656,6 +2046,11 @@ write_journal() {
   local py
   py="$(resolve_python)"
   local active_pgids_file="${TMP_WORK_DIR:+$TMP_WORK_DIR/active-pgids.json}"
+  local state_journal_arg="$STATE_JOURNAL_FILE"
+  if [[ "$phase" == "restoring" && ! -d "$STATE_ROOT" ]]; then
+    state_journal_arg=""
+  fi
+  local py_rc=0
   "$py" - "$phase" "$last_error" "$TX_ID" "$TX_TOKEN" "$TX_STARTED_EPOCH" \
     "$APP_ROOT" "$STATE_ROOT" "$MODE" "$LOADED_SERVICES" "$SAVED_PLISTS_DIR" \
     "$PREVIOUS_COMMIT" "$PREVIOUS_BRANCH" "$PREVIOUS_TAG" "$PREVIOUS_LABEL" "$CURRENT_VERSION" \
@@ -1663,13 +2058,14 @@ write_journal() {
     "$SAVED_RUNTIME_DIR" "$SAVED_RUNTIME_COMPLETE" "$SETUP_ENTERED" "$SETUP_SUCCEEDED" \
     "$CANDIDATE_WRITERS_STARTED" "$FOREGROUND_WAS_RUNNING" "$QUIESCENT_FINGERPRINT_FILE" \
     "$PREVIOUS_MIGRATIONS_FILE" "$ACTIVE_SUBPROCESSES_JSON" \
-    "$CHECKOUT_JOURNAL_FILE" "$STATE_JOURNAL_FILE" \
+    "$CHECKOUT_JOURNAL_FILE" "$state_journal_arg" \
     "$QUIESCENT_FINGERPRINT_SHA256" "$ONLINE_FINGERPRINT_FILE" "$ONLINE_FINGERPRINT_SHA256" \
     "$RESTORE_SWAP_JSON" "$LAST_RESTORED_SWAP_ID" "$active_pgids_file" \
     "$PREVIOUS_BACKEND_REL" "$TARGET_BACKEND_REL" "$PREVIOUS_PI_NM_SAVED" "$PREVIOUS_RUNTIME_VERIFIED" \
     "$TARGET_PI_NM_PREEXISTED" "$TARGET_PI_NM_CREATED" "$PREVIOUS_RUNTIME_SOURCE" \
     "$PREVIOUS_VERIFIED_COMMIT" "$PREVIOUS_VERIFIED_WEB_BUILD_ID" \
-    "$TARGET_PI_NM_STASH_DIR" "$TARGET_PI_NM_STASHED" <<'PY'
+    "$TARGET_PI_NM_STASH_DIR" "$TARGET_PI_NM_STASHED" \
+    "$TARGET_PI_NM_STASH_SHA256" "$TARGET_PI_NM_RESTORING" "$TARGET_PI_NM_RESTORE_TMP_DIR" <<'PY' || py_rc=$?
 from __future__ import annotations
 
 import json
@@ -1727,7 +2123,10 @@ from pathlib import Path
     prev_verified_web_build_id,
     target_pi_nm_stash_dir,
     target_pi_nm_stashed,
-) = sys.argv[1:49]
+    target_pi_nm_stash_sha256,
+    target_pi_nm_restoring,
+    target_pi_nm_restore_tmp_dir,
+) = sys.argv[1:52]
 
 try:
     active_subprocesses = json.loads(active_subprocesses_json or "[]")
@@ -1790,6 +2189,9 @@ payload = {
     "target_pi_nm_created": target_pi_nm_created == "1",
     "target_pi_nm_stash_dir": target_pi_nm_stash_dir,
     "target_pi_nm_stashed": target_pi_nm_stashed == "1",
+    "target_pi_nm_stash_sha256": target_pi_nm_stash_sha256 or "",
+    "target_pi_nm_restoring": target_pi_nm_restoring == "1",
+    "target_pi_nm_restore_tmp_dir": target_pi_nm_restore_tmp_dir or "",
     "previous_runtime_verified": prev_runtime_verified == "1",
     "previous_runtime_source": prev_runtime_source or None,
     "previous_verified_commit": prev_verified_commit or None,
@@ -1829,6 +2231,11 @@ for dest_str in (checkout_journal, state_journal):
     except OSError:
         pass
 PY
+  if [[ "$py_rc" -ne 0 ]]; then
+    return "$py_rc"
+  fi
+  CURRENT_JOURNAL_PHASE="$phase"
+  return 0
 }
 
 cleanup_transaction_artifacts() {
@@ -1845,11 +2252,16 @@ cleanup_transaction_artifacts() {
       SAVED_PLISTS_DIR=""
     fi
   fi
+  if [[ -n "$TARGET_PI_NM_RESTORE_TMP_DIR" ]]; then
+    cleanup_owned_target_pi_restore_tmp_bash || true
+  fi
   if [[ -n "$TARGET_PI_NM_STASH_DIR" && ! -L "$TARGET_PI_NM_STASH_DIR" && -d "$TARGET_PI_NM_STASH_DIR" ]]; then
     rm -rf "$TARGET_PI_NM_STASH_DIR" || warn "Failed to remove temporary target helper backup $TARGET_PI_NM_STASH_DIR (re-run --recover to retry cleanup)"
     if [[ ! -e "$TARGET_PI_NM_STASH_DIR" ]]; then
       TARGET_PI_NM_STASH_DIR=""
       TARGET_PI_NM_STASHED=0
+      TARGET_PI_NM_STASH_SHA256=""
+      TARGET_PI_NM_RESTORING=0
     fi
   fi
   if [[ -n "$QUIESCENT_FINGERPRINT_FILE" && -f "$QUIESCENT_FINGERPRINT_FILE" ]]; then
@@ -1868,6 +2280,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -1878,6 +2292,7 @@ from pathlib import Path
 SQLITE_MAGIC = b"SQLite format 3\x00"
 SQLITE_SUFFIXES = {".db", ".sqlite", ".sqlite3"}
 CHUNK_SIZE = 65536
+INTERRUPTED_JOURNAL_TMP_RE = re.compile(r"^\.upgrade-journal\.json\.[1-9][0-9]*\.tmp\Z")
 
 TRANSIENT_REL_PATHS = {
     Path("runtime/start.pid"),
@@ -1905,13 +2320,20 @@ def is_transient(rel_path: Path) -> bool:
         return True
     if len(rel_path.parts) >= 2 and rel_path.parts[0] == "runtime" and rel_path.parts[1] == ".start.init.lock":
         return True
-    if (
-        rel_path.parent == Path("runtime")
-        and rel_path.name.startswith(".upgrade-journal.json.")
-        and rel_path.name.endswith(".tmp")
-    ):
-        return True
     return False
+
+
+def is_interrupted_journal_tmp(root_dir: Path, rel_path: Path) -> bool:
+    if len(rel_path.parts) != 2 or rel_path.parts[0] != "runtime":
+        return False
+    if INTERRUPTED_JOURNAL_TMP_RE.match(rel_path.name) is None:
+        return False
+    try:
+        parent_st = os.lstat(root_dir / "runtime")
+        st = os.lstat(root_dir / rel_path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(parent_st.st_mode) and stat.S_ISREG(st.st_mode)
 
 
 def is_ephemeral_for_fingerprint(rel_path: Path) -> bool:
@@ -1960,6 +2382,121 @@ def _feed_bytes(h: hashlib._Hash, tag: bytes, data: bytes) -> None:
         mv = memoryview(data)
         for off in range(0, len(mv), CHUNK_SIZE):
             h.update(mv[off : off + CHUNK_SIZE])
+
+
+def compute_entry_digest(root: Path) -> str:
+    h = hashlib.sha256()
+    st = os.lstat(root)
+    if stat.S_ISLNK(st.st_mode):
+        _feed_bytes(h, b"RL", os.fsencode(os.readlink(root)))
+        return h.hexdigest()
+    if stat.S_ISREG(st.st_mode):
+        _feed_bytes(h, b"RF", f"{st.st_size}:{sha256_file(root)}".encode("ascii"))
+        return h.hexdigest()
+    if not stat.S_ISDIR(st.st_mode):
+        raise SystemExit(f"unsupported target helper entry type: {root}")
+    _feed_bytes(h, b"RD", b"")
+    for r_str, dirnames, filenames in os.walk(root, topdown=True, followlinks=False, onerror=raise_walk_error):
+        rp = Path(r_str)
+        dirnames.sort()
+        filenames.sort()
+        real_dirs: list[str] = []
+        for dn in dirnames:
+            dp = rp / dn
+            rel_bytes = os.fsencode(dp.relative_to(root).as_posix())
+            dst_st = os.lstat(dp)
+            if stat.S_ISLNK(dst_st.st_mode):
+                _feed_bytes(h, b"L", rel_bytes)
+                _feed_bytes(h, b"T", os.fsencode(os.readlink(dp)))
+            elif stat.S_ISDIR(dst_st.st_mode):
+                _feed_bytes(h, b"D", rel_bytes)
+                real_dirs.append(dn)
+            else:
+                _feed_bytes(h, b"O", rel_bytes)
+                _feed_bytes(h, b"M", str(stat.S_IFMT(dst_st.st_mode)).encode("ascii"))
+        dirnames[:] = real_dirs
+        for fn in filenames:
+            fp = rp / fn
+            rel_bytes = os.fsencode(fp.relative_to(root).as_posix())
+            fst = os.lstat(fp)
+            if stat.S_ISLNK(fst.st_mode):
+                _feed_bytes(h, b"L", rel_bytes)
+                _feed_bytes(h, b"T", os.fsencode(os.readlink(fp)))
+            elif stat.S_ISREG(fst.st_mode):
+                _feed_bytes(h, b"F", rel_bytes)
+                _feed_bytes(h, b"H", f"{fst.st_size}:{sha256_file(fp)}".encode("ascii"))
+            else:
+                _feed_bytes(h, b"O", rel_bytes)
+                _feed_bytes(h, b"M", str(stat.S_IFMT(fst.st_mode)).encode("ascii"))
+    return h.hexdigest()
+
+
+def cleanup_owned_target_pi_restore_tmp(
+    app_root: Path,
+    target_backend_rel: str,
+    tx_id: str,
+    expected_sha256: str,
+    recorded_tmp_dir: str,
+) -> bool:
+    if not recorded_tmp_dir:
+        return True
+    tmp_path = Path(recorded_tmp_dir)
+    if not (tmp_path.exists() or tmp_path.is_symlink()):
+        return True
+    if not tx_id or target_backend_rel not in {"backend", "hub/backend"}:
+        return False
+    try:
+        resolved_root = app_root.resolve(strict=True)
+    except OSError:
+        return False
+    parent_parts = Path(target_backend_rel).parts + ("src", "trading_max", "synthesis", "_pi")
+    cur = resolved_root
+    for part in parent_parts:
+        cur = cur / part
+        if cur.is_symlink() or not cur.is_dir():
+            return False
+        resolved_cur = cur.resolve(strict=True)
+        if resolved_cur != cur or resolved_root not in resolved_cur.parents:
+            return False
+    if tmp_path.is_symlink() or not tmp_path.is_dir():
+        return False
+    try:
+        if tmp_path.parent.resolve(strict=True) != cur:
+            return False
+        resolved_tmp = tmp_path.resolve(strict=True)
+    except OSError:
+        return False
+    if resolved_tmp != cur / tmp_path.name or resolved_root not in resolved_tmp.parents:
+        return False
+    if not tmp_path.name.startswith(f".tm-upgrade-restore-{tx_id}-"):
+        return False
+    owner_path = resolved_tmp / ".tm-upgrade-owner.json"
+    if owner_path.is_symlink() or not owner_path.is_file():
+        return False
+    try:
+        owner = json.loads(owner_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(owner, dict):
+        return False
+    if owner.get("transaction_id") != tx_id:
+        return False
+    if owner.get("backend_rel") != target_backend_rel:
+        return False
+    if owner.get("dir_name") != tmp_path.name:
+        return False
+    if expected_sha256 and owner.get("stash_sha256") != expected_sha256:
+        return False
+    shutil.rmtree(resolved_tmp)
+    try:
+        dfd = os.open(cur, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+    return True
 
 
 def _feed_cell(h: hashlib._Hash, val: object) -> None:
@@ -6446,6 +6983,8 @@ for rel_file, expected_sha in base_files.items():
 
 for rel_file in current_files:
     if rel_file not in base_files:
+        if tm_fp_lib.is_interrupted_journal_tmp(state_root, Path(rel_file)):
+            continue
         raise SystemExit(f"unexpected persistent file added during failed upgrade: {rel_file}")
 
 latest_path = state_root / "latest.json"
@@ -7045,10 +7584,14 @@ if not cj_active and not sj_active:
         j_app = Path(str(doc.get("app_root") or "")).expanduser().resolve(strict=False) if doc.get("app_root") else None
         j_sr = Path(str(doc.get("state_root") or "")).expanduser().resolve(strict=False) if doc.get("state_root") else None
         if j_app == app_root and j_sr == state_root:
-            for key in ("saved_runtime_dir", "saved_plists_dir", "target_pi_nm_stash_dir", "quiescent_fingerprint_file", "online_fingerprint_file"):
+            for key in ("saved_runtime_dir", "saved_plists_dir", "target_pi_nm_stash_dir", "target_pi_nm_restore_tmp_dir", "quiescent_fingerprint_file", "online_fingerprint_file"):
                 val = str(doc.get(key) or "").strip()
                 if val and Path(val).exists():
                     leftover[key] = val
+                    if key == "target_pi_nm_restore_tmp_dir":
+                        leftover["transaction_id"] = str(doc.get("transaction_id") or "").strip()
+                        leftover["target_backend_rel"] = str(doc.get("target_backend_rel") or "").strip()
+                        leftover["target_pi_nm_stash_sha256"] = str(doc.get("target_pi_nm_stash_sha256") or "").strip()
     print(json.dumps({"none": True, "leftover": leftover}))
     raise SystemExit(0)
 
@@ -7104,7 +7647,7 @@ if counterpart is not None and counterpart.get("phase") in TERMINAL:
     merged_term = dict(counterpart)
     merged_term["pending_terminal"] = pending_terminal
     merged_term["diverged"] = False
-    for key in ("saved_runtime_dir", "saved_plists_dir", "target_pi_nm_stash_dir", "quiescent_fingerprint_file", "online_fingerprint_file"):
+    for key in ("saved_runtime_dir", "saved_plists_dir", "target_pi_nm_stash_dir", "target_pi_nm_restore_tmp_dir", "quiescent_fingerprint_file", "online_fingerprint_file"):
         if not merged_term.get(key) and primary.get(key):
             merged_term[key] = primary[key]
     print(json.dumps({"none": False, "data": merged_term}))
@@ -7174,6 +7717,24 @@ target_pi_preexisted = not (bool(docs) and all(d.get("target_pi_nm_preexisted") 
 merged["target_pi_nm_preexisted"] = target_pi_preexisted
 merged["target_pi_nm_created"] = (not target_pi_preexisted) and any(d.get("target_pi_nm_created") is True for d in docs)
 merged["target_pi_nm_stashed"] = any(d.get("target_pi_nm_stashed") is True for d in docs)
+stash_shas = {
+    str(d.get("target_pi_nm_stash_sha256") or "").strip()
+    for d in docs
+    if str(d.get("target_pi_nm_stash_sha256") or "").strip()
+}
+if len(stash_shas) > 1:
+    raise SystemExit(f"journal mismatch on target_pi_nm_stash_sha256: {sorted(stash_shas)}")
+merged["target_pi_nm_stash_sha256"] = next(iter(stash_shas)) if stash_shas else ""
+merged["target_pi_nm_restoring"] = any(d.get("target_pi_nm_restoring") is True for d in docs)
+restore_tmp_candidates = [
+    str(d.get("target_pi_nm_restore_tmp_dir") or "").strip()
+    for d in docs
+    if str(d.get("target_pi_nm_restore_tmp_dir") or "").strip()
+]
+merged["target_pi_nm_restore_tmp_dir"] = next(
+    (p for p in restore_tmp_candidates if Path(p).exists() or Path(p).is_symlink()),
+    restore_tmp_candidates[0] if restore_tmp_candidates else "",
+)
 verified_sources = {str(d.get("previous_runtime_source") or "").strip() for d in docs}
 verified_commits = {str(d.get("previous_verified_commit") or "").strip() for d in docs}
 verified_bids = {str(d.get("previous_verified_web_build_id") or "").strip() for d in docs}
@@ -7238,6 +7799,9 @@ PY
   TARGET_PI_NM_CREATED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("target_pi_nm_created") is True else "0")' "$parsed")"
   TARGET_PI_NM_STASH_DIR="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_pi_nm_stash_dir") or "")' "$parsed")"
   TARGET_PI_NM_STASHED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("target_pi_nm_stashed") is True else "0")' "$parsed")"
+  TARGET_PI_NM_STASH_SHA256="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_pi_nm_stash_sha256") or "")' "$parsed")"
+  TARGET_PI_NM_RESTORING="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("target_pi_nm_restoring") is True else "0")' "$parsed")"
+  TARGET_PI_NM_RESTORE_TMP_DIR="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_pi_nm_restore_tmp_dir") or "")' "$parsed")"
   PREVIOUS_RUNTIME_VERIFIED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("previous_runtime_verified") else "0")' "$parsed")"
   PREVIOUS_RUNTIME_SOURCE="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("previous_runtime_source") or "")' "$parsed")"
   PREVIOUS_VERIFIED_COMMIT="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("previous_verified_commit") or "")' "$parsed")"
@@ -7257,6 +7821,7 @@ PY
   LAST_RESTORED_SWAP_ID="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("last_restored_swap_id") or "")' "$parsed")"
   PENDING_TERMINAL_PHASE="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("pending_terminal") or "")' "$parsed")"
   RECOVER_PHASE="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("phase",""))' "$parsed")"
+  CURRENT_JOURNAL_PHASE="$RECOVER_PHASE"
   return 0
 }
 
@@ -7271,6 +7836,10 @@ recover_from_journal() {
       SAVED_RUNTIME_DIR="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("saved_runtime_dir",""))' "$LEFTOVER_CLEANUP_JSON")"
       SAVED_PLISTS_DIR="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("saved_plists_dir",""))' "$LEFTOVER_CLEANUP_JSON")"
       TARGET_PI_NM_STASH_DIR="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_pi_nm_stash_dir",""))' "$LEFTOVER_CLEANUP_JSON")"
+      TARGET_PI_NM_RESTORE_TMP_DIR="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_pi_nm_restore_tmp_dir",""))' "$LEFTOVER_CLEANUP_JSON")"
+      TX_ID="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("transaction_id",""))' "$LEFTOVER_CLEANUP_JSON")"
+      TARGET_BACKEND_REL="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_backend_rel",""))' "$LEFTOVER_CLEANUP_JSON")"
+      TARGET_PI_NM_STASH_SHA256="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_pi_nm_stash_sha256",""))' "$LEFTOVER_CLEANUP_JSON")"
       QUIESCENT_FINGERPRINT_FILE="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("quiescent_fingerprint_file",""))' "$LEFTOVER_CLEANUP_JSON")"
       ONLINE_FINGERPRINT_FILE="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("online_fingerprint_file",""))' "$LEFTOVER_CLEANUP_JSON")"
       cleanup_transaction_artifacts
@@ -8352,6 +8921,9 @@ PY
   TARGET_PI_NM_CREATED=0
   TARGET_PI_NM_STASH_DIR=""
   TARGET_PI_NM_STASHED=0
+  TARGET_PI_NM_STASH_SHA256=""
+  TARGET_PI_NM_RESTORING=0
+  TARGET_PI_NM_RESTORE_TMP_DIR=""
   if [[ -n "$TARGET_BACKEND_REL" && "$TARGET_BACKEND_REL" != "$PREVIOUS_BACKEND_REL" ]]; then
     if [[ ! -e "$APP_ROOT/${TARGET_BACKEND_REL}/src/trading_max/synthesis/_pi/node_modules" && ! -L "$APP_ROOT/${TARGET_BACKEND_REL}/src/trading_max/synthesis/_pi/node_modules" ]]; then
       TARGET_PI_NM_PREEXISTED=0

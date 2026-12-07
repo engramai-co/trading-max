@@ -8244,19 +8244,811 @@ def test_bridge_cross_layout_real_offline_npm_ci_preserves_preexisting_target_he
         exclude_file.write_text(exclude_orig, encoding="utf-8")
 
 
-def test_state_scan_treats_interrupted_journal_writes_as_transient() -> None:
+def test_state_scan_treats_interrupted_journal_writes_as_transient(tmp_path: Path) -> None:
     script = (ROOT / "deploy/local/upgrade.sh").read_text(encoding="utf-8")
-    match = re.search(
+    transient_match = re.search(
         r"^def is_transient\(rel_path: Path\) -> bool:\n(?:    .*\n|\n)+", script, re.M
     )
-    assert match is not None
-    namespace: dict[str, object] = {"Path": Path}
+    assert transient_match is not None
+    interrupted_match = re.search(
+        r"^def is_interrupted_journal_tmp\(root_dir: Path, rel_path: Path\) -> bool:\n(?:    .*\n|\n)+",
+        script,
+        re.M,
+    )
+    assert interrupted_match is not None
     constants = re.search(r"^TRANSIENT_REL_PATHS = \{\n(?:    .*\n)+\}\n", script, re.M)
     assert constants is not None
-    exec(constants.group(0) + match.group(0), namespace)  # noqa: S102
+    pattern = re.search(r"^INTERRUPTED_JOURNAL_TMP_RE = .*\n", script, re.M)
+    assert pattern is not None
+    namespace: dict[str, object] = {"Path": Path, "os": os, "re": re, "stat": stat}
+    source = (
+        pattern.group(0)
+        + constants.group(0)
+        + transient_match.group(0)
+        + interrupted_match.group(0)
+    )
+    exec(source, namespace)  # noqa: S102
     is_transient = namespace["is_transient"]
-    assert is_transient(Path("runtime/.upgrade-journal.json.20048.tmp"))
+    is_interrupted_journal_tmp = namespace["is_interrupted_journal_tmp"]
+
     assert is_transient(Path("runtime/upgrade-journal.json"))
+    assert not is_transient(Path("runtime/.upgrade-journal.json.20048.tmp"))
+    assert not is_transient(Path("runtime/.upgrade-journal.json.user-note.tmp"))
+    assert not is_transient(Path("runtime/.upgrade-journal.json.987654.tmp"))
     assert not is_transient(Path("runtime/.upgrade-journal.json.20048.tmp.bak"))
     assert not is_transient(Path("data/.upgrade-journal.json.20048.tmp"))
     assert not is_transient(Path("runtime/other.tmp"))
+
+    runtime_dir = tmp_path / "runtime"
+    data_dir = tmp_path / "data"
+    runtime_dir.mkdir()
+    data_dir.mkdir()
+    for rel in (
+        "runtime/.upgrade-journal.json.20048.tmp",
+        "runtime/.upgrade-journal.json.1.tmp",
+        "runtime/.upgrade-journal.json.0.tmp",
+        "runtime/.upgrade-journal.json.0123.tmp",
+        "runtime/.upgrade-journal.json.user-note.tmp",
+        "runtime/.upgrade-journal.json.20048.tmp.bak",
+        "data/.upgrade-journal.json.20048.tmp",
+        "runtime/other.tmp",
+    ):
+        (tmp_path / rel).write_text("synthetic\n", encoding="utf-8")
+    numeric_dir = runtime_dir / ".upgrade-journal.json.987654.tmp"
+    numeric_dir.mkdir()
+    (numeric_dir / "keep.txt").write_text("keep\n", encoding="utf-8")
+    link_target = runtime_dir / "link-target.txt"
+    link_target.write_text("target\n", encoding="utf-8")
+    (runtime_dir / ".upgrade-journal.json.20049.tmp").symlink_to(link_target)
+
+    assert is_interrupted_journal_tmp(tmp_path, Path("runtime/.upgrade-journal.json.20048.tmp"))
+    assert is_interrupted_journal_tmp(tmp_path, Path("runtime/.upgrade-journal.json.1.tmp"))
+    assert not is_interrupted_journal_tmp(tmp_path, Path("runtime/.upgrade-journal.json.0.tmp"))
+    assert not is_interrupted_journal_tmp(tmp_path, Path("runtime/.upgrade-journal.json.0123.tmp"))
+    assert not is_interrupted_journal_tmp(
+        tmp_path, Path("runtime/.upgrade-journal.json.user-note.tmp")
+    )
+    assert not is_interrupted_journal_tmp(
+        tmp_path, Path("runtime/.upgrade-journal.json.20048.tmp.bak")
+    )
+    assert not is_interrupted_journal_tmp(tmp_path, Path("data/.upgrade-journal.json.20048.tmp"))
+    assert not is_interrupted_journal_tmp(tmp_path, Path("runtime/other.tmp"))
+    assert not is_interrupted_journal_tmp(
+        tmp_path, Path("runtime/.upgrade-journal.json.987654.tmp")
+    )
+    assert not is_interrupted_journal_tmp(
+        tmp_path, Path("runtime/.upgrade-journal.json.987654.tmp/keep.txt")
+    )
+    assert not is_interrupted_journal_tmp(tmp_path, Path("runtime/.upgrade-journal.json.20049.tmp"))
+
+
+def test_bridge_journal_tmp_backup_restore_and_failed_upgrade_scope(upgrade_env: dict) -> None:
+    """Backup and --restore-backup preserve PID/non-PID/dir runtime entries, while failed-upgrade checks only exempt new regular PID journal temp files."""
+    checkout = upgrade_env["checkout"]
+    state_root = upgrade_env["state_root"]
+    bin_dir = upgrade_env["bin_dir"]
+    tmp_path = upgrade_env["tmp_path"]
+    env = upgrade_env["env"]
+    upgrade = str(checkout / "deploy/local/upgrade.sh")
+
+    runtime_dir = state_root / "runtime"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    pid_file = runtime_dir / ".upgrade-journal.json.12345.tmp"
+    non_pid_file = runtime_dir / ".upgrade-journal.json.user-note.tmp"
+    numeric_dir_keep = runtime_dir / ".upgrade-journal.json.987654.tmp" / "keep.txt"
+    control_file = runtime_dir / "control-note.txt"
+    pid_file.write_text("preexisting-pid-tmp\n", encoding="utf-8")
+    non_pid_file.write_text("preexisting-user-note\n", encoding="utf-8")
+    numeric_dir_keep.parent.mkdir(parents=True, exist_ok=True)
+    numeric_dir_keep.write_text("preexisting-numeric-dir-keep\n", encoding="utf-8")
+    control_file.write_text("control-value\n", encoding="utf-8")
+
+    up_res = subprocess.run(
+        ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.17"],
+        cwd=checkout,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=90,
+    )
+    assert up_res.returncode == 0, up_res.stdout + up_res.stderr
+    j_ok = json.loads(
+        (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+    )
+    assert j_ok["phase"] == "completed"
+    backup_dir = Path(j_ok["backup_dir"])
+    assert (backup_dir / "runtime/.upgrade-journal.json.12345.tmp").read_text(
+        encoding="utf-8"
+    ) == "preexisting-pid-tmp\n"
+    assert (backup_dir / "runtime/.upgrade-journal.json.user-note.tmp").read_text(
+        encoding="utf-8"
+    ) == "preexisting-user-note\n"
+    assert (backup_dir / "runtime/.upgrade-journal.json.987654.tmp/keep.txt").read_text(
+        encoding="utf-8"
+    ) == "preexisting-numeric-dir-keep\n"
+    assert (backup_dir / "runtime/control-note.txt").read_text(
+        encoding="utf-8"
+    ) == "control-value\n"
+
+    pid_file.unlink()
+    non_pid_file.write_text("mutated\n", encoding="utf-8")
+    shutil.rmtree(numeric_dir_keep.parent)
+    control_file.unlink()
+
+    restore_res = subprocess.run(
+        [
+            "/bin/bash",
+            upgrade,
+            "--state-root",
+            str(state_root),
+            "--restore-backup",
+            str(backup_dir),
+        ],
+        cwd=checkout,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=90,
+    )
+    assert restore_res.returncode == 0, restore_res.stdout + restore_res.stderr
+    assert pid_file.read_text(encoding="utf-8") == "preexisting-pid-tmp\n"
+    assert non_pid_file.read_text(encoding="utf-8") == "preexisting-user-note\n"
+    assert numeric_dir_keep.read_text(encoding="utf-8") == "preexisting-numeric-dir-keep\n"
+    assert control_file.read_text(encoding="utf-8") == "control-value\n"
+
+    _git("checkout", "--detach", "refs/tags/v1.97.16", cwd=checkout)
+    subprocess.run(
+        [str(bin_dir / "npm"), "--prefix", "apps/web", "run", "build"],
+        cwd=checkout,
+        env=env,
+        check=True,
+        timeout=30,
+    )
+    head_16 = _git("rev-parse", "HEAD", cwd=checkout)
+    (checkout / ".build-info.json").write_text(
+        json.dumps(
+            {
+                "version": "1.97.16",
+                "git_commit": head_16,
+                "web_build_id": "synthetic-1.97.16",
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    npm_path = bin_dir / "npm"
+    orig_npm = npm_path.read_text(encoding="utf-8")
+    pause_build = tmp_path / "J_TMP_PAUSE_BUILD"
+    build_paused = tmp_path / "J_TMP_BUILD_PAUSED"
+    patched_npm = orig_npm.replace(
+        "if 'build' in args:\n",
+        "if 'build' in args:\n"
+        f"    if Path({str(pause_build)!r}).exists():\n"
+        f"        Path({str(build_paused)!r}).write_text(str(__import__('os').getpid()), encoding='utf-8')\n"
+        "        __import__('time').sleep(60)\n",
+        1,
+    )
+    assert patched_npm != orig_npm
+
+    def interrupt_in_build() -> None:
+        pause_build.write_text("1", encoding="utf-8")
+        build_paused.unlink(missing_ok=True)
+        proc = subprocess.Popen(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.17"],
+            cwd=checkout,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        paused_pid: int | None = None
+        try:
+            deadline = time.monotonic() + 45.0
+            while time.monotonic() < deadline and not build_paused.is_file():
+                assert proc.poll() is None, "upgrade exited before pausing in web build"
+                time.sleep(0.1)
+            assert build_paused.is_file()
+            paused_pid = int(build_paused.read_text(encoding="utf-8").strip())
+            os.kill(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=15)
+        finally:
+            if proc.poll() is None:
+                _stop_pid_tree(proc.pid)
+        pause_build.unlink(missing_ok=True)
+        build_paused.unlink(missing_ok=True)
+        if paused_pid is not None:
+            reap_deadline = time.monotonic() + 10.0
+            while time.monotonic() < reap_deadline:
+                try:
+                    os.kill(paused_pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.1)
+        time.sleep(0.2)
+
+    try:
+        npm_path.write_text(patched_npm, encoding="utf-8")
+
+        interrupt_in_build()
+        new_pid_tmp = runtime_dir / ".upgrade-journal.json.20048.tmp"
+        new_pid_tmp.write_text('{"partial": true}\n', encoding="utf-8")
+        rec_pid = subprocess.run(
+            ["/bin/bash", upgrade, "--recover"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=90,
+        )
+        assert rec_pid.returncode == 0, rec_pid.stdout + rec_pid.stderr
+        j_pid = json.loads(
+            (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+        )
+        assert j_pid["phase"] == "rolled_back"
+        new_pid_tmp.unlink(missing_ok=True)
+
+        interrupt_in_build()
+        new_non_pid = runtime_dir / ".upgrade-journal.json.user-extra.tmp"
+        new_non_pid.write_text("user-added\n", encoding="utf-8")
+        rec_non_pid = subprocess.run(
+            ["/bin/bash", upgrade, "--recover"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=90,
+        )
+        assert rec_non_pid.returncode != 0
+        assert "unexpected persistent file added during failed upgrade" in (
+            rec_non_pid.stdout + rec_non_pid.stderr
+        )
+        j_non_pid = json.loads(
+            (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+        )
+        assert j_non_pid["phase"] == "stopped_incompatible"
+        res_clean_1 = subprocess.run(
+            [
+                "/bin/bash",
+                upgrade,
+                "--state-root",
+                str(state_root),
+                "--restore-backup",
+                j_non_pid["backup_dir"],
+            ],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=90,
+        )
+        assert res_clean_1.returncode == 0, res_clean_1.stdout + res_clean_1.stderr
+
+        interrupt_in_build()
+        new_num_dir_file = runtime_dir / ".upgrade-journal.json.54321.tmp" / "keep.txt"
+        new_num_dir_file.parent.mkdir(parents=True, exist_ok=True)
+        new_num_dir_file.write_text("dir-added\n", encoding="utf-8")
+        rec_num_dir = subprocess.run(
+            ["/bin/bash", upgrade, "--recover"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=90,
+        )
+        assert rec_num_dir.returncode != 0
+        assert "unexpected persistent file added during failed upgrade" in (
+            rec_num_dir.stdout + rec_num_dir.stderr
+        )
+        j_num_dir = json.loads(
+            (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+        )
+        assert j_num_dir["phase"] == "stopped_incompatible"
+        res_clean_2 = subprocess.run(
+            [
+                "/bin/bash",
+                upgrade,
+                "--state-root",
+                str(state_root),
+                "--restore-backup",
+                j_num_dir["backup_dir"],
+            ],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=90,
+        )
+        assert res_clean_2.returncode == 0, res_clean_2.stdout + res_clean_2.stderr
+
+        interrupt_in_build()
+        symlink_tmp = runtime_dir / ".upgrade-journal.json.54322.tmp"
+        symlink_tmp.symlink_to(control_file)
+        rec_symlink = subprocess.run(
+            ["/bin/bash", upgrade, "--recover"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=90,
+        )
+        assert rec_symlink.returncode != 0
+        assert "refusing symlink inside state directory" in (
+            rec_symlink.stdout + rec_symlink.stderr
+        )
+        j_sym = json.loads(
+            (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+        )
+        assert j_sym["phase"] == "building"
+        symlink_tmp.unlink()
+        rec_after_unlink = subprocess.run(
+            ["/bin/bash", upgrade, "--recover"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=90,
+        )
+        assert rec_after_unlink.returncode == 0, rec_after_unlink.stdout + rec_after_unlink.stderr
+    finally:
+        npm_path.write_text(orig_npm, encoding="utf-8")
+        pause_build.unlink(missing_ok=True)
+        build_paused.unlink(missing_ok=True)
+
+
+def test_bridge_target_helper_restore_breakpoints_same_fs_and_cross_device(
+    upgrade_env: dict,
+) -> None:
+    """Interrupted target-helper restore after moving original completes on --recover for both same-fs rename and cross-device copy."""
+    checkout = upgrade_env["checkout"]
+    bin_dir = upgrade_env["bin_dir"]
+    tmp_path = upgrade_env["tmp_path"]
+    env = upgrade_env["env"]
+    upgrade = str(checkout / "deploy/local/upgrade.sh")
+
+    _create_hub_layout_tags(checkout, bin_dir, env)
+    orig_head = _git("rev-parse", "HEAD", cwd=checkout)
+
+    exclude_file = checkout / ".git/info/exclude"
+    exclude_orig = exclude_file.read_text(encoding="utf-8")
+    exclude_file.write_text(exclude_orig + "\nhub/\n", encoding="utf-8")
+
+    hub_pi_dir = checkout / "hub/backend/src/trading_max/synthesis/_pi"
+    preexisting_nm = hub_pi_dir / "node_modules"
+    preexisting_keep = preexisting_nm / "preexisting/keep.txt"
+    preexisting_link = preexisting_nm / "preexisting/keep-link.txt"
+
+    def seed_preexisting_helper() -> None:
+        shutil.rmtree(preexisting_nm, ignore_errors=True)
+        preexisting_keep.parent.mkdir(parents=True, exist_ok=True)
+        preexisting_keep.write_text("keep-helper-original\n", encoding="utf-8")
+        preexisting_link.symlink_to("keep.txt")
+
+    npm_path = bin_dir / "npm"
+    orig_npm = npm_path.read_text(encoding="utf-8")
+    force_web_fail = tmp_path / "BP_FORCE_WEB_FAIL"
+    patched_npm = orig_npm.replace(
+        "if 'build' in args:\n",
+        "if 'build' in args:\n"
+        f"    if Path({str(force_web_fail)!r}).exists():\n"
+        f"        Path({str(force_web_fail)!r}).unlink()\n"
+        "        print('forced web build failure for helper restore breakpoint', file=sys.stderr)\n"
+        "        raise SystemExit(1)\n",
+        1,
+    )
+    assert patched_npm != orig_npm
+
+    site_dir = tmp_path / "helper-breakpoint-site"
+    site_dir.mkdir()
+    (site_dir / "sitecustomize.py").write_text(
+        "import errno, importlib.util, json, os, sys\n"
+        "from pathlib import Path\n"
+        "for _sp in sys.path:\n"
+        "    _cand = Path(_sp) / 'sitecustomize.py'\n"
+        "    if _cand.is_file() and _cand.resolve() != Path(__file__).resolve():\n"
+        "        _spec = importlib.util.spec_from_file_location('_venv_sitecustomize', _cand)\n"
+        "        if _spec and _spec.loader:\n"
+        "            _mod = importlib.util.module_from_spec(_spec)\n"
+        "            _spec.loader.exec_module(_mod)\n"
+        "        break\n"
+        "_real_rename = os.rename\n"
+        "_real_replace = os.replace\n"
+        "def _hooked_rename(src, dst, *args, **kwargs):\n"
+        "    sp = Path(str(src))\n"
+        "    dp = Path(str(dst))\n"
+        "    if (\n"
+        "        os.environ.get('TM_BP_FORCE_EXDEV') == '1'\n"
+        "        and sp.name == 'node_modules'\n"
+        "        and sp.parent.name.startswith('upgrade-target-pi-')\n"
+        "        and dp.name == 'node_modules'\n"
+        "    ):\n"
+        "        ex_flag = os.environ.get('TM_BP_EXDEV_LOG', '')\n"
+        "        if ex_flag:\n"
+        "            Path(ex_flag).write_text('exdev\\n', encoding='utf-8')\n"
+        "        raise OSError(errno.EXDEV, 'Injected cross-device link')\n"
+        "    res = _real_rename(src, dst, *args, **kwargs)\n"
+        "    if (\n"
+        "        os.environ.get('TM_BP_EXIT_AFTER_CROSS_RENAME') == '1'\n"
+        "        and sp.name == 'node_modules'\n"
+        "        and sp.parent.name.startswith('.tm-upgrade-restore-')\n"
+        "        and dp.name == 'node_modules'\n"
+        "    ):\n"
+        "        obs_path = os.environ.get('TM_BP_OBS_FILE', '')\n"
+        "        j_path = Path(os.environ['TM_BP_JOURNAL_PATH'])\n"
+        "        j_data = json.loads(j_path.read_text(encoding='utf-8')) if j_path.is_file() else {}\n"
+        "        owner_p = sp.parent / '.tm-upgrade-owner.json'\n"
+        "        owner_doc = json.loads(owner_p.read_text(encoding='utf-8')) if owner_p.is_file() else None\n"
+        "        if obs_path:\n"
+        "            Path(obs_path).write_text(\n"
+        "                json.dumps({\n"
+        "                    'stage_dir': str(sp.parent),\n"
+        "                    'owner_doc': owner_doc,\n"
+        "                    'journal_tmp_dir': j_data.get('target_pi_nm_restore_tmp_dir'),\n"
+        "                    'journal_restoring': j_data.get('target_pi_nm_restoring'),\n"
+        "                    'journal_sha': j_data.get('target_pi_nm_stash_sha256'),\n"
+        "                    'stash_item_exists': (Path(j_data.get('target_pi_nm_stash_dir', '')) / 'node_modules').exists(),\n"
+        "                }),\n"
+        "                encoding='utf-8',\n"
+        "            )\n"
+        "        os._exit(98)\n"
+        "    return res\n"
+        "def _hooked_replace(src, dst, *args, **kwargs):\n"
+        "    dp = Path(str(dst))\n"
+        "    if (\n"
+        "        os.environ.get('TM_BP_EXIT_BEFORE_RESTORED_OK') == '1'\n"
+        "        and dp.name == 'restored.ok'\n"
+        "        and dp.parent.name.startswith('upgrade-target-pi-')\n"
+        "    ):\n"
+        "        obs_path = os.environ.get('TM_BP_OBS_FILE', '')\n"
+        "        j_path = Path(os.environ['TM_BP_JOURNAL_PATH'])\n"
+        "        j_data = json.loads(j_path.read_text(encoding='utf-8')) if j_path.is_file() else {}\n"
+        "        if obs_path:\n"
+        "            Path(obs_path).write_text(\n"
+        "                json.dumps({\n"
+        "                    'stash_item_exists': (dp.parent / 'node_modules').exists(),\n"
+        "                    'journal_restoring': j_data.get('target_pi_nm_restoring'),\n"
+        "                    'journal_sha': j_data.get('target_pi_nm_stash_sha256'),\n"
+        "                    'journal_tmp_dir': j_data.get('target_pi_nm_restore_tmp_dir'),\n"
+        "                }),\n"
+        "                encoding='utf-8',\n"
+        "            )\n"
+        "        os._exit(99)\n"
+        "    return _real_replace(src, dst, *args, **kwargs)\n"
+        "os.rename = _hooked_rename\n"
+        "os.replace = _hooked_replace\n",
+        encoding="utf-8",
+    )
+
+    checkout_journal = checkout / ".git/trading-max-upgrade-journal.json"
+    try:
+        npm_path.write_text(patched_npm, encoding="utf-8")
+
+        seed_preexisting_helper()
+        obs_same = tmp_path / "obs-same-fs.json"
+        force_web_fail.write_text("1", encoding="utf-8")
+        res_same_break = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.22"],
+            cwd=checkout,
+            env={
+                **_prepend_pythonpath(env, site_dir),
+                "TM_BP_EXIT_BEFORE_RESTORED_OK": "1",
+                "TM_BP_OBS_FILE": str(obs_same),
+                "TM_BP_JOURNAL_PATH": str(checkout_journal),
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert res_same_break.returncode != 0
+        assert obs_same.is_file(), res_same_break.stdout + res_same_break.stderr
+        same_obs = json.loads(obs_same.read_text(encoding="utf-8"))
+        assert same_obs["stash_item_exists"] is False
+        assert same_obs["journal_restoring"] is True
+        assert re.fullmatch(r"[0-9a-f]{64}", str(same_obs["journal_sha"] or ""))
+        assert same_obs["journal_tmp_dir"] == ""
+
+        j_same_broken = json.loads(checkout_journal.read_text(encoding="utf-8"))
+        assert j_same_broken["phase"] == "rollback_failed"
+        assert j_same_broken["target_pi_nm_restoring"] is True
+        assert j_same_broken["target_pi_nm_stash_sha256"] == same_obs["journal_sha"]
+        same_stash_dir = Path(j_same_broken["target_pi_nm_stash_dir"])
+        assert not (same_stash_dir / "node_modules").exists()
+        assert not (same_stash_dir / "restored.ok").exists()
+        assert preexisting_keep.read_text(encoding="utf-8") == "keep-helper-original\n"
+
+        preexisting_keep.write_text("tampered-content\n", encoding="utf-8")
+        rec_tampered = subprocess.run(
+            ["/bin/bash", upgrade, "--recover"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert rec_tampered.returncode != 0
+        assert not (same_stash_dir / "restored.ok").exists()
+
+        preexisting_keep.write_text("keep-helper-original\n", encoding="utf-8")
+        rec_same = subprocess.run(
+            ["/bin/bash", upgrade, "--recover"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert rec_same.returncode == 0, rec_same.stdout + rec_same.stderr
+        j_same_ok = json.loads(checkout_journal.read_text(encoding="utf-8"))
+        assert j_same_ok["phase"] == "rolled_back"
+        assert not same_stash_dir.exists()
+        assert _git("rev-parse", "HEAD", cwd=checkout) == orig_head
+        assert preexisting_keep.read_text(encoding="utf-8") == "keep-helper-original\n"
+        assert preexisting_link.is_symlink()
+        assert os.readlink(preexisting_link) == "keep.txt"
+
+        seed_preexisting_helper()
+        obs_cross_1 = tmp_path / "obs-cross-1.json"
+        exdev_log_1 = tmp_path / "exdev-1.log"
+        force_web_fail.write_text("1", encoding="utf-8")
+        res_cross_1 = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.22"],
+            cwd=checkout,
+            env={
+                **_prepend_pythonpath(env, site_dir),
+                "TM_BP_FORCE_EXDEV": "1",
+                "TM_BP_EXDEV_LOG": str(exdev_log_1),
+                "TM_BP_EXIT_BEFORE_RESTORED_OK": "1",
+                "TM_BP_OBS_FILE": str(obs_cross_1),
+                "TM_BP_JOURNAL_PATH": str(checkout_journal),
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert res_cross_1.returncode != 0
+        assert exdev_log_1.is_file(), res_cross_1.stdout + res_cross_1.stderr
+        assert obs_cross_1.is_file(), res_cross_1.stdout + res_cross_1.stderr
+        cross_obs_1 = json.loads(obs_cross_1.read_text(encoding="utf-8"))
+        assert cross_obs_1["stash_item_exists"] is False
+        assert cross_obs_1["journal_restoring"] is True
+        assert re.fullmatch(r"[0-9a-f]{64}", str(cross_obs_1["journal_sha"] or ""))
+        assert Path(cross_obs_1["journal_tmp_dir"]).name.startswith(".tm-upgrade-restore-")
+
+        j_cross_1_broken = json.loads(checkout_journal.read_text(encoding="utf-8"))
+        assert j_cross_1_broken["phase"] == "rollback_failed"
+        cross_stash_dir_1 = Path(j_cross_1_broken["target_pi_nm_stash_dir"])
+        assert not (cross_stash_dir_1 / "node_modules").exists()
+        assert not (cross_stash_dir_1 / "restored.ok").exists()
+        assert preexisting_keep.read_text(encoding="utf-8") == "keep-helper-original\n"
+
+        rec_cross_1 = subprocess.run(
+            ["/bin/bash", upgrade, "--recover"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert rec_cross_1.returncode == 0, rec_cross_1.stdout + rec_cross_1.stderr
+        j_cross_1_ok = json.loads(checkout_journal.read_text(encoding="utf-8"))
+        assert j_cross_1_ok["phase"] == "rolled_back"
+        assert not cross_stash_dir_1.exists()
+        assert _git("rev-parse", "HEAD", cwd=checkout) == orig_head
+        assert preexisting_keep.read_text(encoding="utf-8") == "keep-helper-original\n"
+        assert not list(hub_pi_dir.glob(".tm-upgrade-restore-*"))
+
+        seed_preexisting_helper()
+        obs_cross_2 = tmp_path / "obs-cross-2.json"
+        exdev_log_2 = tmp_path / "exdev-2.log"
+        force_web_fail.write_text("1", encoding="utf-8")
+        res_cross_2 = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.22"],
+            cwd=checkout,
+            env={
+                **_prepend_pythonpath(env, site_dir),
+                "TM_BP_FORCE_EXDEV": "1",
+                "TM_BP_EXDEV_LOG": str(exdev_log_2),
+                "TM_BP_EXIT_AFTER_CROSS_RENAME": "1",
+                "TM_BP_OBS_FILE": str(obs_cross_2),
+                "TM_BP_JOURNAL_PATH": str(checkout_journal),
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert res_cross_2.returncode != 0
+        assert exdev_log_2.is_file(), res_cross_2.stdout + res_cross_2.stderr
+        assert obs_cross_2.is_file(), res_cross_2.stdout + res_cross_2.stderr
+        cross_obs_2 = json.loads(obs_cross_2.read_text(encoding="utf-8"))
+        stage_dir_2 = Path(cross_obs_2["stage_dir"])
+        assert stage_dir_2.is_dir()
+        assert cross_obs_2["journal_tmp_dir"] == str(stage_dir_2)
+        assert cross_obs_2["journal_restoring"] is True
+        assert cross_obs_2["owner_doc"]["dir_name"] == stage_dir_2.name
+        assert cross_obs_2["owner_doc"]["stash_sha256"] == cross_obs_2["journal_sha"]
+        j_cross_2_broken = json.loads(checkout_journal.read_text(encoding="utf-8"))
+        cross_stash_dir_2 = Path(j_cross_2_broken["target_pi_nm_stash_dir"])
+        partial_stash_keep = cross_stash_dir_2 / "node_modules/preexisting/keep.txt"
+        if partial_stash_keep.exists():
+            partial_stash_keep.unlink()
+
+        rec_cross_2 = subprocess.run(
+            ["/bin/bash", upgrade, "--recover"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert rec_cross_2.returncode == 0, rec_cross_2.stdout + rec_cross_2.stderr
+        j_cross_2_ok = json.loads(checkout_journal.read_text(encoding="utf-8"))
+        assert j_cross_2_ok["phase"] == "rolled_back"
+        assert not stage_dir_2.exists()
+        assert not cross_stash_dir_2.exists()
+        assert preexisting_keep.read_text(encoding="utf-8") == "keep-helper-original\n"
+        assert not list(hub_pi_dir.glob(".tm-upgrade-restore-*"))
+    finally:
+        npm_path.write_text(orig_npm, encoding="utf-8")
+        force_web_fail.unlink(missing_ok=True)
+        exclude_file.write_text(exclude_orig, encoding="utf-8")
+        shutil.rmtree(checkout / "hub", ignore_errors=True)
+
+
+def test_bridge_target_helper_rollback_preserves_preexisting_sibling_restore_dir(
+    upgrade_env: dict,
+) -> None:
+    """Normal and cross-device helper rollback preserve preexisting sibling _pi/.tm-upgrade-restoring-node_modules and only clean confirmed tx temp dirs."""
+    checkout = upgrade_env["checkout"]
+    bin_dir = upgrade_env["bin_dir"]
+    tmp_path = upgrade_env["tmp_path"]
+    env = upgrade_env["env"]
+    upgrade = str(checkout / "deploy/local/upgrade.sh")
+
+    _create_hub_layout_tags(checkout, bin_dir, env)
+    orig_head = _git("rev-parse", "HEAD", cwd=checkout)
+
+    exclude_file = checkout / ".git/info/exclude"
+    exclude_orig = exclude_file.read_text(encoding="utf-8")
+    exclude_file.write_text(exclude_orig + "\nhub/\n", encoding="utf-8")
+
+    hub_pi_dir = checkout / "hub/backend/src/trading_max/synthesis/_pi"
+    preexisting_keep = hub_pi_dir / "node_modules/preexisting/keep.txt"
+    sibling_dir = hub_pi_dir / ".tm-upgrade-restoring-node_modules"
+    sibling_keep = sibling_dir / "keep-sibling.txt"
+    preexisting_keep.parent.mkdir(parents=True, exist_ok=True)
+    preexisting_keep.write_text("keep-helper-original\n", encoding="utf-8")
+    sibling_dir.mkdir(parents=True, exist_ok=True)
+    sibling_keep.write_text("do-not-delete-sibling\n", encoding="utf-8")
+
+    npm_path = bin_dir / "npm"
+    orig_npm = npm_path.read_text(encoding="utf-8")
+    force_web_fail = tmp_path / "SIBLING_FORCE_WEB_FAIL"
+    patched_npm = orig_npm.replace(
+        "if 'build' in args:\n",
+        "if 'build' in args:\n"
+        f"    if Path({str(force_web_fail)!r}).exists():\n"
+        f"        Path({str(force_web_fail)!r}).unlink()\n"
+        "        print('forced web build failure for sibling preserve check', file=sys.stderr)\n"
+        "        raise SystemExit(1)\n",
+        1,
+    )
+    assert patched_npm != orig_npm
+
+    site_dir = tmp_path / "sibling-exdev-site"
+    site_dir.mkdir()
+    exdev_marker = tmp_path / "sibling-exdev.log"
+    (site_dir / "sitecustomize.py").write_text(
+        "import errno, importlib.util, os, sys\n"
+        "from pathlib import Path\n"
+        "for _sp in sys.path:\n"
+        "    _cand = Path(_sp) / 'sitecustomize.py'\n"
+        "    if _cand.is_file() and _cand.resolve() != Path(__file__).resolve():\n"
+        "        _spec = importlib.util.spec_from_file_location('_venv_sitecustomize', _cand)\n"
+        "        if _spec and _spec.loader:\n"
+        "            _mod = importlib.util.module_from_spec(_spec)\n"
+        "            _spec.loader.exec_module(_mod)\n"
+        "        break\n"
+        "_real_rename = os.rename\n"
+        "def _hooked_rename(src, dst, *args, **kwargs):\n"
+        "    sp = Path(str(src))\n"
+        "    dp = Path(str(dst))\n"
+        "    if (\n"
+        "        os.environ.get('TM_SIB_FORCE_EXDEV') == '1'\n"
+        "        and sp.name == 'node_modules'\n"
+        "        and sp.parent.name.startswith('upgrade-target-pi-')\n"
+        "        and dp.name == 'node_modules'\n"
+        "    ):\n"
+        f"        Path({str(exdev_marker)!r}).write_text('exdev\\n', encoding='utf-8')\n"
+        "        raise OSError(errno.EXDEV, 'Injected cross-device link')\n"
+        "    return _real_rename(src, dst, *args, **kwargs)\n"
+        "os.rename = _hooked_rename\n",
+        encoding="utf-8",
+    )
+
+    try:
+        npm_path.write_text(patched_npm, encoding="utf-8")
+
+        force_web_fail.write_text("1", encoding="utf-8")
+        res_same = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.22"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert res_same.returncode != 0
+        j1 = json.loads(
+            (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+        )
+        assert j1["phase"] == "rolled_back"
+        assert _git("rev-parse", "HEAD", cwd=checkout) == orig_head
+        assert preexisting_keep.read_text(encoding="utf-8") == "keep-helper-original\n"
+        assert sibling_keep.read_text(encoding="utf-8") == "do-not-delete-sibling\n"
+        assert not list(hub_pi_dir.glob(".tm-upgrade-restore-*"))
+
+        force_web_fail.write_text("1", encoding="utf-8")
+        res_cross = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.22"],
+            cwd=checkout,
+            env={
+                **_prepend_pythonpath(env, site_dir),
+                "TM_SIB_FORCE_EXDEV": "1",
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert res_cross.returncode != 0
+        assert exdev_marker.is_file(), res_cross.stdout + res_cross.stderr
+        j2 = json.loads(
+            (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+        )
+        assert j2["phase"] == "rolled_back"
+        assert _git("rev-parse", "HEAD", cwd=checkout) == orig_head
+        assert preexisting_keep.read_text(encoding="utf-8") == "keep-helper-original\n"
+        assert sibling_keep.read_text(encoding="utf-8") == "do-not-delete-sibling\n"
+        assert not list(hub_pi_dir.glob(".tm-upgrade-restore-*"))
+
+        script = (ROOT / "deploy/local/upgrade.sh").read_text(encoding="utf-8")
+        cleanup_match = re.search(
+            r"^def cleanup_owned_target_pi_restore_tmp\(\n(?:    .*\n|\n|\).*\n)+?(?=\n\ndef |\n\n[A-Z])",
+            script,
+            re.M,
+        )
+        assert cleanup_match is not None
+        ns: dict[str, object] = {"Path": Path, "json": json, "os": os, "shutil": shutil}
+        exec(cleanup_match.group(0), ns)  # noqa: S102
+        cleanup_fn = ns["cleanup_owned_target_pi_restore_tmp"]
+        foreign_dir = hub_pi_dir / ".tm-upgrade-restore-tx999-foreign"
+        foreign_keep = foreign_dir / "keep.txt"
+        foreign_dir.mkdir(parents=True, exist_ok=True)
+        foreign_keep.write_text("foreign\n", encoding="utf-8")
+        assert cleanup_fn(checkout, "hub/backend", "tx999", "", str(sibling_dir)) is False
+        assert cleanup_fn(checkout, "hub/backend", "tx999", "", str(foreign_dir)) is False
+        assert sibling_keep.read_text(encoding="utf-8") == "do-not-delete-sibling\n"
+        assert foreign_keep.read_text(encoding="utf-8") == "foreign\n"
+    finally:
+        npm_path.write_text(orig_npm, encoding="utf-8")
+        force_web_fail.unlink(missing_ok=True)
+        exclude_file.write_text(exclude_orig, encoding="utf-8")
+        shutil.rmtree(checkout / "hub", ignore_errors=True)
