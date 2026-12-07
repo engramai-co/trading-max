@@ -45,11 +45,12 @@ Upgrade existing legacy-layout checkouts in two steps:
 
 1. Upgrade to the bridge release first (same legacy layout, dual-layout `upgrade.sh`):
    ```bash
-   deploy/local/upgrade.sh <bridge-tag>
+   deploy/local/upgrade.sh v1.97.21
    ```
-2. Upgrade from the bridge release to the `hub/` layout release:
+2. Upgrade from the bridge release to the target `hub/` layout release (set `TARGET_TAG` to the release tag you are installing):
    ```bash
-   deploy/local/upgrade.sh <target-hub-tag>
+   TARGET_TAG=v1.97.22
+   deploy/local/upgrade.sh "$TARGET_TAG"
    ```
 
 New installations can check out and install a `hub/` layout release directly. Downgrades remain disallowed; automatic rollback on compatible failures, `--recover` and `--restore-backup` resolve each commit's layout independently (`backend/` vs `hub/backend/`) and recognize both `-m services.api.trading_max_api` and `-m trading_max_api` processes. If you invoke a copied bridge `upgrade.sh` from outside the checkout, pass `TRADING_MAX_APP_ROOT=/path/to/trading-max`.

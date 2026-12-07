@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ -n "${TRADING_MAX_APP_ROOT:-}" ]]; then
-  if [[ -d "$TRADING_MAX_APP_ROOT" ]]; then
-    APP_ROOT="$(cd "$TRADING_MAX_APP_ROOT" && pwd)"
-  else
-    APP_ROOT="$TRADING_MAX_APP_ROOT"
-  fi
-else
-  APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+SCRIPT_PATH="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
+SCRIPT_DEFAULT_ROOT=""
+if [[ -d "$SCRIPT_DIR/../.." ]]; then
+  SCRIPT_DEFAULT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 fi
+APP_ROOT_OVERRIDE="${TRADING_MAX_APP_ROOT:-}"
+APP_ROOT="$SCRIPT_DEFAULT_ROOT"
 
 ACTION="upgrade"
 TARGET_TAG=""
@@ -41,6 +40,10 @@ ONLINE_BACKUP_DIR=""
 BACKUP_DIR=""
 SAVED_RUNTIME_DIR=""
 SAVED_RUNTIME_COMPLETE=0
+PREVIOUS_BACKEND_REL=""
+TARGET_BACKEND_REL=""
+PREVIOUS_PI_NM_SAVED=0
+PREVIOUS_RUNTIME_VERIFIED=0
 SAVED_PLISTS_DIR=""
 QUIESCENT_FINGERPRINT_FILE=""
 QUIESCENT_FINGERPRINT_SHA256=""
@@ -141,49 +144,244 @@ print(Path(sys.argv[1]).expanduser().resolve(strict=False))
 PY
 }
 
-has_sql_files() {
-  local dir="$1"
-  local f
-  if [[ ! -d "$dir" ]]; then
-    return 1
-  fi
-  for f in "$dir"/*.sql; do
-    if [[ -f "$f" ]]; then
+commit_backend_rel() {
+  local commit="${1:-HEAD}"
+  local hub_migs
+  hub_migs="$(git -C "$APP_ROOT" ls-tree --name-only "$commit" -- hub/backend/migrations/ 2>/dev/null || true)"
+  if printf '%s\n' "$hub_migs" | grep -q '\.sql$' \
+    && git -C "$APP_ROOT" cat-file -e "${commit}:hub/backend/src/trading_max/__init__.py" 2>/dev/null; then
+    if [[ "$commit" != "HEAD" ]] || [[ -f "$APP_ROOT/hub/backend/src/trading_max/__init__.py" && ! -L "$APP_ROOT/hub/backend/src/trading_max/__init__.py" ]]; then
+      printf '%s\n' "hub/backend"
       return 0
     fi
-  done
-  return 1
+  fi
+  printf '%s\n' "backend"
 }
 
 checkout_backend_rel() {
-  if has_sql_files "$APP_ROOT/hub/backend/migrations"; then
-    printf '%s\n' "hub/backend"
-  else
-    printf '%s\n' "backend"
-  fi
+  commit_backend_rel "HEAD"
 }
 
 cleanup_stale_other_layout_pi() {
   local active_backend_rel="$1"
-  local other_backend_rel="hub/backend"
-  if [[ "$active_backend_rel" == "hub/backend" ]]; then
-    other_backend_rel="backend"
-  fi
-  if has_sql_files "$APP_ROOT/${other_backend_rel}/migrations"; then
+  local cleanup_backend_rel="${2:-}"
+  if [[ -z "$cleanup_backend_rel" || "$cleanup_backend_rel" == "$active_backend_rel" ]]; then
     return 0
   fi
-  local stale_nm="$APP_ROOT/${other_backend_rel}/src/trading_max/synthesis/_pi/node_modules"
-  if [[ ! -e "$stale_nm" && ! -L "$stale_nm" ]]; then
+  if [[ "$cleanup_backend_rel" != "backend" && "$cleanup_backend_rel" != "hub/backend" ]]; then
     return 0
   fi
-  rm -rf "$stale_nm" || return 1
-  local cur
-  cur="$(dirname "$stale_nm")"
-  while [[ "$cur" != "$APP_ROOT" && "$cur" != "/" && -d "$cur" ]]; do
-    rmdir "$cur" 2>/dev/null || break
-    cur="$(dirname "$cur")"
-  done
-  return 0
+  local py
+  py="$(resolve_python)"
+  "$py" - "$APP_ROOT" "$active_backend_rel" "$cleanup_backend_rel" <<'PY'
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+app_root = Path(sys.argv[1]).resolve(strict=True)
+active_rel = sys.argv[2]
+cleanup_rel = sys.argv[3]
+if cleanup_rel == active_rel or cleanup_rel not in {"backend", "hub/backend"}:
+    raise SystemExit(0)
+
+migs = subprocess.run(
+    ["git", "-C", str(app_root), "ls-tree", "--name-only", "HEAD", "--", f"{cleanup_rel}/migrations/"],
+    capture_output=True,
+    text=True,
+    check=False,
+)
+if migs.returncode != 0 or any(line.strip().endswith(".sql") for line in migs.stdout.splitlines()):
+    raise SystemExit(0)
+
+init_chk = subprocess.run(
+    ["git", "-C", str(app_root), "cat-file", "-e", f"HEAD:{cleanup_rel}/src/trading_max/__init__.py"],
+    capture_output=True,
+    text=True,
+    check=False,
+)
+if init_chk.returncode == 0:
+    raise SystemExit(0)
+
+rel_parts = Path(cleanup_rel).parts + ("src", "trading_max", "synthesis", "_pi", "node_modules")
+cur = app_root
+for part in rel_parts:
+    cur = cur / part
+    if not (cur.exists() or cur.is_symlink()):
+        raise SystemExit(0)
+    if cur.is_symlink():
+        raise SystemExit(0)
+    try:
+        resolved = cur.resolve(strict=True)
+    except OSError:
+        raise SystemExit(0)
+    if resolved != cur or app_root not in resolved.parents:
+        raise SystemExit(0)
+
+if not cur.is_dir():
+    raise SystemExit(0)
+
+shutil.rmtree(cur)
+parent = cur.parent
+while parent != app_root:
+    if parent.is_symlink() or not parent.is_dir():
+        break
+    try:
+        resolved_parent = parent.resolve(strict=True)
+    except OSError:
+        break
+    if resolved_parent != parent or app_root not in resolved_parent.parents:
+        break
+    try:
+        parent.rmdir()
+    except OSError:
+        break
+    parent = parent.parent
+PY
+}
+
+verify_checkout_runtime_for_commit() {
+  local expected_commit="$1"
+  local saved_dir="${2:-}"
+  if [[ -z "$expected_commit" ]]; then
+    return 1
+  fi
+  local py
+  py="$(resolve_python)"
+  "$py" - "$APP_ROOT" "$expected_commit" "$saved_dir" <<'PY'
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+app_root = Path(sys.argv[1]).resolve(strict=True)
+expected_commit = sys.argv[2].strip()
+saved_dir = Path(sys.argv[3]) if sys.argv[3].strip() else None
+
+head_res = subprocess.run(
+    ["git", "-C", str(app_root), "rev-parse", "HEAD"],
+    capture_output=True,
+    text=True,
+    check=False,
+)
+if head_res.returncode != 0 or head_res.stdout.strip() != expected_commit:
+    raise SystemExit(1)
+
+def commit_backend_rel(root: Path, commit: str) -> str:
+    migs = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "--name-only", commit, "--", "hub/backend/migrations/"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    init_chk = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "-e", f"{commit}:hub/backend/src/trading_max/__init__.py"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if (
+        migs.returncode == 0
+        and any(line.strip().endswith(".sql") for line in migs.stdout.splitlines())
+        and init_chk.returncode == 0
+    ):
+        return "hub/backend"
+    return "backend"
+
+backend_rel = commit_backend_rel(app_root, expected_commit)
+tm_init = app_root / backend_rel / "src/trading_max/__init__.py"
+if tm_init.is_symlink() or not tm_init.is_file():
+    raise SystemExit(1)
+
+build_id_path = app_root / "apps/web/.next/BUILD_ID"
+server_js_path = app_root / "apps/web/.next/standalone/server.js"
+pi_marker_path = app_root / backend_rel / "src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json"
+venv_python = app_root / ".venv/bin/python"
+
+if build_id_path.is_symlink() or not build_id_path.is_file():
+    raise SystemExit(1)
+build_id_val = build_id_path.read_text(encoding="utf-8").strip()
+if not build_id_val:
+    raise SystemExit(1)
+if server_js_path.is_symlink() or not server_js_path.is_file():
+    raise SystemExit(1)
+if pi_marker_path.is_symlink() or not pi_marker_path.is_file():
+    raise SystemExit(1)
+if not venv_python.exists() or not os.access(venv_python, os.X_OK):
+    raise SystemExit(1)
+
+build_info_path = app_root / ".build-info.json"
+if build_info_path.is_file() and not build_info_path.is_symlink():
+    try:
+        binfo = json.loads(build_info_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit(1)
+    recorded_commit = str(binfo.get("git_commit") or "").strip()
+    if recorded_commit and recorded_commit != expected_commit:
+        raise SystemExit(1)
+
+if saved_dir is not None and not saved_dir.is_symlink() and (saved_dir / "manifest.json").is_file():
+    try:
+        smanifest = json.loads((saved_dir / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        smanifest = {}
+    if smanifest.get("complete"):
+        saved_map = smanifest.get("saved") or {}
+        if saved_map.get("apps/web/node_modules") and not (app_root / "apps/web/node_modules").is_dir():
+            raise SystemExit(1)
+        if not build_info_path.is_file():
+            saved_bid = saved_dir / "apps/web/.next/BUILD_ID"
+            if saved_bid.is_file() and saved_bid.read_text(encoding="utf-8").strip() != build_id_val:
+                raise SystemExit(1)
+
+run_api = subprocess.run(
+    ["git", "-C", str(app_root), "show", f"{expected_commit}:deploy/local/run-api.sh"],
+    capture_output=True,
+    text=True,
+    check=False,
+)
+api_mod = ""
+if run_api.returncode == 0:
+    if re.search(r"(?:^|\s)-m\s+services\.api\.trading_max_api(?:\s|$)", run_api.stdout):
+        api_mod = "services.api.trading_max_api"
+    elif re.search(r"(?:^|\s)-m\s+trading_max_api(?:\s|$)", run_api.stdout):
+        api_mod = "trading_max_api"
+
+probe_env = os.environ.copy()
+probe_env.pop("PYTHONPATH", None)
+probe_code = (
+    "import importlib, sys\n"
+    "from pathlib import Path\n"
+    "app_root = Path(sys.argv[1]).resolve()\n"
+    "expected_src = (app_root / sys.argv[2] / 'src').resolve()\n"
+    "api_mod = sys.argv[3]\n"
+    "import trading_max\n"
+    "tm_file = Path(trading_max.__file__).resolve()\n"
+    "if expected_src not in tm_file.parents:\n"
+    "    raise SystemExit(1)\n"
+    "if api_mod:\n"
+    "    mod = importlib.import_module(api_mod)\n"
+    "    mod_file = Path(mod.__file__).resolve()\n"
+    "    if app_root not in mod_file.parents:\n"
+    "        raise SystemExit(1)\n"
+)
+probe = subprocess.run(
+    [str(venv_python), "-c", probe_code, str(app_root), backend_rel, api_mod],
+    cwd=str(app_root),
+    env=probe_env,
+    capture_output=True,
+    text=True,
+    check=False,
+)
+if probe.returncode != 0:
+    raise SystemExit(1)
+PY
 }
 
 parse_args() {
@@ -1031,7 +1229,8 @@ write_journal() {
     "$PREVIOUS_MIGRATIONS_FILE" "$ACTIVE_SUBPROCESSES_JSON" \
     "$CHECKOUT_JOURNAL_FILE" "$STATE_JOURNAL_FILE" \
     "$QUIESCENT_FINGERPRINT_SHA256" "$ONLINE_FINGERPRINT_FILE" "$ONLINE_FINGERPRINT_SHA256" \
-    "$RESTORE_SWAP_JSON" "$LAST_RESTORED_SWAP_ID" "$active_pgids_file" <<'PY'
+    "$RESTORE_SWAP_JSON" "$LAST_RESTORED_SWAP_ID" "$active_pgids_file" \
+    "$PREVIOUS_BACKEND_REL" "$TARGET_BACKEND_REL" "$PREVIOUS_PI_NM_SAVED" "$PREVIOUS_RUNTIME_VERIFIED" <<'PY'
 from __future__ import annotations
 
 import json
@@ -1078,7 +1277,11 @@ from pathlib import Path
     restore_swap_json,
     last_restored_swap_id,
     active_pgids_path_str,
-) = sys.argv[1:38]
+    prev_backend_rel,
+    target_backend_rel,
+    prev_pi_nm_saved,
+    prev_runtime_verified,
+) = sys.argv[1:42]
 
 try:
     active_subprocesses = json.loads(active_subprocesses_json or "[]")
@@ -1134,6 +1337,10 @@ payload = {
     "backup_dir": backup_dir,
     "saved_runtime_dir": saved_runtime_dir,
     "saved_runtime_complete": saved_runtime_complete == "1",
+    "previous_backend_rel": prev_backend_rel or None,
+    "target_backend_rel": target_backend_rel or None,
+    "previous_pi_nm_saved": prev_pi_nm_saved == "1",
+    "previous_runtime_verified": prev_runtime_verified == "1",
     "setup_entered": setup_entered == "1",
     "setup_succeeded": setup_succeeded == "1",
     "candidate_writers_started": candidate_writers_started == "1",
@@ -1353,8 +1560,26 @@ def hash_sqlite_tables(conn: sqlite3.Connection) -> dict[str, str]:
 
 
 def checkout_backend_rel(app_root: Path) -> str:
-    hub_migs = app_root / "hub/backend/migrations"
-    if hub_migs.is_dir() and any(p.is_file() for p in hub_migs.glob("*.sql")):
+    migs = subprocess.run(
+        ["git", "-C", str(app_root), "ls-tree", "--name-only", "HEAD", "--", "hub/backend/migrations/"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    init_chk = subprocess.run(
+        ["git", "-C", str(app_root), "cat-file", "-e", "HEAD:hub/backend/src/trading_max/__init__.py"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    hub_init = app_root / "hub/backend/src/trading_max/__init__.py"
+    if (
+        migs.returncode == 0
+        and any(item.strip().endswith(".sql") for item in migs.stdout.splitlines())
+        and init_chk.returncode == 0
+        and hub_init.is_file()
+        and not hub_init.is_symlink()
+    ):
         return "hub/backend"
     return "backend"
 
@@ -1662,23 +1887,76 @@ PY
   fi
 }
 
+is_trading_max_checkout_root() {
+  local dir="$1"
+  [[ -d "$dir" && -f "$dir/pyproject.toml" && -f "$dir/VERSION" && -d "$dir/deploy/local" ]] || return 1
+  grep -Eq '^[[:space:]]*name[[:space:]]*=[[:space:]]*"trading-max"[[:space:]]*$' "$dir/pyproject.toml" || return 1
+  if [[ -f "$dir/hub/backend/src/trading_max/__init__.py" && -d "$dir/hub/backend/migrations" ]]; then
+    return 0
+  fi
+  if [[ -f "$dir/backend/src/trading_max/__init__.py" && -d "$dir/backend/migrations" ]]; then
+    return 0
+  fi
+  return 1
+}
+
 check_checkout_root() {
   if ! command -v git >/dev/null 2>&1; then
     die 65 "git is required"
   fi
-  local top_level
-  if ! top_level="$(git -C "$APP_ROOT" rev-parse --show-toplevel 2>/dev/null)"; then
-    die 65 "not a Git checkout: $APP_ROOT"
+  local in_checkout_root=""
+  local script_git_top=""
+  if script_git_top="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null)"; then
+    script_git_top="$(cd "$script_git_top" && pwd -P)"
+    if [[ "$SCRIPT_PATH" == "$script_git_top/deploy/local/upgrade.sh" ]] && is_trading_max_checkout_root "$script_git_top"; then
+      in_checkout_root="$script_git_top"
+    fi
   fi
-  if [[ "$(resolve_abs_path "$top_level")" != "$(resolve_abs_path "$APP_ROOT")" ]]; then
-    die 65 "run upgrade.sh from the repository root checkout: $top_level"
+
+  local top_level=""
+  if [[ -n "$APP_ROOT_OVERRIDE" ]]; then
+    if [[ ! -d "$APP_ROOT_OVERRIDE" ]]; then
+      die 65 "TRADING_MAX_APP_ROOT is not a directory: $APP_ROOT_OVERRIDE"
+    fi
+    local cand_root
+    cand_root="$(cd "$APP_ROOT_OVERRIDE" && pwd -P)"
+    if ! top_level="$(git -C "$cand_root" rev-parse --show-toplevel 2>/dev/null)"; then
+      die 65 "not a Git checkout: $cand_root"
+    fi
+    top_level="$(cd "$top_level" && pwd -P)"
+    if [[ "$top_level" != "$cand_root" ]]; then
+      die 65 "TRADING_MAX_APP_ROOT must point to the repository root checkout: $top_level"
+    fi
+    if ! is_trading_max_checkout_root "$cand_root"; then
+      die 65 "not a Trading Max checkout: $cand_root"
+    fi
+    if [[ -n "$in_checkout_root" && "$cand_root" != "$in_checkout_root" ]]; then
+      die 65 "TRADING_MAX_APP_ROOT ($cand_root) conflicts with checkout script root ($in_checkout_root); unset TRADING_MAX_APP_ROOT or run a standalone copy of upgrade.sh"
+    fi
+    APP_ROOT="$cand_root"
+  else
+    if [[ -z "$APP_ROOT" || ! -d "$APP_ROOT" ]]; then
+      die 65 "not a Git checkout: ${APP_ROOT:-$SCRIPT_DIR}"
+    fi
+    APP_ROOT="$(cd "$APP_ROOT" && pwd -P)"
+    if ! top_level="$(git -C "$APP_ROOT" rev-parse --show-toplevel 2>/dev/null)"; then
+      die 65 "not a Git checkout: $APP_ROOT"
+    fi
+    top_level="$(cd "$top_level" && pwd -P)"
+    if [[ "$top_level" != "$APP_ROOT" ]]; then
+      die 65 "run upgrade.sh from the repository root checkout: $top_level"
+    fi
+    if ! is_trading_max_checkout_root "$APP_ROOT"; then
+      die 65 "not a Trading Max checkout: $APP_ROOT"
+    fi
   fi
+
   local raw_git_dir
   raw_git_dir="$(git -C "$APP_ROOT" rev-parse --git-dir)"
   if [[ "$raw_git_dir" == /* ]]; then
-    GIT_DIR="$(resolve_abs_path "$raw_git_dir")"
+    GIT_DIR="$(cd "$raw_git_dir" && pwd -P)"
   else
-    GIT_DIR="$(resolve_abs_path "$APP_ROOT/$raw_git_dir")"
+    GIT_DIR="$(cd "$APP_ROOT/$raw_git_dir" && pwd -P)"
   fi
   CHECKOUT_JOURNAL_FILE="$GIT_DIR/trading-max-upgrade-journal.json"
 }
@@ -1721,8 +1999,32 @@ default_sr = Path(sys.argv[8]).expanduser().resolve(strict=False)
 lsof_bin = shutil.which("lsof") or "/usr/sbin/lsof"
 
 
+ALLOWED_LOCAL_SCRIPTS = (
+    "deploy/local/start.sh",
+    "deploy/local/run-api.sh",
+    "deploy/local/run-worker.sh",
+    "deploy/local/run-web.sh",
+)
+allowed_script_paths = {(app_root / rel).resolve(strict=False) for rel in ALLOWED_LOCAL_SCRIPTS}
+
+
+def _plist_program_script(prog_args: list[object]) -> Path | None:
+    if not prog_args or not isinstance(prog_args[0], str):
+        return None
+    first = prog_args[0].strip()
+    if not first:
+        return None
+    first_name = Path(first).name
+    if first_name in {"sh", "bash", "zsh", "dash", "ash"}:
+        for arg in prog_args[1:]:
+            if isinstance(arg, str) and arg.strip() and not arg.startswith("-"):
+                return Path(arg.strip()).expanduser().resolve(strict=False)
+        return None
+    return Path(first).expanduser().resolve(strict=False)
+
+
 def _checkout_from_script(raw_path: str) -> Path | None:
-    suffix = re.search(r"/(?:hub/)?deploy/local/(?:start|run-api|run-worker|run-web)\.sh(?:\s|$)", raw_path)
+    suffix = re.search(r"/deploy/local/(?:start|run-api|run-worker|run-web)\.sh(?:\s|$)", raw_path)
     if not suffix:
         return None
     prefix_text = raw_path[: suffix.start()]
@@ -1837,11 +2139,19 @@ for name in ("api", "worker", "web", "backup"):
                     )
             prog_args = payload.get("ProgramArguments") or []
             if isinstance(prog_args, list) and prog_args and isinstance(prog_args[0], str):
-                script_co = _checkout_from_script(prog_args[0])
-                if script_co is not None and script_co != app_root:
-                    raise SystemExit(
-                        f"installed LaunchAgent {plist_path.name} program belongs to another checkout ({script_co} != {app_root})"
-                    )
+                prog_script = _plist_program_script(prog_args)
+                if not is_legacy:
+                    expected_script = (app_root / f"deploy/local/run-{name}.sh").resolve(strict=False)
+                    if prog_script != expected_script:
+                        raise SystemExit(
+                            f"installed LaunchAgent {plist_path.name} program belongs to another checkout ({prog_script} != {expected_script})"
+                        )
+                elif prog_script is not None and prog_script not in allowed_script_paths:
+                    script_co = _checkout_from_script(str(prog_script))
+                    if script_co is not None and script_co != app_root:
+                        raise SystemExit(
+                            f"installed LaunchAgent {plist_path.name} program belongs to another checkout ({script_co} != {app_root})"
+                        )
             if not is_legacy and rec_mode == "foreground":
                 raise SystemExit(
                     f"installed LaunchAgent {plist_path.name} conflicts with foreground upgrade journal"
@@ -1882,11 +2192,14 @@ for name in ("api", "worker", "web", "backup"):
             )
     m_prog = re.search(r"(?m)^\s*program\s*=\s*(.+?)\s*$", stdout)
     if m_prog:
-        prog_co = _checkout_from_script(m_prog.group(1).strip().strip('"'))
-        if prog_co is not None and prog_co != app_root:
-            raise SystemExit(
-                f"loaded LaunchAgent {label} belongs to another checkout ({prog_co} != {app_root})"
-            )
+        prog_val = m_prog.group(1).strip().strip('"')
+        prog_res = Path(prog_val).expanduser().resolve(strict=False) if prog_val else None
+        if prog_res not in allowed_script_paths:
+            prog_co = _checkout_from_script(prog_val)
+            if prog_co is not None and prog_co != app_root:
+                raise SystemExit(
+                    f"loaded LaunchAgent {label} belongs to another checkout ({prog_co} != {app_root})"
+                )
     m_path = re.search(r"(?m)^\s*path\s*=\s*(.+?)\s*$", stdout)
     if m_path:
         loaded_plist = Path(m_path.group(1).strip().strip('"')).expanduser().resolve(strict=False)
@@ -2479,6 +2792,8 @@ PY
   else
     PREVIOUS_LABEL="${PREVIOUS_COMMIT:0:12}"
   fi
+  PREVIOUS_BACKEND_REL="$(commit_backend_rel "$PREVIOUS_COMMIT")"
+  TARGET_BACKEND_REL="$(commit_backend_rel "$TARGET_COMMIT")"
 }
 
 check_tools() {
@@ -2557,12 +2872,6 @@ if mode == "service" and not (ver[0] == 22 and ver >= (22, 19, 0)):
         f"Node.js 22 LTS (22.19 or newer) is required for macOS login services (found {version_str} at {node_bin})"
     )
 
-def checkout_backend_rel(root: Path) -> str:
-    hub_migs = root / "hub/backend/migrations"
-    if hub_migs.is_dir() and any(p.is_file() for p in hub_migs.glob("*.sql")):
-        return "hub/backend"
-    return "backend"
-
 def commit_backend_rel(root: Path, commit: str) -> str:
     res = subprocess.run(
         ["git", "-C", str(root), "ls-tree", "--name-only", commit, "--", "hub/backend/migrations/"],
@@ -2570,11 +2879,25 @@ def commit_backend_rel(root: Path, commit: str) -> str:
         text=True,
         check=False,
     )
-    if res.returncode == 0 and any(item.strip().endswith(".sql") for item in res.stdout.splitlines()):
-        return "hub/backend"
+    init_chk = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "-e", f"{commit}:hub/backend/src/trading_max/__init__.py"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if (
+        res.returncode == 0
+        and any(item.strip().endswith(".sql") for item in res.stdout.splitlines())
+        and init_chk.returncode == 0
+    ):
+        if commit != "HEAD" or (
+            (root / "hub/backend/src/trading_max/__init__.py").is_file()
+            and not (root / "hub/backend/src/trading_max/__init__.py").is_symlink()
+        ):
+            return "hub/backend"
     return "backend"
 
-current_pi_pkg = app_root / checkout_backend_rel(app_root) / "src/trading_max/synthesis/_pi/package.json"
+current_pi_pkg = app_root / commit_backend_rel(app_root, "HEAD") / "src/trading_max/synthesis/_pi/package.json"
 target_pi_rel = f"{commit_backend_rel(app_root, target_commit)}/src/trading_max/synthesis/_pi/package.json"
 files_to_check = [
     ("current web", (app_root / "apps/web/package.json").read_text(encoding="utf-8") if (app_root / "apps/web/package.json").is_file() else ""),
@@ -2690,7 +3013,8 @@ def ps_info(pid: str) -> dict | None:
     if len(rest_tokens) < 6:
         return None
     lstart = " ".join(rest_tokens[:5])
-    comm = Path(rest_tokens[5]).name
+    comm_full = rest_tokens[5].strip()
+    comm = Path(comm_full).name
     args_res = subprocess.run(
         ["ps", "-p", pid, "-o", "args="],
         capture_output=True,
@@ -2704,6 +3028,7 @@ def ps_info(pid: str) -> dict | None:
         "pgid": pgid,
         "lstart": lstart,
         "comm": comm,
+        "comm_full": comm_full,
         "args": args,
     }
 
@@ -2740,6 +3065,21 @@ def all_processes() -> list[dict]:
     return out
 
 def all_processes_with_args() -> list[dict]:
+    comm_by_pid: dict[str, str] = {}
+    comm_res = subprocess.run(
+        ["ps", "-axo", "pid=,comm="],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if comm_res.returncode == 0:
+        for raw in comm_res.stdout.splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            parts = line.split(None, 1)
+            if len(parts) == 2 and parts[0].isdigit():
+                comm_by_pid[parts[0]] = parts[1].strip()
     res = subprocess.run(
         ["ps", "-axo", "pid=,ppid=,pgid=,state=,lstart=,args="],
         capture_output=True,
@@ -2763,13 +3103,15 @@ def all_processes_with_args() -> list[dict]:
         if len(rest_tokens) < 6:
             continue
         args = rest_tokens[5]
-        comm = Path(args.split()[0]).name if args.split() else ""
+        comm_full = comm_by_pid.get(p_id, "")
+        comm = Path(comm_full).name if comm_full else (Path(args.split()[0]).name if args.split() else "")
         out.append({
             "pid": p_id,
             "ppid": ppid,
             "pgid": pgid,
             "lstart": " ".join(rest_tokens[:5]),
             "comm": comm,
+            "comm_full": comm_full,
             "args": args,
         })
     return out
@@ -2895,38 +3237,631 @@ def collect_descendants(ancestor: str, procs: list[dict]) -> list[dict]:
                 queue.append(child["pid"])
     return result
 
-def exact_script_match(args: str, suffix: str, pid: str | None = None) -> bool:
-    expected = str(app_root / suffix)
-    if re.search(r"(?:^|\s)" + re.escape(expected) + r"(?:\s|$)", args) is not None:
+SHELL_NAMES = {"sh", "bash", "zsh", "dash", "ash"}
+NODE_NAMES = {"node", "nodejs"}
+LOCAL_SCRIPT_SUFFIXES = (
+    "deploy/local/start.sh",
+    "deploy/local/run-api.sh",
+    "deploy/local/run-worker.sh",
+    "deploy/local/run-web.sh",
+)
+MACOS_SCRIPT_SUFFIXES = (
+    "deploy/macos/run-api.sh",
+    "deploy/macos/run-worker.sh",
+    "deploy/macos/run-web.sh",
+)
+WEB_SERVER_SUFFIXES = (
+    "apps/web/.next/standalone/server.js",
+    "web/.next/standalone/server.js",
+)
+API_WORKER_MODULES = {
+    "services.api.trading_max_api",
+    "services.api.trading_max_api.worker_main",
+    "trading_max_api",
+    "trading_max_api.worker_main",
+}
+UVICORN_APP_TARGETS = {
+    "services.api.trading_max_api.app:app",
+    "trading_max_api.app:app",
+}
+UVICORN_VALUE_FLAGS = {
+    "--host",
+    "--port",
+    "--uds",
+    "--fd",
+    "--loop",
+    "--http",
+    "--ws",
+    "--lifespan",
+    "--interface",
+    "--env-file",
+    "--log-config",
+    "--log-level",
+    "--workers",
+    "--app-dir",
+    "--root-path",
+    "--forwarded-allow-ips",
+    "--reload-dir",
+    "--reload-include",
+    "--reload-exclude",
+    "--reload-delay",
+    "--header",
+    "--timeout-keep-alive",
+    "--timeout-graceful-shutdown",
+}
+
+def proc_argv_from_procfs(pid: str) -> list[str] | None:
+    cmdline = Path(f"/proc/{pid}/cmdline")
+    if not cmdline.is_file():
+        return None
+    try:
+        raw = cmdline.read_bytes()
+    except OSError:
+        return None
+    if not raw:
+        return None
+    parts = [chunk.decode("utf-8", errors="surrogateescape") for chunk in raw.split(b"\x00")]
+    while parts and parts[-1] == "":
+        parts.pop()
+    return parts or None
+
+def is_python_exe(exe: str) -> bool:
+    name = Path(exe).name.lower()
+    return re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", name) is not None
+
+def split_exe_and_rest(args: str, comm_full: str) -> tuple[str, str]:
+    text = args.strip()
+    if not text:
+        return "", ""
+    if comm_full:
+        if text == comm_full:
+            return comm_full, ""
+        if text.startswith(comm_full + " "):
+            return comm_full, text[len(comm_full) + 1:].lstrip()
+        base = Path(comm_full).name
+        if text == base:
+            return comm_full, ""
+        if text.startswith(base + " "):
+            return comm_full, text[len(base) + 1:].lstrip()
+    parts = text.split(None, 1)
+    return parts[0], (parts[1].lstrip() if len(parts) > 1 else "")
+
+def pop_token(text: str) -> tuple[str, str]:
+    s = text.lstrip()
+    if not s:
+        return "", ""
+    parts = s.split(None, 1)
+    return parts[0], (parts[1].lstrip() if len(parts) > 1 else "")
+
+def is_plausible_single_abs_path(cand: str) -> bool:
+    if not cand.startswith("/"):
+        return False
+    if " " not in cand and "\t" not in cand:
         return True
-    if pid is not None and re.search(r"(?:^|\s)" + re.escape(suffix) + r"(?:\s|$)", args) is not None:
-        return proc_cwd(pid) == str(app_root)
+    p = Path(cand)
+    if p.exists() or p.is_symlink():
+        return True
+    if not p.parent.exists():
+        return False
+    tokens = cand.split()
+    acc = ""
+    for tok in tokens[:-1]:
+        if tok.startswith("-"):
+            return False
+        acc = f"{acc} {tok}" if acc else tok
+        if Path(acc).is_file():
+            return False
+    return True
+
+def extract_leading_path_matching(rest: str, suffixes: tuple[str, ...]) -> tuple[str, str, str] | None:
+    s = rest.lstrip()
+    if not s:
+        return None
+    for suf in suffixes:
+        m_rel = re.match(rf"^(?P<p>(?:\./)?{re.escape(suf)})(?:\s+(?P<after>.*)|$)", s)
+        if m_rel:
+            return m_rel.group("p"), suf, (m_rel.group("after") or "").lstrip()
+    if s.startswith("/"):
+        for suf in suffixes:
+            m_abs = re.search(rf"/{re.escape(suf)}(?:\s|$)", s)
+            if not m_abs:
+                continue
+            end_pos = m_abs.end() - 1 if s[m_abs.end() - 1].isspace() else m_abs.end()
+            cand = s[:end_pos]
+            if is_plausible_single_abs_path(cand):
+                return cand, suf, s[end_pos:].lstrip()
+    return None
+
+def extract_leading_any_exe(rest: str) -> tuple[str, str]:
+    s = rest.lstrip()
+    if not s:
+        return "", ""
+    if s.startswith("/"):
+        for m in re.finditer(r"/(?:python(?:\d+(?:\.\d+)*)?|sh|bash|zsh|dash|ash|node|nodejs|uvicorn|trading-max|uv|env)(?:\s|$)", s):
+            end_pos = m.end() - 1 if s[m.end() - 1].isspace() else m.end()
+            cand = s[:end_pos]
+            if is_plausible_single_abs_path(cand):
+                return cand, s[end_pos:].lstrip()
+        matched_script = extract_leading_path_matching(s, LOCAL_SCRIPT_SUFFIXES + MACOS_SCRIPT_SUFFIXES)
+        if matched_script is not None:
+            return matched_script[0], matched_script[2]
+    return pop_token(s)
+
+def check_uvicorn_tokens(tokens: list[str]) -> bool:
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok == "--":
+            idx += 1
+            return idx < len(tokens) and tokens[idx] in UVICORN_APP_TARGETS
+        if tok in UVICORN_VALUE_FLAGS:
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        return tok in UVICORN_APP_TARGETS
     return False
 
-def is_tm_api_or_worker_args(args: str) -> bool:
-    return bool(
-        re.search(r"(?:^|\s)-m\s+(?:services\.api\.)?trading_max_api(?:\.worker_main)?(?:\s|$)", args)
-        or re.search(r"(?:^|\s)uvicorn\s+(?:services\.api\.)?trading_max_api\.app:app(?:\s|$)", args)
-    )
+def check_trading_max_cli_tokens(tokens: list[str]) -> bool:
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        return tok in {"setup", "onboard", "doctor"}
+    return False
 
-def is_tm_component_args(args: str) -> bool:
-    if (
-        re.search(r"(?:^|\s|/)pytest(?:\s|$)", args)
-        or "test_local_upgrade" in args
-        or re.search(r"(?:^|\s|/)upgrade\.sh(?:\s|$)", args)
-    ):
-        return False
-    return bool(
-        re.search(r"(?:^|\s|/)(?:hub/)?deploy/local/(?:start|run-api|run-worker|run-web)\.sh(?:\s|$)", args)
-        or re.search(r"(?:^|\s|/)deploy/macos/(?:run-api|run-worker|run-web)\.sh(?:\s|$)", args)
-        or is_tm_api_or_worker_args(args)
-        or re.search(r"(?:^|\s)-m\s+trading_max\.cli(?:\s|$)", args)
-        or re.search(r"(?:^|\s)trading-max\s+(?:setup|onboard|doctor)(?:\s|$)", args)
-        or re.search(r"(?:^|\s|/)(?:apps/)?web/\.next/standalone/server\.js(?:\s|$)", args)
+def match_script_suffix(raw_path: str, suffixes: tuple[str, ...]) -> str | None:
+    p = raw_path.strip()
+    for suf in suffixes:
+        if p == suf or p == f"./{suf}" or p.endswith(f"/{suf}"):
+            return suf
+    return None
+
+def classify_from_argv(argv: list[str], *, allow_bare_start_sh: bool = False) -> dict | None:
+    if not argv:
+        return None
+    idx = 0
+    while idx < len(argv) and Path(argv[idx]).name == "env":
+        idx += 1
+        while idx < len(argv):
+            tok = argv[idx]
+            if tok == "--":
+                idx += 1
+                break
+            if tok in {"-u", "-C", "-P"}:
+                idx += 2
+                continue
+            if tok.startswith("-") or ("=" in tok and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tok)):
+                idx += 1
+                continue
+            break
+    if idx >= len(argv):
+        return None
+    if Path(argv[idx]).name == "uv" and idx + 1 < len(argv) and argv[idx + 1] == "run":
+        idx += 2
+        while idx < len(argv):
+            tok = argv[idx]
+            if tok == "--":
+                idx += 1
+                break
+            if tok in {"--package", "--group", "--directory", "--project", "--python"}:
+                idx += 2
+                continue
+            if tok.startswith("-"):
+                idx += 1
+                continue
+            break
+    if idx >= len(argv):
+        return None
+
+    exe = argv[idx]
+    exe_name = Path(exe).name
+    rest_args = argv[idx + 1 :]
+
+    if is_python_exe(exe):
+        i = 0
+        while i < len(rest_args):
+            tok = rest_args[i]
+            if tok == "--":
+                i += 1
+                break
+            if tok == "-c" or tok.startswith("-c"):
+                return None
+            if tok == "-m" or tok.startswith("-m"):
+                mod = tok[2:] if len(tok) > 2 else (rest_args[i + 1] if i + 1 < len(rest_args) else "")
+                after_mod = rest_args[i + 1 :] if len(tok) > 2 else rest_args[i + 2 :]
+                if mod in API_WORKER_MODULES:
+                    return {"kind": "api_or_worker", "exe": exe, "module": mod, "script_path": "", "script_rel": ""}
+                if mod == "trading_max.cli":
+                    return {"kind": "cli", "exe": exe, "module": mod, "script_path": "", "script_rel": ""}
+                if mod == "uvicorn" and check_uvicorn_tokens(after_mod):
+                    return {"kind": "api_or_worker", "exe": exe, "module": "uvicorn", "script_path": "", "script_rel": ""}
+                return None
+            if tok in {"-W", "-X", "--check-hash-based-pycs"}:
+                i += 2
+                continue
+            if tok.startswith(("-W", "-X", "--check-hash-based-pycs=")):
+                i += 1
+                continue
+            if re.fullmatch(r"-[bBdEhiIOPqsSuvVx]+", tok):
+                i += 1
+                continue
+            if tok.startswith("-"):
+                return None
+            break
+        if i >= len(rest_args):
+            return None
+        script = rest_args[i]
+        script_name = Path(script).name
+        tail = rest_args[i + 1 :]
+        if script_name == "uvicorn" and check_uvicorn_tokens(tail):
+            return {"kind": "api_or_worker", "exe": exe, "module": "uvicorn", "script_path": script, "script_rel": ""}
+        if script_name == "trading-max" and check_trading_max_cli_tokens(tail):
+            return {"kind": "cli", "exe": exe, "module": "trading-max", "script_path": script, "script_rel": ""}
+        if script_name in NODE_NAMES or script_name == "uv":
+            return classify_from_argv([script, *tail], allow_bare_start_sh=allow_bare_start_sh)
+        return None
+
+    if exe_name == "uvicorn":
+        if check_uvicorn_tokens(rest_args):
+            return {"kind": "api_or_worker", "exe": exe, "module": "uvicorn", "script_path": exe, "script_rel": ""}
+        return None
+
+    if exe_name == "trading-max":
+        if check_trading_max_cli_tokens(rest_args):
+            return {"kind": "cli", "exe": exe, "module": "trading-max", "script_path": exe, "script_rel": ""}
+        return None
+
+    if exe_name in SHELL_NAMES:
+        i = 0
+        while i < len(rest_args):
+            tok = rest_args[i]
+            if tok == "--":
+                i += 1
+                break
+            if tok in {"-o", "+o"}:
+                i += 2
+                continue
+            if re.fullmatch(r"[-+][A-Za-z]+", tok):
+                if "c" in tok or "s" in tok:
+                    return None
+                i += 1
+                continue
+            if tok.startswith("-"):
+                return None
+            break
+        if i >= len(rest_args):
+            return None
+        script = rest_args[i]
+        suf_local = match_script_suffix(script, LOCAL_SCRIPT_SUFFIXES)
+        if suf_local is not None:
+            return {"kind": "local_script", "exe": exe, "module": "", "script_path": script, "script_rel": suf_local}
+        suf_macos = match_script_suffix(script, MACOS_SCRIPT_SUFFIXES)
+        if suf_macos is not None:
+            return {"kind": "macos_script", "exe": exe, "module": "", "script_path": script, "script_rel": suf_macos}
+        if allow_bare_start_sh and script in {"start.sh", "./start.sh"}:
+            return {"kind": "local_script", "exe": exe, "module": "", "script_path": "", "script_rel": "deploy/local/start.sh"}
+        return None
+
+    if exe_name in NODE_NAMES:
+        i = 0
+        while i < len(rest_args):
+            tok = rest_args[i]
+            if tok == "--":
+                i += 1
+                break
+            if tok in {"-e", "--eval", "-p", "--print", "-c", "--check"}:
+                return None
+            if tok in {"-r", "--require", "--import", "--loader", "--conditions", "-C", "--env-file"}:
+                i += 2
+                continue
+            if tok.startswith("-"):
+                i += 1
+                continue
+            break
+        if i >= len(rest_args):
+            return None
+        script = rest_args[i]
+        suf_web = match_script_suffix(script, WEB_SERVER_SUFFIXES)
+        if suf_web is not None:
+            return {"kind": "web_server", "exe": exe, "module": "", "script_path": script, "script_rel": suf_web}
+        return None
+
+    suf_local = match_script_suffix(exe, LOCAL_SCRIPT_SUFFIXES)
+    if suf_local is not None:
+        return {"kind": "local_script", "exe": exe, "module": "", "script_path": exe, "script_rel": suf_local}
+    suf_macos = match_script_suffix(exe, MACOS_SCRIPT_SUFFIXES)
+    if suf_macos is not None:
+        return {"kind": "macos_script", "exe": exe, "module": "", "script_path": exe, "script_rel": suf_macos}
+    return None
+
+def classify_from_args_string(args: str, comm_full: str, *, allow_bare_start_sh: bool = False) -> dict | None:
+    exe, rest = split_exe_and_rest(args, comm_full)
+    if not exe:
+        return None
+    while Path(exe).name == "env" and rest:
+        tok, after = pop_token(rest)
+        if tok == "--":
+            exe, rest = extract_leading_any_exe(after)
+            break
+        if tok in {"-u", "-C", "-P"}:
+            _, rest = pop_token(after)
+            continue
+        if tok.startswith("-") or ("=" in tok and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tok)):
+            rest = after
+            continue
+        exe, rest = extract_leading_any_exe(rest)
+        break
+    if not exe:
+        return None
+    if Path(exe).name == "uv":
+        sub, after = pop_token(rest)
+        if sub != "run":
+            return None
+        cur = after
+        while cur:
+            tok, nxt = pop_token(cur)
+            if tok == "--":
+                cur = nxt
+                break
+            if tok in {"--package", "--group", "--directory", "--project", "--python"}:
+                _, cur = pop_token(nxt)
+                continue
+            if tok.startswith("-"):
+                cur = nxt
+                continue
+            break
+        exe, rest = extract_leading_any_exe(cur)
+        if not exe:
+            return None
+
+    exe_name = Path(exe).name
+    if is_python_exe(exe):
+        cur = rest
+        while cur:
+            tok, nxt = pop_token(cur)
+            if tok == "--":
+                cur = nxt
+                break
+            if tok == "-c" or tok.startswith("-c"):
+                return None
+            if tok == "-m" or tok.startswith("-m"):
+                if len(tok) > 2:
+                    mod, after_mod = tok[2:], nxt
+                else:
+                    mod, after_mod = pop_token(nxt)
+                if mod in API_WORKER_MODULES:
+                    return {"kind": "api_or_worker", "exe": exe, "module": mod, "script_path": "", "script_rel": ""}
+                if mod == "trading_max.cli":
+                    return {"kind": "cli", "exe": exe, "module": mod, "script_path": "", "script_rel": ""}
+                if mod == "uvicorn" and check_uvicorn_tokens(after_mod.split()):
+                    return {"kind": "api_or_worker", "exe": exe, "module": "uvicorn", "script_path": "", "script_rel": ""}
+                return None
+            if tok in {"-W", "-X", "--check-hash-based-pycs"}:
+                _, cur = pop_token(nxt)
+                continue
+            if tok.startswith(("-W", "-X", "--check-hash-based-pycs=")):
+                cur = nxt
+                continue
+            if re.fullmatch(r"-[bBdEhiIOPqsSuvVx]+", tok):
+                cur = nxt
+                continue
+            if tok.startswith("-"):
+                return None
+            break
+        if not cur:
+            return None
+        matched_tool = extract_leading_path_matching(cur, ("uvicorn", "trading-max", "node", "nodejs", "uv"))
+        if matched_tool is None:
+            return None
+        tool_path, tool_name, tail = matched_tool
+        if tool_name == "uvicorn" and check_uvicorn_tokens(tail.split()):
+            return {"kind": "api_or_worker", "exe": exe, "module": "uvicorn", "script_path": tool_path, "script_rel": ""}
+        if tool_name == "trading-max" and check_trading_max_cli_tokens(tail.split()):
+            return {"kind": "cli", "exe": exe, "module": "trading-max", "script_path": tool_path, "script_rel": ""}
+        if tool_name in NODE_NAMES or tool_name == "uv":
+            return classify_from_args_string(f"{tool_path} {tail}".strip(), tool_path, allow_bare_start_sh=allow_bare_start_sh)
+        return None
+
+    if exe_name == "uvicorn":
+        if check_uvicorn_tokens(rest.split()):
+            return {"kind": "api_or_worker", "exe": exe, "module": "uvicorn", "script_path": exe, "script_rel": ""}
+        return None
+
+    if exe_name == "trading-max":
+        if check_trading_max_cli_tokens(rest.split()):
+            return {"kind": "cli", "exe": exe, "module": "trading-max", "script_path": exe, "script_rel": ""}
+        return None
+
+    if exe_name in SHELL_NAMES:
+        cur = rest
+        while cur:
+            tok, nxt = pop_token(cur)
+            if tok == "--":
+                cur = nxt
+                break
+            if tok in {"-o", "+o"}:
+                _, cur = pop_token(nxt)
+                continue
+            if re.fullmatch(r"[-+][A-Za-z]+", tok):
+                if "c" in tok or "s" in tok:
+                    return None
+                cur = nxt
+                continue
+            if tok.startswith("-"):
+                return None
+            break
+        if not cur:
+            return None
+        matched_local = extract_leading_path_matching(cur, LOCAL_SCRIPT_SUFFIXES)
+        if matched_local is not None:
+            return {"kind": "local_script", "exe": exe, "module": "", "script_path": matched_local[0], "script_rel": matched_local[1]}
+        matched_macos = extract_leading_path_matching(cur, MACOS_SCRIPT_SUFFIXES)
+        if matched_macos is not None:
+            return {"kind": "macos_script", "exe": exe, "module": "", "script_path": matched_macos[0], "script_rel": matched_macos[1]}
+        if allow_bare_start_sh:
+            first_tok, _ = pop_token(cur)
+            if first_tok in {"start.sh", "./start.sh"}:
+                return {"kind": "local_script", "exe": exe, "module": "", "script_path": "", "script_rel": "deploy/local/start.sh"}
+        return None
+
+    if exe_name in NODE_NAMES:
+        cur = rest
+        while cur:
+            tok, nxt = pop_token(cur)
+            if tok == "--":
+                cur = nxt
+                break
+            if tok in {"-e", "--eval", "-p", "--print", "-c", "--check"}:
+                return None
+            if tok in {"-r", "--require", "--import", "--loader", "--conditions", "-C", "--env-file"}:
+                _, cur = pop_token(nxt)
+                continue
+            if tok.startswith("-"):
+                cur = nxt
+                continue
+            break
+        if not cur:
+            return None
+        matched_web = extract_leading_path_matching(cur, WEB_SERVER_SUFFIXES)
+        if matched_web is not None:
+            return {"kind": "web_server", "exe": exe, "module": "", "script_path": matched_web[0], "script_rel": matched_web[1]}
+        return None
+
+    suf_local = match_script_suffix(exe, LOCAL_SCRIPT_SUFFIXES)
+    if suf_local is not None:
+        return {"kind": "local_script", "exe": exe, "module": "", "script_path": exe, "script_rel": suf_local}
+    suf_macos = match_script_suffix(exe, MACOS_SCRIPT_SUFFIXES)
+    if suf_macos is not None:
+        return {"kind": "macos_script", "exe": exe, "module": "", "script_path": exe, "script_rel": suf_macos}
+    return None
+
+def classify_tm_process(p: dict, *, allow_bare_start_sh: bool = False) -> dict | None:
+    pid = p.get("pid", "")
+    argv = proc_argv_from_procfs(pid) if pid else None
+    if argv is not None:
+        return classify_from_argv(argv, allow_bare_start_sh=allow_bare_start_sh)
+    return classify_from_args_string(
+        p.get("args", ""),
+        p.get("comm_full", ""),
+        allow_bare_start_sh=allow_bare_start_sh,
     )
 
 def path_in_dir(p: Path, root: Path) -> bool:
-    return p == root or root in p.parents
+    rr = root.resolve(strict=False)
+    if p == rr or rr in p.parents:
+        return True
+    rp = p.resolve(strict=False)
+    return rp == rr or rr in rp.parents
+
+def normalize_keep_leaf(raw: str, base_cwd: str = "") -> Path | None:
+    val = raw.strip()
+    if not val:
+        return None
+    p = Path(val).expanduser()
+    if not p.is_absolute():
+        if not base_cwd:
+            return None
+        p = Path(base_cwd) / p
+    norm = Path(os.path.normpath(str(p)))
+    return norm.parent.resolve(strict=False) / norm.name
+
+def venv_checkout_root(exe_norm: Path) -> Path | None:
+    if len(exe_norm.parts) >= 3 and exe_norm.parent.name == "bin" and exe_norm.parents[1].name == ".venv":
+        return exe_norm.parents[2].resolve(strict=False)
+    return None
+
+def script_checkout_root(script_norm: Path, script_rel: str) -> Path | None:
+    rel_parts = Path(script_rel).parts
+    if not rel_parts or len(script_norm.parts) <= len(rel_parts):
+        return None
+    cand = script_norm.parents[len(rel_parts) - 1]
+    try:
+        if script_norm.relative_to(cand) != Path(script_rel):
+            return None
+    except ValueError:
+        return None
+    return cand.resolve(strict=False)
+
+def looks_like_tm_pythonpath_entry(entry_path: Path) -> bool:
+    if entry_path.parts[-2:] in {("backend", "src"), ("hub", "api"), ("services", "api")}:
+        return True
+    if entry_path.parts[-3:] == ("hub", "backend", "src"):
+        return True
+    if (entry_path / "trading_max" / "__init__.py").is_file():
+        return True
+    if (entry_path / "trading_max_api" / "__init__.py").is_file():
+        return True
+    if (entry_path / "services" / "api" / "trading_max_api" / "__init__.py").is_file():
+        return True
+    if (entry_path / "deploy" / "local" / "upgrade.sh").is_file():
+        return True
+    return False
+
+def classify_app_ownership(p: dict, parsed: dict) -> str:
+    this_evidence = False
+    other_evidence = False
+    pid = p["pid"]
+    cwd = proc_cwd(pid)
+    if cwd:
+        cwd_path = Path(cwd).resolve(strict=False)
+        if path_in_dir(cwd_path, app_root):
+            this_evidence = True
+        else:
+            other_evidence = True
+
+    exe_raw = parsed.get("exe") or ""
+    if exe_raw and ("/" in exe_raw or exe_raw.startswith(".")):
+        exe_norm = normalize_keep_leaf(exe_raw, cwd)
+        if exe_norm is not None:
+            if path_in_dir(exe_norm, app_root):
+                this_evidence = True
+            else:
+                v_root = venv_checkout_root(exe_norm)
+                if v_root is not None and v_root != app_root:
+                    other_evidence = True
+
+    script_raw = parsed.get("script_path") or ""
+    script_rel = parsed.get("script_rel") or ""
+    if script_raw:
+        s_norm = normalize_keep_leaf(script_raw, cwd)
+        if s_norm is not None:
+            if script_rel:
+                s_root = script_checkout_root(s_norm, script_rel)
+                if s_root is not None:
+                    if s_root == app_root:
+                        this_evidence = True
+                    else:
+                        other_evidence = True
+            elif path_in_dir(s_norm, app_root):
+                this_evidence = True
+            else:
+                v_root = venv_checkout_root(s_norm)
+                if v_root is not None and v_root != app_root:
+                    other_evidence = True
+
+    pp = proc_env_vars(pid).get("PYTHONPATH", "")
+    if pp:
+        for raw_entry in pp.split(os.pathsep):
+            raw_entry = raw_entry.strip()
+            if not raw_entry:
+                continue
+            ep = normalize_keep_leaf(raw_entry, cwd)
+            if ep is None:
+                continue
+            if path_in_dir(ep, app_root):
+                this_evidence = True
+            elif looks_like_tm_pythonpath_entry(ep):
+                other_evidence = True
+
+    if other_evidence:
+        return "other_app"
+    if this_evidence:
+        return "this_app"
+    return "unknown"
 
 def infer_process_state_root(pid: str, by_parent: dict[str, list[dict]]) -> str:
     env_sr = proc_env_state_root(pid)
@@ -2939,24 +3874,11 @@ def infer_process_state_root(pid: str, by_parent: dict[str, list[dict]]) -> str:
             s = str(open_p)
             if s.endswith(marker):
                 return str(Path(s[:-len(marker)]).resolve(strict=False))
-    # Fallback to child processes (e.g. /bin/bash start.sh hides env on macOS SIP).
     for child in by_parent.get(pid, []):
         c_sr = proc_env_state_root(child["pid"])
         if c_sr:
             return c_sr
     return ""
-
-def belongs_to_this_app(p: dict) -> bool:
-    args = p.get("args", "")
-    if str(app_root) in args:
-        return True
-    cwd = proc_cwd(p["pid"])
-    if cwd == str(app_root):
-        return True
-    pp = proc_env_vars(p["pid"]).get("PYTHONPATH", "")
-    if str(app_root) in pp:
-        return True
-    return False
 
 procs_all = all_processes_with_args()
 by_pid = {p["pid"]: p for p in procs_all}
@@ -2964,7 +3886,6 @@ by_parent: dict[str, list[dict]] = {}
 for p in procs_all:
     by_parent.setdefault(p["ppid"], []).append(p)
 
-# Exclude ourselves and all our ancestors (e.g., pytest runner, parent shell).
 self_pid = str(os.getpid())
 ancestor_pids: set[str] = set()
 cur = self_pid
@@ -2981,16 +3902,17 @@ def scan_unowned_tm_writers(owned_pids: set[str]) -> tuple[list[dict], list[str]
             continue
         if is_descendant(pid, self_pid, by_pid):
             continue
-        if not is_tm_component_args(p["args"]):
+        parsed = classify_tm_process(p)
+        if parsed is None:
             continue
-        is_app = belongs_to_this_app(p)
+        ownership = classify_app_ownership(p, parsed)
         inferred_sr = infer_process_state_root(pid, by_parent)
         if inferred_sr == str(state_root):
-            if is_app:
+            if ownership == "this_app":
                 same_app_state_orphans.append(p)
             else:
                 blockers.append(f"other checkout writer on {state_root}: pid {pid} ({p['comm']})")
-        elif not inferred_sr and is_app:
+        elif not inferred_sr and ownership == "this_app":
             if state_root == DEFAULT_STATE:
                 same_app_state_orphans.append(p)
             else:
@@ -3069,7 +3991,6 @@ if mode_arg == "service":
     )
     raise SystemExit(0)
 
-# mode_arg == "foreground"
 def verify_launcher(pid: str, meta: dict[str, str] | None) -> dict:
     info = ps_info(pid)
     if info is None:
@@ -3089,10 +4010,12 @@ def verify_launcher(pid: str, meta: dict[str, str] | None) -> dict:
         raise SystemExit(
             f"live PID {pid} ({info['comm']}) in start.pid has no matching start.meta ownership record; refusing to terminate"
         )
-    if not (
-        exact_script_match(info["args"], "deploy/local/start.sh", pid)
-        or exact_script_match(info["args"], "hub/deploy/local/start.sh", pid)
-        or ("start.sh" in info["args"].split() and proc_cwd(pid) == str(app_root))
+    parsed_launcher = classify_tm_process(info, allow_bare_start_sh=True)
+    if (
+        parsed_launcher is None
+        or parsed_launcher.get("kind") != "local_script"
+        or parsed_launcher.get("script_rel") != "deploy/local/start.sh"
+        or classify_app_ownership(info, parsed_launcher) != "this_app"
     ):
         raise SystemExit(
             f"stale start.pid ({pid}): running process {info['comm']} is not Trading Max start.sh"
@@ -3145,26 +4068,29 @@ for port, pid in listener_items:
     else:
         ppid = info["ppid"]
         parent_info = ps_info(ppid) if ppid and ppid != "1" else None
+        parsed_info = classify_tm_process(info)
         is_our_component = (
-            (
-                is_tm_api_or_worker_args(info["args"])
-                or exact_script_match(info["args"], "deploy/local/run-api.sh", pid)
-                or exact_script_match(info["args"], "hub/deploy/local/run-api.sh", pid)
-                or exact_script_match(info["args"], "deploy/local/run-web.sh", pid)
-                or exact_script_match(info["args"], "hub/deploy/local/run-web.sh", pid)
-                or exact_script_match(info["args"], "apps/web/.next/standalone/server.js", pid)
-                or exact_script_match(info["args"], "web/.next/standalone/server.js", pid)
+            parsed_info is not None
+            and (
+                parsed_info.get("kind") in {"api_or_worker", "web_server"}
+                or (
+                    parsed_info.get("kind") == "local_script"
+                    and parsed_info.get("script_rel") in {"deploy/local/run-api.sh", "deploy/local/run-web.sh"}
+                )
             )
-            and proc_cwd(pid) == str(app_root)
+            and classify_app_ownership(info, parsed_info) == "this_app"
+        )
+        parsed_parent = classify_tm_process(parent_info) if parent_info is not None else None
+        is_our_parent = (
+            parent_info is not None
+            and parsed_parent is not None
+            and parsed_parent.get("kind") == "local_script"
+            and parsed_parent.get("script_rel") == "deploy/local/start.sh"
+            and classify_app_ownership(parent_info, parsed_parent) == "this_app"
         )
         env_sr = proc_env_state_root(pid)
         if (
-            parent_info is not None
-            and (
-                exact_script_match(parent_info["args"], "deploy/local/start.sh")
-                or exact_script_match(parent_info["args"], "hub/deploy/local/start.sh")
-            )
-            and proc_cwd(ppid) == str(app_root)
+            is_our_parent
             and infer_process_state_root(ppid, by_parent) == str(state_root)
             and is_our_component
         ):
@@ -3690,17 +4616,41 @@ import subprocess
 import sys
 from pathlib import Path
 
-app_root = Path(sys.argv[1])
+app_root = Path(sys.argv[1]).resolve(strict=True)
 dst_root = Path(sys.argv[2])
 is_macos_host = sys.argv[3] == "1"
 
 def checkout_backend_rel(root: Path) -> str:
-    hub_migs = root / "hub/backend/migrations"
-    if hub_migs.is_dir() and any(p.is_file() for p in hub_migs.glob("*.sql")):
+    migs = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "--name-only", "HEAD", "--", "hub/backend/migrations/"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    init_chk = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "-e", "HEAD:hub/backend/src/trading_max/__init__.py"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    hub_init = root / "hub/backend/src/trading_max/__init__.py"
+    if (
+        migs.returncode == 0
+        and any(p.strip().endswith(".sql") for p in migs.stdout.splitlines())
+        and init_chk.returncode == 0
+        and hub_init.is_file()
+        and not hub_init.is_symlink()
+    ):
         return "hub/backend"
     return "backend"
 
+head_commit = subprocess.check_output(
+    ["git", "-C", str(app_root), "rev-parse", "HEAD"],
+    text=True,
+).strip()
 backend_rel = checkout_backend_rel(app_root)
+if not (app_root / backend_rel / "src/trading_max/__init__.py").is_file():
+    raise SystemExit(f"missing backend source tree for {backend_rel}")
 pi_nm_rel = f"{backend_rel}/src/trading_max/synthesis/_pi/node_modules"
 pi_marker_rel = f"{pi_nm_rel}/@earendil-works/pi-ai/package.json"
 
@@ -3730,11 +4680,11 @@ saved = {}
 for rel, kind in ITEMS:
     src = app_root / rel
     dst = dst_root / rel
-    if kind == "dir" and src.is_dir():
+    if kind == "dir" and src.is_dir() and not src.is_symlink():
         dst.parent.mkdir(parents=True, exist_ok=True)
         copy_tree(src, dst)
         saved[rel] = True
-    elif kind == "file" and src.is_file():
+    elif kind == "file" and src.is_file() and not src.is_symlink():
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst, follow_symlinks=False)
         saved[rel] = True
@@ -3759,6 +4709,8 @@ if was_runnable and not complete:
             "complete": complete,
             "was_runnable": was_runnable,
             "backend_rel": backend_rel,
+            "previous_commit": head_commit,
+            "pi_nm_saved": bool(saved.get(pi_nm_rel)),
         },
         indent=2,
     )
@@ -3775,13 +4727,17 @@ PY
     SAVED_RUNTIME_DIR="$tx_runtime_dir"
     if [[ -f "$tx_runtime_dir/manifest.json" ]]; then
       SAVED_RUNTIME_COMPLETE="$("$py" -c 'import json,sys; print("1" if json.loads(open(sys.argv[1]).read()).get("complete") else "0")' "$tx_runtime_dir/manifest.json" 2>/dev/null || printf '0')"
+      PREVIOUS_BACKEND_REL="$("$py" -c 'import json,sys; print(json.loads(open(sys.argv[1]).read()).get("backend_rel") or "")' "$tx_runtime_dir/manifest.json" 2>/dev/null || printf '%s' "$PREVIOUS_BACKEND_REL")"
+      PREVIOUS_PI_NM_SAVED="$("$py" -c 'import json,sys; print("1" if json.loads(open(sys.argv[1]).read()).get("pi_nm_saved") else "0")' "$tx_runtime_dir/manifest.json" 2>/dev/null || printf '0')"
     else
       SAVED_RUNTIME_COMPLETE=0
+      PREVIOUS_PI_NM_SAVED=0
     fi
     if is_previous_install_runnable && [[ "$SAVED_RUNTIME_COMPLETE" != "1" ]]; then
       rm -rf "$tx_runtime_dir"
       SAVED_RUNTIME_DIR=""
       SAVED_RUNTIME_COMPLETE=0
+      PREVIOUS_PI_NM_SAVED=0
       return 1
     fi
     return 0
@@ -3790,11 +4746,12 @@ PY
   rm -rf "$tx_runtime_dir"
   SAVED_RUNTIME_DIR=""
   SAVED_RUNTIME_COMPLETE=0
+  PREVIOUS_PI_NM_SAVED=0
   return 1
 }
 
 restore_previous_runtime() {
-  if [[ -z "$SAVED_RUNTIME_DIR" || ! -d "$SAVED_RUNTIME_DIR" || "$SAVED_RUNTIME_COMPLETE" != "1" ]]; then
+  if [[ -z "$SAVED_RUNTIME_DIR" || -L "$SAVED_RUNTIME_DIR" || ! -d "$SAVED_RUNTIME_DIR" || "$SAVED_RUNTIME_COMPLETE" != "1" ]]; then
     return 1
   fi
   log "Restoring saved previous runtime artifacts offline from $SAVED_RUNTIME_DIR"
@@ -3803,16 +4760,86 @@ restore_previous_runtime() {
   local script_file="$TMP_WORK_DIR/restore-runtime.py"
   cat >"$script_file" <<'PY'
 import json
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-app_root = Path(sys.argv[1])
+app_root = Path(sys.argv[1]).resolve(strict=True)
 src_root = Path(sys.argv[2])
 is_macos_host = sys.argv[3] == "1"
-manifest = json.loads((src_root / "manifest.json").read_text(encoding="utf-8"))
-if not manifest.get("complete"):
+if src_root.is_symlink() or not src_root.is_dir():
+    raise SystemExit(1)
+manifest_path = src_root / "manifest.json"
+if manifest_path.is_symlink() or not manifest_path.is_file():
+    raise SystemExit(1)
+manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+if not isinstance(manifest, dict) or not manifest.get("complete"):
+    raise SystemExit(1)
+
+def checkout_backend_rel(root: Path) -> str:
+    migs = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "--name-only", "HEAD", "--", "hub/backend/migrations/"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    init_chk = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "-e", "HEAD:hub/backend/src/trading_max/__init__.py"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    hub_init = root / "hub/backend/src/trading_max/__init__.py"
+    if (
+        migs.returncode == 0
+        and any(p.strip().endswith(".sql") for p in migs.stdout.splitlines())
+        and init_chk.returncode == 0
+        and hub_init.is_file()
+        and not hub_init.is_symlink()
+    ):
+        return "hub/backend"
+    return "backend"
+
+head_commit = subprocess.check_output(
+    ["git", "-C", str(app_root), "rev-parse", "HEAD"],
+    text=True,
+).strip()
+backend_rel = checkout_backend_rel(app_root)
+manifest_backend_rel = str(manifest.get("backend_rel") or "").strip()
+if manifest_backend_rel and manifest_backend_rel != backend_rel:
+    raise SystemExit(1)
+manifest_prev_commit = str(manifest.get("previous_commit") or "").strip()
+if manifest_prev_commit and manifest_prev_commit != head_commit:
+    raise SystemExit(1)
+
+pi_nm_rel = f"{backend_rel}/src/trading_max/synthesis/_pi/node_modules"
+pi_marker_rel = f"{pi_nm_rel}/@earendil-works/pi-ai/package.json"
+
+saved_map = manifest.get("saved")
+if not isinstance(saved_map, dict) or not saved_map:
+    raise SystemExit(1)
+for required_rel in ("apps/web/.next", pi_nm_rel, ".venv"):
+    if not saved_map.get(required_rel):
+        raise SystemExit(1)
+
+for rel, present in saved_map.items():
+    if not present:
+        continue
+    src = src_root / rel
+    if not (src.is_dir() or src.is_file()):
+        raise SystemExit(1)
+
+if not (src_root / "apps/web/.next/BUILD_ID").is_file():
+    raise SystemExit(1)
+if not (src_root / "apps/web/.next/BUILD_ID").read_text(encoding="utf-8").strip():
+    raise SystemExit(1)
+if not (src_root / "apps/web/.next/standalone/server.js").is_file():
+    raise SystemExit(1)
+if not (src_root / pi_marker_rel).is_file():
+    raise SystemExit(1)
+if not (src_root / ".venv/bin/python").exists() or not os.access(src_root / ".venv/bin/python", os.X_OK):
     raise SystemExit(1)
 
 def copy_tree(src: Path, dst: Path) -> None:
@@ -3822,61 +4849,31 @@ def copy_tree(src: Path, dst: Path) -> None:
             return
     shutil.copytree(src, dst, symlinks=True)
 
-for rel, present in manifest.get("saved", {}).items():
+for rel, present in saved_map.items():
     src = src_root / rel
     dst = app_root / rel
     if not present:
-        if dst.is_dir():
-            shutil.rmtree(dst)
-        elif dst.is_file() or dst.is_symlink():
+        if dst.is_symlink() or dst.is_file():
             dst.unlink()
+        elif dst.is_dir():
+            shutil.rmtree(dst)
         continue
     if src.is_dir():
-        if dst.exists():
+        if dst.is_symlink() or dst.is_file():
+            dst.unlink()
+        elif dst.exists():
             shutil.rmtree(dst)
         dst.parent.mkdir(parents=True, exist_ok=True)
         copy_tree(src, dst)
     elif src.is_file():
+        if dst.is_symlink() or dst.is_file():
+            dst.unlink()
+        elif dst.is_dir():
+            shutil.rmtree(dst)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst, follow_symlinks=False)
-
-def checkout_backend_rel(root: Path) -> str:
-    hub_migs = root / "hub/backend/migrations"
-    if hub_migs.is_dir() and any(p.is_file() for p in hub_migs.glob("*.sql")):
-        return "hub/backend"
-    return "backend"
-
-backend_rel = checkout_backend_rel(app_root)
-other_backend_rel = "backend" if backend_rel == "hub/backend" else "hub/backend"
-pi_marker_rel = f"{backend_rel}/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json"
-
-if not (app_root / "apps/web/.next/BUILD_ID").is_file() or not (app_root / "apps/web/.next/standalone/server.js").is_file():
-    raise SystemExit(1)
-if not (app_root / pi_marker_rel).is_file():
-    raise SystemExit(1)
-other_migs = app_root / other_backend_rel / "migrations"
-stale_pi_nm = app_root / other_backend_rel / "src/trading_max/synthesis/_pi/node_modules"
-if not (other_migs.is_dir() and any(p.is_file() for p in other_migs.glob("*.sql"))) and (stale_pi_nm.exists() or stale_pi_nm.is_symlink()):
-    if stale_pi_nm.is_symlink() or stale_pi_nm.is_file():
-        stale_pi_nm.unlink(missing_ok=True)
     else:
-        shutil.rmtree(stale_pi_nm, ignore_errors=True)
-    cur = stale_pi_nm.parent
-    while cur != app_root and cur.is_dir():
-        try:
-            cur.rmdir()
-        except OSError:
-            break
-        cur = cur.parent
-probe = subprocess.run(
-    [str(app_root / ".venv/bin/python"), "-c", "import trading_max"],
-    cwd=str(app_root),
-    capture_output=True,
-    text=True,
-    check=False,
-)
-if probe.returncode != 0:
-    raise SystemExit(1)
+        raise SystemExit(1)
 PY
   local macos_flag="0"
   if is_macos; then
@@ -3884,7 +4881,21 @@ PY
   fi
   if run_supervised "restore-runtime" "$APP_ROOT" "$py" "$script_file" "$APP_ROOT" "$SAVED_RUNTIME_DIR" "$macos_flag"; then
     rm -f "$script_file"
-    return 0
+    local active_backend_rel
+    active_backend_rel="$(checkout_backend_rel)"
+    local cleanup_rel="$TARGET_BACKEND_REL"
+    if [[ -z "$cleanup_rel" && -n "$TARGET_COMMIT" ]]; then
+      cleanup_rel="$(commit_backend_rel "$TARGET_COMMIT")"
+    fi
+    if [[ -n "$cleanup_rel" && "$cleanup_rel" != "$active_backend_rel" ]]; then
+      cleanup_stale_other_layout_pi "$active_backend_rel" "$cleanup_rel" || true
+    fi
+    local head_now
+    head_now="$(git -C "$APP_ROOT" rev-parse HEAD 2>/dev/null || true)"
+    if verify_checkout_runtime_for_commit "$head_now" "$SAVED_RUNTIME_DIR"; then
+      return 0
+    fi
+    return 1
   fi
   rm -f "$script_file"
   return 1
@@ -4267,6 +5278,7 @@ PY
 }
 
 build_current_checkout() {
+  local cleanup_backend_rel="${1:-}"
   log "Rebuilding Python and web artifacts"
   rm -rf "$APP_ROOT/apps/web/.next" || return $?
   NEXT_TELEMETRY_DISABLED=1 run_supervised "uv-sync" "$APP_ROOT" uv sync --all-packages --frozen || return $?
@@ -4281,7 +5293,9 @@ build_current_checkout() {
   if [[ ! -f "$APP_ROOT/${backend_rel}/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json" ]]; then
     return 1
   fi
-  cleanup_stale_other_layout_pi "$backend_rel" || true
+  if [[ -n "$cleanup_backend_rel" && "$cleanup_backend_rel" != "$backend_rel" ]]; then
+    cleanup_stale_other_layout_pi "$backend_rel" "$cleanup_backend_rel" || true
+  fi
   stamp_build_info || return $?
 }
 
@@ -4977,6 +5991,7 @@ print_separated_recovery_guidance() {
 }
 
 restore_previous_git_and_runtime() {
+  PREVIOUS_RUNTIME_VERIFIED=0
   local py
   py="$(resolve_python)"
   rm -rf "$APP_ROOT/apps/web/.next" || return 1
@@ -5007,10 +6022,23 @@ restore_previous_git_and_runtime() {
     return 1
   fi
 
-  if restore_previous_runtime; then
-    return 0
+  local cleanup_rel="$TARGET_BACKEND_REL"
+  if [[ -z "$cleanup_rel" && -n "$TARGET_COMMIT" ]]; then
+    cleanup_rel="$(commit_backend_rel "$TARGET_COMMIT")"
   fi
-  build_current_checkout || return 1
+  if restore_previous_runtime; then
+    if verify_checkout_runtime_for_commit "$PREVIOUS_COMMIT" "$SAVED_RUNTIME_DIR"; then
+      PREVIOUS_RUNTIME_VERIFIED=1
+      return 0
+    fi
+    return 1
+  fi
+  build_current_checkout "$cleanup_rel" || return 1
+  if ! verify_checkout_runtime_for_commit "$PREVIOUS_COMMIT" "$SAVED_RUNTIME_DIR"; then
+    return 1
+  fi
+  PREVIOUS_RUNTIME_VERIFIED=1
+  return 0
 }
 
 compensate_pre_checkout_services() {
@@ -5096,10 +6124,12 @@ rollback() {
     if [[ "$MODE" == "service" ]]; then
       unload_all_service_plists
     fi
+    PREVIOUS_RUNTIME_VERIFIED=0
     local code_restored=0
     if restore_previous_git_and_runtime; then
       code_restored=1
     else
+      PREVIOUS_RUNTIME_VERIFIED=0
       warn "Failed to restore previous checkout/runtime artifacts while keeping services stopped"
     fi
     write_journal "stopped_incompatible" "$failure_reason; state changed after setup"
@@ -5581,11 +6611,19 @@ for key in (
     "online_fingerprint_sha256",
     "saved_runtime_dir",
     "saved_plists_dir",
+    "previous_backend_rel",
+    "target_backend_rel",
     "restore_swap",
     "last_restored_swap_id",
 ):
     if not merged.get(key) and counterpart and counterpart.get(key):
         merged[key] = counterpart[key]
+merged["previous_pi_nm_saved"] = any(bool(d.get("previous_pi_nm_saved")) for d in docs)
+merged["previous_runtime_verified"] = (
+    not diverged
+    and bool(docs)
+    and all(bool(d.get("previous_runtime_verified")) for d in docs)
+)
 merged["phase"] = phase
 merged["setup_entered"] = setup_entered
 merged["setup_succeeded"] = setup_succeeded
@@ -5628,6 +6666,10 @@ PY
   BACKUP_DIR="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("backup_dir",""))' "$parsed")"
   SAVED_RUNTIME_DIR="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("saved_runtime_dir",""))' "$parsed")"
   SAVED_RUNTIME_COMPLETE="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("saved_runtime_complete") else "0")' "$parsed")"
+  PREVIOUS_BACKEND_REL="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("previous_backend_rel") or "")' "$parsed")"
+  TARGET_BACKEND_REL="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1]).get("target_backend_rel") or "")' "$parsed")"
+  PREVIOUS_PI_NM_SAVED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("previous_pi_nm_saved") else "0")' "$parsed")"
+  PREVIOUS_RUNTIME_VERIFIED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("previous_runtime_verified") else "0")' "$parsed")"
   SETUP_ENTERED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("setup_entered") else "0")' "$parsed")"
   SETUP_SUCCEEDED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("setup_succeeded") else "0")' "$parsed")"
   CANDIDATE_WRITERS_STARTED="$("$py" -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("candidate_writers_started") else "0")' "$parsed")"
@@ -6107,12 +7149,28 @@ PY
   validated_manifest="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1])["manifest_path"])' "$validated_info")"
   validated_kind="$("$py" -c 'import json,sys; print(json.loads(sys.argv[1])["backup_kind"])' "$validated_info")"
 
-  local cur_head=""
-  cur_head="$(git -C "$APP_ROOT" rev-parse HEAD 2>/dev/null || true)"
-  if [[ "$has_journal" -eq 1 && -n "$PREVIOUS_COMMIT" && "$cur_head" != "$PREVIOUS_COMMIT" ]]; then
-    log "Restoring checkout from $cur_head back to $PREVIOUS_LABEL ($PREVIOUS_COMMIT) before state swap"
-    if ! restore_previous_git_and_runtime; then
-      die 1 "failed to restore previous code/runtime to $PREVIOUS_COMMIT before swapping state directory"
+  if [[ "$has_journal" -eq 1 ]]; then
+    if [[ -z "$PREVIOUS_COMMIT" ]]; then
+      die 1 "upgrade journal is missing previous_commit; refusing restore and preserving backups"
+    fi
+    local cur_head=""
+    cur_head="$(git -C "$APP_ROOT" rev-parse HEAD 2>/dev/null || true)"
+    local need_code_runtime_restore=0
+    if [[ "$cur_head" != "$PREVIOUS_COMMIT" ]]; then
+      need_code_runtime_restore=1
+    elif [[ "$PREVIOUS_RUNTIME_VERIFIED" != "1" ]]; then
+      need_code_runtime_restore=1
+    elif ! verify_checkout_runtime_for_commit "$PREVIOUS_COMMIT" "$SAVED_RUNTIME_DIR"; then
+      need_code_runtime_restore=1
+    fi
+    if [[ "$need_code_runtime_restore" -eq 1 ]]; then
+      log "Restoring checkout and runtime for $PREVIOUS_LABEL ($PREVIOUS_COMMIT) before state swap"
+      if ! restore_previous_git_and_runtime; then
+        die 1 "failed to restore and verify previous code/runtime for $PREVIOUS_COMMIT before swapping state directory; backups preserved"
+      fi
+      if [[ -n "$RECOVER_PHASE" && "$RECOVER_PHASE" != "restoring" ]]; then
+        write_journal "$RECOVER_PHASE" "restored previous checkout and runtime; proceeding to state swap" || die 1 "failed to persist verified runtime status in journal"
+      fi
     fi
   fi
 
@@ -6554,6 +7612,12 @@ PY
   LAST_RESTORED_SWAP_ID="$swap_id"
   RESTORE_SWAP_JSON=""
 
+  if [[ "$has_journal" -eq 1 ]]; then
+    if ! verify_checkout_runtime_for_commit "$PREVIOUS_COMMIT" "$SAVED_RUNTIME_DIR"; then
+      die 1 "previous checkout runtime verification failed before closing journal; backups preserved"
+    fi
+  fi
+
   local audit_details
   audit_details="$("$py" -c 'import json,sys; print(json.dumps({"backup_dir": sys.argv[1], "backup_kind": sys.argv[2], "preserved_failed_state": sys.argv[3], "swap_id": sys.argv[4]}))' "$validated_backup" "$validated_kind" "$failed_copy" "$swap_id")"
   append_audit_record "restored_from_backup" "$audit_details" || die 1 "failed to record restore audit entry"
@@ -6609,6 +7673,7 @@ on_signal_during_cutover() {
 
 main() {
   parse_args "$@"
+  check_checkout_root
   TMP_WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/trading-max-upgrade.XXXXXXXX")"
   chmod 700 "$TMP_WORK_DIR"
   trap cleanup_temp EXIT
@@ -6618,7 +7683,6 @@ main() {
   py="$(resolve_python)"
   TX_TOKEN="$("$py" -c 'import secrets; print(secrets.token_hex(16))')"
 
-  check_checkout_root
   acquire_lock_file "$GIT_DIR/trading-max-upgrade.lock" "checkout" CHECKOUT_LOCK_PID
 
   if [[ "$ACTION" == "recover" ]]; then
@@ -6705,6 +7769,7 @@ PY
   fi
 
   CUTOVER_STARTED=1
+  PREVIOUS_RUNTIME_VERIFIED=0
   if ! write_journal "checkout" ""; then
     CUTOVER_STARTED=0
     compensate_pre_checkout_services "failed to persist checkout journal" || true
@@ -6719,7 +7784,11 @@ PY
     rollback "failed to persist building journal" || true
     exit 1
   fi
-  if ! build_current_checkout; then
+  local build_cleanup_rel=""
+  if [[ "$PREVIOUS_PI_NM_SAVED" -eq 1 && -n "$PREVIOUS_BACKEND_REL" && "$PREVIOUS_BACKEND_REL" != "$TARGET_BACKEND_REL" ]]; then
+    build_cleanup_rel="$PREVIOUS_BACKEND_REL"
+  fi
+  if ! build_current_checkout "$build_cleanup_rel"; then
     rollback "build failed on $TARGET_TAG" || true
     exit 1
   fi

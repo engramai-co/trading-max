@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import pty
 import re
 import shutil
 import signal
@@ -95,9 +96,52 @@ def _find_node22() -> Path | None:
 
 def _write_executable(path: Path, content: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        path.unlink()
     path.write_text(content, encoding="utf-8")
     path.chmod(0o755)
     return path
+
+
+def _host_site_packages() -> str:
+    for entry in sys.path:
+        p = Path(entry)
+        if p.name == "site-packages" and (p / "fastapi").exists():
+            return str(p)
+    return next(p for p in sys.path if p.endswith("site-packages"))
+
+
+def _configure_synthetic_venv(checkout: Path, py_paths: list[Path]) -> Path:
+    base_py = Path(sys.executable).resolve()
+    venv_dir = checkout / ".venv"
+    venv_bin = venv_dir / "bin"
+    venv_bin.mkdir(parents=True, exist_ok=True)
+    py_link = venv_bin / "python"
+    if py_link.exists() or py_link.is_symlink():
+        py_link.unlink()
+    py_link.symlink_to(base_py)
+    (venv_dir / "pyvenv.cfg").write_text(
+        f"home = {base_py.parent}\ninclude-system-site-packages = false\n",
+        encoding="utf-8",
+    )
+    sp = (
+        venv_dir
+        / "lib"
+        / f"python{sys.version_info.major}.{sys.version_info.minor}"
+        / "site-packages"
+    )
+    sp.mkdir(parents=True, exist_ok=True)
+    (sp / "host_deps.pth").write_text(f"{_host_site_packages()}\n", encoding="utf-8")
+    path_list = [str(p) for p in py_paths]
+    (sp / "sitecustomize.py").write_text(
+        "import os, sys\n"
+        "os.environ.setdefault('PYTHON_KEYRING_BACKEND', 'keyring.backends.null.Keyring')\n"
+        f"for _p in reversed({path_list!r}):\n"
+        "    if _p not in sys.path:\n"
+        "        sys.path.insert(0, _p)\n",
+        encoding="utf-8",
+    )
+    return py_link
 
 
 def _build_mock_launchctl(bin_dir: Path, home: Path) -> Path:
@@ -283,16 +327,51 @@ def _build_tool_shims(bin_dir: Path, checkout: Path) -> Path:
             "raise SystemExit(0)\n",
         )
 
+    host_site = _host_site_packages()
+    base_py = str(Path(sys.executable).resolve())
+    py_ver_dir = f"python{sys.version_info.major}.{sys.version_info.minor}"
     _write_executable(
         bin_dir / "uv",
         f"#!{sys.executable}\n"
-        "import os, subprocess, sys\n"
+        "import os, subprocess, sys, tomllib\n"
         "from pathlib import Path\n"
         f"CHECKOUT = Path({str(checkout)!r})\n"
         f"REAL_PYTHON = Path({sys.executable!r})\n"
+        f"BASE_PYTHON = Path({base_py!r})\n"
+        f"HOST_SITE = {host_site!r}\n"
+        f"PY_VER_DIR = {py_ver_dir!r}\n"
         "CALLS_LOG = CHECKOUT.parent / 'shim-calls.log'\n"
         "with CALLS_LOG.open('a', encoding='utf-8') as fh:\n"
         "    fh.write('uv ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        "def resolve_workspace_paths() -> list[str]:\n"
+        "    root_toml = CHECKOUT / 'pyproject.toml'\n"
+        "    if not root_toml.is_file():\n"
+        "        print('missing pyproject.toml', file=sys.stderr)\n"
+        "        raise SystemExit(2)\n"
+        "    data = tomllib.loads(root_toml.read_text(encoding='utf-8'))\n"
+        "    members = data.get('tool', {}).get('uv', {}).get('workspace', {}).get('members', [])\n"
+        "    if not isinstance(members, list) or not members:\n"
+        "        print('missing [tool.uv.workspace].members', file=sys.stderr)\n"
+        "        raise SystemExit(2)\n"
+        "    entries = []\n"
+        "    has_api_member = False\n"
+        "    for member in members:\n"
+        "        mdir = CHECKOUT / str(member)\n"
+        "        mpkg = mdir / 'pyproject.toml'\n"
+        "        if not mdir.is_dir() or not mpkg.is_file():\n"
+        "            print(f'missing workspace member: {member}', file=sys.stderr)\n"
+        "            raise SystemExit(2)\n"
+        "        mdata = tomllib.loads(mpkg.read_text(encoding='utf-8'))\n"
+        "        mname = str(mdata.get('project', {}).get('name') or '')\n"
+        "        if (mdir / 'src').is_dir():\n"
+        "            entries.append(str(mdir / 'src'))\n"
+        "        else:\n"
+        "            entries.append(str(mdir))\n"
+        "        if mname == 'trading-max-api' or (mdir / 'trading_max_api' / '__init__.py').is_file():\n"
+        "            has_api_member = True\n"
+        "    if not has_api_member and (CHECKOUT / 'services' / 'api' / 'trading_max_api' / '__init__.py').is_file():\n"
+        "        entries.append(str(CHECKOUT))\n"
+        "    return entries\n"
         "args = sys.argv[1:]\n"
         "if not args:\n"
         "    raise SystemExit(2)\n"
@@ -300,20 +379,28 @@ def _build_tool_shims(bin_dir: Path, checkout: Path) -> Path:
         "    if (CHECKOUT / 'FORCE_UV_FAIL').exists() or (CHECKOUT.parent / 'FORCE_UV_GLOBAL_FAIL').exists():\n"
         "        print('forced uv sync failure', file=sys.stderr)\n"
         "        raise SystemExit(37)\n"
-        "    py_wrapper = CHECKOUT / '.venv/bin/python'\n"
-        "    if py_wrapper.parent.is_dir():\n"
-        "        if (CHECKOUT / 'hub/backend/src/trading_max/__init__.py').is_file():\n"
-        '            py_paths = f\'{CHECKOUT / "hub" / "backend" / "src"}:{CHECKOUT / "hub" / "api"}:{CHECKOUT}\'\n'
-        "        else:\n"
-        '            py_paths = f\'{CHECKOUT / "backend" / "src"}:{CHECKOUT}\'\n'
-        "        py_wrapper.write_text(\n"
-        "            '#!/bin/sh\\n'\n"
-        "            f'export PYTHONPATH=\"{py_paths}${{PYTHONPATH:+:$PYTHONPATH}}\"\\n'\n"
-        "            'export PYTHON_KEYRING_BACKEND=\"${PYTHON_KEYRING_BACKEND:-keyring.backends.null.Keyring}\"\\n'\n"
-        '            f\'exec "{REAL_PYTHON}" "$@"\\n\',\n'
+        "    py_list = resolve_workspace_paths()\n"
+        "    venv_dir = CHECKOUT / '.venv'\n"
+        "    if (venv_dir / 'bin').is_dir():\n"
+        "        py_link = venv_dir / 'bin/python'\n"
+        "        if py_link.exists() or py_link.is_symlink():\n"
+        "            py_link.unlink()\n"
+        "        py_link.symlink_to(BASE_PYTHON)\n"
+        "        (venv_dir / 'pyvenv.cfg').write_text(\n"
+        "            f'home = {BASE_PYTHON.parent}\\ninclude-system-site-packages = false\\n',\n"
         "            encoding='utf-8',\n"
         "        )\n"
-        "        py_wrapper.chmod(0o755)\n"
+        "        sp = venv_dir / 'lib' / PY_VER_DIR / 'site-packages'\n"
+        "        sp.mkdir(parents=True, exist_ok=True)\n"
+        "        (sp / 'host_deps.pth').write_text(f'{HOST_SITE}\\n', encoding='utf-8')\n"
+        "        (sp / 'sitecustomize.py').write_text(\n"
+        "            'import os, sys\\n'\n"
+        "            \"os.environ.setdefault('PYTHON_KEYRING_BACKEND', 'keyring.backends.null.Keyring')\\n\"\n"
+        "            f'for _p in reversed({py_list!r}):\\n'\n"
+        "            '    if _p not in sys.path:\\n'\n"
+        "            '        sys.path.insert(0, _p)\\n',\n"
+        "            encoding='utf-8',\n"
+        "        )\n"
         "    raise SystemExit(0)\n"
         "if args[0] == 'run':\n"
         "    rest = args[1:]\n"
@@ -324,24 +411,23 @@ def _build_tool_shims(bin_dir: Path, checkout: Path) -> Path:
         "    if not rest:\n"
         "        raise SystemExit(2)\n"
         "    env = os.environ.copy()\n"
-        "    if (CHECKOUT / 'hub/backend/src/trading_max/__init__.py').is_file():\n"
-        '        py_paths = f\'{CHECKOUT / "hub" / "backend" / "src"}:{CHECKOUT / "hub" / "api"}:{CHECKOUT}\'\n'
-        "    else:\n"
-        '        py_paths = f\'{CHECKOUT / "backend" / "src"}:{CHECKOUT}\'\n'
+        "    py_paths = ':'.join(resolve_workspace_paths())\n"
         "    env['PYTHONPATH'] = py_paths + (f':{env[\"PYTHONPATH\"]}' if env.get('PYTHONPATH') else '')\n"
         "    env.setdefault('PYTHON_KEYRING_BACKEND', 'keyring.backends.null.Keyring')\n"
+        "    run_py = CHECKOUT / '.venv/bin/python'\n"
+        "    exec_py = str(run_py) if run_py.exists() else str(REAL_PYTHON)\n"
         "    cmd = rest.pop(0)\n"
         "    if cmd == 'trading-max':\n"
         "        if (CHECKOUT / 'FORCE_SETUP_FAIL').exists():\n"
         "            print('forced setup failure', file=sys.stderr)\n"
         "            raise SystemExit(1)\n"
-        "        os.execvpe(str(REAL_PYTHON), [str(REAL_PYTHON), '-m', 'trading_max.cli', *rest], env)\n"
+        "        os.execvpe(exec_py, [exec_py, '-m', 'trading_max.cli', *rest], env)\n"
         "    if cmd in {'python', 'python3'}:\n"
         "        if 'install-macos-service.py' in ' '.join(rest) and (CHECKOUT.parent / 'FORCE_ROLLBACK_INSTALL_FAIL').exists():\n"
         "            if (CHECKOUT / 'VERSION').read_text(encoding='utf-8').strip() == '1.97.17':\n"
         "                print('forced install-macos-service failure during rollback', file=sys.stderr)\n"
         "                raise SystemExit(29)\n"
-        "        os.execvpe(str(REAL_PYTHON), [str(REAL_PYTHON), *rest], env)\n"
+        "        os.execvpe(exec_py, [exec_py, *rest], env)\n"
         "    os.execvpe(cmd, [cmd, *rest], env)\n"
         "raise SystemExit(2)\n",
     )
@@ -349,7 +435,7 @@ def _build_tool_shims(bin_dir: Path, checkout: Path) -> Path:
     _write_executable(
         bin_dir / "npm",
         f"#!{sys.executable}\n"
-        "import json, sys\n"
+        "import json, shlex, sys\n"
         "from pathlib import Path\n"
         f"CHECKOUT = Path({str(checkout)!r})\n"
         "CALLS_LOG = CHECKOUT.parent / 'shim-calls.log'\n"
@@ -360,10 +446,21 @@ def _build_tool_shims(bin_dir: Path, checkout: Path) -> Path:
         "    if (CHECKOUT / 'FORCE_OAUTH_FAIL').exists():\n"
         "        print('forced oauth install failure', file=sys.stderr)\n"
         "        raise SystemExit(1)\n"
-        "    if (CHECKOUT / 'hub/backend/src/trading_max/synthesis/_pi/package.json').is_file():\n"
-        "        pkg = CHECKOUT / 'hub/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json'\n"
-        "    else:\n"
-        "        pkg = CHECKOUT / 'backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json'\n"
+        "    root_pkg = json.loads((CHECKOUT / 'package.json').read_text(encoding='utf-8'))\n"
+        "    script_cmd = str((root_pkg.get('scripts') or {}).get('oauth:install') or '')\n"
+        "    toks = shlex.split(script_cmd)\n"
+        "    prefix_rel = ''\n"
+        "    for i, tok in enumerate(toks):\n"
+        "        if tok == '--prefix' and i + 1 < len(toks):\n"
+        "            prefix_rel = toks[i + 1]\n"
+        "            break\n"
+        "        if tok.startswith('--prefix='):\n"
+        "            prefix_rel = tok.split('=', 1)[1]\n"
+        "            break\n"
+        "    if not prefix_rel or not (CHECKOUT / prefix_rel / 'package.json').is_file():\n"
+        "        print(f'invalid oauth:install prefix: {prefix_rel!r}', file=sys.stderr)\n"
+        "        raise SystemExit(1)\n"
+        "    pkg = CHECKOUT / prefix_rel / 'node_modules/@earendil-works/pi-ai/package.json'\n"
         "    pkg.parent.mkdir(parents=True, exist_ok=True)\n"
         "    pkg.write_text(json.dumps({'version': 'synthetic'}), encoding='utf-8')\n"
         "    raise SystemExit(0)\n"
@@ -412,8 +509,8 @@ def _set_package_version(checkout: Path, version: str) -> None:
     init.write_text(text, encoding="utf-8")
 
 
-def _create_synthetic_checkout(tmp_path: Path) -> Path:
-    checkout = tmp_path / "checkout with spaces"
+def _create_synthetic_checkout(tmp_path: Path, *, dir_name: str = "checkout with spaces") -> Path:
+    checkout = tmp_path / dir_name
     checkout.mkdir()
     for rel in (
         "backend/src",
@@ -438,15 +535,7 @@ def _create_synthetic_checkout(tmp_path: Path) -> Path:
         if init_src.is_file():
             shutil.copy2(init_src, checkout / init_rel)
 
-    venv_bin = checkout / ".venv" / "bin"
-    venv_bin.mkdir(parents=True)
-    _write_executable(
-        venv_bin / "python",
-        "#!/bin/sh\n"
-        f'export PYTHONPATH="{checkout / "backend" / "src"}:{checkout}${{PYTHONPATH:+:$PYTHONPATH}}"\n'
-        f'export PYTHON_KEYRING_BACKEND="${{PYTHON_KEYRING_BACKEND:-keyring.backends.null.Keyring}}"\n'
-        f'exec "{sys.executable}" "$@"\n',
-    )
+    _configure_synthetic_venv(checkout, [checkout / "backend" / "src", checkout])
 
     _git("init", "-b", "main", cwd=checkout)
     _git("config", "user.name", "CI", cwd=checkout)
@@ -1237,8 +1326,6 @@ def test_schema_migration_failure_keeps_services_stopped_and_refuses_downgrade(
     stray_worker = subprocess.Popen(
         [
             str(checkout / ".venv/bin/python"),
-            "-c",
-            "import time; time.sleep(30)",
             "-m",
             "services.api.trading_max_api.worker_main",
         ],
@@ -2858,8 +2945,6 @@ def test_orphan_worker_and_external_launch_blocked_by_upgrade_lock(upgrade_env: 
     cross_worker = subprocess.Popen(
         [
             str(checkout_other / ".venv/bin/python"),
-            "-c",
-            "import time; time.sleep(30)",
             "-m",
             "services.api.trading_max_api.worker_main",
         ],
@@ -5156,7 +5241,15 @@ def test_r4_p2_2_linux_foreground_upgrade_never_calls_launchctl(upgrade_env: dic
 def _create_hub_layout_tags(checkout: Path, bin_dir: Path, env: dict[str, str]) -> dict[str, str]:
     """Add synthetic hub/ layout release tags using git mv and -m trading_max_api entry points."""
     orig_head = _git("rev-parse", "HEAD", cwd=checkout)
-    orig_branch = _git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=checkout)
+    branch_probe = subprocess.run(
+        [GIT, "symbolic-ref", "--quiet", "--short", "HEAD"],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    orig_branch = branch_probe.stdout.strip() if branch_probe.returncode == 0 else ""
     shutil.rmtree(
         checkout / "backend/src/trading_max/synthesis/_pi/node_modules", ignore_errors=True
     )
@@ -5214,6 +5307,19 @@ def _create_hub_layout_tags(checkout: Path, bin_dir: Path, env: dict[str, str]) 
             "backend/src/trading_max/synthesis/_pi",
             "hub/backend/src/trading_max/synthesis/_pi",
         ),
+        encoding="utf-8",
+    )
+
+    root_pyproject = checkout / "pyproject.toml"
+    root_pyproject.write_text(
+        root_pyproject.read_text(encoding="utf-8").replace(
+            'members = ["backend"]',
+            'members = ["hub/backend", "hub/api"]',
+        ),
+        encoding="utf-8",
+    )
+    (checkout / "hub/api/pyproject.toml").write_text(
+        '[project]\nname = "trading-max-api"\nversion = "1.97.22"\nrequires-python = ">=3.12,<3.13"\n',
         encoding="utf-8",
     )
 
@@ -5289,7 +5395,10 @@ def _create_hub_layout_tags(checkout: Path, bin_dir: Path, env: dict[str, str]) 
     _git("tag", "-a", "v1.97.25", "-m", "Synthetic 1.97.25", cwd=checkout)
     v25_sha = _git("rev-parse", "HEAD", cwd=checkout)
 
-    _git("checkout", "-B", orig_branch, orig_head, cwd=checkout)
+    if orig_branch:
+        _git("checkout", "-B", orig_branch, orig_head, cwd=checkout)
+    else:
+        _git("checkout", "--detach", orig_head, cwd=checkout)
     shutil.rmtree(checkout / "hub", ignore_errors=True)
     subprocess.run(
         [str(bin_dir / "npm"), "run", "oauth:install"],
@@ -5695,17 +5804,24 @@ def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: d
     other_root = tmp_path / "other-new-proc-co"
     other_root.mkdir()
     checkout_other = _create_synthetic_checkout(other_root)
+    other_api_pkg = checkout_other / "services/api/trading_max_api"
+    for api_py in other_api_pkg.rglob("*.py"):
+        txt = api_py.read_text(encoding="utf-8")
+        if "services.api.trading_max_api" in txt:
+            api_py.write_text(
+                txt.replace("services.api.trading_max_api", "trading_max_api"),
+                encoding="utf-8",
+            )
     cross_new_worker = subprocess.Popen(
         [
             str(checkout_other / ".venv/bin/python"),
-            "-c",
-            "import time; time.sleep(30)",
             "-m",
             "trading_max_api.worker_main",
         ],
         cwd=checkout_other,
         env={
             **env,
+            "PYTHONPATH": f"{checkout_other / 'backend' / 'src'}:{checkout_other / 'services' / 'api'}",
             "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
@@ -5870,3 +5986,1111 @@ def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: d
         if pid_file.is_file():
             with suppress(Exception):
                 _stop_pid_tree(int(pid_file.read_text(encoding="utf-8").strip()))
+
+
+def test_bridge_restore_backup_verifies_runtime_when_head_already_on_old_commit(
+    upgrade_env: dict,
+) -> None:
+    """--restore-backup restores incomplete runtime even when HEAD already matches previous_commit, and fails preserving backups if anything is missing."""
+    checkout = upgrade_env["checkout"]
+    state_root = upgrade_env["state_root"]
+    bin_dir = upgrade_env["bin_dir"]
+    env = upgrade_env["env"]
+    api_port = upgrade_env["api_port"]
+    web_port = upgrade_env["web_port"]
+    upgrade = str(checkout / "deploy/local/upgrade.sh")
+
+    _create_hub_layout_tags(checkout, bin_dir, env)
+    prev_sha = _git("rev-parse", "HEAD", cwd=checkout)
+    uv_path = bin_dir / "uv"
+    orig_uv = uv_path.read_text(encoding="utf-8")
+    force_uv_fail = checkout.parent / "FORCE_UV_GLOBAL_FAIL"
+    force_npm_fail = checkout.parent / "FORCE_NPM_GLOBAL_FAIL"
+    sabotage_trigger = checkout.parent / "SABOTAGE_RUNTIME_ONCE"
+    locked_manifest: Path | None = None
+    stashed_pi_dir: Path | None = None
+    saved_runtime_dir: Path | None = None
+    fg_proc: subprocess.Popen[bytes] | None = None
+
+    try:
+        sabotage_trigger.write_text("1", encoding="utf-8")
+        uv_path.write_text(
+            orig_uv.replace(
+                "    if cmd == 'trading-max':",
+                "    if cmd == 'trading-max':\n"
+                f"        if __import__('pathlib').Path({str(sabotage_trigger)!r}).exists():\n"
+                f"            __import__('pathlib').Path({str(sabotage_trigger)!r}).unlink()\n"
+                "            for _rt in (CHECKOUT / '.git').glob('upgrade-runtime-*'):\n"
+                "                _mf = _rt / 'manifest.json'\n"
+                "                if _mf.is_file():\n"
+                "                    _mf.chmod(0o000)\n"
+                f"            __import__('pathlib').Path({str(force_uv_fail)!r}).write_text('offline\\n', encoding='utf-8')\n"
+                f"            __import__('pathlib').Path({str(force_npm_fail)!r}).write_text('offline\\n', encoding='utf-8')",
+            ),
+            encoding="utf-8",
+        )
+
+        rb_env = {**env, "TRADING_MAX_UPGRADE_WAIT_SECONDS": "6"}
+        incompat_res = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.24"],
+            cwd=checkout,
+            env=rb_env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert incompat_res.returncode != 0
+        uv_path.write_text(orig_uv, encoding="utf-8")
+
+        journal = json.loads(
+            (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+        )
+        assert journal["phase"] == "stopped_incompatible"
+        assert journal.get("previous_runtime_verified") is False
+        assert _git("rev-parse", "HEAD", cwd=checkout) == prev_sha
+        assert not (checkout / "apps/web/.next/BUILD_ID").exists()
+
+        backup_dir = Path(journal["backup_dir"])
+        saved_runtime_dir = Path(journal["saved_runtime_dir"])
+        locked_manifest = saved_runtime_dir / "manifest.json"
+        assert backup_dir.is_dir()
+        assert saved_runtime_dir.is_dir()
+        assert (saved_runtime_dir / "apps/web/.next/BUILD_ID").read_text(
+            encoding="utf-8"
+        ).strip() == "synthetic-1.97.16"
+
+        fail_restore_1 = subprocess.run(
+            [
+                "/bin/bash",
+                upgrade,
+                "--state-root",
+                str(state_root),
+                "--restore-backup",
+                str(backup_dir),
+            ],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        assert fail_restore_1.returncode != 0
+        assert saved_runtime_dir.is_dir()
+        assert backup_dir.is_dir()
+        journal_after_fail1 = json.loads(
+            (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+        )
+        assert journal_after_fail1["phase"] == "stopped_incompatible"
+        with closing(sqlite3.connect(state_root / "trading_max.db")) as conn:
+            migs_still = {
+                r[0] for r in conn.execute("SELECT version FROM schema_migrations").fetchall()
+            }
+        assert "0031_hub_upgrade_probe.sql" in migs_still
+
+        locked_manifest.chmod(0o600)
+        locked_manifest = None
+        saved_pi_dir = saved_runtime_dir / "backend/src/trading_max/synthesis/_pi/node_modules"
+        stashed_pi_dir = checkout.parent / "stashed-pi-nm"
+        saved_pi_dir.rename(stashed_pi_dir)
+
+        fail_restore_2 = subprocess.run(
+            [
+                "/bin/bash",
+                upgrade,
+                "--state-root",
+                str(state_root),
+                "--restore-backup",
+                str(backup_dir),
+            ],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        assert fail_restore_2.returncode != 0
+        assert saved_runtime_dir.is_dir()
+        assert backup_dir.is_dir()
+        journal_after_fail2 = json.loads(
+            (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+        )
+        assert journal_after_fail2["phase"] == "stopped_incompatible"
+
+        stashed_pi_dir.rename(saved_pi_dir)
+        stashed_pi_dir = None
+
+        ok_restore = subprocess.run(
+            [
+                "/bin/bash",
+                upgrade,
+                "--state-root",
+                str(state_root),
+                "--restore-backup",
+                str(backup_dir),
+            ],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=90,
+        )
+        assert ok_restore.returncode == 0, ok_restore.stdout + ok_restore.stderr
+        assert _git("rev-parse", "HEAD", cwd=checkout) == prev_sha
+        assert (checkout / "apps/web/.next/BUILD_ID").read_text(
+            encoding="utf-8"
+        ).strip() == "synthetic-1.97.16"
+        assert (
+            checkout
+            / "backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json"
+        ).is_file()
+        assert backup_dir.is_dir()
+        with closing(sqlite3.connect(state_root / "trading_max.db")) as conn:
+            migs_restored = {
+                r[0] for r in conn.execute("SELECT version FROM schema_migrations").fetchall()
+            }
+        assert "0031_hub_upgrade_probe.sql" not in migs_restored
+        journal_restored = json.loads(
+            (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+        )
+        assert journal_restored["phase"] == "restored"
+        assert journal_restored.get("previous_runtime_verified") is True
+
+        fg_proc = subprocess.Popen(
+            ["/bin/bash", str(checkout / "deploy/local/start.sh")],
+            cwd=checkout,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        ready_after, web_after = _wait_ready(api_port, web_port)
+        assert ready_after["status"] == "ready"
+        assert web_after == "synthetic-1.97.16"
+    finally:
+        if locked_manifest is not None and locked_manifest.exists():
+            with suppress(OSError):
+                locked_manifest.chmod(0o600)
+        if stashed_pi_dir is not None and stashed_pi_dir.exists() and saved_runtime_dir is not None:
+            with suppress(OSError):
+                stashed_pi_dir.rename(
+                    saved_runtime_dir / "backend/src/trading_max/synthesis/_pi/node_modules"
+                )
+        sabotage_trigger.unlink(missing_ok=True)
+        force_uv_fail.unlink(missing_ok=True)
+        force_npm_fail.unlink(missing_ok=True)
+        uv_path.write_text(orig_uv, encoding="utf-8")
+        if fg_proc is not None and fg_proc.poll() is None:
+            _stop_pid_tree(fg_proc.pid)
+        pid_file = state_root / "runtime/start.pid"
+        if pid_file.is_file():
+            with suppress(Exception):
+                _stop_pid_tree(int(pid_file.read_text(encoding="utf-8").strip()))
+
+
+def test_bridge_process_prefix_collision_and_non_python_editors_ignored(
+    tmp_path: Path, research_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Prefix-colliding sibling checkouts block instead of being killed, and editors/grep/python -c are ignored."""
+    home = tmp_path / "home"
+    home.mkdir()
+    state_root = tmp_path / "shared-state"
+    bin_dir = tmp_path / "bin"
+    api_port, web_port = _free_ports(2)
+
+    checkout_a = _create_synthetic_checkout(tmp_path, dir_name="trading-max")
+    checkout_b = _create_synthetic_checkout(tmp_path, dir_name="trading-max-next")
+    launchctl = _build_mock_launchctl(bin_dir, home)
+    node_bin = _build_tool_shims(bin_dir, checkout_a)
+
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state_root))
+    monkeypatch.setenv("TRADING_MAX_LAUNCHCTL", str(launchctl))
+    monkeypatch.setenv("TRADING_MAX_NODE_BINARY", str(node_bin))
+    monkeypatch.setenv("PYTHON_KEYRING_BACKEND", "keyring.backends.null.Keyring")
+
+    _seed_broker_preview_state(
+        state_root, research_root, monkeypatch, api_port=api_port, web_port=web_port
+    )
+    env = {
+        **os.environ,
+        "HOME": str(home),
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "TRADING_MAX_STATE_ROOT": str(state_root),
+        "TRADING_MAX_LAUNCHCTL": str(launchctl),
+        "TRADING_MAX_NODE_BINARY": str(node_bin),
+        "TRADING_MAX_API_PORT": str(api_port),
+        "TRADING_MAX_WEB_PORT": str(web_port),
+        "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+    }
+    subprocess.run(
+        [str(bin_dir / "npm"), "run", "oauth:install"],
+        cwd=checkout_a,
+        env=env,
+        check=True,
+        timeout=30,
+    )
+    subprocess.run(
+        [str(bin_dir / "npm"), "--prefix", "apps/web", "run", "build"],
+        cwd=checkout_a,
+        env=env,
+        check=True,
+        timeout=30,
+    )
+
+    for api_py in (checkout_b / "services/api/trading_max_api").rglob("*.py"):
+        txt = api_py.read_text(encoding="utf-8")
+        if "services.api.trading_max_api" in txt:
+            api_py.write_text(
+                txt.replace("services.api.trading_max_api", "trading_max_api"),
+                encoding="utf-8",
+            )
+    b_venv_py = _configure_synthetic_venv(
+        checkout_b, [checkout_b / "backend" / "src", checkout_b / "services" / "api"]
+    )
+
+    upgrade_a = str(checkout_a / "deploy/local/upgrade.sh")
+    sibling_worker = subprocess.Popen(
+        [str(b_venv_py), "-m", "trading_max_api.worker_main"],
+        cwd=checkout_b,
+        env={
+            **env,
+            "TRADING_MAX_DATA_ROOT": str(state_root),
+            "TRADING_MAX_STATE_ROOT": str(state_root),
+        },
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        time.sleep(0.5)
+        assert sibling_worker.poll() is None
+        res_prefix = subprocess.run(
+            ["/bin/bash", upgrade_a, "--trust-local-tag", "v1.97.17"],
+            cwd=checkout_a,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        assert res_prefix.returncode == 65, res_prefix.stdout + res_prefix.stderr
+        assert (
+            "other checkout writer" in res_prefix.stderr or "writer conflict" in res_prefix.stderr
+        )
+        assert sibling_worker.poll() is None
+    finally:
+        if sibling_worker.poll() is None:
+            _stop_pid_tree(sibling_worker.pid)
+
+    contradictory_worker = subprocess.Popen(
+        [str(b_venv_py), "-m", "trading_max_api.worker_main"],
+        cwd=checkout_a,
+        env={
+            **env,
+            "TRADING_MAX_DATA_ROOT": str(state_root),
+            "TRADING_MAX_STATE_ROOT": str(state_root),
+        },
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        time.sleep(0.5)
+        assert contradictory_worker.poll() is None
+        res_contra = subprocess.run(
+            ["/bin/bash", upgrade_a, "--trust-local-tag", "v1.97.17"],
+            cwd=checkout_a,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        assert res_contra.returncode == 65, res_contra.stdout + res_contra.stderr
+        assert contradictory_worker.poll() is None
+    finally:
+        if contradictory_worker.poll() is None:
+            _stop_pid_tree(contradictory_worker.pid)
+
+    if sys.platform == "darwin":
+        default_state = home / "Library/Application Support/Trading Max"
+    else:
+        default_state = home / ".local/share/trading-max"
+    def_api_port, def_web_port = _free_ports(2)
+    _seed_broker_preview_state(
+        default_state, research_root, monkeypatch, api_port=def_api_port, web_port=def_web_port
+    )
+
+    default_env = {
+        k: v for k, v in env.items() if k not in {"TRADING_MAX_STATE_ROOT", "TRADING_MAX_DATA_ROOT"}
+    }
+    default_env["TRADING_MAX_API_PORT"] = str(def_api_port)
+    default_env["TRADING_MAX_WEB_PORT"] = str(def_web_port)
+    if sys.platform != "darwin":
+        default_env["XDG_DATA_HOME"] = str(home / ".local/share")
+
+    (checkout_a / "deploy/macos").mkdir(parents=True, exist_ok=True)
+    macos_run_api = checkout_a / "deploy/macos/run-api.sh"
+    macos_run_api.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    _git("add", "deploy/macos/run-api.sh", cwd=checkout_a)
+    _git("commit", "-m", "add macos run-api stub for editor test", cwd=checkout_a)
+
+    fifo_path = tmp_path / "grep-hold.fifo"
+    os.mkfifo(fifo_path)
+    innocent_procs: list[subprocess.Popen] = []
+    pty_masters: list[int] = []
+    try:
+        vim_bin = shutil.which("vim")
+        if vim_bin:
+            master_fd, slave_fd = pty.openpty()
+            pty_masters.append(master_fd)
+            p_vim = subprocess.Popen(
+                [vim_bin, "-u", "NONE", "-n", "deploy/macos/run-api.sh"],
+                cwd=checkout_a,
+                env=default_env,
+                stdin=slave_fd,
+                stdout=slave_fd,
+                stderr=slave_fd,
+                start_new_session=True,
+            )
+            os.close(slave_fd)
+            innocent_procs.append(p_vim)
+
+        grep_bin = shutil.which("grep")
+        if grep_bin:
+            p_grep = subprocess.Popen(
+                [
+                    grep_bin,
+                    "trading_max_api",
+                    str(checkout_a / "deploy/local/run-api.sh"),
+                    str(fifo_path),
+                ],
+                cwd=checkout_a,
+                env=default_env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            innocent_procs.append(p_grep)
+
+        p_py_c = subprocess.Popen(
+            [
+                str(checkout_a / ".venv/bin/python"),
+                "-c",
+                "import time; time.sleep(60)",
+                "-m",
+                "trading_max_api.worker_main",
+            ],
+            cwd=checkout_a,
+            env=default_env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        innocent_procs.append(p_py_c)
+
+        p_sh_c = subprocess.Popen(
+            ["/bin/bash", "-c", "sleep 60", "deploy/local/run-api.sh"],
+            cwd=checkout_a,
+            env=default_env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        innocent_procs.append(p_sh_c)
+
+        time.sleep(0.4)
+        for proc in innocent_procs:
+            assert proc.poll() is None
+
+        res_default = subprocess.run(
+            ["/bin/bash", upgrade_a, "--trust-local-tag", "v1.97.17"],
+            cwd=checkout_a,
+            env=default_env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert res_default.returncode == 0, res_default.stdout + res_default.stderr
+        assert (checkout_a / "VERSION").read_text(encoding="utf-8").strip() == "1.97.17"
+        for proc in innocent_procs:
+            assert proc.poll() is None, f"unrelated process {proc.args!r} was terminated"
+    finally:
+        for proc in innocent_procs:
+            if proc.poll() is None:
+                _stop_pid_tree(proc.pid)
+        for fd in pty_masters:
+            with suppress(OSError):
+                os.close(fd)
+        _cleanup_mock_services(home, state_root)
+        _cleanup_mock_services(home, default_state)
+
+
+@MACOS_SERVICE_MODE
+def test_bridge_checkout_named_hub_service_upgrade_and_recover(
+    tmp_path: Path, research_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A checkout directory literally named 'hub' passes LaunchAgent ownership verification on upgrade and recover."""
+    home = tmp_path / "home"
+    home.mkdir()
+    state_root = tmp_path / "hub-state"
+    bin_dir = tmp_path / "bin"
+    api_port, web_port = _free_ports(2)
+    checkout = _create_synthetic_checkout(tmp_path, dir_name="hub")
+    launchctl = _build_mock_launchctl(bin_dir, home)
+    node_bin = _build_tool_shims(bin_dir, checkout)
+
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state_root))
+    monkeypatch.setenv("TRADING_MAX_LAUNCHCTL", str(launchctl))
+    monkeypatch.setenv("TRADING_MAX_NODE_BINARY", str(node_bin))
+    monkeypatch.setenv("PYTHON_KEYRING_BACKEND", "keyring.backends.null.Keyring")
+
+    _seed_broker_preview_state(
+        state_root, research_root, monkeypatch, api_port=api_port, web_port=web_port
+    )
+    env = {
+        **os.environ,
+        "HOME": str(home),
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "TRADING_MAX_STATE_ROOT": str(state_root),
+        "TRADING_MAX_LAUNCHCTL": str(launchctl),
+        "TRADING_MAX_NODE_BINARY": str(node_bin),
+        "TRADING_MAX_API_PORT": str(api_port),
+        "TRADING_MAX_WEB_PORT": str(web_port),
+        "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+    }
+    subprocess.run(
+        [str(bin_dir / "npm"), "run", "oauth:install"],
+        cwd=checkout,
+        env=env,
+        check=True,
+        timeout=30,
+    )
+    subprocess.run(
+        [str(bin_dir / "npm"), "--prefix", "apps/web", "run", "build"],
+        cwd=checkout,
+        env=env,
+        check=True,
+        timeout=30,
+    )
+
+    try:
+        subprocess.run(
+            [
+                sys.executable,
+                str(checkout / "deploy/local/install-macos-service.py"),
+                "install",
+                "--app-root",
+                str(checkout),
+                "--state-root",
+                str(state_root),
+            ],
+            cwd=checkout,
+            env=env,
+            check=True,
+            timeout=30,
+        )
+        ready_before, web_before = _wait_ready(api_port, web_port)
+        assert ready_before["status"] == "ready"
+        assert web_before == "synthetic-1.97.16"
+
+        upgrade = str(checkout / "deploy/local/upgrade.sh")
+        up_res = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.17"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert up_res.returncode == 0, up_res.stdout + up_res.stderr
+        assert (checkout / "VERSION").read_text(encoding="utf-8").strip() == "1.97.17"
+        ready_after, web_after = _wait_ready(api_port, web_port)
+        assert ready_after["status"] == "ready"
+        assert web_after == "synthetic-1.97.17"
+
+        rec_res = subprocess.run(
+            ["/bin/bash", upgrade, "--recover"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        assert rec_res.returncode == 0, rec_res.stdout + rec_res.stderr
+    finally:
+        _cleanup_mock_services(home, state_root)
+
+
+def test_bridge_app_root_override_validation_before_python_and_conflict_refusal(
+    upgrade_env: dict,
+) -> None:
+    """TRADING_MAX_APP_ROOT validates git root & project markers before running project Python and rejects conflicting in-checkout overrides."""
+    checkout_a = upgrade_env["checkout"]
+    tmp_path = upgrade_env["tmp_path"]
+    env = upgrade_env["env"]
+
+    copied_dir = tmp_path / "standalone-upgrade-dir"
+    copied_dir.mkdir()
+    copied_upgrade = copied_dir / "upgrade.sh"
+    shutil.copy2(checkout_a / "deploy/local/upgrade.sh", copied_upgrade)
+    copied_upgrade.chmod(0o755)
+
+    def write_python_trap(root: Path, marker: Path) -> None:
+        trap = root / ".venv/bin/python"
+        trap.parent.mkdir(parents=True, exist_ok=True)
+        _write_executable(
+            trap,
+            f'#!/bin/sh\nprintf "EXECUTED\\n" > "{marker}"\nexit 99\n',
+        )
+
+    other_repo = tmp_path / "non-project-git-repo"
+    other_repo.mkdir()
+    _git("init", "-b", "main", cwd=other_repo)
+    (other_repo / "README.md").write_text("other\n", encoding="utf-8")
+    non_proj_marker = tmp_path / "non-proj-python-ran.txt"
+    write_python_trap(other_repo, non_proj_marker)
+
+    res_non_proj = subprocess.run(
+        ["/bin/bash", str(copied_upgrade), "--trust-local-tag", "v1.97.17"],
+        cwd=copied_dir,
+        env={**env, "TRADING_MAX_APP_ROOT": str(other_repo)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert res_non_proj.returncode == 65, res_non_proj.stdout + res_non_proj.stderr
+    assert "not a Trading Max checkout" in res_non_proj.stderr
+    assert not non_proj_marker.exists()
+
+    subdir_host = tmp_path / "subdir-check-host"
+    subdir_host.mkdir()
+    checkout_sub = _create_synthetic_checkout(subdir_host)
+    sub_marker = tmp_path / "subdir-python-ran.txt"
+    write_python_trap(checkout_sub / "deploy", sub_marker)
+    res_subdir = subprocess.run(
+        ["/bin/bash", str(copied_upgrade), "--trust-local-tag", "v1.97.17"],
+        cwd=copied_dir,
+        env={**env, "TRADING_MAX_APP_ROOT": str(checkout_sub / "deploy")},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert res_subdir.returncode == 65, res_subdir.stdout + res_subdir.stderr
+    assert "repository root checkout" in res_subdir.stderr
+    assert not sub_marker.exists()
+
+    checkout_b_host = tmp_path / "valid-checkout-b-host"
+    checkout_b_host.mkdir()
+    checkout_b = _create_synthetic_checkout(checkout_b_host)
+    b_head_before = _git("rev-parse", "HEAD", cwd=checkout_b)
+    b_marker = tmp_path / "checkout-b-python-ran.txt"
+    write_python_trap(checkout_b, b_marker)
+
+    res_conflict = subprocess.run(
+        [
+            "/bin/bash",
+            str(checkout_a / "deploy/local/upgrade.sh"),
+            "--trust-local-tag",
+            "v1.97.17",
+        ],
+        cwd=checkout_a,
+        env={**env, "TRADING_MAX_APP_ROOT": str(checkout_b)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert res_conflict.returncode == 65, res_conflict.stdout + res_conflict.stderr
+    assert "conflicts with checkout script root" in res_conflict.stderr
+    assert not b_marker.exists()
+    assert _git("rev-parse", "HEAD", cwd=checkout_b) == b_head_before
+    assert not (checkout_b / ".git/trading-max-upgrade.lock").exists()
+
+    link_to_a = tmp_path / "symlink-to-checkout-a"
+    link_to_a.symlink_to(checkout_a)
+    res_same = subprocess.run(
+        [
+            "/bin/bash",
+            str(checkout_a / "deploy/local/upgrade.sh"),
+            "--trust-local-tag",
+            "v1.97.17",
+        ],
+        cwd=checkout_a,
+        env={**env, "TRADING_MAX_APP_ROOT": str(link_to_a)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert res_same.returncode == 0, res_same.stdout + res_same.stderr
+    assert (checkout_a / "VERSION").read_text(encoding="utf-8").strip() == "1.97.17"
+
+
+def test_bridge_head_tree_layout_and_symlink_safe_pi_cleanup(upgrade_env: dict) -> None:
+    """Layout detection uses HEAD git tree, same-layout upgrades never delete unowned hub/ dirs, and symlinked ancestors are never followed."""
+    checkout = upgrade_env["checkout"]
+    bin_dir = upgrade_env["bin_dir"]
+    tmp_path = upgrade_env["tmp_path"]
+    env = upgrade_env["env"]
+    upgrade = str(checkout / "deploy/local/upgrade.sh")
+    calls_log = checkout.parent / "shim-calls.log"
+
+    exclude_file = checkout / ".git/info/exclude"
+    exclude_file.write_text(
+        exclude_file.read_text(encoding="utf-8") + "\nhub/\n",
+        encoding="utf-8",
+    )
+    exp_mig = checkout / "hub/backend/migrations/0099_local_experiment.sql"
+    exp_mig.parent.mkdir(parents=True, exist_ok=True)
+    exp_mig.write_text("SELECT 1;\n", encoding="utf-8")
+    exp_pi_marker = checkout / "hub/backend/src/trading_max/synthesis/_pi/node_modules/exp/keep.txt"
+    exp_pi_marker.parent.mkdir(parents=True, exist_ok=True)
+    exp_pi_marker.write_text("do-not-delete\n", encoding="utf-8")
+
+    calls_before = (
+        len(calls_log.read_text(encoding="utf-8").splitlines()) if calls_log.is_file() else 0
+    )
+    rb_res = subprocess.run(
+        ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.18"],
+        cwd=checkout,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert rb_res.returncode != 0
+    rb_journal = json.loads(
+        (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
+    )
+    assert rb_journal["phase"] == "rolled_back"
+    new_calls = calls_log.read_text(encoding="utf-8").splitlines()[calls_before:]
+    assert sum(1 for line in new_calls if line == "npm run oauth:install") == 1, new_calls
+    assert (
+        checkout
+        / "backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json"
+    ).is_file()
+    assert exp_pi_marker.read_text(encoding="utf-8") == "do-not-delete\n"
+
+    same_layout_res = subprocess.run(
+        ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.17"],
+        cwd=checkout,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert same_layout_res.returncode == 0, same_layout_res.stdout + same_layout_res.stderr
+    assert (checkout / "VERSION").read_text(encoding="utf-8").strip() == "1.97.17"
+    assert exp_pi_marker.read_text(encoding="utf-8") == "do-not-delete\n"
+
+    shutil.rmtree(checkout / "hub")
+    exclude_file.write_text(
+        exclude_file.read_text(encoding="utf-8").replace("\nhub/\n", "\n"),
+        encoding="utf-8",
+    )
+    _create_hub_layout_tags(checkout, bin_dir, env)
+
+    outside_dir = tmp_path / "outside-pi-target"
+    outside_sentinel = outside_dir / "node_modules/sentinel.txt"
+    outside_sentinel.parent.mkdir(parents=True, exist_ok=True)
+    outside_sentinel.write_text("must-survive\n", encoding="utf-8")
+
+    npm_path = bin_dir / "npm"
+    orig_npm = npm_path.read_text(encoding="utf-8")
+    symlink_flag = tmp_path / "INJECT_PI_SYMLINK"
+    symlink_flag.write_text("1", encoding="utf-8")
+    try:
+        npm_path.write_text(
+            orig_npm.replace(
+                "    (next_dir / 'BUILD_ID').write_text(f'synthetic-{version}\\n', encoding='utf-8')",
+                "    (next_dir / 'BUILD_ID').write_text(f'synthetic-{version}\\n', encoding='utf-8')\n"
+                f"    if __import__('pathlib').Path({str(symlink_flag)!r}).exists():\n"
+                f"        __import__('pathlib').Path({str(symlink_flag)!r}).unlink()\n"
+                "        _pi = CHECKOUT / 'backend/src/trading_max/synthesis/_pi'\n"
+                "        __import__('shutil').rmtree(_pi, ignore_errors=True)\n"
+                "        _pi.parent.mkdir(parents=True, exist_ok=True)\n"
+                f"        _pi.symlink_to({str(outside_dir)!r})",
+            ),
+            encoding="utf-8",
+        )
+        hub_res = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.22"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert hub_res.returncode == 0, hub_res.stdout + hub_res.stderr
+        assert outside_sentinel.is_file()
+        assert outside_sentinel.read_text(encoding="utf-8") == "must-survive\n"
+        assert (checkout / "backend/src/trading_max/synthesis/_pi").is_symlink()
+    finally:
+        npm_path.write_text(orig_npm, encoding="utf-8")
+        symlink_flag.unlink(missing_ok=True)
+
+
+def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
+    tmp_path: Path, research_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exercise the real 3-hop chain: released v1.97.20 -> bridge v1.97.21 -> in-place rename v1.97.23 -> hub move v1.97.25."""
+    released_upgrade_bytes = subprocess.check_output(
+        [GIT, "-C", str(ROOT), "show", "v1.97.20:deploy/local/upgrade.sh"],
+        timeout=15,
+    )
+    released_start_bytes = subprocess.check_output(
+        [GIT, "-C", str(ROOT), "show", "v1.97.20:deploy/local/start.sh"],
+        timeout=15,
+    )
+
+    home = tmp_path / "home"
+    home.mkdir()
+    state_root = tmp_path / "chain-state"
+    bin_dir = tmp_path / "bin"
+    api_port, web_port = _free_ports(2)
+    checkout = tmp_path / "chain-checkout"
+    checkout.mkdir()
+
+    for rel in (
+        "backend/src",
+        "backend/migrations",
+        "services/api/trading_max_api",
+        "deploy/local",
+    ):
+        shutil.copytree(ROOT / rel, checkout / rel)
+    for rel_file in (
+        "VERSION",
+        ".gitignore",
+        "pyproject.toml",
+        "backend/pyproject.toml",
+        "package.json",
+        "apps/web/package.json",
+    ):
+        dest = checkout / rel_file
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel_file, dest)
+    for init_rel in ("services/__init__.py", "services/api/__init__.py"):
+        init_src = ROOT / init_rel
+        if init_src.is_file():
+            shutil.copy2(init_src, checkout / init_rel)
+
+    bridge_upgrade_bytes = (ROOT / "deploy/local/upgrade.sh").read_bytes()
+    bridge_start_bytes = (ROOT / "deploy/local/start.sh").read_bytes()
+
+    _configure_synthetic_venv(checkout, [checkout / "backend" / "src", checkout])
+
+    _git("init", "-b", "main", cwd=checkout)
+    _git("config", "user.name", "CI", cwd=checkout)
+    _git("config", "user.email", "ci@example.invalid", cwd=checkout)
+
+    (checkout / "deploy/local/upgrade.sh").write_bytes(released_upgrade_bytes)
+    (checkout / "deploy/local/upgrade.sh").chmod(0o755)
+    (checkout / "deploy/local/start.sh").write_bytes(released_start_bytes)
+    (checkout / "deploy/local/start.sh").chmod(0o755)
+    (checkout / "VERSION").write_text("1.97.20\n", encoding="utf-8")
+    _set_package_version(checkout, "1.97.20")
+    _git("add", "-A", cwd=checkout)
+    _git("commit", "-m", "synthetic released v1.97.20", cwd=checkout)
+    _git("tag", "-a", "v1.97.20", "-m", "Synthetic 1.97.20", cwd=checkout)
+    v20_sha = _git("rev-parse", "HEAD", cwd=checkout)
+
+    (checkout / "deploy/local/upgrade.sh").write_bytes(bridge_upgrade_bytes)
+    (checkout / "deploy/local/upgrade.sh").chmod(0o755)
+    (checkout / "deploy/local/start.sh").write_bytes(bridge_start_bytes)
+    (checkout / "deploy/local/start.sh").chmod(0o755)
+    (checkout / "VERSION").write_text("1.97.21\n", encoding="utf-8")
+    _set_package_version(checkout, "1.97.21")
+    _git("add", "-A", cwd=checkout)
+    _git("commit", "-m", "synthetic bridge v1.97.21", cwd=checkout)
+    _git("tag", "-a", "v1.97.21", "-m", "Synthetic 1.97.21", cwd=checkout)
+    v21_sha = _git("rev-parse", "HEAD", cwd=checkout)
+
+    (checkout / "VERSION").write_text("1.97.22\n", encoding="utf-8")
+    _set_package_version(checkout, "1.97.22")
+    (checkout / "apps/web/FORCE_WEB_BUILD_FAIL").write_text("fail\n", encoding="utf-8")
+    _git("add", "-A", cwd=checkout)
+    _git("commit", "-m", "synthetic broken bridge v1.97.22", cwd=checkout)
+    _git("tag", "-a", "v1.97.22", "-m", "Synthetic 1.97.22", cwd=checkout)
+
+    _git("checkout", "--detach", "refs/tags/v1.97.21", cwd=checkout)
+    (checkout / "services/api/pyproject.toml").write_text(
+        '[project]\nname = "trading-max-api"\nversion = "1.97.23"\nrequires-python = ">=3.12,<3.13"\n',
+        encoding="utf-8",
+    )
+    (checkout / "pyproject.toml").write_text(
+        (checkout / "pyproject.toml")
+        .read_text(encoding="utf-8")
+        .replace('members = ["backend"]', 'members = ["backend", "services/api"]'),
+        encoding="utf-8",
+    )
+    for api_py in (checkout / "services/api/trading_max_api").rglob("*.py"):
+        text = api_py.read_text(encoding="utf-8")
+        updated = text.replace("services.api.trading_max_api", "trading_max_api")
+        if updated != text:
+            api_py.write_text(updated, encoding="utf-8")
+    for script_name in (
+        "deploy/local/run-api.sh",
+        "deploy/local/run-worker.sh",
+        "deploy/local/start.sh",
+    ):
+        sp = checkout / script_name
+        sp.write_text(
+            sp.read_text(encoding="utf-8").replace(
+                "-m services.api.trading_max_api", "-m trading_max_api"
+            ),
+            encoding="utf-8",
+        )
+    (checkout / "VERSION").write_text("1.97.23\n", encoding="utf-8")
+    _set_package_version(checkout, "1.97.23")
+    _git("add", "-A", cwd=checkout)
+    _git("commit", "-m", "synthetic in-place import rename v1.97.23", cwd=checkout)
+    _git("tag", "-a", "v1.97.23", "-m", "Synthetic 1.97.23", cwd=checkout)
+    v23_sha = _git("rev-parse", "HEAD", cwd=checkout)
+
+    (checkout / "hub").mkdir(exist_ok=True)
+    _git("mv", "backend", "hub/backend", cwd=checkout)
+    _git("mv", "services/api", "hub/api", cwd=checkout)
+    if (checkout / "services/__init__.py").is_file():
+        _git("rm", "-f", "services/__init__.py", cwd=checkout)
+    for api_py in (checkout / "hub/api/trading_max_api").rglob("*.py"):
+        text = api_py.read_text(encoding="utf-8")
+        updated = text.replace(
+            'parents[3] / "backend" / "migrations"',
+            'parents[3] / "hub" / "backend" / "migrations"',
+        )
+        if updated != text:
+            api_py.write_text(updated, encoding="utf-8")
+    cli_py = checkout / "hub/backend/src/trading_max/cli.py"
+    cli_py.write_text(
+        cli_py.read_text(encoding="utf-8").replace(
+            'app_root / "backend" / "migrations"',
+            'app_root / "hub" / "backend" / "migrations"',
+        ),
+        encoding="utf-8",
+    )
+    gi = checkout / ".gitignore"
+    gi.write_text(
+        gi.read_text(encoding="utf-8").rstrip()
+        + "\n!hub/backend/src/trading_max/reference/data/\n"
+        + "!hub/backend/src/trading_max/reference/data/*.json\n",
+        encoding="utf-8",
+    )
+    (checkout / "VERSION").write_text("1.97.24\n", encoding="utf-8")
+    _set_package_version(checkout, "1.97.24")
+    _git("add", "-A", cwd=checkout)
+    _git("commit", "-m", "synthetic misconfigured hub move v1.97.24", cwd=checkout)
+    _git("tag", "-a", "v1.97.24", "-m", "Synthetic 1.97.24", cwd=checkout)
+
+    (checkout / "pyproject.toml").write_text(
+        (checkout / "pyproject.toml")
+        .read_text(encoding="utf-8")
+        .replace('members = ["backend", "services/api"]', 'members = ["hub/backend", "hub/api"]'),
+        encoding="utf-8",
+    )
+    (checkout / "package.json").write_text(
+        (checkout / "package.json")
+        .read_text(encoding="utf-8")
+        .replace(
+            "backend/src/trading_max/synthesis/_pi", "hub/backend/src/trading_max/synthesis/_pi"
+        ),
+        encoding="utf-8",
+    )
+    (checkout / "VERSION").write_text("1.97.25\n", encoding="utf-8")
+    _set_package_version(checkout, "1.97.25")
+    _git("add", "-A", cwd=checkout)
+    _git("commit", "-m", "synthetic valid hub move v1.97.25", cwd=checkout)
+    _git("tag", "-a", "v1.97.25", "-m", "Synthetic 1.97.25", cwd=checkout)
+    v25_sha = _git("rev-parse", "HEAD", cwd=checkout)
+
+    _git("checkout", "-B", "main", v20_sha, cwd=checkout)
+    shutil.rmtree(checkout / "hub", ignore_errors=True)
+
+    launchctl = _build_mock_launchctl(bin_dir, home)
+    node_bin = _build_tool_shims(bin_dir, checkout)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state_root))
+    monkeypatch.setenv("TRADING_MAX_LAUNCHCTL", str(launchctl))
+    monkeypatch.setenv("TRADING_MAX_NODE_BINARY", str(node_bin))
+    monkeypatch.setenv("PYTHON_KEYRING_BACKEND", "keyring.backends.null.Keyring")
+
+    _seed_broker_preview_state(
+        state_root, research_root, monkeypatch, api_port=api_port, web_port=web_port
+    )
+    env = {
+        **os.environ,
+        "HOME": str(home),
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "TRADING_MAX_STATE_ROOT": str(state_root),
+        "TRADING_MAX_LAUNCHCTL": str(launchctl),
+        "TRADING_MAX_NODE_BINARY": str(node_bin),
+        "TRADING_MAX_API_PORT": str(api_port),
+        "TRADING_MAX_WEB_PORT": str(web_port),
+        "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+    }
+    subprocess.run(
+        [str(bin_dir / "npm"), "run", "oauth:install"],
+        cwd=checkout,
+        env=env,
+        check=True,
+        timeout=30,
+    )
+    subprocess.run(
+        [str(bin_dir / "npm"), "--prefix", "apps/web", "run", "build"],
+        cwd=checkout,
+        env=env,
+        check=True,
+        timeout=30,
+    )
+
+    fg_proc = subprocess.Popen(
+        ["/bin/bash", str(checkout / "deploy/local/start.sh")],
+        cwd=checkout,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        ready0, web0 = _wait_ready(api_port, web_port)
+        assert ready0["status"] == "ready"
+        assert web0 == "synthetic-1.97.20"
+
+        upgrade = str(checkout / "deploy/local/upgrade.sh")
+        bad_hop1 = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.22"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert bad_hop1.returncode != 0
+        assert _git("rev-parse", "HEAD", cwd=checkout) == v20_sha
+        ready_rb, web_rb = _wait_ready(api_port, web_port)
+        assert ready_rb["status"] == "ready"
+        assert web_rb == "synthetic-1.97.20"
+
+        hop1 = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.21"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert hop1.returncode == 0, hop1.stdout + hop1.stderr
+        assert _git("rev-parse", "HEAD", cwd=checkout) == v21_sha
+        ready1, web1 = _wait_ready(api_port, web_port)
+        assert ready1["status"] == "ready"
+        assert web1 == "synthetic-1.97.21"
+
+        hop2 = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.23"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert hop2.returncode == 0, hop2.stdout + hop2.stderr
+        assert _git("rev-parse", "HEAD", cwd=checkout) == v23_sha
+        assert (checkout / "backend/migrations/0001_initial.sql").is_file()
+        assert (checkout / "services/api/trading_max_api/__init__.py").is_file()
+        assert not (checkout / "hub").exists()
+        ready2, web2 = _wait_ready(api_port, web_port)
+        assert ready2["status"] == "ready"
+        assert web2 == "synthetic-1.97.23"
+        fg2_pid = int((state_root / "runtime/start.pid").read_text(encoding="utf-8").strip())
+        desc2, _ = _collect_descendants(fg2_pid)
+        args2 = _ps_args_for_pids([fg2_pid, *desc2])
+        assert any("-m trading_max_api" in cmd for cmd in args2), args2
+        assert not any("services.api.trading_max_api" in cmd for cmd in args2), args2
+
+        bad_hop3 = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.24"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert bad_hop3.returncode != 0
+        assert _git("rev-parse", "HEAD", cwd=checkout) == v23_sha
+        ready_rb3, web_rb3 = _wait_ready(api_port, web_port)
+        assert ready_rb3["status"] == "ready"
+        assert web_rb3 == "synthetic-1.97.23"
+
+        hop3 = subprocess.run(
+            ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.25"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert hop3.returncode == 0, hop3.stdout + hop3.stderr
+        assert _git("rev-parse", "HEAD", cwd=checkout) == v25_sha
+        assert (checkout / "hub/backend/migrations/0001_initial.sql").is_file()
+        assert (checkout / "hub/api/trading_max_api/__init__.py").is_file()
+        assert not (checkout / "backend/migrations").exists()
+        assert not (checkout / "backend/src/trading_max/synthesis/_pi/node_modules").exists()
+        assert (
+            checkout
+            / "hub/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json"
+        ).is_file()
+        ready3, web3 = _wait_ready(api_port, web_port)
+        assert ready3["status"] == "ready"
+        assert web3 == "synthetic-1.97.25"
+    finally:
+        if fg_proc.poll() is None:
+            _stop_pid_tree(fg_proc.pid)
+        pid_file = state_root / "runtime/start.pid"
+        if pid_file.is_file():
+            with suppress(Exception):
+                _stop_pid_tree(int(pid_file.read_text(encoding="utf-8").strip()))
+        _cleanup_mock_services(home, state_root)
+
+
+def test_bridge_readme_two_step_commands_are_copy_paste_valid_shell() -> None:
+    """deploy/local/README.md names v1.97.21 for hop 1 and contains valid copy-paste bash without angle-bracket redirections."""
+    readme = (ROOT / "deploy/local/README.md").read_text(encoding="utf-8")
+    section_match = re.search(
+        r"### Upgrading across the Hub layout move\n(.*?)(?=\n## |\Z)",
+        readme,
+        flags=re.DOTALL,
+    )
+    assert section_match is not None
+    section = section_match.group(1)
+    bash_blocks = re.findall(r"```bash\n(.*?)```", section, flags=re.DOTALL)
+    assert len(bash_blocks) >= 2
+    assert "deploy/local/upgrade.sh v1.97.21" in bash_blocks[0]
+    for snippet in bash_blocks:
+        assert not re.search(r"<[A-Za-z0-9_-]+>", snippet), snippet
+        check = subprocess.run(
+            ["/bin/bash", "-n"],
+            input=snippet,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        assert check.returncode == 0, f"{snippet}\n{check.stderr}"
