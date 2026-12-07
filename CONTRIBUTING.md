@@ -1,40 +1,21 @@
 # Contributing
 
-Thank you for improving Trading Max. Read
-[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before participating.
+Read [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before participating. Open an issue before implementing a material feature, provider integration, schema change or deployment change. Small bug fixes and documentation fixes may go directly to a pull request.
 
-Open an issue before implementing a material feature, provider integration,
-schema change, or deployment change. Small bug fixes and documentation
-corrections may go directly to a pull request.
+## Governance
 
-## Governance and maintainership
+Trading Max is an Engram-led open-source project led by Yuhan Wang.
 
-Trading Max is an Engram-led open-source project. Yuhan Wang is the current
-project lead and release owner, with final responsibility for product scope and
-releases while the maintainer team is small.
+- Documentation, tests and backwards-compatible fixes require one maintainer approval.
+- User-facing features and material data-model changes require an issue or RFC covering motivation, alternatives, migration, privacy and test impact.
+- Breaking API, configuration, database, deployment, governance or licensing changes require an explicit major-version or policy decision.
+- Report vulnerabilities privately under [SECURITY.md](SECURITY.md); do not open public issues.
 
-- Documentation, tests, and backwards-compatible fixes may be approved by one
-  maintainer.
-- User-facing features and material data-model changes require an issue or RFC
-  covering motivation, alternatives, migration, privacy, and test impact.
-- Breaking API, configuration, database, deployment, governance, or licensing
-  changes require an explicit major-version or policy decision.
-- Security fixes may be developed privately and disclosed after a patched
-  release is available.
-
-Maintainers protect financial correctness, privacy, recoverability, backwards
-compatibility, CI, releases, and security response. Issues are triaged and
-community pull requests reviewed on a best-effort basis. Consistent
-contributors who demonstrate good judgement in these areas may be invited to
-maintain the project.
+Maintainers review issues and pull requests on a best-effort basis, targeting a first response within 14 days.
 
 ## Development setup
 
-Requirements:
-
-- Python 3.12 and uv;
-- Node.js 22 LTS (22.19 or newer) and npm;
-- Git.
+Requirements: Python 3.12, `uv`, Node.js 22 LTS (22.19 or newer) and Git.
 
 ```bash
 git clone https://github.com/engramai-co/trading-max.git
@@ -46,39 +27,21 @@ uv run pytest services/api/tests backend/tests
 npm --prefix apps/web run build
 ```
 
-`npm run oauth:install` installs the ChatGPT device-code login helper. Model
-inference uses the Python environment. `npm run test:llm` tests login;
-the Python suite verifies model requests against synthetic Pi baselines.
+`npm run oauth:install` installs the ChatGPT device-code login helper (`backend/src/trading_max/synthesis/_pi`). Model inference runs in Python via Pydantic AI. `npm run test:llm` tests the login helper.
 
-Use a separate synthetic state root for manual development. Never point tests
-or development commands at a production state directory.
+Use a separate synthetic state root for manual development; never point tests or dev commands at production state.
 
 ## Frontend
 
-The web app uses Tailwind CSS v4 and shadcn/ui on Base UI. Shared primitives
-live in `apps/web/components/ui`. The `base-luma` style is configured in
-[`apps/web/components.json`](apps/web/components.json). From `apps/web`, run
-`npm exec -- shadcn add <component>` with the version pinned in `package.json`.
-When updating a component, review the generated diff and preserve local
-adaptations. Record what changed in the
-[component source README](apps/web/components/ui/README.md).
+The web app uses Tailwind CSS v4 and shadcn/ui (`base-luma` in [`apps/web/components.json`](apps/web/components.json)) on `@base-ui/react`, with `lucide-react` icons. Shared primitives live in `apps/web/components/ui`. Add components from `apps/web` with `npm exec -- shadcn add <component>`, preserve local adaptations and note changes in [`apps/web/components/ui/README.md`](apps/web/components/ui/README.md).
 
-Keep Tailwind utilities with the component and define shared primitive styles
-once. Use the shared viewport variants in `app/shadcn-theme.css`. Keep global
-CSS for tokens, fonts, root defaults and drawn graphics. Use rem for type,
-the shared spacing scale for layout, and fixed pixels for geometry such as
-hairlines and chart marks. The architecture check rejects increases in
-hard-coded pixel spacing and rejects Mantine and Phosphor imports. Use Lucide
-for icons.
+Keep Tailwind utilities with components, use shared viewport variants in `app/shadcn-theme.css`, and reserve global CSS for tokens, fonts, root defaults and drawn graphics. Use `rem` for type, the spacing scale for layout and fixed pixels only for hairlines and chart geometry. The architecture check rejects increases in hard-coded pixel spacing and rejects `@mantine`, `@phosphor-icons` and `@radix-ui` imports. Record reviewed spacing decreases/deletions with `npm --prefix apps/web run check:architecture -- --update-px-baseline`.
 
-Consult Modern Web Guidance before changing HTML, CSS or client-side JavaScript.
-Follow the workflow and browser support floor in
-[`AGENTS.md`](AGENTS.md#browser-support).
+Follow the browser support floor and Modern Web Guidance workflow in [`AGENTS.md`](AGENTS.md#browser-support).
 
 ## Web loading benchmark
 
-From the root of a clean worktree without local `.env` files, build the web app
-and run the opt-in Chromium benchmark:
+Opt-in Chromium benchmark against the standalone build using intercepted synthetic data (no live backend needed):
 
 ```bash
 npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
@@ -87,66 +50,24 @@ PORTFOLIO_BACKEND_URL=http://127.0.0.1:9 npm --prefix apps/web run build
 (cd apps/web && BENCH_LOADING_LABEL=before npx playwright test --config tests/loading/playwright.config.ts)
 ```
 
-The runner starts and stops the standalone build on a free loopback port.
-Playwright intercepts backend and logo requests, and blocks other origins and
-writes. It uses only synthetic data; no broker, backend, or production service
-is needed. It runs serially, with five samples per page, entry mode, and network
-profile by default. Set `BENCH_LOADING_RUNS=1` for a smoke run or
-`BENCH_LOADING_DELAY_MS` to change the synthetic upstream delay (default:
-250 ms per backend response). Both profiles use Chromium's DevTools Protocol:
-unthrottled adds zero latency and has unlimited throughput; Slow 4G adds 150 ms
-of latency with 200,000 bytes/s download and 93,750 bytes/s upload (1.6 Mbps
-down, 0.75 Mbps up). The fixture delay is separate from browser throttling.
+Defaults: 5 serial samples per page, entry mode (direct navigation vs rail navigation) and CDP network profile (unthrottled and Slow 4G: 150 ms latency, 200,000 B/s down, 93,750 B/s up). Override with `BENCH_LOADING_RUNS=1` for a smoke run or `BENCH_LOADING_DELAY_MS` (default `250` ms synthetic upstream delay). Repeat on the comparison revision with `BENCH_LOADING_LABEL=after` and compare `benchmarks/loading/<label>/results.md` (gitignored; times in ms, p90 by nearest rank).
 
-Direct loads use a new browser context and start at navigation. Rail runs use a
-new context, load Overview first, then start at the first rail click. The
-Overview rail run starts on Holdings because clicking the active link does not
-navigate. Look-through and Returns include a follow-up tab click; Money and
-Research use the rail's default view, with Research selecting the sole synthetic
-ticker. Chromium reports first contentful paint for direct loads. For rail
-runs, where document FCP does not reset, the runner samples the first frame with
-destination content. It also samples the toolbar with its skeletons or loaded
-content, a populated figure with its data time in view, and readiness of all
-primary charts in the default view. Pages without primary charts report a dash.
+## Versioning and release scope
 
-Build the comparison revision and repeat with `BENCH_LOADING_LABEL=after`.
-Keep the machine, Chromium version, and settings the same, and compare matching
-rows in the two `benchmarks/loading/<label>/results.md` files. The JSON beside
-each table includes individual samples, build ID, and settings. Times are in
-milliseconds; p90 uses nearest rank, so with five samples it is the slowest
-sample. Results are gitignored. The benchmark does not run with the unit or
-default Playwright suites.
+Product changes require:
 
-## Before submitting a change
+1. advancing `VERSION` by one SemVer increment (`PATCH` fix, `MINOR` feature, `MAJOR` breaking change);
+2. aligning Python packages, npm packages/locks, `backend/src/trading_max/__init__.py` `__version__` and `contracts/openapi.json` with `VERSION`;
+3. adding a dated `CHANGELOG.md` entry for that version.
 
-Changes to the installed product are releasable changes. Before opening or
-updating a product pull request:
+Documentation, screenshots, repository metadata, CI tooling and test-only changes keep `VERSION` unchanged (`tools/release_scope.py` classifies non-product paths and treats unknown paths as product changes). Exceptions:
 
-1. advance `VERSION` by exactly one SemVer increment;
-2. align the Python packages, npm packages and locks, backend `__version__`,
-   and generated OpenAPI version with `VERSION`;
-3. promote the change into a dated `CHANGELOG.md` section for that version.
+- `hotfix:no-release` label: urgent regression fix keeping version surfaces unchanged, adding categorized notes under `Unreleased`.
+- `release:documentation` label: maintainer-selected substantial `README.md` or `docs/` milestone with zero product changes, one `PATCH` increment, aligned version surfaces and dated `CHANGELOG.md` notes (cannot combine with `hotfix:no-release`).
 
-Use PATCH for compatible fixes and maintenance, MINOR for compatible features,
-and MAJOR for breaking API, configuration, database, or deployment changes.
-Documentation, screenshots, repository metadata, CI tooling, and test-only
-changes keep the current product version and do not create a release. The
-release-scope check classifies those paths explicitly and treats unknown paths
-as product changes. Dependency and runtime configuration changes remain product
-changes and require a version increment.
+After `main` CI succeeds, `.github/workflows/auto-release.yml` creates the annotated `vMAJOR.MINOR.PATCH` tag from `CHANGELOG.md` and dispatches the Release workflow (source archive, checksum, SBOM, attestation and GitHub Release). Do not create release tags by hand.
 
-For an urgent regression in the currently released version, a maintainer may
-apply the `hotfix:no-release` label. That narrowly scoped exception must keep
-all version surfaces unchanged and add a categorized entry under `Unreleased`.
-It does not create another tag or GitHub Release for the existing version;
-ordinary pull requests still require exactly one SemVer increment.
-
-A maintainer may explicitly select `release:documentation` for a substantial
-README or documentation milestone. This requires actual changes to `README.md`
-or `docs/`, no installed-product changes, exactly one PATCH increment, all
-version surfaces aligned, dated release notes, and an unused release tag.
-The normal CI and Release checks still run. It cannot be combined with
-`hotfix:no-release`; ordinary documentation changes continue without a release.
+## Checks
 
 ```bash
 uv sync --all-packages --group dev --frozen
@@ -171,59 +92,24 @@ uv run python tools/check_version_consistency.py
 uv run python tools/check_changelog_entry.py --expected "$(tr -d '[:space:]' < VERSION)"
 ```
 
-Use the spacing scale and record decreases, deletions, and reviewed renames with `npm --prefix apps/web run check:architecture -- --update-px-baseline`.
+Before changing `deploy/local`, run `uv run pytest services/api/tests/test_local_upgrade.py` on macOS (~12 minutes; CI skips LaunchAgent tests on Linux).
 
-Before changing `deploy/local`, run `uv run pytest services/api/tests/test_local_upgrade.py`
-on macOS. CI runs on Linux and skips the tests for the LaunchAgent service mode,
-which only exists on macOS. The file takes about 12 minutes.
-
-Public release maintainers additionally run:
+Public release maintainers also run:
 
 ```bash
 uv run python tools/check_release_readiness.py --public
 uv run python tools/check_public_history.py
 ```
 
-The frontend dependency audit runs `npm --prefix apps/web run audit:dependencies`.
-It temporarily accepts [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
-for `picomatch` used by lint and test tooling. There is no patched release.
-The exception applies only when every reported dependency path leads exclusively
-to this advisory and every affected installation on those paths is locked as a
-development dependency. Production dependencies and other high or critical
-advisories still fail the audit. The exception expires at 00:00 UTC on
-18 December 2026. Update the dependency and remove the exception as soon as
-picomatch publishes a fix. The lint regression tests also exercise the pinned
-[braces depth-limit patch](https://github.com/micromatch/braces/pull/72).
+Frontend dependency audit: `npm --prefix apps/web run audit:dependencies`. It temporarily allows dev-only [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) (`picomatch`, no patched release) until `2026-12-18T00:00:00Z`; production dependencies and all other high/critical advisories still fail. Lint regression tests also verify the pinned [braces depth-limit patch](https://github.com/micromatch/braces/pull/72).
 
-Use synthetic fixtures only. Do not add Trading 212 exports, portfolio
-snapshots, watchlists, SQLite files, Keychain exports, logs, generated charts,
-real-account screenshots, cached company logos, or LLM outputs. Review the
-staged path list before every commit.
+## Pull requests and hygiene
 
-Commit messages should be concise, imperative, and scoped to one outcome, for
-example `fix: preserve bootstrap settings on repeat setup`.
+- Use low-entropy synthetic fixtures only (`synthetic-secret`; CI runs gitleaks). Never commit broker exports, snapshots, watchlists, SQLite files, Keychain exports, logs, real-account screenshots, cached logos or LLM outputs.
+- Write concise, imperative commit messages scoped to one outcome (e.g. `fix: preserve bootstrap settings on repeat setup`).
+- Note compatibility, migration, privacy and rollback impact in the pull request.
+- Contributions are distributed under the [Apache License 2.0](LICENSE).
 
-Pull requests should explain compatibility, migration, privacy, and
-rollback implications where relevant. Maintainers aim to provide a first
-response within 14 days.
+## Desktop App (frozen)
 
-By submitting a contribution, you agree that it may be distributed under the
-project's [Apache License 2.0](LICENSE). Use GitHub Issues for public technical
-discussion and follow [SECURITY.md](SECURITY.md) for private vulnerability
-reports.
-
-After protected `main` CI succeeds, the repository automatically creates an
-annotated `vMAJOR.MINOR.PATCH` tag from the matching changelog notes and
-dispatches the complete Release workflow. That workflow re-runs backend and
-frontend validation, builds the source archive, checksum and SBOM, attests the
-public source bundle, and publishes the GitHub Release. Do not create release
-tags by hand during the normal contribution flow.
-
-
-## Desktop App changes
-
-The Tauri desktop App is frozen and will be removed from `main`. Its public
-installers, update feeds and manifests were withdrawn on 5 December 2026. CI no
-longer builds it, Dependabot no longer updates it, and its versions no longer
-follow `VERSION`. Do not change `apps/desktop` or publish desktop packages.
-The last desktop source is tagged `archive/tauri-final-2026-12`.
+The Tauri desktop App (`apps/desktop`) is frozen at `1.97.16` (tagged `archive/tauri-final-2026-12`) and scheduled for removal from `main`. Public installers, update feeds and manifests were withdrawn on 5 December 2026. CI no longer builds it, Dependabot no longer updates it, and it does not track `VERSION`. Do not change `apps/desktop` or publish desktop packages.

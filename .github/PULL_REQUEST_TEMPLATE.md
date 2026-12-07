@@ -1,26 +1,23 @@
-## What does this change?
+## Change
 
-Describe the user-visible or operational outcome.
+User-visible or operational outcome.
 
-## Why?
+## Why
 
-Link the issue/RFC and explain alternatives considered.
+Issue/RFC link and alternatives considered.
 
 ## Verification
 
-- [ ] Release scope follows `CONTRIBUTING.md`: product changes advance `VERSION`
-      exactly once; ordinary documentation, metadata, CI, and test changes preserve it
-- [ ] Every Python, npm, lockfile, and OpenAPI version surface matches `VERSION`
-- [ ] Releases have a dated `CHANGELOG.md` section; an approved same-version
-      `hotfix:no-release` change has categorized `Unreleased` notes
+- [ ] Release scope matches `CONTRIBUTING.md` (`VERSION` advanced once for product changes; unchanged for docs, metadata, CI and tests)
+- [ ] All Python, npm, lockfile and OpenAPI version surfaces match `VERSION`
+- [ ] Releases (`VERSION` advanced) have a dated `CHANGELOG.md` entry; an approved same-version `hotfix:no-release` change has categorized `Unreleased` notes (ordinary docs, metadata, CI and test changes need neither)
 - [ ] Backend tests and Ruff pass where applicable
-- [ ] Frontend lint, types, tests, and build pass where applicable
-- [ ] OpenAPI/generated types are updated
-- [ ] Migration, backup, privacy, and rollback impact was considered
-- [ ] Documentation is updated where behavior or operation changed
-- [ ] No real portfolio data, credentials, logs, screenshots, or generated
-      artifacts are included
+- [ ] Frontend lint, types, architecture, tests and build pass where applicable
+- [ ] OpenAPI and generated frontend API types updated where applicable
+- [ ] Migration, backup, privacy and rollback impact considered
+- [ ] Documentation updated for changed behaviour
+- [ ] No real portfolio data, credentials, logs, screenshots or generated artifacts included
 
 ## Compatibility
 
-Describe any API, database, configuration, deployment, or user-data impact.
+API, database, configuration, deployment or user-data impact.

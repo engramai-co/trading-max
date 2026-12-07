@@ -1,0 +1,96 @@
+# Local installation and web app (PWA)
+
+The Tauri macOS desktop App was retired on 5 December 2026 and its installers were withdrawn. Run Trading Max locally from source and open it in a browser or as an installed web app.
+
+## Requirements
+
+- macOS (primary supported single-user platform; Linux desktop requires a working Secret Service keyring)
+- Git, Python 3.12 (`>=3.12,<3.13`), [uv](https://docs.astral.sh/uv/)
+- Node.js 22 LTS (`22.19` or newer — enforced by `trading-max onboard` and `backend/src/trading_max/synthesis/_pi`; the login-service installer only requires 22.x; `apps/web/package.json` alone accepts `^22.12.0 || ^24.0.0 || >=26.0.0`)
+
+## Install
+
+```bash
+git clone https://github.com/engramai-co/trading-max.git
+cd trading-max
+
+# Option A — foreground start, configure accounts later in Settings:
+uv run --package trading-max-backend trading-max onboard --non-interactive --skip-service
+
+# Option B — interactive wizard (prompts for accounts; on macOS, prompts to install login services, default Yes):
+uv run --package trading-max-backend trading-max onboard
+```
+
+`onboard` requires a clean checkout, installs locked Python/Node dependencies, builds the web app, creates an external state directory outside the checkout (default on macOS: `~/Library/Application Support/Trading Max`; Linux: `${XDG_DATA_HOME:-~/.local/share}/trading-max`; override with `TRADING_MAX_STATE_ROOT`), creates `secrets/trading_max.env` (mode `0600`), and leaves scheduled collection disabled initially.
+
+**Treat `secrets/trading_max.env` as sensitive:** it holds the internal Bearer write tokens `TRADING_MAX_API_TOKEN` and matching `PORTFOLIO_BACKEND_TOKEN` (and older hosts may retain unmigrated provider credentials). Provider keys entered via onboarding or Settings go to the OS credential manager. When troubleshooting, check only the file's path, permissions and needed non-sensitive fields — never print the whole file. Keep state, logs and credentials outside Git.
+
+## Run
+
+Default loopback addresses: web UI `http://127.0.0.1:3413`, API `http://127.0.0.1:8421`. Run **either** the foreground launcher **or** login services, not both on the same ports.
+
+- **Foreground** (when you used `--non-interactive --skip-service` or answered **No** to login services):
+  ```bash
+  deploy/local/start.sh
+  # Stop interactively with Ctrl-C.
+  # If detached (e.g. restarted by upgrade.sh), check runtime/start.meta and send kill -TERM to runtime/start.pid.
+  ```
+- **Per-user macOS login services** (three LaunchAgents: `com.engram.trading-max.local.{api,worker,web}`; legacy pre-1.97.16 `backup` plist is removed automatically on install):
+  ```bash
+  # Default state root:
+  uv run python deploy/local/install-macos-service.py install
+
+  # Custom state root:
+  uv run python deploy/local/install-macos-service.py install --state-root "$STATE_ROOT"
+  ```
+  If interactive `onboard` already installed and started these services, do not run `deploy/local/start.sh` — open `http://127.0.0.1:3413` directly. Logs live under `<state-root>/logs/{api,worker,web}.log` (foreground) or `~/Library/Logs/Trading Max` (login services). Ensure Node 22.19+ is visible to LaunchAgents (pass `TRADING_MAX_NODE_BINARY` if outside default `PATH`).
+
+## Install as a web app (PWA)
+
+Trading Max ships a web app manifest (`apps/web/app/manifest.ts`, `display: "standalone"`):
+
+- **macOS (Safari 17+ / macOS 14+):** open `http://127.0.0.1:3413` (or your private HTTPS host) and choose **File → Add to Dock…**.
+- **iPhone (iOS Safari 16.4+):** open your private HTTPS URL, tap **Share → Add to Home Screen**.
+
+## Connect providers in Settings
+
+Open **Settings** (`/settings`) — never paste API keys into chat, flags, files or logs; secrets are saved in the OS credential manager:
+
+- **Accounts & data:**
+  - **Trading 212:** enter read-only API credentials for Invest and/or Stocks ISA, run **Test connection** and save. *(Note: the connection test does not run the strict balance reconciliation check, so it can pass even if the first sync reports a balance mismatch.)*
+  - **Market data (optional Alpaca):** enter Paper/live market-data API Key ID and Secret for US IEX/SIP quotes and SIP/BOATS intraday reconstruction, then **Save and enable** ([details](../guides/data-and-metrics.md#optional-alpaca-market-data)).
+  - **Index data (optional EODHD):** add an EODHD key for native daily history on TOPIX, Hang Seng TECH, CSI 300 and KOSPI 200 (20 calls/UTC day limit).
+- **Model connections (optional):** connect OpenAI (via ChatGPT device-code sign-in or API key), Anthropic or Google (or, for MaxAI only, hosted OpenRouter or local loopback Ollama / LM Studio with optional API key). All live inference runs in Python via **Pydantic AI**; `@earendil-works/pi-ai` handles only ChatGPT device login. DeepSeek and OpenCode are retained for legacy compatibility only.
+- **MaxAI (optional):** configure quick/complex model tiers, privacy toggles and assistant consent.
+- **Update schedule:** enable live/intraday anchors (default 600 s, 210-day retention), performance (1800 s) or research & daily reconciliation as desired.
+
+## First sync and diagnostics
+
+1. Open **Data status** (`/health`) and check for an active or completed initial refresh first: if interactive `onboard` both connected a Trading 212 profile and installed macOS login services, it already queued `scope=all` via `/v1/jobs/refresh`. Otherwise start the first sync once from **Overview** (when empty) or **Data status** (**Start update**). Keep services running until the job finishes.
+2. **Configuration check** (`doctor` checks checkout, canonical remote, bootstrap env and schema — not live providers or running servers; diagnostic DB copies cap WAL at 64 MiB):
+   ```bash
+   # Offline check:
+   uv run --package trading-max-backend trading-max doctor
+
+   # Also compare local HEAD with canonical main (runs git ls-remote; requires network):
+   uv run --package trading-max-backend trading-max doctor --check-updates
+   ```
+3. **Runtime readiness** (HTTP 200 alone is not readiness — inspect JSON `status`, `bootstrapError` and worker heartbeat):
+   ```bash
+   curl -s http://127.0.0.1:8421/health
+   curl -s http://127.0.0.1:8421/ready
+   ```
+4. **Verify workspace routes:** `/`, `/holdings`, `/analytics`, `/sectors`, `/research`, `/review`, `/health`, `/settings`.
+5. **Confirm real broker totals** against Trading 212 before treating setup as complete.
+6. **First-sync recovery:** cash-only CSV export windows may legitimately omit ticker, quantity and price columns. Deterministic CSV/auth errors stop without automatic retries; transient network errors use bounded retries. Preserve the last valid snapshot; never delete the state directory to force a refresh.
+
+## Upgrades, rollback and uninstall
+
+Use `deploy/local/upgrade.sh <vMAJOR.MINOR.PATCH>` (`v1.97.19+`) for tag-verified, locked in-place upgrades with online and quiescent backups under `~/Backups/Trading Max` (or `TRADING_MAX_BACKUP_ROOT`), automatic rollback on compatible failures, `--recover` and `--restore-backup`. Standalone scheduled backups were removed in `v1.97.16`. See [deploy/local/README.md](../../deploy/local/README.md) for the full procedure and uninstall steps (always pass `--state-root` for custom roots).
+
+## Removing a former Tauri desktop App
+
+1. Quit the App and move `Trading Max.app` to Trash.
+2. Keep or remove any user-selected desktop workspace folders manually.
+3. To erase legacy desktop upgrade recovery files, remove `workspace-recovery/<workspace-UUID>` (and any pre-1.97.16 `repository` directory) under `~/Library/Application Support/com.engram.trading-max.desktop-preview`.
+4. Delete any `com.engram.trading-max.workspace.<UUID>` items in Keychain Access if no longer needed (deleting the App does not revoke broker API keys).

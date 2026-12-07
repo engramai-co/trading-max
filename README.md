@@ -5,50 +5,35 @@
   </picture>
 </p>
 
-<h3 align="center">Your portfolio, explained.</h3>
-
 <p align="center">
-  A private, read-only investment workspace for Trading 212, in English or Chinese.<br>
-  See what changed, look beneath every fund, follow markets around the world and keep research beside your holdings.
+  Private, read-only portfolio analytics and investment research workspace for Trading 212 (English and Chinese).
 </p>
 
 <p align="center">
   <a href="https://github.com/engramai-co/trading-max/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/engramai-co/trading-max?style=flat-square&color=1768E5&label=release"></a>
-  <a href="https://github.com/engramai-co/trading-max/releases/latest"><img alt="macOS on Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-17191C?style=flat-square&logo=apple&logoColor=white"></a>
   <a href="LICENSE"><img alt="Apache 2.0 licence" src="https://img.shields.io/github/license/engramai-co/trading-max?style=flat-square&color=17191C"></a>
   <img alt="Read-only broker access" src="https://img.shields.io/badge/broker%20access-read--only-2F7D4C?style=flat-square">
 </p>
 
 <p align="center">
   <a href="https://tradingmax.engramai.co"><b>Website</b></a> ·
-  <a href="https://github.com/engramai-co/trading-max/releases/latest"><b>Download for Mac</b></a> ·
-  <a href="#run-from-source"><b>Run from source</b></a> ·
-  <a href="docs/README.md"><b>Guides</b></a>
+  <a href="#get-started"><b>Install</b></a> ·
+  <a href="docs/README.md"><b>Docs</b></a> ·
+  <a href="CHANGELOG.md"><b>Changelog</b></a>
 </p>
 
 <p align="center">
   <img src="docs/assets/workspace-overview.png" alt="Trading Max overview with account value, a year of net P&amp;L and daily moves across 12 global markets" width="100%">
 </p>
 
-## What you get
+## Features
 
-- **Results, not deposits.** Net P&L and returns stay separate from money moving
-  in and out, for Invest and Stocks ISA together or one account at a time, with
-  drawdowns and a benchmark beside them.
-- **Markets worldwide.** Global and regional indices, a world map of today's
-  moves with each market's contribution to MSCI ACWI, and sector maps for major
-  markets with breadth and your own exposure in each sector.
-- **Look-through.** Your direct shares combined with the constituents ETF issuers
-  publish: the companies, sectors and countries you actually own, and where they
-  overlap.
-- **Research beside your holdings.** Stocks, funds and indices share one
-  research list: financials, price and technicals, estimates, valuation
-  scenarios, options and your journal. Funds add holdings overlap, tracking
-  difference and US peer ETFs; indices add constituents, breadth and the funds
-  that track them. Your trades sit on the charts.
-- **Investment review.** Your recent buys and sells set against what happened
-  next, plus large moves without a trade, cash that stayed high and drifting
-  weights.
+- **Portfolio & returns.** Net P&L and time-weighted returns separated from deposits and withdrawals across Invest and Stocks ISA (combined or individually), with drawdowns, benchmarks and optional historical CFD cash-proxy records.
+- **Markets.** Global and regional indices, an MSCI ACWI contribution map and weighted sector boards for 10 markets with breadth, five-session ranks and portfolio exposure.
+- **Look-through.** Direct shares combined with issuer-published ETF holdings to expose underlying companies, countries, GICS sectors and overlap.
+- **Research.** Stocks, funds and indices in one workspace: financials, price charts with your trades, technicals, estimates, valuation scenarios, options and a research journal.
+- **Decision review.** Buys, sells and same-day round trips compared against subsequent closes, plus attribution, unacted moves and cash or weight drift.
+- **Optional MaxAI assistant.** Read-only conversational sidebar and cited readings backed by your own model key or ChatGPT sign-in. Analytics and research work without any model key.
 
 <p align="center">
   <img src="docs/assets/markets-sectors.png" alt="Markets global sectors with index cards, a weighted sector map and Information Technology's intraday move, estimated MSCI World contribution and portfolio exposure" width="49%">
@@ -59,71 +44,45 @@
   <img src="docs/assets/research-valuation.png" alt="Apple selected in the Research list beside five-year bear, base and bull valuations, the quoted price and cash flow assumptions" width="49%">
 </p>
 
-<p align="center"><sub>Screenshots use a hypothetical portfolio. Market and company data come from real providers and show dated examples, not live quotes.</sub></p>
+<p align="center"><sub>Screenshots show a hypothetical broker portfolio with dated real market and company data.</sub></p>
 
 ## Get started
 
-### Mac App
+The Tauri macOS desktop App was retired on 5 December 2026 and its installers were withdrawn. Run Trading Max from source and open it in a browser or install it as a web app (PWA).
 
-1. Download the DMG from the [latest release](https://github.com/engramai-co/trading-max/releases/latest).
-   It runs on Apple Silicon and is Developer ID signed and Apple-notarized.
-   It requires macOS 13.3 or later.
-2. Open it and drag **Trading Max** to Applications.
-3. Start a local workspace, connect to your own Trading Max service over HTTPS,
-   or open the demo with synthetic data.
-4. In **Workspace settings**, add your read-only Trading 212 API keys, run the
-   first sync and check the totals against Trading 212.
-
-Updates install from **App Settings → About & updates**. See the
-[desktop guide](docs/installation/desktop-onboarding.md).
-
-### Run from source
-
-You need Git, Python 3.12, [uv](https://docs.astral.sh/uv/) and Node.js 22
-(22.19 or newer).
+Requirements: Git, Python 3.12, [uv](https://docs.astral.sh/uv/) and Node.js 22 LTS (22.19 or newer).
 
 ```bash
 git clone https://github.com/engramai-co/trading-max.git
 cd trading-max
-uv run --package trading-max-backend trading-max onboard
+uv run --package trading-max-backend trading-max onboard --non-interactive --skip-service
 deploy/local/start.sh
 ```
 
-Then open <http://127.0.0.1:3413>. `onboard` installs the locked dependencies,
-keeps your data outside the checkout, builds the web app and can connect
-Trading 212. The [source guide](docs/archive/onboarding/local-installation.md)
-covers background services and updates.
+Open <http://127.0.0.1:3413> and connect accounts in **Settings**. Running `trading-max onboard` without those flags starts the interactive wizard, which prompts for accounts and (on macOS, default **Yes**) installs and starts per-user login services; in that mode skip `deploy/local/start.sh`, open <http://127.0.0.1:3413> and check any already-queued initial refresh in **Data status** (`/health`). To install as a standalone web app, use Safari **File → Add to Dock** on macOS 14+ or **Share → Add to Home Screen** on iPhone.
 
-## Your data stays yours
+For macOS login services, provider setup and first-sync verification, see [local installation](docs/installation/local-installation.md). For in-place release upgrades (`deploy/local/upgrade.sh`), rollback and uninstall, see [deploy/local/README.md](deploy/local/README.md).
 
-- **Read-only.** There is no order-placement path. Trading Max never trades.
-- **Local.** Credentials live in the operating-system keychain. Data stays on
-  your machine or your own server, on loopback by default.
-- **Sourced.** Every figure keeps its basis, source and as-of time. Stale or
-  failed data is disclosed, never papered over.
-- **AI optional.** Analytics and research work without a model key.
+## Boundaries
 
-Trading 212 supplies account data. Yahoo-compatible market data, SEC filings
-and ETF issuers supply research; Alpaca and EODHD can add more market data.
-See [Privacy](PRIVACY.md) and [data conventions](docs/guides/data-and-metrics.md).
+- **Read-only.** No order-placement path exists.
+- **Local.** Services bind to `127.0.0.1` by default. Credentials stay in the OS credential manager and never reach the browser; account state stays outside the checkout.
+- **Disclosed provenance.** Figures retain basis, source and as-of time; missing or stale data stays visible rather than fabricated.
+- **Monitoring.** Operational monitoring is moving out of the product workspace to a separate admin dashboard.
 
-## Learn more
+Trading 212 supplies account data. Yahoo-compatible market data, SEC filings, HMRC registers and ETF issuers supply research; Alpaca and EODHD are optional. See [PRIVACY.md](PRIVACY.md) and [data conventions](docs/guides/data-and-metrics.md).
 
-| I want to… | Start here |
+## Documentation
+
+| Topic | Link |
 |---|---|
-| Understand my portfolio | [Portfolio guide](docs/guides/portfolio.md) |
-| Research a stock, fund or index | [Research guide](docs/guides/research.md) |
-| See which funds are looked through | [ETF coverage](docs/guides/etf-coverage.md) |
-| Install, update or recover the App | [Desktop guide](docs/installation/desktop-updates.md) |
-| Understand the architecture or API | [Documentation index](docs/README.md) |
-| Get help or contribute | [Support](SUPPORT.md) · [Contributing](CONTRIBUTING.md) |
-| See what shipped | [Changelog](CHANGELOG.md) · [Releases](https://github.com/engramai-co/trading-max/releases) |
+| Install and use as a web app (PWA) | [docs/installation/local-installation.md](docs/installation/local-installation.md) |
+| Upgrade, roll back or uninstall | [deploy/local/README.md](deploy/local/README.md) |
+| Portfolio, research, ETF coverage and metrics | [Portfolio](docs/guides/portfolio.md) · [Research](docs/guides/research.md) · [ETF coverage](docs/guides/etf-coverage.md) · [Data & metrics](docs/guides/data-and-metrics.md) |
+| Architecture, API and operations | [docs/README.md](docs/README.md) |
+| Support and contributing | [SUPPORT.md](SUPPORT.md) · [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Releases | [CHANGELOG.md](CHANGELOG.md) · [GitHub Releases](https://github.com/engramai-co/trading-max/releases) |
 
 ## License
 
-Trading Max is open source under the [Apache License 2.0](LICENSE). It is an
-independent project, not affiliated with or endorsed by Trading 212, Yahoo,
-Alpaca, EODHD, Bloomberg/OpenFIGI, index providers, ETF issuers or model
-providers, and nothing here is investment advice. See
-[third-party notices](THIRD_PARTY_NOTICES.md) and
-[trademarks](TRADEMARKS.md).
+Licensed under the [Apache License 2.0](LICENSE). Independent project, not affiliated with or endorsed by Trading 212, Yahoo, Alpaca, EODHD, Bloomberg/OpenFIGI, index providers, ETF issuers or model providers. Not investment advice. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [TRADEMARKS.md](TRADEMARKS.md).
