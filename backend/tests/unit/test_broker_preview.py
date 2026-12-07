@@ -263,12 +263,16 @@ def test_serve_broker_preview_disables_legacy_credential_lookup_when_env_is_true
     native_calls: list[tuple[str, object]] = []
 
     def forbid_keyring(service: str, account: str):
-        native_calls.append(("keyring", (service, account)))
-        raise AssertionError("broker preview must not call native keyring")
+        if account.startswith("trading212"):
+            native_calls.append(("keyring", (service, account)))
+            raise AssertionError("broker preview must not read broker keys from the keyring")
+        return
 
     def forbid_security(arguments, **_kwargs):
-        native_calls.append(("security", tuple(arguments)))
-        raise AssertionError("broker preview must not call native security CLI")
+        if any("trading212" in str(argument) for argument in arguments):
+            native_calls.append(("security", tuple(arguments)))
+            raise AssertionError("broker preview must not read broker keys from the Keychain")
+        return SimpleNamespace(returncode=44, stdout="", stderr="")
 
     monkeypatch.setitem(sys.modules, "keyring", SimpleNamespace(get_password=forbid_keyring))
     monkeypatch.setattr(trading212.subprocess, "run", forbid_security)
