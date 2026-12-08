@@ -160,6 +160,7 @@ jobs:
       !github.event.repository.fork &&
       github.repository == 'engramai-co/trading-max'
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write

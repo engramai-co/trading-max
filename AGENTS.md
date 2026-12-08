@@ -107,18 +107,34 @@ codebase-wide modernization.
 - Pushes to `main` on `engramai-co/trading-max` run all required checks in
   `.github/workflows/ci.yml`, tag only on the commit that introduced the
   current `VERSION` (`tools/prepare_release.py`), and publish in the same run
-  via `.github/workflows/publish-release.yml` inside the repository-wide
-  `publish-release` concurrency group (`cancel-in-progress: false`); there is
-  no separate Auto release workflow. Publication creates or resumes a draft,
-  uploads and verifies all three assets, and flips `--draft=false` only as the
-  final step without overwriting an already-published release.
+  via `.github/workflows/publish-release.yml`; there is no separate Auto
+  release workflow. A rerun at the exact tagged commit enters
+  `publish-release.yml` for read-only asset verification (zero writes when
+  intact, failing if missing or modified), while strict-ancestor follow-up
+  pushes skip quickly. `publish-release.yml` serializes distinct versions
+  without cancelling pending runs via per-tag concurrency plus a repository
+  publish queue and atomic `refs/locks/publish-release` lock, disables uv/npm
+  caches and SBOM workflow artifact upload, builds `apps/web` (`npm run build`,
+  without tests) for SBOM parity, creates or resumes a draft (clearing
+  `starter` placeholders by asset ID), uploads and verifies all three assets,
+  and flips `--draft=false` only as the final step without overwriting an
+  already-published release.
 - If publication fails after checks pass, rerun only the failed jobs on that
   `CI` run with `gh run rerun <run-id> --failed`. For full-validation manual
   recovery of an existing tag on `engramai-co/trading-max`, dispatch the slow
   fallback at the tag ref with
-  `gh workflow run release.yml --ref vX.Y.Z -f tag=vX.Y.Z` (it requires all
-  required `ci.yml` `push` jobs on `main` to have succeeded for that commit
-  before validating and calling `publish-release.yml`).
+  `gh workflow run release.yml --ref vX.Y.Z -f tag=vX.Y.Z` **only** for tags
+  that include the updated `release.yml` (the first product version released
+  after the CI-6b PR merges to `main`, and later — never use the slow fallback
+  for earlier tags, whose `release.yml` lacks the `main` CI gate, shared
+  publish lock, and no-overwrite guard). Check ancestry first using the CI-6b
+  merge commit (find it with
+  `git log origin/main --first-parent -m --diff-filter=A --format=%H -- .github/workflows/publish-release.yml | tail -n 1`,
+  or from the merged CI-6b PR on `main`):
+  `git merge-base --is-ancestor <CI-6b merge commit> vX.Y.Z` must exit `0`
+  before dispatching (it also requires all required `ci.yml` `push` jobs on
+  `main` to have succeeded for that commit before validating and calling
+  `publish-release.yml`).
 - Dispatch the ops deployment only after the GitHub Release for the version
   tag is published with all three assets; an earlier dispatch fails without
   touching production.

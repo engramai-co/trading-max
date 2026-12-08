@@ -316,12 +316,18 @@ def prepare_release(
         if tagged_commit == head_sha:
             _reject_target_release_conflicts()
             if release_state.target_state == "published":
+                validate_project_versions(version, root=repo_root)
+                changelog_text = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
+                find_changelog_release(changelog_text, version)
                 return PrepareDecision(
-                    should_publish=False,
-                    action="skip",
+                    should_publish=True,
+                    action="verify",
                     tag=tag,
                     sha=head_sha,
-                    reason=f"{tag} is already tagged and published at {head_sha}",
+                    reason=(
+                        f"{tag} is already tagged and published at {head_sha}; "
+                        f"running read-only release verification"
+                    ),
                 )
             if highest_published is not None and version_tuple <= highest_published[0]:
                 raise ReleaseContractError(

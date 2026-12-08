@@ -69,15 +69,22 @@ Documentation, screenshots, repository metadata, CI tooling, test-only changes a
 
 On pushes to `main` in `engramai-co/trading-max`, `.github/workflows/ci.yml` runs all required checks (Backend checks/tests, Frontend, Admin, macOS migration/deployment contracts, secret scan and dependency audit), then runs `tools/prepare_release.py` and calls `.github/workflows/publish-release.yml` in the same workflow run:
 
-- **Normal release path:** Only the `main` commit that introduced the current `VERSION` may create and push the annotated `vMAJOR.MINOR.PATCH` tag from `CHANGELOG.md`; same-version follow-up pushes skip tagging and leave publication to the introducing run or the manual fallback. `.github/workflows/publish-release.yml` enters the repository-wide `publish-release` concurrency group (`cancel-in-progress: false`), installs Python and npm dependencies for SBOM parity, builds the source archive, checksum and SBOM, re-checks the highest published SemVer, creates or resumes a draft GitHub Release, uploads and verifies all three assets, and publishes the release only as the final step. Do not create release tags by hand.
-- **Recovering a failed publication:** If checks passed on `main` and publication failed, rerun only the failed jobs on the same `CI` run with `gh run rerun <run-id> --failed`. Reruns never overwrite an already-published release: an intact published release exits cleanly with no writes, a missing/mismatched published release or published prerelease fails, and a draft release resumes uploading and verifying before publishing.
-- **Manual slow fallback:** To re-run full validation and publish an existing tag on `engramai-co/trading-max`, dispatch `.github/workflows/release.yml` directly at the tag ref:
+- **Normal release path:** Only the `main` commit that introduced the current `VERSION` may create and push the annotated `vMAJOR.MINOR.PATCH` tag from `CHANGELOG.md`; follow-up pushes where the tag is a strict ancestor skip quickly, while a rerun at the exact tagged commit enters `.github/workflows/publish-release.yml` for read-only verification if already published. `.github/workflows/publish-release.yml` uses per-tag concurrency (`publish-release-<tag>`, `cancel-in-progress: false`) together with a non-cancelling repository publish queue and atomic `refs/locks/publish-release` lock so multiple versions serialize without cancelling pending runs. With uv/npm caches and SBOM workflow artifact upload disabled, it installs dependencies, runs `apps/web` `npm run build` (without tests) for SBOM parity, builds the source archive, checksum and local SPDX SBOM, exits with zero writes when a published release already matches all three assets, and otherwise re-checks the highest published SemVer under lock, creates or resumes a draft (clearing `starter` placeholders by asset ID), uploads and verifies all three assets, and publishes only as the final step. Do not create release tags by hand.
+- **Recovering a failed publication:** If checks passed on `main` and publication failed, rerun only the failed jobs on the same `CI` run with `gh run rerun <run-id> --failed`. Reruns never overwrite an already-published release: an intact published release exits cleanly with no writes, a missing/mismatched published release or published prerelease fails, and a draft release resumes uploading (cleaning up any `starter` placeholders by asset ID) and verifying before publishing.
+- **Manual slow fallback (post-CI-6b tags only):** To re-run full validation and publish an existing tag on `engramai-co/trading-max`, use `.github/workflows/release.yml` **only** for tags that include the updated `release.yml` (the first product version released after the CI-6b pull request merges to `main`, and later). **Do not** use the slow fallback for earlier tags: GitHub loads `release.yml` from `--ref`, and pre-CI-6b tags run the legacy workflow without the `main` CI gate, shared publish lock, or no-overwrite protection. Before dispatching, locate the CI-6b merge commit on `origin/main` (the commit that added `.github/workflows/publish-release.yml`, or via the merged CI-6b PR on `main`) and verify the tag contains it:
+
+```bash
+ci_6b_commit="$(git log origin/main --first-parent -m --diff-filter=A --format=%H -- .github/workflows/publish-release.yml | tail -n 1)"
+git merge-base --is-ancestor "$ci_6b_commit" vX.Y.Z
+```
+
+Proceed only when `git merge-base --is-ancestor <CI-6b merge commit> vX.Y.Z` exits `0`:
 
 ```bash
 gh workflow run release.yml --ref vX.Y.Z -f tag=vX.Y.Z
 ```
 
-`release.yml` only runs on `engramai-co/trading-max` (never forks), requires `github.ref` to match `refs/tags/vX.Y.Z` so build provenance attests the tagged commit, verifies that all required `ci.yml` `push` jobs on `main` already succeeded for that commit, runs full backend and web validation, and then calls `.github/workflows/publish-release.yml` through the same `publish-release` concurrency group.
+`release.yml` only runs on `engramai-co/trading-max` (never forks), requires `github.ref` to match `refs/tags/vX.Y.Z` so build provenance attests the tagged commit, verifies that all required `ci.yml` `push` jobs on `main` already succeeded for that commit, runs full backend and web validation, and then calls `.github/workflows/publish-release.yml` through the same non-cancelling repository publish queue and lock.
 
 ## Checks
 

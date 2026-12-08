@@ -23,9 +23,10 @@ jobs:
       github.repository == 'engramai-co/trading-max'
     runs-on: ubuntu-latest
     concurrency:
-      group: publish-release
+      group: publish-release-${{ inputs.tag }}
       cancel-in-progress: false
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write
@@ -135,29 +136,33 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          enable-cache: true
+          enable-cache: false
 
       - name: Sync Python dependencies for SBOM
-        run: uv sync --frozen --all-packages
+        run: uv sync --all-packages --group dev --frozen
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
+          package-manager-cache: false
 
-      - name: Install npm dependencies for SBOM
+      - name: Install ChatGPT device login dependencies for SBOM
+        run: npm run oauth:install
+
+      - name: Build web release surface
+        working-directory: apps/web
         run: |
           set -euo pipefail
-          npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
-          npm --prefix hub/backend/src/trading_max/synthesis/_pi ci --ignore-scripts --no-audit --no-fund
+          npm ci
+          npm run build
 
       - name: Generate release SBOM
         uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
         with:
-          artifact-name: trading-max-${{ steps.release.outputs.tag }}.spdx.json
           format: spdx-json
           output-file: trading-max-${{ steps.release.outputs.tag }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
 
       - name: Inspect GitHub release state
         id: state
@@ -175,14 +180,49 @@ jobs:
             --sbom "trading-max-${RELEASE_TAG}.spdx.json" \
             --github-output "$GITHUB_OUTPUT"
 
+      - name: Acquire repository publish lock
+        id: lock
+        if: ${{ steps.state.outputs.should_publish == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+          WORKFLOW_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python tools/publish_release.py acquire-lock \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$RELEASE_TAG" \
+            --sha "$RELEASE_SHA" \
+            --run-id "$WORKFLOW_RUN_ID" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Re-inspect GitHub release state under lock
+        id: locked_state
+        if: ${{ steps.lock.outputs.acquired == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python tools/publish_release.py inspect \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$RELEASE_TAG" \
+            --bundle "trading-max-${RELEASE_TAG}.tar.gz" \
+            --checksum "trading-max-${RELEASE_TAG}.sha256" \
+            --sbom "trading-max-${RELEASE_TAG}.spdx.json" \
+            --github-output "$GITHUB_OUTPUT"
+
       - name: Attest public source bundle provenance
-        if: ${{ github.event.repository.visibility == 'public' && steps.state.outputs.should_publish == 'true' }}
+        if: ${{ github.event.repository.visibility == 'public' && steps.locked_state.outputs.should_publish == 'true' }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: trading-max-${{ steps.release.outputs.tag }}.tar.gz
 
       - name: Publish GitHub release
-        if: ${{ steps.state.outputs.should_publish == 'true' }}
+        if: ${{ steps.locked_state.outputs.should_publish == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -197,3 +237,15 @@ jobs:
             --bundle "trading-max-${RELEASE_TAG}.tar.gz" \
             --checksum "trading-max-${RELEASE_TAG}.sha256" \
             --sbom "trading-max-${RELEASE_TAG}.spdx.json"
+
+      - name: Release repository publish lock
+        if: ${{ always() && steps.lock.outputs.acquired == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          set -euo pipefail
+          python tools/publish_release.py release-lock \
+            --repo "$GITHUB_REPOSITORY" \
+            --sha "$RELEASE_SHA"
