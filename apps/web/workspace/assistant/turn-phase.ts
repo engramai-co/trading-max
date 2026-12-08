@@ -114,9 +114,9 @@ function formatRunningTools(running: readonly WorkStep[], locale: Locale): strin
   const base = toolProgressLabel(primary.label, locale);
   if (running.length <= 1) return base;
   const stem = base.endsWith("…") ? base.slice(0, -1) : base;
-  return locale === "en"
-    ? `${stem} (+${running.length - 1})…`
-    : `${stem}等 ${running.length} 项…`;
+  return locale === "zh"
+    ? `${stem}等 ${running.length} 项…`
+    : `${stem} (+${running.length - 1})…`;
 }
 
 export function resolveTurnPhase({
@@ -134,7 +134,7 @@ export function resolveTurnPhase({
 }): TurnPhase | null {
   if (!streaming) return null;
   if (awaitingApproval) {
-    const label = locale === "en" ? "Awaiting confirmation" : "等待确认";
+    const label = locale === "zh" ? "等待确认" : "Awaiting confirmation";
     return {
       kind: "awaiting_approval",
       key: "awaiting_approval",
@@ -154,7 +154,7 @@ export function resolveTurnPhase({
     };
   }
   if (verifying) {
-    const label = locale === "en" ? "Verifying sources…" : "核对来源…";
+    const label = locale === "zh" ? "核对来源…" : "Verifying sources…";
     return {
       kind: "verifying",
       key: "verifying",
@@ -162,7 +162,7 @@ export function resolveTurnPhase({
       announcement: label,
     };
   }
-  const label = locale === "en" ? "Thinking…" : "思考中…";
+  const label = locale === "zh" ? "思考中…" : "Thinking…";
   return {
     kind: "thinking",
     key: steps.length > 0 ? "thinking:between-tools" : "thinking",
