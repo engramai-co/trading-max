@@ -329,12 +329,15 @@ export function formatTurnContext(
   }
   const date = selected?.date ?? selected?.decision_date ?? ctx.observation?.instant
     ?? (ctx.observation?.end ? undefined : ctx.observation?.date);
-  const start = selected?.start ?? ctx.start ?? ctx.observation?.date;
-  const end = selected?.end ?? ctx.end ?? ctx.observation?.end;
+  const explicitStart = selected?.start ?? ctx.observation?.date;
+  const explicitEnd = selected?.end ?? ctx.observation?.end;
+  const start = explicitStart ?? ctx.start;
+  const end = explicitEnd ?? ctx.end;
+  const preferRange = ctx.page === "research" && Boolean(ctx.range) && !(explicitStart && explicitEnd);
   const horizon = selected?.horizon ?? ctx.horizon;
   if (date) {
     push(readableDates(date, locale, timeZone, now));
-  } else if (start && end) {
+  } else if (!preferRange && start && end) {
     const span = start === end ? start : `${start} – ${end}`;
     push(readableDates(span, locale, timeZone, now));
   } else if (ctx.range) {

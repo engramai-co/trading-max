@@ -72,17 +72,33 @@ export function mergeResearchChartWindow(
   const chartWindow = researchChartWindows[chartLens];
   const identity = pageContext.indexId || pageContext.ticker;
   if (!chartWindow || !identity || chartWindow.identity !== identity) return pageContext;
-  if (!pageContext.snapshotId || !chartWindow.snapshotId || pageContext.snapshotId !== chartWindow.snapshotId) {
-    return pageContext;
+  if (!chartWindow.snapshotId) return pageContext;
+  if (pageContext.snapshotId === chartWindow.snapshotId) {
+    return {
+      ...pageContext,
+      ...(chartWindow.range && !pageContext.range ? { range: chartWindow.range } : {}),
+      ...(chartWindow.publishedSeriesId && !pageContext.publishedSeriesId
+        ? { publishedSeriesId: chartWindow.publishedSeriesId } : {}),
+      ...(chartWindow.start && chartWindow.end && !pageContext.start && !pageContext.end
+        ? { start: chartWindow.start, end: chartWindow.end } : {}),
+    };
   }
-  return {
+  const chartContext: PageTurnContext = {
     ...pageContext,
-    ...(chartWindow.range && !pageContext.range ? { range: chartWindow.range } : {}),
-    ...(chartWindow.publishedSeriesId && !pageContext.publishedSeriesId
-      ? { publishedSeriesId: chartWindow.publishedSeriesId } : {}),
-    ...(chartWindow.start && chartWindow.end && !pageContext.start && !pageContext.end
-      ? { start: chartWindow.start, end: chartWindow.end } : {}),
+    snapshotId: chartWindow.snapshotId,
   };
+  delete chartContext.listing;
+  delete chartContext.range;
+  delete chartContext.publishedSeriesId;
+  delete chartContext.start;
+  delete chartContext.end;
+  if (chartWindow.range) chartContext.range = chartWindow.range;
+  if (chartWindow.publishedSeriesId) chartContext.publishedSeriesId = chartWindow.publishedSeriesId;
+  if (chartWindow.start && chartWindow.end) {
+    chartContext.start = chartWindow.start;
+    chartContext.end = chartWindow.end;
+  }
+  return chartContext;
 }
 
 export type RoleCard = {
