@@ -567,6 +567,28 @@ describe("visible work step mapping", () => {
 
   it("maps requires-action and active approval-requested tools to awaiting_approval without hiding errors or expired history", () => {
     expect(
+      resolveToolStepStatus({ partState: "requires-action", streaming: false, approvalDecision: "approved" }),
+    ).toBe("confirmed");
+    expect(
+      resolveToolStepStatus({ partState: "requires-action", streaming: false, approvalDecision: "declined" }),
+    ).toBe("declined");
+    expect(
+      resolveToolStepStatus({ partState: "requires-action", streaming: false, approvalDecision: "closed" }),
+    ).toBe("interrupted");
+    expect(
+      resolveToolStepStatus({ partState: "running", streaming: true, approvalDecision: "approved" }),
+    ).toBe("running");
+    expect(
+      resolveToolStepStatus({
+        partState: "output-available",
+        streaming: false,
+        output: { status: "ok" },
+        approvalDecision: "approved",
+      }),
+    ).toBe("complete");
+    expect(stepStatusLabel("confirmed", "zh")).toBe("已确认");
+    expect(stepStatusLabel("declined", "en")).toBe("Declined");
+    expect(
       resolveToolStepStatus({
         partState: "requires-action",
         streaming: false,

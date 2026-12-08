@@ -9,6 +9,8 @@ type Words = readonly [zh: string, en: string];
 export type WorkStepStatus =
   | "running"
   | "awaiting_approval"
+  | "confirmed"
+  | "declined"
   | "complete"
   | "recovered"
   | "failed"
@@ -72,6 +74,8 @@ const STEP_SOURCES: Record<string, Words> = {
 const STATUS_LABELS: Record<WorkStepStatus, Words> = {
   running: ["进行中", "Running"],
   awaiting_approval: ["等待确认", "Awaiting confirmation"],
+  confirmed: ["已确认", "Confirmed"],
+  declined: ["已拒绝", "Declined"],
   complete: ["已完成", "Complete"],
   recovered: ["已恢复", "Recovered"],
   failed: ["失败", "Failed"],
@@ -138,6 +142,7 @@ export function resolveToolStepStatus({
   streaming,
   sameCallRetried = false,
   awaitingApproval = false,
+  approvalDecision,
 }: {
   partState: string;
   isError?: boolean;
@@ -146,6 +151,7 @@ export function resolveToolStepStatus({
   streaming: boolean;
   sameCallRetried?: boolean;
   awaitingApproval?: boolean;
+  approvalDecision?: "approved" | "declined" | "closed";
 }): WorkStepStatus {
   const outcome = toolProviderOutcome(providerMetadata);
   if (outcome === "interrupted") {
@@ -175,6 +181,9 @@ export function resolveToolStepStatus({
     }
     return "complete";
   }
+  if (approvalDecision === "declined") return "declined";
+  if (approvalDecision === "closed") return "interrupted";
+  if (approvalDecision === "approved" && !streaming) return "confirmed";
   if (
     awaitingApproval ||
     partState === "requires-action" ||

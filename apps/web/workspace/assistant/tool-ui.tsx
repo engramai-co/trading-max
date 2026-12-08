@@ -54,6 +54,9 @@ export function WorkStepIcon({
   if (status === "recovered") {
     return <CircleCheck size={16} className="shrink-0 text-gain" aria-hidden="true" />;
   }
+  if (status === "confirmed") {
+    return <CircleCheck size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />;
+  }
   if (status === "failed") {
     return <CircleAlert size={16} className="shrink-0 text-destructive" aria-hidden="true" />;
   }
@@ -96,12 +99,20 @@ function ToolStep({toolCallId, toolName, args, result, status, isError, timing, 
   const t = useCopy();
   const detail = toolStepDetail(args, result, locale, timeZone);
   const awaitingApproval = Boolean(approval && approval.approved === undefined && !approval.resolution);
+  const approvalDecision = approval?.resolution
+    ? "closed"
+    : approval?.approved === true
+      ? "approved"
+      : approval?.approved === false
+        ? "declined"
+        : undefined;
   const ownStatus = resolveToolStepStatus({
     partState: status.type,
     isError,
     output: result,
     streaming: status.type === "running",
     awaitingApproval,
+    approvalDecision,
   });
   const mappedStatus = stepStatuses?.get(toolCallId);
   const state: WorkStepStatus =

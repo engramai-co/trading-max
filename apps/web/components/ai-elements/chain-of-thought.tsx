@@ -11,6 +11,8 @@ import { Shimmer } from "./shimmer";
 export type ChainOfThoughtStepStatus =
   | "running"
   | "awaiting_approval"
+  | "confirmed"
+  | "declined"
   | "complete"
   | "recovered"
   | "failed"
@@ -20,6 +22,8 @@ export type ChainOfThoughtStepStatus =
 const stepToneClass: Record<ChainOfThoughtStepStatus, string> = {
   running: "text-foreground",
   awaiting_approval: "text-foreground",
+  confirmed: "text-muted-foreground",
+  declined: "text-muted-foreground",
   complete: "text-muted-foreground",
   recovered: "text-muted-foreground",
   failed: "text-muted-foreground",
