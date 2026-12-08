@@ -4,6 +4,16 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.27] - 2026-12-08
+
+### Changed
+
+- MaxAI shows what it is doing from the moment you send. A status line moves through thinking, each running tool with a spinner, checking sources, and the answer. Finished tools read complete, failed, interrupted, confirmed or declined, and recovered only when the same call was retried.
+- The answer and its citations fade in together without moving the conversation. With reduced motion the same states appear without animation.
+- Screen readers announce each stage once, and focus moves to a visible place when Retry disappears.
+- MaxAI conversation text follows the browser text size, and long citations wrap instead of widening the conversation.
+- Progress components adapt Vercel AI Elements (Apache-2.0), recorded in the third-party notices.
+
 ## [1.97.26] - 2026-12-08
 
 ### Fixed
