@@ -231,6 +231,7 @@ def build_coverage_payload(
     datasets: Mapping[str, tuple[dict[str, Any], str | None]],
     *,
     market_payload: dict[str, Any] | None = None,
+    legacy_market_payload: dict[str, Any] | None = None,
     fund_prices_payload: dict[str, Any] | None = None,
     fund_price_directory_payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -267,12 +268,16 @@ def build_coverage_payload(
         }
         rows.append(row)
 
+    market_stubs = _market_listing_stubs(market_payload) if market_payload else []
+    if not market_stubs and legacy_market_payload:
+        market_stubs = _market_listing_stubs(legacy_market_payload)
+
     return {
         "indexVersion": COVERAGE_INDEX_VERSION,
         "rows": rows,
         "listingSources": {
             "technicalOrder": technical_order,
-            "market": _market_listing_stubs(market_payload) if market_payload else [],
+            "market": market_stubs,
             "fundPrices": _fund_listing_stubs(fund_prices_payload) if fund_prices_payload else [],
             "fundPriceDirectory": (
                 _fund_listing_stubs(fund_price_directory_payload)

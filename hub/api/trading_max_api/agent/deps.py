@@ -102,8 +102,19 @@ def bind_page_defaults(
             effective_defaults.pop(dependent, None)
 
     page_ticker = _upper_text(meta.get("ticker") or effective_defaults.get("ticker"))
+    page_index = meta.get("index_id") or effective_defaults.get("index_id")
     supplied_ticker = _upper_text(normalized.get("ticker"))
-    if supplied_ticker is not None and page_ticker is not None and supplied_ticker != page_ticker:
+    supplied_index = normalized.get("index_id")
+    ticker_changed = supplied_ticker is not None and (
+        (page_ticker is not None and supplied_ticker != page_ticker)
+        or (
+            page_ticker is None
+            and page_index is not None
+            and supplied_index != page_index
+            and supplied_ticker != "INDEX"
+        )
+    )
+    if ticker_changed:
         for dependent in (
             "listing",
             "published_series_id",
@@ -129,13 +140,16 @@ def bind_page_defaults(
             for dependent in _DECISION_IDENTITY_KEYS:
                 effective_defaults.pop(dependent, None)
 
-    page_index = meta.get("index_id") or effective_defaults.get("index_id")
-    supplied_index = normalized.get("index_id")
-    if supplied_index is not None and page_index is not None and supplied_index != page_index:
-        for dependent in ("published_series_id", "start", "end"):
+    if supplied_index is not None and supplied_index != page_index:
+        for dependent in (
+            "ticker",
+            "listing",
+            "published_series_id",
+            "start",
+            "end",
+            *_DECISION_IDENTITY_KEYS,
+        ):
             effective_defaults.pop(dependent, None)
-        if effective_defaults.get("ticker") == "INDEX":
-            effective_defaults.pop("ticker", None)
 
     page_range = meta.get("range") or effective_defaults.get("range")
     supplied_range = normalized.get("range")

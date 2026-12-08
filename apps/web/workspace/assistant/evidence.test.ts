@@ -5,8 +5,9 @@ import { dividendAmount } from "@/lib/dividend-disclosure";
 import earlyClose from "../../tests/fixtures/market-early-close.json";
 import historicalEvents from "../../tests/fixtures/historical-events.json";
 import historicalDividend from "../../tests/fixtures/historical-dividend.json";
-import { verifiedLines } from "./chat-reply";
-import { citationPreview, chatContext, displayTurns, evidenceHref, messageEvidence, observationText, readableDates, sourceLabel, verifiedCitationLine, type Evidence } from "./evidence";
+import { verifiedInterruptedLines, verifiedLines } from "./chat-reply";
+import { citationPreview, chatContext, completedEvidence, displayTurns, evidenceHref, messageEvidence, observationText, readableDates, sourceLabel, verifiedCitationLine, type Evidence } from "./evidence";
+import { beginTurnAttempt, INITIAL_TURN_STORE, settleTurnAttempt } from "./turn-state";
 import { renderToolField } from "./figures";
 import { errorLabel } from "./status-label";
 import type { UIMessage } from "ai";
@@ -682,4 +683,145 @@ it("distinguishes the five tool error categories in status citations and error l
   expect(
     renderToolField("read_research_lens", { status: "unavailable", data: null, quality: { issues: [] } }, "/status", "en", "Europe/London"),
   ).toBe("Data unavailable");
+});
+
+it("keeps internal status receipts for unavailable chart headlines across live turns and history replay", () => {
+  const headlineInput = {
+    args: {
+      ticker: "TEST",
+      date: "2026-02-03",
+      reference: "https://news.example.invalid/story",
+      published_series_id: "0123456789abcdef0123",
+      start: "2026-01-27",
+      end: "2026-02-03",
+    },
+  };
+  const errorCases = [
+    ["expired", "displayed_price_series_mismatch", "tool_selection_expired", "Selection expired", "所选数据已过期"],
+    ["integrity", "artifact_integrity_error", "tool_data_integrity_error", "Data integrity check failed", "数据完整性校验失败"],
+    ["empty", "headline_outside_selected_moment", "tool_data_empty", "No recorded data", "暂无数据"],
+  ] as const;
+
+  for (const [category, reasonCode, errorCode, enLabel, zhLabel] of errorCases) {
+    const output = {
+      status: "unavailable",
+      data: null,
+      snapshot_id: "snap-chart",
+      scope: "public_research",
+      sources: [{ key: "research/technical.json", as_of: "2026-02-03", sha256: "abc123" }],
+      quality: { issues: [], reason_code: reasonCode, error_category: category, error_code: errorCode },
+      evidence_id: "ev_headline_" + category,
+      bound_arguments: { snapshotId: "snap-chart", ticker: "TEST", published_series_id: "0123456789abcdef0123" },
+    };
+    const assistantMsg: UIMessage = {
+      id: "assistant-" + category,
+      role: "assistant",
+      parts: [
+        {
+          type: "dynamic-tool",
+          toolName: "research_headline",
+          toolCallId: "call-" + category,
+          state: "output-available",
+          input: headlineInput,
+          output,
+        },
+        {
+          type: "text",
+          text: "{{/status}} [ev_headline_" + category + "]\n{{insufficient-evidence}} [inference]",
+        },
+      ],
+    };
+
+    const completed = completedEvidence(assistantMsg);
+    expect(completed.size).toBe(1);
+    const entry = completed.get("ev_headline_" + category);
+    expect(entry?.ref.tool).toBe("research_headline");
+    expect(entry?.ref.source).toBe("disclosure");
+    expect(entry?.ref.publisher).toBeUndefined();
+    expect(entry?.ref.arguments?.url).toBeUndefined();
+
+    const zhLines = verifiedLines(assistantMsg, "zh", "Europe/London");
+    expect(zhLines).toHaveLength(2);
+    expect(zhLines[0].text).toBe(zhLabel);
+    const enLines = verifiedLines(assistantMsg, "en", "Europe/London");
+    expect(enLines).toHaveLength(2);
+    expect(enLines[0].text).toBe(enLabel);
+
+    const preview = citationPreview(zhLines[0].evidence!, "zh", "Europe/London");
+    expect(preview).toBeTruthy();
+    expect(preview?.external).toBe(false);
+    expect(preview?.fact).toBe(zhLabel);
+    const hrefUrl = new URL(preview!.href!, "https://workspace.invalid");
+    expect(hrefUrl.pathname).toBe("/research");
+    expect(hrefUrl.searchParams.get("field")).toBe("/status");
+    expect(hrefUrl.searchParams.get("evidence")).toBe("research_headline");
+    expect(hrefUrl.searchParams.get("evidenceId")).toBe("ev_headline_" + category);
+    expect(hrefUrl.searchParams.get("snapshotId")).toBe("snap-chart");
+
+    const store = beginTurnAttempt(INITIAL_TURN_STORE, {
+      attemptId: 1,
+      userMessageId: "u-" + category,
+      prompt: "Check chart headline",
+      requestContext: {},
+      turnContext: {},
+      card: null,
+    });
+    const settled = settleTurnAttempt(store, {
+      attemptId: 1,
+      assistantMessage: assistantMsg,
+      isAbort: false,
+      isDisconnect: false,
+      isError: false,
+      sawFinish: true,
+      sawAbort: false,
+      locale: "zh",
+      timeZone: "Europe/London",
+    });
+    expect(settled.announcement?.kind).toBe("completed");
+    expect(settled.store.turns["u-" + category].errorCode).toBeUndefined();
+
+    const userMsg: UIMessage = {
+      id: "u-" + category,
+      role: "user",
+      parts: [{ type: "text", text: "Check chart headline" }],
+    };
+    const replayed = displayTurns([userMsg, assistantMsg])[1];
+    expect(verifiedLines(replayed, "zh", "Europe/London")[0].text).toBe(zhLabel);
+    expect(verifiedInterruptedLines(replayed, "zh", "Europe/London")[0].text).toBe(zhLabel);
+
+    const forgedTitleMsg: UIMessage = {
+      ...assistantMsg,
+      parts: [
+        assistantMsg.parts[0],
+        {
+          type: "text",
+          text: "{{/data/title}} [ev_headline_" + category + "]\n{{insufficient-evidence}} [inference]",
+        },
+      ],
+    };
+    expect(verifiedLines(forgedTitleMsg, "en", "Europe/London")).toEqual([]);
+  }
+
+  const badOkHeadline: UIMessage = {
+    id: "bad-ok",
+    role: "assistant",
+    parts: [
+      {
+        type: "dynamic-tool",
+        toolName: "research_headline",
+        toolCallId: "call-bad",
+        state: "output-available",
+        input: headlineInput,
+        output: {
+          status: "ok",
+          snapshot_id: "snap-chart",
+          evidence_id: "ev_bad_ok",
+          data: { ticker: "TEST", title: "Missing link", publisher: "Wire", url: "javascript:alert(1)", date: "2026-02-03" },
+        },
+      },
+      { type: "text", text: "{{/data/title}} [ev_bad_ok]\n{{insufficient-evidence}} [inference]" },
+    ],
+  };
+  expect(completedEvidence(badOkHeadline).size).toBe(0);
+  expect(verifiedLines(badOkHeadline, "en", "Europe/London")).toEqual([]);
 });

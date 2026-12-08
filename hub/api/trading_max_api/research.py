@@ -726,6 +726,7 @@ class ResearchLedger:
         parser: Callable[[JsonObject], list[JsonObject]],
         *,
         fallback_key: str | None = None,
+        store: Any = None,
     ) -> list[JsonObject]:
         """Parse an artifact once per content hash.
 
@@ -743,10 +744,12 @@ class ResearchLedger:
             cached = (
                 self._row_cache.get_or_compute(
                     cache_key,
-                    lambda candidate=candidate: parser(self._read_optional(manifest, candidate)),
+                    lambda candidate=candidate: parser(
+                        self._read_optional(manifest, candidate, store=store)
+                    ),
                 )
                 if cache_key is not None
-                else parser(self._read_optional(manifest, candidate))
+                else parser(self._read_optional(manifest, candidate, store=store))
             )
             if cached:
                 return cached
@@ -2728,12 +2731,10 @@ class ResearchLedger:
             for stub in (raw_markets if isinstance(raw_markets, list) else ())
             if isinstance(stub, dict) and stub.get("ticker")
         ]
-        if (
-            not markets
-            and _artifact(manifest, CURRENT_MARKET_KEY) is None
-            and _artifact(manifest, LEGACY_MARKET_KEY) is not None
-        ):
-            markets = self._cached_rows(manifest, LEGACY_MARKET_KEY, _market_rows_with_claims)
+        if not markets and _artifact(manifest, LEGACY_MARKET_KEY) is not None:
+            markets = self._cached_rows(
+                manifest, LEGACY_MARKET_KEY, _market_rows_with_claims, store=store
+            )
         fund_dir = [
             stub
             for stub in (listing_sources.get("fundPriceDirectory") or ())

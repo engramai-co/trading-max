@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from pydantic_ai import Agent, FunctionToolset, ModelRetry, RunContext
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
@@ -25,7 +26,7 @@ from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
 from trading_max.research.venues import VenueClaim
 from trading_max_api.agent import events, insights, research_tools, tools
 from trading_max_api.agent.cache import TurnSnapshotCache, turn_cache
-from trading_max_api.agent.deps import AssistantDepsFactory
+from trading_max_api.agent.deps import AssistantDepsFactory, bind_page_defaults
 from trading_max_api.agent.runtime import build_assistant_agent
 from trading_max_api.agent.service import (
     AssistantService,
@@ -36,6 +37,7 @@ from trading_max_api.agent.service import (
 )
 from trading_max_api.agent.store import SqliteConversationStore
 from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.index_models import IndexHistory, IndexIdentity, IndexPoint
 from trading_max_api.research import ResearchLedger
 from trading_max_api.research_listing import PinnedListing
 from trading_max_api.routes.assistant import router as assistant_router
@@ -1294,3 +1296,424 @@ def test_legacy_arm_restores_baseline_schema_reading_order_and_visible_context(t
     assert "2026-01-27 to 2026-02-03" in captured_instructions["tuned"]
     assert "US:TEST" not in captured_instructions["legacy"]
     assert "2026-01-27 to 2026-02-03" not in captured_instructions["legacy"]
+
+
+def test_light_listing_falls_back_to_legacy_market_when_current_market_has_zero_rows(tmp_path):
+    store = ArtifactStore(tmp_path)
+    empty_market = {"technical": {"rows": []}}
+    legacy_market = {
+        "as_of": "2026-02-03",
+        "rows": [{"t": "TEST", "ccy": "GBP", "mic": "XLON", "spot": 80.0}],
+    }
+    technical = {
+        "as_of": "2026-02-03",
+        "rows": [
+            {
+                "ticker": "TEST",
+                "mic": "XNYS",
+                "currency": "USD",
+                "price": 100.0,
+                "as_of": "2026-02-03",
+            }
+        ],
+    }
+    stored = [
+        store.immutable_artifacts.put_json(
+            key="research/market_snapshot.json", payload=empty_market
+        ),
+        store.immutable_artifacts.put_json(key="research/daily_market.json", payload=legacy_market),
+        store.immutable_artifacts.put_json(key=tools.TECHNICAL, payload=technical),
+        store.immutable_artifacts.put_json(
+            key=tools.COVERAGE,
+            payload=build_coverage_payload(
+                {"technical": (technical, AS_OF)},
+                market_payload=empty_market,
+            ),
+            kind="research-coverage",
+            producer_version="research-coverage-v1",
+        ),
+    ]
+    store.publish_typed(scope="research", source="dual-market-conflict", artifacts=stored)
+
+    legacy_ledger = ResearchLedger(store, WatchlistStore(tmp_path))
+    legacy_deps = AssistantDepsFactory(
+        store,
+        bind_price_series=legacy_ledger.bind_price_series,
+        tool_profile="legacy",
+    ).for_run("research")
+    tuned_ledger = ResearchLedger(store, WatchlistStore(tmp_path))
+    tuned_deps = AssistantDepsFactory(
+        store,
+        bind_price_series=tuned_ledger.bind_price_series,
+        tool_profile="tuned",
+    ).for_run("research")
+
+    legacy_read = tools.read_research_lens(
+        _ctx(legacy_deps), tools.ResearchArgs(ticker="TEST", lens="technical")
+    )
+    tuned_read = tools.read_research_lens(
+        _ctx(tuned_deps), tools.ResearchArgs(ticker="TEST", lens="technical")
+    )
+    tuned_disc = tools.read_research_lens(_ctx(tuned_deps), tools.ResearchArgs(ticker="TEST"))
+
+    assert legacy_read["status"] == "unavailable"
+    assert legacy_read["quality"]["reason_code"] == "listing_calendar_unavailable"
+    assert tuned_read["status"] == "unavailable"
+    assert tuned_read["quality"]["reason_code"] == "listing_calendar_unavailable"
+    assert tuned_disc["status"] == "unavailable"
+    assert tuned_disc["quality"]["reason_code"] == "listing_calendar_unavailable"
+
+    fallback_coverage = build_coverage_payload(
+        {"technical": (technical, AS_OF)},
+        market_payload=empty_market,
+        legacy_market_payload=legacy_market,
+    )
+    assert any(
+        stub.get("ticker") == "TEST" and stub.get("mic") == "XLON"
+        for stub in fallback_coverage["listingSources"]["market"]
+    )
+
+
+def test_partial_nested_venue_conflict_keeps_retained_financials_in_discovery_and_read(tmp_path):
+    store = ArtifactStore(tmp_path / "partial_retained")
+    technical = {
+        "as_of": "2026-02-03",
+        "rows": [
+            {
+                "ticker": "TEST",
+                "mic": "XNYS",
+                "currency": "USD",
+                "price": 100.0,
+                "as_of": "2026-02-03",
+            }
+        ],
+    }
+    financials = {
+        "rows": [
+            {
+                "ticker": "TEST",
+                "mic": "XNYS",
+                "financials": {
+                    "revenue": 123,
+                    "evidence": {
+                        "mic": "XLON",
+                        "filings": [{"date": "2026-01-10", "id": "uk-filing-1"}],
+                    },
+                },
+                "trailingPeHistory": [{"date": "2026-01-31", "value": 23}],
+            }
+        ]
+    }
+    stored = [
+        store.immutable_artifacts.put_json(key=tools.TECHNICAL, payload=technical),
+        store.immutable_artifacts.put_json(key=tools.FINANCIALS, payload=financials),
+        store.immutable_artifacts.put_json(
+            key=tools.COVERAGE,
+            payload=build_coverage_payload(
+                {"technical": (technical, AS_OF), "financials": (financials, AS_OF)}
+            ),
+            kind="research-coverage",
+            producer_version="research-coverage-v1",
+        ),
+    ]
+    store.publish_typed(scope="research", source="partial-financials", artifacts=stored)
+
+    legacy_ledger = ResearchLedger(store, WatchlistStore(tmp_path / "partial_retained"))
+    legacy_deps = AssistantDepsFactory(
+        store, bind_price_series=legacy_ledger.bind_price_series, tool_profile="legacy"
+    ).for_run("research")
+    tuned_ledger = ResearchLedger(store, WatchlistStore(tmp_path / "partial_retained"))
+    tuned_deps = AssistantDepsFactory(
+        store, bind_price_series=tuned_ledger.bind_price_series, tool_profile="tuned"
+    ).for_run("research")
+
+    legacy_disc = tools.read_research_lens(_ctx(legacy_deps), tools.ResearchArgs(ticker="TEST"))
+    tuned_disc = tools.read_research_lens(_ctx(tuned_deps), tools.ResearchArgs(ticker="TEST"))
+    assert legacy_disc["status"] == "ok"
+    assert tuned_disc["status"] == "ok"
+    assert "fundamentals" in legacy_disc["data"]["available_lenses"]
+    assert tuned_disc["data"]["available_lenses"] == legacy_disc["data"]["available_lenses"]
+    fin_ref = next(a for a in tuned_deps.manifest.artifacts if a.key == tools.FINANCIALS)
+    fin_source_id = tools._short_id("src_", [fin_ref.key, fin_ref.sha256])
+    assert any(src["source_id"] == fin_source_id for src in tuned_disc["sources"])
+
+    legacy_fund = tools.read_research_lens(
+        _ctx(legacy_deps), tools.ResearchArgs(ticker="TEST", lens="fundamentals")
+    )
+    tuned_fund = tools.read_research_lens(
+        _ctx(tuned_deps), tools.ResearchArgs(ticker="TEST", lens="fundamentals")
+    )
+    assert legacy_fund["status"] == "ok"
+    assert tuned_fund["status"] == "ok"
+    assert tuned_fund["data"]["items"] == legacy_fund["data"]["items"]
+    by_path = {item["path"]: item["value"] for item in tuned_fund["data"]["items"]}
+    assert by_path["/financials"] == {"revenue": 123, "evidence": {}}
+    assert by_path["/trailingPeHistory"] == [{"date": "2026-01-31", "value": 23}]
+
+    emptied_store = ArtifactStore(tmp_path / "partial_emptied")
+    emptied_financials = {
+        "rows": [
+            {
+                "ticker": "TEST",
+                "mic": "XNYS",
+                "financials": {"mic": "XLON", "revenue": 999},
+            }
+        ]
+    }
+    emptied_stored = [
+        emptied_store.immutable_artifacts.put_json(key=tools.TECHNICAL, payload=technical),
+        emptied_store.immutable_artifacts.put_json(
+            key=tools.FINANCIALS, payload=emptied_financials
+        ),
+        emptied_store.immutable_artifacts.put_json(
+            key=tools.COVERAGE,
+            payload=build_coverage_payload(
+                {"technical": (technical, AS_OF), "financials": (emptied_financials, AS_OF)}
+            ),
+            kind="research-coverage",
+            producer_version="research-coverage-v1",
+        ),
+    ]
+    emptied_store.publish_typed(
+        scope="research", source="emptied-financials", artifacts=emptied_stored
+    )
+
+    emptied_ledger = ResearchLedger(emptied_store, WatchlistStore(tmp_path / "partial_emptied"))
+    emptied_legacy = AssistantDepsFactory(
+        emptied_store, bind_price_series=emptied_ledger.bind_price_series, tool_profile="legacy"
+    ).for_run("research")
+    emptied_tuned = AssistantDepsFactory(
+        emptied_store, bind_price_series=emptied_ledger.bind_price_series, tool_profile="tuned"
+    ).for_run("research")
+    e_legacy_disc = tools.read_research_lens(
+        _ctx(emptied_legacy), tools.ResearchArgs(ticker="TEST")
+    )
+    e_tuned_disc = tools.read_research_lens(_ctx(emptied_tuned), tools.ResearchArgs(ticker="TEST"))
+    assert "fundamentals" not in e_legacy_disc["data"]["available_lenses"]
+    assert e_tuned_disc["data"]["available_lenses"] == e_legacy_disc["data"]["available_lenses"]
+    e_tuned_read = tools.read_research_lens(
+        _ctx(emptied_tuned), tools.ResearchArgs(ticker="TEST", lens="fundamentals")
+    )
+    assert e_tuned_read["status"] == "unavailable"
+
+
+def test_legacy_clock_only_coverage_verifies_fields_or_marks_unverified_candidates(tmp_path):
+    small_store = ArtifactStore(tmp_path / "legacy_v1_small")
+    fundamentals_metrics_only = {
+        "rows": [{"ticker": "TEST", "metrics": {"trailingPE": 15.0, "currency": "USD"}}]
+    }
+    clock_only_coverage = {
+        "rows": [
+            {
+                "ticker": "TEST",
+                "datasets": {
+                    "fundamentals": {"state": "available", "asOf": "2026-02-03"},
+                },
+            }
+        ]
+    }
+    small_stored = [
+        small_store.immutable_artifacts.put_json(
+            key=tools.FUNDAMENTALS, payload=fundamentals_metrics_only
+        ),
+        small_store.immutable_artifacts.put_json(
+            key=tools.COVERAGE,
+            payload=clock_only_coverage,
+            kind="research-coverage",
+            producer_version="research-coverage-v1",
+        ),
+    ]
+    small_store.publish_typed(scope="research", source="legacy-v1-small", artifacts=small_stored)
+
+    legacy_deps = AssistantDepsFactory(small_store, tool_profile="legacy").for_run("research")
+    tuned_deps = AssistantDepsFactory(small_store, tool_profile="tuned").for_run("research")
+    legacy_disc = tools.read_research_lens(_ctx(legacy_deps), tools.ResearchArgs(ticker="TEST"))
+    tuned_disc = tools.read_research_lens(_ctx(tuned_deps), tools.ResearchArgs(ticker="TEST"))
+    assert legacy_disc["data"]["available_lenses"] == ["fundamentals"]
+    assert tuned_disc["status"] == "ok"
+    assert tuned_disc["data"]["available_lenses"] == ["fundamentals"]
+    assert "overview" not in tuned_disc["data"]["available_lenses"]
+    overview_read = tools.read_research_lens(
+        _ctx(tuned_deps), tools.ResearchArgs(ticker="TEST", lens="overview")
+    )
+    assert overview_read["status"] == "unavailable"
+    fund_read = tools.read_research_lens(
+        _ctx(tuned_deps), tools.ResearchArgs(ticker="TEST", lens="fundamentals")
+    )
+    assert fund_read["status"] == "ok"
+
+    large_store = ArtifactStore(tmp_path / "legacy_v1_large")
+    large_fundamentals = {
+        "rows": [
+            {"ticker": "TEST", "metrics": {"trailingPE": 15.0}},
+            {
+                "ticker": "BULK",
+                "business_summary": "X" * (tools._SMALL_UNINDEXED_RESEARCH_BYTES + 1024),
+            },
+        ]
+    }
+    large_stored = [
+        large_store.immutable_artifacts.put_json(
+            key=tools.FUNDAMENTALS, payload=large_fundamentals
+        ),
+        large_store.immutable_artifacts.put_json(
+            key=tools.COVERAGE,
+            payload=clock_only_coverage,
+            kind="research-coverage",
+            producer_version="research-coverage-v1",
+        ),
+    ]
+    large_store.publish_typed(scope="research", source="legacy-v1-large", artifacts=large_stored)
+    large_tuned_deps = AssistantDepsFactory(large_store, tool_profile="tuned").for_run("research")
+    large_disc = tools.read_research_lens(_ctx(large_tuned_deps), tools.ResearchArgs(ticker="TEST"))
+    assert large_disc["status"] == "partial"
+    assert "overview" not in large_disc["data"]["available_lenses"]
+    assert large_disc["data"]["available_lenses"] == []
+    assert "fundamentals" in large_disc["data"]["candidate_lenses"]
+    assert "overview" in large_disc["data"]["candidate_lenses"]
+    assert "research_index_unavailable" in large_disc["quality"]["issues"]
+
+
+def test_switching_index_or_ticker_clears_stale_chart_defaults_and_preserves_explicit_args(
+    tmp_path,
+):
+    spy_series = "aaaaaaaaaaaaaaaaaaaa"
+    qqq_series = "bbbbbbbbbbbbbbbbbbbb"
+    aapl_series = "cccccccccccccccccccc"
+
+    spy_ctx = ChatContext(
+        page="research",
+        ticker="SPY",
+        indexId="sp500",
+        publishedSeriesId=spy_series,
+        start="2026-01-01",
+        end="2026-02-03",
+    )
+    spy_bindings, spy_meta = _page_context_bindings(spy_ctx)
+    merged_from_spy, applied_from_spy = bind_page_defaults(
+        {"index_id": "nasdaq100", "published_series_id": qqq_series},
+        spy_bindings["research_position"],
+        research_tools.PositionArgs,
+        page_meta=spy_meta,
+    )
+    assert "ticker" not in merged_from_spy
+    assert merged_from_spy == {"index_id": "nasdaq100", "published_series_id": qqq_series}
+    assert applied_from_spy == {}
+
+    aapl_ctx = ChatContext(
+        page="research",
+        ticker="AAPL",
+        listing="US:AAPL",
+        publishedSeriesId=aapl_series,
+        start="2026-01-01",
+        end="2026-02-03",
+    )
+    aapl_bindings, aapl_meta = _page_context_bindings(aapl_ctx)
+    merged_from_stock, applied_from_stock = bind_page_defaults(
+        {"index_id": "nasdaq100", "published_series_id": qqq_series},
+        aapl_bindings["price_key_moments"],
+        insights.MomentsArgs,
+        page_meta=aapl_meta,
+    )
+    assert "ticker" not in merged_from_stock
+    assert "start" not in merged_from_stock
+    assert "end" not in merged_from_stock
+    assert merged_from_stock == {"index_id": "nasdaq100", "published_series_id": qqq_series}
+    assert applied_from_stock == {}
+
+    merged_with_explicit, _ = bind_page_defaults(
+        {
+            "index_id": "nasdaq100",
+            "published_series_id": qqq_series,
+            "ticker": "QQQ",
+            "start": "2026-01-15",
+            "end": "2026-01-31",
+        },
+        aapl_bindings["price_key_moments"],
+        insights.MomentsArgs,
+        page_meta=aapl_meta,
+    )
+    assert merged_with_explicit == {
+        "index_id": "nasdaq100",
+        "published_series_id": qqq_series,
+        "ticker": "QQQ",
+        "start": "2026-01-15",
+        "end": "2026-01-31",
+    }
+
+    unnamed_index_ctx = ChatContext(
+        page="research",
+        indexId="sp500",
+        publishedSeriesId=spy_series,
+        start="2026-01-01",
+        end="2026-02-03",
+    )
+    unnamed_bindings, unnamed_meta = _page_context_bindings(unnamed_index_ctx)
+    merged_stock_headline, _ = bind_page_defaults(
+        {"ticker": "AAPL", "date": "2026-01-20", "reference": "story-1"},
+        unnamed_bindings["research_headline"],
+        research_tools.HeadlineArgs,
+        page_meta=unnamed_meta,
+    )
+    assert merged_stock_headline == {"ticker": "AAPL", "date": "2026-01-20", "reference": "story-1"}
+
+    store = ArtifactStore(tmp_path)
+    publish_fixture(store)
+    qqq_history = IndexHistory(
+        published_series_id=qqq_series,
+        index=IndexIdentity(
+            id="nasdaq100",
+            scope="global",
+            name="Nasdaq 100",
+            name_zh="纳斯达克 100",
+            compiler="Nasdaq",
+            compiler_id="NDX",
+            symbol="QQQ",
+            currency="USD",
+            calendar="XNYS",
+            basis="price",
+            kind="etf-price",
+            history_years=5,
+            ranges=["1M", "1Y"],
+            rights="provider-terms",
+            aliases=["QQQ"],
+            source="synthetic",
+        ),
+        range="1M",
+        points=[
+            IndexPoint(at=datetime(2026, 1, 15, 21, 0, tzinfo=UTC), value=500.0),
+            IndexPoint(at=datetime(2026, 1, 30, 21, 0, tzinfo=UTC), value=520.0),
+        ],
+        currency="USD",
+        state="available",
+        display_interval="1d",
+    )
+
+    def index_lookup(index_id: str, series_id: str) -> IndexHistory | None:
+        if index_id == "nasdaq100" and series_id == qqq_series:
+            return qqq_history
+        return None
+
+    toolset = tools.RoleToolset(tools.build_assistant_toolset())
+    for bindings, meta in ((spy_bindings, spy_meta), (aapl_bindings, aapl_meta)):
+        deps = replace(
+            AssistantDepsFactory(store, index_history=index_lookup, tool_profile="tuned").for_run(
+                "research"
+            ),
+            page_bindings=bindings,
+            page_binding_meta=meta,
+        )
+        ctx = _ctx(deps)
+        exposed = asyncio.run(toolset.get_tools(ctx))
+        pos_tool = exposed["research_position"]
+        with pytest.raises(ValidationError, match="ticker"):
+            pos_tool.args_validator.validate_python(
+                {"index_id": "nasdaq100", "published_series_id": qqq_series}
+            )
+        valid_args = pos_tool.args_validator.validate_python(
+            {"index_id": "nasdaq100", "published_series_id": qqq_series, "ticker": "QQQ"}
+        )
+        res = asyncio.run(toolset.call_tool("research_position", valid_args, ctx, pos_tool))
+        assert res["status"] == "ok"
+        assert res["data"]["ticker"] == "QQQ"
+        assert res["data"]["close"] == 520.0

@@ -1634,8 +1634,17 @@ class TypedPublishSnapshotStage:
             if context.scope in {"all", "research"}:
                 coverage_datasets: dict[str, tuple[dict, str | None]] = {}
                 market_payload: dict | None = None
+                legacy_market_payload: dict | None = None
                 fund_prices_payload: dict | None = None
                 fund_price_directory_payload: dict | None = None
+                legacy_market_ref = refs_by_key.get("research/daily_market.json")
+                if legacy_market_ref is not None:
+                    raw_legacy_market = self.artifacts.get_json(
+                        legacy_market_ref.artifact_id
+                    ).payload
+                    legacy_market_payload = (
+                        raw_legacy_market if isinstance(raw_legacy_market, dict) else None
+                    )
                 for key, ref in refs_by_key.items():
                     if key not in MERGEABLE_RESEARCH_KEYS:
                         continue
@@ -1658,6 +1667,7 @@ class TypedPublishSnapshotStage:
                     payload=build_coverage_payload(
                         coverage_datasets,
                         market_payload=market_payload,
+                        legacy_market_payload=legacy_market_payload,
                         fund_prices_payload=fund_prices_payload,
                         fund_price_directory_payload=fund_price_directory_payload,
                     ),

@@ -184,7 +184,7 @@ function recordHref(ref: Evidence): string | null {
         if (a[key]) params.set(key,a[key]);
       }
       if (a.date) params.set("eventDate",a.date);
-      if (ref.tool === "research_headline") params.set("field","/data/title");
+      if (ref.tool === "research_headline" && !a.field) params.set("field","/data/title");
       if (a.ticker) params.set("ticker",a.ticker);
     }
     if (a.index || a.index_id) {
@@ -264,11 +264,18 @@ export function completedEvidence(message: UIMessage) {
     }
     const ref: Evidence = { evidenceId: id, tool, arguments: args, source: tool === "read_research_lens" && lensWords[args.lens] || destinations[tool][1] };
     if (tool === "research_headline") {
+      const status = str(output.status);
       const story = object(output.data);
-      const url = externalCitationUrl(str(story.url));
-      if (!url || !str(story.publisher)) continue;
-      ref.publisher = str(story.publisher);
-      ref.arguments = {...args, url};
+      if ((status === "unavailable" || status === "not_applicable") && Object.keys(story).length === 0) {
+        const internalArgs = Object.fromEntries(Object.entries(args).filter(([key]) => key !== "url"));
+        ref.source = "disclosure";
+        ref.arguments = internalArgs;
+      } else {
+        const url = externalCitationUrl(str(story.url));
+        if (!url || !str(story.publisher)) continue;
+        ref.publisher = str(story.publisher);
+        ref.arguments = {...args, url};
+      }
     }
     const found = refs.get(id);
     if (found && (JSON.stringify(found.ref) !== JSON.stringify(ref) || JSON.stringify(found.output) !== JSON.stringify(output))) {

@@ -1750,56 +1750,83 @@ def _stored_clocks(read: _Read, ticker: str, pinned: Any | None = None) -> Json:
     return _mapped(row.get("datasets")) if row else {}
 
 
+_UNAVAILABLE_CLOCK_STATES = frozenset({"missing", "failed", "unsupported", "not_applicable"})
+
+
+@dataclass(frozen=True, slots=True)
+class _DatasetCoverage:
+    clock: Json = field(default_factory=dict)
+    lenses: tuple[str, ...] | None = None
+    found: bool = False
+    whole_row_rejected: bool = False
+    partial_conflict: bool = False
+
+
 def _resolve_dataset_coverage(
     coverage_lookup: Callable[[str], Json | None] | None,
     pinned: Any,
     dataset: str,
-) -> tuple[Json, list[str] | None, bool, bool]:
+) -> _DatasetCoverage:
     if coverage_lookup is None:
-        return {}, None, False, False
+        return _DatasetCoverage()
 
-    def entry_for(symbol: str) -> tuple[Json, Json | None, list[str] | None, Json] | None:
+    def entry_for(symbol: str) -> tuple[Json, Json | None, tuple[str, ...] | None, Json] | None:
         cov_row = coverage_lookup(symbol)
         if not isinstance(cov_row, dict):
             return None
         datasets = _mapped(cov_row.get("datasets"))
         dataset_venues = _mapped(cov_row.get("datasetVenues"))
-        dataset_lenses = _mapped(cov_row.get("datasetLenses"))
+        raw_dataset_lenses = cov_row.get("datasetLenses")
+        has_dataset_lenses = isinstance(raw_dataset_lenses, dict)
+        dataset_lenses = raw_dataset_lenses if has_dataset_lenses else {}
         clock = _mapped(datasets.get(dataset))
         venue_stub = dataset_venues.get(dataset)
-        ds_lenses = dataset_lenses.get(dataset)
-        if not clock and venue_stub is None and ds_lenses is None:
+        raw_lenses = dataset_lenses.get(dataset)
+        if not clock and venue_stub is None and raw_lenses is None:
             return None
+        if isinstance(raw_lenses, list):
+            ds_lenses: tuple[str, ...] | None = tuple(raw_lenses)
+        elif has_dataset_lenses:
+            ds_lenses = ()
+        else:
+            ds_lenses = None
         return (
             clock,
             venue_stub if isinstance(venue_stub, dict) else None,
-            ds_lenses if isinstance(ds_lenses, list) else None,
+            ds_lenses,
             cov_row,
         )
 
     matched = pinned.feed_row(entry_for)
     if matched is None:
-        return {}, None, False, False
+        return _DatasetCoverage()
     clock, venue_stub, ds_lenses, cov_row = matched
-    if venue_stub is not None:
-        _, rejected = pinned.event_row(venue_stub)
-        if rejected:
-            return {}, None, False, True
-    elif cov_row:
-        _, rejected = pinned.event_row(cov_row)
-        if rejected:
-            return {}, None, False, True
-    if ds_lenses is None and isinstance(cov_row.get("lenses"), list):
+    partial_conflict = False
+    target = venue_stub if venue_stub is not None else (cov_row if cov_row else None)
+    if target is not None:
+        filtered, rejected = pinned.event_row(target)
+        if rejected and not filtered:
+            return _DatasetCoverage(whole_row_rejected=True)
+        partial_conflict = bool(rejected and filtered)
+    if partial_conflict:
+        ds_lenses = None
+    elif ds_lenses is None and isinstance(cov_row.get("lenses"), list):
         dataset_key = f"research/{dataset}.json"
         if clock.get("state") in {"available", "stale"}:
-            ds_lenses = [
+            ds_lenses = tuple(
                 lens
                 for lens, fields in _LENS_FIELDS.items()
                 if dataset_key in fields and lens in cov_row["lenses"]
-            ]
+            )
         else:
-            ds_lenses = []
-    return clock, ds_lenses, True, False
+            ds_lenses = ()
+    return _DatasetCoverage(
+        clock=clock,
+        lenses=ds_lenses,
+        found=True,
+        whole_row_rejected=False,
+        partial_conflict=partial_conflict,
+    )
 
 
 def _small_lists(value: Any) -> bool:
@@ -1840,92 +1867,67 @@ def _discover_research_lenses(
         return read.integrity("artifact_integrity_error", keys=(COVERAGE,))
 
     all_keys = tuple(dict.fromkeys(key for fields in _LENS_FIELDS.values() for key in fields))
-    resolved: dict[str, tuple[Json, list[str] | None, bool, bool]] = {}
-    saw_lenses = False
+    resolved: dict[str, _DatasetCoverage] = {}
+    saw_field_index = False
     clocks_by_dataset: dict[str, Json] = {}
     for key in all_keys:
         dataset = _dataset_name(key)
-        clock, ds_lenses, found, rejected = _resolve_dataset_coverage(
-            coverage_lookup, pinned, dataset
-        )
-        resolved[key] = (clock, ds_lenses, found, rejected)
-        if clock:
-            clocks_by_dataset[dataset] = clock
-        if ds_lenses is not None:
-            saw_lenses = True
+        cov = _resolve_dataset_coverage(coverage_lookup, pinned, dataset)
+        resolved[key] = cov
+        if cov.clock:
+            clocks_by_dataset[dataset] = cov.clock
+        if cov.lenses is not None:
+            saw_field_index = True
 
-    authoritative = bool(
+    coverage_complete = bool(
         coverage_ref is not None
-        and ((coverage_ref.model_version or "").startswith("research-coverage-") or saw_lenses)
+        and ((coverage_ref.model_version or "").startswith("research-coverage-") or saw_field_index)
     )
-    if authoritative:
-        available = []
-        for lens, fields in _LENS_FIELDS.items():
-            for key in fields:
-                clock, ds_lenses, found, rejected = resolved[key]
-                if rejected or not found:
-                    continue
-                state = clock.get("state")
-                if state in {"missing", "failed", "unsupported", "not_applicable"}:
-                    continue
-                if ds_lenses is not None:
-                    if lens in ds_lenses:
-                        available.append(lens)
-                        break
-                elif state in {"available", "stale"}:
-                    available.append(lens)
-                    break
-        if not available:
-            if clocks_by_dataset and all(
-                _mapped(clock).get("state") in {"unsupported", "not_applicable"}
-                for clock in clocks_by_dataset.values()
-            ):
-                return read.result(
-                    "not_applicable",
-                    reason="dataset_unsupported",
-                    keys=(COVERAGE,),
-                    error_category="unsupported",
-                )
-            return read.missing("ticker_lens_not_published", keys=(COVERAGE,))
-        return read.result(
-            data={
-                "ticker": ticker,
-                "available_lenses": available,
-                "index_source": "coverage",
-            },
-            keys=(COVERAGE,),
-        )
 
     probed_rows: dict[str, Json] = {}
-    keys_used: list[str] = [COVERAGE] if clocks_by_dataset else []
-    unindexed_keys: set[str] = set()
+    keys_used: list[str] = [COVERAGE] if (coverage_complete or clocks_by_dataset) else []
+    unverified_keys: set[str] = set()
+    used_coverage_only = coverage_complete
+
     for key in all_keys:
-        clock, _, _, rejected = resolved[key]
-        if rejected:
+        cov = resolved[key]
+        if cov.whole_row_rejected:
             continue
-        state = clock.get("state")
-        if state in {"available", "stale", "missing", "failed", "unsupported", "not_applicable"}:
+        state = cov.clock.get("state")
+        if state in _UNAVAILABLE_CLOCK_STATES:
+            continue
+        if cov.lenses is not None and not cov.partial_conflict:
+            continue
+        if coverage_complete and not cov.found:
             continue
         ref = read.ref(key)
         if ref is None:
             continue
-        if ref.size_bytes <= _SMALL_UNINDEXED_RESEARCH_BYTES:
+        if cov.partial_conflict or ref.size_bytes <= _SMALL_UNINDEXED_RESEARCH_BYTES:
             lookup = _indexed_ticker_lookup(read, key)
             if lookup is not None:
                 row, _ = pinned.event_row(pinned.feed_row(lookup))
                 if row:
                     probed_rows[key] = row
                     keys_used.append(key)
+                    used_coverage_only = False
+                elif cov.partial_conflict:
+                    keys_used.append(key)
+                    used_coverage_only = False
         else:
-            unindexed_keys.add(key)
+            unverified_keys.add(key)
+            used_coverage_only = False
 
     available = []
     candidate = []
     for lens, fields in _LENS_FIELDS.items():
         has_indexed = any(
-            not resolved[key][3]
-            and resolved[key][0].get("state") in {"available", "stale"}
-            and (resolved[key][1] is None or lens in resolved[key][1])
+            resolved[key].found
+            and not resolved[key].whole_row_rejected
+            and not resolved[key].partial_conflict
+            and resolved[key].clock.get("state") not in _UNAVAILABLE_CLOCK_STATES
+            and resolved[key].lenses is not None
+            and lens in resolved[key].lenses
             for key in fields
         )
         has_probed = any(
@@ -1934,16 +1936,28 @@ def _discover_research_lenses(
         )
         if has_indexed or has_probed:
             available.append(lens)
-        elif any(key in unindexed_keys for key in fields):
+        elif any(key in unverified_keys for key in fields):
             candidate.append(lens)
 
     if not available and not candidate:
+        if clocks_by_dataset and all(
+            _mapped(clock).get("state") in {"unsupported", "not_applicable"}
+            for clock in clocks_by_dataset.values()
+        ):
+            return read.result(
+                "not_applicable",
+                reason="dataset_unsupported",
+                keys=keys_used or (COVERAGE,),
+                error_category="unsupported",
+            )
         return read.missing("ticker_lens_not_published", keys=keys_used)
     data: Json = {"ticker": ticker, "available_lenses": available}
     issues: list[str] = []
     if candidate:
         data["candidate_lenses"] = candidate
         issues.append("research_index_unavailable")
+    elif used_coverage_only:
+        data["index_source"] = "coverage"
     return read.result("partial" if issues else "ok", data=data, keys=keys_used, issues=issues)
 
 
@@ -2078,14 +2092,15 @@ def read_research_lens(ctx: Context, args: ResearchArgs) -> Json:
     saw_unavailable_clock = False
     for key, fields in _LENS_FIELDS[effective_lens].items():
         dataset = _dataset_name(key)
-        clock, _, _, venue_rejected = _resolve_dataset_coverage(coverage_lookup, pinned, dataset)
+        cov = _resolve_dataset_coverage(coverage_lookup, pinned, dataset)
+        clock = cov.clock
         if clock:
             saw_clock = True
-        if venue_rejected:
+        if cov.whole_row_rejected:
             unsupported_only = False
             continue
         clock_state = clock.get("state")
-        if clock_state in {"missing", "failed", "unsupported", "not_applicable"}:
+        if clock_state in _UNAVAILABLE_CLOCK_STATES:
             issues.append("dataset_not_available")
             saw_unavailable_clock = True
             if clock_state not in {"unsupported", "not_applicable"}:
