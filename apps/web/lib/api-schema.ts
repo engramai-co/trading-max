@@ -4,6 +4,46 @@
  */
 
 export interface paths {
+    "/admin/v1/issues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Issues
+         * @description Return incremental cursor-paginated Hub diagnostic issue records.
+         */
+        get: operations["admin_issues_admin_v1_issues_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin State
+         * @description Return active Hub diagnostic issues, evaluation freshness, and backup status.
+         */
+        get: operations["admin_state_admin_v1_state_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -2148,6 +2188,86 @@ export interface components {
             /** Unrealizedpnlgbp */
             unrealizedPnlGbp: number;
         };
+        /**
+         * AdminErrorDetail
+         * @description Structured error payload for admin API failures.
+         */
+        AdminErrorDetail: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "admin_auth_required" | "admin_credential_invalid" | "admin_credential_revoked" | "admin_browser_access_forbidden" | "admin_method_not_allowed" | "invalid_cursor" | "cursor_expired" | "diagnostics_unavailable";
+            /**
+             * Resyncrequired
+             * @default false
+             */
+            resyncRequired: boolean;
+        };
+        /**
+         * AdminErrorResponse
+         * @description Error envelope returned by the read-only admin API.
+         */
+        AdminErrorResponse: {
+            detail: components["schemas"]["AdminErrorDetail"];
+        };
+        /**
+         * AdminIssuesResponse
+         * @description Incremental cursor-paginated diagnostic issue updates.
+         */
+        AdminIssuesResponse: {
+            /** Evaluatedat */
+            evaluatedAt?: string | null;
+            /**
+             * Hasmore
+             * @default false
+             */
+            hasMore: boolean;
+            /** Issues */
+            issues?: components["schemas"]["DiagnosticIssue"][];
+            /** Nextcursor */
+            nextCursor: string;
+            /**
+             * Schemaversion
+             * @default 1
+             * @constant
+             */
+            schemaVersion: 1;
+        };
+        /**
+         * AdminStateResponse
+         * @description Current active diagnostic snapshot and evaluation metadata.
+         */
+        AdminStateResponse: {
+            /** Activeissues */
+            activeIssues?: components["schemas"]["DiagnosticIssue"][];
+            /**
+             * Backupconfigured
+             * @default false
+             */
+            backupConfigured: boolean;
+            /** Cursor */
+            cursor: string;
+            /** Evaluatedat */
+            evaluatedAt?: string | null;
+            /**
+             * Evaluationstatus
+             * @default never
+             * @enum {string}
+             */
+            evaluationStatus: "never" | "ok" | "degraded";
+            /**
+             * Retentiondays
+             * @default 90
+             */
+            retentionDays: number;
+            /**
+             * Schemaversion
+             * @default 1
+             * @constant
+             */
+            schemaVersion: 1;
+        };
         /** AdrResearch */
         AdrResearch: {
             /** Adrperordinaryshare */
@@ -4212,6 +4332,45 @@ export interface components {
             upside: number;
             /** Value */
             value: number;
+        };
+        /**
+         * DiagnosticIssue
+         * @description One deduplicated Hub diagnostic issue without internal IDs or raw errors.
+         */
+        DiagnosticIssue: {
+            /** Eventid */
+            eventId: string;
+            /**
+             * Firstseenat
+             * Format: date-time
+             */
+            firstSeenAt: string;
+            /**
+             * Impact
+             * @enum {string}
+             */
+            impact: "outage" | "degraded" | "minor";
+            /**
+             * Issuecode
+             * @enum {string}
+             */
+            issueCode: "data_source_stale" | "data_source_partial" | "worker_stalled" | "account_refresh_failed" | "disk_space_low" | "backup_overdue" | "assistant_turn_failed" | "assistant_tool_partial_failure" | "assistant_turn_recovered" | "service_restart_loop" | "diagnostics_rule_failed" | "diagnostics_store_unavailable" | "diagnostics_monitoring_gap";
+            /**
+             * Lastconfirmedat
+             * Format: date-time
+             */
+            lastConfirmedAt: string;
+            /** Mergedintoeventid */
+            mergedIntoEventId?: string | null;
+            /** Resolvedat */
+            resolvedAt?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "resolved" | "merged";
+            /** Subject */
+            subject: string;
         };
         /** DraftAudit */
         DraftAudit: {
@@ -12026,6 +12185,148 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    admin_issues_admin_v1_issues_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminIssuesResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminErrorResponse"];
+                };
+            };
+            /** @description Method Not Allowed */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminErrorResponse"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_state_admin_v1_state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminStateResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminErrorResponse"];
+                };
+            };
+            /** @description Method Not Allowed */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminErrorResponse"];
+                };
+            };
+        };
+    };
     health_health_get: {
         parameters: {
             query?: {

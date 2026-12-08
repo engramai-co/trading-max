@@ -12,12 +12,28 @@ import re
 import stat
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 from .infrastructure.durable_files import atomic_json
 
 DEFAULT_BUDGET_BYTES = 5_000_000_000
 DEFAULT_CACHE_BYTES = 64_000_000
 _CACHE_NAME = re.compile(r"[0-9a-f]{64}(?:\.parsed)?\.(?:json|html)")
+StorageBudgetStatus = Literal["ok", "watch", "warning", "critical", "over-budget"]
+
+
+def budget_status(used_bytes: int, budget_bytes: int) -> StorageBudgetStatus:
+    if budget_bytes <= 0:
+        raise ValueError("storage budget must be positive")
+    if used_bytes > budget_bytes:
+        return "over-budget"
+    if used_bytes >= budget_bytes * 0.9:
+        return "critical"
+    if used_bytes >= budget_bytes * 0.8:
+        return "warning"
+    if used_bytes >= budget_bytes * 0.7:
+        return "watch"
+    return "ok"
 
 
 def configured_budget() -> int:
@@ -117,15 +133,7 @@ def write_budget_report(
         remainingBytes=max(0, limit - used),
         dailyGrowthBytes=growth,
         projectedDaysRemaining=(max(0, limit - used) / growth if growth else None),
-        status="over-budget"
-        if used > limit
-        else "critical"
-        if used >= limit * 0.9
-        else "warning"
-        if used >= limit * 0.8
-        else "watch"
-        if used >= limit * 0.7
-        else "ok",
+        status=budget_status(used, limit),
         policy="Unique financial observations are retained; only disposable caches and verified obsolete recovery/runtime copies may be retired.",
     )
     previous.append({"date": now.date().isoformat(), "usedBytes": used})

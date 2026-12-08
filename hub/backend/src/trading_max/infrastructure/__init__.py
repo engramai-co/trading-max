@@ -11,9 +11,11 @@ from .build_info import RuntimeBuildInfo, get_runtime_build_info
 from .fund_holdings import OfficialFundHoldingsProvider
 from .job_queue import ClaimedJob, SqliteJobQueue
 from .paths import (
+    AmbiguousStateRootError,
     backend_package_root,
     is_repository_root,
     repository_root,
+    resolve_hub_state_root,
     workspace_member_root,
 )
 from .redaction import (
@@ -70,6 +72,7 @@ __all__ = [
     "REDACTED",
     "SENSITIVE_DROP_KEYS",
     "UNMATCHED_ROUTE",
+    "AmbiguousStateRootError",
     "ArtifactConflict",
     "ArtifactIntegrityError",
     "ClaimedJob",
@@ -111,6 +114,7 @@ __all__ = [
     "redact_text",
     "redact_url",
     "repository_root",
+    "resolve_hub_state_root",
     "sanitize_cancel_reason",
     "workspace_member_root",
 ]

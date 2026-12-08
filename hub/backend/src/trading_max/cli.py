@@ -15,7 +15,12 @@ from pathlib import Path
 
 from . import __version__
 from .credentials import DEFAULT_CREDENTIAL_SERVICE
-from .infrastructure import SqliteDatabase, default_migrations_dir
+from .diagnostics import (
+    ActiveAdminCredentialExistsError,
+    DiagnosticsStore,
+    revoke_admin_credential_direct,
+)
+from .infrastructure import SqliteDatabase, default_migrations_dir, resolve_hub_state_root
 from .llm_defaults import DEFAULT_OPENAI_MODEL
 from .onboarding import OnboardingError, OnboardingOptions, onboard, repository_root
 from .source_checkout import (
@@ -412,6 +417,72 @@ def doctor(
     return 0
 
 
+def admin_credential_issue(
+    state_root: Path,
+    *,
+    label: str = "",
+    replace: bool = False,
+) -> int:
+    store = DiagnosticsStore(state_root)
+    try:
+        issued = store.issue_credential(label=label, replace=replace)
+    except ActiveAdminCredentialExistsError as exc:
+        print(f"cannot issue admin credential: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        store.close()
+    print(f"credential id: {issued.credential_id}")
+    if issued.label:
+        print(f"label: {issued.label}")
+    print(f"created at: {issued.created_at.isoformat()}")
+    print(f"token: {issued.token}")
+    print("store this token now; it will not be shown again")
+    return 0
+
+
+def admin_credential_revoke(
+    state_root: Path,
+    *,
+    credential_id: str | None = None,
+    revoke_all: bool = False,
+) -> int:
+    if revoke_all:
+        count = revoke_admin_credential_direct(state_root, revoke_all=True)
+        print(f"revoked {count} active admin credential(s)")
+        return 0
+    if not credential_id:
+        print("specify --id or --all", file=sys.stderr)
+        return 1
+    outcome = revoke_admin_credential_direct(state_root, credential_id=credential_id)
+    if outcome == "not_found":
+        print(f"admin credential not found: {credential_id}", file=sys.stderr)
+        return 1
+    if outcome == "already_revoked":
+        print(f"admin credential already revoked: {credential_id}")
+        return 0
+    print(f"revoked admin credential: {credential_id}")
+    return 0
+
+
+def admin_credential_list(state_root: Path) -> int:
+    store = DiagnosticsStore(state_root)
+    try:
+        items = store.list_credentials()
+    finally:
+        store.close()
+    if not items:
+        print("no admin credentials issued")
+        return 0
+    for item in items:
+        state = "active" if item.active else f"revoked ({item.revoked_at.isoformat()})"
+        label_suffix = f" label={item.label}" if item.label else ""
+        print(
+            f"{item.credential_id} status={state} created={item.created_at.isoformat()}"
+            f"{label_suffix}"
+        )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="trading-max")
     parser.add_argument("--version", action="version", version=__version__)
@@ -461,7 +532,55 @@ def main(argv: list[str] | None = None) -> int:
         help="leave startup to deploy/local/start.sh",
     )
     onboard_parser.add_argument("--no-browser", action="store_true")
+    admin_cred_parser = subparsers.add_parser(
+        "admin-credential",
+        help="issue, list, or revoke OVH read-only admin credentials for this Hub",
+    )
+    admin_cred_sub = admin_cred_parser.add_subparsers(dest="admin_action", required=True)
+    issue_parser = admin_cred_sub.add_parser(
+        "issue",
+        help="mint a new Hub admin read-only credential (prints the token once)",
+    )
+    issue_parser.add_argument("--state-root", type=Path)
+    issue_parser.add_argument("--label", default="", help="optional non-secret label")
+    issue_parser.add_argument(
+        "--replace",
+        action="store_true",
+        help="revoke existing active admin credentials on this Hub before issuing",
+    )
+    revoke_parser = admin_cred_sub.add_parser(
+        "revoke",
+        help="revoke one or all Hub admin read-only credentials",
+    )
+    revoke_parser.add_argument("--state-root", type=Path)
+    revoke_target = revoke_parser.add_mutually_exclusive_group(required=True)
+    revoke_target.add_argument("--id", dest="credential_id", help="credential ID to revoke")
+    revoke_target.add_argument("--all", action="store_true", help="revoke all active credentials")
+    list_parser = admin_cred_sub.add_parser(
+        "list",
+        help="list Hub admin credential IDs and status without secrets",
+    )
+    list_parser.add_argument("--state-root", type=Path)
     args = parser.parse_args(argv)
+    if args.command == "admin-credential":
+        try:
+            state_root = resolve_hub_state_root(
+                explicit=args.state_root,
+                app_root=repository_root(),
+                allow_development_fallback=False,
+            )
+        except RuntimeError as exc:
+            print(f"admin-credential failed: {exc}", file=sys.stderr)
+            return 1
+        if args.admin_action == "issue":
+            return admin_credential_issue(state_root, label=args.label, replace=args.replace)
+        if args.admin_action == "revoke":
+            return admin_credential_revoke(
+                state_root,
+                credential_id=args.credential_id,
+                revoke_all=args.all,
+            )
+        return admin_credential_list(state_root)
     configured_root = os.environ.get("TRADING_MAX_STATE_ROOT")
     state_root = args.state_root or (
         Path(configured_root) if configured_root else default_state_root()

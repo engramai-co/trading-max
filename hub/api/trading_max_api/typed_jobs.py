@@ -914,9 +914,15 @@ class TypedJobManager:
             )
 
     def start_worker_lanes(
-        self, *, worker_id: str | None, lease_seconds: int, poll_seconds: float
+        self,
+        *,
+        worker_id: str | None,
+        lease_seconds: int,
+        poll_seconds: float,
+        started_at: datetime | None = None,
     ) -> threading.Thread:
         """Start the same trigger-isolated worker lanes for local and dedicated use."""
+        lane_started_at = started_at or datetime.now(UTC)
         lanes = [("", MAIN_LANE_TRIGGERS), ("-live", LIVE_LANE_TRIGGERS)]
         if self._has_analysis_lane:
             lanes.append(("-analysis", ANALYSIS_LANE_TRIGGERS))
@@ -930,6 +936,7 @@ class TypedJobManager:
                 lease_seconds=lease_seconds,
                 queue=queue,
                 allowed_triggers=triggers,
+                started_at=lane_started_at,
             )
             if not suffix:
                 worker_id = worker.worker_id
@@ -970,6 +977,7 @@ class TypedJobManager:
         lease_seconds: int,
         queue: SqliteJobQueue | None = None,
         allowed_triggers: tuple[str, ...] | None = None,
+        started_at: datetime | None = None,
     ) -> DurableWorker:
         queue = queue if queue is not None else self.queue
 
@@ -1015,6 +1023,7 @@ class TypedJobManager:
                 if self._broker_account_fingerprints_loader is not None
                 else None
             ),
+            started_at=started_at,
         )
 
     @property

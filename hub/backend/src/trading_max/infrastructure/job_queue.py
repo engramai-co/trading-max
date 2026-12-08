@@ -61,6 +61,29 @@ class QueueConflict(RuntimeError):
     """The requested queue transition is not valid for the current owner."""
 
 
+def infer_worker_lane(worker_id: str, triggers: Sequence[str] | None = None) -> str:
+    if worker_id.endswith("-live"):
+        return "live"
+    if worker_id.endswith("-analysis"):
+        return "analysis"
+    if triggers is not None:
+        trigger_set = set(triggers)
+        if trigger_set and trigger_set.issubset({"intraday", "live"}):
+            return "live"
+        if trigger_set == {"system"}:
+            return "analysis"
+    return "main"
+
+
+def base_worker_id(worker_id: str, lane: str | None = None) -> str:
+    resolved_lane = lane or infer_worker_lane(worker_id)
+    if resolved_lane == "live" and worker_id.endswith("-live"):
+        return worker_id[: -len("-live")]
+    if resolved_lane == "analysis" and worker_id.endswith("-analysis"):
+        return worker_id[: -len("-analysis")]
+    return worker_id
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -565,25 +588,11 @@ class SqliteJobQueue:
 
     @staticmethod
     def _infer_worker_lane(worker_id: str, triggers: Sequence[str] | None = None) -> str:
-        if worker_id.endswith("-live"):
-            return "live"
-        if worker_id.endswith("-analysis"):
-            return "analysis"
-        if triggers is not None:
-            trigger_set = set(triggers)
-            if trigger_set and trigger_set.issubset({"intraday", "live"}):
-                return "live"
-            if trigger_set == {"system"}:
-                return "analysis"
-        return "main"
+        return infer_worker_lane(worker_id, triggers)
 
     @staticmethod
     def _base_worker_id(worker_id: str, lane: str) -> str:
-        if lane == "live" and worker_id.endswith("-live"):
-            return worker_id[: -len("-live")]
-        if lane == "analysis" and worker_id.endswith("-analysis"):
-            return worker_id[: -len("-analysis")]
-        return worker_id
+        return base_worker_id(worker_id, lane)
 
     def _worker_sqlite_path(self) -> Path:
         return self.database.path.parent / "runtime" / _WORKER_SQLITE_FILENAME
@@ -921,10 +930,16 @@ class SqliteJobQueue:
         lane: str | None = None,
         triggers: Sequence[str] | None = None,
         build_info: RuntimeBuildInfo | None = None,
+        started_at: datetime | None = None,
     ) -> None:
         """Register a worker process without exposing any credentials."""
 
-        instant = _now()
+        if started_at is None:
+            instant = _now()
+        elif started_at.utcoffset() is None:
+            instant = started_at.replace(tzinfo=UTC)
+        else:
+            instant = started_at.astimezone(UTC)
         now = _iso(instant)
         info = sqlite_info or get_sqlite_runtime_info()
         resolved_build_info = build_info or get_runtime_build_info()

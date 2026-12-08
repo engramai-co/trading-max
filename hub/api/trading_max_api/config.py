@@ -9,7 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from trading_max.analytics.intraday import DEFAULT_INTRADAY_RETENTION_DAYS
-from trading_max.infrastructure import repository_root
+from trading_max.infrastructure import repository_root, resolve_hub_state_root
 from trading_max.llm_defaults import DEFAULT_OPENAI_MODEL
 
 APP_ROOT: Path | None = repository_root(Path(__file__))
@@ -28,24 +28,10 @@ def default_data_root() -> Path:
     directory merely by importing the FastAPI app in tests or tooling.
     """
 
-    environment = os.environ.get("TRADING_MAX_ENV", "development").strip().lower()
-    configured = os.environ.get("TRADING_MAX_DATA_ROOT")
-    if configured:
-        raw = Path(configured).expanduser()
-        if environment == "production" and not raw.is_absolute():
-            raise RuntimeError("TRADING_MAX_DATA_ROOT must be an absolute path in production")
-        resolved = raw.resolve()
-        if (
-            environment == "production"
-            and APP_ROOT is not None
-            and (resolved == APP_ROOT or APP_ROOT in resolved.parents)
-        ):
-            raise RuntimeError("TRADING_MAX_DATA_ROOT must be outside the application checkout")
-        return resolved
-    if environment != "production":
-        base_root = APP_ROOT if APP_ROOT is not None else Path.cwd()
-        return (base_root / "runtime").resolve()
-    raise RuntimeError("TRADING_MAX_DATA_ROOT must be explicitly configured in production")
+    return resolve_hub_state_root(
+        app_root=APP_ROOT,
+        allow_development_fallback=True,
+    )
 
 
 def _bool_from_env(name: str, default: bool) -> bool:
@@ -92,6 +78,8 @@ class Settings:
     alert_held_interval_seconds: int = 300
     alert_watchlist_interval_seconds: int = 900
     sector_monitor_enabled: bool = False
+    diagnostics_enabled: bool = True
+    diagnostics_interval_seconds: float = 30.0
     dashboard_prewarm_seconds: float = 0.0
     embedded_worker: bool = False
     worker_lease_seconds: int = 300
@@ -183,6 +171,10 @@ class Settings:
                 )
             ),
             sector_monitor_enabled=_bool_from_env("TRADING_MAX_SECTOR_MONITOR_ENABLED", True),
+            diagnostics_enabled=_bool_from_env("TRADING_MAX_DIAGNOSTICS_ENABLED", True),
+            diagnostics_interval_seconds=float(
+                os.environ.get("TRADING_MAX_DIAGNOSTICS_INTERVAL_SECONDS", "30")
+            ),
             dashboard_prewarm_seconds=float(
                 os.environ.get("TRADING_MAX_DASHBOARD_PREWARM_SECONDS", "3")
             ),
@@ -273,6 +265,8 @@ class Settings:
             raise RuntimeError("TRADING_MAX_ALERT_HELD_INTERVAL_SECONDS must be at least 60")
         if self.alert_watchlist_interval_seconds < 60:
             raise RuntimeError("TRADING_MAX_ALERT_WATCHLIST_INTERVAL_SECONDS must be at least 60")
+        if not 1.0 <= self.diagnostics_interval_seconds <= 60.0:
+            raise RuntimeError("TRADING_MAX_DIAGNOSTICS_INTERVAL_SECONDS must be between 1 and 60")
         if self.llm_provider not in {
             "fake",
             "openai",

@@ -34,7 +34,10 @@ trading-max = "trading_max.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/trading_max"]
-artifacts = ["src/trading_max/reference/data/*.json"]
+artifacts = [
+    "src/trading_max/reference/data/*.json",
+    "src/trading_max/diagnostics/migrations/*.sql",
+]
 
 [tool.hatch.build.targets.wheel.force-include]
 "migrations" = "trading_max/migrations"
@@ -44,7 +47,10 @@ artifacts = ["src/trading_max/reference/data/*.json"]
 exclude = ["**/node_modules/**", "**/_pi/test/**", "**/_pi/complete.mjs"]
 
 [tool.hatch.build.targets.sdist]
-artifacts = ["src/trading_max/reference/data/*.json"]
+artifacts = [
+    "src/trading_max/reference/data/*.json",
+    "src/trading_max/diagnostics/migrations/*.sql",
+]
 include = [
     "/migrations/*.sql",
     "/src/trading_max",
