@@ -142,20 +142,30 @@ def test_repository_version_surfaces_match_version_file() -> None:
     assert set(project_versions().values()) == {expected}
 
 
-def test_auto_release_waits_for_protected_main_checks_and_dispatches_full_release() -> None:
-    workflow = (ROOT / ".github" / "workflows" / "auto-release.yml").read_text(encoding="utf-8")
+def test_ci_publishes_releases_in_same_run_and_manual_release_is_dispatch_only() -> None:
+    assert not (ROOT / ".github" / "workflows" / "auto-release.yml").exists()
 
-    assert "branches: [main]" in workflow
-    assert "Wait for protected main checks" in workflow
-    assert '"Backend (pytest)"' in workflow
-    assert '"Secret and artifact scan"' in workflow
-    assert "ref: ${{ github.sha }}" in workflow
-    assert "workflow_run" not in workflow
-    assert "no prior SemVer tag is reachable" not in workflow
-    assert "python tools/check_version_bump.py --initial" in workflow
-    assert "cancel-in-progress: false" in workflow
-    assert "gh workflow run release.yml" in workflow
-    assert 'echo "release=false"' in workflow
+    ci_workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    release_workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    publish_workflow = (ROOT / ".github" / "workflows" / "publish-release.yml").read_text(
+        encoding="utf-8"
+    )
+
+    assert "branches: [main]" in ci_workflow
+    assert "name: Backend (pytest)" in ci_workflow
+    assert "name: Secret and artifact scan" in ci_workflow
+    assert "name: Dependency audit" in ci_workflow
+    assert "name: Migration and deployment contracts" in ci_workflow
+    assert "python tools/prepare_release.py" in ci_workflow
+    assert "uses: ./.github/workflows/publish-release.yml" in ci_workflow
+    assert "workflow_run" not in ci_workflow
+
+    assert "workflow_dispatch:" in release_workflow
+    assert "tags:" not in release_workflow
+    assert "uses: ./.github/workflows/publish-release.yml" in release_workflow
+
+    assert "workflow_call:" in publish_workflow
+    assert "tools/check_release_readiness.py --public" in publish_workflow
 
 
 def test_release_contract_supports_non_product_changes_and_explicit_hotfixes() -> None:
@@ -335,24 +345,35 @@ def test_version_only_surface_changes_do_not_create_product_scope(
 
 def test_release_actions_are_pinned_to_full_commit_shas() -> None:
     workflow_paths = (
+        ROOT / ".github" / "workflows" / "ci.yml",
+        ROOT / ".github" / "workflows" / "publish-release.yml",
         ROOT / ".github" / "workflows" / "release-contract.yml",
-        ROOT / ".github" / "workflows" / "auto-release.yml",
+        ROOT / ".github" / "workflows" / "release.yml",
+        ROOT / ".github" / "workflows" / "security.yml",
     )
     for workflow_path in workflow_paths:
         for line in workflow_path.read_text(encoding="utf-8").splitlines():
             if "uses:" not in line:
                 continue
-            reference = line.split("@", maxsplit=1)[-1].split()[0]
+            target = line.split("uses:", maxsplit=1)[1].strip()
+            if target.startswith("./"):
+                continue
+            reference = target.split("@", maxsplit=1)[-1].split()[0]
             assert len(reference) == 40
             assert all(character in "0123456789abcdef" for character in reference)
+            assert "# v" in target
 
 
 def test_historical_releases_use_the_current_public_history_policy() -> None:
-    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    publish_workflow = (ROOT / ".github" / "workflows" / "publish-release.yml").read_text(
+        encoding="utf-8"
+    )
+    release_workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
 
-    assert "Validate current public-history policy" in workflow
-    assert 'git worktree add --detach "$policy_root" origin/main' in workflow
-    assert 'python "$policy_root/tools/check_public_history.py"' in workflow
+    assert "Validate current public-history policy" in publish_workflow
+    assert 'git worktree add --detach "$policy_root" origin/main' in publish_workflow
+    assert 'python "$policy_root/tools/check_public_history.py"' in publish_workflow
+    assert "uses: ./.github/workflows/publish-release.yml" in release_workflow
 
 
 def _git_run(repo: Path, *args: str) -> str:

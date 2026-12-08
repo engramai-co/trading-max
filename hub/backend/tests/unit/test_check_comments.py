@@ -10,6 +10,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+import yaml
 
 from tools import check_comments as cc
 
@@ -1136,7 +1137,16 @@ def test_base_ref_compares_directly_without_merge_base_for_pr_and_non_ff_push(
 
 def test_ci_comment_ratchet_step_fetches_shallow_base_for_every_event(tmp_path: Path) -> None:
     ci_text = (cc.TOOL_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert "fetch-depth: 0" not in ci_text
+    ci_workflow = yaml.safe_load(ci_text)
+    comment_ratchet_jobs = [
+        job
+        for job in ci_workflow["jobs"].values()
+        if any(step.get("name") == "Comment ratchet" for step in job.get("steps", []))
+    ]
+    assert len(comment_ratchet_jobs) == 1
+    for step in comment_ratchet_jobs[0]["steps"]:
+        if str(step.get("uses", "")).startswith("actions/checkout@"):
+            assert step.get("with", {}).get("fetch-depth") != 0
 
     env_map, run_script = _extract_ci_comment_ratchet_run()
     assert env_map["EVENT_NAME"] == "${{ github.event_name }}"

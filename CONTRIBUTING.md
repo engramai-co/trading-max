@@ -67,7 +67,7 @@ Documentation, screenshots, repository metadata, CI tooling, test-only changes a
 - `hotfix:no-release` label: urgent regression fix keeping version surfaces unchanged, adding categorized notes under `Unreleased`.
 - `release:documentation` label: maintainer-selected substantial `README.md` or `docs/` milestone with zero product changes, one `PATCH` increment, aligned version surfaces and dated `CHANGELOG.md` notes (cannot combine with `hotfix:no-release`).
 
-After `main` CI succeeds, `.github/workflows/auto-release.yml` creates the annotated `vMAJOR.MINOR.PATCH` tag from `CHANGELOG.md` and dispatches the Release workflow (source archive, checksum, SBOM, attestation and GitHub Release). Do not create release tags by hand.
+On pushes to `main`, `.github/workflows/ci.yml` runs all required checks (including the security scans and macOS migration/deployment contracts), then prepares the release via `tools/prepare_release.py` (creating the annotated `vMAJOR.MINOR.PATCH` tag from `CHANGELOG.md` when `VERSION` advances) and calls `.github/workflows/publish-release.yml` (source archive, checksum, SBOM, attestation and GitHub Release) in the same workflow run. Do not create release tags by hand. If publication fails after checks pass, recover the same run with `gh run rerun <run-id> --failed` (it resumes publication when the tag already points to that commit without a published GitHub Release). `.github/workflows/release.yml` remains available via `workflow_dispatch` as the slow fallback that re-runs full validation before publishing an existing tag.
 
 ## Checks
 

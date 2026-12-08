@@ -29,43 +29,6 @@ def step_script(workflow: str, name: str) -> str:
     return "\n".join(line[10:] for line in lines[run:end])
 
 
-@pytest.mark.parametrize("operations", ["success", "skipped", "failure"])
-def test_auto_release_requires_the_operational_check_to_finish(tmp_path: Path, operations: str):
-    if shutil.which("jq") is None:
-        pytest.skip("jq is required to exercise the GitHub workflow script")
-    results = {
-        "Backend (pytest)": "success",
-        "Frontend (lint, types, tests, build)": "success",
-        "Secret and artifact scan": "success",
-        "Dependency audit": "success",
-        "Migration and deployment contracts": operations,
-    }
-    payload = tmp_path / "checks.json"
-    payload.write_text(
-        json.dumps({"check_runs": [{"name": k, "conclusion": v} for k, v in results.items()]})
-    )
-    binary = tmp_path / "gh"
-    binary.write_text('#!/bin/sh\nexec cat "$SYNTHETIC_CHECK_RUNS"\n')
-    binary.chmod(0o700)
-    result = subprocess.run(
-        ["/bin/bash", "-c", step_script("auto-release.yml", "Wait for protected main checks")],
-        env={
-            **os.environ,
-            "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
-            "SYNTHETIC_CHECK_RUNS": str(payload),
-            "GITHUB_REPOSITORY": "fixture/repository",
-            "COMMIT_SHA": "a" * 40,
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=10,
-    )
-    assert result.returncode == (1 if operations == "failure" else 0), result.stderr
-    if operations == "failure":
-        assert "required check failed: Migration and deployment contracts" in result.stdout
-
-
 @pytest.mark.parametrize("tag", ["v1.2.3", "main", "v01.2.3", "v1.2.3$(touch injected)"])
 def test_release_tag_is_validated_as_data_before_checkout(tmp_path: Path, tag: str):
     output = tmp_path / "output"
@@ -86,6 +49,44 @@ def test_release_tag_is_validated_as_data_before_checkout(tmp_path: Path, tag: s
     assert not (tmp_path / "injected").exists()
     if result.returncode == 0:
         assert output.read_text() == f"value={tag}\n"
+
+
+@pytest.mark.parametrize(
+    ("sha", "tag", "expected_ok"),
+    [
+        ("a" * 40, "v1.2.3", True),
+        ("A" * 40, "v1.2.3", False),
+        ("a" * 39, "v1.2.3", False),
+        ("a" * 40 + "$(touch injected)", "v1.2.3", False),
+        ("a" * 40, "main", False),
+        ("a" * 40, "v01.2.3", False),
+        ("a" * 40, "v1.2.3$(touch injected)", False),
+    ],
+)
+def test_publish_release_inputs_are_validated_as_data_before_checkout(
+    tmp_path: Path,
+    sha: str,
+    tag: str,
+    expected_ok: bool,
+):
+    output = tmp_path / "output"
+    result = subprocess.run(
+        ["/bin/bash", "-c", step_script("publish-release.yml", "Validate release inputs")],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "REQUESTED_SHA": sha,
+            "REQUESTED_TAG": tag,
+            "GITHUB_OUTPUT": str(output),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == (0 if expected_ok else 1), result.stderr
+    assert not (tmp_path / "injected").exists()
+    if expected_ok:
+        assert output.read_text() == f"sha={sha}\ntag={tag}\n"
 
 
 def _assert_dependabot_7_day_cooldown(text: str) -> list[dict[str, object]]:
@@ -122,26 +123,14 @@ def test_dependabot_cooldown_check_catches_inline_yaml_mappings():
         _assert_dependabot_7_day_cooldown(inline_without_cooldown)
 
 
-def test_auto_release_relaxes_check_wait_and_job_timeout():
-    workflow = yaml.safe_load(
-        (ROOT / ".github/workflows/auto-release.yml").read_text(encoding="utf-8")
-    )
-    release_job = workflow["jobs"]["release"]
-    assert release_job["timeout-minutes"] == 40
-    assert "deadline=$((SECONDS + 1800))" in step_script(
-        "auto-release.yml", "Wait for protected main checks"
-    )
-
-
-def test_ci_and_security_workflows_cover_isolated_admin_without_conflicting_job_names():
+def test_ci_and_security_workflows_cover_isolated_admin_and_preserve_security_job_names():
     ci_workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     security_workflow = yaml.safe_load(
         (ROOT / ".github/workflows/security.yml").read_text(encoding="utf-8")
     )
-    auto_release_text = (ROOT / ".github/workflows/auto-release.yml").read_text(encoding="utf-8")
 
     admin_job = ci_workflow["jobs"]["admin"]
-    assert admin_job["name"] not in auto_release_text
+    assert admin_job["name"] == "Admin (isolated)"
     admin_steps_text = "\n".join(step.get("run", "") for step in admin_job["steps"])
     assert "uv workspace list" in admin_steps_text
     assert "uv lock --check --project admin" in admin_steps_text
@@ -150,12 +139,23 @@ def test_ci_and_security_workflows_cover_isolated_admin_without_conflicting_job_
     assert "trading_max" in admin_steps_text
     assert "trading_max_api" in admin_steps_text
 
-    dep_audit = security_workflow["jobs"]["dependency-audit"]
-    assert dep_audit["name"] == "Dependency audit"
-    audit_text = "\n".join(step.get("run", "") for step in dep_audit["steps"])
-    assert "uv lock --check --project admin" in audit_text
-    assert "uv export --project admin --all-groups --no-emit-project --locked" in audit_text
-    assert "pip-audit" in audit_text
+    for workflow in (ci_workflow, security_workflow):
+        secret_scan = workflow["jobs"]["secret-scan"]
+        assert secret_scan["name"] == "Secret and artifact scan"
+        dep_audit = workflow["jobs"]["dependency-audit"]
+        assert dep_audit["name"] == "Dependency audit"
+        audit_text = "\n".join(step.get("run", "") for step in dep_audit["steps"])
+        assert "uv lock --check --project admin" in audit_text
+        assert "uv export --project admin --all-groups --no-emit-project --locked" in audit_text
+        assert "pip-audit" in audit_text
+
+    assert ci_workflow["jobs"]["secret-scan"] == security_workflow["jobs"]["secret-scan"]
+    assert ci_workflow["jobs"]["dependency-audit"] == security_workflow["jobs"]["dependency-audit"]
+
+    security_triggers = security_workflow[True]
+    assert set(security_triggers.keys()) == {"schedule", "workflow_dispatch"}
+    assert "push" not in security_triggers
+    assert "pull_request" not in security_triggers
 
 
 def _create_admin_workspace_fixture(
@@ -277,8 +277,12 @@ def test_ci_admin_isolation_step_rejects_stale_lockfile(tmp_path: Path):
     assert "root uv workspace must not include admin" not in stale_res.stderr
 
 
-def test_security_admin_audit_step_enforces_lockfile_and_audits_dev_dependencies(tmp_path: Path):
-    script = step_script("security.yml", "Audit admin Python dependencies")
+@pytest.mark.parametrize("workflow", ["ci.yml", "security.yml"])
+def test_security_admin_audit_step_enforces_lockfile_and_audits_dev_dependencies(
+    tmp_path: Path,
+    workflow: str,
+):
+    script = step_script(workflow, "Audit admin Python dependencies")
 
     shim_bin = tmp_path / "bin"
     shim_bin.mkdir()
@@ -349,17 +353,39 @@ def test_security_admin_audit_step_enforces_lockfile_and_audits_dev_dependencies
     assert not stale_log.exists()
 
 
-def test_ci_and_security_concurrency_groups_by_pr_ref_or_commit_sha():
-    for filename, prefix in (("ci.yml", "ci"), ("security.yml", "security")):
-        workflow = yaml.safe_load(
-            (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
-        )
-        concurrency = workflow["concurrency"]
-        assert (
-            concurrency["group"]
-            == f"{prefix}-${{{{ github.event_name == 'pull_request' && github.ref || github.sha }}}}"
-        )
-        assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+def test_workflow_concurrency_groups_avoid_cancelling_main_and_release_runs():
+    ci_workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    assert (
+        ci_workflow["concurrency"]["group"]
+        == "ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}"
+    )
+    assert ci_workflow["concurrency"]["cancel-in-progress"] == (
+        "${{ github.event_name == 'pull_request' }}"
+    )
+
+    security_workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/security.yml").read_text(encoding="utf-8")
+    )
+    assert security_workflow["concurrency"] == {
+        "group": "security-${{ github.sha }}",
+        "cancel-in-progress": False,
+    }
+
+    release_workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    )
+    assert release_workflow["concurrency"] == {
+        "group": "release-${{ inputs.tag }}",
+        "cancel-in-progress": False,
+    }
+
+    publish_workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/publish-release.yml").read_text(encoding="utf-8")
+    )
+    assert publish_workflow["jobs"]["publish"]["concurrency"] == {
+        "group": "publish-release-${{ inputs.tag }}",
+        "cancel-in-progress": False,
+    }
 
 
 def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
@@ -759,3 +785,607 @@ def test_run_ci_pytest_shards_ignore_collection_order_across_hash_seeds(tmp_path
     executed_colors = order_log.read_text(encoding="utf-8").splitlines()
     expected_colors = [nodeid.rsplit("[", maxsplit=1)[-1].rstrip("]") for nodeid in shard_lists[0]]
     assert executed_colors == expected_colors
+
+
+def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
+    assert not (ROOT / ".github/workflows/auto-release.yml").exists()
+
+    ci_workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    publish_workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/publish-release.yml").read_text(encoding="utf-8")
+    )
+    release_workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    )
+
+    assert ci_workflow["permissions"] == {"contents": "read", "pull-requests": "read"}
+    assert publish_workflow["permissions"] == {"contents": "read"}
+    assert release_workflow["permissions"] == {"contents": "read"}
+
+    operations_if = ci_workflow["jobs"]["operations"]["if"]
+    assert "github.event_name == 'push' && github.ref == 'refs/heads/main'" in operations_if
+
+    prepare_job = ci_workflow["jobs"]["prepare-release"]
+    assert prepare_job["needs"] == [
+        "backend",
+        "frontend",
+        "admin",
+        "operations",
+        "secret-scan",
+        "dependency-audit",
+    ]
+    assert prepare_job["permissions"] == {"contents": "write"}
+    for guard in (
+        "github.event_name == 'push'",
+        "github.ref == 'refs/heads/main'",
+        "!github.event.repository.fork",
+        "github.repository == 'engramai-co/trading-max'",
+    ):
+        assert guard in prepare_job["if"]
+    assert "always()" not in prepare_job["if"]
+
+    ci_publish_job = ci_workflow["jobs"]["publish-release"]
+    assert ci_publish_job["name"] == "Publish release"
+    assert ci_publish_job["needs"] == "prepare-release"
+    assert ci_publish_job["uses"] == "./.github/workflows/publish-release.yml"
+    assert ci_publish_job["permissions"] == {
+        "contents": "write",
+        "id-token": "write",
+        "attestations": "write",
+    }
+    assert ci_publish_job["with"] == {
+        "sha": "${{ needs.prepare-release.outputs.sha }}",
+        "tag": "${{ needs.prepare-release.outputs.tag }}",
+    }
+    for guard in (
+        "github.event_name == 'push'",
+        "github.ref == 'refs/heads/main'",
+        "!github.event.repository.fork",
+        "github.repository == 'engramai-co/trading-max'",
+        "needs.prepare-release.outputs.should_publish == 'true'",
+    ):
+        assert guard in ci_publish_job["if"]
+
+    publish_triggers = publish_workflow[True]
+    assert set(publish_triggers.keys()) == {"workflow_call"}
+    publish_inputs = publish_triggers["workflow_call"]["inputs"]
+    assert set(publish_inputs.keys()) == {"sha", "tag"}
+    assert publish_inputs["sha"]["required"] is True
+    assert publish_inputs["tag"]["required"] is True
+
+    publish_job = publish_workflow["jobs"]["publish"]
+    assert publish_job["permissions"] == {
+        "contents": "write",
+        "id-token": "write",
+        "attestations": "write",
+    }
+    publish_steps_text = "\n".join(step.get("run", "") for step in publish_job["steps"])
+    publish_uses = [str(step.get("uses", "")) for step in publish_job["steps"] if step.get("uses")]
+    assert "pytest" not in publish_steps_text
+    assert "npm run build" not in publish_steps_text
+    assert "uv sync" not in publish_steps_text
+    for expected_fragment in (
+        "tools/check_release_version.py",
+        "tools/check_changelog_entry.py",
+        "tools/extract_release_notes.py",
+        "tools/check_release_readiness.py --public",
+        "tools/check_public_history.py",
+        "git archive --format=tar.gz",
+        "sha256sum",
+        "gh release create",
+        "gh release edit",
+        "gh release upload",
+    ):
+        assert expected_fragment in publish_steps_text
+    assert any(ref.startswith("anchore/sbom-action@") for ref in publish_uses)
+    assert any(ref.startswith("actions/attest-build-provenance@") for ref in publish_uses)
+
+    release_triggers = release_workflow[True]
+    assert set(release_triggers.keys()) == {"workflow_dispatch"}
+    validate_text = "\n".join(
+        step.get("run", "") for step in release_workflow["jobs"]["validate"]["steps"]
+    )
+    assert "uv run pytest hub/api/tests hub/backend/tests" in validate_text
+    assert "npm run build" in validate_text
+    release_publish_job = release_workflow["jobs"]["publish"]
+    assert release_publish_job["needs"] == "validate"
+    assert release_publish_job["uses"] == "./.github/workflows/publish-release.yml"
+    assert release_publish_job["permissions"] == {
+        "contents": "write",
+        "id-token": "write",
+        "attestations": "write",
+    }
+    assert release_publish_job["with"] == {
+        "sha": "${{ needs.validate.outputs.sha }}",
+        "tag": "${{ needs.validate.outputs.tag }}",
+    }
+
+
+def _git_cmd(repo: Path, *args: str) -> str:
+    git = shutil.which("git")
+    assert git is not None
+    res = subprocess.run(
+        [git, *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return res.stdout.strip()
+
+
+def _write_version_surfaces(
+    repo: Path,
+    version: str,
+    *,
+    changelog_sections: list[tuple[str, str, str]],
+) -> None:
+    files = {
+        "VERSION": f"{version}\n",
+        "pyproject.toml": (
+            f'[project]\nname = "trading-max"\nversion = "{version}"\n'
+            'requires-python = ">=3.12,<3.13"\n'
+        ),
+        "hub/backend/pyproject.toml": (
+            f'[project]\nname = "trading-max-backend"\nversion = "{version}"\n'
+        ),
+        "hub/api/pyproject.toml": f'[project]\nname = "trading-max-api"\nversion = "{version}"\n',
+        "package.json": json.dumps({"name": "trading-max", "version": version}) + "\n",
+        "apps/web/package.json": json.dumps({"name": "trading-max-web", "version": version}) + "\n",
+        "apps/web/package-lock.json": json.dumps(
+            {"name": "trading-max-web", "version": version, "packages": {"": {"version": version}}}
+        )
+        + "\n",
+        "contracts/openapi.json": json.dumps({"info": {"version": version}}) + "\n",
+        "uv.lock": (
+            f'[[package]]\nname = "trading-max"\nversion = "{version}"\n\n'
+            f'[[package]]\nname = "trading-max-backend"\nversion = "{version}"\n\n'
+            f'[[package]]\nname = "trading-max-api"\nversion = "{version}"\n'
+        ),
+        "hub/backend/src/trading_max/__init__.py": f'__version__ = "{version}"\n',
+    }
+    changelog_blocks = ["# Changelog\n", "## [Unreleased]\n"]
+    for rel_version, rel_date, bullet in changelog_sections:
+        changelog_blocks.append(f"## [{rel_version}] - {rel_date}\n\n### Fixed\n\n- {bullet}\n")
+    files["CHANGELOG.md"] = "\n".join(changelog_blocks)
+    for rel_path, content in files.items():
+        target = repo / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+
+def _commit_and_push_main(repo: Path, message: str) -> str:
+    _git_cmd(repo, "add", "-A")
+    _git_cmd(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@engramai.co",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--quiet",
+        "-m",
+        message,
+    )
+    _git_cmd(repo, "push", "--quiet", "origin", "main")
+    return _git_cmd(repo, "rev-parse", "HEAD")
+
+
+def _create_prepare_release_repo(
+    tmp_path: Path,
+    version: str,
+    *,
+    changelog_sections: list[tuple[str, str, str]],
+) -> tuple[Path, Path, str]:
+    origin = tmp_path / "origin.git"
+    origin.mkdir(parents=True)
+    _git_cmd(origin, "init", "--bare", "--quiet", "-b", "main")
+
+    repo = tmp_path / "repo"
+    repo.mkdir(parents=True)
+    _git_cmd(repo, "init", "--quiet", "-b", "main")
+    _git_cmd(repo, "remote", "add", "origin", str(origin))
+    (repo / "tools").mkdir(parents=True, exist_ok=True)
+    for tool_name in ("prepare_release.py", "release_contract.py"):
+        shutil.copy2(ROOT / "tools" / tool_name, repo / "tools" / tool_name)
+    _write_version_surfaces(repo, version, changelog_sections=changelog_sections)
+    sha = _commit_and_push_main(repo, f"release {version}")
+    return repo, origin, sha
+
+
+def _run_ci_prepare_release_step(
+    tmp_path: Path,
+    repo: Path,
+    commit_sha: str,
+    releases_payload: object,
+    *,
+    gh_exit_code: int = 0,
+) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
+    shim_dir = tmp_path / "gh-shim"
+    shim_dir.mkdir(exist_ok=True)
+    payload_file = tmp_path / "releases.json"
+    payload_file.write_text(json.dumps(releases_payload), encoding="utf-8")
+    gh_bin = shim_dir / "gh"
+    gh_bin.write_text(
+        "#!/bin/sh\n"
+        'if [ "$SYNTHETIC_GH_EXIT" != "0" ]; then\n'
+        '  echo "synthetic GitHub API outage" >&2\n'
+        '  exit "$SYNTHETIC_GH_EXIT"\n'
+        "fi\n"
+        'exec cat "$SYNTHETIC_RELEASES_JSON"\n',
+        encoding="utf-8",
+    )
+    gh_bin.chmod(0o700)
+
+    output_file = tmp_path / "github-output.txt"
+    if output_file.exists():
+        output_file.unlink()
+    output_file.touch()
+
+    python_bin_dir = str(Path(sys.executable).parent)
+    result = subprocess.run(
+        ["/bin/bash", "-c", step_script("ci.yml", "Decide release and create tag")],
+        cwd=repo,
+        env={
+            **os.environ,
+            "PATH": f"{shim_dir}{os.pathsep}{python_bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "SYNTHETIC_RELEASES_JSON": str(payload_file),
+            "SYNTHETIC_GH_EXIT": str(gh_exit_code),
+            "GITHUB_REPOSITORY": "engramai-co/trading-max",
+            "RELEASE_SHA": commit_sha,
+            "GITHUB_OUTPUT": str(output_file),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    parsed_outputs: dict[str, str] = {}
+    for line in output_file.read_text(encoding="utf-8").splitlines():
+        if "=" in line:
+            key, value = line.split("=", maxsplit=1)
+            parsed_outputs[key] = value
+    return result, parsed_outputs
+
+
+def test_ci_prepare_release_tags_new_version_and_skips_ancestor_commit(tmp_path: Path):
+    base_changelog = [("1.2.0", "2026-12-01", "Initial synthetic baseline.")]
+    repo, origin, sha_120 = _create_prepare_release_repo(
+        tmp_path,
+        "1.2.0",
+        changelog_sections=base_changelog,
+    )
+    _git_cmd(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@engramai.co",
+        "-c",
+        "tag.gpgSign=false",
+        "tag",
+        "-a",
+        "v1.2.0",
+        sha_120,
+        "-m",
+        "Release v1.2.0",
+    )
+    _git_cmd(repo, "push", "--quiet", "origin", "refs/tags/v1.2.0")
+
+    next_changelog = [
+        ("1.2.1", "2026-12-07", "Publish release directly from main CI."),
+        *base_changelog,
+    ]
+    _write_version_surfaces(repo, "1.2.1", changelog_sections=next_changelog)
+    sha_121 = _commit_and_push_main(repo, "bump to 1.2.1")
+
+    res_new, out_new = _run_ci_prepare_release_step(
+        tmp_path,
+        repo,
+        sha_121,
+        [[{"tag_name": "v1.2.0", "draft": False, "prerelease": False}]],
+    )
+    assert res_new.returncode == 0, res_new.stdout + res_new.stderr
+    assert out_new == {
+        "should_publish": "true",
+        "action": "tag",
+        "tag": "v1.2.1",
+        "sha": sha_121,
+    }
+    assert _git_cmd(origin, "cat-file", "-t", "refs/tags/v1.2.1") == "tag"
+    assert _git_cmd(origin, "rev-list", "-n", "1", "refs/tags/v1.2.1") == sha_121
+    tag_message = _git_cmd(origin, "tag", "-l", "--format=%(contents)", "v1.2.1")
+    assert "Publish release directly from main CI." in tag_message
+
+    (repo / "README.md").write_text("# Docs update\n", encoding="utf-8")
+    sha_docs = _commit_and_push_main(repo, "docs only follow-up")
+    res_skip, out_skip = _run_ci_prepare_release_step(
+        tmp_path,
+        repo,
+        sha_docs,
+        [
+            [
+                {"tag_name": "v1.2.1", "draft": False, "prerelease": False},
+                {"tag_name": "v1.2.0", "draft": False, "prerelease": False},
+            ]
+        ],
+    )
+    assert res_skip.returncode == 0, res_skip.stdout + res_skip.stderr
+    assert out_skip == {
+        "should_publish": "false",
+        "action": "skip",
+        "tag": "v1.2.1",
+        "sha": sha_docs,
+    }
+
+
+@pytest.mark.parametrize(
+    ("releases_payload", "expected_should_publish", "expected_action"),
+    [
+        (
+            [[{"tag_name": "v1.2.0", "draft": False, "prerelease": False}]],
+            "true",
+            "resume",
+        ),
+        (
+            [
+                [
+                    {"tag_name": "v1.2.1", "draft": True, "prerelease": False},
+                    {"tag_name": "v1.2.0", "draft": False, "prerelease": False},
+                ]
+            ],
+            "true",
+            "resume",
+        ),
+        (
+            [
+                [
+                    {"tag_name": "v1.2.1", "draft": False, "prerelease": False},
+                    {"tag_name": "v1.2.0", "draft": False, "prerelease": False},
+                ]
+            ],
+            "false",
+            "skip",
+        ),
+    ],
+)
+def test_ci_prepare_release_resumes_or_skips_when_tag_already_points_to_head(
+    tmp_path: Path,
+    releases_payload: object,
+    expected_should_publish: str,
+    expected_action: str,
+):
+    repo, origin, sha_121 = _create_prepare_release_repo(
+        tmp_path,
+        "1.2.1",
+        changelog_sections=[("1.2.1", "2026-12-07", "Resume release publication.")],
+    )
+    _git_cmd(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@engramai.co",
+        "-c",
+        "tag.gpgSign=false",
+        "tag",
+        "-a",
+        "v1.2.1",
+        sha_121,
+        "-m",
+        "Existing tag at HEAD",
+    )
+    _git_cmd(repo, "push", "--quiet", "origin", "refs/tags/v1.2.1")
+    tag_oid_before = _git_cmd(origin, "rev-parse", "refs/tags/v1.2.1")
+
+    res, outputs = _run_ci_prepare_release_step(tmp_path, repo, sha_121, releases_payload)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert outputs == {
+        "should_publish": expected_should_publish,
+        "action": expected_action,
+        "tag": "v1.2.1",
+        "sha": sha_121,
+    }
+    assert _git_cmd(origin, "rev-parse", "refs/tags/v1.2.1") == tag_oid_before
+
+
+def test_ci_prepare_release_fails_when_tag_points_to_unrelated_commit(tmp_path: Path):
+    repo, _origin, sha_main = _create_prepare_release_repo(
+        tmp_path,
+        "1.2.1",
+        changelog_sections=[("1.2.1", "2026-12-07", "Release on main.")],
+    )
+    _git_cmd(repo, "checkout", "--quiet", "-b", "side")
+    (repo / "README.md").write_text("side branch\n", encoding="utf-8")
+    _git_cmd(repo, "add", "README.md")
+    _git_cmd(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@engramai.co",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--quiet",
+        "-m",
+        "side commit",
+    )
+    side_sha = _git_cmd(repo, "rev-parse", "HEAD")
+    _git_cmd(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@engramai.co",
+        "-c",
+        "tag.gpgSign=false",
+        "tag",
+        "-a",
+        "v1.2.1",
+        side_sha,
+        "-m",
+        "Unrelated tag",
+    )
+    _git_cmd(repo, "push", "--quiet", "origin", "refs/tags/v1.2.1")
+    _git_cmd(repo, "checkout", "--quiet", "main")
+
+    res, outputs = _run_ci_prepare_release_step(tmp_path, repo, sha_main, [[]])
+    assert res.returncode == 1
+    assert "unrelated commit" in res.stdout
+    assert outputs == {}
+
+    (repo / "README.md").write_text("descendant commit\n", encoding="utf-8")
+    sha_child = _commit_and_push_main(repo, "child commit")
+    _git_cmd(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@engramai.co",
+        "-c",
+        "tag.gpgSign=false",
+        "tag",
+        "-f",
+        "-a",
+        "v1.2.1",
+        sha_child,
+        "-m",
+        "Descendant tag",
+    )
+    _git_cmd(repo, "push", "--force", "--quiet", "origin", "refs/tags/v1.2.1")
+    _git_cmd(repo, "checkout", "--quiet", sha_main)
+
+    res_desc, outputs_desc = _run_ci_prepare_release_step(tmp_path, repo, sha_main, [[]])
+    assert res_desc.returncode == 1
+    assert "unrelated commit" in res_desc.stdout
+    assert outputs_desc == {}
+
+
+def test_ci_prepare_release_fails_when_version_not_greater_than_highest_released(tmp_path: Path):
+    repo, origin, sha_190 = _create_prepare_release_repo(
+        tmp_path,
+        "1.9.0",
+        changelog_sections=[("1.9.0", "2026-12-01", "Prior 1.9.0 release.")],
+    )
+    _git_cmd(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@engramai.co",
+        "-c",
+        "tag.gpgSign=false",
+        "tag",
+        "-a",
+        "v1.9.0",
+        sha_190,
+        "-m",
+        "Release v1.9.0",
+    )
+    _git_cmd(repo, "push", "--quiet", "origin", "refs/tags/v1.9.0")
+
+    _write_version_surfaces(
+        repo,
+        "1.9.1",
+        changelog_sections=[
+            ("1.9.1", "2026-12-07", "Stale 1.9.1 attempt."),
+            ("1.9.0", "2026-12-01", "Prior 1.9.0 release."),
+        ],
+    )
+    sha_191 = _commit_and_push_main(repo, "attempt 1.9.1")
+
+    res_pub, outputs_pub = _run_ci_prepare_release_step(
+        tmp_path,
+        repo,
+        sha_191,
+        [
+            [{"tag_name": "v1.9.0", "draft": False, "prerelease": False}],
+            [{"tag_name": "v1.10.0", "draft": False, "prerelease": False}],
+        ],
+    )
+    assert res_pub.returncode == 1
+    assert "highest published release v1.10.0" in res_pub.stdout
+    assert outputs_pub == {}
+    assert _git_cmd(origin, "tag", "-l", "v1.9.1") == ""
+
+    _git_cmd(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@engramai.co",
+        "-c",
+        "tag.gpgSign=false",
+        "tag",
+        "-a",
+        "v1.10.0",
+        sha_190,
+        "-m",
+        "Higher existing tag",
+    )
+    _git_cmd(repo, "push", "--quiet", "origin", "refs/tags/v1.10.0")
+    res_tag, outputs_tag = _run_ci_prepare_release_step(
+        tmp_path,
+        repo,
+        sha_191,
+        [[{"tag_name": "v1.9.0", "draft": False, "prerelease": False}]],
+    )
+    assert res_tag.returncode == 1
+    assert "highest existing release tag v1.10.0" in res_tag.stdout
+    assert outputs_tag == {}
+
+    _write_version_surfaces(
+        repo,
+        "1.9.0",
+        changelog_sections=[("1.9.0", "2026-12-01", "Prior 1.9.0 release.")],
+    )
+    sha_downgrade = _commit_and_push_main(repo, "accidental downgrade to 1.9.0")
+    res_down, outputs_down = _run_ci_prepare_release_step(
+        tmp_path,
+        repo,
+        sha_downgrade,
+        [[{"tag_name": "v1.10.0", "draft": False, "prerelease": False}]],
+    )
+    assert res_down.returncode == 1
+    assert "older than ancestor release tag v1.10.0" in res_down.stdout
+    assert outputs_down == {}
+
+
+def test_ci_prepare_release_handles_initial_baseline_and_gh_api_failure(tmp_path: Path):
+    repo_bad, _origin_bad, sha_bad = _create_prepare_release_repo(
+        tmp_path / "bad-initial",
+        "0.1.0",
+        changelog_sections=[("0.1.0", "2026-12-07", "Invalid initial baseline.")],
+    )
+    res_bad, _ = _run_ci_prepare_release_step(tmp_path / "bad-initial", repo_bad, sha_bad, [[]])
+    assert res_bad.returncode == 1
+    assert "1.0.0" in res_bad.stdout
+
+    repo_ok, origin_ok, sha_ok = _create_prepare_release_repo(
+        tmp_path / "good-initial",
+        "1.0.0",
+        changelog_sections=[("1.0.0", "2026-12-07", "Initial public release.")],
+    )
+    res_err, _ = _run_ci_prepare_release_step(
+        tmp_path / "good-initial",
+        repo_ok,
+        sha_ok,
+        [[]],
+        gh_exit_code=1,
+    )
+    assert res_err.returncode == 1
+    assert "failed to list GitHub releases" in res_err.stdout
+    assert _git_cmd(origin_ok, "tag", "-l", "v1.0.0") == ""
+
+    res_ok, out_ok = _run_ci_prepare_release_step(tmp_path / "good-initial", repo_ok, sha_ok, [[]])
+    assert res_ok.returncode == 0, res_ok.stdout + res_ok.stderr
+    assert out_ok == {
+        "should_publish": "true",
+        "action": "tag",
+        "tag": "v1.0.0",
+        "sha": sha_ok,
+    }
+    assert _git_cmd(origin_ok, "rev-list", "-n", "1", "refs/tags/v1.0.0") == sha_ok

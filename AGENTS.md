@@ -104,8 +104,15 @@ codebase-wide modernization.
   ([guide](docs/operations/broker-mock-preview.md)), not an unreachable backend:
   without a backend about 70 specs fail for environmental reasons. Read the
   summary's failed count; the tail of its output lists failures, not skips.
-- Dispatch the ops deployment only after the Release workflow has published
-  the version tag. An earlier dispatch fails without touching production.
+- Pushes to `main` tag and publish the GitHub Release at the end of the `CI`
+  workflow (`.github/workflows/ci.yml` calling
+  `.github/workflows/publish-release.yml`) in the same run; there is no
+  separate Auto release workflow. If publication fails, rerun only the failed
+  jobs with `gh run rerun <run-id> --failed`, or dispatch
+  `.github/workflows/release.yml` as the full-validation fallback for an
+  existing tag. Dispatch the ops deployment only after the GitHub Release for
+  the version tag is published; an earlier dispatch fails without touching
+  production.
 - A new worktree needs `uv sync --frozen --all-packages`.
 
 ## Trading 212 balances
