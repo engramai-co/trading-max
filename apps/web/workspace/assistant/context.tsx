@@ -2,10 +2,12 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { clearOverviewBriefLayout } from "@/lib/overview-layout-storage";
+import { useSnapshotCacheScope } from "@/ui/snapshot-cache-provider";
 import { profileFreshFor, useWorkspaceProfile, workspaceProfileKey, workspaceProfileQuery } from "../profile";
 import { api } from "../data";
 import { withTimeoutSignal } from "../abort";
-import { assistantSettingsChange, assistantSettingsKey, assistantStatusKey, parseAssistantSettingsChange } from "../assistant-settings";
+import { assistantSettingsChange, assistantSettingsKey, assistantStatusKey, parseAssistantSettingsChange, type AssistantSettingsNotification } from "../assistant-settings";
 import type { AssistantSettings, AssistantStatus, UserProfile } from "@/lib/types";
 import type { Reading } from "./evidence";
 
@@ -196,6 +198,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const profile = useWorkspaceProfile();
   const client = useQueryClient();
+  const overviewScope = useSnapshotCacheScope();
   const [pageCard, setPageCard] = useState<RoleCard | null>(null);
   const [pageContext, setPageContext] = useState<PageTurnContext | null>(null);
   const [researchChartWindows, setResearchChartWindows] = useState<ResearchChartWindows>({});
@@ -238,32 +241,54 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const consentDenied = optedIn === false || status.data?.code === "assistant_disabled" || status.data?.code === "assistant_consent_required";
   const suspended = !chatReady && (waitingForConsent || !consentDenied);
   const code = optedIn === false ? "assistant_disabled" : status.data?.code ?? null;
-  const confirmConsent = useCallback(async (announcedVisible?: boolean) => {
+  const confirmConsent = useCallback(async (announced?: AssistantSettingsNotification | null) => {
     const revision = ++nextRevision.current;
     setExternalRevision(revision);
+    const announcedVisible = announced?.visible;
+    const announcedSettings = announced?.settings;
     const hideImmediately = () => {
       client.setQueryData<UserProfile>(workspaceProfileKey, previous =>
         previous?.assistantVisible ? { ...previous, assistantVisible: false } : previous,
       );
     };
+    const applyAnnouncedSettings = () => {
+      if (announcedSettings) {
+        client.setQueryData<AssistantSettings>(assistantSettingsKey, previous =>
+          !previous || announcedSettings.revision >= previous.revision ? announcedSettings : previous,
+        );
+      } else if (announcedVisible === false) {
+        client.setQueryData<AssistantSettings>(assistantSettingsKey, previous =>
+          previous?.visible ? { ...previous, visible: false } : previous,
+        );
+      }
+    };
     if (announcedVisible === false) {
       setOpen(false);
       setHandoff(null);
       hideImmediately();
+      clearOverviewBriefLayout(overviewScope);
     }
+    applyAnnouncedSettings();
     await Promise.all([
       client.cancelQueries({queryKey:assistantStatusKey}),
       client.cancelQueries({queryKey:["assistant-conversations"]}),
       client.cancelQueries({queryKey:["assistant-reading"]}),
       client.cancelQueries({queryKey:workspaceProfileKey, exact:true}),
+      ...(announced !== undefined ? [client.cancelQueries({queryKey:assistantSettingsKey, exact:true})] : []),
     ]);
     if (revision !== nextRevision.current) return;
     if (announcedVisible === false) hideImmediately();
+    applyAnnouncedSettings();
+    if (announced !== undefined && !announcedSettings) {
+      void client.invalidateQueries({queryKey:assistantSettingsKey, exact:true});
+    }
     const fresh = await client.query({...workspaceProfileQuery, staleTime:0}).catch(() => null);
     if (revision !== nextRevision.current || typeof fresh?.assistantEnabled !== "boolean") return;
     setConfirmedRevision(revision);
-    void client.invalidateQueries({queryKey:assistantSettingsKey, exact:true});
-  }, [client]);
+    if (announced === undefined) {
+      void client.invalidateQueries({queryKey:assistantSettingsKey, exact:true});
+    }
+  }, [client, overviewScope]);
   const revalidate = useCallback(() => {
     if (waitingForConsent) {
       if (!profile.isFetching) void confirmConsent();
@@ -281,7 +306,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     const visible = () => { if (document.visibilityState === "visible") revalidate(); };
     const changed = (event: StorageEvent) => {
       if (event.key !== assistantSettingsChange) return;
-      void confirmConsent(parseAssistantSettingsChange(event.newValue)?.visible);
+      void confirmConsent(parseAssistantSettingsChange(event.newValue));
     };
     window.addEventListener("storage", changed);
     window.addEventListener("focus", visible);

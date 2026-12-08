@@ -10,9 +10,26 @@ export const DISCLOSURE_REVISION = 2;
 export type AssistantSettingsNotification = {
   revision: number;
   visible?: boolean;
+  settings?: AssistantSettings;
 };
 
-export function serializeAssistantSettingsChange(settings: Pick<AssistantSettings, "revision" | "visible">) {
+function isAssistantSettings(value: unknown): value is AssistantSettings {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return typeof record.enabled === "boolean"
+    && typeof record.visible === "boolean"
+    && typeof record.revision === "number"
+    && typeof record.consentRevision === "number"
+    && typeof record.backgroundBriefsEnabled === "boolean"
+    && typeof record.shareValuationAssumptions === "boolean"
+    && Array.isArray(record.providers)
+    && Array.isArray(record.integrations);
+}
+
+export function serializeAssistantSettingsChange(
+  settings: AssistantSettings | Pick<AssistantSettings, "revision" | "visible">,
+) {
+  if (isAssistantSettings(settings)) return JSON.stringify(settings);
   return JSON.stringify({ revision: settings.revision, visible: settings.visible });
 }
 
@@ -21,6 +38,9 @@ export function parseAssistantSettingsChange(value: string | null): AssistantSet
   try {
     const parsed: unknown = JSON.parse(value);
     if (typeof parsed === "number") return { revision: parsed };
+    if (isAssistantSettings(parsed)) {
+      return { revision: parsed.revision, visible: parsed.visible, settings: parsed };
+    }
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       const record = parsed as { revision?: unknown; visible?: unknown };
       if (typeof record.revision === "number" || typeof record.visible === "boolean") {

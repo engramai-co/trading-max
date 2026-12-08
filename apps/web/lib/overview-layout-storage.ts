@@ -140,6 +140,47 @@ export function isActiveOverviewWorkspace(workspace: string) {
   return localStorage.getItem(OVERVIEW_LAYOUT_ACTIVE_KEY) === workspace;
 }
 
+function storageKeys(storage: Storage): string[] {
+  const keys = new Set(Object.keys(storage));
+  if (typeof storage.length === "number" && typeof storage.key === "function") {
+    for (let index = 0; index < storage.length; index++) {
+      const key = storage.key(index);
+      if (key !== null) keys.add(key);
+    }
+  }
+  return [...keys];
+}
+
+function clearBriefInStorage(storage: Storage | undefined, prefix: string) {
+  if (!storage) return;
+  for (const name of storageKeys(storage)) {
+    if (!name.startsWith(prefix) || name.endsWith(OVERVIEW_LAYOUT_GENERATION_SUFFIX)) continue;
+    const entry = parseOverviewLayout(storage.getItem(name));
+    if (!entry || (entry.brief === undefined && entry.briefVisible === undefined)) continue;
+    delete entry.brief;
+    delete entry.briefVisible;
+    storage.setItem(name, JSON.stringify(entry));
+  }
+}
+
+export function clearOverviewBriefLayout(scope?: string) {
+  let persistent: Storage | undefined;
+  let session: Storage | undefined;
+  try { persistent = globalThis.localStorage; } catch {}
+  try { session = globalThis.sessionStorage; } catch {}
+  let prefix = OVERVIEW_LAYOUT_VERSION_PREFIX;
+  if (scope && /^[a-f0-9]{64}$/.test(scope)) {
+    prefix = OVERVIEW_LAYOUT_VERSION_PREFIX + scope + ":";
+  } else if (persistent) {
+    try {
+      const active = persistent.getItem(OVERVIEW_LAYOUT_ACTIVE_KEY);
+      if (active && active.startsWith(OVERVIEW_LAYOUT_VERSION_PREFIX)) prefix = active;
+    } catch {}
+  }
+  try { clearBriefInStorage(persistent, prefix); } catch {}
+  try { clearBriefInStorage(session, prefix); } catch {}
+}
+
 export function prepareOverviewLayoutStorage(workspace: string, key: string) {
   if (!isActiveOverviewWorkspace(workspace)) return;
   let legacy: Storage | undefined;

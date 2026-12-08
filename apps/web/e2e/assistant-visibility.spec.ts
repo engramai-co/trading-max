@@ -189,6 +189,75 @@ test("showing MaxAI restores entry and shortcut even while initial profile is st
   }
 });
 
+test("three rapid saves while initial profile is delayed still hydrate workspace name and account labels", async ({ page, isMobile }) => {
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  let visible = false;
+  let settings: Record<string, unknown> | undefined;
+  let profileReads = 0;
+  let firstRelease!: () => void;
+  let secondRelease!: () => void;
+  const firstProfileGate = new Promise<void>((resolve) => { firstRelease = resolve; });
+  const secondProfileGate = new Promise<void>((resolve) => { secondRelease = resolve; });
+  await page.route("**/api/backend/profile", async (route) => {
+    const call = ++profileReads;
+    if (call === 1) await firstProfileGate;
+    else await secondProfileGate;
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: {
+        ...await response.json(),
+        displayName: "Hydrated workspace",
+        accountLabels: { A: "Broker Invest", B: "Broker ISA" },
+        assistantVisible: visible,
+        assistantEnabled: false,
+      },
+    });
+  });
+  await page.route("**/api/backend/settings/assistant", async (route) => {
+    settings ??= await (await route.fetch({ method: "GET" })).json();
+    if (route.request().method() === "PUT") {
+      const change = route.request().postDataJSON();
+      visible = change.visible;
+      settings = { ...settings, visible, revision: Number(settings!.revision) + 1 };
+    }
+    await route.fulfill({ json: { ...settings, visible } });
+  });
+
+  try {
+    await page.goto("/settings?tab=assistant", { waitUntil: "domcontentloaded" });
+    const show = page.getByRole("switch", { name: "Show MaxAI in the interface" });
+    await expect(show).not.toBeChecked();
+
+    await show.click();
+    await expect(show).toBeChecked();
+    await show.click();
+    await expect(show).not.toBeChecked();
+    await show.click();
+    await expect(show).toBeChecked();
+
+    const trigger = page.locator("[data-assistant-trigger]");
+    await expect(trigger).toBeVisible();
+    await expect.poll(() => profileReads).toBe(2);
+
+    const hydrated = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/backend/profile");
+    firstRelease();
+    secondRelease();
+    expect((await (await hydrated).json()).displayName).toBe("Hydrated workspace");
+    await expect(page.locator(".mx-topbar-workspace")).toHaveText("Hydrated workspace");
+
+    await page.getByRole("link", { name: isMobile ? "Home" : "Overview", exact: true }).click();
+    await expect(trigger).toBeVisible();
+    await page.getByRole("combobox", { name: "Portfolio account" }).click();
+    await expect(page.getByRole("option", { name: "Broker Invest" })).toBeVisible();
+    await expect(page.getByRole("option", { name: "Broker ISA" })).toBeVisible();
+  } finally {
+    firstRelease();
+    secondRelease();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
+});
+
 for (const profileMode of ["delayed", "failed"] as const) {
   test(`cross-tab hide collapses entry, shortcut and panel immediately when profile refresh is ${profileMode}`, async ({ page, context, isMobile }) => {
     await context.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
@@ -257,6 +326,82 @@ for (const profileMode of ["delayed", "failed"] as const) {
       await expect(panel).toHaveCount(0);
     } finally {
       releaseProfile();
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await other.unrouteAll({ behavior: "ignoreErrors" });
+      await other.close();
+    }
+  });
+}
+
+for (const notificationMode of ["settings", "legacy"] as const) {
+  test(`cross-tab hide updates the Settings switch and revision when profile refresh fails (${notificationMode})`, async ({ page, context }) => {
+    await context.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+    let visible = true;
+    let failProfile = false;
+    let settings: Record<string, unknown> | undefined;
+    const writes: Record<string, unknown>[] = [];
+    const handleSettings = async (route: Parameters<Parameters<Page["route"]>[1]>[0]) => {
+      settings ??= { ...(await (await route.fetch({ method: "GET" })).json()), visible: true, enabled: true, revision: 5 };
+      if (route.request().method() === "PUT") {
+        const change = route.request().postDataJSON();
+        writes.push(change);
+        if (change.expectedRevision !== settings!.revision) {
+          return route.fulfill({ status: 409, json: { detail: { code: "assistant_settings_changed" } } });
+        }
+        visible = Boolean(change.visible);
+        settings = { ...settings, visible, revision: Number(settings!.revision) + 1 };
+      }
+      await route.fulfill({ json: { ...settings, visible } });
+    };
+    await page.route("**/api/backend/profile", async (route) => {
+      if (failProfile) return route.fulfill({ status: 500, json: {} });
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), assistantVisible: visible, assistantEnabled: true } });
+    });
+    await page.route("**/api/backend/settings/assistant", handleSettings);
+    await page.route("**/api/backend/assistant/status", (route) => route.fulfill({ json: readyStatus }));
+
+    await page.goto("/settings?tab=assistant");
+    const show = page.getByRole("switch", { name: "Show MaxAI in the interface" });
+    await expect(show).toBeChecked();
+    const trigger = page.locator("[data-assistant-trigger]");
+    await trigger.click();
+    const panel = page.locator("#mx-assistant-panel");
+    await expect(panel).toBeVisible();
+
+    const other = await context.newPage();
+    await other.route("**/api/backend/profile", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), assistantVisible: visible, assistantEnabled: true } });
+    });
+    await other.route("**/api/backend/settings/assistant", handleSettings);
+
+    try {
+      failProfile = true;
+      const failedProfile = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/backend/profile" && response.status() === 500);
+      if (notificationMode === "settings") {
+        await other.goto("/settings?tab=assistant");
+        await other.getByRole("switch", { name: "Show MaxAI in the interface" }).click();
+      } else {
+        visible = false;
+        settings = { ...settings!, visible: false, revision: 6 };
+        await other.route("**/legacy-notifier", (route) => route.fulfill({ contentType: "text/html", body: "<title>Legacy</title>" }));
+        await other.goto("/legacy-notifier");
+        const settingsRefetch = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/backend/settings/assistant" && response.status() === 200);
+        await other.evaluate(() => localStorage.setItem("trading_max-assistant-settings-revision", JSON.stringify({ revision: 6, visible: false })));
+        await settingsRefetch;
+      }
+      await failedProfile;
+      await page.bringToFront();
+
+      await expect(panel).toHaveCount(0);
+      await expect(trigger).toHaveCount(0);
+      await expect(show).not.toBeChecked();
+
+      await show.click();
+      await expect(show).toBeChecked();
+      expect(writes.at(-1)).toMatchObject({ expectedRevision: 6, visible: true });
+    } finally {
       await page.unrouteAll({ behavior: "ignoreErrors" });
       await other.unrouteAll({ behavior: "ignoreErrors" });
       await other.close();

@@ -1096,6 +1096,131 @@ test.describe("Overview loading and recovery", () => {
     ).toBeNull();
   });
 
+  test("hiding MaxAI in Settings clears the saved brief reservation before Overview reloads", async ({ page }) => {
+    let assistantVisible = true;
+    let delayProfile = false;
+    const profileGate = Promise.withResolvers<void>();
+    let settings = {
+      enabled: true,
+      visible: true,
+      route: "openai/model-a",
+      acceptedDestination: "https://example.invalid/v1",
+      acceptedConsentRevision: 2,
+      acceptedAt: "2026-01-01T00:00:00Z",
+      reasoning: null,
+      backgroundBriefsEnabled: true,
+      shareValuationAssumptions: true,
+      consentRevision: 2,
+      revision: 1,
+      updatedAt: "2026-01-01T00:00:00Z",
+      providers: [],
+      integrations: [],
+    };
+    await mockOverview(page, { fullPage: true, assistantEnabled: () => true });
+    await page.route("**/api/backend/profile", async (route) => {
+      if (delayProfile) await profileGate.promise;
+      return route.fulfill({ json: { profileId: "local", accountLabels: {}, assistantVisible, assistantEnabled: true } });
+    });
+    await page.route("**/api/backend/settings/assistant", async (route) => {
+      if (route.request().method() === "PUT") {
+        const change = route.request().postDataJSON();
+        assistantVisible = Boolean(change.visible);
+        settings = { ...settings, visible: assistantVisible, revision: settings.revision + 1 };
+      }
+      return route.fulfill({ json: settings });
+    });
+    await page.addInitScript(key => localStorage.removeItem(key), snapshotCacheStorageKey);
+    await page.goto("/");
+    await expect(page.locator(".mx-digest")).toBeVisible();
+    await expect.poll(async () => {
+      const [key] = await layoutKeys(page);
+      return page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? "{}"), key);
+    }).toMatchObject({ brief: expect.any(Number), briefVisible: true });
+    const [layoutKey] = await layoutKeys(page);
+
+    await page.goto("/settings?tab=assistant");
+    const show = page.getByRole("switch", { name: "Show MaxAI in the interface" });
+    await show.click();
+    await expect(show).not.toBeChecked();
+    await expect.poll(() =>
+      page.evaluate(key => {
+        const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
+        return { brief: saved.brief ?? null, briefVisible: saved.briefVisible ?? null };
+      }, layoutKey),
+    ).toEqual({ brief: null, briefVisible: null });
+
+    delayProfile = true;
+    const hydration = await holdHydration(page);
+    const brief = page.locator(".mx-overview-brief");
+    try {
+      await page.goto("/", { waitUntil: "commit" });
+      await hydration.waitForScripts();
+      await expect(brief).toBeHidden();
+      expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--mx-boot-brief-size"))).toBe("");
+      expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--mx-boot-brief-display"))).toBe("");
+      hydration.release();
+      await expect(brief).toHaveCount(0);
+      await expect(page.locator(".mx-ledger:not(.mx-ledger-pending)")).toBeVisible();
+      await expect(brief).toHaveCount(0);
+    } finally {
+      hydration.release();
+      profileGate.resolve();
+    }
+    await expect(page.locator(".mx-digest")).toHaveCount(0);
+  });
+
+  test("a cross-tab hide notification clears the saved brief reservation even away from Overview", async ({ page, context }) => {
+    let assistantVisible = true;
+    let delayProfile = false;
+    const profileGate = Promise.withResolvers<void>();
+    await mockOverview(page, { fullPage: true, assistantEnabled: () => true });
+    await page.route("**/api/backend/profile", async (route) => {
+      if (delayProfile) await profileGate.promise;
+      return route.fulfill({ json: { profileId: "local", accountLabels: {}, assistantVisible, assistantEnabled: true } });
+    });
+    await page.addInitScript(key => localStorage.removeItem(key), snapshotCacheStorageKey);
+    await page.goto("/");
+    await expect(page.locator(".mx-digest")).toBeVisible();
+    await expect.poll(async () => {
+      const [key] = await layoutKeys(page);
+      return page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? "{}"), key);
+    }).toMatchObject({ brief: expect.any(Number), briefVisible: true });
+    const [layoutKey] = await layoutKeys(page);
+
+    await page.goto("/health");
+    const other = await context.newPage();
+    await other.route("**/legacy-notifier", (route) => route.fulfill({ contentType: "text/html", body: "<title>Legacy</title>" }));
+    try {
+      assistantVisible = false;
+      await other.goto("/legacy-notifier");
+      await other.evaluate(() => localStorage.setItem("trading_max-assistant-settings-revision", JSON.stringify({ revision: 2, visible: false })));
+      await expect.poll(() =>
+        page.evaluate(key => {
+          const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
+          return { brief: saved.brief ?? null, briefVisible: saved.briefVisible ?? null };
+        }, layoutKey),
+      ).toEqual({ brief: null, briefVisible: null });
+    } finally {
+      await other.close();
+    }
+
+    delayProfile = true;
+    const hydration = await holdHydration(page);
+    const brief = page.locator(".mx-overview-brief");
+    try {
+      await page.goto("/", { waitUntil: "commit" });
+      await hydration.waitForScripts();
+      await expect(brief).toBeHidden();
+      hydration.release();
+      await expect(brief).toHaveCount(0);
+      await expect(page.locator(".mx-ledger:not(.mx-ledger-pending)")).toBeVisible();
+      await expect(brief).toHaveCount(0);
+    } finally {
+      hydration.release();
+      profileGate.resolve();
+    }
+  });
+
   test("empty history preserves the twenty-holding ledger geometry on reload", async ({ page, isMobile }) => {
     await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
     await page.emulateMedia({ reducedMotion: "reduce" });
