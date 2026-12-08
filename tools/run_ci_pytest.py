@@ -36,6 +36,19 @@ def select_shard_indices(total_items: int, shard_index: int, shard_count: int) -
     return [index for index in range(total_items) if index % shard_count == target]
 
 
+def select_shard_positions(
+    nodeids: Sequence[str],
+    shard_index: int,
+    shard_count: int,
+) -> list[int]:
+    ordered_positions = sorted(range(len(nodeids)), key=lambda index: nodeids[index])
+    selected = {
+        ordered_positions[rank]
+        for rank in select_shard_indices(len(ordered_positions), shard_index, shard_count)
+    }
+    return [index for index in range(len(nodeids)) if index in selected]
+
+
 def escape_markdown_cell(value: str) -> str:
     return value.replace("|", "\\|").replace("`", "'").replace("\n", " ")
 
@@ -131,7 +144,13 @@ class CIPytestPlugin:
         if self.shard_index is None or self.shard_count is None:
             self.selected_count = len(items)
             return
-        selected_indices = set(select_shard_indices(len(items), self.shard_index, self.shard_count))
+        selected_indices = set(
+            select_shard_positions(
+                [item.nodeid for item in items],
+                self.shard_index,
+                self.shard_count,
+            )
+        )
         selected: list[pytest.Item] = []
         deselected: list[pytest.Item] = []
         for index, item in enumerate(items):

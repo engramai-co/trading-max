@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -372,11 +373,16 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
         "backend-checks",
         "backend-tests-core",
         "backend-tests-eval",
-        "backend-tests-upgrade",
+        "backend-tests-upgrade-1",
+        "backend-tests-upgrade-2",
+        "backend-tests-upgrade-3",
     ]
+    assert "backend-tests-upgrade" not in jobs
+    assert [job_id for job_id in jobs if job_id.startswith("backend-")] == expected_backend_jobs
     for job_id in expected_backend_jobs:
         assert job_id in jobs
         assert "if" not in jobs[job_id]
+        assert "strategy" not in jobs[job_id]
 
     checks_job = jobs["backend-checks"]
     assert checks_job["name"] == "Backend checks"
@@ -432,29 +438,38 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
     assert "--durations=25" in eval_text
     assert "hub/api/tests/test_assistant_chat_eval_gate.py" in eval_text
 
-    upgrade_job = jobs["backend-tests-upgrade"]
-    assert upgrade_job["name"] == "Backend tests (upgrade ${{ matrix.shard }}/3)"
-    assert upgrade_job["strategy"]["fail-fast"] is False
-    assert upgrade_job["strategy"]["matrix"]["shard"] == [1, 2, 3]
-    assert any(
-        str(step.get("uses", "")).startswith("actions/setup-node@") for step in upgrade_job["steps"]
-    )
-    upgrade_text = "\n".join(step.get("run", "") for step in upgrade_job["steps"])
-    assert "refs/tags/v1.97.20:refs/tags/v1.97.20" in upgrade_text
-    assert "tools/run_ci_pytest.py" in upgrade_text
-    assert "--durations=25" in upgrade_text
-    assert "--shard-index" in upgrade_text
-    assert "--shard-count" in upgrade_text
-    assert "hub/api/tests/test_local_upgrade.py" in upgrade_text
+    expected_upgrade_setup = jobs["backend-tests-upgrade-1"]["steps"][:-1]
+    for shard in (1, 2, 3):
+        upgrade_job = jobs[f"backend-tests-upgrade-{shard}"]
+        assert upgrade_job["name"] == f"Backend tests (upgrade {shard}/3)"
+        assert "strategy" not in upgrade_job
+        assert upgrade_job["steps"][:-1] == expected_upgrade_setup
+        assert any(
+            str(step.get("uses", "")).startswith("actions/setup-node@")
+            for step in upgrade_job["steps"]
+        )
+        upgrade_text = "\n".join(step.get("run", "") for step in upgrade_job["steps"])
+        assert "refs/tags/v1.97.20:refs/tags/v1.97.20" in upgrade_text
+        assert "tools/run_ci_pytest.py" in upgrade_text
+        assert f'--label "Backend tests (upgrade {shard}/3)"' in upgrade_text
+        assert "--durations=25" in upgrade_text
+        assert f"--shard-index {shard}" in upgrade_text
+        assert "--shard-count 3" in upgrade_text
+        assert "hub/api/tests/test_local_upgrade.py" in upgrade_text
 
     aggregator = jobs["backend"]
     assert aggregator["name"] == "Backend (pytest)"
     assert aggregator["if"] == "always()"
     assert aggregator["needs"] == expected_backend_jobs
     verify_step = aggregator["steps"][0]
-    verify_env_values = set(verify_step["env"].values())
-    for job_id in expected_backend_jobs:
-        assert f"${{{{ needs.{job_id}.result }}}}" in verify_env_values
+    assert verify_step["env"] == {
+        "CHECKS_RESULT": "${{ needs.backend-checks.result }}",
+        "CORE_RESULT": "${{ needs.backend-tests-core.result }}",
+        "EVAL_RESULT": "${{ needs.backend-tests-eval.result }}",
+        "UPGRADE_1_RESULT": "${{ needs.backend-tests-upgrade-1.result }}",
+        "UPGRADE_2_RESULT": "${{ needs.backend-tests-upgrade-2.result }}",
+        "UPGRADE_3_RESULT": "${{ needs.backend-tests-upgrade-3.result }}",
+    }
 
     for workflow in (ci_workflow, security_workflow):
         for job in workflow["jobs"].values():
@@ -474,14 +489,17 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
         ({"CHECKS_RESULT": "failure"}, 1, "Backend checks"),
         ({"CORE_RESULT": "cancelled"}, 1, "Backend tests (core)"),
         ({"EVAL_RESULT": "skipped"}, 1, "Backend tests (eval)"),
-        ({"UPGRADE_RESULT": "failure"}, 1, "Backend tests (upgrade)"),
-        ({"UPGRADE_RESULT": "skipped"}, 1, "Backend tests (upgrade)"),
+        ({"UPGRADE_1_RESULT": "failure"}, 1, "Backend tests (upgrade 1/3)"),
+        ({"UPGRADE_2_RESULT": "cancelled"}, 1, "Backend tests (upgrade 2/3)"),
+        ({"UPGRADE_3_RESULT": "skipped"}, 1, "Backend tests (upgrade 3/3)"),
         ({"CHECKS_RESULT": ""}, 1, "Backend checks"),
+        ({"UPGRADE_2_RESULT": None}, 1, "Backend tests (upgrade 2/3)"),
         ({"CORE_RESULT": "fake:success"}, 1, "Backend tests (core)"),
+        ({"UPGRADE_3_RESULT": "fake:success"}, 1, "Backend tests (upgrade 3/3)"),
     ],
 )
 def test_ci_backend_aggregator_requires_every_backend_job_to_succeed(
-    overrides: dict[str, str],
+    overrides: dict[str, str | None],
     expected_rc: int,
     expected_error_label: str | None,
 ):
@@ -491,9 +509,15 @@ def test_ci_backend_aggregator_requires_every_backend_job_to_succeed(
         "CHECKS_RESULT": "success",
         "CORE_RESULT": "success",
         "EVAL_RESULT": "success",
-        "UPGRADE_RESULT": "success",
-        **overrides,
+        "UPGRADE_1_RESULT": "success",
+        "UPGRADE_2_RESULT": "success",
+        "UPGRADE_3_RESULT": "success",
     }
+    for key, value in overrides.items():
+        if value is None:
+            env.pop(key, None)
+        else:
+            env[key] = value
     result = subprocess.run(
         ["/bin/bash", "-c", script],
         env=env,
@@ -628,3 +652,110 @@ def test_run_ci_pytest_shards_partition_deterministically_and_writes_step_summar
     assert "1 failed" in fail_summary_text
     assert "exit 1" in fail_summary_text
     assert "test_boom" in fail_summary_text
+
+
+def test_run_ci_pytest_shards_ignore_collection_order_across_hash_seeds(tmp_path: Path):
+    order_a = ["t.py::test_b", "t.py::test_d", "t.py::test_a", "t.py::test_c"]
+    order_b = ["t.py::test_c", "t.py::test_b", "t.py::test_a", "t.py::test_d"]
+    pos_a = run_ci_pytest.select_shard_positions(order_a, 1, 2)
+    pos_b = run_ci_pytest.select_shard_positions(order_b, 1, 2)
+    assert [order_a[i] for i in pos_a] == ["t.py::test_a", "t.py::test_c"]
+    assert [order_b[i] for i in pos_b] == ["t.py::test_c", "t.py::test_a"]
+
+    sample = tmp_path / "test_set_parametrized_shards.py"
+    sample.write_text(
+        "import os\n"
+        "from pathlib import Path\n"
+        "import pytest\n\n"
+        "COLORS = list(\n"
+        '    {"red", "blue", "green", "yellow", "black", "white", "purple", "pink", "gray"}\n'
+        ")\n\n"
+        '@pytest.mark.parametrize("color", COLORS)\n'
+        "def test_color(color):\n"
+        '    log_path = os.environ.get("EXECUTION_ORDER_LOG")\n'
+        "    if log_path:\n"
+        '        with Path(log_path).open("a", encoding="utf-8") as handle:\n'
+        '            handle.write(f"{color}\\n")\n'
+        "    assert isinstance(color, str)\n",
+        encoding="utf-8",
+    )
+
+    def collect_with_seed(seed: str, *extra_args: str) -> list[str]:
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools" / "run_ci_pytest.py"),
+                *extra_args,
+                "--",
+                "--collect-only",
+                "-o",
+                "addopts=",
+                "-q",
+                str(sample),
+            ],
+            cwd=ROOT,
+            env={
+                **os.environ,
+                "PYTHONHASHSEED": seed,
+                "GITHUB_STEP_SUMMARY": str(tmp_path / f"collect-{seed}.md"),
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        assert res.returncode == 0, res.stderr or res.stdout
+        return [line.strip() for line in res.stdout.splitlines() if "::" in line]
+
+    seeds = ("1", "2", "3")
+    unsharded_by_seed = {seed: collect_with_seed(seed) for seed in seeds}
+    assert len({tuple(items) for items in unsharded_by_seed.values()}) >= 2
+    expected_all = unsharded_by_seed["1"]
+    assert len(expected_all) == 9
+    for seed in seeds:
+        assert set(unsharded_by_seed[seed]) == set(expected_all)
+
+    shard_lists = [
+        collect_with_seed(seed, "--shard-index", str(shard_idx), "--shard-count", "3")
+        for shard_idx, seed in enumerate(seeds, start=1)
+    ]
+    assert [len(items) for items in shard_lists] == [3, 3, 3]
+    for seed, shard_items in zip(seeds, shard_lists, strict=True):
+        selected_set = set(shard_items)
+        assert shard_items == [
+            nodeid for nodeid in unsharded_by_seed[seed] if nodeid in selected_set
+        ]
+
+    combined = [nodeid for items in shard_lists for nodeid in items]
+    assert len(combined) == len(expected_all)
+    assert len(set(combined)) == len(expected_all)
+    assert Counter(combined) == Counter(expected_all)
+
+    order_log = tmp_path / "executed-order.txt"
+    run_res = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "tools" / "run_ci_pytest.py"),
+            "--shard-index",
+            "1",
+            "--shard-count",
+            "3",
+            "--",
+            str(sample),
+        ],
+        cwd=ROOT,
+        env={
+            **os.environ,
+            "PYTHONHASHSEED": "1",
+            "EXECUTION_ORDER_LOG": str(order_log),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "run-summary.md"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert run_res.returncode == 0, run_res.stderr or run_res.stdout
+    executed_colors = order_log.read_text(encoding="utf-8").splitlines()
+    expected_colors = [nodeid.rsplit("[", maxsplit=1)[-1].rstrip("]") for nodeid in shard_lists[0]]
+    assert executed_colors == expected_colors
