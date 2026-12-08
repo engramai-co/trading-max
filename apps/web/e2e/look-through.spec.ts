@@ -423,16 +423,17 @@ test.describe("look-through 5,100 companies", () => {
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
 
-  test("overlapping searches expose only rows and counts for the latest input", async ({ page, context, browserName }) => {
+  test("overlapping searches expose only rows and counts for the latest input", async ({ page }) => {
+    test.setTimeout(60_000);
     await open(page, "en", undefined, largePositions);
     await page.getByRole("button", { name: "Show all 5,100", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Show in pages", exact: true })).toBeVisible();
     const search = page.getByRole("searchbox", { name: "Search underlying holdings" });
     const count = page.locator("[data-company-count]");
     await search.fill("L0");
     await expect(count).toHaveText("999 / 5,100");
     await expect(count).toBeVisible();
-    const protocol = browserName === "chromium" ? await context.newCDPSession(page) : null;
-    await protocol?.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    await expect(page.locator("[data-company-retired]")).toHaveCount(0, { timeout: 20_000 });
 
     const observation = await search.evaluateHandle((input: HTMLInputElement) => {
       const panel = input.closest('[role="tabpanel"]')!;
@@ -475,14 +476,45 @@ test.describe("look-through 5,100 companies", () => {
       };
     });
 
-    await search.fill("L4");
-    await search.fill("L2500");
-    await expect(page.getByRole("button", { name: /L2500/ })).toBeVisible();
-    await expect(count).toHaveText("1 / 5,100");
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const samples = await observation.evaluate(stop => stop());
-    await observation.dispose();
-    await protocol?.detach();
+    let samples: Array<{
+      source: string; search: string; ticker: string | null; count: string; announcement: string; covered: boolean;
+    }>;
+    try {
+      const overlap = await search.evaluate((input: HTMLInputElement) => {
+        const panel = input.closest('[role="tabpanel"]')!;
+        const results = panel.querySelector<HTMLElement>("[data-company-filter-key]")!;
+        const previousFilterKey = results.getAttribute("data-company-filter-key");
+        const inertBeforeFirst = results.inert;
+        const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        const typeQuery = (value: string) => {
+          setValue.call(input, value);
+          input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+        };
+        input.focus({ preventScroll: true });
+        typeQuery("L4");
+        const beforeSecond = {
+          inputValue: input.value,
+          inert: results.inert,
+          filterKey: results.getAttribute("data-company-filter-key"),
+        };
+        typeQuery("L2500");
+        return { previousFilterKey, inertBeforeFirst, beforeSecond };
+      });
+      expect(overlap.inertBeforeFirst).toBe(false);
+      expect(overlap.previousFilterKey).toBe(JSON.stringify(["l0", "all", "all", "all", "total"]));
+      expect(overlap.beforeSecond).toEqual({
+        inputValue: "L4",
+        inert: true,
+        filterKey: overlap.previousFilterKey,
+      });
+      const activeResult = page.locator("[data-company-result]:not([data-company-retired])");
+      await expect(activeResult.getByRole("button", { name: /L2500/ })).toBeVisible();
+      await expect(count).toHaveText("1 / 5,100");
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      samples = await observation.evaluate(stop => stop());
+    } finally {
+      await observation.dispose();
+    }
     for (const query of ["L4", "L2500"]) {
       expect(samples).toContainEqual({ source: "input", search: query, ticker: null, count: "", announcement: "", covered: true });
     }

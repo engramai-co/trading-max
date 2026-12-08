@@ -39,7 +39,22 @@ Open <http://127.0.0.1:3415>. Keep `--web-port`, `PORT` and `PORTFOLIO_BACKEND_U
 
 ## Playwright E2E suite
 
-Run from `apps/web` with `PLAYWRIGHT_BASE_URL=http://127.0.0.1:3415`. Without a reachable backend, ~70 specs fail environmentally. Read the summary's failed count (the tail lists failures, not skips).
+Run from the repository root with `PLAYWRIGHT_BASE_URL=http://127.0.0.1:3415`. Without a reachable backend, ~70 specs fail environmentally. Read the summary's failed count (the tail lists failures, not skips).
+
+On macOS, the WebKit half (`mobile` project, including native WebKit width and phone scroll checks) cannot run reliably while the screen is locked or the display is asleep. Keep the machine unlocked and wrap the run with `caffeinate -dimsu` to prevent system and display sleep:
+
+```bash
+caffeinate -dimsu env PLAYWRIGHT_BASE_URL=http://127.0.0.1:3415 \
+  npm --prefix apps/web run test:e2e
+```
+
+Millisecond performance threshold gates (`@perf`: 5,100-company 4× CPU look-through timing and 50k-point chart benchmarks) are skipped by default because background load or sleep invalidates wall-clock timings. Enable them on an unlocked, low-load machine with `TRADING_MAX_RUN_PERF_E2E=1` and `--workers=1` so the chart and large-table benchmarks do not contend for CPU:
+
+```bash
+caffeinate -dimsu env PLAYWRIGHT_BASE_URL=http://127.0.0.1:3415 \
+  TRADING_MAX_RUN_PERF_E2E=1 npm --prefix apps/web run test:e2e -- \
+  --project=desktop --grep @perf --workers=1
+```
 
 ## Resume, markers and refresh scopes
 

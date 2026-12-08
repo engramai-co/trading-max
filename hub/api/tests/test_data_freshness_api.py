@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import os
+import selectors
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from contextlib import ExitStack, suppress
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -32,6 +40,205 @@ from trading_max_api.watchlist import WatchlistStore
 FIXTURES = (
     Path(__file__).resolve().parents[3] / "hub" / "backend" / "tests" / "fixtures" / "calendars"
 )
+
+
+_BARRIER_READY_PREFIX = "__BARRIER_READY__:"
+_BARRIER_WATCHDOG_SECONDS = 120.0
+
+
+class _BarrierTimeoutError(TimeoutError):
+    pass
+
+
+class _BarrierProcess:
+    def __init__(
+        self,
+        args: list[str],
+        cwd: Path,
+        *,
+        label: str = "worker",
+        deadline: float | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+        on_output_line: Callable[[str, str], None] | None = None,
+    ) -> None:
+        self.label = label
+        self._monotonic = monotonic
+        self._on_output_line = on_output_line
+        self._deadline = monotonic() + _BARRIER_WATCHDOG_SECONDS if deadline is None else deadline
+        self.proc = subprocess.Popen(
+            args,
+            cwd=str(cwd),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=0,
+        )
+        self._buffer = bytearray()
+        self._captured: list[str] = []
+
+    def captured_output(self) -> str:
+        tail = self._buffer.decode("utf-8", errors="replace") if self._buffer else ""
+        return "".join(self._captured) + tail
+
+    def _drain_available(self) -> None:
+        if self.proc.stdout is None or self.proc.stdout.closed:
+            return
+        fd = self.proc.stdout.fileno()
+        with selectors.DefaultSelector() as sel:
+            sel.register(fd, selectors.EVENT_READ)
+            for _ in range(64):
+                if not sel.select(timeout=0):
+                    break
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                self._buffer.extend(chunk)
+        if self._buffer:
+            self._captured.append(self._buffer.decode("utf-8", errors="replace"))
+            self._buffer.clear()
+
+    def _consume_lines(self, *, stop_on_ready: bool) -> tuple[bool, dict]:
+        while True:
+            newline = self._buffer.find(b"\n")
+            if newline == -1:
+                return False, {}
+            raw_line = bytes(self._buffer[: newline + 1])
+            del self._buffer[: newline + 1]
+            line = raw_line.decode("utf-8", errors="replace")
+            if stop_on_ready and line.startswith(_BARRIER_READY_PREFIX):
+                payload = line[len(_BARRIER_READY_PREFIX) :].strip()
+                return True, json.loads(payload) if payload else {}
+            self._captured.append(line)
+            if self._on_output_line is not None:
+                self._on_output_line(self.label, line)
+
+    def _read_until(self, *, phase: str, stop_on_ready: bool) -> dict | None:
+        assert self.proc.stdout is not None
+        fd = self.proc.stdout.fileno()
+        with selectors.DefaultSelector() as sel:
+            sel.register(fd, selectors.EVENT_READ)
+            while True:
+                found, payload = self._consume_lines(stop_on_ready=stop_on_ready)
+                if found:
+                    return payload
+                remaining = self._deadline - self._monotonic()
+                if remaining <= 0:
+                    raise _BarrierTimeoutError(f"{self.label} timed out while {phase}")
+                events = sel.select(timeout=min(remaining, 0.5))
+                if not events:
+                    continue
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    if self._buffer:
+                        tail = self._buffer.decode("utf-8", errors="replace")
+                        self._buffer.clear()
+                        if stop_on_ready and tail.startswith(_BARRIER_READY_PREFIX):
+                            payload_text = tail[len(_BARRIER_READY_PREFIX) :].strip()
+                            return json.loads(payload_text) if payload_text else {}
+                        self._captured.append(tail)
+                        if self._on_output_line is not None:
+                            self._on_output_line(self.label, tail)
+                    return None
+                self._buffer.extend(chunk)
+
+    def _wait_for_exit(self, *, phase: str) -> None:
+        remaining = max(0.0, self._deadline - self._monotonic())
+        try:
+            self.proc.wait(timeout=remaining)
+        except subprocess.TimeoutExpired:
+            raise _BarrierTimeoutError(f"{self.label} timed out while {phase}") from None
+
+    def wait_until_ready(self) -> dict:
+        payload = self._read_until(phase="waiting for barrier", stop_on_ready=True)
+        if payload is not None:
+            return payload
+        self._wait_for_exit(phase="exiting before barrier")
+        raise AssertionError(
+            f"{self.label} exited ({self.proc.returncode}) before reaching barrier:\n"
+            f"{self.captured_output()}"
+        )
+
+    def release_and_wait(self) -> None:
+        assert self.proc.stdin is not None
+        if not self.proc.stdin.closed:
+            try:
+                with suppress(BrokenPipeError):
+                    self.proc.stdin.write(b"go\n")
+                    self.proc.stdin.flush()
+            finally:
+                with suppress(BrokenPipeError):
+                    self.proc.stdin.close()
+        self._read_until(phase="finishing after release", stop_on_ready=False)
+        self._wait_for_exit(phase="exiting after release")
+        if self.proc.returncode != 0:
+            raise AssertionError(
+                f"{self.label} failed ({self.proc.returncode}):\n{self.captured_output()}"
+            )
+
+    def close(self, *, drain: bool = False) -> None:
+        if self.proc.stdin is not None and not self.proc.stdin.closed:
+            with suppress(BrokenPipeError):
+                self.proc.stdin.close()
+        if drain:
+            self._drain_available()
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+        if drain:
+            self._drain_available()
+        if self.proc.stdout is not None and not self.proc.stdout.closed:
+            self.proc.stdout.close()
+
+
+def _run_barrier_pair(
+    first_args: list[str],
+    second_args: list[str],
+    *,
+    cwd: Path,
+    reverse: bool = False,
+    watchdog_seconds: float = _BARRIER_WATCHDOG_SECONDS,
+    monotonic: Callable[[], float] = time.monotonic,
+    on_output_line: Callable[[str, str], None] | None = None,
+) -> tuple[dict, dict]:
+    deadline = monotonic() + watchdog_seconds
+    with ExitStack() as stack:
+        p1 = _BarrierProcess(
+            first_args,
+            cwd=cwd,
+            label="worker-1",
+            deadline=deadline,
+            monotonic=monotonic,
+            on_output_line=on_output_line,
+        )
+        stack.callback(p1.close)
+        p2 = _BarrierProcess(
+            second_args,
+            cwd=cwd,
+            label="worker-2",
+            deadline=deadline,
+            monotonic=monotonic,
+            on_output_line=on_output_line,
+        )
+        stack.callback(p2.close)
+        try:
+            ready_1 = p1.wait_until_ready()
+            ready_2 = p2.wait_until_ready()
+            order = (p2, p1) if reverse else (p1, p2)
+            for proc in order:
+                proc.release_and_wait()
+            return ready_1, ready_2
+        except _BarrierTimeoutError as exc:
+            p1.close(drain=True)
+            p2.close(drain=True)
+            raise AssertionError(
+                f"{exc} (watchdog={watchdog_seconds:.1f}s)\n"
+                f"--- worker-1 (rc={p1.proc.returncode}) ---\n{p1.captured_output()}\n"
+                f"--- worker-2 (rc={p2.proc.returncode}) ---\n{p2.captured_output()}"
+            ) from None
 
 
 class MutableClock:
@@ -2015,7 +2222,7 @@ def test_concurrent_background_and_manual_alert_refresh_preserve_newest_quote_an
             try:
                 if my_call == 1:
                     started.set()
-                    release.wait(timeout=5)
+                    release.wait(timeout=30)
                     return {
                         "US1": {
                             "price": 170.0,
@@ -2031,7 +2238,7 @@ def test_concurrent_background_and_manual_alert_refresh_preserve_newest_quote_an
                 with counter_lock:
                     in_flight -= 1
 
-    live_single = LiveAlertStore(tmp_path / "single")
+    live_single = LiveAlertStore(tmp_path / "single", now=clock)
     monitor = AlertMonitor(
         store,  # type: ignore[arg-type]
         research,  # type: ignore[arg-type]
@@ -2043,27 +2250,31 @@ def test_concurrent_background_and_manual_alert_refresh_preserve_newest_quote_an
     t1 = threading.Thread(target=monitor.run_once)
     t2 = threading.Thread(target=lambda: monitor.run_once(force=True))
     t1.start()
-    assert started.wait(timeout=5)
-    t2.start()
-    release.set()
-    t1.join(timeout=5)
-    t2.join(timeout=5)
+    try:
+        assert started.wait(timeout=30)
+        t2.start()
+    finally:
+        release.set()
+    t1.join(timeout=30)
+    t2.join(timeout=30)
+    assert not t1.is_alive()
+    assert not t2.is_alive()
     assert max_in_flight == 1
     persisted_single = live_single.load()
     assert persisted_single["quotes"]["US1"]["price"] == 185.0
     assert persisted_single["lastSuccessAt"] == "2026-08-03T15:02:00+00:00"
 
-    shared_live = LiveAlertStore(tmp_path / "shared")
+    old_clock = MutableClock(datetime(2026, 8, 3, 15, 0, tzinfo=UTC))
+    shared_live = LiveAlertStore(tmp_path / "shared", now=old_clock)
     slow_entered = threading.Event()
     slow_release = threading.Event()
 
     class SlowOldProvider:
         def fetch(self, _tickers):
             slow_entered.set()
-            slow_release.wait(timeout=5)
+            slow_release.wait(timeout=30)
             return {}
 
-    old_clock = MutableClock(datetime(2026, 8, 3, 15, 0, tzinfo=UTC))
     old_monitor = AlertMonitor(
         store,  # type: ignore[arg-type]
         research,  # type: ignore[arg-type]
@@ -2086,11 +2297,14 @@ def test_concurrent_background_and_manual_alert_refresh_preserve_newest_quote_an
     )
     slow_thread = threading.Thread(target=old_monitor.run_once)
     slow_thread.start()
-    assert slow_entered.wait(timeout=5)
-    new_monitor.run_once(force=True)
-    old_clock.current = datetime(2026, 8, 3, 15, 3, tzinfo=UTC)
-    slow_release.set()
-    slow_thread.join(timeout=5)
+    try:
+        assert slow_entered.wait(timeout=30)
+        new_monitor.run_once(force=True)
+        old_clock.current = datetime(2026, 8, 3, 15, 3, tzinfo=UTC)
+    finally:
+        slow_release.set()
+    slow_thread.join(timeout=30)
+    assert not slow_thread.is_alive()
 
     final = shared_live.load()
     assert final["quotes"]["US1"]["price"] == 192.0
@@ -2697,7 +2911,7 @@ def test_corrupt_single_ticker_pin_listing_does_not_kill_alert_monitor_thread(
         artifacts=[],
     )
     store = SimpleNamespace(latest_manifest=lambda: manifest)
-    live = LiveAlertStore(tmp_path)
+    live = LiveAlertStore(tmp_path, now=lambda: now)
 
     faults = {"bad_pin": True, "cycle_boom": False}
     cycle_events = [threading.Event(), threading.Event(), threading.Event()]
@@ -2785,13 +2999,22 @@ def test_corrupt_single_ticker_pin_listing_does_not_kill_alert_monitor_thread(
         return result
 
     live.merge_save = _signaling_merge_save  # type: ignore[method-assign]
+    error_saved = threading.Event()
+    orig_save = live.save
+
+    def _signaling_save(state):
+        orig_save(state)
+        if state.get("lastError") == "alert_cycle_failed":
+            error_saved.set()
+
+    live.save = _signaling_save  # type: ignore[method-assign]
 
     monitor.start()
     try:
         assert monitor._thread is not None
         worker_ident = monitor._thread.ident
 
-        assert cycle_events[0].wait(timeout=5.0)
+        assert cycle_events[0].wait(timeout=30.0)
         assert monitor._thread.is_alive()
         s1 = live.load()
         assert s1["phase"] == "partial"
@@ -2817,10 +3040,8 @@ def test_corrupt_single_ticker_pin_listing_does_not_kill_alert_monitor_thread(
 
         faults["cycle_boom"] = True
         monitor._wake.set()
-        assert cycle_events[1].wait(timeout=5.0)
-        deadline = datetime.now(UTC) + timedelta(seconds=3)
-        while datetime.now(UTC) < deadline and live.load().get("lastError") != "alert_cycle_failed":
-            threading.Event().wait(0.02)
+        assert cycle_events[1].wait(timeout=30.0)
+        assert error_saved.wait(timeout=30.0)
         assert monitor._thread.is_alive()
         assert monitor._thread.ident == worker_ident
         s2 = live.load()
@@ -2830,7 +3051,7 @@ def test_corrupt_single_ticker_pin_listing_does_not_kill_alert_monitor_thread(
 
         faults["bad_pin"] = False
         monitor._wake.set()
-        assert cycle_events[2].wait(timeout=5.0)
+        assert cycle_events[2].wait(timeout=30.0)
         assert monitor._thread.is_alive()
         assert monitor._thread.ident == worker_ident
         s3 = live.load()
@@ -2862,7 +3083,7 @@ def test_xses_after_year_boundary_is_unknown_in_monitor_and_freshness(tmp_path: 
         artifacts=[],
     )
     store = SimpleNamespace(latest_manifest=lambda: manifest)
-    live = LiveAlertStore(tmp_path)
+    live = LiveAlertStore(tmp_path, now=lambda: jan_2027)
     quotes = SequencedQuotes([{}])
     research = SimpleNamespace(
         instruments=lambda _m: [
@@ -4063,35 +4284,34 @@ def test_warm_content_hash_caches_detect_post_read_corruption_deletion_and_recov
 def test_cross_process_interleaved_commits_never_roll_back_newer_quote_as_of(
     tmp_path: Path,
 ) -> None:
-    import json
-    import subprocess
-    import sys
-    import time
-
     repo_root = Path(__file__).resolve().parents[3]
-    worker_code = """
-import json, sys, time
+    ts_1600 = "2026-08-03T16:00:00+00:00"
+    ts_1601 = "2026-08-03T16:01:00+00:00"
+    ts_1602 = "2026-08-03T16:02:00+00:00"
+    ts_1603 = "2026-08-03T16:03:00+00:00"
+    ts_1605 = "2026-08-03T16:05:00+00:00"
+
+    worker_code = f"""
+import json, sys
+from datetime import datetime
 from pathlib import Path
 from trading_max_api.alert_monitor import LiveAlertStore
 
 data_root = Path(sys.argv[1])
-ready_file = Path(sys.argv[2])
-go_file = Path(sys.argv[3])
-payload = json.loads(sys.argv[4])
+now_dt = datetime.fromisoformat(sys.argv[2])
+payload = json.loads(sys.argv[3])
 
-store = LiveAlertStore(data_root)
+store = LiveAlertStore(data_root, now=lambda: now_dt)
 _initial = store.load()
-ready_file.write_text("ready", encoding="utf-8")
-deadline = time.monotonic() + 10.0
-while not go_file.exists():
-    if time.monotonic() > deadline:
-        raise TimeoutError("timed out waiting for barrier")
-    time.sleep(0.01)
+print({_BARRIER_READY_PREFIX!r} + "{{}}", flush=True)
+if sys.stdin.readline().strip() != "go":
+    raise SystemExit(0)
 store.merge_save(payload)
 """
 
     def _run_pair(run_dir: Path, first_payload: dict, second_payload: dict) -> dict:
-        store = LiveAlertStore(run_dir)
+        fixed_now = datetime.fromisoformat(ts_1605)
+        store = LiveAlertStore(run_dir, now=lambda: fixed_now)
         store.save(
             {
                 "schemaVersion": 2,
@@ -4101,61 +4321,26 @@ store.merge_save(payload)
                 "tickerStates": {},
             }
         )
-        r1, g1 = run_dir / "r1", run_dir / "g1"
-        r2, g2 = run_dir / "r2", run_dir / "g2"
-        p1 = subprocess.Popen(
+        _run_barrier_pair(
             [
                 sys.executable,
                 "-c",
                 worker_code,
                 str(run_dir),
-                str(r1),
-                str(g1),
+                ts_1605,
                 json.dumps(first_payload),
             ],
-            cwd=str(repo_root),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        p2 = subprocess.Popen(
             [
                 sys.executable,
                 "-c",
                 worker_code,
                 str(run_dir),
-                str(r2),
-                str(g2),
+                ts_1605,
                 json.dumps(second_payload),
             ],
-            cwd=str(repo_root),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
+            cwd=repo_root,
         )
-        try:
-            deadline = datetime.now(UTC) + timedelta(seconds=10)
-            while not (r1.exists() and r2.exists()):
-                assert datetime.now(UTC) < deadline, "subprocess failed to reach initial load"
-                time.sleep(0.01)
-            g1.write_text("go", encoding="utf-8")
-            out1, err1 = p1.communicate(timeout=10)
-            assert p1.returncode == 0, f"p1 failed: {out1}\n{err1}"
-            g2.write_text("go", encoding="utf-8")
-            out2, err2 = p2.communicate(timeout=10)
-            assert p2.returncode == 0, f"p2 failed: {out2}\n{err2}"
-        finally:
-            for proc in (p1, p2):
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait(timeout=5)
         return store.load()
-
-    ts_1600 = "2026-08-03T16:00:00+00:00"
-    ts_1601 = "2026-08-03T16:01:00+00:00"
-    ts_1602 = "2026-08-03T16:02:00+00:00"
-    ts_1603 = "2026-08-03T16:03:00+00:00"
-    ts_1605 = "2026-08-03T16:05:00+00:00"
 
     round_1600_fresh_1603 = {
         "schemaVersion": 2,
@@ -4464,17 +4649,13 @@ def test_cross_snapshot_merge_reevaluates_live_alerts_for_liquidation_and_suppor
     tmp_path: Path,
     seed_watchlist,
 ) -> None:
-    import json
-    import subprocess
-    import sys
-    import time
-
     repo_root = Path(__file__).resolve().parents[3]
     ts_1600 = "2026-08-03T16:00:00+00:00"
     ts_1601 = "2026-08-03T16:01:00+00:00"
     ts_1602 = "2026-08-03T16:02:00+00:00"
     ts_1603 = "2026-08-03T16:03:00+00:00"
     ts_1605 = "2026-08-03T16:05:00+00:00"
+    fixed_now = datetime.fromisoformat(ts_1605)
 
     def _publish_be_snapshot(
         store: ArtifactStore,
@@ -4564,8 +4745,8 @@ def test_cross_snapshot_merge_reevaluates_live_alerts_for_liquidation_and_suppor
         )
         return published.manifest.run_id
 
-    monitor_worker = """
-import json, sys, time
+    monitor_worker = f"""
+import json, sys
 from datetime import datetime
 from pathlib import Path
 from trading_max_api.alert_monitor import AlertMonitor, LiveAlertStore
@@ -4575,8 +4756,6 @@ from trading_max_api.watchlist import WatchlistStore
 
 cfg = json.loads(sys.argv[1])
 data_root = Path(cfg["data_root"])
-ready_file = Path(cfg["ready_file"])
-go_file = Path(cfg["go_file"])
 pinned_run_id = cfg["run_id"]
 start_dt = datetime.fromisoformat(cfg["start_iso"])
 end_dt = datetime.fromisoformat(cfg["end_iso"])
@@ -4602,31 +4781,26 @@ ledger = ResearchLedger(store, watchlist, live)
 class _SingleQuote:
     def fetch(self, tickers):
         clock.current = end_dt
-        return {
-            "BE": {
+        return {{
+            "BE": {{
                 "price": quote_price,
                 "currency": "USD",
                 "ticker": "BE",
                 "asOf": quote_as_of,
-            }
-        }
+            }}
+        }}
 
 orig_merge_save = live.merge_save
 def _barrier_merge_save(candidate, **kwargs):
-    ready_file.write_text(
-        json.dumps(
-            {
-                "alerts": sorted(candidate.get("alerts") or {}),
-                "held": candidate.get("tickerStates", {}).get("BE", {}).get("held"),
-            }
-        ),
-        encoding="utf-8",
+    ready_payload = json.dumps(
+        {{
+            "alerts": sorted(candidate.get("alerts") or {{}}),
+            "held": candidate.get("tickerStates", {{}}).get("BE", {{}}).get("held"),
+        }}
     )
-    deadline = time.monotonic() + 10.0
-    while not go_file.exists():
-        if time.monotonic() > deadline:
-            raise TimeoutError("timed out waiting for commit barrier")
-        time.sleep(0.01)
+    print({_BARRIER_READY_PREFIX!r} + ready_payload, flush=True)
+    if sys.stdin.readline().strip() != "go":
+        raise SystemExit(0)
     return orig_merge_save(candidate, **kwargs)
 
 live.merge_save = _barrier_merge_save
@@ -4652,7 +4826,7 @@ monitor.run_once()
         run2_id = _publish_be_snapshot(
             store, held=r2_held, support20=r2_support, fetched_at="2026-08-03T16:00:30Z"
         )
-        live = LiveAlertStore(run_dir)
+        live = LiveAlertStore(run_dir, now=lambda: fixed_now)
         live.save(
             {
                 "schemaVersion": 2,
@@ -4662,12 +4836,8 @@ monitor.run_once()
                 "tickerStates": {},
             }
         )
-        r1_ready, r1_go = run_dir / "r1.ready", run_dir / "r1.go"
-        r2_ready, r2_go = run_dir / "r2.ready", run_dir / "r2.go"
         cfg1 = {
             "data_root": str(run_dir),
-            "ready_file": str(r1_ready),
-            "go_file": str(r1_go),
             "run_id": run1_id,
             "start_iso": ts_1600,
             "end_iso": ts_1603,
@@ -4676,45 +4846,18 @@ monitor.run_once()
         }
         cfg2 = {
             "data_root": str(run_dir),
-            "ready_file": str(r2_ready),
-            "go_file": str(r2_go),
             "run_id": run2_id,
             "start_iso": ts_1601,
             "end_iso": ts_1605,
             "price": 190.0,
             "as_of": ts_1602,
         }
-        p1 = subprocess.Popen(
+        r1_cand, r2_cand = _run_barrier_pair(
             [sys.executable, "-c", monitor_worker, json.dumps(cfg1)],
-            cwd=str(repo_root),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        p2 = subprocess.Popen(
             [sys.executable, "-c", monitor_worker, json.dumps(cfg2)],
-            cwd=str(repo_root),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
+            cwd=repo_root,
+            reverse=not first_is_r1,
         )
-        try:
-            deadline = datetime.now(UTC) + timedelta(seconds=10)
-            while not (r1_ready.exists() and r2_ready.exists()):
-                assert datetime.now(UTC) < deadline, "subprocess failed to reach commit barrier"
-                time.sleep(0.01)
-            r1_cand = json.loads(r1_ready.read_text(encoding="utf-8"))
-            r2_cand = json.loads(r2_ready.read_text(encoding="utf-8"))
-            order = [(p1, r1_go), (p2, r2_go)] if first_is_r1 else [(p2, r2_go), (p1, r1_go)]
-            for proc, go_path in order:
-                go_path.write_text("go", encoding="utf-8")
-                out, err = proc.communicate(timeout=10)
-                assert proc.returncode == 0, f"worker failed: {out}\n{err}"
-        finally:
-            for proc in (p1, p2):
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait(timeout=5)
         return live.load(), run1_id, run2_id, r1_cand, r2_cand
 
     for label, first_is_r1 in (("forward", True), ("reverse", False)):
@@ -4848,23 +4991,20 @@ monitor.run_once()
             "lastSeenAt": ts_1603,
         }
     }
-    raw_worker = """
-import json, sys, time
+    raw_worker = f"""
+import json, sys
+from datetime import datetime
 from pathlib import Path
 from trading_max_api.alert_monitor import LiveAlertStore
 
 data_root = Path(sys.argv[1])
-ready_file = Path(sys.argv[2])
-go_file = Path(sys.argv[3])
-payload = json.loads(sys.argv[4])
-store = LiveAlertStore(data_root)
+now_dt = datetime.fromisoformat(sys.argv[2])
+payload = json.loads(sys.argv[3])
+store = LiveAlertStore(data_root, now=lambda: now_dt)
 _ = store.load()
-ready_file.write_text("ready", encoding="utf-8")
-deadline = time.monotonic() + 10.0
-while not go_file.exists():
-    if time.monotonic() > deadline:
-        raise TimeoutError("timed out waiting for barrier")
-    time.sleep(0.01)
+print({_BARRIER_READY_PREFIX!r} + "{{}}", flush=True)
+if sys.stdin.readline().strip() != "go":
+    raise SystemExit(0)
 store.merge_save(payload)
 """
     raw_r1 = _payload(
@@ -4887,7 +5027,7 @@ store.merge_save(payload)
     )
     for label, pair in (("forward", (raw_r1, raw_r2)), ("reverse", (raw_r2, raw_r1))):
         run_dir = tmp_path / f"raw-{label}"
-        store = LiveAlertStore(run_dir)
+        store = LiveAlertStore(run_dir, now=lambda: fixed_now)
         store.save(
             {
                 "schemaVersion": 2,
@@ -4897,52 +5037,25 @@ store.merge_save(payload)
                 "tickerStates": {},
             }
         )
-        r1f, g1f = run_dir / "r1", run_dir / "g1"
-        r2f, g2f = run_dir / "r2", run_dir / "g2"
-        p1 = subprocess.Popen(
+        _run_barrier_pair(
             [
                 sys.executable,
                 "-c",
                 raw_worker,
                 str(run_dir),
-                str(r1f),
-                str(g1f),
+                ts_1605,
                 json.dumps(pair[0]),
             ],
-            cwd=str(repo_root),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        p2 = subprocess.Popen(
             [
                 sys.executable,
                 "-c",
                 raw_worker,
                 str(run_dir),
-                str(r2f),
-                str(g2f),
+                ts_1605,
                 json.dumps(pair[1]),
             ],
-            cwd=str(repo_root),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
+            cwd=repo_root,
         )
-        try:
-            deadline = datetime.now(UTC) + timedelta(seconds=10)
-            while not (r1f.exists() and r2f.exists()):
-                assert datetime.now(UTC) < deadline
-                time.sleep(0.01)
-            for proc, gpath in ((p1, g1f), (p2, g2f)):
-                gpath.write_text("go", encoding="utf-8")
-                out, err = proc.communicate(timeout=10)
-                assert proc.returncode == 0, f"{label} raw worker failed: {out}\n{err}"
-        finally:
-            for proc in (p1, p2):
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait(timeout=5)
         merged = store.load()
         assert merged["snapshotRunId"] == "run-2", label
         assert merged["quotes"]["BE"]["asOf"] == ts_1603, label
@@ -4982,7 +5095,8 @@ store.merge_save(payload)
             as_of=ts_1602,
             alerts={},
         )
-        live_a, live_b = LiveAlertStore(run_dir), LiveAlertStore(run_dir)
+        live_a = LiveAlertStore(run_dir, now=lambda: fixed_now)
+        live_b = LiveAlertStore(run_dir, now=lambda: fixed_now)
         first_p, second_p = (d_r1, d_r2) if first_is_r1 else (d_r2, d_r1)
         live_a.merge_save(first_p)
         merged = live_b.merge_save(second_p)
@@ -5007,7 +5121,8 @@ store.merge_save(payload)
     )
     for label, pair in (("forward", (raw_r1, cd_r2)), ("reverse", (cd_r2, raw_r1))):
         run_dir = tmp_path / f"cooldown-{label}"
-        live_a, live_b = LiveAlertStore(run_dir), LiveAlertStore(run_dir)
+        live_a = LiveAlertStore(run_dir, now=lambda: fixed_now)
+        live_b = LiveAlertStore(run_dir, now=lambda: fixed_now)
         live_a.merge_save(pair[0])
         merged = live_b.merge_save(pair[1])
         assert merged["snapshotRunId"] == "run-2", label
@@ -5015,3 +5130,117 @@ store.merge_save(payload)
         assert merged["tickerStates"]["BE"]["held"] is False, label
         assert "BE:position:support-breach" not in merged["alerts"], label
         assert merged["activeAlertCount"] == 0, label
+
+
+def test_barrier_process_watchdog_terminates_hung_workers_and_reports_output(
+    tmp_path: Path,
+) -> None:
+    import pytest
+
+    class _OffsetMonotonic:
+        def __init__(self) -> None:
+            self.offset = 0.0
+
+        def __call__(self) -> float:
+            return time.monotonic() + self.offset
+
+        def advance(self, seconds: float) -> None:
+            self.offset += seconds
+
+    hang_before_ready = (
+        "import sys, threading\n"
+        "print('worker-hung-before-barrier', flush=True)\n"
+        "threading.Event().wait()\n"
+    )
+    ready_then_hang = (
+        "import sys, threading\n"
+        f"print({_BARRIER_READY_PREFIX!r} + '{{}}', flush=True)\n"
+        "if sys.stdin.readline().strip() != 'go':\n"
+        "    raise SystemExit(0)\n"
+        "print('worker-hung-after-release', flush=True)\n"
+        "threading.Event().wait()\n"
+    )
+    ok_worker = (
+        "import sys\n"
+        f"print({_BARRIER_READY_PREFIX!r} + '{{}}', flush=True)\n"
+        "sys.stdin.readline()\n"
+        "print('worker-ok-finished', flush=True)\n"
+    )
+
+    pre_clock = _OffsetMonotonic()
+    pre_triggered = False
+
+    def trigger_pre_timeout(label: str, line: str) -> None:
+        nonlocal pre_triggered
+        if label == "worker-1" and "worker-hung-before-barrier" in line:
+            pre_triggered = True
+            pre_clock.advance(_BARRIER_WATCHDOG_SECONDS + 1.0)
+
+    with pytest.raises(AssertionError) as pre_exc:
+        _run_barrier_pair(
+            [sys.executable, "-c", hang_before_ready],
+            [sys.executable, "-c", ok_worker],
+            cwd=tmp_path,
+            monotonic=pre_clock,
+            on_output_line=trigger_pre_timeout,
+        )
+    pre_msg = str(pre_exc.value)
+    assert pre_triggered is True
+    assert f"watchdog={_BARRIER_WATCHDOG_SECONDS:.1f}s" in pre_msg
+    assert "timed out while waiting for barrier" in pre_msg
+    assert "worker-hung-before-barrier" in pre_msg
+    assert "rc=None" not in pre_msg
+
+    post_clock = _OffsetMonotonic()
+    post_triggered = False
+
+    def trigger_post_timeout(label: str, line: str) -> None:
+        nonlocal post_triggered
+        if label == "worker-1" and "worker-hung-after-release" in line:
+            post_triggered = True
+            post_clock.advance(_BARRIER_WATCHDOG_SECONDS + 1.0)
+
+    with pytest.raises(AssertionError) as post_exc:
+        _run_barrier_pair(
+            [sys.executable, "-c", ready_then_hang],
+            [sys.executable, "-c", ok_worker],
+            cwd=tmp_path,
+            monotonic=post_clock,
+            on_output_line=trigger_post_timeout,
+        )
+    post_msg = str(post_exc.value)
+    assert post_triggered is True
+    assert f"watchdog={_BARRIER_WATCHDOG_SECONDS:.1f}s" in post_msg
+    assert "timed out while finishing after release" in post_msg
+    assert "worker-hung-after-release" in post_msg
+    assert "rc=None" not in post_msg
+
+
+def test_barrier_pair_terminates_first_worker_when_second_spawn_fails(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import pytest
+
+    spawned: list[subprocess.Popen[bytes]] = []
+    real_popen = subprocess.Popen
+
+    def tracking_popen(*args, **kwargs):
+        proc = real_popen(*args, **kwargs)
+        spawned.append(proc)
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", tracking_popen)
+    hang_worker = "import threading\nthreading.Event().wait()\n"
+
+    with pytest.raises(FileNotFoundError):
+        _run_barrier_pair(
+            [sys.executable, "-c", hang_worker],
+            [str(tmp_path / "missing-worker")],
+            cwd=tmp_path,
+        )
+
+    assert len(spawned) == 1
+    assert spawned[0].poll() is not None
+    assert spawned[0].stdin is None or spawned[0].stdin.closed
+    assert spawned[0].stdout is None or spawned[0].stdout.closed

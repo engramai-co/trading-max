@@ -40,15 +40,81 @@ if GIT is None:  # pragma: no cover - Git is a repository test prerequisite.
     raise RuntimeError("git executable is required")
 
 
+_ISOLATED_GIT_CONFIG_ARGS: tuple[str, ...] = (
+    "-c",
+    "init.templateDir=",
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "maintenance.auto=false",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "tag.gpgsign=false",
+    "-c",
+    f"core.excludesFile={os.devnull}",
+    "-c",
+    f"core.attributesFile={os.devnull}",
+)
+
+
+def _isolated_git_env(
+    base_env: dict[str, str] | os._Environ[str] | None = None,
+    *,
+    home: Path | None = None,
+) -> dict[str, str]:
+    source = os.environ if base_env is None else base_env
+    env = {k: v for k, v in source.items() if not k.startswith("GIT_")}
+    if home is not None:
+        env["HOME"] = str(home)
+        env["XDG_CONFIG_HOME"] = str(home / ".config")
+    else:
+        env.pop("XDG_CONFIG_HOME", None)
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_ATTR_NOSYSTEM"] = "1"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return env
+
+
 def _git(*arguments: str, cwd: Path) -> str:
-    return subprocess.run(
-        [GIT, *arguments],
+    result = subprocess.run(
+        [GIT, *_ISOLATED_GIT_CONFIG_ARGS, *arguments],
         cwd=cwd,
-        check=True,
+        env=_isolated_git_env(),
+        check=False,
         capture_output=True,
         text=True,
-        timeout=30,
-    ).stdout.strip()
+        timeout=60,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"git {' '.join(arguments)} failed in {cwd} with exit code {result.returncode}:\n"
+            f"{result.stdout}{result.stderr}"
+        )
+    return result.stdout.strip()
+
+
+def _configure_isolated_repo(repo: Path) -> None:
+    info_dir = repo / ".git" / "info"
+    info_dir.mkdir(parents=True, exist_ok=True)
+    exclude = info_dir / "exclude"
+    if not exclude.exists():
+        exclude.write_text("", encoding="utf-8")
+    for key, value in (
+        ("user.name", "CI"),
+        ("user.email", "ci@example.invalid"),
+        ("gc.auto", "0"),
+        ("maintenance.auto", "false"),
+        ("core.fsmonitor", "false"),
+        ("commit.gpgsign", "false"),
+        ("tag.gpgsign", "false"),
+        ("core.excludesFile", os.devnull),
+        ("core.attributesFile", os.devnull),
+    ):
+        _git("config", key, value, cwd=repo)
 
 
 def _free_ports(count: int = 2) -> list[int]:
@@ -712,8 +778,9 @@ _LEGACY_CHECKOUT_FILE_MAP: tuple[tuple[str, str], ...] = (
 
 
 def _copy_legacy_checkout_sources(checkout: Path) -> None:
+    ignore = shutil.ignore_patterns("__pycache__", "*.py[cod]", ".DS_Store", "node_modules")
     for src_rel, dest_rel in _LEGACY_CHECKOUT_TREE_MAP:
-        shutil.copytree(ROOT / src_rel, checkout / dest_rel)
+        shutil.copytree(ROOT / src_rel, checkout / dest_rel, ignore=ignore)
     for src_rel, dest_rel in _LEGACY_CHECKOUT_FILE_MAP:
         dest = checkout / dest_rel
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -728,9 +795,8 @@ def _create_synthetic_checkout(tmp_path: Path, *, dir_name: str = "checkout with
 
     _configure_synthetic_venv(checkout, [checkout / "backend" / "src", checkout])
 
-    _git("init", "-b", "main", cwd=checkout)
-    _git("config", "user.name", "CI", cwd=checkout)
-    _git("config", "user.email", "ci@example.invalid", cwd=checkout)
+    _git("init", "--template=", "-b", "main", cwd=checkout)
+    _configure_isolated_repo(checkout)
     (checkout / "VERSION").write_text("1.97.16\n", encoding="utf-8")
     _set_package_version(checkout, "1.97.16")
     _git("add", ".", cwd=checkout)
@@ -1036,8 +1102,7 @@ def upgrade_env(tmp_path: Path, research_root: Path, monkeypatch: pytest.MonkeyP
     )
 
     env = {
-        **os.environ,
-        "HOME": str(home),
+        **_isolated_git_env(home=home),
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "TRADING_MAX_STATE_ROOT": str(state_root),
         "TRADING_MAX_LAUNCHCTL": str(launchctl),
@@ -5401,10 +5466,7 @@ def test_r4_p2_2_linux_foreground_upgrade_never_calls_launchctl(upgrade_env: dic
 
     cj_path = checkout / ".git/trading-max-upgrade-journal.json"
     sj_path = state_root / "runtime/upgrade-journal.json"
-    git_bin = shutil.which("git") or "/usr/bin/git"
-    head_sha = subprocess.check_output(
-        [git_bin, "-C", str(checkout), "rev-parse", "HEAD"], text=True
-    ).strip()
+    head_sha = _git("rev-parse", "HEAD", cwd=checkout)
     svc_journal = {
         "transaction_id": "linux-svc-probe",
         "phase": "building",
@@ -5434,12 +5496,13 @@ def _create_hub_layout_tags(checkout: Path, bin_dir: Path, env: dict[str, str]) 
     """Add synthetic hub/ layout release tags using git mv and -m trading_max_api entry points."""
     orig_head = _git("rev-parse", "HEAD", cwd=checkout)
     branch_probe = subprocess.run(
-        [GIT, "symbolic-ref", "--quiet", "--short", "HEAD"],
+        [GIT, *_ISOLATED_GIT_CONFIG_ARGS, "symbolic-ref", "--quiet", "--short", "HEAD"],
         cwd=checkout,
+        env=_isolated_git_env(),
         capture_output=True,
         text=True,
         check=False,
-        timeout=30,
+        timeout=60,
     )
     orig_branch = branch_probe.stdout.strip() if branch_probe.returncode == 0 else ""
     shutil.rmtree(
@@ -6382,8 +6445,7 @@ def test_bridge_process_prefix_collision_and_non_python_editors_ignored(
         state_root, research_root, monkeypatch, api_port=api_port, web_port=web_port
     )
     env = {
-        **os.environ,
-        "HOME": str(home),
+        **_isolated_git_env(home=home),
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "TRADING_MAX_STATE_ROOT": str(state_root),
         "TRADING_MAX_LAUNCHCTL": str(launchctl),
@@ -6621,8 +6683,7 @@ def test_bridge_checkout_named_hub_service_upgrade_and_recover(
         state_root, research_root, monkeypatch, api_port=api_port, web_port=web_port
     )
     env = {
-        **os.environ,
-        "HOME": str(home),
+        **_isolated_git_env(home=home),
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "TRADING_MAX_STATE_ROOT": str(state_root),
         "TRADING_MAX_LAUNCHCTL": str(launchctl),
@@ -6720,7 +6781,8 @@ def test_bridge_app_root_override_validation_before_python_and_conflict_refusal(
 
     other_repo = tmp_path / "non-project-git-repo"
     other_repo.mkdir()
-    _git("init", "-b", "main", cwd=other_repo)
+    _git("init", "--template=", "-b", "main", cwd=other_repo)
+    _configure_isolated_repo(other_repo)
     (other_repo / "README.md").write_text("other\n", encoding="utf-8")
     non_proj_marker = tmp_path / "non-proj-python-ran.txt"
     write_python_trap(other_repo, non_proj_marker)
@@ -6921,12 +6983,28 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
 ) -> None:
     """Exercise the real 3-hop chain: released v1.97.20 -> bridge v1.97.23 -> in-place rename v1.97.25 -> hub move v1.97.27."""
     released_upgrade_bytes = subprocess.check_output(
-        [GIT, "-C", str(ROOT), "show", "v1.97.20:deploy/local/upgrade.sh"],
-        timeout=15,
+        [
+            GIT,
+            *_ISOLATED_GIT_CONFIG_ARGS,
+            "-C",
+            str(ROOT),
+            "show",
+            "v1.97.20:deploy/local/upgrade.sh",
+        ],
+        env=_isolated_git_env(),
+        timeout=30,
     )
     released_start_bytes = subprocess.check_output(
-        [GIT, "-C", str(ROOT), "show", "v1.97.20:deploy/local/start.sh"],
-        timeout=15,
+        [
+            GIT,
+            *_ISOLATED_GIT_CONFIG_ARGS,
+            "-C",
+            str(ROOT),
+            "show",
+            "v1.97.20:deploy/local/start.sh",
+        ],
+        env=_isolated_git_env(),
+        timeout=30,
     )
 
     home = tmp_path / "home"
@@ -6945,9 +7023,8 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
 
     _configure_synthetic_venv(checkout, [checkout / "backend" / "src", checkout])
 
-    _git("init", "-b", "main", cwd=checkout)
-    _git("config", "user.name", "CI", cwd=checkout)
-    _git("config", "user.email", "ci@example.invalid", cwd=checkout)
+    _git("init", "--template=", "-b", "main", cwd=checkout)
+    _configure_isolated_repo(checkout)
 
     (checkout / "deploy/local/upgrade.sh").write_bytes(released_upgrade_bytes)
     (checkout / "deploy/local/upgrade.sh").chmod(0o755)
@@ -7077,8 +7154,7 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
         state_root, research_root, monkeypatch, api_port=api_port, web_port=web_port
     )
     env = {
-        **os.environ,
-        "HOME": str(home),
+        **_isolated_git_env(home=home),
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "TRADING_MAX_STATE_ROOT": str(state_root),
         "TRADING_MAX_LAUNCHCTL": str(launchctl),
@@ -7302,8 +7378,7 @@ def _worker_flag_probe_env(
     )
     env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     env = {
-        **os.environ,
-        "HOME": str(home),
+        **_isolated_git_env(home=home),
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "TRADING_MAX_STATE_ROOT": str(state_root),
         "TRADING_MAX_LAUNCHCTL": str(launchctl),
@@ -7437,8 +7512,7 @@ def test_bridge_nested_worktree_and_cwd_only_process_ownership_conflicts(
         state_root, research_root, monkeypatch, api_port=api_port, web_port=web_port
     )
     env = {
-        **os.environ,
-        "HOME": str(home),
+        **_isolated_git_env(home=home),
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "TRADING_MAX_STATE_ROOT": str(state_root),
         "TRADING_MAX_LAUNCHCTL": str(launchctl),
@@ -8059,12 +8133,13 @@ def test_bridge_cross_layout_real_offline_npm_ci_preserves_preexisting_target_he
     _create_hub_layout_tags(checkout, bin_dir, env)
     orig_head = _git("rev-parse", "HEAD", cwd=checkout)
     branch_probe = subprocess.run(
-        [GIT, "symbolic-ref", "--quiet", "--short", "HEAD"],
+        [GIT, *_ISOLATED_GIT_CONFIG_ARGS, "symbolic-ref", "--quiet", "--short", "HEAD"],
         cwd=checkout,
+        env=_isolated_git_env(),
         capture_output=True,
         text=True,
         check=False,
-        timeout=30,
+        timeout=60,
     )
     orig_branch = branch_probe.stdout.strip() if branch_probe.returncode == 0 else ""
 
@@ -9780,3 +9855,88 @@ def test_bridge_worker_main_exits_cleanly_on_back_to_back_sigterm(upgrade_env: d
     finally:
         if brew_venv is not None:
             shutil.rmtree(brew_venv, ignore_errors=True)
+
+
+def test_synthetic_checkout_git_isolation_ignores_host_env_and_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sentinel_repo = tmp_path / "sentinel-outer"
+    sentinel_repo.mkdir()
+    _git("init", "--template=", "-b", "main", cwd=sentinel_repo)
+    _configure_isolated_repo(sentinel_repo)
+    _git("config", "user.name", "Sentinel Owner", cwd=sentinel_repo)
+    _git("config", "user.email", "sentinel@example.invalid", cwd=sentinel_repo)
+    (sentinel_repo / "sentinel.txt").write_text("sentinel-committed\n", encoding="utf-8")
+    _git("add", "sentinel.txt", cwd=sentinel_repo)
+    _git("commit", "-m", "sentinel initial commit", cwd=sentinel_repo)
+    (sentinel_repo / "staged.txt").write_text("sentinel-staged\n", encoding="utf-8")
+    _git("add", "staged.txt", cwd=sentinel_repo)
+    (sentinel_repo / "sentinel.txt").write_text("sentinel-modified\n", encoding="utf-8")
+    (sentinel_repo / "untracked.txt").write_text("sentinel-untracked\n", encoding="utf-8")
+
+    def _worktree_snapshot(repo: Path) -> dict[str, bytes]:
+        return {
+            path.relative_to(repo).as_posix(): path.read_bytes()
+            for path in sorted(repo.rglob("*"))
+            if path.is_file() and ".git" not in path.parts
+        }
+
+    sentinel_head = _git("rev-parse", "HEAD", cwd=sentinel_repo)
+    sentinel_config = (sentinel_repo / ".git" / "config").read_bytes()
+    sentinel_index = (sentinel_repo / ".git" / "index").read_bytes()
+    sentinel_stage = _git("ls-files", "--stage", cwd=sentinel_repo)
+    sentinel_status = _git("status", "--porcelain=v1", cwd=sentinel_repo)
+    sentinel_worktree = _worktree_snapshot(sentinel_repo)
+
+    hostile_home = tmp_path / "hostile-home"
+    hostile_xdg = hostile_home / ".config" / "git"
+    hostile_xdg.mkdir(parents=True)
+    (hostile_home / ".gitconfig").write_text(
+        "[commit]\n"
+        "\tgpgsign = true\n"
+        "[tag]\n"
+        "\tgpgsign = true\n"
+        "[core]\n"
+        "\tfsmonitor = true\n"
+        "\thooksPath = /nonexistent/hooks\n"
+        "[gc]\n"
+        "\tauto = 1\n"
+        "[maintenance]\n"
+        "\tauto = true\n",
+        encoding="utf-8",
+    )
+    (hostile_xdg / "ignore").write_text("VERSION\n*.py\n", encoding="utf-8")
+
+    monkeypatch.setenv("HOME", str(hostile_home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(hostile_home / ".config"))
+    monkeypatch.setenv("GIT_DIR", str(sentinel_repo / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(sentinel_repo))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(sentinel_repo / ".git" / "index"))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "commit.gpgsign")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
+
+    checkout = _create_synthetic_checkout(tmp_path)
+    assert _git("rev-parse", "--show-toplevel", cwd=checkout) == str(checkout.resolve())
+    assert _git("rev-parse", "refs/tags/v1.97.20^{commit}", cwd=checkout)
+    assert (checkout / ".git" / "info" / "exclude").is_file()
+    assert (checkout / ".git" / "info" / "exclude").read_text(encoding="utf-8") == ""
+    assert not list((checkout / ".git" / "hooks").glob("*"))
+    assert not list(checkout.rglob("__pycache__"))
+
+    assert _git("rev-parse", "HEAD", cwd=sentinel_repo) == sentinel_head
+    assert _git("config", "--local", "user.name", cwd=sentinel_repo) == "Sentinel Owner"
+    assert _git("config", "--local", "user.email", cwd=sentinel_repo) == "sentinel@example.invalid"
+    assert (sentinel_repo / ".git" / "config").read_bytes() == sentinel_config
+    assert (sentinel_repo / ".git" / "index").read_bytes() == sentinel_index
+    assert _git("ls-files", "--stage", cwd=sentinel_repo) == sentinel_stage
+    assert _git("status", "--porcelain=v1", cwd=sentinel_repo) == sentinel_status
+    assert _worktree_snapshot(sentinel_repo) == sentinel_worktree
+
+    locked_index = tmp_path / "locked.index"
+    locked_index.with_name("locked.index.lock").write_text("locked\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_INDEX_FILE", str(locked_index))
+    (checkout / "probe.txt").write_text("isolated\n", encoding="utf-8")
+    _git("add", "probe.txt", cwd=checkout)
+    _git("commit", "-m", "isolated probe commit", cwd=checkout)
+    assert not locked_index.exists()

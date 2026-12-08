@@ -11,8 +11,13 @@ const data = (base: number) => Array.from({ length: size }, (_, i) => ({
 const left = data(500), right = data(600);
 const p95 = (values: number[]) => [...values].sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1];
 
-test("benchmarks two 50k-point index lines at 4× CPU", async ({ browser, page, isMobile }) => {
-  test.skip(!process.env.CHART_BENCH || isMobile || browser.browserType().name() !== "chromium", "Opt-in Chromium benchmark.");
+test("benchmarks two 50k-point index lines at 4× CPU @perf", async ({ browser, page, isMobile }) => {
+  test.skip(
+    (process.env.TRADING_MAX_RUN_PERF_E2E !== "1" && !process.env.CHART_BENCH) ||
+      isMobile ||
+      browser.browserType().name() !== "chromium",
+    "Opt-in real-machine Chromium performance gate: set TRADING_MAX_RUN_PERF_E2E=1 (or CHART_BENCH=1).",
+  );
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "reduce" });

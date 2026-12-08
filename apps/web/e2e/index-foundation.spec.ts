@@ -1,4 +1,4 @@
-import { expect, test, webkit, type Page } from "@playwright/test";
+import { devices, expect, test, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 
 const runId = "synthetic-index-foundation";
@@ -88,7 +88,7 @@ async function runPeerFlow(page: Page, baseURL: string, name: string) {
     await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", "dark");
     await page.screenshot({ path: `${folder}/peer-${name}-dark.png`, animations: "disabled", scale: "css" });
   }
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await add.click();
   await expect(add).toHaveCount(0);
   await expect(page.getByRole("button", { name: "更多操作" })).toBeVisible();
@@ -100,13 +100,19 @@ test("an issuer peer opens read-only before it is added", async ({ page, baseURL
   await runPeerFlow(page, baseURL!, info.project.name);
 });
 
-test("the peer flow fits the native WebKit width", async ({ baseURL }, info) => {
-  test.skip(info.project.name !== "desktop", "Run the app viewport only once");
-  const browser = await webkit.launch();
+test("the peer flow fits the native WebKit width", async ({ browser, browserName, baseURL }) => {
+  test.skip(browserName !== "webkit", "Run the native WebKit width check in the WebKit project");
+  const viewport = { width: 1100, height: 850 };
+  const context = await browser.newContext({
+    ...devices["Desktop Safari"],
+    viewport,
+    screen: viewport,
+    baseURL,
+  });
   try {
-    const page = await browser.newPage({ viewport: { width: 1100, height: 850 } });
+    const page = await context.newPage();
     await runPeerFlow(page, baseURL!, "webkit-1100");
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
