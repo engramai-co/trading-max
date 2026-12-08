@@ -219,7 +219,7 @@ def run_context(
         lines.append(f"The user is looking at {where}{detail}.")
     if shown:
         lines.append("Use what the page shows when the question does not say otherwise.")
-    if window:
+    if window and page != "research":
         lines.append(
             "Use the selected start and end dates in daily_returns for this window's returns."
         )

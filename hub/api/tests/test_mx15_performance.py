@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
+from threading import Lock
 from time import perf_counter
 
 from pydantic_ai import RunContext
@@ -11,12 +12,60 @@ from pydantic_ai.messages import ModelResponse
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.usage import RunUsage
 from trading_max.research.calendars.refresh import MACRO_KEY
-from trading_max.research.coverage import LENS_ORDER, row_clocks, row_lenses
+from trading_max.research.coverage import build_coverage_payload
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
 from trading_max_api.agent import events, tools
-from trading_max_api.agent.cache import turn_cache
 from trading_max_api.agent.deps import AssistantDepsFactory
 from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.research import ResearchLedger
+from trading_max_api.watchlist import WatchlistStore
+
+
+class _BottomLayerCountingStore:
+    """Count every physical read_json / read_text that reaches the underlying ArtifactStore."""
+
+    def __init__(self, inner: ArtifactStore) -> None:
+        self._inner = inner
+        self._lock = Lock()
+        self.reads: list[tuple[str, str]] = []
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+    def read_json(self, run_id: str, key: str) -> dict:
+        with self._lock:
+            self.reads.append(("json", key))
+        return self._inner.read_json(run_id, key)
+
+    def read_text(self, run_id: str, key: str) -> str:
+        with self._lock:
+            self.reads.append(("text", key))
+        return self._inner.read_text(run_id, key)
+
+    def count(self) -> int:
+        with self._lock:
+            return len(self.reads)
+
+    def read_keys(self) -> list[str]:
+        with self._lock:
+            return [key for _, key in self.reads]
+
+
+def _production_factory(
+    tmp_path, *, tool_profile: str
+) -> tuple[_BottomLayerCountingStore, AssistantDepsFactory]:
+    raw_store = ArtifactStore(tmp_path)
+    counting = _BottomLayerCountingStore(raw_store)
+    watchlist = WatchlistStore(tmp_path)
+    ledger = ResearchLedger(counting, watchlist)
+    factory = AssistantDepsFactory(
+        counting,
+        bind_price_series=ledger.bind_price_series,
+        listing_markers=ledger.trade_markers,
+        observed_prices=ledger.observed_prices,
+        tool_profile=tool_profile,
+    )
+    return counting, factory
 
 
 def _run_ctx(deps):
@@ -36,7 +85,7 @@ def _publish_large_calendar(
         ("NYSE", "XNYS", "America/New_York", "USD", ""),
         ("NASDAQ", "XNAS", "America/New_York", "USD", ""),
         ("LSE", "XLON", "Europe/London", "GBP", ".L"),
-        ("HKEX", "XHKG", "Asia/Hong_Kong", "HKD", ".HK"),
+        ("HKSE", "XHKG", "Asia/Hong_Kong", "HKD", ".HK"),
     )
     tickers = []
     invest_positions = []
@@ -292,10 +341,32 @@ def _publish_large_calendar(
         store.immutable_artifacts.put_json(key=key, payload=payload)
         for key, payload in payloads.items()
     ]
+    coverage_datasets = {
+        key.removeprefix("research/").removesuffix(".json"): (
+            payloads[key],
+            item.ref.generated_at.isoformat(),
+        )
+        for key, item in zip(payloads, stored, strict=True)
+        if key
+        in {tools.ANALYST, tools.EARNINGS, tools.FUNDAMENTALS, tools.FINANCIALS, tools.TECHNICAL}
+    }
+    stored.append(
+        store.immutable_artifacts.put_json(
+            key=tools.COVERAGE,
+            payload=build_coverage_payload(
+                coverage_datasets,
+                fund_prices_payload=payloads[events.FUND_PRICES],
+            ),
+            kind="research-coverage",
+            producer_version="research-coverage-v1",
+        )
+    )
     return store.publish_typed(scope="all", source="mx15-bench", artifacts=stored)
 
 
-def _publish_large_research(store: ArtifactStore, *, ticker_count: int = 120):
+def _publish_large_research(
+    store: ArtifactStore, *, ticker_count: int = 120, include_account_artifacts: bool = False
+):
     payloads: dict[str, dict] = {
         tools.FUNDAMENTALS: {"rows": []},
         tools.FINANCIALS: {"rows": []},
@@ -443,39 +514,69 @@ def _publish_large_research(store: ArtifactStore, *, ticker_count: int = 120):
             }
         )
 
-    coverage: dict[str, dict] = {}
-    lenses_by_ticker: dict[str, set[str]] = {}
+    coverage_datasets: dict[str, tuple[dict, str | None]] = {}
     stored_items = []
     for key, payload in payloads.items():
         stored = store.immutable_artifacts.put_json(key=key, payload=payload)
         stored_items.append(stored)
         name = key.removeprefix("research/").removesuffix(".json")
-        for ticker, clock in row_clocks(
-            payload, generated_at=stored.ref.generated_at.isoformat()
-        ).items():
-            coverage.setdefault(ticker, {})[name] = clock
-        for ticker, matched in row_lenses(name, payload).items():
-            lenses_by_ticker.setdefault(ticker, set()).update(matched)
+        coverage_datasets[name] = (payload, stored.ref.generated_at.isoformat())
+    market_payload = {
+        "as_of": "2026-02-03T16:00:00Z",
+        "rows": [
+            {
+                "t": f"RSY{idx:03d}",
+                "ccy": "USD",
+                "exchange": "NYSE",
+                "mic": "XNYS",
+                "spot": 150.0 + idx,
+            }
+            for idx in range(ticker_count)
+        ],
+    }
+    if include_account_artifacts:
+        stored_items.append(
+            store.immutable_artifacts.put_json(key=tools.MARKET, payload=market_payload)
+        )
+        stored_items.append(
+            store.immutable_artifacts.put_json(
+                key=tools.BROKER,
+                payload={
+                    "generated_at_utc": "2026-02-03T16:00:00Z",
+                    "accounts": {
+                        "A": {
+                            "fetched_at": "2026-02-03T16:00:00Z",
+                            "total_value_gbp": 10000.0,
+                            "cash_gbp": 1000.0,
+                            "investments_value_gbp": 9000.0,
+                            "positions": [],
+                        }
+                    },
+                },
+            )
+        )
+        stored_items.append(
+            store.immutable_artifacts.put_json(
+                key=tools.LOOKTHROUGH,
+                payload={"available": True, "positions": []},
+            )
+        )
     coverage_stored = store.immutable_artifacts.put_json(
         key=tools.COVERAGE,
-        payload={
-            "rows": [
-                {
-                    "ticker": ticker,
-                    "datasets": datasets,
-                    "lenses": [
-                        lens for lens in LENS_ORDER if lens in lenses_by_ticker.get(ticker, ())
-                    ],
-                }
-                for ticker, datasets in coverage.items()
-            ]
-        },
+        payload=build_coverage_payload(
+            coverage_datasets,
+            market_payload=market_payload if include_account_artifacts else None,
+        ),
         kind="research-coverage",
         producer_version="research-coverage-v1",
     )
     stored_items.append(coverage_stored)
-    manifest = store.publish_typed(scope="research", source="mx15-bench", artifacts=stored_items)
-    total_bytes = sum(info.size_bytes for info in manifest.artifacts if info.key != tools.COVERAGE)
+    manifest = store.publish_typed(
+        scope="all" if include_account_artifacts else "research",
+        source="mx15-bench",
+        artifacts=stored_items,
+    )
+    total_bytes = sum(info.size_bytes for info in manifest.artifacts if info.key in payloads)
     coverage_bytes = next(
         info.size_bytes for info in manifest.artifacts if info.key == tools.COVERAGE
     )
@@ -493,12 +594,14 @@ def test_large_calendar_single_and_five_concurrent_pages_fast_and_identical(tmp_
         cursor=0,
     )
 
-    legacy_single_deps = AssistantDepsFactory(store, tool_profile="legacy").for_run("overview")
+    legacy_single_spy, legacy_single_factory = _production_factory(tmp_path, tool_profile="legacy")
+    legacy_single_deps = legacy_single_factory.for_run("overview")
     t0 = perf_counter()
     legacy_single = events.event_data(legacy_single_deps, base_args, upcoming=True)
     legacy_single_ms = (perf_counter() - t0) * 1000
 
-    tuned_single_deps = AssistantDepsFactory(store, tool_profile="tuned").for_run("overview")
+    tuned_single_spy, tuned_single_factory = _production_factory(tmp_path, tool_profile="tuned")
+    tuned_single_deps = tuned_single_factory.for_run("overview")
     t0 = perf_counter()
     tuned_single = events.event_data(tuned_single_deps, base_args, upcoming=True)
     tuned_single_ms = (perf_counter() - t0) * 1000
@@ -510,11 +613,15 @@ def test_large_calendar_single_and_five_concurrent_pages_fast_and_identical(tmp_
     assert tuned_single["quality"] == legacy_single["quality"]
     assert tuned_single["status"] == "ok"
     assert tuned_single["data"]["next_cursor"] == 20
+    assert tools.TECHNICAL not in tuned_single_spy.read_keys()
+    assert events.FUND_PRICES not in tuned_single_spy.read_keys()
+    assert tuned_single_spy.count() < legacy_single_spy.count()
     assert tuned_single_ms < 2500.0
 
     page_args = [base_args.model_copy(update={"cursor": page * 20}) for page in range(5)]
 
-    legacy_multi_deps = AssistantDepsFactory(store, tool_profile="legacy").for_run("overview")
+    legacy_multi_spy, legacy_multi_factory = _production_factory(tmp_path, tool_profile="legacy")
+    legacy_multi_deps = legacy_multi_factory.for_run("overview")
     t0 = perf_counter()
     with ThreadPoolExecutor(max_workers=5) as pool:
         legacy_pages = list(
@@ -522,7 +629,8 @@ def test_large_calendar_single_and_five_concurrent_pages_fast_and_identical(tmp_
         )
     legacy_concurrent_ms = (perf_counter() - t0) * 1000
 
-    tuned_multi_deps = AssistantDepsFactory(store, tool_profile="tuned").for_run("overview")
+    tuned_multi_spy, tuned_multi_factory = _production_factory(tmp_path, tool_profile="tuned")
+    tuned_multi_deps = tuned_multi_factory.for_run("overview")
     t0 = perf_counter()
     with ThreadPoolExecutor(max_workers=5) as pool:
         tuned_pages = list(
@@ -535,9 +643,8 @@ def test_large_calendar_single_and_five_concurrent_pages_fast_and_identical(tmp_
         assert tuned_page["evidence_id"] == legacy_page["evidence_id"]
         assert tuned_page["status"] == "ok"
 
-    legacy_reads = turn_cache(legacy_multi_deps.store).stats().physical_reads
-    tuned_reads = turn_cache(tuned_multi_deps.store).stats().physical_reads
-    assert tuned_reads < legacy_reads
+    assert tools.TECHNICAL not in tuned_multi_spy.read_keys()
+    assert tuned_multi_spy.count() < legacy_multi_spy.count()
     assert tuned_concurrent_ms < 2500.0
     assert tuned_concurrent_ms < legacy_concurrent_ms
     assert legacy_single_ms >= 0.0
@@ -552,8 +659,10 @@ def test_large_calendar_single_and_five_concurrent_pages_fast_and_identical(tmp_
         )
         for page in range(5)
     ]
-    legacy_hist_deps = AssistantDepsFactory(store, tool_profile="legacy").for_run("overview")
-    tuned_hist_deps = AssistantDepsFactory(store, tool_profile="tuned").for_run("overview")
+    legacy_hist_spy, legacy_hist_factory = _production_factory(tmp_path, tool_profile="legacy")
+    tuned_hist_spy, tuned_hist_factory = _production_factory(tmp_path, tool_profile="tuned")
+    legacy_hist_deps = legacy_hist_factory.for_run("overview")
+    tuned_hist_deps = tuned_hist_factory.for_run("overview")
     with ThreadPoolExecutor(max_workers=5) as pool:
         legacy_hist = list(
             pool.map(lambda a: events.event_data(legacy_hist_deps, a, upcoming=False), history_args)
@@ -566,28 +675,29 @@ def test_large_calendar_single_and_five_concurrent_pages_fast_and_identical(tmp_
         assert tuned_page["data"] == legacy_page["data"]
         assert tuned_page["evidence_id"] == legacy_page["evidence_id"]
         assert tuned_page["status"] == "ok"
+    assert tools.TECHNICAL not in tuned_hist_spy.read_keys()
+    assert tuned_hist_spy.count() < legacy_hist_spy.count()
 
 
-def test_large_research_cold_read_avoids_full_seven_file_scan(tmp_path, monkeypatch):
+def test_large_research_cold_read_with_production_deps_avoids_large_files(tmp_path, monkeypatch):
     monkeypatch.setenv("TRADING_MAX_ARTIFACT_STORAGE", "chunked")
-    store = ArtifactStore(tmp_path)
+    research_only_dir = tmp_path / "research_only"
+    store = ArtifactStore(research_only_dir)
     assert store.immutable_artifacts.storage_mode == "chunked"
     _, total_research_bytes, coverage_bytes = _publish_large_research(store, ticker_count=60)
     assert total_research_bytes > 15 * 1024 * 1024
     assert coverage_bytes < 512 * 1024
 
-    legacy_deps = AssistantDepsFactory(ArtifactStore(tmp_path), tool_profile="legacy").for_run(
-        "research"
-    )
+    legacy_spy, legacy_factory = _production_factory(research_only_dir, tool_profile="legacy")
+    legacy_deps = legacy_factory.for_run("research")
     t0 = perf_counter()
     legacy_discover = tools.read_research_lens(
         _run_ctx(legacy_deps), tools.ResearchArgs(ticker="RSY010")
     )
     legacy_discover_ms = (perf_counter() - t0) * 1000
 
-    tuned_deps = AssistantDepsFactory(ArtifactStore(tmp_path), tool_profile="tuned").for_run(
-        "research"
-    )
+    tuned_spy, tuned_factory = _production_factory(research_only_dir, tool_profile="tuned")
+    tuned_deps = tuned_factory.for_run("research")
     t0 = perf_counter()
     tuned_discover = tools.read_research_lens(
         _run_ctx(tuned_deps), tools.ResearchArgs(ticker="RSY010")
@@ -598,27 +708,27 @@ def test_large_research_cold_read_avoids_full_seven_file_scan(tmp_path, monkeypa
     assert tuned_discover["status"] == "ok"
     assert tuned_discover["data"]["available_lenses"] == legacy_discover["data"]["available_lenses"]
     assert tuned_discover["data"]["index_source"] == "coverage"
-    assert turn_cache(legacy_deps.store).stats().physical_reads == 8
-    assert turn_cache(tuned_deps.store).stats().physical_reads == 1
+    assert tuned_spy.read_keys() == [tools.COVERAGE]
+    assert legacy_spy.count() >= 8
     assert tuned_discover_ms < 500.0
     assert tuned_discover_ms < legacy_discover_ms
 
-    cold_lens_deps = AssistantDepsFactory(ArtifactStore(tmp_path), tool_profile="tuned").for_run(
-        "research"
-    )
+    cold_tech_spy, cold_tech_factory = _production_factory(research_only_dir, tool_profile="tuned")
+    cold_tech_deps = cold_tech_factory.for_run("research")
     t0 = perf_counter()
     page1 = tools.read_research_lens(
-        _run_ctx(cold_lens_deps), tools.ResearchArgs(ticker="RSY010", lens="technical", limit=10)
+        _run_ctx(cold_tech_deps), tools.ResearchArgs(ticker="RSY010", lens="technical", limit=10)
     )
     cold_lens_ms = (perf_counter() - t0) * 1000
-    reads_after_page1 = turn_cache(cold_lens_deps.store).stats().physical_reads
+    reads_after_page1 = cold_tech_spy.count()
     assert page1["status"] == "ok"
+    assert set(cold_tech_spy.read_keys()) == {tools.COVERAGE, tools.TECHNICAL}
     assert reads_after_page1 == 2
     assert cold_lens_ms < 4000.0
 
     if page1["data"]["next_cursor"] is not None:
         page2 = tools.read_research_lens(
-            _run_ctx(cold_lens_deps),
+            _run_ctx(cold_tech_deps),
             tools.ResearchArgs(
                 ticker="RSY010",
                 lens="technical",
@@ -627,4 +737,36 @@ def test_large_research_cold_read_avoids_full_seven_file_scan(tmp_path, monkeypa
             ),
         )
         assert page2["status"] == "ok"
-        assert turn_cache(cold_lens_deps.store).stats().physical_reads == reads_after_page1
+        assert cold_tech_spy.count() == reads_after_page1
+
+    cold_fund_spy, cold_fund_factory = _production_factory(research_only_dir, tool_profile="tuned")
+    cold_fund_deps = cold_fund_factory.for_run("research")
+    fund_page = tools.read_research_lens(
+        _run_ctx(cold_fund_deps), tools.ResearchArgs(ticker="RSY010", lens="fundamentals", limit=10)
+    )
+    assert fund_page["status"] == "ok"
+    assert set(cold_fund_spy.read_keys()) == {tools.COVERAGE, tools.FUNDAMENTALS, tools.FINANCIALS}
+    assert cold_fund_spy.count() == 3
+
+    full_dir = tmp_path / "full_snapshot"
+    full_store = ArtifactStore(full_dir)
+    _publish_large_research(full_store, ticker_count=30, include_account_artifacts=True)
+    full_spy, full_factory = _production_factory(full_dir, tool_profile="tuned")
+    full_deps = full_factory.for_run("research")
+    full_discover = tools.read_research_lens(
+        _run_ctx(full_deps), tools.ResearchArgs(ticker="RSY010")
+    )
+    assert full_discover["status"] == "ok"
+    assert full_discover["data"]["index_source"] == "coverage"
+    large_research_keys = {
+        tools.TECHNICAL,
+        tools.FUNDAMENTALS,
+        tools.FINANCIALS,
+        tools.ANALYST,
+        tools.VALUATION,
+        tools.OPTIONS,
+        tools.EARNINGS,
+        tools.MARKET,
+    }
+    assert not (set(full_spy.read_keys()) & large_research_keys)
+    assert tools.COVERAGE in full_spy.read_keys()

@@ -33,7 +33,7 @@ from trading_max.infrastructure import (
     StoredSnapshot,
 )
 from trading_max.reference import CatalogSecurityMaster, SecurityMasterCatalog, is_fund_instrument
-from trading_max.research.coverage import LENS_ORDER, merge_rows, row_clocks, row_lenses
+from trading_max.research.coverage import build_coverage_payload, merge_rows
 from trading_max.research.earnings_changes import bind_estimate_changes
 from trading_max.research.estimate_history import (
     ANALYST_KEY,
@@ -1632,41 +1632,35 @@ class TypedPublishSnapshotStage:
                 else frozenset()
             )
             if context.scope in {"all", "research"}:
-                coverage: dict[str, dict] = {}
-                lenses_by_ticker: dict[str, set[str]] = {}
+                coverage_datasets: dict[str, tuple[dict, str | None]] = {}
+                market_payload: dict | None = None
+                fund_prices_payload: dict | None = None
+                fund_price_directory_payload: dict | None = None
                 for key, ref in refs_by_key.items():
-                    if key not in MERGEABLE_RESEARCH_KEYS or key in {
-                        "research/market_snapshot.json",
-                        FUND_PRICES_KEY,
-                        FUND_PRICE_DIRECTORY_KEY,
-                    }:
+                    if key not in MERGEABLE_RESEARCH_KEYS:
                         continue
                     raw = self.artifacts.get_json(ref.artifact_id).payload
+                    if key == "research/market_snapshot.json":
+                        market_payload = raw if isinstance(raw, dict) else None
+                        continue
+                    if key == FUND_PRICES_KEY:
+                        fund_prices_payload = raw if isinstance(raw, dict) else None
+                        continue
+                    if key == FUND_PRICE_DIRECTORY_KEY:
+                        fund_price_directory_payload = raw if isinstance(raw, dict) else None
+                        continue
                     if key in estimate_keys:
                         estimate_batches[key] = raw
                     name = key.removeprefix("research/").removesuffix(".json")
-                    for ticker, clock in row_clocks(
-                        raw, generated_at=ref.generated_at.isoformat()
-                    ).items():
-                        coverage.setdefault(ticker, {})[name] = clock
-                    for ticker, matched_lenses in row_lenses(name, raw).items():
-                        lenses_by_ticker.setdefault(ticker, set()).update(matched_lenses)
+                    coverage_datasets[name] = (raw, ref.generated_at.isoformat())
                 capability_ref = self.artifacts.put_json(
                     key="research/coverage.json",
-                    payload={
-                        "rows": [
-                            {
-                                "ticker": ticker,
-                                "datasets": datasets,
-                                "lenses": [
-                                    lens
-                                    for lens in LENS_ORDER
-                                    if lens in lenses_by_ticker.get(ticker, ())
-                                ],
-                            }
-                            for ticker, datasets in coverage.items()
-                        ]
-                    },
+                    payload=build_coverage_payload(
+                        coverage_datasets,
+                        market_payload=market_payload,
+                        fund_prices_payload=fund_prices_payload,
+                        fund_price_directory_payload=fund_price_directory_payload,
+                    ),
                     kind="research-coverage",
                     producer_version="research-coverage-v1",
                 ).ref

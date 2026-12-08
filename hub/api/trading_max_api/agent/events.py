@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import chain
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -642,27 +642,55 @@ def _outside_pad(raw, pad_start: str, pad_end: str, pad_start_ts: float, pad_end
     return False
 
 
+def _clamp_date_offset(day: date, delta_days: int) -> date:
+    if delta_days < 0:
+        min_allowed = date.min + timedelta(days=-delta_days)
+        return date.min if day <= min_allowed else day + timedelta(days=delta_days)
+    max_allowed = date.max - timedelta(days=delta_days)
+    return date.max if day >= max_allowed else day + timedelta(days=delta_days)
+
+
+class _IndexedRows:
+    __slots__ = ("_offsets", "_rows")
+
+    def __init__(self, rows: list[dict], offsets: dict[str, int]) -> None:
+        self._rows = rows
+        self._offsets = offsets
+
+    def get(self, symbol: str, default=None):
+        idx = self._offsets.get(symbol)
+        return self._rows[idx] if idx is not None else default
+
+    def keys(self):
+        return self._offsets.keys()
+
+
+def _build_row_offsets(rows: list[dict]) -> dict[str, int]:
+    return {str(r.get("ticker", "")).upper(): idx for idx, r in enumerate(rows)}
+
+
 def _cached_indexed(
     read: _Read, key: str, cache: TurnSnapshotCache | None
-) -> tuple[dict | None, dict]:
+) -> tuple[dict | None, _IndexedRows]:
     raw = read.read(key)
     if raw is None:
-        return None, {}
+        return None, _IndexedRows([], {})
+    rows = _rows(raw.get("rows", raw.get("fundamentals")))
     if cache is not None and cache.enabled and read.deps.snapshot_id:
-        rows = raw.get("rows", raw.get("fundamentals"))
-        size_hint = max(len(rows) * 64, 256) if isinstance(rows, list) else 256
-        return raw, cache.derived(
-            ("events_indexed", read.deps.snapshot_id, key),
-            lambda: _indexed(raw),
-            size_bytes=size_hint,
+        offsets = cache.derived(
+            ("events_row_offsets", read.deps.snapshot_id, key),
+            lambda: _build_row_offsets(rows),
+            depends_on=(("json", read.deps.snapshot_id, key),),
         )
-    return raw, _indexed(raw)
+    else:
+        offsets = _build_row_offsets(rows)
+    return raw, _IndexedRows(rows, offsets)
 
 
 def _macro_table(
     payload: dict,
-) -> tuple[list[tuple[str, str, str | None, dict, str | None]], tuple[str, ...]]:
-    revisions: dict[str, tuple[tuple[datetime, bool], dict, str | None]] = {}
+) -> tuple[list[tuple[str, str, str | None, str, int, str | None]], tuple[str, ...]]:
+    revisions: dict[str, tuple[tuple[datetime, bool], str, int, dict, str | None]] = {}
     source_issues: list[str] = []
     for name, source in payload.get("sources", {}).items():
         if source.get("error"):
@@ -672,20 +700,25 @@ def _macro_table(
         observed = datetime.fromisoformat(stamp) if stamp else None
         if observed is None or observed.tzinfo is None:
             observed = datetime.min.replace(tzinfo=UTC)
-        for row in _rows(source.get("events")):
+        raw_events = source.get("events")
+        if not isinstance(raw_events, list):
+            continue
+        for idx, row in enumerate(raw_events):
+            if not isinstance(row, dict):
+                continue
             row_id = row["id"]
             revision = (observed, row["status"] == "cancelled")
             prev = revisions.get(row_id)
             if prev is None or revision > prev[0]:
-                revisions[row_id] = (revision, row, as_of)
+                revisions[row_id] = (revision, name, idx, row, as_of)
     joint_days = {
         row["date"]
-        for _, row, _ in revisions.values()
+        for _, _, _, row, _ in revisions.values()
         if row["publisher"] == "Bureau of Economic Analysis"
         and "international trade in goods and services" in row["title_en"].lower()
     }
-    records: list[tuple[str, str, str | None, dict, str | None]] = []
-    for _, row, as_of in revisions.values():
+    records: list[tuple[str, str, str | None, str, int, str | None]] = []
+    for _, source_name, idx, row, as_of in revisions.values():
         if (
             row["publisher"] == "U.S. Census Bureau"
             and row["date"] in joint_days
@@ -693,35 +726,35 @@ def _macro_table(
         ):
             continue
         first, last = window_bounds(row["date"], row.get("end_date"))
-        records.append((first, last, row.get("market"), row, as_of))
+        records.append((first, last, row.get("market"), source_name, idx, as_of))
     return records, tuple(source_issues)
 
 
 def _cached_macro_table(
     read: _Read, payload: dict, cache: TurnSnapshotCache | None
-) -> tuple[list[tuple[str, str, str | None, dict, str | None]], tuple[str, ...]]:
+) -> tuple[list[tuple[str, str, str | None, str, int, str | None]], tuple[str, ...]]:
     if cache is not None and cache.enabled and read.deps.snapshot_id:
         return cache.derived(
-            ("events_macro_table", read.deps.snapshot_id),
+            ("events_macro_offsets", read.deps.snapshot_id),
             lambda: _macro_table(payload),
-            size_bytes=max(
-                sum(len(s.get("events") or ()) for s in payload.get("sources", {}).values()) * 64,
-                512,
-            ),
+            depends_on=(("json", read.deps.snapshot_id, MACRO_KEY),),
         )
     return _macro_table(payload)
 
 
 def _macros_windowed(
-    records: list[tuple[str, str, str | None, dict, str | None]],
+    payload: dict,
+    records: list[tuple[str, str, str | None, str, int, str | None]],
     start: str,
     end: str,
     market: str | None,
 ):
-    for first, last, row_market, row, as_of in records:
+    sources = payload.get("sources", {})
+    for first, last, row_market, source_name, idx, as_of in records:
         if market and row_market != market:
             continue
         if first <= end and last >= start:
+            row = sources[source_name]["events"][idx]
             yield {
                 **row,
                 "kind": "macro",
@@ -765,6 +798,8 @@ def _market_days_fast(names, start: date, end: date, issues: list[str]):
                     market=name,
                     timezone=tz_str,
                 )
+            if day == end:
+                break
             day += one_day
 
 
@@ -900,23 +935,7 @@ def _public_windowed(
             form=r.get("form"),
             reference=r.get("accession") or r.get("id"),
         )
-    for row in _headline_rows(data, ticker):
-        raw_when = row.get("instant") or row.get("publishedAt") or row.get("date")
-        if _outside_pad(raw_when, pad_start, pad_end, pad_start_ts, pad_end_ts):
-            continue
-        url_value = web_url(row.get("url"))
-        if not url_value or not (row.get("publisher") or row.get("source")):
-            continue
-        yield add(
-            "news",
-            row.get("title"),
-            row.get("title") or "",
-            raw_when,
-            url=url_value,
-            publisher=row.get("publisher") or row.get("source"),
-            provider_id=row.get("id") if row.get("id") != url_value else None,
-            role="lead",
-        )
+    yield from listed_headlines(ticker, _headline_rows(data, ticker))
 
 
 def _trades_windowed(
@@ -1053,8 +1072,8 @@ def _build_event_index(
     name = "upcoming_events" if upcoming else "news_and_events"
     read = _Read(deps, name, args, args.scope)
     start, end = date.fromisoformat(args.start), date.fromisoformat(args.end)
-    pad_start_date = start - timedelta(days=2)
-    pad_end_date = end + timedelta(days=2)
+    pad_start_date = _clamp_date_offset(start, -2)
+    pad_end_date = _clamp_date_offset(end, 2)
     pad_start = pad_start_date.isoformat()
     pad_end = pad_end_date.isoformat()
     pad_start_ts = datetime.combine(pad_start_date, time.min, UTC).timestamp()
@@ -1072,7 +1091,7 @@ def _build_event_index(
             symbols.update(_listing(r) for r in positions)
         if "C" in codes:
             issues.append("cfd_open_positions_not_published")
-    data: dict[str, dict] = {}
+    data: dict[str, Any] = {}
     for key in [ANALYST, EARNINGS, FUNDAMENTALS, *([] if upcoming else [FINANCIALS])]:
         raw, indexed = _cached_indexed(read, key, cache)
         keys.append(key)
@@ -1086,18 +1105,9 @@ def _build_event_index(
         keys.append(NEWS_STATUS_KEY)
     news_rows = (raw_news or {}).get("securities", {})
     status_rows = (diagnostics or {}).get("securities", {})
-    if cache is not None and cache.enabled and deps.snapshot_id:
-        data[NEWS_KEY] = cache.derived(
-            ("events_news_merged", deps.snapshot_id),
-            lambda: {
-                ticker: {**row, **status_rows.get(ticker, {})} for ticker, row in news_rows.items()
-            },
-            size_bytes=max(len(news_rows) * 128, 256),
-        )
-    else:
-        data[NEWS_KEY] = {
-            ticker: {**row, **status_rows.get(ticker, {})} for ticker, row in news_rows.items()
-        }
+    data[NEWS_KEY] = {
+        ticker: {**row, **status_rows.get(ticker, {})} for ticker, row in news_rows.items()
+    }
     if raw_news is None and not upcoming:
         issues.append("security_news_unavailable")
     if upcoming and args.scope == "household" and not args.ticker:
@@ -1108,8 +1118,8 @@ def _build_event_index(
         _, technical = _cached_indexed(read, TECHNICAL, cache)
         _, funds = _cached_indexed(read, FUND_PRICES, cache)
     else:
-        technical = {}
-        funds = {}
+        technical = _IndexedRows([], {})
+        funds = _IndexedRows([], {})
     keys.extend([TECHNICAL, FUND_PRICES])
     names: set[str] = set()
     entries: list[dict] = []
@@ -1117,7 +1127,7 @@ def _build_event_index(
     trade_args = args
     for requested in sorted(symbols):
         if deps.pin_listing:
-            pinned = deps.pin_listing(requested, deps.manifest)
+            pinned = deps.selected_listing(requested, light=True)
         else:
             pinned = PinnedListing(requested, requested, requested, ()).with_event_claims(
                 technical.get(requested),
@@ -1193,16 +1203,20 @@ def _build_event_index(
             issues.extend(macro_issues)
             entries.extend(
                 _macros_windowed(
+                    macro,
                     macro_records,
-                    (start - timedelta(days=1)).isoformat(),
-                    (end + timedelta(days=1)).isoformat(),
+                    _clamp_date_offset(start, -1).isoformat(),
+                    _clamp_date_offset(end, 1).isoformat(),
                     args.market,
                 )
             )
         entries.extend(
             entry
             for entry in _market_days_fast(
-                names, start - timedelta(days=1), end + timedelta(days=1), issues
+                names,
+                _clamp_date_offset(start, -1),
+                _clamp_date_offset(end, 1),
+                issues,
             )
             if entry
         )
@@ -1225,6 +1239,11 @@ def _build_event_index(
     articles = [row for row in entries if row["kind"] == "news"]
     if articles:
         if cache is not None and cache.enabled and deps.snapshot_id:
+            ref_deps = tuple(
+                ("json", deps.snapshot_id, k)
+                for k in (NEWS_KEY, FINANCIALS)
+                if read.ref(k) is not None
+            )
             references = cache.derived(
                 ("events_article_refs", deps.snapshot_id),
                 lambda: _article_references(
@@ -1233,7 +1252,7 @@ def _build_event_index(
                         for t in sorted(data[NEWS_KEY].keys() | data.get(FINANCIALS, {}).keys())
                     )
                 ),
-                size_bytes=max(len(articles) * 128, 512),
+                depends_on=ref_deps,
             )
         else:
             references = _article_references(
@@ -1374,7 +1393,6 @@ def _event_data_tuned(deps, args: EventArgs, *, upcoming: bool, session_zone=Non
                 lambda: _build_event_index(
                     deps, args, codes, upcoming=upcoming, session_zone=session_zone, cache=cache
                 ),
-                size_bytes=64 * 1024,
             )
         except (ArtifactIntegrityError, SnapshotIntegrityError):
             return read.integrity("artifact_integrity_error")

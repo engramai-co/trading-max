@@ -733,7 +733,10 @@ def moments_data(deps: AssistantDeps, args: MomentsArgs) -> Json:
                 issues=["listing_calendar_unavailable"],
             )
         except (ArtifactIntegrityError, SnapshotIntegrityError):
-            return read.integrity("artifact_integrity_error")
+            return read.integrity(
+                "artifact_integrity_error",
+                keys=[key for key in (FUND_PRICES_KEY, TECHNICAL) if read.ref(key) is not None],
+            )
         except (FileNotFoundError, ValueError):
             return read.missing("published_daily_bars_unavailable")
         series_id = series.published_series_id

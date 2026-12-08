@@ -178,7 +178,7 @@ def exposure_benchmark(ctx: tools.Context, args: ExposureContext):
     """The dated fund weight matching the selected portfolio country or GICS sector."""
     read = tools._Read(ctx.deps, "exposure_benchmark", args, "broker_total")
     read.account_codes("broker_total")
-    source = ctx.deps.page_sources
+    source = ctx.deps.resolved_page_sources()
     weights = (
         source.weights(args.dimension)
         if source and args.dimension in {"country", "sector"}

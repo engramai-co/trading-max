@@ -7,22 +7,41 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import UTC, datetime
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from pydantic_ai import Agent, FunctionToolset, ModelRetry, RunContext
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RunUsage
 from trading_max.infrastructure.artifacts import ArtifactIntegrityError
 from trading_max.infrastructure.snapshots import SnapshotIntegrityError
+from trading_max.infrastructure.sqlite import SqliteDatabase
+from trading_max.research.coverage import build_coverage_payload
+from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
+from trading_max.research.venues import VenueClaim
 from trading_max_api.agent import events, insights, research_tools, tools
 from trading_max_api.agent.cache import TurnSnapshotCache, turn_cache
 from trading_max_api.agent.deps import AssistantDepsFactory
-from trading_max_api.agent.service import ChatContext, _page_context_bindings
+from trading_max_api.agent.runtime import build_assistant_agent
+from trading_max_api.agent.service import (
+    AssistantService,
+    BoundModel,
+    ChatContext,
+    ChatObservation,
+    _page_context_bindings,
+)
+from trading_max_api.agent.store import SqliteConversationStore
 from trading_max_api.artifacts import ArtifactStore
 from trading_max_api.research import ResearchLedger
+from trading_max_api.research_listing import PinnedListing
+from trading_max_api.routes.assistant import router as assistant_router
 from trading_max_api.watchlist import WatchlistStore
 
+from tools.assistant_eval_fixture import _page_sources
 from tools.assistant_fixture import AS_OF
 from tools.assistant_fixture import publication as publish_fixture
 
@@ -459,3 +478,819 @@ def test_clean_pagination_with_next_cursor_is_ok_not_partial(tmp_path):
     )
     assert page2["status"] == "ok"
     assert AS_OF in page1["sources"][0]["as_of"]
+
+
+def test_derived_cache_enforces_real_byte_cap_and_evicts_with_backing_artifact(tmp_path):
+    store = ArtifactStore(tmp_path)
+    huge_summary = "S" * 10_000
+    stored = [
+        store.immutable_artifacts.put_json(
+            key=tools.FUNDAMENTALS,
+            payload={
+                "rows": [{"ticker": "TEST", "name": "Test Co", "business_summary": huge_summary}]
+            },
+        ),
+        store.immutable_artifacts.put_json(
+            key=tools.COVERAGE,
+            payload=build_coverage_payload(
+                {
+                    "fundamentals": (
+                        {
+                            "rows": [
+                                {
+                                    "ticker": "TEST",
+                                    "name": "Test Co",
+                                    "business_summary": huge_summary,
+                                }
+                            ]
+                        },
+                        AS_OF,
+                    )
+                }
+            ),
+            kind="research-coverage",
+            producer_version="research-coverage-v1",
+        ),
+    ]
+    store.publish_typed(scope="research", source="cache-cap", artifacts=stored)
+
+    tiny_deps = AssistantDepsFactory(store, turn_cache_bytes=128).for_run("research")
+    cache = turn_cache(tiny_deps.store)
+    assert cache is not None
+
+    first = tools.read_research_lens(
+        _ctx(tiny_deps), tools.ResearchArgs(ticker="TEST", lens="fundamentals")
+    )
+    assert first["status"] == "ok"
+    stats_after_first = cache.stats()
+    assert stats_after_first.current_bytes <= 128
+    assert stats_after_first.skipped_oversized >= 2
+    reads_after_first = stats_after_first.physical_reads
+
+    second = tools.read_research_lens(
+        _ctx(tiny_deps), tools.ResearchArgs(ticker="TEST", lens="fundamentals")
+    )
+    assert second["status"] == "ok"
+    stats_after_second = cache.stats()
+    assert stats_after_second.physical_reads > reads_after_first
+    assert stats_after_second.current_bytes <= 128
+
+    recomputes = {"count": 0}
+
+    def oversized_derived():
+        recomputes["count"] += 1
+        return {"blob": "B" * 10_000}
+
+    assert cache.derived("oversized-probe", oversized_derived)["blob"] == "B" * 10_000
+    assert cache.derived("oversized-probe", oversized_derived)["blob"] == "B" * 10_000
+    assert recomputes["count"] == 2
+    assert cache.stats().current_bytes <= 128
+
+    class SmallStore:
+        def __init__(self):
+            self.calls = 0
+
+        def read_json(self, run_id: str, key: str) -> dict:
+            self.calls += 1
+            return {"rows": [{"ticker": key, "v": "x" * 80}]}
+
+        def read_text(self, run_id: str, key: str) -> str:
+            self.calls += 1
+            return "z" * 240
+
+    backing = SmallStore()
+    coupled = TurnSnapshotCache(backing, max_bytes=320)
+    raw_a = coupled.read_json("r1", "a")
+    derived_builds = {"count": 0}
+
+    def build_idx():
+        derived_builds["count"] += 1
+        return {raw_a["rows"][0]["ticker"]: 0}
+
+    assert coupled.derived("idx-a", build_idx, depends_on=(("json", "r1", "a"),)) == {"a": 0}
+    assert coupled.derived("idx-a", build_idx, depends_on=(("json", "r1", "a"),)) == {"a": 0}
+    assert derived_builds["count"] == 1
+    assert coupled.stats().current_bytes <= 320
+
+    coupled.read_text("r1", "evictor")
+    assert coupled.stats().evictions >= 2
+    assert coupled.stats().current_bytes <= 320
+
+    assert coupled.derived("idx-a", build_idx, depends_on=(("json", "r1", "a"),)) == {"a": 0}
+    assert derived_builds["count"] == 2
+
+    cal_store = ArtifactStore(tmp_path / "cal_cap")
+    publish_fixture(cal_store)
+    cal_deps = AssistantDepsFactory(cal_store, turn_cache_bytes=2048).for_run("overview")
+    cal_cache = turn_cache(cal_deps.store)
+    assert cal_cache is not None
+    cal_args = events.EventArgs(scope="invest", start="2026-01-01", end="2026-03-01", limit=10)
+    cal_first = events.event_data(cal_deps, cal_args, upcoming=True)
+    assert cal_first["status"] in {"ok", "partial"}
+    assert cal_cache.stats().current_bytes <= 2048
+    cal_reads_1 = cal_cache.stats().physical_reads
+    events.event_data(cal_deps, cal_args, upcoming=True)
+    assert cal_cache.stats().physical_reads > cal_reads_1
+    assert cal_cache.stats().current_bytes <= 2048
+
+
+def test_switching_scope_or_ticker_clears_dependent_decision_filters(tmp_path):
+    store = ArtifactStore(tmp_path)
+    stored = [
+        store.immutable_artifacts.put_json(
+            key=tools.DECISIONS,
+            payload={
+                "accounts": {
+                    "A": {
+                        "status": "available",
+                        "as_of": AS_OF,
+                        "decisions": [
+                            {
+                                "date": "2026-01-10",
+                                "ticker": "TEST",
+                                "side": "buy",
+                                "listing": "TEST",
+                                "effect_horizon_gbp": 25.0,
+                                "horizon_complete": True,
+                            },
+                            {
+                                "date": "2026-01-22",
+                                "ticker": "OTHER",
+                                "side": "sell",
+                                "listing": "OTHER",
+                                "effect_horizon_gbp": 40.0,
+                                "horizon_complete": True,
+                            },
+                        ],
+                    },
+                    "B": {
+                        "status": "available",
+                        "as_of": AS_OF,
+                        "decisions": [
+                            {
+                                "date": "2026-01-10",
+                                "ticker": "TEST",
+                                "side": "buy",
+                                "listing": "TEST",
+                                "effect_horizon_gbp": -99.0,
+                                "horizon_complete": True,
+                            },
+                            {
+                                "date": "2026-01-18",
+                                "ticker": "ISAONLY",
+                                "side": "sell",
+                                "listing": "ISAONLY",
+                                "effect_horizon_gbp": 75.0,
+                                "horizon_complete": True,
+                            },
+                        ],
+                    },
+                }
+            },
+        )
+    ]
+    manifest = store.publish_typed(scope="all", source="decision-binding", artifacts=stored)
+    review_ctx = ChatContext(
+        page="review",
+        snapshotId=manifest.run_id,
+        scope="invest",
+        ticker="TEST",
+        horizon="20_sessions",
+        observation=ChatObservation(
+            kind="decision",
+            date="2026-01-10",
+            side="buy",
+            ordinal=0,
+        ),
+    )
+    bindings, meta = _page_context_bindings(review_ctx)
+    deps = replace(
+        AssistantDepsFactory(store, tool_profile="tuned").for_run("review"),
+        page_bindings=bindings,
+        page_binding_meta=meta,
+    )
+    toolset = tools.RoleToolset(tools.build_assistant_toolset())
+    ctx = _ctx(deps)
+    exposed = asyncio.run(toolset.get_tools(ctx))
+    review_tool = exposed["decision_timing_and_habits"]
+
+    parsed_default = review_tool.args_validator.validate_python({})
+    assert parsed_default["args"].scope == "invest"
+    assert parsed_default["args"].ticker == "TEST"
+    assert parsed_default["args"].decision_date == "2026-01-10"
+    assert parsed_default["args"].side == "buy"
+    assert parsed_default["args"].ordinal == 0
+
+    parsed_isa = review_tool.args_validator.validate_python({"scope": "isa"})
+    assert parsed_isa["args"].scope == "isa"
+    assert parsed_isa["args"].ticker is None
+    assert parsed_isa["args"].decision_date is None
+    assert parsed_isa["args"].side is None
+    assert parsed_isa["args"].ordinal is None
+    isa_result = asyncio.run(
+        toolset.call_tool("decision_timing_and_habits", parsed_isa, ctx, review_tool)
+    )
+    assert isa_result["status"] in {"ok", "partial"}
+    assert {row["ticker"] for row in isa_result["data"]["items"]} == {"TEST", "ISAONLY"}
+
+    parsed_other = review_tool.args_validator.validate_python({"ticker": "OTHER"})
+    assert parsed_other["args"].scope == "invest"
+    assert parsed_other["args"].ticker == "OTHER"
+    assert parsed_other["args"].decision_date is None
+    assert parsed_other["args"].side is None
+    assert parsed_other["args"].ordinal is None
+    other_result = asyncio.run(
+        toolset.call_tool("decision_timing_and_habits", parsed_other, ctx, review_tool)
+    )
+    assert [row["ticker"] for row in other_result["data"]["items"]] == ["OTHER"]
+
+    parsed_new_trade = review_tool.args_validator.validate_python(
+        {"decision_date": "2026-01-20", "side": "sell"}
+    )
+    assert parsed_new_trade["args"].decision_date == "2026-01-20"
+    assert parsed_new_trade["args"].side == "sell"
+    assert parsed_new_trade["args"].ordinal is None
+
+    with pytest.raises(ValueError, match="focused decision"):
+        review_tool.args_validator.validate_python({"decision_date": "2026-01-20"})
+
+
+def test_cross_page_unlock_prepares_authorized_page_tools_sources_and_missing_context(tmp_path):
+    store = ArtifactStore(tmp_path)
+    publish_fixture(store)
+    toolset = tools.RoleToolset(tools.build_assistant_toolset())
+    factory = AssistantDepsFactory(
+        store,
+        bind_page_sources=_page_sources,
+        tool_profile="tuned",
+    )
+    deps = factory.for_run("overview")
+    assert deps.page_sources is None
+    initial = asyncio.run(toolset.get_tools(_ctx(deps)))
+    assert "market_sector" not in initial
+    assert "global_map" not in initial
+    assert tools.CROSS_PAGE_TOOL in initial
+
+    unlock_res = tools.enable_page_tools(_ctx(deps), tools.CrossPageArgs(page="sectors"))
+    assert unlock_res["status"] == "ok"
+    assert "market_sector" in unlock_res["data"]["unlocked_tools"]
+    assert "global_map" in unlock_res["data"]["unlocked_tools"]
+    assert "sector_headline" in unlock_res["data"]["unlocked_tools"]
+    assert "observed" in unlock_res["data"]["missing_selection_context"]["global_map"]
+    assert "sector" in unlock_res["data"]["missing_selection_context"]["market_sector"]
+    assert deps.resolved_page_sources() is not None
+
+    after_unlock = asyncio.run(toolset.get_tools(_ctx(deps)))
+    assert "market_sector" in after_unlock
+    assert "global_map" in after_unlock
+    assert "sector_headline" in after_unlock
+
+    global_map_tool = after_unlock["global_map"]
+    with pytest.raises(ModelRetry, match="sectors page; missing context: observed"):
+        global_map_tool.args_validator.validate_python({})
+
+    valid_map_args = global_map_tool.args_validator.validate_python({"observed": AS_OF})
+    valid_map_res = asyncio.run(
+        toolset.call_tool("global_map", valid_map_args, _ctx(deps), global_map_tool)
+    )
+    assert valid_map_res["status"] == "ok"
+    assert valid_map_res["data"]["markets"]
+
+    stale_map_args = global_map_tool.args_validator.validate_python(
+        {"observed": "2025-01-01T00:00:00+00:00"}
+    )
+    stale_map_res = asyncio.run(
+        toolset.call_tool("global_map", stale_map_args, _ctx(deps), global_map_tool)
+    )
+    assert stale_map_res["status"] == "unavailable"
+    assert stale_map_res["quality"]["error_category"] == "expired"
+
+    restricted_deps = AssistantDepsFactory(
+        store,
+        allowed_scopes=frozenset({"invest"}),
+        bind_page_sources=_page_sources,
+        tool_profile="tuned",
+    ).for_run("overview")
+    tools.enable_page_tools(_ctx(restricted_deps), tools.CrossPageArgs(page="all"))
+    restricted_tools = asyncio.run(toolset.get_tools(_ctx(restricted_deps)))
+    assert "market_sector" in restricted_tools
+    assert "global_map" in restricted_tools
+    assert "sector_headline" not in restricted_tools
+    assert "selected_exposure" not in restricted_tools
+    assert "exposure_benchmark" not in restricted_tools
+    assert "update_issue" not in restricted_tools
+
+
+def test_historical_news_dedupes_canonical_story_before_window_filter_and_clamps_extreme_dates(
+    tmp_path,
+):
+    store = ArtifactStore(tmp_path)
+    duplicate_url = "https://news.example.invalid/duplicate-story"
+    feb_url_1 = "https://news.example.invalid/feb-story-1"
+    feb_url_2 = "https://news.example.invalid/feb-story-2"
+    stored = [
+        store.immutable_artifacts.put_json(
+            key=tools.BROKER,
+            payload={
+                "generated_at_utc": AS_OF,
+                "accounts": {
+                    "A": {
+                        "fetched_at": AS_OF,
+                        "total_value_gbp": 1000.0,
+                        "cash_gbp": 100.0,
+                        "investments_value_gbp": 900.0,
+                        "positions": [
+                            {
+                                "ticker": "TEST",
+                                "broker_ticker": "TEST_US_EQ",
+                                "quantity": 1,
+                                "current_price": 100.0,
+                                "price_currency": "USD",
+                                "current_value_gbp": 900.0,
+                                "total_cost_gbp": 800.0,
+                                "unrealized_profit_loss_gbp": 100.0,
+                                "fx_impact_gbp": 0.0,
+                            }
+                        ],
+                    }
+                },
+            },
+        ),
+        store.immutable_artifacts.put_json(
+            key=tools.ANALYST,
+            payload={
+                "rows": [{"ticker": "TEST", "exchange": "NYSE", "mic": "XNYS", "analyst": {}}]
+            },
+        ),
+        store.immutable_artifacts.put_json(
+            key=tools.EARNINGS,
+            payload={
+                "rows": [{"ticker": "TEST", "exchange": "NYSE", "mic": "XNYS", "calendar": {}}]
+            },
+        ),
+        store.immutable_artifacts.put_json(
+            key=tools.FUNDAMENTALS,
+            payload={
+                "rows": [
+                    {
+                        "ticker": "TEST",
+                        "exchange": "NYSE",
+                        "mic": "XNYS",
+                        "metrics": {"fullExchangeName": "NYSE"},
+                    }
+                ]
+            },
+        ),
+        store.immutable_artifacts.put_json(
+            key=tools.FINANCIALS,
+            payload={
+                "rows": [{"ticker": "TEST", "exchange": "NYSE", "mic": "XNYS", "financials": {}}]
+            },
+        ),
+        store.immutable_artifacts.put_json(
+            key=NEWS_KEY,
+            payload={
+                "securities": {
+                    "TEST": {
+                        "as_of": AS_OF,
+                        "exchange": "NYSE",
+                        "mic": "XNYS",
+                        "items": [
+                            {
+                                "id": "dup-1",
+                                "title": "Canonical January story",
+                                "publisher": "Wire",
+                                "url": duplicate_url,
+                                "instant": "2026-01-15T10:00:00Z",
+                            },
+                            {
+                                "id": "dup-1",
+                                "title": "Canonical January story republished",
+                                "publisher": "Wire",
+                                "url": duplicate_url,
+                                "instant": "2026-02-03T11:00:00Z",
+                            },
+                            {
+                                "id": "feb-1",
+                                "title": "February story one",
+                                "publisher": "Wire",
+                                "url": feb_url_1,
+                                "instant": "2026-02-04T10:00:00Z",
+                            },
+                            {
+                                "id": "feb-2",
+                                "title": "February story two",
+                                "publisher": "Wire",
+                                "url": feb_url_2,
+                                "instant": "2026-02-05T10:00:00Z",
+                            },
+                        ],
+                    }
+                }
+            },
+        ),
+        store.immutable_artifacts.put_json(
+            key=NEWS_STATUS_KEY,
+            payload={"securities": {"TEST": {"as_of": AS_OF}}},
+        ),
+    ]
+    store.publish_typed(scope="all", source="news-dedup", artifacts=stored)
+
+    legacy_deps = AssistantDepsFactory(store, tool_profile="legacy").for_run("overview")
+    tuned_deps = AssistantDepsFactory(store, tool_profile="tuned").for_run("overview")
+
+    feb3_args = events.EventArgs(scope="invest", start="2026-02-03", end="2026-02-03", limit=10)
+    legacy_feb3 = events.event_data(legacy_deps, feb3_args, upcoming=False)
+    tuned_feb3 = events.event_data(tuned_deps, feb3_args, upcoming=False)
+    assert tuned_feb3["data"]["items"] == []
+    assert tuned_feb3 == legacy_feb3
+
+    for cursor in (0, 1):
+        page_args = events.EventArgs(
+            scope="invest", start="2026-02-01", end="2026-02-10", limit=1, cursor=cursor
+        )
+        assert events.event_data(tuned_deps, page_args, upcoming=False) == events.event_data(
+            legacy_deps, page_args, upcoming=False
+        )
+
+    for boundary in ("0001-01-02", "9999-12-30"):
+        for upcoming in (False, True):
+            boundary_args = events.EventArgs(scope="invest", start=boundary, end=boundary, limit=10)
+            legacy_edge = events.event_data(legacy_deps, boundary_args, upcoming=upcoming)
+            tuned_edge = events.event_data(tuned_deps, boundary_args, upcoming=upcoming)
+            assert tuned_edge["data"] == legacy_edge["data"]
+            assert tuned_edge["evidence_id"] == legacy_edge["evidence_id"]
+
+
+def test_research_discovery_and_explicit_read_share_per_dataset_alias_and_venue_checks(tmp_path):
+    store = ArtifactStore(tmp_path / "same_venue")
+    analyst_payload = {
+        "rows": [
+            {
+                "ticker": "TEST.L",
+                "exchange": "LSE",
+                "mic": "XLON",
+                "analyst": {"asOf": AS_OF, "priceTargets": {"mean": 120.0}},
+            }
+        ]
+    }
+    fundamentals_payload = {
+        "rows": [
+            {
+                "ticker": "TEST",
+                "exchange": "LSE",
+                "mic": "XLON",
+                "currency": "GBP",
+                "name": "London Legacy Alias Corp",
+                "sector": "Industrials",
+                "metrics": {"fullExchangeName": "LSE", "currency": "GBP"},
+            }
+        ]
+    }
+    stored = [
+        store.immutable_artifacts.put_json(key=tools.ANALYST, payload=analyst_payload),
+        store.immutable_artifacts.put_json(key=tools.FUNDAMENTALS, payload=fundamentals_payload),
+        store.immutable_artifacts.put_json(
+            key=tools.COVERAGE,
+            payload=build_coverage_payload(
+                {
+                    "analyst": (analyst_payload, AS_OF),
+                    "fundamentals": (fundamentals_payload, AS_OF),
+                }
+            ),
+            kind="research-coverage",
+            producer_version="research-coverage-v1",
+        ),
+    ]
+    store.publish_typed(scope="research", source="alias-parity", artifacts=stored)
+
+    london_pin = PinnedListing(
+        requested="TEST.L",
+        route="TEST.L",
+        ticker="TEST",
+        claims=(
+            VenueClaim("symbol", "TEST.L", "TEST.L"),
+            VenueClaim("mic", "XLON", "TEST.L"),
+            VenueClaim("mic", "XLON", "TEST"),
+        ),
+        aliases=("TEST",),
+    )
+
+    legacy_deps = replace(
+        AssistantDepsFactory(store, tool_profile="legacy").for_run("research"),
+        pin_listing=lambda _t, _m: london_pin,
+    )
+    tuned_deps = replace(
+        AssistantDepsFactory(store, tool_profile="tuned").for_run("research"),
+        pin_listing=lambda _t, _m: london_pin,
+    )
+
+    legacy_disc = tools.read_research_lens(_ctx(legacy_deps), tools.ResearchArgs(ticker="TEST.L"))
+    tuned_disc = tools.read_research_lens(_ctx(tuned_deps), tools.ResearchArgs(ticker="TEST.L"))
+    explicit_fund = tools.read_research_lens(
+        _ctx(tuned_deps), tools.ResearchArgs(ticker="TEST.L", lens="fundamentals")
+    )
+    assert explicit_fund["status"] == "ok"
+    assert tuned_disc["status"] == "ok"
+    assert tuned_disc["data"]["available_lenses"] == legacy_disc["data"]["available_lenses"]
+    assert "fundamentals" in tuned_disc["data"]["available_lenses"]
+    assert "analyst" in tuned_disc["data"]["available_lenses"]
+
+    conflict_store = ArtifactStore(tmp_path / "cross_venue")
+    us_fundamentals = {
+        "rows": [
+            {
+                "ticker": "TEST",
+                "exchange": "NYSE",
+                "mic": "XNYS",
+                "currency": "USD",
+                "name": "US Different Listing Corp",
+                "metrics": {"fullExchangeName": "NYSE", "currency": "USD"},
+            }
+        ]
+    }
+    conflict_stored = [
+        conflict_store.immutable_artifacts.put_json(key=tools.ANALYST, payload=analyst_payload),
+        conflict_store.immutable_artifacts.put_json(
+            key=tools.FUNDAMENTALS, payload=us_fundamentals
+        ),
+        conflict_store.immutable_artifacts.put_json(
+            key=tools.COVERAGE,
+            payload=build_coverage_payload(
+                {
+                    "analyst": (analyst_payload, AS_OF),
+                    "fundamentals": (us_fundamentals, AS_OF),
+                }
+            ),
+            kind="research-coverage",
+            producer_version="research-coverage-v1",
+        ),
+    ]
+    conflict_store.publish_typed(
+        scope="research", source="venue-conflict", artifacts=conflict_stored
+    )
+    conflict_deps = replace(
+        AssistantDepsFactory(conflict_store, tool_profile="tuned").for_run("research"),
+        pin_listing=lambda _t, _m: london_pin,
+    )
+    conflict_disc = tools.read_research_lens(
+        _ctx(conflict_deps), tools.ResearchArgs(ticker="TEST.L")
+    )
+    conflict_fund = tools.read_research_lens(
+        _ctx(conflict_deps), tools.ResearchArgs(ticker="TEST.L", lens="fundamentals")
+    )
+    assert conflict_disc["data"]["available_lenses"] == ["analyst"]
+    assert conflict_fund["status"] == "unavailable"
+
+
+def test_chart_headline_propagates_expired_and_integrity_errors_without_masking_as_empty(
+    tmp_path,
+):
+    store = ArtifactStore(tmp_path)
+    publish_fixture(store)
+
+    evicted_deps = AssistantDepsFactory(
+        store,
+        index_history=lambda _index, _series: None,
+    ).for_run("research")
+    evicted_res = research_tools.research_headline(
+        _ctx(evicted_deps),
+        research_tools.HeadlineArgs(
+            ticker="INDEX",
+            date="2026-02-03",
+            reference="https://news.example.invalid/story",
+            index_id="sp500",
+            published_series_id="0123456789abcdef0123",
+            start="2026-01-27",
+            end="2026-02-03",
+        ),
+    )
+    assert evicted_res["status"] == "unavailable"
+    assert evicted_res["quality"]["reason_code"] == "displayed_index_series_unavailable"
+    assert evicted_res["quality"]["error_category"] == "expired"
+    assert evicted_res["quality"]["error_code"] == "tool_selection_expired"
+
+    ledger = ResearchLedger(store, WatchlistStore(tmp_path))
+    mismatch_deps = AssistantDepsFactory(store, bind_price_series=ledger.bind_price_series).for_run(
+        "research"
+    )
+    mismatch_res = research_tools.research_headline(
+        _ctx(mismatch_deps),
+        research_tools.HeadlineArgs(
+            ticker="TEST",
+            date="2026-02-03",
+            reference="https://news.example.invalid/story",
+            published_series_id="0123456789abcdef0123",
+            start="2026-01-27",
+            end="2026-02-03",
+        ),
+    )
+    assert mismatch_res["status"] == "unavailable"
+    assert mismatch_res["quality"]["reason_code"] == "displayed_price_series_mismatch"
+    assert mismatch_res["quality"]["error_category"] == "expired"
+    assert mismatch_res["quality"]["error_code"] == "tool_selection_expired"
+    assert mismatch_res["sources"]
+
+    for exc_cls in (ArtifactIntegrityError, SnapshotIntegrityError):
+
+        def broken_price_series(_ticker, _manifest, *, limit=2000, _exc=exc_cls):
+            raise _exc("corrupted price bars")
+
+        corrupt_deps = replace(
+            AssistantDepsFactory(store).for_run("research"),
+            price_series=broken_price_series,
+        )
+        with pytest.raises(exc_cls):
+            corrupt_deps.displayed_price_series("TEST", "0123456789abcdef0123")
+
+        corrupt_res = research_tools.research_headline(
+            _ctx(corrupt_deps),
+            research_tools.HeadlineArgs(
+                ticker="TEST",
+                date="2026-02-03",
+                reference="https://news.example.invalid/story",
+                published_series_id="0123456789abcdef0123",
+                start="2026-01-27",
+                end="2026-02-03",
+            ),
+        )
+        assert corrupt_res["status"] == "unavailable"
+        assert corrupt_res["quality"]["error_category"] == "integrity"
+        assert corrupt_res["quality"]["error_code"] == "tool_data_integrity_error"
+        assert corrupt_res["sources"]
+
+
+def test_fallback_integrity_receipts_preserve_scope_bindings_and_never_collide(tmp_path):
+    store = ArtifactStore(tmp_path)
+    publish_fixture(store)
+    inner = FunctionToolset()
+
+    @inner.tool
+    def failing_holdings(_ctx: tools.Context, args: tools.Scoped) -> tools.Json:
+        raise ArtifactIntegrityError("corrupt holdings for " + args.scope)
+
+    @inner.tool
+    def failing_research(_ctx: tools.Context, args: tools.ResearchArgs) -> tools.Json:
+        raise SnapshotIntegrityError("corrupt research for " + args.ticker)
+
+    toolset = tools.RoleToolset(inner)
+    deps = replace(
+        AssistantDepsFactory(store, tool_profile="tuned").for_run("holdings"),
+        page_bindings={"failing_holdings": {"scope": "invest"}},
+    )
+    ctx = _ctx(deps)
+    exposed = asyncio.run(toolset.get_tools(ctx))
+
+    h_tool = exposed["failing_holdings"]
+    invest_args = h_tool.args_validator.validate_python({})
+    isa_args = h_tool.args_validator.validate_python({"scope": "isa"})
+    res_invest = asyncio.run(toolset.call_tool("failing_holdings", invest_args, ctx, h_tool))
+    res_isa = asyncio.run(toolset.call_tool("failing_holdings", isa_args, ctx, h_tool))
+
+    assert res_invest["scope"] == "invest"
+    assert res_isa["scope"] == "isa"
+    assert res_invest["evidence_id"] != res_isa["evidence_id"]
+    assert res_invest["bound_arguments"]["scope"] == "invest"
+    assert "bound_arguments" not in res_isa
+    assert res_invest["quality"]["error_category"] == "integrity"
+
+    r_tool = exposed["failing_research"]
+    r1 = asyncio.run(
+        toolset.call_tool(
+            "failing_research",
+            r_tool.args_validator.validate_python({"ticker": "TEST"}),
+            ctx,
+            r_tool,
+        )
+    )
+    r2 = asyncio.run(
+        toolset.call_tool(
+            "failing_research",
+            r_tool.args_validator.validate_python({"ticker": "OTHER"}),
+            ctx,
+            r_tool,
+        )
+    )
+    assert r1["evidence_id"] != r2["evidence_id"]
+    assert r1["scope"] == "workspace"
+
+
+def test_legacy_arm_restores_baseline_schema_reading_order_and_visible_context(tmp_path):
+    store = ArtifactStore(tmp_path / "read_order")
+    analyst_payload = {"rows": [{"ticker": "TEST", "analyst": {"priceTargets": {"mean": 100.0}}}]}
+    stored = [
+        store.immutable_artifacts.put_json(key=tools.ANALYST, payload=analyst_payload),
+        store.immutable_artifacts.put_json(
+            key=tools.COVERAGE,
+            payload={
+                "rows": [
+                    {
+                        "ticker": "TEST",
+                        "datasets": {"analyst": {"state": "missing", "reason": "upstream-404"}},
+                    }
+                ]
+            },
+            kind="research-coverage",
+            producer_version="research-coverage-v1",
+        ),
+    ]
+    store.publish_typed(scope="research", source="legacy-order", artifacts=stored)
+
+    read_log: list[str] = []
+    orig_read_json = store.read_json
+
+    def traced_read_json(run_id: str, key: str) -> dict:
+        read_log.append(key)
+        return orig_read_json(run_id, key)
+
+    store.read_json = traced_read_json
+
+    tuned_deps = AssistantDepsFactory(store, tool_profile="tuned").for_run("research")
+    read_log.clear()
+    tuned_res = tools.read_research_lens(
+        _ctx(tuned_deps), tools.ResearchArgs(ticker="TEST", lens="analyst")
+    )
+    assert tuned_res["status"] == "unavailable"
+    assert tools.ANALYST not in read_log
+
+    legacy_deps = AssistantDepsFactory(store, tool_profile="legacy").for_run("research")
+    read_log.clear()
+    legacy_res = tools.read_research_lens(
+        _ctx(legacy_deps), tools.ResearchArgs(ticker="TEST", lens="analyst")
+    )
+    assert legacy_res["status"] == "unavailable"
+    assert tools.ANALYST in read_log
+
+    toolset = tools.RoleToolset(tools.build_assistant_toolset())
+    legacy_tools = asyncio.run(toolset.get_tools(_ctx(legacy_deps)))
+    tuned_tools = asyncio.run(toolset.get_tools(_ctx(tuned_deps)))
+    assert (
+        "discover"
+        in tuned_tools["read_research_lens"].tool_def.parameters_json_schema["properties"]
+    )
+    assert (
+        "discover"
+        not in legacy_tools["read_research_lens"].tool_def.parameters_json_schema["properties"]
+    )
+    with pytest.raises(ModelRetry, match="discover"):
+        legacy_tools["read_research_lens"].args_validator.validate_python(
+            {"ticker": "TEST", "discover": True}
+        )
+
+    captured_instructions: dict[str, str] = {}
+    for profile in ("legacy", "tuned"):
+        db = SqliteDatabase(tmp_path / f"{profile}.db")
+        conv_store = SqliteConversationStore(db)
+
+        async def capture_model(messages, _info, *, _profile=profile):
+            captured_instructions[_profile] = "\n".join(
+                getattr(msg, "instructions", "") or "" for msg in messages
+            )
+            yield "ok [inference]"
+
+        async def bind_model(_tier, *, _fn=capture_model):
+            return BoundModel(FunctionModel(stream_function=_fn), ModelSettings())
+
+        factory = AssistantDepsFactory(store, tool_profile=profile)
+        service = AssistantService(
+            agent=build_assistant_agent([tools.build_assistant_toolset()]),
+            store=conv_store,
+            bind_model=bind_model,
+            deps_for_run=factory.for_run,
+            clock=lambda: datetime(2026, 2, 3, 16, 0, tzinfo=UTC),
+            tool_profile=profile,
+        )
+        app = FastAPI()
+        app.state.settings = type("S", (), {"api_token": None})()
+        app.state.assistant = service
+        app.include_router(assistant_router)
+        with TestClient(app) as client:
+            resp = client.post(
+                "/v1/assistant/chat",
+                json={
+                    "id": f"conv_{profile}",
+                    "trigger": "submit-message",
+                    "messages": [
+                        {
+                            "id": "u1",
+                            "role": "user",
+                            "parts": [{"type": "text", "text": "check"}],
+                        }
+                    ],
+                    "context": {
+                        "page": "research",
+                        "ticker": "TEST",
+                        "listing": "US:TEST",
+                        "start": "2026-01-27",
+                        "end": "2026-02-03",
+                        "timezone": "Europe/London",
+                    },
+                },
+            )
+            assert resp.status_code == 200
+        db.close()
+
+    assert "US:TEST" in captured_instructions["tuned"]
+    assert "2026-01-27 to 2026-02-03" in captured_instructions["tuned"]
+    assert "US:TEST" not in captured_instructions["legacy"]
+    assert "2026-01-27 to 2026-02-03" not in captured_instructions["legacy"]

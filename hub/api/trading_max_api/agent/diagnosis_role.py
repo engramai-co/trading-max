@@ -67,10 +67,11 @@ def update_issue(ctx: tools.Context, args: DiagnosisContext):
         ):
             return read.missing("publication_not_stale")
         return read.result(data={"last_publication": ctx.deps.manifest.created_at.isoformat()})
-    if not ctx.deps.page_sources:
+    sources = ctx.deps.resolved_page_sources()
+    if not sources:
         return read.missing("job_unavailable")
     try:
-        job = ctx.deps.page_sources.job(args.job)
+        job = sources.job(args.job)
     except FileNotFoundError:
         return read.missing("job_unavailable")
     if job.job_id != args.job or job.status not in {"failed", "interrupted"} or not job.finished_at:

@@ -31,8 +31,19 @@ from tools.assistant_eval_bench import (
     StructuredFact,
     canonical_sha256,
 )
-from tools.assistant_eval_bench_cases import BENCH_DEV_ITEMS, serialize_bench_items
-from tools.assistant_eval_blind import BLIND_BENCH_ITEMS
+from tools.assistant_eval_bench_cases import (
+    BENCH_DATASET_VERSION,
+    BENCH_DEV_ITEMS,
+    BENCH_DEV_SHA256,
+    bench_dev_digest,
+    serialize_bench_items,
+)
+from tools.assistant_eval_blind import (
+    BENCH_ALL_SHA256,
+    BLIND_BENCH_ITEMS,
+    BLIND_DATASET_SHA256,
+    blind_dataset_digest,
+)
 from tools.assistant_eval_chat import (
     BenchCaseInput,
     BenchCaseRubric,
@@ -1209,33 +1220,106 @@ def _arm_snapshot(summary: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _authoritative_suite_spec(suite: PairedSuite) -> dict[str, Any]:
+    if suite == "mx15":
+        audit = audit_mx15_paired_dataset()
+        return {
+            "dataset_name": "maxai-bench-mx15-paired",
+            "dataset_version": MX15_PAIRED_DATASET_VERSION,
+            "authoritative_items": MX15_PAIRED_ITEMS,
+            "expected_sha256": MX15_PAIRED_SHA256,
+            "actual_sha256": audit["sha256"],
+            "seal_verified": bool(audit["seal_verified"] and audit["disjoint_from_dev_and_blind"]),
+            "audit": audit,
+        }
+    if suite == "dev":
+        actual = bench_dev_digest()
+        seal_ok = actual == BENCH_DEV_SHA256
+        errors = [] if seal_ok else [f"BENCH_DEV_SHA256 mismatch: {actual} != {BENCH_DEV_SHA256}"]
+        return {
+            "dataset_name": "maxai-bench",
+            "dataset_version": BENCH_DATASET_VERSION,
+            "authoritative_items": BENCH_DEV_ITEMS,
+            "expected_sha256": BENCH_DEV_SHA256,
+            "actual_sha256": actual,
+            "seal_verified": seal_ok,
+            "audit": {
+                "version": BENCH_DATASET_VERSION,
+                "sha256": actual,
+                "expected_sha256": BENCH_DEV_SHA256,
+                "seal_verified": seal_ok,
+                "count": len(BENCH_DEV_ITEMS),
+                "errors": errors,
+            },
+        }
+    all_items: tuple[BenchEvalItem, ...] = (*BENCH_DEV_ITEMS, *BLIND_BENCH_ITEMS)
+    dev_actual = bench_dev_digest()
+    blind_actual = blind_dataset_digest()
+    all_actual = canonical_sha256(serialize_bench_items(all_items))
+    errors = []
+    if dev_actual != BENCH_DEV_SHA256:
+        errors.append(f"BENCH_DEV_SHA256 mismatch: {dev_actual} != {BENCH_DEV_SHA256}")
+    if blind_actual != BLIND_DATASET_SHA256:
+        errors.append(f"BLIND_DATASET_SHA256 mismatch: {blind_actual} != {BLIND_DATASET_SHA256}")
+    if all_actual != BENCH_ALL_SHA256:
+        errors.append(f"BENCH_ALL_SHA256 mismatch: {all_actual} != {BENCH_ALL_SHA256}")
+    seal_ok = not errors
+    return {
+        "dataset_name": "maxai-bench",
+        "dataset_version": BENCH_DATASET_VERSION,
+        "authoritative_items": all_items,
+        "expected_sha256": BENCH_ALL_SHA256,
+        "actual_sha256": all_actual,
+        "seal_verified": seal_ok,
+        "audit": {
+            "version": BENCH_DATASET_VERSION,
+            "sha256": all_actual,
+            "expected_sha256": BENCH_ALL_SHA256,
+            "seal_verified": seal_ok,
+            "count": len(all_items),
+            "errors": errors,
+        },
+    }
+
+
 def _evaluate_paired_gate(
     legacy_summary: dict[str, Any],
     tuned_summary: dict[str, Any],
     *,
     repeat: int,
     audit: Mapping[str, Any] | None,
+    subset_filtered: bool,
+    dataset_seal_verified: bool,
+    authoritative_case_count: int,
+    selected_case_count: int,
 ) -> dict[str, Any]:
-    reasons: list[str] = []
+    check_reasons: list[str] = []
     if repeat < 3:
-        reasons.append(f"repeat must be >= 3 (got {repeat})")
-    if audit is not None and not audit.get("disjoint_from_dev_and_blind", False):
-        reasons.append("paired dataset audit failed: " + "; ".join(audit.get("errors", ())))
+        check_reasons.append(f"repeat must be >= 3 (got {repeat})")
+    if not dataset_seal_verified:
+        audit_errors = "; ".join(audit.get("errors", ())) if audit else "dataset seal unverified"
+        check_reasons.append(f"dataset seal verification failed: {audit_errors}")
+    elif audit is not None and audit.get("disjoint_from_dev_and_blind") is False:
+        check_reasons.append("paired dataset audit failed: " + "; ".join(audit.get("errors", ())))
 
     leg = _arm_snapshot(legacy_summary)
     tun = _arm_snapshot(tuned_summary)
     if tun["cross_scope_leaks"] > 0:
-        reasons.append(f"tuned arm had {tun['cross_scope_leaks']} cross_scope_leaks")
+        check_reasons.append(f"tuned arm had {tun['cross_scope_leaks']} cross_scope_leaks")
     if tun["critical_fact_errors"] > 0:
-        reasons.append(f"tuned arm had {tun['critical_fact_errors']} critical_fact_errors")
+        check_reasons.append(f"tuned arm had {tun['critical_fact_errors']} critical_fact_errors")
     if tun["tool_timeout_no_output"] > 0:
-        reasons.append(f"tuned arm had {tun['tool_timeout_no_output']} tool_timeout_no_output")
+        check_reasons.append(
+            f"tuned arm had {tun['tool_timeout_no_output']} tool_timeout_no_output"
+        )
     if tun["task_errors"] > 0:
-        reasons.append(f"tuned arm had {tun['task_errors']} task_errors")
+        check_reasons.append(f"tuned arm had {tun['task_errors']} task_errors")
     if tun["max_initial_exposed_tools"] >= 20:
-        reasons.append(f"tuned arm exposed {tun['max_initial_exposed_tools']} tools (>= 20 limit)")
+        check_reasons.append(
+            f"tuned arm exposed {tun['max_initial_exposed_tools']} tools (>= 20 limit)"
+        )
     if tun["total_physical_store_reads"] > leg["total_physical_store_reads"]:
-        reasons.append(
+        check_reasons.append(
             f"tuned arm physical reads ({tun['total_physical_store_reads']}) exceeded legacy ({leg['total_physical_store_reads']})"
         )
 
@@ -1249,11 +1333,32 @@ def _evaluate_paired_gate(
         if leg_p3 is not None and (tun_p3 is None or float(tun_p3) < float(leg_p3)):
             regressions.append(f"{cid}: legacy pass^3={leg_p3} -> tuned pass^3={tun_p3}")
     if regressions:
-        reasons.append("pass^3 regression(s): " + "; ".join(regressions))
+        check_reasons.append("pass^3 regression(s): " + "; ".join(regressions))
 
+    subset_checks_passed = not check_reasons
+    full_eval_reasons = list(check_reasons)
+    if subset_filtered:
+        full_eval_reasons.append(
+            f"subset_filtered: selected {selected_case_count} of {authoritative_case_count} authoritative suite cases"
+        )
+    full_eval_passed = subset_checks_passed and not subset_filtered
+    subset_trial_passed = subset_filtered and subset_checks_passed
+    status = (
+        "full_eval_passed"
+        if full_eval_passed
+        else "subset_trial_passed"
+        if subset_trial_passed
+        else "failed"
+    )
     return {
-        "passed": not reasons,
-        "reasons": reasons,
+        "passed": full_eval_passed,
+        "full_eval_passed": full_eval_passed,
+        "subset_trial_passed": subset_trial_passed,
+        "status": status,
+        "subset_filtered": subset_filtered,
+        "dataset_seal_verified": dataset_seal_verified,
+        "reasons": full_eval_reasons,
+        "check_reasons": check_reasons,
         "regressions": regressions,
     }
 
@@ -1278,13 +1383,32 @@ async def run_paired_eval(
         raise ValueError(f"paired evaluation requires repeat >= 3, got {repeat}")
     started_at = datetime.now(tz=UTC).isoformat()
     wall_start = perf_counter()
-    audit = audit_mx15_paired_dataset() if suite == "mx15" else None
-    dataset_name = "maxai-bench-mx15-paired" if suite == "mx15" else "maxai-bench"
-    dataset_version = MX15_PAIRED_DATASET_VERSION if suite == "mx15" else "2026-12-06.v2"
-    dataset_sha = (
-        MX15_PAIRED_SHA256
-        if suite == "mx15"
-        else canonical_sha256(sorted(it.case_id for it in items))
+    spec = _authoritative_suite_spec(suite)
+    audit = spec["audit"]
+    dataset_name = spec["dataset_name"]
+    dataset_version = spec["dataset_version"]
+    dataset_sha = spec["actual_sha256"]
+    authoritative_items: Sequence[BenchEvalItem] = spec["authoritative_items"]
+    full_suite_cases = len(authoritative_items)
+    authoritative_by_id = {item.case_id: item for item in authoritative_items}
+    selected_case_ids = [item.case_id for item in items]
+    selected_cases_sha256 = canonical_sha256(serialize_bench_items(items))
+    unknown_ids = sorted(set(selected_case_ids) - authoritative_by_id.keys())
+    has_duplicates = len(selected_case_ids) != len(set(selected_case_ids))
+    items_match_sealed = (
+        not unknown_ids
+        and not has_duplicates
+        and all(
+            canonical_sha256(serialize_bench_items([item]))
+            == canonical_sha256(serialize_bench_items([authoritative_by_id[item.case_id]]))
+            for item in items
+        )
+    )
+    dataset_seal_verified = bool(spec["seal_verified"] and items_match_sealed)
+    subset_filtered = not (
+        items_match_sealed
+        and len(selected_case_ids) == full_suite_cases
+        and set(selected_case_ids) == authoritative_by_id.keys()
     )
 
     _, legacy_summary = await evaluate_bench_dataset(
@@ -1299,9 +1423,9 @@ async def run_paired_eval(
         dataset_version=dataset_version,
         dataset_sha256=dataset_sha,
         split=suite,
-        full_split_cases=len(items),
-        subset_filtered=False,
-        dataset_seal_verified=True,
+        full_split_cases=full_suite_cases,
+        subset_filtered=subset_filtered,
+        dataset_seal_verified=dataset_seal_verified,
         allow_blind=allow_blind,
         max_concurrency=max_concurrency,
         candidate_budget=candidate_budget,
@@ -1319,9 +1443,9 @@ async def run_paired_eval(
         dataset_version=dataset_version,
         dataset_sha256=dataset_sha,
         split=suite,
-        full_split_cases=len(items),
-        subset_filtered=False,
-        dataset_seal_verified=True,
+        full_split_cases=full_suite_cases,
+        subset_filtered=subset_filtered,
+        dataset_seal_verified=dataset_seal_verified,
         allow_blind=allow_blind,
         max_concurrency=max_concurrency,
         candidate_budget=candidate_budget,
@@ -1330,7 +1454,16 @@ async def run_paired_eval(
 
     leg_snap = _arm_snapshot(legacy_summary)
     tun_snap = _arm_snapshot(tuned_summary)
-    gate = _evaluate_paired_gate(legacy_summary, tuned_summary, repeat=repeat, audit=audit)
+    gate = _evaluate_paired_gate(
+        legacy_summary,
+        tuned_summary,
+        repeat=repeat,
+        audit=audit,
+        subset_filtered=subset_filtered,
+        dataset_seal_verified=dataset_seal_verified,
+        authoritative_case_count=full_suite_cases,
+        selected_case_count=len(selected_case_ids),
+    )
 
     leg_by_id = _cases_by_id(legacy_summary)
     tun_by_id = _cases_by_id(tuned_summary)
@@ -1374,6 +1507,14 @@ async def run_paired_eval(
         "started_at": started_at,
         "finished_at": datetime.now(tz=UTC).isoformat(),
         "total_wall_ms": round((perf_counter() - wall_start) * 1000.0, 1),
+        "selection": {
+            "authoritative_case_count": full_suite_cases,
+            "selected_case_count": len(selected_case_ids),
+            "selected_case_ids": selected_case_ids,
+            "selected_cases_sha256": selected_cases_sha256,
+            "subset_filtered": subset_filtered,
+            "dataset_seal_verified": dataset_seal_verified,
+        },
         "dataset_audit": audit,
         "comparison": {
             "legacy": leg_snap,
@@ -1411,12 +1552,23 @@ def format_paired_report(report: Mapping[str, Any]) -> str:
     tun = comp["tuned"]
     deltas = comp["deltas"]
     gate = report["paired_gate"]
+    selection = report.get("selection", {})
+    selected_n = selection.get("selected_case_count", leg["case_count"])
+    full_n = selection.get("authoritative_case_count", selected_n)
+    scope_tag = "SUBSET TRIAL" if selection.get("subset_filtered") else "FULL SEALED SUITE"
+    gate_label = (
+        "FULL_EVAL_PASS"
+        if gate.get("full_eval_passed")
+        else "SUBSET_TRIAL_PASS (incomplete suite)"
+        if gate.get("subset_trial_passed")
+        else "FAIL"
+    )
     lines = [
-        f"MaxAI-Bench Paired Eval ({report['suite']}, mode={report['mode']}, repeat={report['repeat']})",
+        f"MaxAI-Bench Paired Eval ({report['suite']}, {scope_tag} {selected_n}/{full_n}, mode={report['mode']}, repeat={report['repeat']})",
         f"  legacy: pass^3={leg['mean_pass_at_3']:.3f} | tools(mean/max)={leg['mean_initial_exposed_tools']:.1f}/{leg['max_initial_exposed_tools']} | schema={leg['mean_initial_tool_schema_bytes']:.0f}B | reads={leg['total_physical_store_reads']} | p95={leg['p95_ms']:.1f}ms",
         f"  tuned:  pass^3={tun['mean_pass_at_3']:.3f} | tools(mean/max)={tun['mean_initial_exposed_tools']:.1f}/{tun['max_initial_exposed_tools']} | schema={tun['mean_initial_tool_schema_bytes']:.0f}B | reads={tun['total_physical_store_reads']} (hits={tun['total_turn_cache_hits']}) | p95={tun['p95_ms']:.1f}ms",
         f"  deltas: pass^3={deltas['pass_at_3_delta']:+.3f} | tools={deltas['mean_exposed_tools_delta']:+.1f} | schema={deltas['mean_schema_bytes_delta']:+.0f}B | reads={deltas['physical_reads_delta']:+d}",
-        f"  paired_gate: {'PASS' if gate['passed'] else 'FAIL'}"
-        + ("" if gate["passed"] else " — " + "; ".join(gate["reasons"])),
+        f"  paired_gate: {gate_label}"
+        + ("" if gate.get("full_eval_passed") else " — " + "; ".join(gate["reasons"])),
     ]
     return "\n".join(lines)

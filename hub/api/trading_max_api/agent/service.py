@@ -508,10 +508,19 @@ def _page_context_bindings(context: ChatContext) -> tuple[ToolBindings, dict[str
             side=context.observation.side,
             ordinal=context.observation.ordinal,
         )
+    decision = (
+        context.observation
+        if context.observation and context.observation.kind == "decision"
+        else None
+    )
     meta = {
+        "scope": context.scope,
         "ticker": context.ticker,
         "index_id": context.index_id,
         "range": context.range,
+        "decision_date": decision.date if decision else None,
+        "side": decision.side if decision else None,
+        "ordinal": decision.ordinal if decision else None,
     }
     return bindings, meta
 
@@ -656,10 +665,16 @@ class AssistantService:
                     scope=context.scope,
                     period=context.range,
                     ticker=context.ticker,
-                    listing=context.listing,
+                    listing=None if effective_profile == "legacy" else context.listing,
                     lens=context.lens,
                     benchmark=context.benchmark,
-                    window=(context.start, context.end) if context.start and context.end else None,
+                    window=(
+                        (context.start, context.end)
+                        if context.start
+                        and context.end
+                        and (effective_profile != "legacy" or context.page == "analytics")
+                        else None
+                    ),
                     index_id=context.index_id,
                     market=context.market,
                     horizon=context.horizon,
