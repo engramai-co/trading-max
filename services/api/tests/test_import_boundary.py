@@ -13,14 +13,14 @@ def test_typed_worker_import_does_not_load_legacy_execution_modules(
 ) -> None:
     code = """
 import sys
-import services.api.trading_max_api.worker_main
+import trading_max_api.worker_main
 
 legacy = {
-    'services.api.trading_max_api.analysis',
-    'services.api.trading_max_api.jobs',
-    'services.api.trading_max_api.pipeline',
-    'services.api.trading_max_api.durable_jobs',
-    'services.api.trading_max_api.worker_bridge',
+    'trading_max_api.analysis',
+    'trading_max_api.jobs',
+    'trading_max_api.pipeline',
+    'trading_max_api.durable_jobs',
+    'trading_max_api.worker_bridge',
 }
 if legacy.intersection(sys.modules):
     raise SystemExit('legacy execution module loaded')
@@ -31,7 +31,9 @@ if legacy.intersection(sys.modules):
             "TRADING_MAX_ENV": "production",
             "TRADING_MAX_DATA_ROOT": str(tmp_path / "state"),
             "TRADING_MAX_API_TOKEN": "test-token",
-            "PYTHONPATH": os.pathsep.join((str(ROOT), str(ROOT / "backend" / "src"))),
+            "PYTHONPATH": os.pathsep.join(
+                (str(ROOT), str(ROOT / "backend" / "src"), str(ROOT / "services" / "api"))
+            ),
         }
     )
     result = subprocess.run(

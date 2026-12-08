@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
-from services.api.trading_max_api import research_funds
-from services.api.trading_max_api.research_funds import FundResearchService, parse_ishares_page
+from trading_max_api import research_funds
+from trading_max_api.research_funds import FundResearchService, parse_ishares_page
 
 
 def page(nav_currency="USD", index_currency="USD"):
@@ -80,9 +80,8 @@ def test_held_fund_lenses_use_same_published_reading_without_issuer_io():
     )
     from trading_max.analytics.lookthrough import FundSnapshot
     from trading_max.domain.etf_depth import ETF_PEERS_KEY, HMRC_REPORTING_KEY
-
-    from services.api.trading_max_api.routes.research import research_fund
-    from services.api.trading_max_api.routes.system import dashboard_etfs
+    from trading_max_api.routes.research import research_fund
+    from trading_max_api.routes.system import dashboard_etfs
 
     stamp = datetime.now(UTC).date().isoformat()
     isin = "IE0032077012"

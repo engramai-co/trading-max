@@ -12,14 +12,13 @@ from trading_max.infrastructure.shared_market_prices import (
     SharedMarketPrices,
 )
 from trading_max.reference.indices import INDEX_REGISTRY
-
-from services.api.trading_max_api.index_depth import (
+from trading_max_api.index_depth import (
     BreadthCloses,
     IndexDepth,
     _breadth,
     _vix,
 )
-from services.api.trading_max_api.sector_sessions import sessions_between
+from trading_max_api.sector_sessions import sessions_between
 
 NOW = datetime(2026, 11, 13, 22, tzinfo=UTC)
 SOURCE_URL = "https://example.invalid/fund"

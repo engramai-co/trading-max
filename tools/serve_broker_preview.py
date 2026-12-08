@@ -18,10 +18,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "backend" / "src")]
+sys.path[:0] = [str(ROOT), str(ROOT / "backend" / "src"), str(ROOT / "services" / "api")]
 
 if TYPE_CHECKING:
-    from services.api.trading_max_api.typed_jobs import TypedJobManager
+    from trading_max_api.typed_jobs import TypedJobManager
 
 
 def live_quote(symbol: str) -> dict:
@@ -151,10 +151,9 @@ def main() -> None:
     os.environ["TRADING_MAX_LOG_DIR"] = str(state / "logs")
     os.environ["TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP"] = "false"
     import uvicorn
-
-    from services.api.trading_max_api.app import create_app
-    from services.api.trading_max_api.config import Settings
-    from services.api.trading_max_api.credentials import InMemoryCredentialStore
+    from trading_max_api.app import create_app
+    from trading_max_api.config import Settings
+    from trading_max_api.credentials import InMemoryCredentialStore
 
     settings = Settings(
         data_root=state,

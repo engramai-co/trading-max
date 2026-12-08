@@ -12,8 +12,9 @@ from typing import Any
 import pytest
 from trading_max.application.broker_stages import BrokerSyncStage
 from trading_max.domain import ArtifactQuality
+from trading_max_api.artifacts import ArtifactStore
 
-from services.api.tests.counterexample_harness import (
+from .counterexample_harness import (
     FULL_INVEST_COLUMNS,
     FakeSyncClient,
     KnownDefectFailure,
@@ -31,13 +32,12 @@ from services.api.tests.counterexample_harness import (
     snapshot_payload,
     wire_offline_runtime,
 )
-from services.api.tests.independent_money_ledger import (
+from .independent_money_ledger import (
     DailyValuation,
     aggregate_household_daily,
     replay_invest_or_isa_csv,
     verify_broker_snapshot_baseline,
 )
-from services.api.trading_max_api.artifacts import ArtifactStore
 
 _FAILURE_STATUS_TOKENS = (
     "fail",

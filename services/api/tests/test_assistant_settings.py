@@ -15,36 +15,35 @@ from fastapi.testclient import TestClient
 from pydantic_ai import FunctionToolset
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from trading_max.infrastructure import SqliteDatabase
-
-from services.api.trading_max_api.agent.probe import check_assistant_connection
-from services.api.trading_max_api.agent.runtime import build_assistant_agent
-from services.api.trading_max_api.agent.service import AssistantUnavailable
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.assistant_settings import (
+from trading_max_api.agent.probe import check_assistant_connection
+from trading_max_api.agent.runtime import build_assistant_agent
+from trading_max_api.agent.service import AssistantUnavailable
+from trading_max_api.app import create_app
+from trading_max_api.assistant_settings import (
     ASSISTANT_CONSENT_REVISION,
     AssistantSettingsError,
     resolve_complex_assistant_route,
 )
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import (
+from trading_max_api.config import Settings
+from trading_max_api.credentials import (
     CredentialStoreError,
     InMemoryCredentialStore,
     secret_fingerprint,
 )
-from services.api.trading_max_api.llm_routing import (
+from trading_max_api.llm_routing import (
     LLMRouteError,
     parse_route,
     provider_base_url,
     provider_routes,
     provider_spec,
 )
-from services.api.trading_max_api.models import AssistantPreferencesUpdate, LLMRoutePolicyUpdate
-from services.api.trading_max_api.oauth import OAuthCredentialVault
-from services.api.trading_max_api.provider_runtime import (
+from trading_max_api.models import AssistantPreferencesUpdate, LLMRoutePolicyUpdate
+from trading_max_api.oauth import OAuthCredentialVault
+from trading_max_api.provider_runtime import (
     ProviderRuntimeError,
     resolve_assistant_connection,
 )
-from services.api.trading_max_api.settings import MIGRATIONS, SettingsRepository
+from trading_max_api.settings import MIGRATIONS, SettingsRepository
 
 _CONSENT = ASSISTANT_CONSENT_REVISION
 _PREFERENCES = "/v1/settings/assistant"
@@ -370,9 +369,7 @@ def assistant_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             raise ProviderError(provider=connection.provider, code="provider_auth_failed")
 
     monkeypatch.setattr("trading_max.llm.check_connection", connect)
-    monkeypatch.setattr(
-        "services.api.trading_max_api.routes.settings.check_assistant_connection", connect
-    )
+    monkeypatch.setattr("trading_max_api.routes.settings.check_assistant_connection", connect)
     app = create_app(
         Settings(data_root=tmp_path, api_token="synthetic-token"),
         credential_store=credentials,
@@ -717,7 +714,7 @@ def test_settings_cancel_an_active_turn_before_its_tool_result_is_sent(
 
     client.app.state.assistant.agent = build_assistant_agent([FunctionToolset([read_amount])])
     monkeypatch.setattr(
-        "services.api.trading_max_api.app.build_model",
+        "trading_max_api.app.build_model",
         lambda connection: FunctionModel(stream_function=model),
     )
     turn = {
@@ -778,7 +775,7 @@ def test_background_only_change_allows_an_open_reply_to_finish(assistant_client,
         connections.append(connection)
         return FunctionModel(stream_function=reply)
 
-    monkeypatch.setattr("services.api.trading_max_api.app.build_model", build)
+    monkeypatch.setattr("trading_max_api.app.build_model", build)
     turn = {
         "trigger": "submit-message",
         "id": "open-reply",
@@ -976,7 +973,7 @@ def test_queued_tool_result_rechecks_access_at_wire_dispatch(
 
     monkeypatch.setattr("trading_max.llm.model._base_transport", transport)
     monkeypatch.setattr(
-        "services.api.trading_max_api.routes.settings.check_assistant_connection",
+        "trading_max_api.routes.settings.check_assistant_connection",
         check_assistant_connection,
     )
     if chat:
@@ -1193,9 +1190,7 @@ def test_tier_status_preferences_and_saved_tool_tests_share_consent(assistant_cl
         "quickModel": quick,
         "complexModel": complex_model,
     }
-    monkeypatch.setattr(
-        "services.api.trading_max_api.app.build_model", lambda connection: connection.model
-    )
+    monkeypatch.setattr("trading_max_api.app.build_model", lambda connection: connection.model)
     service = client.app.state.assistant
     quick_binding = asyncio.run(service.bind_model("quick"))
     assert quick_binding.model == quick and "thinking" not in quick_binding.settings
@@ -1433,7 +1428,7 @@ def test_candidate_registration_requires_a_successful_probe_and_current_connecti
     async def unsupported(_connection):
         raise ProviderRuntimeError("assistant_tools_unsupported", "synthetic failure")
 
-    target = "services.api.trading_max_api.routes.settings.check_assistant_connection"
+    target = "trading_max_api.routes.settings.check_assistant_connection"
     monkeypatch.setattr(target, unsupported)
     assert (
         client.post(path, headers=_AUTH, json=body).json()["detail"]["code"]

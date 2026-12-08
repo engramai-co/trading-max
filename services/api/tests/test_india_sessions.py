@@ -2,10 +2,9 @@ from datetime import UTC, date, datetime
 
 import pytest
 from trading_max.reference.indices import INDEX_REGISTRY
-
-from services.api.trading_max_api.global_markets import market_windows
-from services.api.trading_max_api.indices import _index_clock
-from services.api.trading_max_api.sector_sessions import exchange_sessions
+from trading_max_api.global_markets import market_windows
+from trading_max_api.indices import _index_clock
+from trading_max_api.sector_sessions import exchange_sessions
 
 
 @pytest.mark.parametrize("exchange", ["XNSE", "XBOM"])

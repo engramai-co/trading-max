@@ -3,7 +3,7 @@
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from services.api.trading_max_api.agent import tools
+from trading_max_api.agent import tools
 
 DATES = ["2026-01-28", "2026-01-29", "2026-01-30", "2026-02-02", "2026-02-03"]
 AS_OF = "2026-02-03T17:00:00Z"

@@ -1,4 +1,4 @@
-from services.api.trading_max_api.analysis_context import _compact_account_review
+from trading_max_api.analysis_context import _compact_account_review
 
 
 def test_compact_account_review_bounds_investable_evidence_without_dropping_warnings() -> None:

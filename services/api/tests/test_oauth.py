@@ -17,18 +17,17 @@ from fastapi.testclient import TestClient
 from trading_max.llm import ProviderError
 from trading_max.llm import model as transport
 from trading_max.synthesis.providers.model import user_message
-
-from services.api.trading_max_api import oauth
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.assistant_settings import ASSISTANT_CONSENT_REVISION
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import CredentialStoreError, InMemoryCredentialStore
-from services.api.trading_max_api.llm_routing import provider_spec
-from services.api.trading_max_api.models import AssistantPreferencesUpdate
-from services.api.trading_max_api.oauth import REFERENCE, OAuthCredentialVault, OAuthLoginManager
-from services.api.trading_max_api.provider_runtime import make_provider_factory
-from services.api.trading_max_api.settings import SettingsRepository
+from trading_max_api import oauth
+from trading_max_api.app import create_app
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.assistant_settings import ASSISTANT_CONSENT_REVISION
+from trading_max_api.config import Settings
+from trading_max_api.credentials import CredentialStoreError, InMemoryCredentialStore
+from trading_max_api.llm_routing import provider_spec
+from trading_max_api.models import AssistantPreferencesUpdate
+from trading_max_api.oauth import REFERENCE, OAuthCredentialVault, OAuthLoginManager
+from trading_max_api.provider_runtime import make_provider_factory
+from trading_max_api.settings import SettingsRepository
 
 
 def credential(refresh="synthetic-refresh"):
@@ -69,7 +68,7 @@ def fake_child(monkeypatch, events):
         assert "OPENAI_API_KEY" not in kwargs["env"]
         return LoginProcess(events)
 
-    monkeypatch.setattr("services.api.trading_max_api.oauth.subprocess.Popen", popen)
+    monkeypatch.setattr("trading_max_api.oauth.subprocess.Popen", popen)
 
 
 def await_status(client, session_id, headers):
@@ -484,7 +483,7 @@ def test_cancelled_login_cannot_save_late_credentials_and_can_restart(tmp_path, 
         process.stdout = process
         return process
 
-    monkeypatch.setattr("services.api.trading_max_api.oauth.subprocess.Popen", popen)
+    monkeypatch.setattr("trading_max_api.oauth.subprocess.Popen", popen)
     credentials = InMemoryCredentialStore()
     preferences = SettingsRepository(tmp_path)
     manager = OAuthLoginManager(OAuthCredentialVault(tmp_path, credentials), preferences)
@@ -526,9 +525,7 @@ def test_shutdown_uses_remaining_deadline_for_an_unresponsive_child(tmp_path, mo
     killed = threading.Event()
     child = SlowChild([])
     child.stdout = child
-    monkeypatch.setattr(
-        "services.api.trading_max_api.oauth.subprocess.Popen", lambda *a, **kw: child
-    )
+    monkeypatch.setattr("trading_max_api.oauth.subprocess.Popen", lambda *a, **kw: child)
     preferences = SettingsRepository(tmp_path)
     manager = OAuthLoginManager(
         OAuthCredentialVault(tmp_path, InMemoryCredentialStore()), preferences
@@ -580,9 +577,7 @@ def test_shutdown_kills_a_superseded_login_child(tmp_path, monkeypatch):
     first.stdout = first
     replacement = LoginProcess([{"credential": credential()}])
     processes = iter((first, replacement))
-    monkeypatch.setattr(
-        "services.api.trading_max_api.oauth.subprocess.Popen", lambda *a, **kw: next(processes)
-    )
+    monkeypatch.setattr("trading_max_api.oauth.subprocess.Popen", lambda *a, **kw: next(processes))
     with TestClient(
         create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
     ) as client:

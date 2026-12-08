@@ -4,8 +4,7 @@ from decimal import Decimal
 import pytest
 from trading_max.analytics.cfd import CfdEvent, CfdLedger, analyse_cfd_ledger
 from trading_max.analytics.fx import FxQuote
-
-from services.api.trading_max_api.dashboard_models import CfdAccountReview
+from trading_max_api.dashboard_models import CfdAccountReview
 
 
 @pytest.mark.parametrize("has_fx", [False, True])

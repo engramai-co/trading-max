@@ -2,13 +2,14 @@ import pytest
 from fastapi.testclient import TestClient
 from trading_max.research.held_funds import FUND_PRICES_KEY, FundListingIdentity
 from trading_max.research.news import NEWS_KEY
+from trading_max_api.agent import tools
+from trading_max_api.agent.events import EventArgs, event_data
+from trading_max_api.models import SecuritySearchResult
 
-from services.api.tests.assistant_fixture import DATES
-from services.api.tests.test_assistant_insights import bound as bound
-from services.api.tests.test_assistant_insights import republish
-from services.api.trading_max_api.agent import tools
-from services.api.trading_max_api.agent.events import EventArgs, event_data
-from services.api.trading_max_api.models import SecuritySearchResult
+from tools.assistant_fixture import DATES
+
+from .test_assistant_insights import bound as bound
+from .test_assistant_insights import republish
 
 FRIDAY = DATES[-3]
 
@@ -261,8 +262,7 @@ def test_same_venue_different_provider_symbol_must_fail(bound, monkeypatch):
 
 def test_intraday_chart_respects_legacy_conflicting_fund_bars(bound, monkeypatch):
     from trading_max.research.venues import VenueClaim
-
-    from services.api.trading_max_api.dashboard_models import ResearchPriceSeries
+    from trading_max_api.dashboard_models import ResearchPriceSeries
 
     app, initial, _ = bound
     ticker = "SMH"
@@ -539,7 +539,7 @@ def test_nested_items_keep_only_the_pinned_listing(bound):
 
 
 def test_raw_market_quote_and_assistant_lens_cannot_bypass_a_pinned_conflict(bound):
-    from services.api.tests.test_assistant_tools import _call
+    from .test_assistant_tools import _call
 
     app, initial, _ = bound
     ticker = "SYN.L"
@@ -611,7 +611,7 @@ def test_overview_and_historical_score_respect_the_observed_listing(bound):
 
 
 def test_live_exchange_metadata_refines_the_pinned_row_even_on_an_older_series(bound, monkeypatch):
-    from services.api.trading_max_api.dashboard_models import ResearchPriceSeries
+    from trading_max_api.dashboard_models import ResearchPriceSeries
 
     app, initial, _ = bound
     ticker = "SYN.L"

@@ -3,11 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.config import APP_ROOT, Settings, default_data_root
-from services.api.trading_max_api.typed_analysis import TypedAnalysisManager
-from services.api.trading_max_api.typed_jobs import TypedJobManager
+from trading_max_api.app import create_app
+from trading_max_api.config import APP_ROOT, Settings, default_data_root
+from trading_max_api.typed_analysis import TypedAnalysisManager
+from trading_max_api.typed_jobs import TypedJobManager
 
 
 def test_default_schedules_are_four_full_refreshes_and_24_7_intraday(tmp_path) -> None:
@@ -106,8 +105,7 @@ def test_api_modules_share_single_source_migrations_and_repository_root(
     monkeypatch, tmp_path: Path
 ) -> None:
     from trading_max.infrastructure import default_migrations_dir, repository_root
-
-    from services.api.trading_max_api import (
+    from trading_max_api import (
         analysis_repository,
         config,
         settings,

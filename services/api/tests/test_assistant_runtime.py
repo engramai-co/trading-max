@@ -18,18 +18,17 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.models.wrapper import WrapperModel
 from trading_max.infrastructure import SqliteDatabase
-
-from services.api.trading_max_api.agent import service as service_module
-from services.api.trading_max_api.agent.runtime import build_assistant_agent, run_settings
-from services.api.trading_max_api.agent.service import (
+from trading_max_api.agent import service as service_module
+from trading_max_api.agent.runtime import build_assistant_agent, run_settings
+from trading_max_api.agent.service import (
     AssistantService,
     AssistantUnavailable,
     BoundModel,
 )
-from services.api.trading_max_api.agent.store import SqliteConversationStore
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.models import SnapshotManifest
-from services.api.trading_max_api.routes.assistant import router
+from trading_max_api.agent.store import SqliteConversationStore
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.models import SnapshotManifest
+from trading_max_api.routes.assistant import router
 
 MIGRATIONS = Path(__file__).resolve().parents[3] / "backend" / "migrations"
 
@@ -526,9 +525,9 @@ def test_completed_runs_log_usage_metadata_only(tmp_path, caplog):
 
 
 def test_the_wired_app_reports_why_the_assistant_cannot_start(tmp_path):
-    from services.api.trading_max_api.app import create_app
-    from services.api.trading_max_api.config import Settings
-    from services.api.trading_max_api.credentials import InMemoryCredentialStore
+    from trading_max_api.app import create_app
+    from trading_max_api.config import Settings
+    from trading_max_api.credentials import InMemoryCredentialStore
 
     app = create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
     with TestClient(app) as client:

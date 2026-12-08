@@ -5,12 +5,11 @@ from pathlib import Path
 from threading import Barrier, Thread
 
 from trading_max.infrastructure import SqliteDatabase
-
-from services.api.trading_max_api.analysis_repository import (
+from trading_max_api.analysis_repository import (
     MIGRATIONS,
     AnalysisRunRepository,
 )
-from services.api.trading_max_api.models import AnalysisRunRecord, AnalysisStatus
+from trading_max_api.models import AnalysisRunRecord, AnalysisStatus
 
 
 def _record() -> AnalysisRunRecord:

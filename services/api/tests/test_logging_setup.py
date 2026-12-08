@@ -5,7 +5,7 @@ import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from services.api.trading_max_api.logging_setup import (
+from trading_max_api.logging_setup import (
     JsonFormatter,
     configure_logging,
     managed_process_output,
@@ -233,8 +233,8 @@ def test_third_party_provider_noise_is_narrowly_filtered_from_stderr(
 def test_worker_main_configures_rotating_worker_log_and_quiet_stderr(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    from services.api.trading_max_api import worker_main
-    from services.api.trading_max_api.config import Settings
+    from trading_max_api import worker_main
+    from trading_max_api.config import Settings
 
     monkeypatch.setenv("TRADING_MAX_LOG_DIR", str(tmp_path))
     monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(tmp_path / "state"))

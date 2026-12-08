@@ -28,23 +28,22 @@ from trading_max.ingestion.brokers.trading212 import (
     ReconciliationResult,
     Trading212Credentials,
 )
-
-from services.api.trading_max_api import worker_main
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.broker_runtime import (
+from trading_max_api import worker_main
+from trading_max_api.app import create_app
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.broker_runtime import (
     broker_account_fingerprints_loader,
     broker_profiles_loader,
     broker_secret_fingerprint,
 )
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import InMemoryCredentialStore, secret_fingerprint
-from services.api.trading_max_api.models import IntegrationSummary, JobRecord, JobStatus
-from services.api.trading_max_api.routes import local_workspace as local_workspace_route
-from services.api.trading_max_api.routes.local_workspace import RECEIPT, router
-from services.api.trading_max_api.settings import SettingsRepository
-from services.api.trading_max_api.typed_jobs import TypedJobManager, _synced_account_fingerprints
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.config import Settings
+from trading_max_api.credentials import InMemoryCredentialStore, secret_fingerprint
+from trading_max_api.models import IntegrationSummary, JobRecord, JobStatus
+from trading_max_api.routes import local_workspace as local_workspace_route
+from trading_max_api.routes.local_workspace import RECEIPT, router
+from trading_max_api.settings import SettingsRepository
+from trading_max_api.typed_jobs import TypedJobManager, _synced_account_fingerprints
+from trading_max_api.watchlist import WatchlistStore
 
 
 def _account_fp(credential_fp: str, revision: int, secret: str) -> str:

@@ -14,16 +14,17 @@ from trading_max.research.held_funds import (
 )
 from trading_max.research.news import NEWS_KEY
 from trading_max.research.venues import VenueConflict
+from trading_max_api.agent import tools
+from trading_max_api.agent.events import EventArgs, event_data
+from trading_max_api.dashboard_models import ResearchPriceSeries
+from trading_max_api.models import SecuritySearchResult
 
 from backend.tests.unit.test_decision_review import _fill, _trade_columns
-from services.api.tests.assistant_fixture import DATES
-from services.api.tests.test_assistant_insights import bound as bound
-from services.api.tests.test_assistant_insights import republish
-from services.api.tests.test_assistant_tools import _call
-from services.api.trading_max_api.agent import tools
-from services.api.trading_max_api.agent.events import EventArgs, event_data
-from services.api.trading_max_api.dashboard_models import ResearchPriceSeries
-from services.api.trading_max_api.models import SecuritySearchResult
+from tools.assistant_fixture import DATES
+
+from .test_assistant_insights import bound as bound
+from .test_assistant_insights import republish
+from .test_assistant_tools import _call
 
 
 def publish(app, **artifacts):
@@ -801,7 +802,7 @@ def test_unverified_event_alias_does_not_poison_ordinary_london_headline(bound):
 def test_public_preview_can_read_verified_london_history_despite_legacy_bare_bar_key(
     bound, monkeypatch
 ):
-    from services.api.trading_max_api.dashboard_models import ResearchPriceSeries
+    from trading_max_api.dashboard_models import ResearchPriceSeries
 
     app, initial, _ = bound
     ticker = "SYN.L"

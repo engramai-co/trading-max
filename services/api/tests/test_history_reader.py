@@ -9,14 +9,13 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from trading_max.application import AccountSnapshotStage, StageContext
-
-from services.api.trading_max_api import history_reader as module
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.dashboard_models import NavPoint
-from services.api.trading_max_api.history_projection import project_intraday, scope_points
-from services.api.trading_max_api.history_reader import HistoryReader
+from trading_max_api import history_reader as module
+from trading_max_api.app import create_app
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.config import Settings
+from trading_max_api.dashboard_models import NavPoint
+from trading_max_api.history_projection import project_intraday, scope_points
+from trading_max_api.history_reader import HistoryReader
 
 
 def point(date, value=100, source="broker"):
@@ -428,7 +427,7 @@ def test_retained_isa_history_survives_a_missing_invest_ledger(
 
 
 def test_scoped_cache_rebuilds_when_another_ledger_adds_a_date(tmp_path):
-    from services.api.tests.assistant_fixture import publication
+    from tools.assistant_fixture import publication
 
     store = ArtifactStore(tmp_path)
     header = "Date,SyntheticNAVGBP,ExternalFlowGBP\n"
@@ -450,7 +449,7 @@ def test_scoped_cache_rebuilds_when_another_ledger_adds_a_date(tmp_path):
 
 
 def test_retained_household_requires_its_published_cfd_ledger(tmp_path, monkeypatch):
-    from services.api.tests.assistant_fixture import publication
+    from tools.assistant_fixture import publication
 
     store = ArtifactStore(tmp_path / "state")
     run = publication(store).run_id

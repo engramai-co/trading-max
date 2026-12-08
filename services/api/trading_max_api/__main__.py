@@ -28,7 +28,7 @@ def main() -> None:
             settings = Settings.from_env()
             settings.validate_runtime_mode()
             uvicorn.run(
-                "services.api.trading_max_api.app:app",
+                "trading_max_api.app:app",
                 host=settings.api_host,
                 port=settings.api_port,
                 reload=False,

@@ -22,25 +22,24 @@ from trading_max.llm_defaults import (
     OPENAI_MODELS,
     normalize_reasoning_for_model,
 )
-
-from services.api.trading_max_api.agent.runtime import build_assistant_agent, run_settings
-from services.api.trading_max_api.app import BoundModel, create_app
-from services.api.trading_max_api.assistant_settings import ASSISTANT_CONSENT_REVISION
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import InMemoryCredentialStore, secret_fingerprint
-from services.api.trading_max_api.llm_routing import (
+from trading_max_api.agent.runtime import build_assistant_agent, run_settings
+from trading_max_api.app import BoundModel, create_app
+from trading_max_api.assistant_settings import ASSISTANT_CONSENT_REVISION
+from trading_max_api.config import Settings
+from trading_max_api.credentials import InMemoryCredentialStore, secret_fingerprint
+from trading_max_api.llm_routing import (
     DEFAULT_ROUTE,
     PROVIDER_REGISTRY,
     provider_spec,
     validate_model,
 )
-from services.api.trading_max_api.models import (
+from trading_max_api.models import (
     AssistantPreferencesUpdate,
     LLMRoutePolicyUpdate,
     OAuthLoginRequest,
 )
-from services.api.trading_max_api.provider_runtime import resolve_assistant_connection
-from services.api.trading_max_api.settings import SettingsRepository
+from trading_max_api.provider_runtime import resolve_assistant_connection
+from trading_max_api.settings import SettingsRepository
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _AUTH = {"Authorization": "Bearer synthetic-secret"}
@@ -772,11 +771,11 @@ def test_settings_rejects_retired_56_before_testing_and_rejects_56_receipt_for_6
     monkeypatch: pytest.MonkeyPatch,
     retired_model: str,
 ) -> None:
-    from services.api.trading_max_api.models import (
+    from trading_max_api.models import (
         AssistantIntegrationCandidate,
         LLMIntegrationCandidate,
     )
-    from services.api.trading_max_api.routes.settings import (
+    from trading_max_api.routes.settings import (
         _assistant_candidate_digest,
         _candidate_digest,
         _validation_token,

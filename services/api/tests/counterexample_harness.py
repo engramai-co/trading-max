@@ -37,12 +37,11 @@ from trading_max.reference import (
     classification_for_code,
 )
 from trading_max.worker import runner as worker_runner
-
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.typed_jobs import TypedJobManager
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.app import create_app
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.config import Settings
+from trading_max_api.typed_jobs import TypedJobManager
+from trading_max_api.watchlist import WatchlistStore
 
 FULL_INVEST_COLUMNS = (
     "Action",

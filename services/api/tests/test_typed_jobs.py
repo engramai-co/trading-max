@@ -21,19 +21,18 @@ from trading_max.reference import (
 )
 from trading_max.research.fundamentals import YFinanceResearchService
 from trading_max.research.market import MarketResearchService
-
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.typed_jobs import (
+from trading_max_api.app import create_app
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.config import Settings
+from trading_max_api.typed_jobs import (
     TypedJobManager,
     _structural_projection,
     stage_plan,
 )
-from services.api.trading_max_api.valuation_assumptions import (
+from trading_max_api.valuation_assumptions import (
     ValuationAssumptionsStore,
 )
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.watchlist import WatchlistStore
 
 
 @pytest.fixture
@@ -959,9 +958,9 @@ def test_held_fund_refresh_publishes_scored_technical_rows_without_equity_data(
         assert not technical["asset_type"] and result["asset_type"] is None
         assert technical["technical_score"] is not None
         assert technical["price_series"] == result["price_series"]
-        from services.api.trading_max_api.analysis_context import AnalysisContextBuilder
-        from services.api.trading_max_api.dashboard import build_dashboard_data
-        from services.api.trading_max_api.research import ResearchLedger
+        from trading_max_api.analysis_context import AnalysisContextBuilder
+        from trading_max_api.dashboard import build_dashboard_data
+        from trading_max_api.research import ResearchLedger
 
         dashboard = build_dashboard_data(store, latest)
         assert dashboard["holdings"][0]["researchTicker"] == "SYNFUND.L"

@@ -899,10 +899,10 @@ trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
-uv run python -m services.api.trading_max_api \
+uv run python -m trading_max_api \
   >>"$STATE_ROOT/logs/api.log" 2>&1 &
 pids+=("$!")
-uv run python -m services.api.trading_max_api.worker_main \
+uv run python -m trading_max_api.worker_main \
   >>"$STATE_ROOT/logs/worker.log" 2>&1 &
 pids+=("$!")
 "$APP_ROOT/deploy/local/run-web.sh" >>"$STATE_ROOT/logs/web.log" 2>&1 &

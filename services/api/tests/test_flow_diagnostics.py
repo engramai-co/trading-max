@@ -3,14 +3,13 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 from trading_max.infrastructure import ArtifactIntegrityError
-
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import InMemoryCredentialStore
-from services.api.trading_max_api.flow_diagnostics import SnapshotFlowDiagnostics
-from services.api.trading_max_api.intraday_scheduler import IntradayScheduler
-from services.api.trading_max_api.projections.nav import intraday_nav_points
+from trading_max_api.app import create_app
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.config import Settings
+from trading_max_api.credentials import InMemoryCredentialStore
+from trading_max_api.flow_diagnostics import SnapshotFlowDiagnostics
+from trading_max_api.intraday_scheduler import IntradayScheduler
+from trading_max_api.projections.nav import intraday_nav_points
 
 
 def _anchor(stamp="2026-01-05T12:00:00Z", **extra):

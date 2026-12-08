@@ -9,15 +9,14 @@ from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 from trading_max.research.facts import ResearchContext, build_financial_facts, make_quote
 from trading_max.research.fundamentals import build_valuation
-
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.dashboard_models import ResearchLensSnapshot, ValuationRow
-from services.api.trading_max_api.projections.research import valuation_rows
-from services.api.trading_max_api.research import ResearchLedger
-from services.api.trading_max_api.research_journal import ResearchJournalStore
-from services.api.trading_max_api.routes.research import router
-from services.api.trading_max_api.valuation_assumptions import ValuationAssumptionsStore
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.dashboard_models import ResearchLensSnapshot, ValuationRow
+from trading_max_api.projections.research import valuation_rows
+from trading_max_api.research import ResearchLedger
+from trading_max_api.research_journal import ResearchJournalStore
+from trading_max_api.routes.research import router
+from trading_max_api.valuation_assumptions import ValuationAssumptionsStore
+from trading_max_api.watchlist import WatchlistStore
 
 
 def test_valuation_spot_date_follows_each_tickers_observation():
@@ -438,9 +437,8 @@ def test_overview_sets_and_clears_a_london_equity_baseline(research_root, tmp_pa
         ValuationPreviewRequest,
         preview,
     )
-
-    from services.api.trading_max_api.app import create_app
-    from services.api.trading_max_api.config import Settings
+    from trading_max_api.app import create_app
+    from trading_max_api.config import Settings
 
     broker_file = next(research_root.rglob("broker_snapshot_metrics.json"))
     broker = json.loads(broker_file.read_text())

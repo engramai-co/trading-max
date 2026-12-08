@@ -11,8 +11,8 @@ from typing import Any
 from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.usage import RunUsage
 from pydantic_evals.evaluators import Evaluator, EvaluatorContext
+from trading_max_api.agent.runtime import USAGE_LIMITS
 
-from services.api.trading_max_api.agent.runtime import USAGE_LIMITS
 from tools.assistant_eval_cases import Scenario, Tool
 
 EVIDENCE_ID = re.compile(r"ev_[a-f0-9]{16}\Z")

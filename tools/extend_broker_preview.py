@@ -13,7 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "backend" / "src")]
+sys.path[:0] = [str(ROOT), str(ROOT / "backend" / "src"), str(ROOT / "services" / "api")]
 
 from tools.build_broker_preview import fetch_market_inputs, gbp_factor, prior_close  # noqa: E402
 

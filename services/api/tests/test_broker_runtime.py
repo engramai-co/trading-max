@@ -19,13 +19,12 @@ from trading_max.ingestion.brokers.trading212 import (
     BrokerSnapshot,
     ReconciliationResult,
 )
-
-from services.api.trading_max_api.broker_runtime import (
+from trading_max_api.broker_runtime import (
     broker_profiles_loader,
     connected_broker_accounts,
 )
-from services.api.trading_max_api.credentials import InMemoryCredentialStore
-from services.api.trading_max_api.settings import SettingsRepository
+from trading_max_api.credentials import InMemoryCredentialStore
+from trading_max_api.settings import SettingsRepository
 
 
 def _stub_empty_keychain(monkeypatch, entries: dict[tuple[str, str], str] | None = None) -> None:

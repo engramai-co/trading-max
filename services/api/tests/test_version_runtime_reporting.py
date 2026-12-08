@@ -18,13 +18,12 @@ from trading_max.infrastructure.job_queue import LIVE_LANE_WORKER_VERSION
 from trading_max.infrastructure.sqlite_version import evaluate_sqlite_version
 from trading_max.worker import ANALYSIS_LANE_TRIGGERS, LIVE_LANE_TRIGGERS, MAIN_LANE_TRIGGERS
 from trading_max.worker.runner import DurableWorker
-
-from services.api.trading_max_api import app as app_module
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.routes import system as system_routes
-from services.api.trading_max_api.settings import MIGRATIONS
+from trading_max_api import app as app_module
+from trading_max_api.app import create_app
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.config import Settings
+from trading_max_api.routes import system as system_routes
+from trading_max_api.settings import MIGRATIONS
 
 SAFE_SOURCE_ID = "2026-04-09 00:00:00 synthetic-3531-source-id"
 

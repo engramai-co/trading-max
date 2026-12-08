@@ -18,7 +18,7 @@ from time import perf_counter
 from typing import Any, get_args
 
 ROOT = Path(__file__).resolve().parents[1]
-for import_root in (ROOT, ROOT / "backend" / "src"):
+for import_root in (ROOT, ROOT / "backend" / "src", ROOT / "services" / "api"):
     if str(import_root) not in sys.path:
         sys.path.insert(0, str(import_root))
 
@@ -43,37 +43,36 @@ from pydantic_evals import Case, Dataset
 from pydantic_evals.evaluators import Evaluator, LLMJudge
 from pydantic_evals.reporting import EvaluationReport
 from trading_max.llm import ModelConnection, build_model
-
-from services.api.tests.assistant_fixture import STALE_NOW
-from services.api.trading_max_api.agent.deps import AssistantDepsFactory
-from services.api.trading_max_api.agent.runtime import (
+from trading_max_api.agent.deps import AssistantDepsFactory
+from trading_max_api.agent.runtime import (
     USAGE_LIMITS,
     build_assistant_agent,
     error_code,
     run_context,
     run_settings,
 )
-from services.api.trading_max_api.agent.service import RUN_TIMEOUT_SECONDS
-from services.api.trading_max_api.agent.tools import build_assistant_toolset
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.config import default_data_root
-from services.api.trading_max_api.credentials import (
+from trading_max_api.agent.service import RUN_TIMEOUT_SECONDS
+from trading_max_api.agent.tools import build_assistant_toolset
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.config import default_data_root
+from trading_max_api.credentials import (
     CredentialStore,
     CredentialStoreError,
     default_credential_store,
 )
-from services.api.trading_max_api.llm_routing import (
+from trading_max_api.llm_routing import (
     PROVIDER_REGISTRY,
     LLMRouteError,
     provider_base_url,
     provider_spec,
     validate_model,
 )
-from services.api.trading_max_api.models import AssistantReasoning
-from services.api.trading_max_api.oauth import OAuthCredentialVault
-from services.api.trading_max_api.research import ResearchLedger
-from services.api.trading_max_api.settings import read_credential_reference
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.models import AssistantReasoning
+from trading_max_api.oauth import OAuthCredentialVault
+from trading_max_api.research import ResearchLedger
+from trading_max_api.settings import read_credential_reference
+from trading_max_api.watchlist import WatchlistStore
+
 from tools.assistant_eval_bench import (
     DEFAULT_CANDIDATE_MAX_OUTPUT_TOKENS,
     DEFAULT_JUDGE_MAX_OUTPUT_TOKENS,
@@ -133,6 +132,7 @@ from tools.assistant_eval_checks import (
     Turn,
 )
 from tools.assistant_eval_fixture import EvalWorkspace
+from tools.assistant_fixture import STALE_NOW
 
 ALL_BENCH_ITEMS: tuple[BenchEvalItem, ...] = (*BENCH_DEV_ITEMS, *BLIND_BENCH_ITEMS)
 

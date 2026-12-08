@@ -5,8 +5,7 @@ from trading_max.research.valuation_preview import (
     ValuationPreviewRequest,
     preview,
 )
-
-from services.api.trading_max_api.research_journal import ResearchJournalStore, ResearchNoteInput
+from trading_max_api.research_journal import ResearchJournalStore, ResearchNoteInput
 
 
 def test_notes_retain_revisions_and_reject_concurrent_writes(tmp_path):

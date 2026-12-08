@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import pytest
-
-from services.api.trading_max_api.projections.day_change import (
+from trading_max_api.projections.day_change import (
     DayChange,
     holding_day_changes,
     within_trading_days,

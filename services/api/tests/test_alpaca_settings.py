@@ -9,11 +9,10 @@ from trading_max.analytics.alpaca_prices import (
     AlpacaHistoricalClient,
 )
 from trading_max.analytics.intraday_reconstruction import CachedIntradayPriceLoader
-
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import InMemoryCredentialStore
-from services.api.trading_max_api.market_data_runtime import reconstruction_loader_factory
+from trading_max_api.app import create_app
+from trading_max_api.config import Settings
+from trading_max_api.credentials import InMemoryCredentialStore
+from trading_max_api.market_data_runtime import reconstruction_loader_factory
 
 PATH = "/v1/settings/integrations/alpaca"
 AUTH = {"Authorization": "Bearer fixture-token"}

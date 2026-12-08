@@ -61,12 +61,11 @@ from trading_max.ingestion.brokers.trading212 import (
     validate_broker_snapshot,
 )
 from trading_max.worker import DurableWorker
-
-from services.api.trading_max_api.alert_monitor import AlertMonitor, LiveAlertStore
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.logging_setup import (
+from trading_max_api.alert_monitor import AlertMonitor, LiveAlertStore
+from trading_max_api.app import create_app
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.config import Settings
+from trading_max_api.logging_setup import (
     HANDLER_ERROR_MARKER,
     SERVICE_NAME,
     WORKER_SERVICE_NAME,
@@ -75,9 +74,9 @@ from services.api.trading_max_api.logging_setup import (
     register_route_templates,
     resolve_route_template,
 )
-from services.api.trading_max_api.research import ResearchLedger
-from services.api.trading_max_api.typed_jobs import TypedJobManager
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.research import ResearchLedger
+from trading_max_api.typed_jobs import TypedJobManager
+from trading_max_api.watchlist import WatchlistStore
 
 ROOT = Path(__file__).resolve().parents[3]
 MIGRATIONS = ROOT / "backend" / "migrations"
@@ -748,7 +747,7 @@ def test_handler_rollover_and_write_failures_emit_only_constant_marker_in_subpro
     script = """
 import logging, os
 from pathlib import Path
-from services.api.trading_max_api.logging_setup import (
+from trading_max_api.logging_setup import (
     PrivateRotatingFileHandler,
     SafeStreamHandler,
     configure_logging,
@@ -822,7 +821,7 @@ stream_handler.stream = orig_stream
     stderr_file = tmp_path / "fd2.log"
     env = {
         **os.environ,
-        "PYTHONPATH": f"{ROOT / 'backend' / 'src'}:{ROOT}",
+        "PYTHONPATH": f"{ROOT / 'backend' / 'src'}:{ROOT / 'services' / 'api'}:{ROOT}",
         "PYTHONDONTWRITEBYTECODE": "1",
         "TM_TEST_LOG_DIR": str(tmp_path / "logs"),
     }
@@ -1116,15 +1115,15 @@ def test_service_entrypoints_guard_direct_fd_stdout_stderr_warnings_and_startup_
     """Finding 4: real fd 1/2 redirection shows zero leaks for prints, warnings, and crashes."""
     base_env = {
         **os.environ,
-        "PYTHONPATH": f"{ROOT / 'backend' / 'src'}:{ROOT}",
+        "PYTHONPATH": f"{ROOT / 'backend' / 'src'}:{ROOT / 'services' / 'api'}:{ROOT}",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
 
     run_log_dir = tmp_path / "worker-run-logs"
     run_script = """
 import sys, warnings
-from services.api.trading_max_api import worker_main
-from services.api.trading_max_api.config import Settings
+from trading_max_api import worker_main
+from trading_max_api.config import Settings
 
 def fake_run(_settings):
     print("direct stdout synthetic-secret synthetic-traceback-secret X-Amz-Signature=syntheticsignature GBP 123456.78")
@@ -1173,12 +1172,12 @@ worker_main.main()
 
     for module_name, env_key, log_prefix in (
         (
-            "services.api.trading_max_api.worker_main",
+            "trading_max_api.worker_main",
             "TRADING_MAX_WORKER_LEASE_SECONDS",
             "trading-max-worker.jsonl",
         ),
         (
-            "services.api.trading_max_api",
+            "trading_max_api",
             "TRADING_MAX_API_PORT",
             "trading-max-api.jsonl",
         ),
@@ -1781,7 +1780,7 @@ def test_managed_process_output_blocks_raw_os_write_and_child_fds_across_rotatio
 
     base_env = {
         **os.environ,
-        "PYTHONPATH": f"{ROOT / 'backend' / 'src'}:{ROOT}",
+        "PYTHONPATH": f"{ROOT / 'backend' / 'src'}:{ROOT / 'services' / 'api'}:{ROOT}",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
     log_dir = tmp_path / "launchd-logs"
@@ -1792,8 +1791,8 @@ def test_managed_process_output_blocks_raw_os_write_and_child_fds_across_rotatio
 
     script = """
 import errno, os, subprocess, sys
-from services.api.trading_max_api import worker_main
-from services.api.trading_max_api.logging_setup import _unwrap_raw_stream
+from trading_max_api import worker_main
+from trading_max_api.logging_setup import _unwrap_raw_stream
 
 def fake_run(_settings):
     managed = _unwrap_raw_stream(sys.stderr)
@@ -1891,7 +1890,7 @@ worker_main.main()
     sysexit_out = tmp_path / "sysexit.out"
     sysexit_err = tmp_path / "sysexit.err"
     sysexit_script = """
-from services.api.trading_max_api import worker_main
+from trading_max_api import worker_main
 def fake_run(_settings):
     raise SystemExit("exit-secret synthetic-traceback-secret syntheticsignature")
 worker_main._run_typed_worker = fake_run
@@ -1934,7 +1933,7 @@ def test_service_entrypoints_keep_fds_guarded_across_c_stdio_and_atexit_exit(
 
     base_env = {
         **os.environ,
-        "PYTHONPATH": f"{ROOT / 'backend' / 'src'}:{ROOT}",
+        "PYTHONPATH": f"{ROOT / 'backend' / 'src'}:{ROOT / 'services' / 'api'}:{ROOT}",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
     log_dir = tmp_path / "launchd-logs"
@@ -1945,7 +1944,7 @@ def test_service_entrypoints_keep_fds_guarded_across_c_stdio_and_atexit_exit(
 
     worker_script = """
 import atexit, ctypes, os, sys
-from services.api.trading_max_api import worker_main
+from trading_max_api import worker_main
 
 libc = ctypes.CDLL(None)
 libc.printf.argtypes = [ctypes.c_char_p]
@@ -2023,7 +2022,7 @@ worker_main.main()
     api_script = """
 import atexit, ctypes, logging, os
 import uvicorn
-from services.api.trading_max_api import __main__ as api_main
+from trading_max_api import __main__ as api_main
 
 libc = ctypes.CDLL(None)
 libc.printf.argtypes = [ctypes.c_char_p]
@@ -2066,7 +2065,7 @@ api_main.main()
     fail_err = tmp_path / "fail-exit.err"
     fail_script = """
 import atexit, ctypes, os
-from services.api.trading_max_api import worker_main
+from trading_max_api import worker_main
 
 libc = ctypes.CDLL(None)
 libc.printf.argtypes = [ctypes.c_char_p]
@@ -2108,7 +2107,7 @@ worker_main.main()
     restore_err = tmp_path / "restore.err"
     restore_script = """
 import os, sys
-from services.api.trading_max_api.logging_setup import managed_process_output
+from trading_max_api.logging_setup import managed_process_output
 
 orig_out, orig_err = sys.stdout, sys.stderr
 st1_before, st2_before = os.fstat(1), os.fstat(2)
@@ -2150,8 +2149,7 @@ def test_legacy_sqlite_rows_and_unlisted_cancel_reasons_are_sanitized(tmp_path: 
     from trading_max.domain.contracts import (
         StageStatus as DomainStageStatus,
     )
-
-    from services.api.trading_max_api.typed_jobs import _api_record
+    from trading_max_api.typed_jobs import _api_record
 
     db = SqliteDatabase(tmp_path / "legacy.db", migrations_dir=MIGRATIONS)
     queue = SqliteJobQueue(db)

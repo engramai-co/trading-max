@@ -8,8 +8,7 @@ from types import SimpleNamespace
 import pytest
 from trading_max.credentials import DEFAULT_CREDENTIAL_SERVICE, legacy_credential_lookup_enabled
 from trading_max.ingestion.brokers import trading212
-
-from services.api.trading_max_api import credentials as api_credentials
+from trading_max_api import credentials as api_credentials
 
 
 @pytest.mark.parametrize("enabled", ["true", "1", "yes", "on", "false"])

@@ -6,7 +6,7 @@ import stat
 import sys
 from pathlib import Path
 
-from services.api.trading_max_api.credentials import InMemoryCredentialStore
+from trading_max_api.credentials import InMemoryCredentialStore
 
 SCRIPT = Path(__file__).resolve().parents[3] / "deploy" / "macos" / "configure-host.py"
 

@@ -11,19 +11,19 @@ from fastapi.testclient import TestClient
 from pydantic_ai.messages import ModelResponse, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.models.test import TestModel as OfflineModel
+from trading_max_api.agent.service import BoundModel
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.models import AssistantPreferencesUpdate
+from trading_max_api.research import ResearchLedger
+from trading_max_api.research_journal import ResearchJournalStore
+from trading_max_api.routes import research, valuation_draft
+from trading_max_api.settings import SettingsRepository
+from trading_max_api.valuation_assumptions import ValuationAssumptionsStore
+from trading_max_api.valuation_drafts import DraftResult, ValuationDraftStore
+from trading_max_api.watchlist import WatchlistStore
 
-from services.api.tests.test_assistant_settings import _enable, _register
-from services.api.tests.test_valuation_evidence import LONDON, MATURE, _publish
-from services.api.trading_max_api.agent.service import BoundModel
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.models import AssistantPreferencesUpdate
-from services.api.trading_max_api.research import ResearchLedger
-from services.api.trading_max_api.research_journal import ResearchJournalStore
-from services.api.trading_max_api.routes import research, valuation_draft
-from services.api.trading_max_api.settings import SettingsRepository
-from services.api.trading_max_api.valuation_assumptions import ValuationAssumptionsStore
-from services.api.trading_max_api.valuation_drafts import DraftResult, ValuationDraftStore
-from services.api.trading_max_api.watchlist import WatchlistStore
+from .test_assistant_settings import _enable, _register
+from .test_valuation_evidence import LONDON, MATURE, _publish
 
 PATH = "/v1/research/SYNM"
 HEADERS = {"Authorization": "Bearer synthetic"}
@@ -416,7 +416,7 @@ def test_only_deferred_evaluated_candidates_can_leave_the_run(desk, monkeypatch)
         use_model(model)
         assert post(client, body)[-1]["phase"] == "error"
         assert not state.valuation_drafts.root.exists()
-    from services.api.trading_max_api.agent import valuation
+    from trading_max_api.agent import valuation
 
     monkeypatch.setattr(valuation, "MAX_EVIDENCE_BYTES", 48)
     use_model(selecting([]))

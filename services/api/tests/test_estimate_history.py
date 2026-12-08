@@ -2,9 +2,8 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 from trading_max.research.estimate_history import ConsensusEstimate, EstimateObservation
-
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.config import Settings
+from trading_max_api.app import create_app
+from trading_max_api.config import Settings
 
 
 def test_estimate_history_endpoint_is_bounded_and_independent_of_snapshots(tmp_path):

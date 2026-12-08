@@ -29,12 +29,11 @@ from trading_max.research.valuation_evidence import (
     Metric,
     ValuationEvidenceTools,
 )
-
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.research import ResearchLedger
-from services.api.trading_max_api.routes.research import router
-from services.api.trading_max_api.valuation_evidence import freeze_valuation_evidence
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.research import ResearchLedger
+from trading_max_api.routes.research import router
+from trading_max_api.valuation_evidence import freeze_valuation_evidence
+from trading_max_api.watchlist import WatchlistStore
 
 AS_OF = datetime(2026, 2, 12, 18, tzinfo=UTC)
 QUOTE_AT = AS_OF - timedelta(hours=1)
@@ -826,8 +825,8 @@ def test_missing_cash_is_disclosed_when_a_scenario_requires_funding(tmp_path):
 def test_retained_ordinary_snapshot_upgrades_without_republishing(
     tmp_path, version, has_batch_price
 ):
-    from services.api.trading_max_api.research_journal import ResearchJournalStore
-    from services.api.trading_max_api.valuation_assumptions import ValuationAssumptionsStore
+    from trading_max_api.research_journal import ResearchJournalStore
+    from trading_max_api.valuation_assumptions import ValuationAssumptionsStore
 
     def legacy(batches):
         batches["reference/security_master.json"] = {
@@ -1172,8 +1171,8 @@ def test_local_b_class_values_company_wide_cash_flow(
 def test_retained_share_basis_needs_positive_listing_evidence(
     tmp_path, ticker, quote_unit, factor, expected_shares
 ):
-    from services.api.trading_max_api.research_journal import ResearchJournalStore
-    from services.api.trading_max_api.valuation_assumptions import ValuationAssumptionsStore
+    from trading_max_api.research_journal import ResearchJournalStore
+    from trading_max_api.valuation_assumptions import ValuationAssumptionsStore
 
     issuer = replace(
         MATURE,

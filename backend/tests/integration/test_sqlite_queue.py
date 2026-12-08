@@ -708,7 +708,7 @@ def test_worker_recovers_visible_intent_after_acknowledgement_is_lost(
             scope="accounts", source="intervening", artifacts=[new]
         )
     if recovery == "pruned":
-        from services.api.trading_max_api.artifacts import ArtifactStore
+        from trading_max_api.artifacts import ArtifactStore
 
         assert ArtifactStore(tmp_path).prune_snapshots(keep_recent=1, keep_monthly=0) == [published]
         assert not store.was_published(published)

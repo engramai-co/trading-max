@@ -5,11 +5,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.scheduler import NightlyScheduler
-from services.api.trading_max_api.typed_jobs import TypedJobManager
-from services.api.trading_max_api.watchlist import SecuritySearchService, WatchlistStore
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.scheduler import NightlyScheduler
+from trading_max_api.typed_jobs import TypedJobManager
+from trading_max_api.watchlist import SecuritySearchService, WatchlistStore
 
 
 def test_missed_full_refresh_slot_is_submitted_once(

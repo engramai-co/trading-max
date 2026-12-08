@@ -50,6 +50,6 @@ Manual scopes: `all`, `accounts`, `research`, `cfd`, plus `live`/`intraday`/`per
 
 - `uv run python tools/generate_openapi.py` → `contracts/openapi.json`
 - `npm --prefix apps/web run generate:api-types` → `apps/web/lib/api-schema.ts`
-- Active lockfiles: `uv.lock`, `apps/web/package-lock.json`, `backend/src/trading_max/synthesis/_pi/package-lock.json`. Product version checks align `VERSION` across 11 surfaces (`tools/release_contract.py`).
+- Active lockfiles: `uv.lock`, `apps/web/package-lock.json`, `backend/src/trading_max/synthesis/_pi/package-lock.json`. Product version checks align `VERSION` across 13 surfaces (`tools/release_contract.py`).
 
 Setup: [local installation](../installation/local-installation.md) · Upgrades: [deploy/local/README.md](../../deploy/local/README.md) · API: [docs/api/README.md](../api/README.md).

@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from services.api.tests.counterexample_harness import (
+from .counterexample_harness import (
     CFD_COLUMNS,
     KnownDefectFailure,
     api_client,
@@ -21,7 +21,7 @@ from services.api.tests.counterexample_harness import (
     run_job_via_sqlite,
     seed_baseline_invest_and_isa_for_cfd,
 )
-from services.api.tests.independent_money_ledger import CfdLedgerExpectation, replay_cfd_csvs
+from .independent_money_ledger import CfdLedgerExpectation, replay_cfd_csvs
 
 _ROW_REF_RE = re.compile(r"\b(?:rows?|lines?)\b[^\d\n]{0,16}\d+")
 _CSV_NAME_RE = re.compile(r"\b[\w.-]+\.csv\b")

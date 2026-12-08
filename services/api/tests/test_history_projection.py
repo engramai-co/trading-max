@@ -1,9 +1,8 @@
 from datetime import date
 
 import pytest
-
-from services.api.trading_max_api.dashboard_models import NavPoint
-from services.api.trading_max_api.history_projection import (
+from trading_max_api.dashboard_models import NavPoint
+from trading_max_api.history_projection import (
     portfolio_day,
     project_intraday,
     scope_points,

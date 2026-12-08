@@ -1,8 +1,7 @@
 import pytest
-
-from services.api.trading_max_api.dashboard_models import NavPoint
-from services.api.trading_max_api.portfolio_cashflows import CashFlowTimeline
-from services.api.trading_max_api.projections.nav import intraday_nav_points
+from trading_max_api.dashboard_models import NavPoint
+from trading_max_api.portfolio_cashflows import CashFlowTimeline
+from trading_max_api.projections.nav import intraday_nav_points
 
 
 def history(*, verified=True):

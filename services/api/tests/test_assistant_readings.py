@@ -10,28 +10,28 @@ from fastapi.testclient import TestClient
 from pydantic_ai import CancellationToken
 from pydantic_ai.models.test import TestModel
 from trading_max.infrastructure import SqliteDatabase
-
-from services.api.tests.assistant_fixture import publication
-from services.api.trading_max_api.agent.background import BriefWriter
-from services.api.trading_max_api.agent.deps import AssistantDepsFactory
-from services.api.trading_max_api.agent.overview_roles import OverviewContext, overview_schedule
-from services.api.trading_max_api.agent.readings import DAILY_BRIEF_LIMIT, ReadingService
-from services.api.trading_max_api.agent.roles import (
+from trading_max_api.agent.background import BriefWriter
+from trading_max_api.agent.deps import AssistantDepsFactory
+from trading_max_api.agent.overview_roles import OverviewContext, overview_schedule
+from trading_max_api.agent.readings import DAILY_BRIEF_LIMIT, ReadingService
+from trading_max_api.agent.roles import (
     ReadingEvidence,
     ReadingLine,
     RoleContext,
     RoleTools,
     role_registry,
 )
-from services.api.trading_max_api.agent.service import (
+from trading_max_api.agent.service import (
     AssistantService,
     AssistantUnavailable,
     BoundModel,
 )
-from services.api.trading_max_api.agent.tools import Scoped, portfolio_overview
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.models import JobRecord
-from services.api.trading_max_api.routes.assistant import router
+from trading_max_api.agent.tools import Scoped, portfolio_overview
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.models import JobRecord
+from trading_max_api.routes.assistant import router
+
+from tools.assistant_fixture import publication
 
 
 def sample(tmp_path):
@@ -230,8 +230,7 @@ def test_background_opt_out_while_model_is_binding(tmp_path):
 
 def test_weekly_handoff_rejects_wrong_page_scope_and_period():
     from fastapi import HTTPException
-
-    from services.api.trading_max_api.agent.service import _context
+    from trading_max_api.agent.service import _context
 
     context = {
         "page": "overview",
@@ -254,8 +253,8 @@ def test_weekly_handoff_rejects_wrong_page_scope_and_period():
 
 
 def test_calendar_windows_and_dated_events_have_distinct_visible_targets(tmp_path):
-    from services.api.trading_max_api.agent import tools
-    from services.api.trading_max_api.agent.overview_roles import overview_calendar
+    from trading_max_api.agent import tools
+    from trading_max_api.agent.overview_roles import overview_calendar
 
     store = ArtifactStore(tmp_path)
     artifacts = {
@@ -302,10 +301,10 @@ def test_calendar_windows_and_dated_events_have_distinct_visible_targets(tmp_pat
 
 def test_follow_up_tools_read_the_original_snapshot_after_a_new_publication(tmp_path):
     from pydantic_ai import FunctionToolset, RunContext
+    from trading_max_api.agent.deps import AssistantDeps
+    from trading_max_api.agent.runtime import build_assistant_agent
 
-    from services.api.tests.test_assistant_runtime import answer_after_tool, make_app, user_turn
-    from services.api.trading_max_api.agent.deps import AssistantDeps
-    from services.api.trading_max_api.agent.runtime import build_assistant_agent
+    from .test_assistant_runtime import answer_after_tool, make_app, user_turn
 
     store = ArtifactStore(tmp_path)
     original = publication(store)
@@ -313,7 +312,7 @@ def test_follow_up_tools_read_the_original_snapshot_after_a_new_publication(tmp_
     assert original.run_id != newer.run_id
     observations = []
 
-    from services.api.trading_max_api.agent.tools import PeriodArgs
+    from trading_max_api.agent.tools import PeriodArgs
 
     def period_performance(ctx: RunContext[AssistantDeps], args: PeriodArgs) -> dict:
         """Read the current turn's publication."""
@@ -341,9 +340,8 @@ def test_follow_up_tools_read_the_original_snapshot_after_a_new_publication(tmp_
 def test_calendar_keeps_the_nearest_dated_event_from_each_source(tmp_path, role_id):
     from pydantic_ai import ModelRetry
     from trading_max.research.calendars.refresh import MACRO_KEY
-
-    from services.api.trading_max_api.agent import events, tools
-    from services.api.trading_max_api.agent.overview_roles import overview_calendar
+    from trading_max_api.agent import events, tools
+    from trading_max_api.agent.overview_roles import overview_calendar
 
     store = ArtifactStore(tmp_path)
     calendar = {
@@ -446,8 +444,8 @@ def test_calendar_keeps_the_nearest_dated_event_from_each_source(tmp_path, role_
 
 
 def test_overview_calendar_preserves_a_single_published_earnings_date(tmp_path):
-    from services.api.trading_max_api.agent import tools
-    from services.api.trading_max_api.agent.overview_roles import overview_calendar
+    from trading_max_api.agent import tools
+    from trading_max_api.agent.overview_roles import overview_calendar
 
     store = ArtifactStore(tmp_path)
     publication(

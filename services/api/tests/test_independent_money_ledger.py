@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 
-from services.api.tests.independent_money_ledger import (
+from .independent_money_ledger import (
     DailyValuation,
     _convert_row_total_to_gbp,
     aggregate_household_daily,
@@ -48,6 +48,7 @@ def test_independent_ledger_has_zero_production_imports() -> None:
     assert imported_roots <= sys.stdlib_module_names
     assert "trading_max" not in imported_roots
     assert "services" not in imported_roots
+    assert "trading_max_api" not in imported_roots
 
 
 def test_independent_ledger_handles_deposit_only_both_headers() -> None:

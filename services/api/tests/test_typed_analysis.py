@@ -10,13 +10,12 @@ from trading_max.infrastructure import (
 )
 from trading_max.synthesis.providers import FakeProvider
 from trading_max.worker import DurableWorker
-
-from services.api.trading_max_api.analysis_context import _compact_decision_review
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.models import SecuritySearchResult
-from services.api.trading_max_api.provider_runtime import ProviderRuntimeError
-from services.api.trading_max_api.typed_analysis import TypedAnalysisManager
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.analysis_context import _compact_decision_review
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.models import SecuritySearchResult
+from trading_max_api.provider_runtime import ProviderRuntimeError
+from trading_max_api.typed_analysis import TypedAnalysisManager
+from trading_max_api.watchlist import WatchlistStore
 
 
 class _FixtureContext:
@@ -341,10 +340,9 @@ def test_embedded_shutdown_leaves_shared_connections_open_during_a_blocked_write
 
     from starlette.testclient import TestClient
     from trading_max.application import StageResult
-
-    from services.api.trading_max_api.app import create_app
-    from services.api.trading_max_api.config import Settings
-    from services.api.trading_max_api.typed_analysis import TypedSynthesisStage
+    from trading_max_api.app import create_app
+    from trading_max_api.config import Settings
+    from trading_max_api.typed_analysis import TypedSynthesisStage
 
     stage_entered = threading.Event()
     start_write = threading.Event()

@@ -9,12 +9,12 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import Field
 from pydantic_ai import ModelRetry
+from trading_max_api.agent import roles, tools
+from trading_max_api.agent.overview_roles import line
+from trading_max_api.agent.runtime import build_assistant_agent
 
-from services.api.tests.test_assistant_readings import sample
-from services.api.tests.test_assistant_runtime import answer_after_tool, events, make_app, user_turn
-from services.api.trading_max_api.agent import roles, tools
-from services.api.trading_max_api.agent.overview_roles import line
-from services.api.trading_max_api.agent.runtime import build_assistant_agent
+from .test_assistant_readings import sample
+from .test_assistant_runtime import answer_after_tool, events, make_app, user_turn
 
 
 class Selection(roles.RoleContext):
@@ -224,10 +224,11 @@ def test_publication_alias_conflict_is_rejected_before_read(tmp_path, form):
 
 
 def test_weekly_decisions_apply_both_publication_bounds_before_paging(tmp_path):
-    from services.api.tests.assistant_fixture import publication
-    from services.api.trading_max_api.agent.deps import AssistantDepsFactory
-    from services.api.trading_max_api.agent.overview_roles import OverviewContext
-    from services.api.trading_max_api.artifacts import ArtifactStore
+    from trading_max_api.agent.deps import AssistantDepsFactory
+    from trading_max_api.agent.overview_roles import OverviewContext
+    from trading_max_api.artifacts import ArtifactStore
+
+    from tools.assistant_fixture import publication
 
     store = ArtifactStore(tmp_path)
     dates = ["2025-11-12", "2026-02-03", "2026-10-15"]

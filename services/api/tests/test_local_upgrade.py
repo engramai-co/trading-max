@@ -26,8 +26,9 @@ from pathlib import Path
 import pytest
 from trading_max.cli import setup as cli_setup
 
-from services.api.tests.conftest import seed_typed_snapshot_from_fixture
 from tools.build_broker_preview import create_broker_inputs, prepare_destination
+
+from .conftest import seed_typed_snapshot_from_fixture
 
 ROOT = Path(__file__).resolve().parents[3]
 GIT = shutil.which("git")
@@ -513,6 +514,167 @@ def _set_package_version(checkout: Path, version: str) -> None:
     init.write_text(text, encoding="utf-8")
 
 
+def _render_synthetic_root_pyproject(
+    *,
+    version: str,
+    members: tuple[str, ...],
+    packaged_api: bool,
+) -> str:
+    rendered_members = ", ".join(f'"{member}"' for member in members)
+    if packaged_api:
+        return (
+            "[project]\n"
+            'name = "trading-max"\n'
+            f'version = "{version}"\n'
+            'requires-python = ">=3.12,<3.13"\n'
+            "dependencies = [\n"
+            '    "trading-max-api",\n'
+            "]\n"
+            "\n"
+            "[tool.uv]\n"
+            "package = false\n"
+            "\n"
+            "[tool.uv.workspace]\n"
+            f"members = [{rendered_members}]\n"
+            "\n"
+            "[tool.uv.sources]\n"
+            "trading-max-api = { workspace = true }\n"
+            "trading-max-backend = { workspace = true }\n"
+        )
+    return (
+        "[project]\n"
+        'name = "trading-max"\n'
+        f'version = "{version}"\n'
+        'requires-python = ">=3.12,<3.13"\n'
+        "dependencies = [\n"
+        '    "fastapi>=0.141,<1",\n'
+        '    "httpx>=0.28,<1",\n'
+        '    "keyring>=25,<26",\n'
+        '    "uvicorn[standard]>=0.52,<1",\n'
+        '    "yfinance>=0.2.54",\n'
+        "]\n"
+        "\n"
+        "[tool.uv]\n"
+        "package = false\n"
+        "\n"
+        "[tool.uv.workspace]\n"
+        f"members = [{rendered_members}]\n"
+    )
+
+
+def _write_synthetic_api_pyproject(dest: Path, *, version: str) -> None:
+    source = ROOT / "services/api/pyproject.toml"
+    if not source.is_file():
+        source = ROOT / "hub/api/pyproject.toml"
+    text, count = re.subn(
+        r'(?m)^version = "[^"]+"$',
+        f'version = "{version}"',
+        source.read_text(encoding="utf-8"),
+        count=1,
+    )
+    assert count == 1, "API package pyproject.toml needs exactly one version assignment"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(text, encoding="utf-8")
+
+
+def _rewrite_api_entrypoint_scripts(checkout: Path, *, legacy: bool) -> None:
+    module_prefix = "services.api.trading_max_api" if legacy else "trading_max_api"
+    for script_rel in (
+        "deploy/local/run-api.sh",
+        "deploy/local/run-worker.sh",
+        "deploy/local/start.sh",
+    ):
+        script_path = checkout / script_rel
+        if not script_path.is_file():
+            continue
+        text = script_path.read_text(encoding="utf-8")
+        updated = re.sub(
+            r"(?<![A-Za-z0-9_.])-m\s+(?:services\.api\.)?trading_max_api(\.worker_main)?\b",
+            lambda m: f"-m {module_prefix}{m.group(1) or ''}",
+            text,
+        )
+        if updated != text:
+            script_path.write_text(updated, encoding="utf-8")
+
+
+def _rewrite_api_uvicorn_and_imports(api_pkg_dir: Path, *, legacy: bool) -> None:
+    main_py = api_pkg_dir / "__main__.py"
+    if main_py.is_file():
+        main_text = main_py.read_text(encoding="utf-8")
+        target = '"services.api.trading_max_api.app:app"' if legacy else '"trading_max_api.app:app"'
+        updated_main = re.sub(
+            r'"(?:services\.api\.)?trading_max_api\.app:app"',
+            target,
+            main_text,
+        )
+        if updated_main != main_text:
+            main_py.write_text(updated_main, encoding="utf-8")
+    if not legacy:
+        for api_py in api_pkg_dir.rglob("*.py"):
+            text = api_py.read_text(encoding="utf-8")
+            updated = text.replace("services.api.trading_max_api", "trading_max_api")
+            if updated != text:
+                api_py.write_text(updated, encoding="utf-8")
+
+
+def _rewrite_package_json_api_scripts(checkout: Path, *, legacy: bool) -> None:
+    pkg_path = checkout / "package.json"
+    if not pkg_path.is_file():
+        return
+    text = pkg_path.read_text(encoding="utf-8")
+    target = (
+        "uvicorn services.api.trading_max_api.app:app"
+        if legacy
+        else "uvicorn trading_max_api.app:app"
+    )
+    updated = re.sub(
+        r"uvicorn\s+(?:services\.api\.)?trading_max_api\.app:app",
+        target,
+        text,
+    )
+    if updated != text:
+        pkg_path.write_text(updated, encoding="utf-8")
+
+
+def _rewrite_onboarding_api_module(backend_src_dir: Path, *, legacy: bool) -> None:
+    onboarding_py = backend_src_dir / "trading_max" / "onboarding.py"
+    if not onboarding_py.is_file():
+        return
+    text = onboarding_py.read_text(encoding="utf-8")
+    target = '"-m", "services.api.trading_max_api"' if legacy else '"-m", "trading_max_api"'
+    updated = re.sub(
+        r'"-m",\s*"(?:services\.api\.)?trading_max_api"',
+        target,
+        text,
+    )
+    if updated != text:
+        onboarding_py.write_text(updated, encoding="utf-8")
+
+
+def _configure_legacy_checkout_files(checkout: Path, *, version: str) -> None:
+    (checkout / "pyproject.toml").write_text(
+        _render_synthetic_root_pyproject(
+            version=version,
+            members=("backend",),
+            packaged_api=False,
+        ),
+        encoding="utf-8",
+    )
+    (checkout / "services/api/pyproject.toml").unlink(missing_ok=True)
+    for init_rel in ("services/__init__.py", "services/api/__init__.py"):
+        init_dest = checkout / init_rel
+        init_src = ROOT / init_rel
+        init_dest.parent.mkdir(parents=True, exist_ok=True)
+        if init_src.is_file():
+            shutil.copy2(init_src, init_dest)
+        elif not init_dest.is_file():
+            init_dest.write_text("", encoding="utf-8")
+    _rewrite_api_entrypoint_scripts(checkout, legacy=True)
+    _rewrite_api_uvicorn_and_imports(checkout / "services/api/trading_max_api", legacy=True)
+    _rewrite_package_json_api_scripts(checkout, legacy=True)
+    _rewrite_onboarding_api_module(checkout / "backend/src", legacy=True)
+
+
 def _create_synthetic_checkout(tmp_path: Path, *, dir_name: str = "checkout with spaces") -> Path:
     checkout = tmp_path / dir_name
     checkout.mkdir()
@@ -526,7 +688,6 @@ def _create_synthetic_checkout(tmp_path: Path, *, dir_name: str = "checkout with
     for rel_file in (
         "VERSION",
         ".gitignore",
-        "pyproject.toml",
         "backend/pyproject.toml",
         "package.json",
         "apps/web/package.json",
@@ -534,10 +695,7 @@ def _create_synthetic_checkout(tmp_path: Path, *, dir_name: str = "checkout with
         dest = checkout / rel_file
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel_file, dest)
-    for init_rel in ("services/__init__.py", "services/api/__init__.py"):
-        init_src = ROOT / init_rel
-        if init_src.is_file():
-            shutil.copy2(init_src, checkout / init_rel)
+    _configure_legacy_checkout_files(checkout, version="1.97.16")
 
     _configure_synthetic_venv(checkout, [checkout / "backend" / "src", checkout])
 
@@ -613,7 +771,7 @@ def _seed_broker_preview_state(
     web_port: int,
 ) -> None:
     """Create a synthetic broker-mock-preview state directory without network calls."""
-    from services.api.trading_max_api.artifacts import ArtifactStore
+    from trading_max_api.artifacts import ArtifactStore
 
     prepare_destination(state_root)
     fake_markets = {
@@ -1345,6 +1503,7 @@ def test_schema_migration_failure_keeps_services_stopped_and_refuses_downgrade(
     )
     try:
         time.sleep(0.3)
+        assert stray_worker.poll() is None
         busy_restore = subprocess.run(
             ["/bin/bash", upgrade, "--restore-backup", str(backups_v20[0])],
             cwd=checkout,
@@ -5265,20 +5424,13 @@ def _create_hub_layout_tags(checkout: Path, bin_dir: Path, env: dict[str, str]) 
     if (checkout / "services/__init__.py").is_file():
         _git("rm", "-f", "services/__init__.py", cwd=checkout)
 
-    main_py = checkout / "hub/api/trading_max_api/__main__.py"
-    main_py.write_text(
-        main_py.read_text(encoding="utf-8").replace(
-            '"services.api.trading_max_api.app:app"',
-            '"trading_max_api.app:app"',
-        ),
-        encoding="utf-8",
-    )
+    _rewrite_api_uvicorn_and_imports(checkout / "hub/api/trading_max_api", legacy=False)
     for api_py in (checkout / "hub/api/trading_max_api").rglob("*.py"):
         text = api_py.read_text(encoding="utf-8")
         updated = text.replace(
             'parents[3] / "backend" / "migrations"',
             'parents[3] / "hub" / "backend" / "migrations"',
-        ).replace("services.api.trading_max_api", "trading_max_api")
+        )
         if updated != text:
             api_py.write_text(updated, encoding="utf-8")
 
@@ -5290,20 +5442,10 @@ def _create_hub_layout_tags(checkout: Path, bin_dir: Path, env: dict[str, str]) 
     )
     if cli_updated != cli_text:
         cli_py.write_text(cli_updated, encoding="utf-8")
+    _rewrite_onboarding_api_module(checkout / "hub/backend/src", legacy=False)
 
-    for script_name in (
-        "deploy/local/run-api.sh",
-        "deploy/local/run-worker.sh",
-        "deploy/local/start.sh",
-    ):
-        script_path = checkout / script_name
-        script_path.write_text(
-            script_path.read_text(encoding="utf-8").replace(
-                "-m services.api.trading_max_api",
-                "-m trading_max_api",
-            ),
-            encoding="utf-8",
-        )
+    _rewrite_api_entrypoint_scripts(checkout, legacy=False)
+    _rewrite_package_json_api_scripts(checkout, legacy=False)
 
     pkg_json = checkout / "package.json"
     pkg_json.write_text(
@@ -5314,18 +5456,15 @@ def _create_hub_layout_tags(checkout: Path, bin_dir: Path, env: dict[str, str]) 
         encoding="utf-8",
     )
 
-    root_pyproject = checkout / "pyproject.toml"
-    root_pyproject.write_text(
-        root_pyproject.read_text(encoding="utf-8").replace(
-            'members = ["backend"]',
-            'members = ["hub/backend", "hub/api"]',
+    (checkout / "pyproject.toml").write_text(
+        _render_synthetic_root_pyproject(
+            version="1.97.22",
+            members=("hub/backend", "hub/api"),
+            packaged_api=True,
         ),
         encoding="utf-8",
     )
-    (checkout / "hub/api/pyproject.toml").write_text(
-        '[project]\nname = "trading-max-api"\nversion = "1.97.22"\nrequires-python = ">=3.12,<3.13"\n',
-        encoding="utf-8",
-    )
+    _write_synthetic_api_pyproject(checkout / "hub/api/pyproject.toml", version="1.97.22")
 
     gitignore = checkout / ".gitignore"
     gi_text = gitignore.read_text(encoding="utf-8")
@@ -5906,6 +6045,7 @@ def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: d
     try:
         time.sleep(0.6)
         assert legacy_orphan.poll() is None
+        legacy_orphan_pid = legacy_orphan.pid
         res_to_hub = subprocess.run(
             ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.22"],
             cwd=checkout,
@@ -5917,6 +6057,7 @@ def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: d
         )
         assert res_to_hub.returncode == 0, res_to_hub.stdout + res_to_hub.stderr
         assert legacy_orphan.wait(timeout=5) is not None
+        assert not _pid_running(legacy_orphan_pid)
     finally:
         if legacy_orphan.poll() is None:
             _stop_pid_tree(legacy_orphan.pid)
@@ -6785,7 +6926,6 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
     for rel_file in (
         "VERSION",
         ".gitignore",
-        "pyproject.toml",
         "backend/pyproject.toml",
         "package.json",
         "apps/web/package.json",
@@ -6793,10 +6933,7 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
         dest = checkout / rel_file
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel_file, dest)
-    for init_rel in ("services/__init__.py", "services/api/__init__.py"):
-        init_src = ROOT / init_rel
-        if init_src.is_file():
-            shutil.copy2(init_src, checkout / init_rel)
+    _configure_legacy_checkout_files(checkout, version="1.97.20")
 
     bridge_upgrade_bytes = (ROOT / "deploy/local/upgrade.sh").read_bytes()
     bridge_start_bytes = (ROOT / "deploy/local/start.sh").read_bytes()
@@ -6822,6 +6959,15 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
     (checkout / "deploy/local/upgrade.sh").chmod(0o755)
     (checkout / "deploy/local/start.sh").write_bytes(bridge_start_bytes)
     (checkout / "deploy/local/start.sh").chmod(0o755)
+    _rewrite_api_entrypoint_scripts(checkout, legacy=True)
+    (checkout / "pyproject.toml").write_text(
+        _render_synthetic_root_pyproject(
+            version="1.97.23",
+            members=("backend",),
+            packaged_api=False,
+        ),
+        encoding="utf-8",
+    )
     (checkout / "VERSION").write_text("1.97.23\n", encoding="utf-8")
     _set_package_version(checkout, "1.97.23")
     _git("add", "-A", cwd=checkout)
@@ -6837,33 +6983,19 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
     _git("tag", "-a", "v1.97.24", "-m", "Synthetic 1.97.24", cwd=checkout)
 
     _git("checkout", "--detach", "refs/tags/v1.97.23", cwd=checkout)
-    (checkout / "services/api/pyproject.toml").write_text(
-        '[project]\nname = "trading-max-api"\nversion = "1.97.25"\nrequires-python = ">=3.12,<3.13"\n',
-        encoding="utf-8",
-    )
+    _write_synthetic_api_pyproject(checkout / "services/api/pyproject.toml", version="1.97.25")
     (checkout / "pyproject.toml").write_text(
-        (checkout / "pyproject.toml")
-        .read_text(encoding="utf-8")
-        .replace('members = ["backend"]', 'members = ["backend", "services/api"]'),
+        _render_synthetic_root_pyproject(
+            version="1.97.25",
+            members=("backend", "services/api"),
+            packaged_api=True,
+        ),
         encoding="utf-8",
     )
-    for api_py in (checkout / "services/api/trading_max_api").rglob("*.py"):
-        text = api_py.read_text(encoding="utf-8")
-        updated = text.replace("services.api.trading_max_api", "trading_max_api")
-        if updated != text:
-            api_py.write_text(updated, encoding="utf-8")
-    for script_name in (
-        "deploy/local/run-api.sh",
-        "deploy/local/run-worker.sh",
-        "deploy/local/start.sh",
-    ):
-        sp = checkout / script_name
-        sp.write_text(
-            sp.read_text(encoding="utf-8").replace(
-                "-m services.api.trading_max_api", "-m trading_max_api"
-            ),
-            encoding="utf-8",
-        )
+    _rewrite_api_uvicorn_and_imports(checkout / "services/api/trading_max_api", legacy=False)
+    _rewrite_api_entrypoint_scripts(checkout, legacy=False)
+    _rewrite_package_json_api_scripts(checkout, legacy=False)
+    _rewrite_onboarding_api_module(checkout / "backend/src", legacy=False)
     (checkout / "VERSION").write_text("1.97.25\n", encoding="utf-8")
     _set_package_version(checkout, "1.97.25")
     _git("add", "-A", cwd=checkout)
@@ -6906,11 +7038,14 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
     _git("tag", "-a", "v1.97.26", "-m", "Synthetic 1.97.26", cwd=checkout)
 
     (checkout / "pyproject.toml").write_text(
-        (checkout / "pyproject.toml")
-        .read_text(encoding="utf-8")
-        .replace('members = ["backend", "services/api"]', 'members = ["hub/backend", "hub/api"]'),
+        _render_synthetic_root_pyproject(
+            version="1.97.27",
+            members=("hub/backend", "hub/api"),
+            packaged_api=True,
+        ),
         encoding="utf-8",
     )
+    _write_synthetic_api_pyproject(checkout / "hub/api/pyproject.toml", version="1.97.27")
     (checkout / "package.json").write_text(
         (checkout / "package.json")
         .read_text(encoding="utf-8")

@@ -11,4 +11,4 @@ set -a
 # shellcheck disable=SC1090
 source "$ENV_FILE"
 set +a
-exec "$APP_ROOT/.venv/bin/python" -m services.api.trading_max_api
+exec "$APP_ROOT/.venv/bin/python" -m trading_max_api

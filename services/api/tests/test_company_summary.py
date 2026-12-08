@@ -9,20 +9,21 @@ from fastapi.testclient import TestClient
 from pydantic_ai import ModelRetry
 from pydantic_ai.models.test import TestModel
 from trading_max.infrastructure import SqliteDatabase
+from trading_max_api.agent import research_tools as research
+from trading_max_api.agent import tools
+from trading_max_api.agent.deps import AssistantDepsFactory
+from trading_max_api.agent.readings import ReadingService
+from trading_max_api.agent.research_roles import SecurityContext, restates
+from trading_max_api.agent.roles import ReadingEvidence, ReadingLine, role_registry
+from trading_max_api.agent.runtime import build_assistant_agent
+from trading_max_api.agent.service import AssistantService, BoundModel
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.research import ResearchLedger
+from trading_max_api.watchlist import WatchlistStore
 
-from services.api.tests.assistant_fixture import publication
-from services.api.tests.test_assistant_runtime import answer_after_tool, events, make_app, user_turn
-from services.api.trading_max_api.agent import research_tools as research
-from services.api.trading_max_api.agent import tools
-from services.api.trading_max_api.agent.deps import AssistantDepsFactory
-from services.api.trading_max_api.agent.readings import ReadingService
-from services.api.trading_max_api.agent.research_roles import SecurityContext, restates
-from services.api.trading_max_api.agent.roles import ReadingEvidence, ReadingLine, role_registry
-from services.api.trading_max_api.agent.runtime import build_assistant_agent
-from services.api.trading_max_api.agent.service import AssistantService, BoundModel
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.research import ResearchLedger
-from services.api.trading_max_api.watchlist import WatchlistStore
+from tools.assistant_fixture import publication
+
+from .test_assistant_runtime import answer_after_tool, events, make_app, user_turn
 
 SENTENCES = [
     "Synthetic Issuer Inc. designs and sells synthetic widgets in 12 markets.",

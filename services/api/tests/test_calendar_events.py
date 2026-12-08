@@ -8,13 +8,12 @@ from fastapi.testclient import TestClient
 from pydantic_ai import ModelRetry
 from trading_max.research.calendars.refresh import MACRO_KEY
 from trading_max.research.news import NEWS_KEY
-
-from services.api.trading_max_api.agent import events
-from services.api.trading_max_api.agent.deps import AssistantDepsFactory
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import InMemoryCredentialStore
+from trading_max_api.agent import events
+from trading_max_api.agent.deps import AssistantDepsFactory
+from trading_max_api.app import create_app
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.config import Settings
+from trading_max_api.credentials import InMemoryCredentialStore
 
 
 def publish(
@@ -808,9 +807,10 @@ def test_earnings_eligibility_survives_the_financials_summary(tmp_path):
 def test_current_scheduled_publication_reserves_space_for_a_ratings_only_lens(tmp_path):
     import json
 
-    from services.api.tests.test_assistant_settings import _enable, _register
-    from services.api.trading_max_api.agent.research_roles import SecurityContext
-    from services.api.trading_max_api.agent.roles import role_registry
+    from trading_max_api.agent.research_roles import SecurityContext
+    from trading_max_api.agent.roles import role_registry
+
+    from .test_assistant_settings import _enable, _register
 
     app = create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
     store = app.state.store

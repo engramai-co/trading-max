@@ -7,10 +7,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from trading_max.cli import _bootstrap_defaults
-
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.config import DEFAULT_ALLOWED_ORIGINS, Settings
-from services.api.trading_max_api.credentials import InMemoryCredentialStore
+from trading_max_api.app import create_app
+from trading_max_api.config import DEFAULT_ALLOWED_ORIGINS, Settings
+from trading_max_api.credentials import InMemoryCredentialStore
 
 
 def _assert_origin_allowed(client: TestClient, auth: dict[str, str], origin: str) -> None:

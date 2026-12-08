@@ -75,26 +75,25 @@ from pydantic_evals import Case, Dataset
 from pydantic_evals.evaluators import EvaluationReason, Evaluator, EvaluatorContext
 from pydantic_evals.reporting import EvaluationReport
 from trading_max.infrastructure import SqliteDatabase
-
-from services.api.tests.assistant_fixture import AS_OF, STALE_NOW
-from services.api.trading_max_api.agent.deps import ALL_ACCOUNT_SCOPES, AccountScope
-from services.api.trading_max_api.agent.roles import role_registry
-from services.api.trading_max_api.agent.runtime import (
+from trading_max_api.agent.deps import ALL_ACCOUNT_SCOPES, AccountScope
+from trading_max_api.agent.roles import role_registry
+from trading_max_api.agent.runtime import (
     INSTRUCTIONS,
     SIDEBAR_FORMAT,
     build_assistant_agent,
     run_settings,
 )
-from services.api.trading_max_api.agent.service import (
+from trading_max_api.agent.service import (
     RUN_TIMEOUT_SECONDS,
     AssistantService,
     BoundModel,
     PageHint,
     _context,
 )
-from services.api.trading_max_api.agent.store import SqliteConversationStore
-from services.api.trading_max_api.agent.tools import CODE_SCOPE, build_assistant_toolset
-from services.api.trading_max_api.routes.assistant import router as assistant_router
+from trading_max_api.agent.store import SqliteConversationStore
+from trading_max_api.agent.tools import CODE_SCOPE, build_assistant_toolset
+from trading_max_api.routes.assistant import router as assistant_router
+
 from tools.assistant_eval_bench import (
     BENCH_JUDGE_INSTRUCTIONS,
     BENCH_JUDGE_PROMPT_SHA256,
@@ -147,6 +146,7 @@ from tools.assistant_eval_fixture import (
     build_eval_workspace,
     build_workspace_for_profile,
 )
+from tools.assistant_fixture import AS_OF, STALE_NOW
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "backend" / "migrations"

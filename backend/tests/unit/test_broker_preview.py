@@ -122,8 +122,8 @@ def test_preview_resume_invalidates_old_outputs_and_dependants(tmp_path, monkeyp
     from trading_max.application import runtime
     from trading_max.application.stages import StageRegistry, StageResult
     from trading_max.domain.contracts import ArtifactRef
+    from trading_max_api import typed_jobs
 
-    from services.api.trading_max_api import typed_jobs
     from tools.build_broker_preview import build, write_json
 
     required = [
@@ -213,9 +213,10 @@ def test_preview_workers_execute_live_jobs_on_the_live_lane(tmp_path, monkeypatc
     import threading
     import time
 
-    from services.api.trading_max_api.artifacts import ArtifactStore
-    from services.api.trading_max_api.typed_jobs import TypedJobManager
-    from services.api.trading_max_api.watchlist import WatchlistStore
+    from trading_max_api.artifacts import ArtifactStore
+    from trading_max_api.typed_jobs import TypedJobManager
+    from trading_max_api.watchlist import WatchlistStore
+
     from tools.serve_broker_preview import BrokerPreviewStage, start_preview_workers
 
     lane = []
@@ -252,8 +253,8 @@ def test_serve_broker_preview_disables_legacy_credential_lookup_when_env_is_true
     from fastapi.testclient import TestClient
     from trading_max.credentials import DEFAULT_CREDENTIAL_SERVICE
     from trading_max.ingestion.brokers import trading212
+    from trading_max_api import credentials as api_credentials
 
-    from services.api.trading_max_api import credentials as api_credentials
     from tools import serve_broker_preview
 
     prepare_destination(tmp_path)

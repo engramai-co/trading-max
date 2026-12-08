@@ -15,34 +15,33 @@ from trading_max.reference.security_master import (
     SecurityEntityRecord,
     SecurityMasterCatalog,
 )
-
-from services.api.trading_max_api import sector_monitor
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.models import (
+from trading_max_api import sector_monitor
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.models import (
     WatchlistCategory,
     WatchlistItem,
     WatchlistState,
 )
-from services.api.trading_max_api.sector_context import (
+from trading_max_api.sector_context import (
     PortfolioExposure,
     market_key,
     member_key,
     shared_exposure,
     theme_grouping,
 )
-from services.api.trading_max_api.sector_models import (
+from trading_max_api.sector_models import (
     SectorBoard,
     SectorMarketStatus,
     SectorSessionWindow,
     SectorSource,
 )
-from services.api.trading_max_api.sector_monitor import (
+from trading_max_api.sector_monitor import (
     SectorMonitor,
     SectorRefreshCancelled,
     SectorRefreshError,
     default_market,
 )
-from services.api.trading_max_api.sector_sessions import (
+from trading_max_api.sector_sessions import (
     BACKFILL_ATTEMPTS,
     COMPLETE_AFTER,
     GIVE_UP_AFTER,
@@ -54,7 +53,7 @@ from services.api.trading_max_api.sector_sessions import (
     prior_session_dates,
     sessions_between,
 )
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.watchlist import WatchlistStore
 
 US_OPEN = datetime(2026, 11, 6, 14, 30, tzinfo=UTC)
 US_CLOSE = datetime(2026, 11, 6, 21, 0, tzinfo=UTC)

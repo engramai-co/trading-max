@@ -3,10 +3,10 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.intraday_scheduler import IntradayScheduler
-from services.api.trading_max_api.typed_jobs import TypedJobManager
-from services.api.trading_max_api.watchlist import WatchlistStore
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.intraday_scheduler import IntradayScheduler
+from trading_max_api.typed_jobs import TypedJobManager
+from trading_max_api.watchlist import WatchlistStore
 
 
 def _manager(tmp_path: Path) -> TypedJobManager:
@@ -301,9 +301,8 @@ def test_worker_main_runs_live_lane_in_parallel_with_main_lane_and_shares_regist
 
     from trading_max.application import StageRegistry, StageResult
     from trading_max.domain import JobStatus as DomainJobStatus
-
-    from services.api.trading_max_api import worker_main
-    from services.api.trading_max_api.config import Settings
+    from trading_max_api import worker_main
+    from trading_max_api.config import Settings
 
     main_entered = threading.Event()
     release_main = threading.Event()
@@ -422,8 +421,7 @@ def test_embedded_shutdown_interrupts_export_and_live_waits(tmp_path, monkeypatc
         Trading212Client,
         Trading212Credentials,
     )
-
-    from services.api.trading_max_api import typed_jobs
+    from trading_max_api import typed_jobs
 
     export_waiting = threading.Event()
     live_waiting = threading.Event()

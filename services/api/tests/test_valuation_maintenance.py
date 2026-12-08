@@ -9,17 +9,17 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from trading_max.research.estimate_history import ConsensusEstimate, EstimateObservation
+from trading_max_api.agent.service import BoundModel
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.research import ResearchLedger
+from trading_max_api.research_journal import ResearchJournalStore
+from trading_max_api.routes import research, valuation_draft, valuation_maintenance
+from trading_max_api.valuation_assumptions import ValuationAssumptionsStore
+from trading_max_api.valuation_drafts import ValuationDraftStore
+from trading_max_api.watchlist import WatchlistStore
 
-from services.api.tests.test_valuation_draft import HEADERS, PATH, inputs, post, selecting
-from services.api.tests.test_valuation_evidence import AS_OF, MATURE, _publish
-from services.api.trading_max_api.agent.service import BoundModel
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.research import ResearchLedger
-from services.api.trading_max_api.research_journal import ResearchJournalStore
-from services.api.trading_max_api.routes import research, valuation_draft, valuation_maintenance
-from services.api.trading_max_api.valuation_assumptions import ValuationAssumptionsStore
-from services.api.trading_max_api.valuation_drafts import ValuationDraftStore
-from services.api.trading_max_api.watchlist import WatchlistStore
+from .test_valuation_draft import HEADERS, PATH, inputs, post, selecting
+from .test_valuation_evidence import AS_OF, MATURE, _publish
 
 REVIEW = PATH.replace("/v1/", "/v2/") + "/valuation-maintenance"
 

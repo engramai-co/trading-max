@@ -14,15 +14,14 @@ from fastapi.testclient import TestClient
 from trading_max.application import StageRegistry, StageResult
 from trading_max.infrastructure import SqliteDatabase, SqliteJobQueue
 from trading_max.infrastructure.sqlite_version import SqliteRuntimeInfo, evaluate_sqlite_version
-
-from services.api.trading_max_api import app as app_module
-from services.api.trading_max_api import worker_main
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.logging_setup import managed_process_output
-from services.api.trading_max_api.routes import system as system_routes
-from services.api.trading_max_api.settings import MIGRATIONS
+from trading_max_api import app as app_module
+from trading_max_api import worker_main
+from trading_max_api.app import create_app
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.config import Settings
+from trading_max_api.logging_setup import managed_process_output
+from trading_max_api.routes import system as system_routes
+from trading_max_api.settings import MIGRATIONS
 
 AFFECTED_SOURCE_ID = "2025-07-30 19:33:53 synthetic-3504-source-id"
 SAFE_SOURCE_ID = "2026-04-09 00:00:00 synthetic-3531-source-id"

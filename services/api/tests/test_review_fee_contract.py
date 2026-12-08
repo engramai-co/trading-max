@@ -1,4 +1,4 @@
-from services.api.trading_max_api.dashboard_models import (
+from trading_max_api.dashboard_models import (
     ReviewAttributionBucket,
     ReviewSection,
     ReviewTradeQuality,

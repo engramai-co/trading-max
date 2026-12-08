@@ -24,17 +24,17 @@ from trading_max.portfolio_math import (
     prepare_history,
     return_periods,
 )
+from trading_max_api.agent import tools
+from trading_max_api.agent.deps import AssistantDepsFactory
+from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.history_reader import HistoryReader, load_history
+from trading_max_api.research import ResearchLedger
+from trading_max_api.research_funds import FundResearchService
+from trading_max_api.research_prices import SecurityPriceHistory
+from trading_max_api.watchlist import SecuritySearchService, WatchlistStore
 
-from services.api.tests.assistant_fixture import AS_OF, STALE_NOW
-from services.api.tests.assistant_fixture import publication as publish_fixture
-from services.api.trading_max_api.agent import tools
-from services.api.trading_max_api.agent.deps import AssistantDepsFactory
-from services.api.trading_max_api.artifacts import ArtifactStore
-from services.api.trading_max_api.history_reader import HistoryReader, load_history
-from services.api.trading_max_api.research import ResearchLedger
-from services.api.trading_max_api.research_funds import FundResearchService
-from services.api.trading_max_api.research_prices import SecurityPriceHistory
-from services.api.trading_max_api.watchlist import SecuritySearchService, WatchlistStore
+from tools.assistant_fixture import AS_OF, STALE_NOW
+from tools.assistant_fixture import publication as publish_fixture
 
 
 @pytest.fixture
@@ -143,7 +143,7 @@ def test_envelope_and_evidence_id(publication, function, args, field):
 
 
 def test_isa_attribution_reads_its_own_ledger_from_a_retained_publication(publication, monkeypatch):
-    from services.api.trading_max_api.agent.attribution_role import (
+    from trading_max_api.agent.attribution_role import (
         AttributionContext,
         selected_money,
     )
@@ -179,13 +179,12 @@ def test_isa_attribution_reads_its_own_ledger_from_a_retained_publication(public
 
 def test_isa_money_citation_keeps_its_carried_opening_after_archiving(tmp_path):
     from fastapi.testclient import TestClient
-
-    from services.api.trading_max_api.agent.attribution_role import (
+    from trading_max_api.agent.attribution_role import (
         AttributionContext,
         selected_money,
     )
-    from services.api.trading_max_api.app import create_app
-    from services.api.trading_max_api.config import Settings
+    from trading_max_api.app import create_app
+    from trading_max_api.config import Settings
 
     store = ArtifactStore(tmp_path)
     columns = "Date,SyntheticNAVGBP,ExternalFlowGBP,TWRWealth\n"
@@ -460,7 +459,7 @@ def _hash_state(root: Path):
 
 def test_real_agent_reads_every_tool_without_network_or_refresh(publication, monkeypatch):
     store, _, deps = publication
-    from services.api.tests.test_assistant_insights import republish
+    from .test_assistant_insights import republish
 
     decisions = store.read_json(deps.snapshot_id, tools.DECISIONS)
     decisions["accounts"]["A"]["decisions"][0].update(before_earnings=False, basket_buy=False)

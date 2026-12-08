@@ -12,17 +12,17 @@ from pydantic_ai import ModelRetry
 from pydantic_ai.models.test import TestModel
 from trading_max.analytics.decision_review import CALCULATION_VERSION
 from trading_max.research.news import NEWS_KEY
+from trading_max_api.agent import tools
+from trading_max_api.agent.insights import decision_timing_and_habits
+from trading_max_api.agent.review_patterns import EVIDENCE, review_patterns
+from trading_max_api.agent.review_roles import DecisionContext, HabitsContext, targets
+from trading_max_api.agent.roles import RoleTools, role_registry
+from trading_max_api.agent.runtime import build_assistant_agent
+from trading_max_api.agent.service import BoundModel
 
-from services.api.tests.test_assistant_insights import republish
-from services.api.tests.test_assistant_readings import job, sample
-from services.api.tests.test_assistant_runtime import answer_after_tool, events, make_app, user_turn
-from services.api.trading_max_api.agent import tools
-from services.api.trading_max_api.agent.insights import decision_timing_and_habits
-from services.api.trading_max_api.agent.review_patterns import EVIDENCE, review_patterns
-from services.api.trading_max_api.agent.review_roles import DecisionContext, HabitsContext, targets
-from services.api.trading_max_api.agent.roles import RoleTools, role_registry
-from services.api.trading_max_api.agent.runtime import build_assistant_agent
-from services.api.trading_max_api.agent.service import BoundModel
+from .test_assistant_insights import republish
+from .test_assistant_readings import job, sample
+from .test_assistant_runtime import answer_after_tool, events, make_app, user_turn
 
 
 def setup_review(tmp_path):

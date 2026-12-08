@@ -6,11 +6,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 from trading_max.infrastructure.sector_prices import SparkRateLimited, SparkSeries
-
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import InMemoryCredentialStore
-from services.api.trading_max_api.indices import IndexService
+from trading_max_api.app import create_app
+from trading_max_api.config import Settings
+from trading_max_api.credentials import InMemoryCredentialStore
+from trading_max_api.indices import IndexService
 
 NOW = datetime(2026, 11, 6, 3, 0, tzinfo=UTC)
 
@@ -351,8 +350,7 @@ def test_tracking_exposure_joins_confirmed_benchmarks_by_isin(tmp_path):
     from types import SimpleNamespace
 
     from trading_max.reference.indices import INDEX_REGISTRY
-
-    from services.api.trading_max_api.sector_monitor import SectorBoardStore
+    from trading_max_api.sector_monitor import SectorBoardStore
 
     class Store:
         def latest_manifest(self):
@@ -521,7 +519,7 @@ def test_chart_windows_cache_separately_and_share_the_rate_limit(monkeypatch):
 
 
 def test_global_endpoint_caches_the_session_aligned_response(api, monkeypatch):
-    from services.api.trading_max_api.global_markets import read_global_contribution
+    from trading_max_api.global_markets import read_global_contribution
 
     client, _, clock = api
     service = client.app.state.indices
@@ -531,7 +529,7 @@ def test_global_endpoint_caches_the_session_aligned_response(api, monkeypatch):
         calls.append(now)
         return read_global_contribution(prices, weights, stale, now, clock)
 
-    monkeypatch.setattr("services.api.trading_max_api.indices.read_global_contribution", compute)
+    monkeypatch.setattr("trading_max_api.indices.read_global_contribution", compute)
     monkeypatch.setattr(service.acwi_weights, "get", lambda _: (None, False))
     response = client.get("/v1/indices/global-contribution")
     assert response.status_code == 200
@@ -550,7 +548,7 @@ def test_global_endpoint_caches_the_session_aligned_response(api, monkeypatch):
 
 
 def test_global_sectors_endpoint_uses_shared_clock_and_caches_public_board(api, monkeypatch):
-    from services.api.trading_max_api.global_sectors import read_global_sectors
+    from trading_max_api.global_sectors import read_global_sectors
 
     client, _, clock = api
     service = client.app.state.indices
@@ -560,7 +558,7 @@ def test_global_sectors_endpoint_uses_shared_clock_and_caches_public_board(api, 
         calls.append((now, reference))
         return read_global_sectors(prices, weights, stale, now, reference)
 
-    monkeypatch.setattr("services.api.trading_max_api.indices.read_global_sectors", compute)
+    monkeypatch.setattr("trading_max_api.indices.read_global_sectors", compute)
     monkeypatch.setattr(service.world_sector_weights, "get", lambda _: (None, False))
     monkeypatch.setattr(service.acwi_weights, "get", lambda _: (None, False))
 
@@ -684,8 +682,8 @@ def test_index_research_products_keep_exact_variants_and_similar_exposure_separa
 
 
 def test_index_exposure_folds_lookthrough_by_isin_and_cash_does_not_count(api):
-    from services.api.trading_max_api.index_models import IndexConstituent
-    from services.api.trading_max_api.index_research import _exposure
+    from trading_max_api.index_models import IndexConstituent
+    from trading_max_api.index_research import _exposure
 
     client, _, _ = api
     service = client.app.state.indices

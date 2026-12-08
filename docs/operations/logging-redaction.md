@@ -1,6 +1,6 @@
 # Log redaction and field allow-list
 
-Structured logs and task diagnostics follow a shared allow-list and redaction contract in [`redaction.py`](../../backend/src/trading_max/infrastructure/redaction.py), enforced by [`logging_setup.py`](../../services/api/trading_max_api/logging_setup.py) across rotating JSONL files and `stderr`. Re-exported from `trading_max.infrastructure` and `services.api.trading_max_api.logging_setup` for reuse by external observability components (including the separate admin dashboard).
+Structured logs and task diagnostics follow a shared allow-list and redaction contract in [`redaction.py`](../../backend/src/trading_max/infrastructure/redaction.py), enforced by [`logging_setup.py`](../../services/api/trading_max_api/logging_setup.py) across rotating JSONL files and `stderr`. Re-exported from `trading_max.infrastructure` and `trading_max_api.logging_setup` for reuse by external observability components (including the separate admin dashboard).
 
 ## Entry points
 

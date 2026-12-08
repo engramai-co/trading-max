@@ -4,6 +4,16 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.24] - 2026-12-07
+
+### Changed
+
+- The API is its own installable package, `trading-max-api`, imported as `trading_max_api`. The API and worker now start as `python -m trading_max_api` and `python -m trading_max_api.worker_main`, and no longer need the repository root on `PYTHONPATH`. The API package requires `trading-max-backend` 1.97.22 or later.
+
+### Upgrade
+
+- Source installs on 1.97.22 or earlier upgrade to 1.97.23 first, then to this release.
+
 ## [1.97.23] - 2026-12-07
 
 ### Upgrade

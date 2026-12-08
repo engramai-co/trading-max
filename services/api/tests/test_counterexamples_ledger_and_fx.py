@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from services.api.tests.counterexample_harness import (
+from .counterexample_harness import (
     FULL_INVEST_COLUMNS,
     FakeSyncClient,
     KnownDefectFailure,
@@ -30,7 +30,7 @@ from services.api.tests.counterexample_harness import (
     snapshot_payload,
     wire_offline_runtime,
 )
-from services.api.tests.independent_money_ledger import replay_invest_or_isa_csv
+from .independent_money_ledger import replay_invest_or_isa_csv
 
 _MISSING_FX_STATUS_TOKENS = (
     "missing",

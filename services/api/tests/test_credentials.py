@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from services.api.trading_max_api import credentials
+from trading_max_api import credentials
 
 
 class _StubKeyringCredentialStore:

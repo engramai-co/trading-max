@@ -5,15 +5,14 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-
-from services.api.trading_max_api.app import create_app
-from services.api.trading_max_api.config import Settings
-from services.api.trading_max_api.credentials import (
+from trading_max_api.app import create_app
+from trading_max_api.config import Settings
+from trading_max_api.credentials import (
     CredentialStoreError,
     InMemoryCredentialStore,
     KeyringCredentialStore,
 )
-from services.api.trading_max_api.routes import settings as settings_routes
+from trading_max_api.routes import settings as settings_routes
 
 
 @pytest.fixture
@@ -257,8 +256,8 @@ def test_cached_research_status_ages_without_new_snapshot(
 ):
     from datetime import UTC, datetime, timedelta
 
-    from services.api.trading_max_api import app as app_module
-    from services.api.trading_max_api import research as research_module
+    from trading_max_api import app as app_module
+    from trading_max_api import research as research_module
 
     typed_fixture(research_root, boundary_client.app.state.store)
     clock = [datetime.now(UTC)]
@@ -284,7 +283,7 @@ def test_cached_research_status_ages_without_new_snapshot(
 def test_research_overview_keeps_exchange_qualified_selection(
     boundary_client, research_root, typed_fixture
 ):
-    from services.api.trading_max_api.models import SecuritySearchResult
+    from trading_max_api.models import SecuritySearchResult
 
     app = boundary_client.app
     typed_fixture(research_root, app.state.store)
@@ -309,7 +308,7 @@ def test_unknown_analysis_resources_return_not_found(boundary_client, endpoint):
 def test_zero_valued_bull_scenario_does_not_break_research_alerts(boundary_client, monkeypatch):
     from datetime import UTC, datetime
 
-    from services.api.trading_max_api.models import SnapshotManifest
+    from trading_max_api.models import SnapshotManifest
 
     research = boundary_client.app.state.research
     manifest = SnapshotManifest(
@@ -568,7 +567,7 @@ def test_us_fund_reference_lenses_are_exact_and_do_not_leak_option_rows(
             )
             assert boundary_client.get("/v1/research/SMH/prices?interval=60m").status_code == 404
 
-    from services.api.trading_max_api.dashboard_models import ResearchPriceSeries
+    from trading_max_api.dashboard_models import ResearchPriceSeries
 
     def alpaca_etf(ticker, interval):
         assert (ticker, interval) == ("SMH", "1d")
@@ -624,7 +623,7 @@ def test_eodhd_settings_leave_provider_off_until_enabled(boundary_client, monkey
 def test_public_peer_lens_scores_bars_without_publishing_research(boundary_client, monkeypatch):
     from datetime import date, timedelta
 
-    from services.api.trading_max_api.dashboard_models import ResearchPriceSeries
+    from trading_max_api.dashboard_models import ResearchPriceSeries
 
     client = boundary_client
     store = client.app.state.store
@@ -678,7 +677,7 @@ def test_public_peer_lens_scores_bars_without_publishing_research(boundary_clien
 
 
 def test_public_mutual_fund_retains_its_product_type(boundary_client, monkeypatch):
-    from services.api.trading_max_api.models import SecuritySearchResult
+    from trading_max_api.models import SecuritySearchResult
 
     app = boundary_client.app
     store = app.state.store

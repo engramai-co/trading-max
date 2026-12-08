@@ -7,9 +7,8 @@ from trading_max.infrastructure.world_sector_weights import (
     WorldSectorWeightsProvider,
     aggregate_world_sector_weights,
 )
-
-from services.api.trading_max_api.global_markets import read_global_reference
-from services.api.trading_max_api.global_sectors import read_global_sectors
+from trading_max_api.global_markets import read_global_reference
+from trading_max_api.global_sectors import read_global_sectors
 
 from .test_global_markets import FRIDAY, THURSDAY, Prices, at, series
 
@@ -143,8 +142,7 @@ def test_before_next_market_open_keeps_the_completed_date():
 
 def test_board_uses_the_canonical_gics_sector_and_group_names():
     from trading_max.reference.taxonomy import standard_gics_names
-
-    from services.api.trading_max_api.global_markets import GlobalReference
+    from trading_max_api.global_markets import GlobalReference
 
     now = at(FRIDAY, "10:00")
     board = read_global_sectors(Prices(now), None, False, now, GlobalReference(None, {}, None))

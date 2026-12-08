@@ -247,8 +247,7 @@ def test_yahoo_budget_precision_retention_and_security_filter():
 def test_scheduled_stages_publish_and_reuse_original_observation(tmp_path, monkeypatch):
     from trading_max.application import StageContext, TypedWorkerRuntime, event_stages
     from trading_max.research.news import NEWS_KEY
-
-    from services.api.trading_max_api.typed_jobs import stage_plan
+    from trading_max_api.typed_jobs import stage_plan
 
     scheduled = [name for name, _ in stage_plan("research", skip_sync=True, trigger="research")]
     live = [name for name, _ in stage_plan("live", skip_sync=False, trigger="live")]
@@ -380,10 +379,9 @@ def test_yahoo_invalid_response_survives_disclosure_reuse_and_health(
     from fastapi.testclient import TestClient
     from trading_max.application import StageContext, TypedWorkerRuntime, event_stages
     from trading_max.research import disclosures, news
-
-    from services.api.trading_max_api.app import create_app
-    from services.api.trading_max_api.config import Settings
-    from services.api.trading_max_api.credentials import InMemoryCredentialStore
+    from trading_max_api.app import create_app
+    from trading_max_api.config import Settings
+    from trading_max_api.credentials import InMemoryCredentialStore
 
     response = httpx.Response(
         code,
