@@ -282,7 +282,6 @@ for (const { height, title } of [
 }
 
 test.describe("look-through 5,100 companies", () => {
-  test.use({ trace: "off" });
   test.describe.configure({ mode: "default" });
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Set PLAYWRIGHT_BASE_URL to an isolated local web build.");
 
