@@ -35,6 +35,7 @@ Cutover sequence:
 2. Stop the three services (and legacy backup agent), rotate oversized LaunchAgent logs by rename, snapshot non-secret model metadata.
 3. Retain the previous release and atomically switch `app` to the candidate.
 4. Normalise bootstrap config (`configure-host.py --preserve-credentials`), apply additive migrations, start services and verify `/ready`, worker health and dynamic web routes.
+5. After `healthy` is recorded and before releasing `.deployment.lock`, run bounded cleanup of older release directories under `releases/` (warnings only; cleanup errors never fail or roll back the deploy).
 
 ## Configuration and schedules
 
@@ -73,11 +74,24 @@ Post-cutover failure restores only the retained release directory, `.venv`, web 
 
 **GPT-6.x rollback caveat:** read-time normalisation leaves older pre-upgrade model columns unchanged, but after explicitly saving a `6.x` model in Settings, rolling back to `1.97.10` requires re-selecting the model in Settings (if both quick and complex tiers were saved as `6.x`, change both in the same save; `1.97.10` rejects changing one tier at a time with HTTP 422).
 
-After an uncatchable interruption, recover with the retained controller and mode-`0600` record in `service-root/deployments`:
+After an uncatchable interruption, recover with the mode-`0600` record in `service-root/deployments` using the current controller under `app`:
 
 ```bash
-releases/<candidate>/.venv/bin/python releases/<candidate>/deploy/macos/release-manager.py \
+app/.venv/bin/python app/deploy/macos/release-manager.py \
   --recover deployments/<transaction>.json
 ```
 
-Pass `TRADING_MAX_SERVICE_ROOT` and `TRADING_MAX_STATE_ROOT` if non-default. Deployments never delete old release directories; see [storage maintenance](../../docs/operations/storage-maintenance.md) for the installation census and shared dependency pool.
+If cutover was interrupted before `app` switched (for example during `stopping` or `activating`, including first-time directory conversion), run the interrupted deployment's new candidate controller (`releases/<interrupted-candidate>/.venv/bin/python releases/<interrupted-candidate>/deploy/macos/release-manager.py --recover deployments/<transaction>.json`). Always invoke a controller that includes the current-target `--recover` guard—never an older historical release's `release-manager.py`.
+
+Pass `TRADING_MAX_SERVICE_ROOT` and `TRADING_MAX_STATE_ROOT` if non-default. `--recover` and `deployments/` scanning accept only regular deployer transaction files (`<12-hex>-<8-chars>.json`, checked with `lstat` before reading) whose filename stem matches `candidate` and whose `phase` is a known deployer phase; other JSON files in `deployments/` are ignored during scanning and rejected by `--recover`. `--recover` only permits restoring the **current rollback target** (or restoring services in place if a first-time directory conversion stopped before renaming `app`). A completed rollback (`rolled-back`) is terminal, so older records cannot be chained for multi-hop rollback. Legacy `preflight-backup` records report no-op success only when the previous release is confirmed at the active `app` path. Missing targets, inapplicable `preflight-backup` records, or non-regular, unreadable, corrupt, mismatched, or unknown-phase deployer transaction records are rejected before stopping services (reporting the offending filename).
+
+## Release retention and cleanup
+
+`releases/` is owned exclusively by `release-manager.py`. Do not place local edits, working checkouts, notes, or manual backups inside `releases/`.
+
+- **Timing and failure isolation:** runs at the end of a healthy deploy inside `.deployment.lock`, after health and smoke checks pass and `healthy` is written. Any cleanup error logs a warning and never changes the deploy outcome or triggers rollback.
+- **Retention:** inspects only direct children of `releases/` that are real directories (`lstat`, never symlinks) matching release directory names (`<12-hex>-<8-chars>` or `previous-<12-hex>-<8-chars>`). Always preserves the directory resolved by `app`, the current rollback target, and the newest `10` release directories by creation time (`st_birthtime`, falling back to `st_mtime`).
+- **Staged deletion and resume:** at the start of every cleanup pass, pre-existing real `releases/.trash-*` directories are removed first to finish any interrupted removal. Each remaining eligible candidate (oldest first) is checked with `git -C <dir> status --porcelain`; non-empty output or a Git error skips it with a warning. Clean candidates are atomically renamed to `releases/.trash-<name>` and removed via a short-lived `shutil.rmtree` child process bounded by the remaining budget (never following symlinks inside the tree); if a removal times out, the child is terminated and the `.trash-*` directory stays for the next deploy.
+- **Per-deploy bounds:** counts **successful deletions only** up to `TRADING_MAX_RELEASE_CLEANUP_MAX_DELETE` per deploy (default `20`), within a wall-clock budget of `TRADING_MAX_RELEASE_CLEANUP_BUDGET_SECONDS` seconds (default `60`) and a per-pass failure cap (`10`) to prevent spinning on systemic errors. The deadline is also checked during the initial `releases/` scan; if scanning does not finish within the budget, cleanup ends the pass without deleting anything so the next deploy can retry. Failed staged removals log a warning and cleanup continues to subsequent items; remaining eligible directories are deferred to subsequent deploys.
+
+See [storage maintenance](../../docs/operations/storage-maintenance.md) for the installation census and shared dependency pool, and [ADR-0118](../../docs/adr/0118-macos-release-directory-cleanup.md) for the retention contract and threat model.

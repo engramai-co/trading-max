@@ -310,22 +310,26 @@ def test_stop_retires_the_legacy_backup_agent(tmp_path: Path, caplog, legacy: st
 def test_recovering_an_older_record_never_restores_the_backup_agent(tmp_path, monkeypatch, phase):
     service = tmp_path / "service"
     (service / "deployments").mkdir(parents=True)
+    old = service / "releases/000000000001-00000001"
+    new = service / "releases/000000000002-00000002"
+    old.mkdir(parents=True)
+    (service / "app").symlink_to(old)
     state = tmp_path / "state"
     monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(service))
     monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(service / "app"))
     monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state))
-    record = service / "deployments/older.json"
+    record = service / f"deployments/{new.name}.json"
     record.write_text(
         json.dumps(
             {
                 "phase": phase,
                 "target": "a" * 40,
                 "app": str(service / "app"),
-                "candidate": str(service / "releases/new"),
-                "previous": str(service / "releases/old"),
-                "originalActive": str(service / "releases/old"),
+                "candidate": str(new),
+                "previous": str(old),
+                "originalActive": str(old),
                 "state": str(state),
-                "privateBackup": str(state / "secrets/deployment-backups/older"),
+                "privateBackup": str(state / f"secrets/deployment-backups/{new.name}"),
                 "loadedServices": ["api", "web", "worker", "backup"],
                 "backupManifest": "synthetic",
             }
@@ -4075,3 +4079,1531 @@ def test_cutover_failure_with_secrets_root_eperm_recovers_and_creates_new_dirs_w
     fd = manager._open_or_create_dir_nofollow(created_dir, mode=0o700, uid=os.geteuid())
     os.close(fd)
     assert stat.S_IMODE(created_dir.stat().st_mode) == 0o700
+
+
+def _run_synthetic_git(*args: str, cwd: Path) -> None:
+    git = shutil.which("git")
+    assert git is not None
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.pop("XDG_CONFIG_HOME", None)
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_ATTR_NOSYSTEM"] = "1"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    subprocess.run(
+        [
+            git,
+            "-c",
+            "init.templateDir=",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
+            "-c",
+            f"core.excludesFile={os.devnull}",
+            "-c",
+            f"core.attributesFile={os.devnull}",
+            *args,
+        ],
+        cwd=cwd,
+        env=env,
+        check=True,
+    )
+
+
+def _create_git_release_template(root: Path) -> Path:
+    template = root / "_git_template"
+    template.mkdir(parents=True, exist_ok=True)
+    _run_synthetic_git("init", "-q", cwd=template)
+    _run_synthetic_git("config", "user.email", "ci@example.invalid", cwd=template)
+    _run_synthetic_git("config", "user.name", "CI", cwd=template)
+    (template / "README.md").write_text("synthetic release\n", encoding="utf-8")
+    _run_synthetic_git("add", "README.md", cwd=template)
+    _run_synthetic_git("commit", "-q", "-m", "init", cwd=template)
+    return template
+
+
+def _make_release(
+    releases: Path,
+    template: Path,
+    name: str,
+    timestamp: float,
+    *,
+    dirty_tracked: bool = False,
+    untracked: bool = False,
+    with_git: bool = True,
+) -> Path:
+    destination = releases / name
+    if with_git:
+        shutil.copytree(template, destination)
+    else:
+        destination.mkdir(parents=True)
+        (destination / "README.md").write_text("non-git\n", encoding="utf-8")
+    if dirty_tracked:
+        (destination / "README.md").write_text("local edit\n", encoding="utf-8")
+    if untracked:
+        (destination / "scratch.txt").write_text("untracked\n", encoding="utf-8")
+    os.utime(destination, (timestamp, timestamp))
+    return destination
+
+
+def _release_name(index: int, *, previous: bool = False) -> str:
+    prefix = "previous-" if previous else ""
+    return f"{prefix}{index:012x}-rel{index:05d}"
+
+
+def test_shutil_rmtree_avoids_symlink_attacks_and_preserves_inner_symlink_target(
+    tmp_path: Path,
+) -> None:
+    if sys.platform == "darwin":
+        assert shutil.rmtree.avoids_symlink_attacks is True
+    assert shutil.rmtree.avoids_symlink_attacks is True
+    template = _create_git_release_template(tmp_path)
+    service = tmp_path / "service"
+    releases = service / "releases"
+    releases.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sentinel = outside / "keep.txt"
+    sentinel.write_text("precious\n", encoding="utf-8")
+    base_time = 1_700_000_000
+    dirs = [
+        _make_release(releases, template, _release_name(i), base_time + i * 60) for i in range(12)
+    ]
+    inner_link = dirs[0] / ".venv"
+    inner_link.symlink_to(outside, target_is_directory=True)
+    (dirs[0] / ".gitignore").write_text(".venv\n", encoding="utf-8")
+    _run_synthetic_git("add", ".gitignore", cwd=dirs[0])
+    _run_synthetic_git("commit", "-q", "-m", "ignore venv", cwd=dirs[0])
+    os.utime(dirs[0], (base_time, base_time))
+    app = service / "app"
+    app.symlink_to(dirs[-1])
+
+    summary = manager.cleanup_old_releases(releases, app=app, rollback_target=dirs[-2])
+
+    assert summary == {"deleted": 2, "skipped": 0, "errors": 0, "deferred": 0}
+    assert not dirs[0].exists()
+    assert sentinel.read_text(encoding="utf-8") == "precious\n"
+
+
+def test_release_cleanup_normal_deletes_oldest_stages_to_trash_and_keeps_newest_ten(
+    tmp_path: Path, monkeypatch
+) -> None:
+    template = _create_git_release_template(tmp_path)
+    service = tmp_path / "service"
+    releases = service / "releases"
+    releases.mkdir(parents=True)
+    base_time = 1_700_000_000
+    dirs = [
+        _make_release(releases, template, _release_name(i, previous=(i == 0)), base_time + i * 60)
+        for i in range(14)
+    ]
+    unrelated_dir = releases / "manual-notes"
+    unrelated_dir.mkdir()
+    unrelated_file = releases / "notes.txt"
+    unrelated_file.write_text("leave me\n", encoding="utf-8")
+    app = service / "app"
+    app.symlink_to(dirs[-1])
+
+    removed_names: list[str] = []
+    real_remove = manager._remove_trash_dir
+
+    def spy_remove(path: Path, timeout: float) -> str:
+        removed_names.append(Path(path).name)
+        return real_remove(path, timeout)
+
+    monkeypatch.setattr(manager, "_remove_trash_dir", spy_remove)
+    summary = manager.cleanup_old_releases(releases, app=app, rollback_target=dirs[-2])
+
+    assert summary == {"deleted": 4, "skipped": 0, "errors": 0, "deferred": 0}
+    assert removed_names == [f".trash-{dirs[i].name}" for i in range(4)]
+    assert all(not dirs[i].exists() for i in range(4))
+    assert all(dirs[i].is_dir() for i in range(4, 14))
+    assert unrelated_dir.is_dir()
+    assert unrelated_file.is_file()
+
+
+@pytest.mark.parametrize("count", [0, 5, 10])
+def test_release_cleanup_deletes_nothing_when_ten_or_fewer_releases(
+    tmp_path: Path, count: int
+) -> None:
+    template = _create_git_release_template(tmp_path)
+    service = tmp_path / "service"
+    releases = service / "releases"
+    releases.mkdir(parents=True)
+    base_time = 1_700_000_000
+    dirs = [
+        _make_release(releases, template, _release_name(i), base_time + i * 60)
+        for i in range(count)
+    ]
+    app = service / "app"
+    if dirs:
+        app.symlink_to(dirs[-1])
+    else:
+        app.mkdir()
+
+    summary = manager.cleanup_old_releases(
+        releases,
+        app=app,
+        rollback_target=dirs[-2] if len(dirs) >= 2 else None,
+    )
+
+    assert summary == {"deleted": 0, "skipped": 0, "errors": 0, "deferred": 0}
+    assert all(path.is_dir() for path in dirs)
+
+
+def test_release_cleanup_protects_older_active_and_rollback_directories(tmp_path: Path) -> None:
+    template = _create_git_release_template(tmp_path)
+    service = tmp_path / "service"
+    releases = service / "releases"
+    releases.mkdir(parents=True)
+    base_time = 1_700_000_000
+    dirs = [
+        _make_release(releases, template, _release_name(i), base_time + i * 60) for i in range(14)
+    ]
+    app = service / "app"
+    app.symlink_to(dirs[1])
+
+    summary = manager.cleanup_old_releases(releases, app=app, rollback_target=dirs[0])
+
+    assert summary == {"deleted": 2, "skipped": 0, "errors": 0, "deferred": 0}
+    assert dirs[0].is_dir()
+    assert dirs[1].is_dir()
+    assert not dirs[2].exists()
+    assert not dirs[3].exists()
+    assert all(dirs[i].is_dir() for i in range(4, 14))
+
+
+def test_release_cleanup_never_deletes_symlinks_in_releases_or_trash(tmp_path: Path) -> None:
+    template = _create_git_release_template(tmp_path)
+    service = tmp_path / "service"
+    releases = service / "releases"
+    releases.mkdir(parents=True)
+    outside_rel = tmp_path / "outside-release"
+    outside_rel.mkdir()
+    (outside_rel / "keep.txt").write_text("release target\n", encoding="utf-8")
+    outside_trash = tmp_path / "outside-trash"
+    outside_trash.mkdir()
+    (outside_trash / "keep.txt").write_text("trash target\n", encoding="utf-8")
+    base_time = 1_700_000_000
+    dirs = [
+        _make_release(releases, template, _release_name(i), base_time + i * 60) for i in range(12)
+    ]
+    release_link = releases / _release_name(99)
+    release_link.symlink_to(outside_rel, target_is_directory=True)
+    trash_link = releases / f".trash-{_release_name(98)}"
+    trash_link.symlink_to(outside_trash, target_is_directory=True)
+    app = service / "app"
+    app.symlink_to(dirs[-1])
+
+    summary = manager.cleanup_old_releases(releases, app=app, rollback_target=dirs[-2])
+
+    assert summary == {"deleted": 2, "skipped": 0, "errors": 0, "deferred": 0}
+    assert release_link.is_symlink()
+    assert trash_link.is_symlink()
+    assert (outside_rel / "keep.txt").read_text(encoding="utf-8") == "release target\n"
+    assert (outside_trash / "keep.txt").read_text(encoding="utf-8") == "trash target\n"
+
+
+def test_release_cleanup_skips_dirty_or_non_git_directories_with_warning(
+    tmp_path: Path, caplog
+) -> None:
+    template = _create_git_release_template(tmp_path)
+    service = tmp_path / "service"
+    releases = service / "releases"
+    releases.mkdir(parents=True)
+    base_time = 1_700_000_000
+    dirs = [
+        _make_release(releases, template, _release_name(0), base_time, dirty_tracked=True),
+        _make_release(releases, template, _release_name(1), base_time + 60, untracked=True),
+        _make_release(releases, template, _release_name(2), base_time + 120, with_git=False),
+        *[
+            _make_release(releases, template, _release_name(i), base_time + i * 60)
+            for i in range(3, 14)
+        ],
+    ]
+    app = service / "app"
+    app.symlink_to(dirs[-1])
+
+    with caplog.at_level("WARNING"):
+        summary = manager.cleanup_old_releases(releases, app=app, rollback_target=dirs[-2])
+
+    assert summary == {"deleted": 1, "skipped": 3, "errors": 0, "deferred": 0}
+    assert dirs[0].is_dir()
+    assert dirs[1].is_dir()
+    assert dirs[2].is_dir()
+    assert not dirs[3].exists()
+    for skipped_dir in dirs[:3]:
+        assert skipped_dir.name in caplog.text
+
+
+def test_release_cleanup_resumes_existing_trash_directories_first(
+    tmp_path: Path, monkeypatch
+) -> None:
+    template = _create_git_release_template(tmp_path)
+    service = tmp_path / "service"
+    releases = service / "releases"
+    releases.mkdir(parents=True)
+    base_time = 1_700_000_000
+    dirs = [
+        _make_release(releases, template, _release_name(i), base_time + i * 60) for i in range(12)
+    ]
+    trash_a = releases / ".trash-0000000000aa-old00001"
+    trash_b = releases / ".trash-0000000000bb-old00002"
+    trash_a.mkdir()
+    (trash_a / "partial").write_text("leftover\n", encoding="utf-8")
+    trash_b.mkdir()
+    trash_file = releases / ".trash-file"
+    trash_file.write_text("not a dir\n", encoding="utf-8")
+    app = service / "app"
+    app.symlink_to(dirs[-1])
+
+    order: list[str] = []
+    real_remove = manager._remove_trash_dir
+
+    def spy_remove(path: Path, timeout: float) -> str:
+        order.append(Path(path).name)
+        return real_remove(path, timeout)
+
+    monkeypatch.setattr(manager, "_remove_trash_dir", spy_remove)
+    first = manager.cleanup_old_releases(releases, app=app, rollback_target=dirs[-2], max_delete=3)
+
+    assert first == {"deleted": 3, "skipped": 0, "errors": 0, "deferred": 1}
+    assert order == [trash_a.name, trash_b.name, f".trash-{dirs[0].name}"]
+    assert not trash_a.exists()
+    assert not trash_b.exists()
+    assert not dirs[0].exists()
+    assert dirs[1].is_dir()
+    assert trash_file.is_file()
+
+    second = manager.cleanup_old_releases(releases, app=app, rollback_target=dirs[-2], max_delete=3)
+    assert second == {"deleted": 1, "skipped": 0, "errors": 0, "deferred": 0}
+    assert not dirs[1].exists()
+
+
+def test_release_cleanup_respects_env_max_delete_and_time_budget(
+    tmp_path: Path, monkeypatch
+) -> None:
+    template = _create_git_release_template(tmp_path)
+    host = SimulatedHost(tmp_path / "env-limit")
+    base_time = 1_700_000_000
+    old_dirs = [
+        _make_release(host.releases, template, _release_name(i), base_time + i * 60)
+        for i in range(13)
+    ]
+    monkeypatch.setenv("TRADING_MAX_RELEASE_CLEANUP_MAX_DELETE", "2")
+    host.execute()
+
+    assert not old_dirs[0].exists()
+    assert not old_dirs[1].exists()
+    assert all(path.is_dir() for path in old_dirs[2:])
+    assert host.candidate.is_dir()
+    assert host.previous.is_dir()
+
+    service = tmp_path / "time-limit"
+    releases = service / "releases"
+    releases.mkdir(parents=True)
+    timed_dirs = [
+        _make_release(releases, template, _release_name(i), base_time + i * 60) for i in range(15)
+    ]
+    app = service / "app"
+    app.symlink_to(timed_dirs[-1])
+    clock = [100.0]
+    seen_timeouts: list[float] = []
+    real_remove = manager._remove_trash_dir
+
+    def slow_remove(path: Path, timeout: float) -> str:
+        seen_timeouts.append(timeout)
+        if timeout < 35.0:
+            clock[0] += timeout
+            return "timeout"
+        outcome = real_remove(path, timeout)
+        clock[0] += 35.0
+        return outcome
+
+    monkeypatch.setattr(manager.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(manager, "_remove_trash_dir", slow_remove)
+    summary = manager.cleanup_old_releases(
+        releases, app=app, rollback_target=timed_dirs[-2], budget_seconds=60
+    )
+
+    assert summary == {"deleted": 1, "skipped": 0, "errors": 0, "deferred": 4}
+    assert seen_timeouts == [60.0, 25.0]
+    assert not timed_dirs[0].exists()
+    assert (releases / f".trash-{timed_dirs[1].name}").is_dir()
+    assert all(path.is_dir() for path in timed_dirs[2:])
+
+
+def test_deploy_cleanup_failures_only_warn_and_never_rollback_or_fail_deploy(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    template = _create_git_release_template(tmp_path)
+    base_time = 1_700_000_000
+
+    host = SimulatedHost(tmp_path / "rmtree-error")
+    old_dirs = [
+        _make_release(host.releases, template, _release_name(i), base_time + i * 60)
+        for i in range(11)
+    ]
+    real_remove = manager._remove_trash_dir
+
+    def fail_first_remove(path: Path, timeout: float) -> str:
+        if Path(path).name == f".trash-{old_dirs[0].name}":
+            manager.LOGGER.warning(
+                "failed to remove staged release %s: synthetic removal denial", Path(path).name
+            )
+            return "error"
+        return real_remove(path, timeout)
+
+    monkeypatch.setattr(manager, "_remove_trash_dir", fail_first_remove)
+    cleanup_observations: list[tuple[str, bool, bool]] = []
+    real_cleanup = host.cleanup_old_releases
+
+    def observe_cleanup() -> dict[str, int]:
+        phase = json.loads(host.record.read_text())["phase"]
+        cleanup_observations.append((phase, "health" in host.events, "smoke" in host.events))
+        return real_cleanup()
+
+    host.cleanup_old_releases = observe_cleanup
+    with caplog.at_level("WARNING"):
+        host.execute()
+
+    assert cleanup_observations == [("healthy", True, True)]
+    assert json.loads(host.record.read_text())["phase"] == "healthy"
+    assert host.app.resolve() == host.candidate
+    assert "restore-services" not in host.events
+    assert (host.releases / f".trash-{old_dirs[0].name}").is_dir()
+    assert not old_dirs[1].exists()
+    assert "synthetic removal denial" in caplog.text
+
+    boom_host = SimulatedHost(tmp_path / "unexpected-error")
+    monkeypatch.setattr(
+        boom_host,
+        "cleanup_old_releases",
+        lambda: (_ for _ in ()).throw(RuntimeError("unexpected cleanup crash")),
+    )
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        boom_host.execute()
+
+    assert json.loads(boom_host.record.read_text())["phase"] == "healthy"
+    assert boom_host.app.resolve() == boom_host.candidate
+    assert "restore-services" not in boom_host.events
+    assert "unexpected cleanup crash" in caplog.text
+
+    failed_host = SimulatedHost(tmp_path / "failed-deploy", failure="smoke")
+    untouched = [
+        _make_release(failed_host.releases, template, _release_name(i), base_time + i * 60)
+        for i in range(12)
+    ]
+    with pytest.raises(RuntimeError, match="simulated smoke"):
+        failed_host.execute()
+    assert all(path.is_dir() for path in untouched)
+
+
+def test_main_holds_deployment_lock_during_release_cleanup(tmp_path: Path, monkeypatch) -> None:
+    host = SimulatedHost(tmp_path)
+    lock_held: list[bool] = []
+    real_cleanup = host.cleanup_old_releases
+
+    def probe_lock() -> dict[str, int]:
+        with (host.service / ".deployment.lock").open("a") as probe:
+            try:
+                manager.fcntl.flock(probe, manager.fcntl.LOCK_EX | manager.fcntl.LOCK_NB)
+                lock_held.append(False)
+            except BlockingIOError:
+                lock_held.append(True)
+        return real_cleanup()
+
+    host.cleanup_old_releases = probe_lock
+    monkeypatch.setattr(manager, "Deployment", lambda *_args, **_kwargs: host)
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(host.service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(host.app))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(host.state))
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "a" * 40])
+    assert manager.main() == 0
+    assert lock_held == [True]
+    assert json.loads(host.record.read_text())["phase"] == "healthy"
+
+
+def test_recover_rejects_non_rollback_and_missing_targets_before_stopping_services(
+    tmp_path: Path, monkeypatch
+) -> None:
+    service = tmp_path / "service"
+    releases = service / "releases"
+    deployments = service / "deployments"
+    state = tmp_path / "state"
+    releases.mkdir(parents=True)
+    deployments.mkdir(parents=True)
+    (state / "secrets/deployment-backups").mkdir(parents=True)
+
+    r0 = releases / _release_name(0)
+    r1 = releases / _release_name(1)
+    r2 = releases / _release_name(2)
+    r3 = releases / _release_name(3)
+    for release_dir in (r0, r1, r2, r3):
+        release_dir.mkdir()
+    app = service / "app"
+    app.symlink_to(r2)
+
+    def write_record(
+        name: str,
+        *,
+        phase: str,
+        candidate: Path,
+        previous: Path,
+        mtime: float,
+    ) -> Path:
+        record_path = deployments / name
+        record_path.write_text(
+            json.dumps(
+                {
+                    "phase": phase,
+                    "target": "a" * 40,
+                    "app": str(app),
+                    "candidate": str(candidate),
+                    "previous": str(previous),
+                    "originalActive": str(previous),
+                    "state": str(state),
+                    "privateBackup": str(state / "secrets/deployment-backups" / record_path.stem),
+                    "loadedServices": ["api", "web", "worker"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.utime(record_path, (mtime, mtime))
+        return record_path
+
+    old_rec = write_record(f"{r1.name}.json", phase="healthy", candidate=r1, previous=r0, mtime=100)
+    r_stale = releases / _release_name(9)
+    stale_interrupted = write_record(
+        f"{r_stale.name}.json", phase="checking", candidate=r_stale, previous=r0, mtime=150
+    )
+    cur_rec = write_record(f"{r2.name}.json", phase="healthy", candidate=r2, previous=r1, mtime=200)
+
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(app))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state))
+
+    stop_calls: list[Path] = []
+    rollback_calls: list[Path] = []
+    monkeypatch.setattr(manager.Deployment, "stop", lambda self: stop_calls.append(self.previous))
+    monkeypatch.setattr(
+        manager.Deployment,
+        "rollback",
+        lambda self: (self.stop(), rollback_calls.append(self.previous)),
+    )
+
+    for rejected in (old_rec, stale_interrupted):
+        monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(rejected)])
+        with pytest.raises(SystemExit) as exc_info:
+            manager.main()
+        assert exc_info.value.code == 2
+        assert stop_calls == []
+        assert rollback_calls == []
+
+    shutil.rmtree(r1)
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(cur_rec)])
+    with pytest.raises(SystemExit) as exc_info:
+        manager.main()
+    assert exc_info.value.code == 2
+    assert stop_calls == []
+
+    outside = tmp_path / "outside-target"
+    outside.mkdir()
+    r1.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(SystemExit) as exc_info:
+        manager.main()
+    assert exc_info.value.code == 2
+    assert stop_calls == []
+
+    r1.unlink()
+    r1.mkdir()
+    assert manager.main() == 0
+    assert rollback_calls == [r1]
+
+    stop_calls.clear()
+    rollback_calls.clear()
+    interrupted_rec = write_record(
+        f"{r3.name}.json", phase="stopping", candidate=r3, previous=r2, mtime=300
+    )
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(cur_rec)])
+    with pytest.raises(SystemExit) as exc_info:
+        manager.main()
+    assert exc_info.value.code == 2
+    assert stop_calls == []
+
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(interrupted_rec)])
+    assert manager.main() == 0
+    assert rollback_calls == [r2]
+
+
+def test_macos_readme_recovery_entry_uses_current_app_controller() -> None:
+    readme = (SCRIPT.parent / "README.md").read_text(encoding="utf-8")
+    assert "app/.venv/bin/python app/deploy/macos/release-manager.py" in readme
+    assert "releases/<interrupted-candidate>/deploy/macos/release-manager.py" in readme
+    assert "releases/<candidate>/deploy/macos/release-manager.py" not in readme
+    assert "never an older historical release" in readme
+
+
+def test_recover_rejects_unreadable_or_corrupt_deployer_record_before_stop_and_reports_filename(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    service = tmp_path / "service"
+    releases = service / "releases"
+    deployments = service / "deployments"
+    state = tmp_path / "state"
+    releases.mkdir(parents=True)
+    deployments.mkdir(parents=True)
+    (state / "secrets/deployment-backups").mkdir(parents=True)
+
+    r_a = releases / _release_name(1)
+    r_b = releases / _release_name(2)
+    r_c = releases / _release_name(3)
+    for release_dir in (r_a, r_b, r_c):
+        release_dir.mkdir()
+    app = service / "app"
+    app.symlink_to(r_b)
+
+    def write_record(name: str, *, phase: str, cand: Path, prev: Path, mtime: float) -> Path:
+        path = deployments / name
+        path.write_text(
+            json.dumps(
+                {
+                    "phase": phase,
+                    "target": "a" * 40,
+                    "app": str(app),
+                    "candidate": str(cand),
+                    "previous": str(prev),
+                    "originalActive": str(prev),
+                    "state": str(state),
+                    "privateBackup": str(state / "secrets/deployment-backups" / path.stem),
+                    "loadedServices": ["api", "web", "worker"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.utime(path, (mtime, mtime))
+        return path
+
+    rec_b = write_record(f"{r_b.name}.json", phase="healthy", cand=r_b, prev=r_a, mtime=100)
+    rec_c = write_record(f"{r_c.name}.json", phase="stopping", cand=r_c, prev=r_b, mtime=200)
+    (deployments / "audit-report.json").write_text('{"checked": 139}\n', encoding="utf-8")
+    (deployments / "notes.json").write_text("{corrupt auxiliary\n", encoding="utf-8")
+
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(app))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state))
+
+    stop_calls: list[Path] = []
+    rollback_calls: list[Path] = []
+    monkeypatch.setattr(manager.Deployment, "stop", lambda self: stop_calls.append(self.previous))
+    monkeypatch.setattr(
+        manager.Deployment,
+        "rollback",
+        lambda self: (self.stop(), rollback_calls.append(self.previous)),
+    )
+
+    real_read_text = Path.read_text
+
+    def fail_reading_c(self: Path, *args, **kwargs) -> str:
+        if self.name == rec_c.name:
+            raise OSError("synthetic read failure")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", fail_reading_c)
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(rec_b)])
+    with pytest.raises(SystemExit) as exc_info:
+        manager.main()
+    assert exc_info.value.code == 2
+    assert rec_c.name in capsys.readouterr().err
+    assert stop_calls == []
+    assert rollback_calls == []
+
+    monkeypatch.setattr(Path, "read_text", real_read_text)
+    rec_c.write_text("{truncated json", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc_info:
+        manager.main()
+    assert exc_info.value.code == 2
+    assert rec_c.name in capsys.readouterr().err
+    assert stop_calls == []
+    assert rollback_calls == []
+
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(rec_c)])
+    with pytest.raises(SystemExit) as exc_info:
+        manager.main()
+    assert exc_info.value.code == 2
+    assert rec_c.name in capsys.readouterr().err
+    assert stop_calls == []
+
+    rec_c.unlink()
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(rec_b)])
+    assert manager.main() == 0
+    assert rollback_calls == [r_a]
+
+
+def test_release_cleanup_single_rmtree_timeout_kills_child_and_resumes_trash_next_deploy(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    import time as time_mod
+
+    template = _create_git_release_template(tmp_path)
+    service = tmp_path / "service"
+    releases = service / "releases"
+    releases.mkdir(parents=True)
+    base_time = 1_700_000_000
+    dirs = [
+        _make_release(releases, template, _release_name(i), base_time + i * 60) for i in range(12)
+    ]
+    app = service / "app"
+    app.symlink_to(dirs[-1])
+
+    zero_budget = manager.cleanup_old_releases(
+        releases, app=app, rollback_target=dirs[-2], budget_seconds=0
+    )
+    assert zero_budget == {"deleted": 0, "skipped": 0, "errors": 0, "deferred": 0}
+    assert dirs[0].is_dir() and dirs[1].is_dir()
+
+    monkeypatch.setattr(manager, "_RMTREE_SCRIPT", "import time; time.sleep(10)")
+    started = time_mod.monotonic()
+    with caplog.at_level("WARNING"):
+        timed_out = manager.cleanup_old_releases(
+            releases, app=app, rollback_target=dirs[-2], budget_seconds=0.35
+        )
+    elapsed = time_mod.monotonic() - started
+
+    assert elapsed < 3.0
+    assert timed_out == {"deleted": 0, "skipped": 0, "errors": 0, "deferred": 2}
+    assert (releases / f".trash-{dirs[0].name}").is_dir()
+    assert dirs[1].is_dir()
+    assert "timed out" in caplog.text
+
+    monkeypatch.undo()
+    resumed = manager.cleanup_old_releases(
+        releases, app=app, rollback_target=dirs[-2], budget_seconds=30
+    )
+    assert resumed == {"deleted": 2, "skipped": 0, "errors": 0, "deferred": 0}
+    assert not (releases / f".trash-{dirs[0].name}").exists()
+    assert not dirs[1].exists()
+
+
+def test_recover_allows_in_place_first_time_conversion_before_rename_and_rejects_regular_missing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    host = SimulatedHost(tmp_path / "first-conversion")
+    host.capture_configuration()
+    host.env_file.write_text("SYNTHETIC_SETTING=changed\n", encoding="utf-8")
+    host.save_record("stopping")
+    host.stop()
+    assert not host.app.is_symlink() and host.app.is_dir()
+    assert not host.previous.exists()
+
+    actions: list[str] = []
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(host.service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(host.app))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(host.state))
+    monkeypatch.setattr(manager.Deployment, "stop", lambda self: actions.append("stop"))
+    monkeypatch.setattr(
+        manager.Deployment,
+        "start",
+        lambda self, *, restore=False: actions.append(f"start:{restore}"),
+    )
+    monkeypatch.setattr(manager.Deployment, "health", lambda self: actions.append("health"))
+    monkeypatch.setattr(manager.Deployment, "smoke", lambda self: actions.append("smoke"))
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(host.record)])
+
+    assert manager.main() == 0
+    assert not host.app.is_symlink() and host.app.is_dir()
+    assert (host.app / "build").read_text(encoding="utf-8") == "old installed runtime"
+    assert host.env_file.read_text(encoding="utf-8") == "SYNTHETIC_SETTING=before\n"
+    assert json.loads(host.record.read_text(encoding="utf-8"))["phase"] == "rolled-back"
+    assert actions == ["stop", "start:True", "health", "smoke"]
+
+    reg_service = tmp_path / "regular/service"
+    reg_releases = reg_service / "releases"
+    reg_deployments = reg_service / "deployments"
+    reg_state = tmp_path / "regular/state"
+    reg_releases.mkdir(parents=True)
+    reg_deployments.mkdir(parents=True)
+    (reg_state / "secrets/deployment-backups").mkdir(parents=True)
+    r_prev = reg_releases / _release_name(1)
+    r_cand = reg_releases / _release_name(2)
+    r_prev.mkdir()
+    r_cand.mkdir()
+    reg_app = reg_service / "app"
+    reg_app.symlink_to(r_prev)
+    reg_record = reg_deployments / f"{r_cand.name}.json"
+    reg_record.write_text(
+        json.dumps(
+            {
+                "phase": "stopping",
+                "target": "a" * 40,
+                "app": str(reg_app),
+                "candidate": str(r_cand),
+                "previous": str(r_prev),
+                "originalActive": str(r_prev.resolve()),
+                "state": str(reg_state),
+                "privateBackup": str(reg_state / "secrets/deployment-backups" / r_cand.name),
+                "loadedServices": ["api", "web", "worker"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    shutil.rmtree(r_prev)
+    actions.clear()
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(reg_service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(reg_app))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(reg_state))
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(reg_record)])
+    with pytest.raises(SystemExit) as exc_info:
+        manager.main()
+    assert exc_info.value.code == 2
+    assert actions == []
+
+
+def test_recover_completed_rollback_is_terminal_and_blocks_multi_hop(
+    tmp_path: Path, monkeypatch
+) -> None:
+    service = tmp_path / "service"
+    releases = service / "releases"
+    deployments = service / "deployments"
+    state = tmp_path / "state"
+    releases.mkdir(parents=True)
+    deployments.mkdir(parents=True)
+    (state / "secrets/deployment-backups").mkdir(parents=True)
+    (state / "secrets/trading_max.env").write_text("SYNTHETIC_SETTING=d\n", encoding="utf-8")
+
+    r_b = releases / _release_name(1)
+    r_c = releases / _release_name(2)
+    r_d = releases / _release_name(3)
+    for release_dir in (r_b, r_c, r_d):
+        release_dir.mkdir()
+    app = service / "app"
+    app.symlink_to(r_d)
+
+    def make_deploy(cand: Path, prev: Path, env_value: str, mtime: float) -> Path:
+        backup_dir = state / "secrets/deployment-backups" / cand.name
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        (backup_dir / "previous.env").write_text(
+            f"SYNTHETIC_SETTING={env_value}\n", encoding="utf-8"
+        )
+        rec = deployments / f"{cand.name}.json"
+        rec.write_text(
+            json.dumps(
+                {
+                    "phase": "healthy",
+                    "target": "a" * 40,
+                    "app": str(app),
+                    "candidate": str(cand),
+                    "previous": str(prev),
+                    "originalActive": str(prev.resolve()),
+                    "state": str(state),
+                    "privateBackup": str(backup_dir),
+                    "loadedServices": ["api", "web", "worker"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.utime(rec, (mtime, mtime))
+        return rec
+
+    rec_c = make_deploy(r_c, r_b, "b", mtime=100)
+    rec_d = make_deploy(r_d, r_c, "c", mtime=200)
+
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(app))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state))
+
+    stop_calls: list[Path] = []
+    monkeypatch.setattr(manager.Deployment, "stop", lambda self: stop_calls.append(self.previous))
+    monkeypatch.setattr(manager.Deployment, "start", lambda self, *, restore=False: None)
+    monkeypatch.setattr(manager.Deployment, "health", lambda self: None)
+    monkeypatch.setattr(manager.Deployment, "smoke", lambda self: None)
+
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(rec_d)])
+    assert manager.main() == 0
+    assert app.resolve() == r_c.resolve()
+    assert json.loads(rec_d.read_text(encoding="utf-8"))["phase"] == "rolled-back"
+    assert (state / "secrets/trading_max.env").read_text(
+        encoding="utf-8"
+    ) == "SYNTHETIC_SETTING=c\n"
+    assert stop_calls == [r_c]
+
+    stop_calls.clear()
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(rec_c)])
+    with pytest.raises(SystemExit) as exc_info:
+        manager.main()
+    assert exc_info.value.code == 2
+    assert stop_calls == []
+    assert app.resolve() == r_c.resolve()
+
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(rec_d)])
+    with pytest.raises(SystemExit) as exc_info:
+        manager.main()
+    assert exc_info.value.code == 2
+    assert stop_calls == []
+
+    r_e = releases / _release_name(4)
+    r_e.mkdir()
+    app.unlink()
+    app.symlink_to(r_e)
+    rec_e = make_deploy(r_e, r_c, "c", mtime=rec_d.lstat().st_mtime + 10)
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(rec_e)])
+    assert manager.main() == 0
+    assert app.resolve() == r_c.resolve()
+    assert stop_calls == [r_c]
+
+
+def test_release_cleanup_failing_trash_does_not_starve_small_batch_and_caps_errors(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    template = _create_git_release_template(tmp_path)
+    service = tmp_path / "service"
+    releases = service / "releases"
+    releases.mkdir(parents=True)
+    base_time = 1_700_000_000
+    dirs = [
+        _make_release(releases, template, _release_name(i), base_time + i * 60) for i in range(13)
+    ]
+    stuck = releases / ".trash-000000000000-stuck001"
+    stuck.mkdir()
+    app = service / "app"
+    app.symlink_to(dirs[-1])
+
+    real_remove = manager._remove_trash_dir
+
+    def fail_stuck(path: Path, timeout: float) -> str:
+        if Path(path).name.startswith(".trash-000000000000-stuck"):
+            manager.LOGGER.warning("failed to remove staged release %s: EACCES", Path(path).name)
+            return "error"
+        return real_remove(path, timeout)
+
+    monkeypatch.setattr(manager, "_remove_trash_dir", fail_stuck)
+    r1 = manager.cleanup_old_releases(releases, app=app, rollback_target=dirs[-2], max_delete=1)
+    r2 = manager.cleanup_old_releases(releases, app=app, rollback_target=dirs[-2], max_delete=1)
+    r3 = manager.cleanup_old_releases(releases, app=app, rollback_target=dirs[-2], max_delete=1)
+
+    assert r1 == {"deleted": 1, "skipped": 0, "errors": 1, "deferred": 2}
+    assert r2 == {"deleted": 1, "skipped": 0, "errors": 1, "deferred": 1}
+    assert r3 == {"deleted": 1, "skipped": 0, "errors": 1, "deferred": 0}
+    assert stuck.is_dir()
+    assert not dirs[0].exists() and not dirs[1].exists() and not dirs[2].exists()
+
+    cap_service = tmp_path / "cap-service"
+    cap_releases = cap_service / "releases"
+    cap_releases.mkdir(parents=True)
+    cap_dirs = [
+        _make_release(cap_releases, template, _release_name(i), base_time + i * 60)
+        for i in range(13)
+    ]
+    for i in range(5):
+        (cap_releases / f".trash-000000000000-stuck00{i}").mkdir()
+    cap_app = cap_service / "app"
+    cap_app.symlink_to(cap_dirs[-1])
+
+    with caplog.at_level("WARNING"):
+        capped = manager.cleanup_old_releases(
+            cap_releases, app=cap_app, rollback_target=cap_dirs[-2], max_delete=20, max_errors=2
+        )
+    assert capped == {"deleted": 0, "skipped": 0, "errors": 2, "deferred": 6}
+    assert "reached error limit (2)" in caplog.text
+    assert all(path.is_dir() for path in cap_dirs)
+
+    if os.geteuid() != 0:
+        locked_trash = tmp_path / ".trash-000000000000-locked01"
+        locked_sub = locked_trash / "inner"
+        locked_sub.mkdir(parents=True)
+        (locked_sub / "file.txt").write_text("deny\n", encoding="utf-8")
+        locked_sub.chmod(0o500)
+        try:
+            monkeypatch.undo()
+            caplog.clear()
+            with caplog.at_level("WARNING"):
+                assert manager._remove_trash_dir(locked_trash, 10.0) == "error"
+            assert locked_trash.is_dir()
+            assert "PermissionError" in caplog.text
+        finally:
+            locked_sub.chmod(0o700)
+
+
+def test_recover_preflight_backup_verifies_target_and_rejects_stale_or_mismatched_records(
+    tmp_path: Path, monkeypatch
+) -> None:
+    service = tmp_path / "service"
+    releases = service / "releases"
+    deployments = service / "deployments"
+    state = tmp_path / "state"
+    releases.mkdir(parents=True)
+    deployments.mkdir(parents=True)
+    (state / "secrets/deployment-backups").mkdir(parents=True)
+
+    r0 = releases / _release_name(0)
+    r1 = releases / _release_name(1)
+    r2 = releases / _release_name(2)
+    for release_dir in (r0, r1, r2):
+        release_dir.mkdir()
+    app = service / "app"
+    app.symlink_to(r2)
+
+    def write_record(
+        name: str,
+        *,
+        phase: str,
+        cand: Path,
+        prev: Path,
+        mtime: float,
+        rec_state: Path | None = None,
+    ) -> Path:
+        path = deployments / name
+        path.write_text(
+            json.dumps(
+                {
+                    "phase": phase,
+                    "target": "a" * 40,
+                    "app": str(app),
+                    "candidate": str(cand),
+                    "previous": str(prev),
+                    "originalActive": str(prev),
+                    "state": str(rec_state or state),
+                    "privateBackup": str(
+                        (rec_state or state) / "secrets/deployment-backups" / path.stem
+                    ),
+                    "loadedServices": ["api", "web", "worker", "backup"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.utime(path, (mtime, mtime))
+        return path
+
+    old_preflight = write_record(
+        f"{r1.name}.json", phase="preflight-backup", cand=r1, prev=r0, mtime=100
+    )
+    cur_healthy = write_record(f"{r2.name}.json", phase="healthy", cand=r2, prev=r0, mtime=200)
+    r_other = releases / _release_name(9)
+    wrong_host = write_record(
+        f"{r_other.name}.json",
+        phase="preflight-backup",
+        cand=r_other,
+        prev=r0,
+        mtime=300,
+        rec_state=tmp_path / "other-state",
+    )
+
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(app))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state))
+
+    stop_calls: list[Path] = []
+    monkeypatch.setattr(manager.Deployment, "stop", lambda self: stop_calls.append(self.previous))
+    monkeypatch.setattr(manager.Deployment, "rollback", lambda self: self.stop())
+
+    for rejected in (old_preflight, wrong_host):
+        monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(rejected)])
+        with pytest.raises(SystemExit) as exc_info:
+            manager.main()
+        assert exc_info.value.code == 2
+        assert stop_calls == []
+
+    app.unlink()
+    app.symlink_to(r0)
+    cur_healthy.unlink()
+    write_record(f"{r2.name}.json", phase="stopping", cand=r2, prev=r0, mtime=200)
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(old_preflight)])
+    with pytest.raises(SystemExit) as exc_info:
+        manager.main()
+    assert exc_info.value.code == 2
+    assert stop_calls == []
+
+    (deployments / f"{r2.name}.json").unlink()
+    write_record(f"{r0.name}.json", phase="healthy", cand=r0, prev=r0, mtime=50)
+    assert manager.main() == 0
+    assert stop_calls == []
+
+    app.unlink()
+    assert not app.exists() and not app.is_symlink() and r0.is_dir()
+    with pytest.raises(SystemExit) as exc_info:
+        manager.main()
+    assert exc_info.value.code == 2
+    assert stop_calls == []
+
+    app.symlink_to(r0)
+    shutil.rmtree(r0)
+    with pytest.raises(SystemExit) as exc_info:
+        manager.main()
+    assert exc_info.value.code == 2
+    assert stop_calls == []
+
+    host = SimulatedHost(tmp_path / "preflight-first-conversion")
+    host.save_record("preflight-backup")
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(host.service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(host.app))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(host.state))
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(host.record)])
+    assert manager.main() == 0
+    assert stop_calls == []
+
+    shutil.rmtree(host.app)
+    host.previous.mkdir()
+    with pytest.raises(SystemExit) as exc_info:
+        manager.main()
+    assert exc_info.value.code == 2
+    assert stop_calls == []
+
+
+def test_recover_ignores_auxiliary_json_and_enforces_candidate_filename_match(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    service = tmp_path / "service"
+    releases = service / "releases"
+    deployments = service / "deployments"
+    state = tmp_path / "state"
+    releases.mkdir(parents=True)
+    deployments.mkdir(parents=True)
+    (state / "secrets/deployment-backups").mkdir(parents=True)
+
+    r_a = releases / _release_name(1)
+    r_b = releases / _release_name(2)
+    r_c = releases / _release_name(3)
+    r_d = releases / _release_name(4)
+    for release_dir in (r_a, r_b, r_c, r_d):
+        release_dir.mkdir()
+    app = service / "app"
+    app.symlink_to(r_b)
+
+    def write_record(name: str, *, phase: str, cand: Path, prev: Path, mtime: float) -> Path:
+        path = deployments / name
+        path.write_text(
+            json.dumps(
+                {
+                    "phase": phase,
+                    "target": "a" * 40,
+                    "app": str(app),
+                    "candidate": str(cand),
+                    "previous": str(prev),
+                    "originalActive": str(prev),
+                    "state": str(state),
+                    "privateBackup": str(state / "secrets/deployment-backups" / cand.name),
+                    "loadedServices": ["api", "web", "worker"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.utime(path, (mtime, mtime))
+        return path
+
+    rec_b = write_record(f"{r_b.name}.json", phase="healthy", cand=r_b, prev=r_a, mtime=100)
+    rec_c = write_record(f"{r_c.name}.json", phase="stopping", cand=r_c, prev=r_b, mtime=200)
+    aux_copy = deployments / "audit-copy.json"
+    aux_copy.write_text(rec_b.read_text(encoding="utf-8"), encoding="utf-8")
+    os.utime(aux_copy, (300, 300))
+
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(app))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state))
+
+    stop_calls: list[Path] = []
+    rollback_calls: list[Path] = []
+    monkeypatch.setattr(manager.Deployment, "stop", lambda self: stop_calls.append(self.previous))
+    monkeypatch.setattr(
+        manager.Deployment,
+        "rollback",
+        lambda self: (self.stop(), rollback_calls.append(self.previous)),
+    )
+
+    for rejected in (aux_copy, rec_b):
+        monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(rejected)])
+        with pytest.raises(SystemExit) as exc_info:
+            manager.main()
+        assert exc_info.value.code == 2
+        assert stop_calls == []
+        assert rollback_calls == []
+
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(rec_c)])
+    assert manager.main() == 0
+    assert rollback_calls == [r_b]
+
+    stop_calls.clear()
+    rollback_calls.clear()
+    mismatched = deployments / f"{r_d.name}.json"
+    mismatched.write_text(rec_b.read_text(encoding="utf-8"), encoding="utf-8")
+    os.utime(mismatched, (400, 400))
+
+    for target_rec in (mismatched, rec_c):
+        monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(target_rec)])
+        with pytest.raises(SystemExit) as exc_info:
+            manager.main()
+        assert exc_info.value.code == 2
+        assert mismatched.name in capsys.readouterr().err
+        assert stop_calls == []
+        assert rollback_calls == []
+
+    mismatched.unlink()
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(rec_c)])
+    assert manager.main() == 0
+    assert rollback_calls == [r_b]
+
+
+def test_recover_rejects_unknown_phase_with_filename_and_skips_known_pre_cutover_phases(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    service = tmp_path / "service"
+    releases = service / "releases"
+    deployments = service / "deployments"
+    state = tmp_path / "state"
+    releases.mkdir(parents=True)
+    deployments.mkdir(parents=True)
+    (state / "secrets/deployment-backups").mkdir(parents=True)
+
+    r_a = releases / _release_name(1)
+    r_b = releases / _release_name(2)
+    r_c = releases / _release_name(3)
+    for release_dir in (r_a, r_b, r_c):
+        release_dir.mkdir()
+    app = service / "app"
+    app.symlink_to(r_b)
+
+    def write_record(cand: Path, prev: Path, *, phase: str, mtime: float) -> Path:
+        path = deployments / f"{cand.name}.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "phase": phase,
+                    "target": "a" * 40,
+                    "app": str(app),
+                    "candidate": str(cand),
+                    "previous": str(prev),
+                    "originalActive": str(prev),
+                    "state": str(state),
+                    "privateBackup": str(state / "secrets/deployment-backups" / cand.name),
+                    "loadedServices": ["api", "web", "worker"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.utime(path, (mtime, mtime))
+        return path
+
+    rec_b = write_record(r_b, r_a, phase="healthy", mtime=100)
+    rec_c = write_record(r_c, r_b, phase="stoppin", mtime=200)
+
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(app))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state))
+
+    stop_calls: list[Path] = []
+    rollback_calls: list[Path] = []
+    monkeypatch.setattr(manager.Deployment, "stop", lambda self: stop_calls.append(self.previous))
+    monkeypatch.setattr(
+        manager.Deployment,
+        "rollback",
+        lambda self: (self.stop(), rollback_calls.append(self.previous)),
+    )
+
+    for requested in (rec_b, rec_c):
+        monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(requested)])
+        with pytest.raises(SystemExit) as exc_info:
+            manager.main()
+        assert exc_info.value.code == 2
+        assert rec_c.name in capsys.readouterr().err
+        assert stop_calls == []
+        assert rollback_calls == []
+
+    for pre_phase in ("building", "built", "failed-before-cutover"):
+        stop_calls.clear()
+        rollback_calls.clear()
+        write_record(r_c, r_b, phase=pre_phase, mtime=200)
+        monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(rec_c)])
+        with pytest.raises(SystemExit) as exc_info:
+            manager.main()
+        assert exc_info.value.code == 2
+        assert stop_calls == []
+
+        monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(rec_b)])
+        assert manager.main() == 0
+        assert rollback_calls == [r_a]
+
+
+def test_recover_cli_rejects_non_regular_record_types_without_blocking(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    service = tmp_path / "service"
+    releases = service / "releases"
+    deployments = service / "deployments"
+    state = tmp_path / "state"
+    releases.mkdir(parents=True)
+    deployments.mkdir(parents=True)
+    (state / "secrets/deployment-backups").mkdir(parents=True)
+
+    r_a = releases / _release_name(1)
+    r_b = releases / _release_name(2)
+    r_c = releases / _release_name(3)
+    r_d = releases / _release_name(4)
+    for release_dir in (r_a, r_b, r_c, r_d):
+        release_dir.mkdir()
+    app = service / "app"
+    app.symlink_to(r_a)
+
+    valid_rec = deployments / f"{r_a.name}.json"
+    valid_rec.write_text(
+        json.dumps(
+            {
+                "phase": "healthy",
+                "target": "a" * 40,
+                "app": str(app),
+                "candidate": str(r_a),
+                "previous": str(r_a),
+                "originalActive": str(r_a),
+                "state": str(state),
+                "privateBackup": str(state / "secrets/deployment-backups" / r_a.name),
+                "loadedServices": ["api", "web", "worker"],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    fifo_rec = deployments / f"{r_b.name}.json"
+    os.mkfifo(fifo_rec)
+    dir_rec = deployments / f"{r_c.name}.json"
+    dir_rec.mkdir()
+    link_rec = deployments / f"{r_d.name}.json"
+    link_rec.symlink_to(valid_rec)
+    outside_link = tmp_path / f"{r_a.name}.json"
+    outside_link.symlink_to(valid_rec)
+
+    env = {
+        **os.environ,
+        "TRADING_MAX_SERVICE_ROOT": str(service),
+        "TRADING_MAX_APP_ROOT": str(app),
+        "TRADING_MAX_STATE_ROOT": str(state),
+    }
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), "--recover", str(fifo_rec)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert proc.returncode == 2
+    assert fifo_rec.name in proc.stderr
+    with (service / ".deployment.lock").open("a") as lock:
+        manager.fcntl.flock(lock, manager.fcntl.LOCK_EX | manager.fcntl.LOCK_NB)
+        manager.fcntl.flock(lock, manager.fcntl.LOCK_UN)
+
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(app))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state))
+    stop_calls: list[Path] = []
+    monkeypatch.setattr(manager.Deployment, "stop", lambda self: stop_calls.append(self.previous))
+    monkeypatch.setattr(manager.Deployment, "rollback", lambda self: self.stop())
+
+    for non_regular in (fifo_rec, dir_rec, link_rec):
+        monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(non_regular)])
+        with pytest.raises(SystemExit) as exc_info:
+            manager.main()
+        assert exc_info.value.code == 2
+        assert non_regular.name in capsys.readouterr().err
+        assert stop_calls == []
+
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(outside_link)])
+    with pytest.raises(SystemExit) as exc_info:
+        manager.main()
+    assert exc_info.value.code == 2
+    assert stop_calls == []
+
+
+def test_release_cleanup_aborts_incomplete_initial_scan_on_budget_without_deleting(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    template = _create_git_release_template(tmp_path)
+    service = tmp_path / "service"
+    releases = service / "releases"
+    releases.mkdir(parents=True)
+    base_time = 1_700_000_000
+    dirs = [
+        _make_release(releases, template, _release_name(i), base_time + i * 60) for i in range(14)
+    ]
+    for i in range(14, 140):
+        extra = releases / _release_name(i)
+        extra.mkdir()
+        os.utime(extra, (base_time + i * 60, base_time + i * 60))
+        dirs.append(extra)
+    trash = releases / f".trash-{_release_name(999)}"
+    trash.mkdir()
+    app = service / "app"
+    app.symlink_to(dirs[-1])
+
+    clock = [100.0]
+    scan_lstats = 0
+    real_lstat = Path.lstat
+
+    def slow_lstat(self: Path) -> os.stat_result:
+        nonlocal scan_lstats
+        if self.parent == releases:
+            scan_lstats += 1
+            clock[0] += 0.012
+        return real_lstat(self)
+
+    monkeypatch.setattr(manager.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(Path, "lstat", slow_lstat)
+
+    with caplog.at_level("WARNING"):
+        aborted = manager.cleanup_old_releases(
+            releases, app=app, rollback_target=dirs[-2], budget_seconds=1.0
+        )
+
+    assert aborted == {"deleted": 0, "skipped": 0, "errors": 0, "deferred": 0}
+    assert scan_lstats < len(dirs)
+    assert "timed out scanning" in caplog.text
+    assert trash.is_dir()
+    assert all(path.is_dir() for path in dirs)
+
+    monkeypatch.undo()
+    resumed = manager.cleanup_old_releases(
+        releases, app=app, rollback_target=dirs[-2], max_delete=2, budget_seconds=30
+    )
+    assert resumed == {"deleted": 2, "skipped": 0, "errors": 0, "deferred": 129}
+    assert not trash.exists()
+    assert not dirs[0].exists()
+    assert dirs[1].is_dir()
+
+
+def test_recover_allows_managed_rollback_after_external_source_checkout_migration(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    source_checkout = tmp_path / "source-checkout"
+    source_checkout.mkdir()
+    service = tmp_path / "service"
+    state = tmp_path / "state"
+    service.mkdir(parents=True)
+    (state / "secrets/deployment-backups").mkdir(parents=True)
+    env_file = state / "secrets/trading_max.env"
+    env_file.write_text("SYNTHETIC_SETTING=b\n", encoding="utf-8")
+    app = service / "app"
+    app.symlink_to(source_checkout)
+
+    deploy_a = manager.Deployment("a" * 40, service, app, state)
+    assert deploy_a.previous == source_checkout.resolve()
+    assert deploy_a.previous.parent != service / "releases"
+    deploy_a.started_services = ["api", "web", "worker"]
+    deploy_a.save_record("healthy")
+    os.utime(deploy_a.record, (100, 100))
+    manager.point_app(app, deploy_a.candidate)
+
+    deploy_b = manager.Deployment("b" * 40, service, app, state)
+    assert deploy_b.previous == deploy_a.candidate.resolve()
+    assert deploy_b.candidate.parent == service / "releases"
+    assert deploy_b.previous.parent == service / "releases"
+    deploy_b.started_services = ["api", "web", "worker"]
+    deploy_b.private.mkdir(parents=True, exist_ok=True)
+    (deploy_b.private / "previous.env").write_text("SYNTHETIC_SETTING=a\n", encoding="utf-8")
+    deploy_b.save_record("healthy")
+    os.utime(deploy_b.record, (200, 200))
+    manager.point_app(app, deploy_b.candidate)
+
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(app))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state))
+
+    stop_calls: list[Path] = []
+    monkeypatch.setattr(manager.Deployment, "stop", lambda self: stop_calls.append(self.previous))
+    monkeypatch.setattr(manager.Deployment, "start", lambda self, *, restore=False: None)
+    monkeypatch.setattr(manager.Deployment, "health", lambda self: None)
+    monkeypatch.setattr(manager.Deployment, "smoke", lambda self: None)
+
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(deploy_a.record)])
+    with pytest.raises(SystemExit) as exc_info:
+        manager.main()
+    assert exc_info.value.code == 2
+    assert stop_calls == []
+    assert app.resolve() == deploy_b.candidate.resolve()
+
+    shutil.rmtree(source_checkout)
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(deploy_b.record)])
+    assert manager.main() == 0
+    assert app.resolve() == deploy_a.candidate.resolve()
+    assert json.loads(deploy_b.record.read_text(encoding="utf-8"))["phase"] == "rolled-back"
+    assert env_file.read_text(encoding="utf-8") == "SYNTHETIC_SETTING=a\n"
+    assert stop_calls == [deploy_a.candidate.resolve()]
+
+    stop_calls.clear()
+    for rejected in (deploy_a.record, deploy_b.record):
+        monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(rejected)])
+        with pytest.raises(SystemExit) as exc_info:
+            manager.main()
+        assert exc_info.value.code == 2
+        assert stop_calls == []
+
+    deploy_c = manager.Deployment("c" * 40, service, app, state)
+    deploy_c.started_services = ["api", "web", "worker"]
+    deploy_c.private.mkdir(parents=True, exist_ok=True)
+    (deploy_c.private / "previous.env").write_text("SYNTHETIC_SETTING=a2\n", encoding="utf-8")
+    deploy_c.save_record("healthy")
+    c_mtime = deploy_b.record.lstat().st_mtime + 10
+    os.utime(deploy_c.record, (c_mtime, c_mtime))
+    manager.point_app(app, deploy_c.candidate)
+
+    external_other = tmp_path / "external-other"
+    external_other.mkdir()
+    deploy_d = manager.Deployment("d" * 40, service, app, state)
+    deploy_d.previous = external_other.resolve()
+    deploy_d.started_services = ["api", "web", "worker"]
+    deploy_d.save_record("stopping")
+    os.utime(deploy_d.record, (c_mtime + 10, c_mtime + 10))
+
+    for blocked in (deploy_c.record, deploy_d.record):
+        monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(blocked)])
+        with pytest.raises(SystemExit) as exc_info:
+            manager.main()
+        assert exc_info.value.code == 2
+        assert stop_calls == []
+
+    with pytest.raises(RuntimeError, match="retained runtimes must belong to this service"):
+        manager._verify_recovery_target(deploy_d)
+
+    deploy_d.record.unlink()
+    original_a_text = deploy_a.record.read_text(encoding="utf-8")
+    corrupt_a = json.loads(original_a_text)
+    corrupt_a["phase"] = "bad-phase"
+    deploy_a.record.write_text(json.dumps(corrupt_a), encoding="utf-8")
+    os.utime(deploy_a.record, (100, 100))
+
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(deploy_c.record)])
+    with pytest.raises(SystemExit) as exc_info:
+        manager.main()
+    assert exc_info.value.code == 2
+    assert deploy_a.record.name in capsys.readouterr().err
+    assert stop_calls == []
+
+    deploy_a.record.write_text(original_a_text, encoding="utf-8")
+    os.utime(deploy_a.record, (100, 100))
+    assert manager.main() == 0
+    assert app.resolve() == deploy_a.candidate.resolve()
+    assert stop_calls == [deploy_a.candidate.resolve()]
+
+
+def test_git_release_template_ignores_host_commit_signing_config(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bad_gitconfig = tmp_path / "host.gitconfig"
+    bad_gitconfig.write_text(
+        "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = /nonexistent-gpg-binary\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(bad_gitconfig))
+    monkeypatch.setenv(
+        "GIT_CONFIG_PARAMETERS",
+        "'commit.gpgsign=true' 'gpg.program=/nonexistent-gpg-binary'",
+    )
+    template = _create_git_release_template(tmp_path)
+    (template / "extra.txt").write_text("synthetic\n", encoding="utf-8")
+    _run_synthetic_git("add", "extra.txt", cwd=template)
+    _run_synthetic_git("commit", "-q", "-m", "second", cwd=template)
+    assert (template / ".git").is_dir()

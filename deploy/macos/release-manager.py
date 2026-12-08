@@ -56,6 +56,23 @@ KNOWN_LAUNCHD_LOGS = (
 DEFAULT_LOG_ROTATE_BYTES = 16 * 1024 * 1024
 DEFAULT_LOG_ROTATE_KEEP = 3
 MAX_LOG_ROTATE_KEEP = 10
+DEFAULT_RELEASE_KEEP = 10
+DEFAULT_RELEASE_CLEANUP_MAX_DELETE = 20
+DEFAULT_RELEASE_CLEANUP_MAX_ERRORS = 10
+DEFAULT_RELEASE_CLEANUP_BUDGET_SECONDS = 60
+_RELEASE_DIR_RE = re.compile(r"(?:previous-)?[0-9a-f]{12}-[a-z0-9_]{8}")
+_DEPLOY_RECORD_RE = re.compile(r"[0-9a-f]{12}-[a-z0-9_]{8}\.json")
+_TRASH_PREFIX = ".trash-"
+_RMTREE_SCRIPT = "import shutil, sys; shutil.rmtree(sys.argv[1])"
+_RECORD_FIELDS = ("phase", "app", "state", "target", "originalActive")
+_RECORD_PATH_FIELDS = ("candidate", "previous", "privateBackup")
+_PRE_CUTOVER_PHASES = frozenset(("building", "built", "preflight-backup", "failed-before-cutover"))
+_IN_PROGRESS_PHASES = frozenset(
+    ("stopping", "backing-up", "activating", "configuring", "migrating")
+) | frozenset(("starting", "checking", "rolling-back", "rollback-failed"))
+_RECOVERABLE_PHASES = _IN_PROGRESS_PHASES | {"healthy"}
+_CUTOVER_PHASES = _RECOVERABLE_PHASES | {"rolled-back"}
+_KNOWN_PHASES = _PRE_CUTOVER_PHASES | _CUTOVER_PHASES
 _DISALLOWED_LOG_SUFFIXES = (".db", ".sqlite", ".sqlite3", ".env", ".plist", ".jsonl")
 _LOG_ROTATE_TMP_PREFIX = ".tm-logrotate-"
 _LOG_ROTATE_TMP_SUFFIX = ".tmp"
@@ -2321,6 +2338,235 @@ def point_app(app: Path, release: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _is_real_dir(path: Path) -> bool:
+    try:
+        return stat.S_ISDIR(path.lstat().st_mode)
+    except OSError:
+        return False
+
+
+def _read_deploy_record(path: Path) -> tuple[os.stat_result, dict]:
+    st = path.lstat()
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError("not a regular file")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("invalid deployment record")
+    phase, candidate = data.get("phase"), data.get("candidate")
+    if not isinstance(phase, str) or phase not in _KNOWN_PHASES:
+        raise ValueError("unknown deployment phase")
+    if not isinstance(candidate, str) or Path(candidate).name != path.stem:
+        raise ValueError("candidate does not match record filename")
+    return st, data
+
+
+def _verify_recovery_target(deployment: Deployment) -> bool:
+    service, app, state = deployment.service, deployment.app, deployment.state
+    deployments, releases = service / "deployments", service / "releases"
+    cand, prev = deployment.candidate, deployment.previous
+    active_name: str | None = None
+    if app.is_symlink():
+        try:
+            res = app.resolve(strict=True)
+            active_name = res.name if res.parent == releases.resolve() else ""
+        except OSError:
+            active_name = ""
+    try:
+        if not _is_real_dir(deployments):
+            raise OSError("not a directory")
+        deployments_resolved = deployments.resolve(strict=True)
+        entries = sorted(deployments.iterdir(), key=lambda p: p.name)
+    except OSError as exc:
+        raise RuntimeError(f"unreadable deployments directory: {deployments.name}") from exc
+    latest = None
+    for entry in (p for p in entries if _DEPLOY_RECORD_RE.fullmatch(p.name)):
+        try:
+            st, data = _read_deploy_record(entry)
+            if data.get("retiredRuntimePaths"):
+                continue
+            lc, lp, ra, rs = map(
+                Path, (data["candidate"], data["previous"], data["app"], data["state"])
+            )
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise RuntimeError(f"unreadable deployment record: {entry.name}") from exc
+        phase = data["phase"]
+        if phase not in _CUTOVER_PHASES or (ra, rs) != (app, state):
+            continue
+        rank = 2 if phase in _IN_PROGRESS_PHASES else int(phase == "rolled-back")
+        key = (st.st_mtime_ns, rank, entry.name)
+        if latest is None or key > latest[0]:
+            latest = (key, phase, deployments_resolved / entry.name, lc, lp)
+    if (cand.parent, prev.parent) != (releases, releases) or prev.name == "..":
+        raise RuntimeError("retained runtimes must belong to this service")
+    in_place = (
+        prev.name == f"previous-{cand.name}"
+        and not (prev.exists() or prev.is_symlink())
+        and _is_real_dir(app)
+        and app.resolve() == deployment.active
+    )
+    if deployment.phase == "preflight-backup":
+        target_ok = (
+            (active_name == prev.name and _is_real_dir(prev)) if app.is_symlink() else in_place
+        )
+        latest_ok = latest is None or (
+            latest[1] == "healthy"
+            and latest[3] == prev
+            and latest[0][0] <= deployment.record.lstat().st_mtime_ns
+        )
+        if not (target_ok and latest_ok):
+            raise RuntimeError("preflight-backup record does not apply to this active release")
+        LOGGER.info("record stopped before cutover; the previous release is still active")
+        return False
+    if latest is None:
+        raise RuntimeError("recovery target is missing or is not the current rollback target")
+    _, l_phase, l_rec, l_cand, l_prev = latest
+    matched = (
+        l_phase in _IN_PROGRESS_PHASES
+        and (active_name is None or active_name in {l_cand.name, l_prev.name})
+    ) or (bool(active_name) and l_phase == "healthy" and l_cand.name == active_name)
+    target_ok = _is_real_dir(prev) or (deployment.phase in _IN_PROGRESS_PHASES and in_place)
+    if not matched or (l_rec, l_cand, l_prev) != (deployment.record, cand, prev) or not target_ok:
+        raise RuntimeError("recovery target is missing or is not the current rollback target")
+    return True
+
+
+def _remove_trash_dir(path: Path, timeout: float) -> str:
+    if timeout <= 0:
+        return "timeout"
+    cmd = [sys.executable, "-S", "-c", _RMTREE_SCRIPT, str(path)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)  # noqa: S603
+    except subprocess.TimeoutExpired:
+        LOGGER.warning("release cleanup timed out removing %s; deferring", path.name)
+        return "timeout"
+    except OSError as exc:
+        LOGGER.warning("failed to remove staged release %s: %s", path.name, exc)
+        return "error"
+    if not proc.returncode:
+        return "deleted"
+    lines = (proc.stderr or proc.stdout).strip().splitlines()
+    detail = lines[-1] if lines else f"exit {proc.returncode}"
+    LOGGER.warning("failed to remove staged release %s: %s", path.name, detail)
+    return "error"
+
+
+def cleanup_old_releases(
+    releases: Path,
+    *,
+    app: Path,
+    rollback_target: Path | None = None,
+    keep: int = DEFAULT_RELEASE_KEEP,
+    max_delete: int = DEFAULT_RELEASE_CLEANUP_MAX_DELETE,
+    max_errors: int = DEFAULT_RELEASE_CLEANUP_MAX_ERRORS,
+    budget_seconds: float = DEFAULT_RELEASE_CLEANUP_BUDGET_SECONDS,
+) -> dict[str, int]:
+    summary = {"deleted": 0, "skipped": 0, "errors": 0, "deferred": 0}
+    if not _is_real_dir(releases):
+        if releases.is_symlink() or releases.exists():
+            LOGGER.warning("skipping release cleanup: not a real directory: %s", releases)
+        return summary
+    try:
+        active = app.resolve(strict=True)
+    except OSError as exc:
+        LOGGER.warning("skipping release cleanup: unable to resolve %s: %s", app, exc)
+        return summary
+    releases_resolved = releases.resolve()
+    protected = {active.name} if active.parent == releases_resolved else set()
+    if rollback_target is not None and rollback_target.parent.resolve() == releases_resolved:
+        protected.add(rollback_target.name)
+    deadline, timed_out = time.monotonic() + budget_seconds, False
+    trash_dirs, release_dirs = [], []
+
+    def bump_error() -> None:
+        summary["errors"] += 1
+        if summary["errors"] == max_errors:
+            LOGGER.warning("stopping release cleanup: reached error limit (%d)", max_errors)
+
+    def at_limit(rem: float) -> bool:
+        if timed_out or rem <= 0:
+            return True
+        return summary["deleted"] >= max_delete or summary["errors"] >= max_errors
+
+    def remove_staged(path: Path, rem: float) -> bool:
+        nonlocal timed_out
+        outcome = _remove_trash_dir(path, rem)
+        if outcome == "deleted":
+            summary["deleted"] += 1
+        elif outcome == "timeout":
+            timed_out = True
+        else:
+            bump_error()
+        return outcome == "timeout"
+
+    for entry in releases.iterdir():
+        if time.monotonic() >= deadline:
+            LOGGER.warning("release cleanup timed out scanning %s; deferring", releases.name)
+            LOGGER.info("release cleanup: %s", summary)
+            return summary
+        try:
+            st = entry.lstat()
+        except OSError as exc:
+            LOGGER.warning("skipping release entry %s: %s", entry.name, exc)
+            bump_error()
+            continue
+        if not stat.S_ISDIR(st.st_mode):
+            continue
+        if entry.name.startswith(_TRASH_PREFIX) and entry.name not in protected:
+            trash_dirs.append(entry)
+        elif _RELEASE_DIR_RE.fullmatch(entry.name):
+            key = (getattr(st, "st_birthtime", st.st_mtime), st.st_mtime_ns, entry.name)
+            release_dirs.append((key, entry))
+    for index, trash in enumerate(sorted(trash_dirs, key=lambda p: p.name)):
+        rem = deadline - time.monotonic()
+        if at_limit(rem) or remove_staged(trash, rem):
+            summary["deferred"] += len(trash_dirs) - index
+            break
+    release_dirs.sort(key=lambda item: item[0])
+    if keep > 0:
+        protected.update(path.name for _, path in release_dirs[-keep:])
+    candidates = [path for _, path in release_dirs if path.name not in protected]
+    git = shutil.which("git") if candidates else None
+    git_env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(releases_resolved)}
+    for index, candidate in enumerate(candidates):
+        rem = deadline - time.monotonic()
+        if at_limit(rem) or git is None:
+            if not at_limit(rem) and git is None:
+                LOGGER.warning("skipping release cleanup: git executable not found")
+            summary["deferred"] += len(candidates) - index
+            break
+        cmd = [git, "-C", str(candidate), "status", "--porcelain"]
+        try:
+            status = subprocess.run(cmd, env=git_env, capture_output=True, text=True, timeout=rem)  # noqa: S603
+        except (OSError, subprocess.SubprocessError) as exc:
+            LOGGER.warning("skipping release %s: git status failed: %s", candidate.name, exc)
+            if isinstance(exc, subprocess.TimeoutExpired):
+                summary["deferred"] += len(candidates) - index
+                break
+            summary["skipped"] += 1
+            continue
+        if status.returncode != 0 or status.stdout.strip():
+            LOGGER.warning("skipping release %s: uncommitted or invalid git tree", candidate.name)
+            summary["skipped"] += 1
+            continue
+        if deadline <= time.monotonic():
+            summary["deferred"] += len(candidates) - index
+            break
+        trash = releases / f"{_TRASH_PREFIX}{candidate.name}"
+        try:
+            if trash.is_symlink() or trash.exists():
+                raise FileExistsError("trash path exists")
+            candidate.rename(trash)
+        except OSError as exc:
+            LOGGER.warning("failed to remove release %s: %s", candidate.name, exc)
+            bump_error()
+            continue
+        if remove_staged(trash, max(0.0, deadline - time.monotonic())):
+            summary["deferred"] += len(candidates) - index
+            break
+    LOGGER.info("release cleanup: %s", summary)
+    return summary
+
+
 class Deployment:
     def __init__(self, target: str, service: Path, app: Path, state: Path):
         self.target, self.service, self.app, self.state = target, service, app, state
@@ -2802,6 +3048,20 @@ class Deployment:
         self.smoke()
         self.save_record("rolled-back")
 
+    def cleanup_old_releases(self) -> dict[str, int]:
+        parse = _parse_positive_int_env
+        n = parse("TRADING_MAX_RELEASE_CLEANUP_MAX_DELETE", DEFAULT_RELEASE_CLEANUP_MAX_DELETE)
+        sec = parse(
+            "TRADING_MAX_RELEASE_CLEANUP_BUDGET_SECONDS", DEFAULT_RELEASE_CLEANUP_BUDGET_SECONDS
+        )
+        return cleanup_old_releases(
+            self.releases,
+            app=self.app,
+            rollback_target=self.previous,
+            max_delete=n,
+            budget_seconds=sec,
+        )
+
     def execute(self) -> None:
         try:
             self.save_record("building")
@@ -2840,6 +3100,10 @@ class Deployment:
             else:
                 self.save_record("failed-before-cutover")
             raise
+        try:
+            self.cleanup_old_releases()
+        except Exception as exc:
+            LOGGER.warning("best-effort release cleanup failed: %s", exc)
 
 
 def main() -> int:
@@ -2871,29 +3135,34 @@ def main() -> int:
 
         signal.signal(signal.SIGTERM, interrupted)
         if args.recover:
-            record = args.recover.resolve(strict=True)
-            if record.parent != (service / "deployments").resolve():
+            deployments_dir = service / "deployments"
+            if not _is_real_dir(deployments_dir):
+                parser.error(f"unreadable deployments directory: {deployments_dir.name}")
+            try:
+                deployments_resolved = deployments_dir.resolve(strict=True)
+                raw_parent = args.recover.parent.resolve(strict=True)
+            except OSError as exc:
+                parser.error(f"unreadable deployment record: {args.recover.name}: {exc}")
+            if raw_parent != deployments_resolved:
                 parser.error("recovery record must belong to this service root")
-            data = json.loads(record.read_text())
+            if not _DEPLOY_RECORD_RE.fullmatch(args.recover.name):
+                parser.error(
+                    f"recovery record must be a deployer transaction file: {args.recover.name}"
+                )
+            record = deployments_resolved / args.recover.name
+            try:
+                _, data = _read_deploy_record(record)
+            except (OSError, ValueError) as exc:
+                parser.error(f"unreadable deployment record: {record.name}: {exc}")
             if data.get("retiredRuntimePaths"):
                 parser.error(
                     "this recovery record was retired by retention; use a retained rollback record"
                 )
-            if data["phase"] == "preflight-backup":
-                LOGGER.info("record stopped before cutover; the previous release is still active")
-                return 0
-            if data["phase"] not in {
-                "stopping",
-                "backing-up",
-                "activating",
-                "configuring",
-                "migrating",
-                "starting",
-                "checking",
-                "healthy",
-                "rolling-back",
-                "rollback-failed",
-            }:
+            if any(
+                not isinstance(data.get(k), str) for k in (*_RECORD_FIELDS, *_RECORD_PATH_FIELDS)
+            ) or not isinstance(data.get("loadedServices"), list):
+                parser.error(f"unreadable deployment record: {record.name}")
+            if data["phase"] not in _RECOVERABLE_PHASES | {"preflight-backup"}:
                 parser.error("record has no active cutover to recover")
             if Path(data["app"]) != app or Path(data["state"]) != state:
                 parser.error("record paths do not match this host")
@@ -2908,6 +3177,7 @@ def main() -> int:
             if (
                 deployment.candidate.parent != service / "releases"
                 or deployment.previous.parent != service / "releases"
+                or deployment.previous.name == ".."
             ):
                 parser.error("retained runtimes must belong to this service")
             if deployment.private.parent != state / "secrets/deployment-backups":
@@ -2926,6 +3196,11 @@ def main() -> int:
                 "TRADING_MAX_SERVICE_ROOT": str(service),
                 "TRADING_MAX_STATE_ROOT": str(state),
             }
+            try:
+                if not _verify_recovery_target(deployment):
+                    return 0
+            except RuntimeError as exc:
+                parser.error(str(exc))
             deployment.rollback()
         else:
             deployment = Deployment(args.target, service, app, state)

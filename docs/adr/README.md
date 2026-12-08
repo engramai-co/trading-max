@@ -159,3 +159,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0112](0112-assistant-motion-and-progress.md) | MaxAI Progress Motion, Base UI AI Elements, and Screen-Reader Pacing | Accepted |
 | [ADR-0115](0115-hub-diagnostics-and-admin-api.md) | Hub diagnostics database, issue catalog, event identity, and admin credential model | Accepted |
 | [ADR-0116](0116-maxai-tool-menus-bindings-caching-and-errors.md) | MaxAI page-scoped tool menus, parameter bindings, read-cost caching, and error taxonomy | Accepted |
+| [ADR-0118](0118-macos-release-directory-cleanup.md) | Bounded macOS release directory cleanup and single-target recovery | Accepted |

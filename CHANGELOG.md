@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.30] - 2026-12-08
+
+### Changed
+
+- After a healthy deployment on macOS, the release manager removes old release directories. It always keeps the current release, the rollback target and the ten newest, skips any directory with uncommitted changes, and removes at most 20 per deployment within a time budget. A cleanup failure only logs a warning.
+- `--recover` only returns to the current rollback target and refuses before stopping services when the target or the deployment record is not valid.
+
 ## [1.97.29] - 2026-12-08
 
 ### Added
