@@ -4,6 +4,16 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.25] - 2026-12-08
+
+### Changed
+
+- The Hub's code now lives under `hub/`: the backend in `hub/backend` and the API in `hub/api`. The web app stays in `apps/web`, and `admin/` and `contracts/` keep their places. Commands, module names and data locations do not change.
+
+### Upgrade
+
+- Source installs on 1.97.22 or earlier upgrade to 1.97.23 first, then to this release. Installs on 1.97.23 or 1.97.24 can upgrade directly.
+
 ## [1.97.24] - 2026-12-07
 
 ### Changed
