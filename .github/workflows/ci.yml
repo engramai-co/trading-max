@@ -623,6 +623,7 @@ jobs:
       contents: write
     outputs:
       should_publish: ${{ steps.release.outputs.should_publish }}
+      action: ${{ steps.release.outputs.action }}
       tag: ${{ steps.release.outputs.tag }}
       sha: ${{ steps.release.outputs.sha }}
     steps:
@@ -658,7 +659,6 @@ jobs:
       github.repository == 'engramai-co/trading-max' &&
       needs.prepare-release.outputs.should_publish == 'true'
     permissions:
-      actions: read
       contents: write
       id-token: write
       attestations: write
@@ -666,3 +666,4 @@ jobs:
     with:
       sha: ${{ needs.prepare-release.outputs.sha }}
       tag: ${{ needs.prepare-release.outputs.tag }}
+      mode: ${{ (needs.prepare-release.outputs.action == 'tag' || needs.prepare-release.outputs.action == 'resume') && 'publish' || needs.prepare-release.outputs.action }}

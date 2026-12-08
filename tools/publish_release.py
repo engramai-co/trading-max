@@ -10,7 +10,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,16 +19,10 @@ try:
 except ModuleNotFoundError:
     from release_contract import ReleaseContractError, parse_semver
 
-COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SEMVER_TAG_RE = re.compile(r"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
-PUBLISH_LOCK_REF = "refs/locks/publish-release"
-PUBLISH_LOCK_API_PATH = "locks/publish-release"
-ACTIVE_RUN_STATUSES: tuple[str, ...] = ("in_progress", "queued", "waiting")
-ACTIVE_JOB_STATUSES = frozenset({"queued", "in_progress", "waiting", "pending", "requested"})
-PUBLISH_JOB_NAME = "Publish source release"
-PUBLISH_WORKFLOW_FILENAMES = frozenset({"ci.yml", "release.yml"})
+VALID_MODES = frozenset({"publish", "verify"})
 
 
 @dataclass(frozen=True)
@@ -70,27 +63,6 @@ class ReleaseAsset:
     state: str | None
 
 
-@dataclass(frozen=True)
-class ActivePublishRun:
-    run_id: int
-    run_attempt: int
-    created_at: str
-    head_sha: str
-    job_name: str
-    job_status: str
-
-    def queue_key(self) -> tuple[str, int]:
-        return (self.created_at, self.run_id)
-
-
-@dataclass(frozen=True)
-class LockResult:
-    acquired: bool
-    lock_ref: str
-    holder_sha: str
-    reason: str
-
-
 def _positive_int(value: object) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int):
         return None
@@ -104,18 +76,14 @@ def _gh_executable() -> str:
     return gh
 
 
-def _run_gh_raw(cwd: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603
+def _run_gh(cwd: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(  # noqa: S603
         [_gh_executable(), *arguments],
         cwd=cwd,
         check=False,
         capture_output=True,
         text=True,
     )
-
-
-def _run_gh(cwd: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
-    result = _run_gh_raw(cwd, *arguments)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
         raise RuntimeError(f"gh {' '.join(arguments)} failed: {detail}")
@@ -128,12 +96,10 @@ def validate_repo(repo: str) -> str:
     return repo
 
 
-def validate_sha(sha: str) -> str:
-    if COMMIT_SHA_RE.fullmatch(sha) is None:
-        raise ReleaseContractError(
-            f"commit SHA must be a 40-character lowercase hex value: {sha!r}"
-        )
-    return sha
+def validate_mode(mode: str) -> str:
+    if mode not in VALID_MODES:
+        raise ReleaseContractError(f"release mode must be 'publish' or 'verify': {mode!r}")
+    return mode
 
 
 def validate_tag(tag: str) -> tuple[int, int, int]:
@@ -463,9 +429,30 @@ def _reject_conflict_state(tag: str, snapshot: ReleaseSnapshot) -> None:
         raise ReleaseContractError(f"multiple GitHub releases exist for {tag}; refusing to proceed")
 
 
-def precheck_release(*, repo: str, tag: str, cwd: Path) -> ReleaseSnapshot:
+def _reject_non_published_for_verify(tag: str, snapshot: ReleaseSnapshot) -> None:
+    if snapshot.state == "draft":
+        raise ReleaseContractError(
+            f"read-only verification failed for {tag}: release is a draft and is not published"
+        )
+    if snapshot.state == "missing":
+        raise ReleaseContractError(
+            f"read-only verification failed for {tag}: release is missing and is not published"
+        )
+    raise ReleaseContractError(
+        f"read-only verification failed for {tag}: expected published release, got {snapshot.state}"
+    )
+
+
+def precheck_release(
+    *,
+    repo: str,
+    tag: str,
+    mode: str = "publish",
+    cwd: Path,
+) -> ReleaseSnapshot:
     validate_repo(repo)
     validate_tag(tag)
+    validate_mode(mode)
     releases = list_releases(repo, cwd=cwd)
     snapshot = classify_releases(releases, tag)
     _reject_conflict_state(tag, snapshot)
@@ -474,6 +461,8 @@ def precheck_release(*, repo: str, tag: str, cwd: Path) -> ReleaseSnapshot:
             raise ReleaseContractError(f"missing release payload for published tag {tag}")
         _check_expected_asset_names(tag, snapshot.target_release)
         return snapshot
+    if mode == "verify":
+        _reject_non_published_for_verify(tag, snapshot)
     _enforce_monotonic_version(tag, snapshot.highest_published)
     return snapshot
 
@@ -483,10 +472,12 @@ def inspect_release(
     repo: str,
     tag: str,
     artifacts: ReleaseArtifacts,
+    mode: str = "publish",
     cwd: Path,
 ) -> InspectResult:
     validate_repo(repo)
     validate_tag(tag)
+    validate_mode(mode)
     _validate_local_artifacts(tag, artifacts)
     releases = list_releases(repo, cwd=cwd)
     snapshot = classify_releases(releases, tag)
@@ -507,6 +498,8 @@ def inspect_release(
             state="published",
             reason=f"release {tag} is already published with matching assets; skipping writes",
         )
+    if mode == "verify":
+        _reject_non_published_for_verify(tag, snapshot)
     _enforce_monotonic_version(tag, snapshot.highest_published)
     return InspectResult(
         should_publish=True,
@@ -522,10 +515,16 @@ def publish_release(
     title: str,
     notes_file: Path,
     artifacts: ReleaseArtifacts,
+    mode: str = "publish",
     cwd: Path,
 ) -> InspectResult:
     validate_repo(repo)
     validate_tag(tag)
+    validate_mode(mode)
+    if mode == "verify":
+        raise ReleaseContractError(
+            f"read-only verification mode forbids publishing or modifying release {tag}"
+        )
     if not title.strip():
         raise ReleaseContractError("release title must not be empty")
     if not notes_file.is_file() or not notes_file.read_text(encoding="utf-8").strip():
@@ -701,305 +700,11 @@ def publish_release(
     )
 
 
-def _extract_paginated_items(payload: object, key: str) -> list[dict[str, object]]:
-    items: list[dict[str, object]] = []
-    pages = payload if isinstance(payload, list) else [payload]
-    for page in pages:
-        if isinstance(page, dict):
-            nested = page.get(key)
-            if isinstance(nested, list):
-                items.extend(entry for entry in nested if isinstance(entry, dict))
-            elif key not in page:
-                items.append(page)
-        elif isinstance(page, list):
-            items.extend(entry for entry in page if isinstance(entry, dict))
-    return items
-
-
-def _gh_api_slurp(cwd: Path, endpoint: str) -> object:
-    result = _run_gh(cwd, "api", "--paginate", "--slurp", endpoint)
-    raw = result.stdout.strip()
-    if not raw:
-        return []
-    return json.loads(raw)
-
-
-def _is_publish_workflow_run(run: dict[str, object]) -> bool:
-    path = run.get("path")
-    if not isinstance(path, str) or not path:
-        return False
-    workflow_name = path.rsplit("/", maxsplit=1)[-1]
-    if workflow_name not in PUBLISH_WORKFLOW_FILENAMES:
-        return False
-    if workflow_name == "ci.yml":
-        return run.get("event") == "push" and run.get("head_branch") == "main"
-    return run.get("event") == "workflow_dispatch"
-
-
-def _is_publish_job_name(name: object) -> bool:
-    return isinstance(name, str) and (
-        name == PUBLISH_JOB_NAME or name.endswith(f"/ {PUBLISH_JOB_NAME}")
-    )
-
-
-def _fetch_run_created_at(repo: str, run_id: int, *, cwd: Path) -> str:
-    result = _run_gh(cwd, "api", f"repos/{repo}/actions/runs/{run_id}")
-    raw = result.stdout.strip()
-    if not raw:
-        raise RuntimeError(f"empty GitHub Actions run payload for run {run_id}")
-    payload = json.loads(raw)
-    if not isinstance(payload, dict):
-        raise RuntimeError(f"unexpected GitHub Actions run payload for run {run_id}")
-    created_at = payload.get("created_at")
-    if not isinstance(created_at, str) or not created_at:
-        raise RuntimeError(f"GitHub Actions run {run_id} is missing created_at")
-    return created_at
-
-
-def _list_other_active_publish_runs(
-    repo: str,
-    *,
-    current_run_id: int,
-    cwd: Path,
-) -> list[ActivePublishRun]:
-    candidate_runs: dict[int, dict[str, object]] = {}
-    for status in ACTIVE_RUN_STATUSES:
-        endpoint = f"repos/{repo}/actions/runs?status={status}&per_page=100"
-        payload = _gh_api_slurp(cwd, endpoint)
-        for run in _extract_paginated_items(payload, "workflow_runs"):
-            run_id = _positive_int(run.get("id"))
-            if run_id is None or run_id == current_run_id:
-                continue
-            if not _is_publish_workflow_run(run):
-                continue
-            candidate_runs[run_id] = run
-
-    active: list[ActivePublishRun] = []
-    for run_id, run in candidate_runs.items():
-        run_attempt = _positive_int(run.get("run_attempt")) or 1
-        jobs_endpoint = (
-            f"repos/{repo}/actions/runs/{run_id}/attempts/{run_attempt}/jobs?per_page=100"
-        )
-        jobs_payload = _gh_api_slurp(cwd, jobs_endpoint)
-        jobs = _extract_paginated_items(jobs_payload, "jobs")
-        matching_job = next(
-            (
-                job
-                for job in jobs
-                if _is_publish_job_name(job.get("name"))
-                and job.get("status") in ACTIVE_JOB_STATUSES
-            ),
-            None,
-        )
-        if matching_job is None:
-            continue
-        created_at = run.get("created_at")
-        head_sha = run.get("head_sha")
-        active.append(
-            ActivePublishRun(
-                run_id=run_id,
-                run_attempt=run_attempt,
-                created_at=created_at if isinstance(created_at, str) else "",
-                head_sha=head_sha if isinstance(head_sha, str) else "",
-                job_name=str(matching_job.get("name", "")),
-                job_status=str(matching_job.get("status", "")),
-            )
-        )
-    active.sort(key=lambda item: item.queue_key())
-    return active
-
-
-def _is_not_found_error(detail: str) -> bool:
-    lowered = detail.lower()
-    return "404" in lowered or "not found" in lowered or "reference does not exist" in lowered
-
-
-def _get_lock_ref_sha(repo: str, *, cwd: Path) -> str | None:
-    result = _run_gh_raw(cwd, "api", f"repos/{repo}/git/ref/{PUBLISH_LOCK_API_PATH}")
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip()
-        if _is_not_found_error(detail):
-            return None
-        raise RuntimeError(f"failed to inspect publish lock {PUBLISH_LOCK_REF}: {detail}")
-    raw = result.stdout.strip()
-    if not raw:
-        return None
-    payload = json.loads(raw)
-    if not isinstance(payload, dict):
-        raise RuntimeError(f"unexpected lock ref payload for {PUBLISH_LOCK_REF}")
-    ref_object = payload.get("object")
-    if not isinstance(ref_object, dict):
-        raise RuntimeError(f"missing object payload for {PUBLISH_LOCK_REF}")
-    holder_sha = ref_object.get("sha")
-    if not isinstance(holder_sha, str) or not holder_sha:
-        raise RuntimeError(f"missing holder sha for {PUBLISH_LOCK_REF}")
-    return holder_sha
-
-
-def _try_create_lock_ref(repo: str, sha: str, *, cwd: Path) -> bool:
-    result = _run_gh_raw(
-        cwd,
-        "api",
-        "--method",
-        "POST",
-        f"repos/{repo}/git/refs",
-        "-f",
-        f"ref={PUBLISH_LOCK_REF}",
-        "-f",
-        f"sha={sha}",
-    )
-    if result.returncode == 0:
-        return True
-    detail = (result.stderr or result.stdout).strip()
-    if _get_lock_ref_sha(repo, cwd=cwd) is not None:
-        return False
-    raise RuntimeError(f"failed to create publish lock {PUBLISH_LOCK_REF}: {detail}")
-
-
-def _delete_lock_ref_if_holder(repo: str, expected_sha: str, *, cwd: Path) -> bool:
-    current_sha = _get_lock_ref_sha(repo, cwd=cwd)
-    if current_sha is None or current_sha != expected_sha:
-        return False
-    result = _run_gh_raw(
-        cwd,
-        "api",
-        "--method",
-        "DELETE",
-        f"repos/{repo}/git/refs/{PUBLISH_LOCK_API_PATH}",
-    )
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip()
-        if _is_not_found_error(detail):
-            return False
-        raise RuntimeError(f"failed to delete publish lock {PUBLISH_LOCK_REF}: {detail}")
-    return True
-
-
-def acquire_publish_lock(
-    *,
-    repo: str,
-    tag: str,
-    sha: str,
-    run_id: int,
-    cwd: Path,
-    poll_interval_seconds: float = 5.0,
-    timeout_seconds: float = 1800.0,
-    stale_confirmations: int = 2,
-) -> LockResult:
-    validate_repo(repo)
-    validate_tag(tag)
-    validate_sha(sha)
-    if _positive_int(run_id) is None:
-        raise ReleaseContractError(f"workflow run id must be a positive integer: {run_id!r}")
-    if poll_interval_seconds < 0:
-        raise ReleaseContractError("poll_interval_seconds must be non-negative")
-    if timeout_seconds < 0:
-        raise ReleaseContractError("timeout_seconds must be non-negative")
-    if stale_confirmations < 1:
-        raise ReleaseContractError("stale_confirmations must be at least 1")
-
-    my_created_at = _fetch_run_created_at(repo, run_id, cwd=cwd)
-    my_key = (my_created_at, run_id)
-    deadline = time.monotonic() + timeout_seconds
-    observed_stale_sha: str | None = None
-    stale_count = 0
-
-    while True:
-        other_active = _list_other_active_publish_runs(
-            repo,
-            current_run_id=run_id,
-            cwd=cwd,
-        )
-        ahead = [run for run in other_active if run.queue_key() < my_key]
-        if ahead:
-            observed_stale_sha = None
-            stale_count = 0
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                ahead_ids = ", ".join(str(run.run_id) for run in ahead)
-                raise RuntimeError(
-                    f"timed out waiting for earlier publish runs before {tag}: {ahead_ids}"
-                )
-            time.sleep(min(poll_interval_seconds, remaining))
-            continue
-
-        if _try_create_lock_ref(repo, sha, cwd=cwd):
-            return LockResult(
-                acquired=True,
-                lock_ref=PUBLISH_LOCK_REF,
-                holder_sha=sha,
-                reason=f"acquired {PUBLISH_LOCK_REF} for {tag} (run {run_id})",
-            )
-
-        holder_sha = _get_lock_ref_sha(repo, cwd=cwd)
-        if holder_sha is None:
-            observed_stale_sha = None
-            stale_count = 0
-            continue
-
-        holder_active = any(not run.head_sha or run.head_sha == holder_sha for run in other_active)
-        if holder_active:
-            observed_stale_sha = None
-            stale_count = 0
-        else:
-            if holder_sha == observed_stale_sha:
-                stale_count += 1
-            else:
-                observed_stale_sha = holder_sha
-                stale_count = 1
-            if stale_count >= stale_confirmations:
-                _delete_lock_ref_if_holder(repo, holder_sha, cwd=cwd)
-                observed_stale_sha = None
-                stale_count = 0
-                continue
-
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise RuntimeError(
-                f"timed out waiting for publish lock {PUBLISH_LOCK_REF} held by {holder_sha}"
-            )
-        time.sleep(min(poll_interval_seconds, remaining))
-
-
-def release_publish_lock(*, repo: str, sha: str, cwd: Path) -> LockResult:
-    validate_repo(repo)
-    validate_sha(sha)
-    current_sha = _get_lock_ref_sha(repo, cwd=cwd)
-    if current_sha is None:
-        return LockResult(
-            acquired=False,
-            lock_ref=PUBLISH_LOCK_REF,
-            holder_sha="",
-            reason=f"{PUBLISH_LOCK_REF} is already released",
-        )
-    if current_sha != sha:
-        return LockResult(
-            acquired=False,
-            lock_ref=PUBLISH_LOCK_REF,
-            holder_sha=current_sha,
-            reason=(f"{PUBLISH_LOCK_REF} is held by {current_sha}, not {sha}; leaving untouched"),
-        )
-    _delete_lock_ref_if_holder(repo, sha, cwd=cwd)
-    return LockResult(
-        acquired=False,
-        lock_ref=PUBLISH_LOCK_REF,
-        holder_sha="",
-        reason=f"released {PUBLISH_LOCK_REF} for {sha}",
-    )
-
-
 def _write_github_output(path: Path, result: InspectResult) -> None:
     should_publish = "true" if result.should_publish else "false"
     with path.open("a", encoding="utf-8") as stream:
         stream.write(f"should_publish={should_publish}\n")
         stream.write(f"state={result.state}\n")
-
-
-def _write_lock_github_output(path: Path, result: LockResult) -> None:
-    acquired = "true" if result.acquired else "false"
-    with path.open("a", encoding="utf-8") as stream:
-        stream.write(f"acquired={acquired}\n")
-        stream.write(f"lock_ref={result.lock_ref}\n")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -1009,48 +714,23 @@ def _build_parser() -> argparse.ArgumentParser:
     precheck_parser = subparsers.add_parser("precheck")
     precheck_parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     precheck_parser.add_argument("--tag", required=True)
+    precheck_parser.add_argument("--mode", default="publish")
     precheck_parser.add_argument("--cwd", type=Path, default=Path.cwd())
 
     inspect_parser = subparsers.add_parser("inspect")
     inspect_parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     inspect_parser.add_argument("--tag", required=True)
+    inspect_parser.add_argument("--mode", default="publish")
     inspect_parser.add_argument("--bundle", type=Path, required=True)
     inspect_parser.add_argument("--checksum", type=Path, required=True)
     inspect_parser.add_argument("--sbom", type=Path, required=True)
     inspect_parser.add_argument("--github-output", type=Path)
     inspect_parser.add_argument("--cwd", type=Path, default=Path.cwd())
 
-    acquire_lock_parser = subparsers.add_parser("acquire-lock")
-    acquire_lock_parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
-    acquire_lock_parser.add_argument("--tag", required=True)
-    acquire_lock_parser.add_argument("--sha", required=True)
-    acquire_lock_parser.add_argument("--run-id", type=int, required=True)
-    acquire_lock_parser.add_argument(
-        "--poll-interval-seconds",
-        type=float,
-        default=float(os.environ.get("PUBLISH_LOCK_POLL_INTERVAL_SECONDS", "5.0")),
-    )
-    acquire_lock_parser.add_argument(
-        "--timeout-seconds",
-        type=float,
-        default=float(os.environ.get("PUBLISH_LOCK_TIMEOUT_SECONDS", "1800.0")),
-    )
-    acquire_lock_parser.add_argument(
-        "--stale-confirmations",
-        type=int,
-        default=int(os.environ.get("PUBLISH_LOCK_STALE_CONFIRMATIONS", "2")),
-    )
-    acquire_lock_parser.add_argument("--github-output", type=Path)
-    acquire_lock_parser.add_argument("--cwd", type=Path, default=Path.cwd())
-
-    release_lock_parser = subparsers.add_parser("release-lock")
-    release_lock_parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
-    release_lock_parser.add_argument("--sha", required=True)
-    release_lock_parser.add_argument("--cwd", type=Path, default=Path.cwd())
-
     publish_parser = subparsers.add_parser("publish")
     publish_parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     publish_parser.add_argument("--tag", required=True)
+    publish_parser.add_argument("--mode", default="publish")
     publish_parser.add_argument("--title", required=True)
     publish_parser.add_argument("--notes-file", type=Path, required=True)
     publish_parser.add_argument("--bundle", type=Path, required=True)
@@ -1066,31 +746,13 @@ def main(argv: list[str] | None = None) -> int:
     cwd = arguments.cwd.resolve()
     try:
         if arguments.command == "precheck":
-            snapshot = precheck_release(repo=arguments.repo, tag=arguments.tag, cwd=cwd)
-            print(f"release precheck ({snapshot.state}): {arguments.tag} is eligible")
-            return 0
-        if arguments.command == "acquire-lock":
-            lock_result = acquire_publish_lock(
+            snapshot = precheck_release(
                 repo=arguments.repo,
                 tag=arguments.tag,
-                sha=arguments.sha,
-                run_id=arguments.run_id,
-                cwd=cwd,
-                poll_interval_seconds=arguments.poll_interval_seconds,
-                timeout_seconds=arguments.timeout_seconds,
-                stale_confirmations=arguments.stale_confirmations,
-            )
-            if arguments.github_output is not None:
-                _write_lock_github_output(arguments.github_output, lock_result)
-            print(f"release lock: {lock_result.reason}")
-            return 0
-        if arguments.command == "release-lock":
-            lock_result = release_publish_lock(
-                repo=arguments.repo,
-                sha=arguments.sha,
+                mode=arguments.mode,
                 cwd=cwd,
             )
-            print(f"release lock: {lock_result.reason}")
+            print(f"release precheck ({snapshot.state}): {arguments.tag} is eligible")
             return 0
         artifacts = ReleaseArtifacts(
             bundle=arguments.bundle.resolve(),
@@ -1102,6 +764,7 @@ def main(argv: list[str] | None = None) -> int:
                 repo=arguments.repo,
                 tag=arguments.tag,
                 artifacts=artifacts,
+                mode=arguments.mode,
                 cwd=cwd,
             )
             if arguments.github_output is not None:
@@ -1114,6 +777,7 @@ def main(argv: list[str] | None = None) -> int:
             title=arguments.title,
             notes_file=arguments.notes_file.resolve(),
             artifacts=artifacts,
+            mode=arguments.mode,
             cwd=cwd,
         )
         print(f"release publish ({result.state}): {result.reason}")

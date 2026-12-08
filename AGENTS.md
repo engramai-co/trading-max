@@ -108,17 +108,19 @@ codebase-wide modernization.
   `.github/workflows/ci.yml`, tag only on the commit that introduced the
   current `VERSION` (`tools/prepare_release.py`), and publish in the same run
   via `.github/workflows/publish-release.yml`; there is no separate Auto
-  release workflow. A rerun at the exact tagged commit enters
-  `publish-release.yml` for read-only asset verification (zero writes when
-  intact, failing if missing or modified), while strict-ancestor follow-up
-  pushes skip quickly. `publish-release.yml` serializes distinct versions
-  without cancelling pending runs via per-tag concurrency plus a repository
-  publish queue and atomic `refs/locks/publish-release` lock, disables uv/npm
-  caches and SBOM workflow artifact upload, builds `apps/web` (`npm run build`,
-  without tests) for SBOM parity, creates or resumes a draft (clearing
-  `starter` placeholders by asset ID), uploads and verifies all three assets,
-  and flips `--draft=false` only as the final step without overwriting an
-  already-published release.
+  release workflow. A rerun at the exact tagged commit whose release is already
+  published enters `publish-release.yml` in read-only `verify` mode (zero
+  writes; succeeds only when the release remains formally published with all
+  three assets intact, failing if withdrawn to draft, turned into a prerelease,
+  deleted, or modified), while strict-ancestor follow-up pushes skip quickly.
+  `publish-release.yml` serializes distinct versions without cancelling pending
+  runs via the repository-level job concurrency group `publish-release`
+  (`cancel-in-progress: false`, `queue: max`), re-checks the highest published
+  SemVer inside that critical section, disables uv/npm caches and SBOM workflow
+  artifact upload, builds `apps/web` (`npm run build`, without tests) for SBOM
+  parity, creates or resumes a draft (clearing `starter` placeholders by asset
+  ID), uploads and verifies all three assets, and flips `--draft=false` only as
+  the final step without overwriting an already-published release.
 - If publication fails after checks pass, rerun only the failed jobs on that
   `CI` run with `gh run rerun <run-id> --failed`. For full-validation manual
   recovery of an existing tag on `engramai-co/trading-max`, dispatch the slow
