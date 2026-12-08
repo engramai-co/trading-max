@@ -1,6 +1,6 @@
 # Log redaction and field allow-list
 
-Structured logs and task diagnostics follow a shared allow-list and redaction contract in [`redaction.py`](../../backend/src/trading_max/infrastructure/redaction.py), enforced by [`logging_setup.py`](../../services/api/trading_max_api/logging_setup.py) across rotating JSONL files and `stderr`. Re-exported from `trading_max.infrastructure` and `trading_max_api.logging_setup` for reuse by external observability components (including the separate admin dashboard).
+Structured logs and task diagnostics follow a shared allow-list and redaction contract in [`redaction.py`](../../hub/backend/src/trading_max/infrastructure/redaction.py), enforced by [`logging_setup.py`](../../hub/api/trading_max_api/logging_setup.py) across rotating JSONL files and `stderr`. Re-exported from `trading_max.infrastructure` and `trading_max_api.logging_setup` for reuse by external observability components (including the separate admin dashboard).
 
 ## Entry points
 
@@ -63,7 +63,7 @@ Excluded by design: raw `path`, `url`, `query`, `params`, `headers`, credentials
 
 ## CI canary gate
 
-[`test_log_redaction_canary.py`](../../services/api/tests/test_log_redaction_canary.py) runs under `uv run pytest services/api/tests`. It asserts every allow-listed field and cancel reason appears in this document and checks seven leak classes across API, middleware, HTTP clients, worker and diagnostics:
+[`test_log_redaction_canary.py`](../../hub/api/tests/test_log_redaction_canary.py) runs under `uv run pytest hub/api/tests`. It asserts every allow-listed field and cancel reason appears in this document and checks seven leak classes across API, middleware, HTTP clients, worker and diagnostics:
 
 1. Secrets in free text
 2. Pre-signed URL parameters (`X-Amz-Signature`, `X-Amz-Credential`, `X-Amz-Security-Token`)

@@ -98,17 +98,17 @@ def project_versions(root: Path = ROOT) -> dict[str, str]:
     """Read every version surface shipped by the Python/TypeScript monorepo."""
     root_pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     backend_pyproject = tomllib.loads(
-        (root / "backend" / "pyproject.toml").read_text(encoding="utf-8")
+        (root / "hub" / "backend" / "pyproject.toml").read_text(encoding="utf-8")
     )
     api_pyproject = tomllib.loads(
-        (root / "services" / "api" / "pyproject.toml").read_text(encoding="utf-8")
+        (root / "hub" / "api" / "pyproject.toml").read_text(encoding="utf-8")
     )
     root_package = _read_json(root / "package.json")
     web_package = _read_json(root / "apps" / "web" / "package.json")
     web_lock = _read_json(root / "apps" / "web" / "package-lock.json")
     openapi = _read_json(root / "contracts" / "openapi.json")
     uv_lock = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
-    init_text = (root / "backend" / "src" / "trading_max" / "__init__.py").read_text(
+    init_text = (root / "hub" / "backend" / "src" / "trading_max" / "__init__.py").read_text(
         encoding="utf-8"
     )
     init_match = re.search(r'__version__\s*=\s*"([^"]+)"', init_text)

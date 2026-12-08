@@ -11,25 +11,25 @@ Hub API and worker processes share OS credential storage (Keychain / `keyring`),
 ## Decision
 
 - **Keyring fallback and fail-closed `put()`:** Because `python-keyring` backends raise platform-specific exceptions without a shared base class, `KeyringCredentialStore.get` and `delete` catch `Exception` and fall back to `/usr/bin/security`. `KeyringCredentialStore.put` **never** falls back to `security add-generic-password -w <secret>`, because command-line arguments are visible to other local processes; it raises `CredentialStoreError` instead.
-  - [credentials.py](../../services/api/trading_max_api/credentials.py) (`KeyringCredentialStore.get`, `KeyringCredentialStore.put`)
+  - [credentials.py](../../hub/api/trading_max_api/credentials.py) (`KeyringCredentialStore.get`, `KeyringCredentialStore.put`)
 - **Per-task secret loading:** `Settings.validate` does not require provider API keys at startup. Provider secrets live in the OS credential store and are loaded per task by `provider_runtime.py`. As a migration fallback for background workloads, `make_provider_factory.credential_for` still checks `OPENAI_API_KEY`, `OPENCODE_API_KEY`, and `DEEPSEEK_API_KEY` whenever the integration is not disabled and the OS credential store returns empty/`None` or raises `CredentialStoreError` (tracked as a temporary fallback to retire after migrating source installations).
-  - [config.py](../../services/api/trading_max_api/config.py) (`Settings.from_env`, `Settings.validate`)
-  - [provider_runtime.py](../../services/api/trading_max_api/provider_runtime.py) (`make_provider_factory.credential_for`)
-  - [test_provider_runtime.py](../../services/api/tests/test_provider_runtime.py)
+  - [config.py](../../hub/api/trading_max_api/config.py) (`Settings.from_env`, `Settings.validate`)
+  - [provider_runtime.py](../../hub/api/trading_max_api/provider_runtime.py) (`make_provider_factory.credential_for`)
+  - [test_provider_runtime.py](../../hub/api/tests/test_provider_runtime.py)
 - **Two-slot atomic OAuth login publication & lock ordering:** During login replacement, `OAuthCredentialVault.save` alternates between two credential slots (`REFERENCE` and `ALTERNATE_REFERENCE`), leaving the currently selected slot intact until SQLite commits durably (`durable=True`) so any inactive slot stays discoverable for post-crash orphan cleanup (`clean_orphans`). Only the SQLite commit publishes a login credential to readers; native credential-store I/O never runs while holding the SQLite connection lock. In `SettingsRepository.save_integration`, the optional `publish` context manager is entered *only after* SQLite admits the writer (`IMMEDIATE` transaction) via `ExitStack`, keeping publication serialized with cancellation through commit without deadlocking on writer admission.
-  - [oauth.py](../../services/api/trading_max_api/oauth.py) (`OAuthCredentialVault.save`, `OAuthCredentialVault.clean_orphans`)
-  - [settings.py](../../services/api/trading_max_api/settings.py) (`SettingsRepository.save_integration`)
-  - [test_oauth.py](../../services/api/tests/test_oauth.py) (`test_replacement_commits_durably_before_retiring_old_credential`, `test_orphan_cleanup_retries_when_the_native_store_keeps_the_item`)
+  - [oauth.py](../../hub/api/trading_max_api/oauth.py) (`OAuthCredentialVault.save`, `OAuthCredentialVault.clean_orphans`)
+  - [settings.py](../../hub/api/trading_max_api/settings.py) (`SettingsRepository.save_integration`)
+  - [test_oauth.py](../../hub/api/tests/test_oauth.py) (`test_replacement_commits_durably_before_retiring_old_credential`, `test_orphan_cleanup_retries_when_the_native_store_keeps_the_item`)
 - **In-place refresh rotation, cancellation shield & deferred startup lookup:** Unlike login publication, `_KeychainCodexCredentialSource.save` overwrites the currently selected credential slot **in place** without rotating slots or updating SQLite metadata. `_KeychainCodexCredentialSource.refresh_lock` shields caller cancellation only *after* acquiring `_async_credential_lock`, wrapping the yielded refresh in `anyio.CancelScope(shield=True)` with `anyio.fail_after(25)` (25-second timeout) so ordinary task cancellation does not strand a rotated refresh token before local persistence completes. In `make_provider_factory.build`, startup calls pass `wait=strict` (`False` when `workload is None`) because the manager can be built before lifespan activates; contended OAuth credentials are deferred to strict blocking lookups in the worker. `OAuthLoginManager.start_cleanup` checks `lock_path.is_file()` before spawning orphan cleanup because staging opens the lock file prior to touching the native credential store.
-  - [oauth.py](../../services/api/trading_max_api/oauth.py) (`_KeychainCodexCredentialSource.save`, `_KeychainCodexCredentialSource.refresh_lock`, `OAuthLoginManager.start_cleanup`)
-  - [provider_runtime.py](../../services/api/trading_max_api/provider_runtime.py) (`make_provider_factory.build`)
-  - [test_oauth.py](../../services/api/tests/test_oauth.py) (`test_rotating_refresh_is_serialized_and_persisted_before_inference`)
+  - [oauth.py](../../hub/api/trading_max_api/oauth.py) (`_KeychainCodexCredentialSource.save`, `_KeychainCodexCredentialSource.refresh_lock`, `OAuthLoginManager.start_cleanup`)
+  - [provider_runtime.py](../../hub/api/trading_max_api/provider_runtime.py) (`make_provider_factory.build`)
+  - [test_oauth.py](../../hub/api/tests/test_oauth.py) (`test_rotating_refresh_is_serialized_and_persisted_before_inference`)
 - **Helper subprocess shutdown, pipe privacy & verification origin:** `OAuthLoginManager.close` gives all helper processes a single shared termination window (at most 2s, reserving 50ms before the shutdown deadline for kill, reap, and thread join). In `_run`, subprocess `stdout` is private and lines must **never** be logged because terminal messages contain raw credentials. Device login strictly pins `verificationUri` to `https://auth.openai.com/codex/device`.
-  - [oauth.py](../../services/api/trading_max_api/oauth.py) (`OAuthLoginManager.close`, `OAuthLoginManager._run`)
+  - [oauth.py](../../hub/api/trading_max_api/oauth.py) (`OAuthLoginManager.close`, `OAuthLoginManager._run`)
 - **Logging, health & receipt isolation:** `configure_logging` clears uvicorn logger handlers (`uvicorn`, `uvicorn.error`, `uvicorn.access`, `uvicorn.asgi`) and enables propagation so every record passes through the managed redacting handlers. Pre-login health (`_event_health`) redacts failed news listing symbols to `"Yahoo Finance"` so holdings and watchlists are never disclosed prior to authentication. `_assistant_candidate_digest` uses domain-separated HMAC (`b"assistant\0"`) to bind validation receipts to the assistant settings flow without exposing an offline-testable secret digest.
-  - [logging_setup.py](../../services/api/trading_max_api/logging_setup.py) (`configure_logging`)
-  - [routes/system.py](../../services/api/trading_max_api/routes/system.py) (`_event_health`)
-  - [routes/settings.py](../../services/api/trading_max_api/routes/settings.py) (`_assistant_candidate_digest`)
+  - [logging_setup.py](../../hub/api/trading_max_api/logging_setup.py) (`configure_logging`)
+  - [routes/system.py](../../hub/api/trading_max_api/routes/system.py) (`_event_health`)
+  - [routes/settings.py](../../hub/api/trading_max_api/routes/settings.py) (`_assistant_candidate_digest`)
 
 ## Consequences
 

@@ -10,7 +10,7 @@ import pytest
 
 
 def _installer() -> ModuleType:
-    root = Path(__file__).resolve().parents[3]
+    root = Path(__file__).resolve().parents[4]
     path = root / "deploy" / "local" / "install-macos-service.py"
     specification = importlib.util.spec_from_file_location(
         "trading_max_local_service_installer",

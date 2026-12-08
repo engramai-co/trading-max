@@ -35,6 +35,6 @@ Desktop-managed local workspaces must isolate all writable state inside the user
 - Interrupted pre-`1.97.16` upgrades cannot be misinterpreted by newer code, requiring users to complete rollback with that earlier release.
 - Cross-volume upgrades, insufficient uncloned disk headroom, slow copies past the 5-minute deadline, and corrupted/divergent rollback inventories all fail closed before mutating state or discarding recovery data; failed-start files remain on disk for diagnosis until cleaned up.
 - Completed workspaces can be moved freely between paths, and killed-capture leftovers do not accumulate across upgrades.
-- Unlike [`backend/src/trading_max/cli.py`](../../backend/src/trading_max/cli.py) (`_migration_versions`), `inspect_workspace` opens `mode=ro` without `immutable=1`, which may still create `-shm` sidecar files on an existing WAL database.
+- Unlike [`hub/backend/src/trading_max/cli.py`](../../hub/backend/src/trading_max/cli.py) (`_migration_versions`), `inspect_workspace` opens `mode=ro` without `immutable=1`, which may still create `-shm` sidecar files on an existing WAL database.
 - Both modules were removed from `main` together with `apps/desktop` (preserved at `archive/tauri-final-2026-12`).
 - Historically verified by `backend/tests/test_desktop_workspace.py` and `backend/tests/test_desktop_upgrade.py` (removed with the modules).

@@ -6,7 +6,7 @@ Run Trading Max locally from source and open it in a browser or as an installed 
 
 - macOS (primary supported single-user platform; Linux desktop requires a working Secret Service keyring)
 - Git, Python 3.12 (`>=3.12,<3.13`), [uv](https://docs.astral.sh/uv/)
-- Node.js 22 LTS (`22.19` or newer — enforced by `trading-max onboard` and `backend/src/trading_max/synthesis/_pi`; the login-service installer only requires 22.x; `apps/web/package.json` alone accepts `^22.12.0 || ^24.0.0 || >=26.0.0`)
+- Node.js 22 LTS (`22.19` or newer — enforced by `trading-max onboard` and `hub/backend/src/trading_max/synthesis/_pi`; the login-service installer only requires 22.x; `apps/web/package.json` alone accepts `^22.12.0 || ^24.0.0 || >=26.0.0`)
 
 ## Install
 

@@ -636,6 +636,26 @@ def _rewrite_package_json_api_scripts(checkout: Path, *, legacy: bool) -> None:
         pkg_path.write_text(updated, encoding="utf-8")
 
 
+def _rewrite_package_json_oauth_prefix(checkout: Path, *, legacy: bool) -> None:
+    pkg_path = checkout / "package.json"
+    if not pkg_path.is_file():
+        return
+    text = pkg_path.read_text(encoding="utf-8")
+    if legacy:
+        updated = text.replace(
+            "hub/backend/src/trading_max/synthesis/_pi",
+            "backend/src/trading_max/synthesis/_pi",
+        )
+    else:
+        updated = re.sub(
+            r"(?<!hub/)backend/src/trading_max/synthesis/_pi",
+            "hub/backend/src/trading_max/synthesis/_pi",
+            text,
+        )
+    if updated != text:
+        pkg_path.write_text(updated, encoding="utf-8")
+
+
 def _rewrite_onboarding_api_module(backend_src_dir: Path, *, legacy: bool) -> None:
     onboarding_py = backend_src_dir / "trading_max" / "onboarding.py"
     if not onboarding_py.is_file():
@@ -672,29 +692,38 @@ def _configure_legacy_checkout_files(checkout: Path, *, version: str) -> None:
     _rewrite_api_entrypoint_scripts(checkout, legacy=True)
     _rewrite_api_uvicorn_and_imports(checkout / "services/api/trading_max_api", legacy=True)
     _rewrite_package_json_api_scripts(checkout, legacy=True)
+    _rewrite_package_json_oauth_prefix(checkout, legacy=True)
     _rewrite_onboarding_api_module(checkout / "backend/src", legacy=True)
+
+
+_LEGACY_CHECKOUT_TREE_MAP: tuple[tuple[str, str], ...] = (
+    ("hub/backend/src", "backend/src"),
+    ("hub/backend/migrations", "backend/migrations"),
+    ("hub/api/trading_max_api", "services/api/trading_max_api"),
+    ("deploy/local", "deploy/local"),
+)
+_LEGACY_CHECKOUT_FILE_MAP: tuple[tuple[str, str], ...] = (
+    ("VERSION", "VERSION"),
+    (".gitignore", ".gitignore"),
+    ("hub/backend/pyproject.toml", "backend/pyproject.toml"),
+    ("package.json", "package.json"),
+    ("apps/web/package.json", "apps/web/package.json"),
+)
+
+
+def _copy_legacy_checkout_sources(checkout: Path) -> None:
+    for src_rel, dest_rel in _LEGACY_CHECKOUT_TREE_MAP:
+        shutil.copytree(ROOT / src_rel, checkout / dest_rel)
+    for src_rel, dest_rel in _LEGACY_CHECKOUT_FILE_MAP:
+        dest = checkout / dest_rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / src_rel, dest)
 
 
 def _create_synthetic_checkout(tmp_path: Path, *, dir_name: str = "checkout with spaces") -> Path:
     checkout = tmp_path / dir_name
     checkout.mkdir()
-    for rel in (
-        "backend/src",
-        "backend/migrations",
-        "services/api/trading_max_api",
-        "deploy/local",
-    ):
-        shutil.copytree(ROOT / rel, checkout / rel)
-    for rel_file in (
-        "VERSION",
-        ".gitignore",
-        "backend/pyproject.toml",
-        "package.json",
-        "apps/web/package.json",
-    ):
-        dest = checkout / rel_file
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / rel_file, dest)
+    _copy_legacy_checkout_sources(checkout)
     _configure_legacy_checkout_files(checkout, version="1.97.16")
 
     _configure_synthetic_venv(checkout, [checkout / "backend" / "src", checkout])
@@ -5446,15 +5475,7 @@ def _create_hub_layout_tags(checkout: Path, bin_dir: Path, env: dict[str, str]) 
 
     _rewrite_api_entrypoint_scripts(checkout, legacy=False)
     _rewrite_package_json_api_scripts(checkout, legacy=False)
-
-    pkg_json = checkout / "package.json"
-    pkg_json.write_text(
-        pkg_json.read_text(encoding="utf-8").replace(
-            "backend/src/trading_max/synthesis/_pi",
-            "hub/backend/src/trading_max/synthesis/_pi",
-        ),
-        encoding="utf-8",
-    )
+    _rewrite_package_json_oauth_prefix(checkout, legacy=False)
 
     (checkout / "pyproject.toml").write_text(
         _render_synthetic_root_pyproject(
@@ -6916,23 +6937,7 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
     checkout = tmp_path / "chain-checkout"
     checkout.mkdir()
 
-    for rel in (
-        "backend/src",
-        "backend/migrations",
-        "services/api/trading_max_api",
-        "deploy/local",
-    ):
-        shutil.copytree(ROOT / rel, checkout / rel)
-    for rel_file in (
-        "VERSION",
-        ".gitignore",
-        "backend/pyproject.toml",
-        "package.json",
-        "apps/web/package.json",
-    ):
-        dest = checkout / rel_file
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / rel_file, dest)
+    _copy_legacy_checkout_sources(checkout)
     _configure_legacy_checkout_files(checkout, version="1.97.20")
 
     bridge_upgrade_bytes = (ROOT / "deploy/local/upgrade.sh").read_bytes()
@@ -7025,12 +7030,15 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
         encoding="utf-8",
     )
     gi = checkout / ".gitignore"
-    gi.write_text(
-        gi.read_text(encoding="utf-8").rstrip()
-        + "\n!hub/backend/src/trading_max/reference/data/\n"
-        + "!hub/backend/src/trading_max/reference/data/*.json\n",
-        encoding="utf-8",
-    )
+    gi_text = gi.read_text(encoding="utf-8")
+    if "!hub/backend/src/trading_max/reference/data/" not in gi_text:
+        gi.write_text(
+            gi_text.rstrip()
+            + "\n!hub/backend/src/trading_max/reference/data/\n"
+            + "hub/backend/src/trading_max/reference/data/*\n"
+            + "!hub/backend/src/trading_max/reference/data/*.json\n",
+            encoding="utf-8",
+        )
     (checkout / "VERSION").write_text("1.97.26\n", encoding="utf-8")
     _set_package_version(checkout, "1.97.26")
     _git("add", "-A", cwd=checkout)
@@ -7046,14 +7054,7 @@ def test_bridge_released_v20_first_hop_in_place_rename_and_hub_move(
         encoding="utf-8",
     )
     _write_synthetic_api_pyproject(checkout / "hub/api/pyproject.toml", version="1.97.27")
-    (checkout / "package.json").write_text(
-        (checkout / "package.json")
-        .read_text(encoding="utf-8")
-        .replace(
-            "backend/src/trading_max/synthesis/_pi", "hub/backend/src/trading_max/synthesis/_pi"
-        ),
-        encoding="utf-8",
-    )
+    _rewrite_package_json_oauth_prefix(checkout, legacy=False)
     (checkout / "VERSION").write_text("1.97.27\n", encoding="utf-8")
     _set_package_version(checkout, "1.97.27")
     _git("add", "-A", cwd=checkout)

@@ -296,10 +296,10 @@ def atomic_write(path: Path, content: bytes, mode: int = 0o600) -> None:
 
 def _load_sqlite_policy(candidate: Path):
     """Load the shared SQLite gate policy from the verified candidate checkout."""
-    candidate_path = candidate / "backend/src/trading_max/infrastructure/sqlite_version.py"
+    candidate_path = candidate / "hub/backend/src/trading_max/infrastructure/sqlite_version.py"
     repo_path = (
         Path(__file__).resolve().parents[2]
-        / "backend/src/trading_max/infrastructure/sqlite_version.py"
+        / "hub/backend/src/trading_max/infrastructure/sqlite_version.py"
     )
     module_path = candidate_path if candidate_path.is_file() else repo_path
     if not module_path.is_file():
@@ -2430,7 +2430,7 @@ class Deployment:
         self.run("npm", "run", "oauth:install", cwd=self.candidate)
         rebuild_allowlisted_packages(
             self.run,
-            self.candidate / "backend/src/trading_max/synthesis/_pi",
+            self.candidate / "hub/backend/src/trading_max/synthesis/_pi",
             SIGNIN_HELPER_NPM_REBUILD_ALLOWLIST,
             label="sign-in helper",
         )

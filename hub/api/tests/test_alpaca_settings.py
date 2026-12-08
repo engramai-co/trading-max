@@ -95,7 +95,7 @@ def test_upgrade_preserves_existing_provider_metadata(tmp_path):
 
     from trading_max.infrastructure import SqliteDatabase
 
-    migrations = Path(__file__).resolve().parents[3] / "backend" / "migrations"
+    migrations = Path(__file__).resolve().parents[3] / "hub" / "backend" / "migrations"
     previous = tmp_path / "previous-migrations"
     previous.mkdir()
     for source in migrations.glob("*.sql"):

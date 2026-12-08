@@ -19,7 +19,7 @@ Shared statement-based forecast (`statement-equity-v2` and legacy `equity-proxy-
 ## Selecting a family (`valuation_basis.py`)
 
 - GICS sub-industry: banks (`401010`) and insurers (`403010`, excluding brokers `40301010`) → `residual-income`; Investment Banking & Brokerage (`40203020`) → `net-income`; others → `cash-flow`. Fallback markers without GICS: Yahoo bank template (`Cash Cash Equivalents And Federal Funds Sold` + `Other Non Interest Expense`), deposits/insurance liabilities → `residual-income`; brokerage payables / securities loaned → `net-income`.
-- **Reviewed US listing overrides** (cited by `backend/src/trading_max/research/valuation_basis.py`):
+- **Reviewed US listing overrides** (cited by `hub/backend/src/trading_max/research/valuation_basis.py`):
   - `SOFI` → `residual-income` ([SoFi filings](https://investors.sofi.com/financials/sec-filings/default.aspx))
   - `HOOD` → `net-income` ([Robinhood filings](https://investors.robinhood.com/financials/sec-filings))
   - `IBKR` → `net-income` ([Interactive Brokers annual filing](https://www.sec.gov/Archives/edgar/data/1381197/000138119726000062/ibkr-20251231.htm))

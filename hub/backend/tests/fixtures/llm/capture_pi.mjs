@@ -5,7 +5,7 @@ import { zstdDecompressSync } from "node:zlib";
 import { pathToFileURL } from "node:url";
 
 const { complete } = await import(pathToFileURL(resolve(process.env.PI_COMPLETE ??
-  "backend/src/trading_max/synthesis/_pi/complete.mjs")).href);
+  "hub/backend/src/trading_max/synthesis/_pi/complete.mjs")).href);
 const token = "e30." + Buffer.from(JSON.stringify({
   "https://api.openai.com/auth": {chatgpt_account_id: "fixture-account"},
 })).toString("base64") + ".signature";
@@ -131,4 +131,4 @@ for (const [provider, [baseUrl, ids]] of Object.entries(models)) {
     }
   }
 }
-writeFileSync("backend/tests/fixtures/llm/pi_0_86_1.json", "[\n" + fixtures.map((item) => "  " + JSON.stringify(item)).join(",\n") + "\n]\n");
+writeFileSync("hub/backend/tests/fixtures/llm/pi_0_86_1.json", "[\n" + fixtures.map((item) => "  " + JSON.stringify(item)).join(",\n") + "\n]\n");

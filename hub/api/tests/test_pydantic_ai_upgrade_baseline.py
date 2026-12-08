@@ -37,7 +37,7 @@ from trading_max_api.llm_routing import DEFAULT_ROUTE, PROVIDER_REGISTRY
 from trading_max_api.routes.assistant import router
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures" / "pydantic_ai_2_68_0"
-MIGRATIONS = Path(__file__).resolve().parents[3] / "backend" / "migrations"
+MIGRATIONS = Path(__file__).resolve().parents[3] / "hub" / "backend" / "migrations"
 FIXED_NOW = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
 _SESSION_HEADERS = ("session-id", "thread-id", "x-client-request-id")
 _PRIVACY_FIELDS = {

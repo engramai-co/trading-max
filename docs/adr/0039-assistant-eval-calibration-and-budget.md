@@ -6,7 +6,7 @@ Proposed (draft extracted from `services/api/tests/` comment cleanup; pending nu
 
 ## Context
 
-The offline MaxAI-Bench evaluation harness ([assistant_eval_chat.py](../../tools/assistant_eval_chat.py) and [assistant_eval_calibration.py](../../tools/assistant_eval_calibration.py), tested in [test_assistant_chat_eval_gate.py](../../services/api/tests/test_assistant_chat_eval_gate.py)) enforces two independent harness guarantees that do not affect production assistant chat routing:
+The offline MaxAI-Bench evaluation harness ([assistant_eval_chat.py](../../tools/assistant_eval_chat.py) and [assistant_eval_calibration.py](../../tools/assistant_eval_calibration.py), tested in [test_assistant_chat_eval_gate.py](../../hub/api/tests/test_assistant_chat_eval_gate.py)) enforces two independent harness guarantees that do not affect production assistant chat routing:
 
 - Pre-transmit input budgeting guards outbound evaluation and judge requests against exceeding reserved byte-level token upper bounds, while the OpenAI SDK serializes JSON with `ensure_ascii=True`.
 - The 54-pair judge calibration gate validates judge-gate eligibility against historical failure counts from the retired regex rule grader recorded during external review rounds 5 and 6 (`hot1203/mx13-review.md`).
@@ -23,4 +23,4 @@ The offline MaxAI-Bench evaluation harness ([assistant_eval_chat.py](../../tools
 - Chinese evaluation prompts stay fairly budgeted without weakening pre-transmit token-reservation enforcement.
 - Calibration metrics retain traceable provenance explaining why free-text regex prose grading was replaced by structured evidence references, blind human review, and a calibrated 3-class judge gate.
 - Changes to calibration datasets or eval budgeting evolve independently from production provider SDK wiring and company-summary verification rules.
-- References: [test_assistant_chat_eval_gate.py](../../services/api/tests/test_assistant_chat_eval_gate.py), [assistant_eval_chat.py](../../tools/assistant_eval_chat.py), [assistant_eval_calibration.py](../../tools/assistant_eval_calibration.py).
+- References: [test_assistant_chat_eval_gate.py](../../hub/api/tests/test_assistant_chat_eval_gate.py), [assistant_eval_chat.py](../../tools/assistant_eval_chat.py), [assistant_eval_calibration.py](../../tools/assistant_eval_calibration.py).

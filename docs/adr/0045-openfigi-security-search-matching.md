@@ -23,4 +23,4 @@ Security search verifies candidate listings and depositary receipts against Open
 
 - Non-Latin issuer queries avoid guaranteed-empty OpenFIGI name searches while preserving ticker verification.
 - Genuine width-truncated depositary receipts match their issuer without falsely equating distinct subsidiaries, funds, or regional entities.
-- References: [test_watchlist.py](../../services/api/tests/test_watchlist.py), [test_security_search_matching.py](../../services/api/tests/test_security_search_matching.py).
+- References: [test_watchlist.py](../../hub/api/tests/test_watchlist.py), [test_security_search_matching.py](../../hub/api/tests/test_security_search_matching.py).

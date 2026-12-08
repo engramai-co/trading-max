@@ -6,7 +6,7 @@ Proposed (draft extracted from `services/api/tests/` comment cleanup; pending nu
 
 ## Context
 
-When generating Simplified Chinese company summaries from a company's own English business description (`SUMMARY_PROMPT` in [research_roles.py](../../services/api/trading_max_api/agent/research_roles.py)), Trading Max verifies every restated line with `faithful()` in [restatement.py](../../services/api/trading_max_api/agent/restatement.py) before displaying or saving it. Because ambiguous source phrasing can tempt an LLM to invent precision, guess an unnamed dollar currency, or copy ordinary English words verbatim, the verifier applies strict fail-closed rules that are stricter than human paraphrasing.
+When generating Simplified Chinese company summaries from a company's own English business description (`SUMMARY_PROMPT` in [research_roles.py](../../hub/api/trading_max_api/agent/research_roles.py)), Trading Max verifies every restated line with `faithful()` in [restatement.py](../../hub/api/trading_max_api/agent/restatement.py) before displaying or saving it. Because ambiguous source phrasing can tempt an LLM to invent precision, guess an unnamed dollar currency, or copy ordinary English words verbatim, the verifier applies strict fail-closed rules that are stricter than human paraphrasing.
 
 ## Decision
 
@@ -19,4 +19,4 @@ When generating Simplified Chinese company summaries from a company's own Englis
 - Rejected candidate lines trigger a model retry rather than publishing guessed currencies, invented precision, or copied English prose.
 - Valid English sentences that mix `"millions"` with an exact count (for example `"in 12 markets"`) must be restated qualitatively in Chinese without numerals until or unless the verifier supports clause-scoped quantity alignment.
 - Company-summary restatement rules evolve independently from provider SDK baselines and offline MaxAI-Bench calibration sets.
-- References: [restatement.py](../../services/api/trading_max_api/agent/restatement.py), [research_roles.py](../../services/api/trading_max_api/agent/research_roles.py), [test_company_summary.py](../../services/api/tests/test_company_summary.py).
+- References: [restatement.py](../../hub/api/trading_max_api/agent/restatement.py), [research_roles.py](../../hub/api/trading_max_api/agent/research_roles.py), [test_company_summary.py](../../hub/api/tests/test_company_summary.py).

@@ -39,11 +39,11 @@ PUBLIC_METADATA = {
         'license = "Apache-2.0"',
         'Repository = "https://github.com/engramai-co/trading-max"',
     ),
-    "backend/pyproject.toml": (
+    "hub/backend/pyproject.toml": (
         'license = "Apache-2.0"',
         'Repository = "https://github.com/engramai-co/trading-max"',
     ),
-    "services/api/pyproject.toml": (
+    "hub/api/pyproject.toml": (
         'license = "Apache-2.0"',
         'Repository = "https://github.com/engramai-co/trading-max"',
     ),

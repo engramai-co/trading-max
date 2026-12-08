@@ -4,7 +4,7 @@
 
 When a refresh is submitted, the API inserts durable records into `jobs`, `job_stages` and `job_events` inside `trading_max.db` (SQLite `WAL`, `busy_timeout=5000`, `synchronous=NORMAL`, upgraded to `FULL` inside `durable_write()` during `prepare_publication` before swapping `latest.json`) and returns immediately with a `JobRecord`. Job logs live on disk at `<data_root>/logs/jobs/<job_id>.log` (read via redacted 200,000-byte tail).
 
-`services/api/trading_max_api/worker_main.py` instantiates `TypedJobManager`, which registers `TypedWorkerRuntime` stages from `trading_max.application`. `TRADING_MAX_EMBEDDED_WORKER=true` is allowed only in dev/tests and is rejected when `TRADING_MAX_ENV=production`.
+`hub/api/trading_max_api/worker_main.py` instantiates `TypedJobManager`, which registers `TypedWorkerRuntime` stages from `trading_max.application`. `TRADING_MAX_EMBEDDED_WORKER=true` is allowed only in dev/tests and is rejected when `TRADING_MAX_ENV=production`.
 
 ## Scopes, lanes and priority
 

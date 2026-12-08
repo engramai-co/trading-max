@@ -21,7 +21,7 @@ Summary lenses omit embedded intraday history (which exceeds ~15 MB on long-runn
 
 - Keeps the lens's `runId` so cards and charts never mix snapshots.
 - Attribution `opening=` queries accept at most 2 exact ISO instants (never combined with `page`), matching within the 5-minute `SYNC_MS` window. Exact detail records paginate at 20 rows (`historyPage`).
-- Pure calculation modules live in `apps/web/lib/portfolio/` (with Python parity in `backend/src/trading_max/portfolio_math/`).
+- Pure calculation modules live in `apps/web/lib/portfolio/` (with Python parity in `hub/backend/src/trading_max/portfolio_math/`).
 - **BFF server preparation caches (`apps/web/lib/history-server.ts`):** two separate caches — `liveCache` (latest publication) and `retainedCache` (pinned older snapshots). **Each** cache holds up to **8 selections**, **32 MiB** of serialised results, a **10-minute** TTL and up to **4** concurrent in-flight computations, and revalidates cached hits via `HEAD /v1/dashboard/history?run_id=...` before returning.
 
 ## Web routes and shell

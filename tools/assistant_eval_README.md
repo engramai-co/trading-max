@@ -57,7 +57,7 @@ Smoke slices (`--cases`, `--repeat < 3`, single format) always report `release_r
 uv run python tools/evaluate_assistant.py --offline --repeat 3 --json /tmp/bench-offline.json
 
 # CI pytest gate
-uv run pytest -p no:cacheprovider services/api/tests/test_assistant_chat_eval_gate.py
+uv run pytest -p no:cacheprovider hub/api/tests/test_assistant_chat_eval_gate.py
 
 # Paid real-model evaluation (hard USD cap required; add --allow-blind for blind/all)
 uv run python tools/evaluate_assistant.py --bench --provider openai --model <model-id> \

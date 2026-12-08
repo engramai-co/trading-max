@@ -162,7 +162,7 @@ def test_foreground_onboarding_start_command_preserves_the_selected_state_root(
 
 
 def test_supported_web_start_is_loopback_only() -> None:
-    repository = Path(__file__).resolve().parents[3]
+    repository = Path(__file__).resolve().parents[4]
     package = json.loads((repository / "apps" / "web" / "package.json").read_text(encoding="utf-8"))
 
     start = package["scripts"]["start"]

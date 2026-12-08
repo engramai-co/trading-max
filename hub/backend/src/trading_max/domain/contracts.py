@@ -1,6 +1,6 @@
 """Versioned domain contracts for the Trading Max backend.
 
-Transport models in ``services/api`` remain compatible during migration. New
+Transport models in ``hub/api`` remain compatible during migration. New
 application code must depend on these contracts instead of the old script
 output dictionaries.
 """

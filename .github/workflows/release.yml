@@ -105,10 +105,10 @@ jobs:
           release_commit="$(git rev-list -n 1 "$RELEASE_TAG")"
           git merge-base --is-ancestor "$release_commit" origin/main
           npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
-          uv run ruff check backend services/api tools deploy/macos/*.py deploy/local/install-macos-service.py
-          uv run ruff format --check backend services/api tools deploy/macos/*.py deploy/local/install-macos-service.py
-          uv run pytest services/api/tests backend/tests
-          uv run python -m compileall -q backend/src services/api tools
+          uv run ruff check hub/backend hub/api tools deploy/macos/*.py deploy/local/install-macos-service.py
+          uv run ruff format --check hub/backend hub/api tools deploy/macos/*.py deploy/local/install-macos-service.py
+          uv run pytest hub/api/tests hub/backend/tests
+          uv run python -m compileall -q hub/backend/src hub/api tools
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

@@ -1,13 +1,13 @@
 # Python portfolio math parity
 
-Regenerate synthetic parity fixtures from the repo root using Node 22 when web portfolio math changes, updating the Python port (`backend/src/trading_max/portfolio_math/`) together:
+Regenerate synthetic parity fixtures from the repo root using Node 22 when web portfolio math changes, updating the Python port (`hub/backend/src/trading_max/portfolio_math/`) together:
 
 ```sh
 UPDATE_PORTFOLIO_PARITY=1 npm --prefix apps/web test -- lib/portfolio/parity
-uv run pytest backend/tests/portfolio_math
+uv run pytest hub/backend/tests/portfolio_math
 ```
 
-Normal web tests compare committed fixture bytes with TypeScript results; `backend/tests/portfolio_math` runs the same inputs against Python. Do not edit expected values by hand or use real account data.
+Normal web tests compare committed fixture bytes with TypeScript results; `hub/backend/tests/portfolio_math` runs the same inputs against Python. Do not edit expected values by hand or use real account data.
 
 ## Fixture encoding and tolerances
 

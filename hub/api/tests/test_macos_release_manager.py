@@ -27,7 +27,7 @@ spec.loader.exec_module(manager)
 
 
 def test_model_rollback_preserves_business_writes_and_broker_settings(tmp_path):
-    migrations = SCRIPT.parents[2] / "backend/migrations"
+    migrations = SCRIPT.parents[2] / "hub/backend/migrations"
     previous_migrations = tmp_path / "old-migrations"
     previous_migrations.mkdir()
     for source in migrations.glob("*.sql"):
@@ -798,7 +798,7 @@ def _assistant_preferences_bytes(database: Path) -> bytes:
 
 
 def test_deploy_and_rollback_leave_assistant_settings_table_byte_identical(tmp_path: Path) -> None:
-    migrations = SCRIPT.parents[2] / "backend/migrations"
+    migrations = SCRIPT.parents[2] / "hub/backend/migrations"
 
     class RealDbSimulatedHost(SimulatedHost):
         def __init__(self, directory: Path, failure: str | None = None) -> None:

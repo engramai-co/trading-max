@@ -30,11 +30,11 @@ jobs:
           filters: |
             operations:
               - ".github/workflows/ci.yml"
-              - "backend/migrations/**"
-              - "backend/src/trading_max/infrastructure/**"
-              - "backend/tests/unit/test_local_service_installer.py"
-              - "services/api/tests/test_local_start.py"
-              - "services/api/tests/test_macos_*.py"
+              - "hub/backend/migrations/**"
+              - "hub/backend/src/trading_max/infrastructure/**"
+              - "hub/backend/tests/unit/test_local_service_installer.py"
+              - "hub/api/tests/test_local_start.py"
+              - "hub/api/tests/test_macos_*.py"
               - "deploy/**"
               - "pyproject.toml"
               - "uv.lock"
@@ -79,8 +79,8 @@ jobs:
 
       - name: Backend lint
         run: |
-          uv run ruff check backend services/api tools deploy/macos/*.py deploy/local/install-macos-service.py
-          uv run ruff format --check backend services/api tools deploy/macos/*.py deploy/local/install-macos-service.py
+          uv run ruff check hub/backend hub/api tools deploy/macos/*.py deploy/local/install-macos-service.py
+          uv run ruff format --check hub/backend hub/api tools deploy/macos/*.py deploy/local/install-macos-service.py
 
       - name: Documentation links
         run: uv run python tools/check_documentation.py
@@ -151,10 +151,10 @@ jobs:
           fi
 
       - name: API test suite
-        run: uv run pytest services/api/tests
+        run: uv run pytest hub/api/tests
 
       - name: Backend package tests
-        run: uv run pytest backend/tests
+        run: uv run pytest hub/backend/tests
 
       - name: Package entry-point smoke
         run: uv run python -c "import trading_max; import trading_max_api.worker_main"
@@ -165,7 +165,7 @@ jobs:
           uv run python tools/check_backend_distribution.py dist/backend
 
       - name: Python bytecode compile
-        run: uv run python -m compileall -q backend/src services/api tools
+        run: uv run python -m compileall -q hub/backend/src hub/api tools
 
   frontend:
     name: Frontend (lint, types, tests, build)
@@ -321,7 +321,7 @@ jobs:
 
           from trading_max.infrastructure import SqliteDatabase
 
-          migrations = Path("backend/migrations")
+          migrations = Path("hub/backend/migrations")
           expected = sorted(path.name for path in migrations.glob("*.sql"))
           assert expected, "no committed migrations found"
           with tempfile.TemporaryDirectory() as directory:
@@ -345,5 +345,5 @@ jobs:
       - name: Exercise deployment safety contracts
         run: >
           uv run pytest
-          services/api/tests/test_macos_deploy_contract.py
-          services/api/tests/test_macos_release_manager.py
+          hub/api/tests/test_macos_deploy_contract.py
+          hub/api/tests/test_macos_release_manager.py

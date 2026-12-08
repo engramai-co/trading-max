@@ -23,4 +23,4 @@ Yahoo-compatible market-data responses and watchlist metadata exhibit edge cases
 
 - Global-market moves, sector boards, and US research themes reject cross-session, cross-listing, and cross-currency distortions rather than showing plausible-looking wrong numbers.
 - If `PortfolioExposure.market_caps` is later FX-normalized to a single reporting currency, rule 7 can be revisited.
-- References: [test_global_markets.py](../../services/api/tests/test_global_markets.py), [test_api_boundaries.py](../../services/api/tests/test_api_boundaries.py), [test_indices.py](../../services/api/tests/test_indices.py), [test_sector_monitor.py](../../services/api/tests/test_sector_monitor.py).
+- References: [test_global_markets.py](../../hub/api/tests/test_global_markets.py), [test_api_boundaries.py](../../hub/api/tests/test_api_boundaries.py), [test_indices.py](../../hub/api/tests/test_indices.py), [test_sector_monitor.py](../../hub/api/tests/test_sector_monitor.py).

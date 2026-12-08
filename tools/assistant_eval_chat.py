@@ -149,7 +149,7 @@ from tools.assistant_eval_fixture import (
 from tools.assistant_fixture import AS_OF, STALE_NOW
 
 ROOT = Path(__file__).resolve().parents[1]
-MIGRATIONS = ROOT / "backend" / "migrations"
+MIGRATIONS = ROOT / "hub" / "backend" / "migrations"
 FRONTEND_VERIFIER_SCRIPT = ROOT / "tools" / "assistant_eval_frontend.mjs"
 
 ADVISORY_JUDGE_PROMPT_SHA256 = BENCH_JUDGE_PROMPT_SHA256
