@@ -3,30 +3,80 @@
 import {
   defineToolkit, MessagePrimitive, ThreadPrimitive, useAuiState, type ToolCallMessagePartProps,
 } from "@assistant-ui/react";
-import { Check, Circle, CircleAlert, LoaderCircle } from "lucide-react";
+import { Check, Circle, CircleAlert, CircleCheck } from "lucide-react";
 import { createContext, useContext, useState } from "react";
+import { ChainOfThoughtStep } from "@/components/ai-elements/chain-of-thought";
+import { Loader } from "@/components/ai-elements/loader";
 import { Button } from "@/components/ui/button";
 import { useLocale } from "@/components/locale-provider";
-import { number, object, str } from "../data";
+import { number } from "../data";
 import { useCopy } from "../foundation";
 import { useAssistant } from "./context";
 import { assistantStepListClass, assistantStepStatusClass } from "./sidebar-classes";
-import { stepStatusLabel, toolStepDetail, toolStepLabel, WORK_TOOL_NAMES, type WorkStepStatus } from "./work-steps";
+import {
+  resolveToolStepStatus,
+  stepStatusLabel,
+  toolStepDetail,
+  toolStepLabel,
+  WORK_TOOL_NAMES,
+  type WorkStepStatus,
+} from "./work-steps";
 
 export const workToolkit = defineToolkit(Object.fromEntries(WORK_TOOL_NAMES.map(name => [
   name,
   {type: "backend" as const, render: ToolStep},
 ])));
 
-const ObservedToolTimes = createContext<ReadonlyMap<string, number> | undefined>(undefined);
+type WorkStepsContextValue = {
+  durations?: ReadonlyMap<string, number>;
+  stepStatuses?: ReadonlyMap<string, WorkStepStatus>;
+  live: boolean;
+};
 
-export function ChatWorkSteps({messageId, durations}: {messageId: string; durations?: ReadonlyMap<string, number>}) {
+const WorkStepsContext = createContext<WorkStepsContextValue>({ live: false });
+
+export function WorkStepIcon({
+  status,
+  awaitingApproval = false,
+}: {
+  status: WorkStepStatus;
+  awaitingApproval?: boolean;
+}) {
+  if (awaitingApproval) {
+    return <Circle size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />;
+  }
+  if (status === "running") {
+    return <Loader size={16} className="text-muted-foreground" />;
+  }
+  if (status === "complete") {
+    return <Check size={16} className="shrink-0 text-gain" aria-hidden="true" />;
+  }
+  if (status === "recovered") {
+    return <CircleCheck size={16} className="shrink-0 text-gain" aria-hidden="true" />;
+  }
+  if (status === "failed") {
+    return <CircleAlert size={16} className="shrink-0 text-destructive" aria-hidden="true" />;
+  }
+  return <CircleAlert size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />;
+}
+
+export function ChatWorkSteps({
+  messageId,
+  durations,
+  stepStatuses,
+  live = false,
+}: {
+  messageId: string;
+  durations?: ReadonlyMap<string, number>;
+  stepStatuses?: ReadonlyMap<string, WorkStepStatus>;
+  live?: boolean;
+}) {
   const index = useAuiState(state => state.thread.messages.findIndex(message => message.id === messageId));
   if (index < 0) return null;
   return <ol className={assistantStepListClass} role="list">
-    <ObservedToolTimes.Provider value={durations}>
+    <WorkStepsContext.Provider value={{ durations, stepStatuses, live }}>
       <ThreadPrimitive.MessageByIndex index={index} components={workMessageComponents} />
-    </ObservedToolTimes.Provider>
+    </WorkStepsContext.Provider>
   </ol>;
 }
 
@@ -36,30 +86,44 @@ function WorkParts() {
     ? part.toolUI ?? <ToolStep {...part} />
     : <></>}</MessagePrimitive.Parts>;
 }
-const stepIcons = {running: LoaderCircle, complete: Check, unavailable: CircleAlert};
 
 function ToolStep({toolCallId, toolName, args, result, status, isError, timing, approval, respondToApproval}: ToolCallMessagePartProps) {
   const {locale, timeZone} = useLocale();
-  const observed = useContext(ObservedToolTimes);
+  const { durations, stepStatuses, live } = useContext(WorkStepsContext);
   const t = useCopy();
-  const output = object(result);
   const detail = toolStepDetail(args, result, locale, timeZone);
-  const state: WorkStepStatus = isError || ["unavailable", "not_applicable", "error"].includes(str(output.status))
-    ? "unavailable" : status.type === "running" ? "running" : status.type === "complete" ? "complete" : "unavailable";
+  const state: WorkStepStatus = stepStatuses?.get(toolCallId) ?? resolveToolStepStatus({
+    partState: status.type,
+    isError,
+    output: result,
+    streaming: status.type === "running",
+  });
   const awaitingApproval = Boolean(approval && approval.approved === undefined && !approval.resolution);
-  const Icon = awaitingApproval ? Circle : stepIcons[state];
   const duration = !awaitingApproval && state !== "running"
-    ? timing?.completedAt != null ? Math.max(0, timing.completedAt - timing.startedAt) : observed?.get(toolCallId)
+    ? timing?.completedAt != null ? Math.max(0, timing.completedAt - timing.startedAt) : durations?.get(toolCallId)
     : undefined;
 
-  return <li data-step-status={state}>
-    <Icon size={16} aria-hidden="true" />
-    <span>{toolStepLabel(toolName, locale)}{detail && <small>{detail}</small>}</span>
-    {awaitingApproval && approval
-      ? <ToolConfirmation title={approval.prompt || t("确认运行工具", "Confirm tool run")} respond={respondToApproval} />
-      : <span className={assistantStepStatusClass}>{stepStatusLabel(state, locale)}
-          {duration !== undefined && " · " + number(duration / 1000, 1) + t(" 秒", " s")}</span>}
-  </li>;
+  return (
+    <ChainOfThoughtStep
+      as="li"
+      status={state}
+      shimmer={!awaitingApproval && state === "running"}
+      animate={live}
+      icon={<WorkStepIcon status={state} awaitingApproval={awaitingApproval} />}
+      label={toolStepLabel(toolName, locale)}
+      description={detail || undefined}
+      meta={
+        <span className={assistantStepStatusClass}>
+          {stepStatusLabel(state, locale)}
+          {duration !== undefined && " · " + number(duration / 1000, 1) + t(" 秒", " s")}
+        </span>
+      }
+    >
+      {awaitingApproval && approval
+        ? <ToolConfirmation title={approval.prompt || t("确认运行工具", "Confirm tool run")} respond={respondToApproval} />
+        : undefined}
+    </ChainOfThoughtStep>
+  );
 }
 
 function ToolConfirmation({title, respond}: {title: string; respond: ToolCallMessagePartProps["respondToApproval"]}) {

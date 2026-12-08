@@ -6,7 +6,12 @@ import { formatTurnContext } from "./turn-context";
 
 type Words = readonly [zh: string, en: string];
 
-export type WorkStepStatus = "running" | "complete" | "unavailable";
+export type WorkStepStatus =
+  | "running"
+  | "complete"
+  | "recovered"
+  | "failed"
+  | "unavailable";
 
 export type WorkStep = {
   id: string;
@@ -65,8 +70,17 @@ const STEP_SOURCES: Record<string, Words> = {
 const STATUS_LABELS: Record<WorkStepStatus, Words> = {
   running: ["进行中", "Running"],
   complete: ["已完成", "Complete"],
+  recovered: ["已恢复", "Recovered"],
+  failed: ["失败", "Failed"],
   unavailable: ["暂不可用", "Unavailable"],
 };
+
+const ENGLISH_PROGRESSIVE_VERBS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^Read\s+/, "Reading "],
+  [/^Check\s+/, "Checking "],
+  [/^Compare\s+/, "Comparing "],
+  [/^Split\s+/, "Splitting "],
+];
 
 export const WORK_TOOL_NAMES = Object.keys(TOOL_STEP_LABELS);
 
@@ -77,9 +91,54 @@ export function toolStepLabel(toolName: string, locale: Locale): string {
   return locale === "en" ? words[1] : words[0];
 }
 
+export function toolProgressLabel(label: string, locale: Locale): string {
+  if (locale === "zh") return `${label}…`;
+  for (const [pattern, replacement] of ENGLISH_PROGRESSIVE_VERBS) {
+    if (pattern.test(label)) return `${label.replace(pattern, replacement)}…`;
+  }
+  return `${label}…`;
+}
+
 export function stepStatusLabel(status: WorkStepStatus, locale: Locale): string {
   const words = STATUS_LABELS[status];
   return locale === "en" ? words[1] : words[0];
+}
+
+export function resolveToolStepStatus({
+  partState,
+  isError = false,
+  output,
+  streaming,
+  priorToolFailed = false,
+}: {
+  partState: string;
+  isError?: boolean;
+  output?: unknown;
+  streaming: boolean;
+  priorToolFailed?: boolean;
+}): WorkStepStatus {
+  if (
+    isError ||
+    partState === "output-error" ||
+    partState === "output-denied" ||
+    partState === "input-error" ||
+    partState === "incomplete"
+  ) {
+    return "failed";
+  }
+  if (partState === "output-available" || partState === "complete") {
+    const record = object(output);
+    const outputStatus = str(record.status);
+    if (outputStatus === "error") return "failed";
+    if (outputStatus === "unavailable" || outputStatus === "not_applicable") {
+      return "unavailable";
+    }
+    if (outputStatus === "recovered" || record.recovered === true || priorToolFailed) {
+      return "recovered";
+    }
+    return "complete";
+  }
+  return streaming ? "running" : "unavailable";
 }
 
 export function toolStepDetail(args: unknown, result: unknown, locale: Locale, timeZone: string) {
@@ -111,6 +170,7 @@ export function extractWorkSteps(
   if (!message) return [];
   const steps: WorkStep[] = [];
   const indexById = new Map<string, number>();
+  const failedByTool = new Map<string, Set<string>>();
 
   for (let i = 0; i < message.parts.length; i++) {
     const part = message.parts[i];
@@ -120,23 +180,27 @@ export function extractWorkSteps(
         : part.type.startsWith("tool-")
           ? part.type.slice(5)
           : "";
-    if (!toolName || !("state" in part)) continue;
+    if (!toolName || !("state" in part) || typeof part.state !== "string") continue;
 
     const callId = "toolCallId" in part && typeof part.toolCallId === "string"
       ? part.toolCallId
       : `step-${i}`;
-    let status: WorkStepStatus;
-    if (part.state === "output-error" || part.state === "output-denied") {
-      status = "unavailable";
-    } else if (part.state === "output-available") {
-      const output = object("output" in part ? part.output : undefined);
-      const outputStatus = str(output.status);
-      status =
-        outputStatus === "unavailable" || outputStatus === "not_applicable" || outputStatus === "error"
-          ? "unavailable"
-          : "complete";
-    } else {
-      status = streaming ? "running" : "unavailable";
+    const priorFailedIds = failedByTool.get(toolName);
+    const priorToolFailed = Boolean(
+      priorFailedIds && [...priorFailedIds].some(id => id !== callId),
+    );
+    const status = resolveToolStepStatus({
+      partState: part.state,
+      output: "output" in part ? part.output : undefined,
+      streaming,
+      priorToolFailed,
+    });
+    if (status === "failed" || status === "unavailable") {
+      const set = failedByTool.get(toolName) ?? new Set<string>();
+      set.add(callId);
+      failedByTool.set(toolName, set);
+    } else if (status === "recovered") {
+      failedByTool.delete(toolName);
     }
 
     const source = Object.hasOwn(STEP_SOURCES, toolName) ? STEP_SOURCES[toolName][locale === "en" ? 1 : 0] : undefined;

@@ -19,3 +19,5 @@ Shared shadcn/ui primitives for the web app (`apps/web/components/ui`).
 ## Assistant UI
 
 MaxAI uses `@assistant-ui/react@0.15.38` and `@assistant-ui/react-ai-sdk@1.4.25` (pinned exact) wrapping the Pydantic AI streaming transport, with the same `base-luma` `Button`, `Sheet` and `AlertDialog` primitives.
+
+Progress and step primitives live in [`apps/web/components/ai-elements`](../ai-elements/) (`loader.tsx`, `shimmer.tsx`, `chain-of-thought.tsx`), mirroring Vercel AI Elements structure on `@base-ui/react` (`Collapsible`) and pure CSS animations in `app/shadcn-theme.css` without Radix or extra motion libraries.

@@ -15,3 +15,22 @@ export function focusAssistantControl(...candidates: (HTMLElement | null | undef
   }
   return false;
 }
+
+export function handoffRetryFocus(
+  statusNode: HTMLElement | null | undefined,
+  composerNode: HTMLElement | null | undefined,
+) {
+  return focusAssistantControl(statusNode, composerNode);
+}
+
+export function handoffCompletedStatusFocus(
+  statusWasFocused: boolean,
+  composerNode: HTMLElement | null | undefined,
+) {
+  if (!statusWasFocused) return false;
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active !== document.body && canFocusAssistantControl(active)) {
+    return false;
+  }
+  return focusAssistantControl(composerNode);
+}
