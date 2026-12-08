@@ -956,6 +956,11 @@ def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
     assert "npm run test:llm" not in publish_steps_text
     assert "--clobber" not in publish_steps_text
     assert "--clobber" not in publish_script_text
+    assert "gh release download" not in publish_script_text
+    assert '"download"' not in publish_script_text
+    assert "Accept: application/octet-stream" in publish_script_text
+    assert "repos/{repo}/releases/assets/{asset.asset_id}" in publish_script_text
+    assert "repos/{repo}/releases/{release_id}" in publish_script_text
     for removed_lock_fragment in (
         "acquire-lock",
         "release-lock",
@@ -1724,6 +1729,7 @@ _STATEFUL_GH_SHIM = """#!/usr/bin/env python3
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import shutil
@@ -1735,6 +1741,8 @@ state_file = Path(os.environ["FAKE_GH_STATE"])
 lock_file = Path(f"{state_file}.lock")
 assets_dir = Path(os.environ["FAKE_GH_ASSETS"])
 log_file = Path(os.environ["FAKE_GH_WRITE_LOG"])
+call_log_env = os.environ.get("FAKE_GH_CALL_LOG", "")
+call_log_file = Path(call_log_env) if call_log_env else None
 assets_dir.mkdir(parents=True, exist_ok=True)
 
 
@@ -1745,12 +1753,16 @@ def load_state() -> dict[str, object]:
             "ci_runs_pages": [],
             "ci_jobs_by_key": {},
             "next_asset_id": 1000,
+            "hooks": [],
+            "counters": {},
         }
     data = json.loads(state_file.read_text(encoding="utf-8"))
     data.setdefault("releases", [])
     data.setdefault("ci_runs_pages", [])
     data.setdefault("ci_jobs_by_key", {})
     data.setdefault("next_asset_id", 1000)
+    data.setdefault("hooks", [])
+    data.setdefault("counters", {})
     return data
 
 
@@ -1765,10 +1777,34 @@ def log_write(entry: list[str]) -> None:
         stream.write(json.dumps(entry) + "\\n")
 
 
+def log_call(entry: list[str]) -> None:
+    if call_log_file is not None:
+        with call_log_file.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(entry) + "\\n")
+
+
 def find_release(state: dict[str, object], tag: str) -> dict[str, object] | None:
     for rel in state["releases"]:
         if rel["tag_name"] == tag:
             return rel
+    return None
+
+
+def find_release_by_id(state: dict[str, object], release_id: int) -> dict[str, object] | None:
+    for rel in state["releases"]:
+        if rel.get("id") == release_id:
+            return rel
+    return None
+
+
+def find_asset_by_id(
+    state: dict[str, object],
+    asset_id: int,
+) -> tuple[dict[str, object], dict[str, object]] | None:
+    for rel in state["releases"]:
+        for asset in rel.get("assets", []):
+            if asset.get("id") == asset_id:
+                return rel, asset
     return None
 
 
@@ -1778,15 +1814,59 @@ def next_asset_id(state: dict[str, object]) -> int:
     return current
 
 
+def asset_id_path(asset_id: int) -> Path:
+    return assets_dir / "by-id" / str(asset_id)
+
+
+def run_hooks(state: dict[str, object], trigger: str) -> None:
+    counters = state.setdefault("counters", {})
+    count = int(counters.get(trigger, 0)) + 1
+    counters[trigger] = count
+    changed = False
+    for hook in state.get("hooks", []):
+        if hook.get("fired"):
+            continue
+        if hook.get("trigger") != trigger:
+            continue
+        if int(hook.get("call_index", 1)) != count:
+            continue
+        release_id = hook.get("release_id")
+        if hook.get("delete_release") and release_id is not None:
+            state["releases"] = [
+                rel for rel in state["releases"] if rel.get("id") != release_id
+            ]
+        elif release_id is not None:
+            rel = find_release_by_id(state, int(release_id))
+            if rel is not None:
+                for key, value in hook.get("set_release_fields", {}).items():
+                    rel[key] = value
+                if "replace_assets" in hook:
+                    rel["assets"] = hook["replace_assets"]
+        for removed_id in hook.get("remove_asset_ids", []):
+            asset_id_path(int(removed_id)).unlink(missing_ok=True)
+        for asset_id_str, source_path in hook.get("copy_assets_by_id", {}).items():
+            dest = asset_id_path(int(asset_id_str))
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(Path(source_path), dest)
+        hook["fired"] = True
+        changed = True
+    if changed or trigger in ("before_asset_download", "before_release_get"):
+        save_state(state)
+
+
 def handle_api(args: list[str], state: dict[str, object]) -> int:
     method = "GET"
     fields: dict[str, str] = {}
+    headers: list[str] = []
     endpoint = ""
     i = 1
     while i < len(args):
         token = args[i]
         if token in ("--method", "-X"):
             method = args[i + 1].upper()
+            i += 2
+        elif token in ("-H", "--header"):
+            headers.append(args[i + 1])
             i += 2
         elif token in ("-f", "--raw-field"):
             key, value = args[i + 1].split("=", maxsplit=1)
@@ -1810,6 +1890,57 @@ def handle_api(args: list[str], state: dict[str, object]) -> int:
         print(json.dumps(pages))
         return 0
 
+    if method == "GET" and "/releases/assets/" in path:
+        asset_id_str = path.rsplit("/releases/assets/", maxsplit=1)[1]
+        asset_id = int(asset_id_str)
+        wants_binary = any(
+            h.split(":", 1)[0].strip().lower() == "accept"
+            and h.split(":", 1)[1].strip().lower() == "application/octet-stream"
+            for h in headers
+            if ":" in h
+        )
+        if wants_binary:
+            run_hooks(state, "before_asset_download")
+        found = find_asset_by_id(state, asset_id)
+        if found is None:
+            print(f"HTTP 404: Not Found (asset {asset_id})", file=sys.stderr)
+            return 1
+        rel, asset = found
+        if not wants_binary:
+            print(json.dumps(asset))
+            return 0
+        name = asset["name"]
+        fail_download_on = os.environ.get("FAKE_GH_FAIL_DOWNLOAD_ON", "")
+        if fail_download_on and (name == fail_download_on or str(asset_id) == fail_download_on):
+            print(f"synthetic download failure on {name}", file=sys.stderr)
+            return 1
+        if asset.get("state") == "starter":
+            print(
+                f"HTTP 404: starter asset {name} has no downloadable content",
+                file=sys.stderr,
+            )
+            return 1
+        by_id_src = asset_id_path(asset_id)
+        src = by_id_src if by_id_src.is_file() else assets_dir / rel["tag_name"] / name
+        if not src.is_file():
+            print(f"missing stored asset {name} (id={asset_id}) for {rel['tag_name']}", file=sys.stderr)
+            return 1
+        sys.stdout.buffer.write(src.read_bytes())
+        sys.stdout.buffer.flush()
+        return 0
+
+    if method == "GET" and "/releases/" in path and "/releases/assets/" not in path:
+        release_id_str = path.rsplit("/releases/", maxsplit=1)[1]
+        if release_id_str.isdigit():
+            release_id = int(release_id_str)
+            run_hooks(state, "before_release_get")
+            rel = find_release_by_id(state, release_id)
+            if rel is None:
+                print(f"HTTP 404: Not Found (release {release_id})", file=sys.stderr)
+                return 1
+            print(json.dumps(rel))
+            return 0
+
     if method == "DELETE" and "/releases/assets/" in path:
         log_write(args)
         asset_id_str = path.rsplit("/releases/assets/", maxsplit=1)[1]
@@ -1824,6 +1955,7 @@ def handle_api(args: list[str], state: dict[str, object]) -> int:
                         )
                         return 1
                     rel["assets"] = [a for a in rel["assets"] if a.get("id") != asset_id]
+                    asset_id_path(asset_id).unlink(missing_ok=True)
                     stored = assets_dir / rel["tag_name"] / asset["name"]
                     if stored.exists() and not any(
                         a["name"] == asset["name"] for a in rel["assets"]
@@ -1857,56 +1989,10 @@ def main() -> int:
     args = sys.argv[1:]
     with lock_file.open("a+", encoding="utf-8") as lock_handle:
         fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+        log_call(args)
         state = load_state()
         if args[:1] == ["api"]:
             return handle_api(args, state)
-
-        if args[:2] == ["release", "download"]:
-            tag = args[2]
-            dest_dir = Path(".")
-            pattern = None
-            i = 3
-            while i < len(args):
-                if args[i] == "--dir":
-                    dest_dir = Path(args[i + 1])
-                    i += 2
-                elif args[i] == "--pattern":
-                    pattern = args[i + 1]
-                    i += 2
-                elif args[i] == "--repo":
-                    i += 2
-                else:
-                    i += 1
-            rel = find_release(state, tag)
-            if rel is None:
-                print(f"release not found: {tag}", file=sys.stderr)
-                return 1
-            fail_download_on = os.environ.get("FAKE_GH_FAIL_DOWNLOAD_ON", "")
-            dest_dir.mkdir(parents=True, exist_ok=True)
-            matched = False
-            for asset in rel.get("assets", []):
-                name = asset["name"]
-                if pattern is not None and name != pattern:
-                    continue
-                matched = True
-                if name == fail_download_on:
-                    print(f"synthetic download failure on {name}", file=sys.stderr)
-                    return 1
-                if asset.get("state") == "starter":
-                    print(
-                        f"HTTP 404: starter asset {name} has no downloadable content",
-                        file=sys.stderr,
-                    )
-                    return 1
-                src = assets_dir / tag / name
-                if not src.is_file():
-                    print(f"missing stored asset {name} for {tag}", file=sys.stderr)
-                    return 1
-                shutil.copy2(src, dest_dir / name)
-            if not matched:
-                print(f"asset {pattern} not found on release {tag}", file=sys.stderr)
-                return 1
-            return 0
 
         if args[:2] == ["release", "create"]:
             log_write(args)
@@ -2007,6 +2093,10 @@ def main() -> int:
             if not rel.get("draft", False):
                 print(f"refusing to delete asset on published release {tag}", file=sys.stderr)
                 return 1
+            removed_assets = [a for a in rel.get("assets", []) if a["name"] == asset_name]
+            for removed in removed_assets:
+                if isinstance(removed.get("id"), int):
+                    asset_id_path(removed["id"]).unlink(missing_ok=True)
             rel["assets"] = [a for a in rel.get("assets", []) if a["name"] != asset_name]
             stored = assets_dir / tag / asset_name
             if stored.exists():
@@ -2065,12 +2155,17 @@ def main() -> int:
                 if name == corrupt_on:
                     data = data + b"corrupted"
                 dest.write_bytes(data)
+                assigned_id = next_asset_id(state)
+                by_id_dest = asset_id_path(assigned_id)
+                by_id_dest.parent.mkdir(parents=True, exist_ok=True)
+                by_id_dest.write_bytes(data)
                 rel.setdefault("assets", []).append(
                     {
-                        "id": next_asset_id(state),
+                        "id": assigned_id,
                         "name": name,
                         "size": len(data),
                         "state": "uploaded",
+                        "digest": f"sha256:{hashlib.sha256(data).hexdigest()}",
                     }
                 )
                 existing_names.add(name)
@@ -2091,6 +2186,8 @@ def _setup_stateful_gh_env(
     *,
     releases: list[dict[str, object]] | None = None,
     stored_assets: dict[tuple[str, str], bytes] | None = None,
+    stored_assets_by_id: dict[int, bytes] | None = None,
+    hooks: list[dict[str, object]] | None = None,
     ci_runs_pages: list[object] | None = None,
     ci_jobs_by_key: dict[str, list[object]] | None = None,
     extra_env: dict[str, str] | None = None,
@@ -2104,8 +2201,11 @@ def _setup_stateful_gh_env(
     state_file = work_dir / "gh-state.json"
     assets_dir = work_dir / "gh-assets"
     write_log = work_dir / "gh-writes.jsonl"
+    call_log = work_dir / "gh-calls.jsonl"
     if write_log.exists():
         write_log.unlink()
+    if call_log.exists():
+        call_log.unlink()
     assets_dir.mkdir(parents=True, exist_ok=True)
 
     state_payload = {
@@ -2113,13 +2213,41 @@ def _setup_stateful_gh_env(
         "ci_runs_pages": ci_runs_pages or [],
         "ci_jobs_by_key": ci_jobs_by_key or {},
         "next_asset_id": 1000,
+        "hooks": hooks or [],
+        "counters": {},
     }
     state_file.write_text(json.dumps(state_payload, indent=2), encoding="utf-8")
 
+    by_id_dir = assets_dir / "by-id"
+    by_id_dir.mkdir(parents=True, exist_ok=True)
     for (tag, name), content in (stored_assets or {}).items():
         tag_dir = assets_dir / tag
         tag_dir.mkdir(parents=True, exist_ok=True)
         (tag_dir / name).write_bytes(content)
+
+    for rel in releases or []:
+        rel_tag = rel.get("tag_name")
+        if not isinstance(rel_tag, str):
+            continue
+        raw_assets = rel.get("assets")
+        if not isinstance(raw_assets, list):
+            continue
+        for asset in raw_assets:
+            if not isinstance(asset, dict):
+                continue
+            asset_id = asset.get("id")
+            asset_name = asset.get("name")
+            if (
+                isinstance(asset_id, int)
+                and not isinstance(asset_id, bool)
+                and isinstance(asset_name, str)
+                and stored_assets is not None
+                and (rel_tag, asset_name) in stored_assets
+            ):
+                (by_id_dir / str(asset_id)).write_bytes(stored_assets[(rel_tag, asset_name)])
+
+    for asset_id, content in (stored_assets_by_id or {}).items():
+        (by_id_dir / str(asset_id)).write_bytes(content)
 
     python_bin_dir = str(Path(sys.executable).parent)
     env = {
@@ -2128,6 +2256,7 @@ def _setup_stateful_gh_env(
         "FAKE_GH_STATE": str(state_file),
         "FAKE_GH_ASSETS": str(assets_dir),
         "FAKE_GH_WRITE_LOG": str(write_log),
+        "FAKE_GH_CALL_LOG": str(call_log),
         "GITHUB_REPOSITORY": "engramai-co/trading-max",
         "GH_TOKEN": "synthetic-secret",
     }
@@ -2144,6 +2273,36 @@ def _read_write_log(write_log: Path) -> list[list[str]]:
         for line in write_log.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
+
+
+def _read_call_log(env: dict[str, str]) -> list[list[str]]:
+    call_log = Path(env["FAKE_GH_CALL_LOG"])
+    if not call_log.exists():
+        return []
+    return [
+        json.loads(line)
+        for line in call_log.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+def _asset_record(
+    asset_id: int,
+    name: str,
+    data: bytes,
+    *,
+    state: str = "uploaded",
+    include_digest: bool = True,
+) -> dict[str, object]:
+    record: dict[str, object] = {
+        "id": asset_id,
+        "name": name,
+        "size": len(data),
+        "state": state,
+    }
+    if include_digest:
+        record["digest"] = f"sha256:{hashlib.sha256(data).hexdigest()}"
+    return record
 
 
 def _write_synthetic_release_artifacts(
@@ -2294,6 +2453,9 @@ def test_publish_release_state_machine_publishes_missing_and_draft_only_after_ve
     draft_dir.mkdir()
     _copy_publish_tools(draft_dir)
     draft_artifacts = _write_synthetic_release_artifacts(draft_dir, "v1.2.2")
+    draft_bundle_bytes = draft_artifacts["bundle"].read_bytes()
+    stale_checksum_bytes = b"stale-checksum"
+    stale_extra_bytes = b"extra"
     draft_env, draft_state_file, _draft_assets_dir, draft_write_log = _setup_stateful_gh_env(
         draft_dir,
         releases=[
@@ -2310,16 +2472,16 @@ def test_publish_release_state_machine_publishes_missing_and_draft_only_after_ve
                 "draft": True,
                 "prerelease": False,
                 "assets": [
-                    {"name": draft_artifacts["bundle"].name, "size": 5},
-                    {"name": draft_artifacts["checksum"].name, "size": 5},
-                    {"name": "stale-extra.txt", "size": 5},
+                    _asset_record(201, draft_artifacts["bundle"].name, draft_bundle_bytes),
+                    _asset_record(202, draft_artifacts["checksum"].name, stale_checksum_bytes),
+                    _asset_record(203, "stale-extra.txt", stale_extra_bytes),
                 ],
             },
         ],
         stored_assets={
-            ("v1.2.2", draft_artifacts["bundle"].name): draft_artifacts["bundle"].read_bytes(),
-            ("v1.2.2", draft_artifacts["checksum"].name): b"stale-checksum",
-            ("v1.2.2", "stale-extra.txt"): b"extra",
+            ("v1.2.2", draft_artifacts["bundle"].name): draft_bundle_bytes,
+            ("v1.2.2", draft_artifacts["checksum"].name): stale_checksum_bytes,
+            ("v1.2.2", "stale-extra.txt"): stale_extra_bytes,
         },
     )
 
@@ -2367,6 +2529,9 @@ def test_publish_release_rerun_after_publish_makes_zero_write_calls(tmp_path: Pa
         sbom_created="2026-12-08T02:30:00Z",
         sbom_namespace="https://anchore.com/syft/dir/.-second-uuid",
     )
+    first_bundle = first_artifacts["bundle"].read_bytes()
+    first_checksum = first_artifacts["checksum"].read_bytes()
+    first_sbom = first_artifacts["sbom"].read_bytes()
     env, _state_file, _assets_dir, write_log = _setup_stateful_gh_env(
         work_dir,
         releases=[
@@ -2376,16 +2541,16 @@ def test_publish_release_rerun_after_publish_makes_zero_write_calls(tmp_path: Pa
                 "draft": False,
                 "prerelease": False,
                 "assets": [
-                    {"name": first_artifacts["bundle"].name, "size": 10},
-                    {"name": first_artifacts["checksum"].name, "size": 10},
-                    {"name": first_artifacts["sbom"].name, "size": 10},
+                    _asset_record(101, first_artifacts["bundle"].name, first_bundle),
+                    _asset_record(102, first_artifacts["checksum"].name, first_checksum),
+                    _asset_record(103, first_artifacts["sbom"].name, first_sbom),
                 ],
             }
         ],
         stored_assets={
-            ("v1.2.1", first_artifacts["bundle"].name): first_artifacts["bundle"].read_bytes(),
-            ("v1.2.1", first_artifacts["checksum"].name): first_artifacts["checksum"].read_bytes(),
-            ("v1.2.1", first_artifacts["sbom"].name): first_artifacts["sbom"].read_bytes(),
+            ("v1.2.1", first_artifacts["bundle"].name): first_bundle,
+            ("v1.2.1", first_artifacts["checksum"].name): first_checksum,
+            ("v1.2.1", first_artifacts["sbom"].name): first_sbom,
         },
     )
 
@@ -2425,18 +2590,12 @@ def test_publish_release_fails_on_published_missing_or_mismatched_assets(
     _copy_publish_tools(work_dir)
     artifacts = _write_synthetic_release_artifacts(work_dir, "v1.2.1")
 
-    remote_assets = [
-        {"name": artifacts["bundle"].name, "size": 10},
-        {"name": artifacts["checksum"].name, "size": 10},
-        {"name": artifacts["sbom"].name, "size": 10},
-    ]
     stored_assets = {
         ("v1.2.1", artifacts["bundle"].name): artifacts["bundle"].read_bytes(),
         ("v1.2.1", artifacts["checksum"].name): artifacts["checksum"].read_bytes(),
         ("v1.2.1", artifacts["sbom"].name): artifacts["sbom"].read_bytes(),
     }
     if scenario == "missing_sbom":
-        remote_assets = [a for a in remote_assets if a["name"] != artifacts["sbom"].name]
         del stored_assets[("v1.2.1", artifacts["sbom"].name)]
     elif scenario == "tampered_bundle":
         stored_assets[("v1.2.1", artifacts["bundle"].name)] = b"tampered-bundle-bytes"
@@ -2449,6 +2608,16 @@ def test_publish_release_fails_on_published_missing_or_mismatched_assets(
             sbom_packages=[{"name": "unexpected-pkg", "SPDXID": "SPDXRef-x", "versionInfo": "9.9"}],
         )
         stored_assets[("v1.2.1", artifacts["sbom"].name)] = tampered["sbom"].read_bytes()
+
+    remote_assets = [
+        _asset_record(asset_id, name, stored_assets[("v1.2.1", name)])
+        for asset_id, name in (
+            (101, artifacts["bundle"].name),
+            (102, artifacts["checksum"].name),
+            (103, artifacts["sbom"].name),
+        )
+        if ("v1.2.1", name) in stored_assets
+    ]
 
     env, _state_file, _assets_dir, write_log = _setup_stateful_gh_env(
         work_dir,
@@ -2486,6 +2655,9 @@ def test_publish_release_fails_on_published_prerelease_conflict(tmp_path: Path):
     work_dir.mkdir()
     _copy_publish_tools(work_dir)
     artifacts = _write_synthetic_release_artifacts(work_dir, "v1.2.1")
+    bundle_bytes = artifacts["bundle"].read_bytes()
+    checksum_bytes = artifacts["checksum"].read_bytes()
+    sbom_bytes = artifacts["sbom"].read_bytes()
     env, state_file, _assets_dir, write_log = _setup_stateful_gh_env(
         work_dir,
         releases=[
@@ -2495,16 +2667,16 @@ def test_publish_release_fails_on_published_prerelease_conflict(tmp_path: Path):
                 "draft": False,
                 "prerelease": True,
                 "assets": [
-                    {"name": artifacts["bundle"].name, "size": 10},
-                    {"name": artifacts["checksum"].name, "size": 10},
-                    {"name": artifacts["sbom"].name, "size": 10},
+                    _asset_record(101, artifacts["bundle"].name, bundle_bytes),
+                    _asset_record(102, artifacts["checksum"].name, checksum_bytes),
+                    _asset_record(103, artifacts["sbom"].name, sbom_bytes),
                 ],
             }
         ],
         stored_assets={
-            ("v1.2.1", artifacts["bundle"].name): artifacts["bundle"].read_bytes(),
-            ("v1.2.1", artifacts["checksum"].name): artifacts["checksum"].read_bytes(),
-            ("v1.2.1", artifacts["sbom"].name): artifacts["sbom"].read_bytes(),
+            ("v1.2.1", artifacts["bundle"].name): bundle_bytes,
+            ("v1.2.1", artifacts["checksum"].name): checksum_bytes,
+            ("v1.2.1", artifacts["sbom"].name): sbom_bytes,
         },
     )
 
@@ -2691,6 +2863,9 @@ def test_publish_release_handles_stale_prepare_outputs_on_rerun(tmp_path: Path):
     stale_done_dir.mkdir()
     _copy_publish_tools(stale_done_dir)
     artifacts = _write_synthetic_release_artifacts(stale_done_dir, "v1.9.1")
+    bundle_bytes = artifacts["bundle"].read_bytes()
+    checksum_bytes = artifacts["checksum"].read_bytes()
+    sbom_bytes = artifacts["sbom"].read_bytes()
     env_done, _state_done, _assets_done, write_log_done = _setup_stateful_gh_env(
         stale_done_dir,
         releases=[
@@ -2700,16 +2875,16 @@ def test_publish_release_handles_stale_prepare_outputs_on_rerun(tmp_path: Path):
                 "draft": False,
                 "prerelease": False,
                 "assets": [
-                    {"name": artifacts["bundle"].name, "size": 10},
-                    {"name": artifacts["checksum"].name, "size": 10},
-                    {"name": artifacts["sbom"].name, "size": 10},
+                    _asset_record(101, artifacts["bundle"].name, bundle_bytes),
+                    _asset_record(102, artifacts["checksum"].name, checksum_bytes),
+                    _asset_record(103, artifacts["sbom"].name, sbom_bytes),
                 ],
             }
         ],
         stored_assets={
-            ("v1.9.1", artifacts["bundle"].name): artifacts["bundle"].read_bytes(),
-            ("v1.9.1", artifacts["checksum"].name): artifacts["checksum"].read_bytes(),
-            ("v1.9.1", artifacts["sbom"].name): artifacts["sbom"].read_bytes(),
+            ("v1.9.1", artifacts["bundle"].name): bundle_bytes,
+            ("v1.9.1", artifacts["checksum"].name): checksum_bytes,
+            ("v1.9.1", artifacts["sbom"].name): sbom_bytes,
         },
     )
     insp_done, insp_out_done = _run_publish_step(
@@ -3123,11 +3298,6 @@ def test_ci_prepare_to_publish_verifies_published_release_at_head_across_asset_s
         sbom_namespace="https://anchore.com/syft/dir/.-rerun",
     )
 
-    remote_assets = [
-        {"id": 101, "name": published_artifacts["bundle"].name, "size": 10, "state": "uploaded"},
-        {"id": 102, "name": published_artifacts["checksum"].name, "size": 10, "state": "uploaded"},
-        {"id": 103, "name": published_artifacts["sbom"].name, "size": 10, "state": "uploaded"},
-    ]
     stored_assets = {
         ("v1.2.1", published_artifacts["bundle"].name): published_artifacts["bundle"].read_bytes(),
         ("v1.2.1", published_artifacts["checksum"].name): published_artifacts[
@@ -3136,10 +3306,8 @@ def test_ci_prepare_to_publish_verifies_published_release_at_head_across_asset_s
         ("v1.2.1", published_artifacts["sbom"].name): published_artifacts["sbom"].read_bytes(),
     }
     if asset_scenario == "missing_all":
-        remote_assets = []
         stored_assets = {}
     elif asset_scenario == "missing_sbom":
-        remote_assets = [a for a in remote_assets if a["name"] != published_artifacts["sbom"].name]
         del stored_assets[("v1.2.1", published_artifacts["sbom"].name)]
     elif asset_scenario == "modified_bundle":
         stored_assets[("v1.2.1", published_artifacts["bundle"].name)] = b"tampered-bundle-bytes"
@@ -3152,6 +3320,16 @@ def test_ci_prepare_to_publish_verifies_published_release_at_head_across_asset_s
             sbom_packages=[{"name": "mutated-pkg", "SPDXID": "SPDXRef-bad", "versionInfo": "9.0"}],
         )
         stored_assets[("v1.2.1", published_artifacts["sbom"].name)] = tampered["sbom"].read_bytes()
+
+    remote_assets = [
+        _asset_record(asset_id, name, stored_assets[("v1.2.1", name)])
+        for asset_id, name in (
+            (101, published_artifacts["bundle"].name),
+            (102, published_artifacts["checksum"].name),
+            (103, published_artifacts["sbom"].name),
+        )
+        if ("v1.2.1", name) in stored_assets
+    ]
 
     env, _state_file, _assets_dir, write_log = _setup_stateful_gh_env(
         tmp_path,
@@ -3436,6 +3614,9 @@ def test_ci_prepare_to_publish_verify_mode_fails_with_zero_writes_when_release_c
     _git_cmd(repo, "push", "--quiet", "origin", "refs/tags/v1.2.1")
 
     artifacts = _write_synthetic_release_artifacts(repo, "v1.2.1")
+    bundle_bytes = artifacts["bundle"].read_bytes()
+    checksum_bytes = artifacts["checksum"].read_bytes()
+    sbom_bytes = artifacts["sbom"].read_bytes()
     env, state_file, _assets_dir, write_log = _setup_stateful_gh_env(
         tmp_path,
         releases=[
@@ -3452,21 +3633,16 @@ def test_ci_prepare_to_publish_verify_mode_fails_with_zero_writes_when_release_c
                 "draft": False,
                 "prerelease": False,
                 "assets": [
-                    {"id": 101, "name": artifacts["bundle"].name, "size": 10, "state": "uploaded"},
-                    {
-                        "id": 102,
-                        "name": artifacts["checksum"].name,
-                        "size": 10,
-                        "state": "uploaded",
-                    },
-                    {"id": 103, "name": artifacts["sbom"].name, "size": 10, "state": "uploaded"},
+                    _asset_record(101, artifacts["bundle"].name, bundle_bytes),
+                    _asset_record(102, artifacts["checksum"].name, checksum_bytes),
+                    _asset_record(103, artifacts["sbom"].name, sbom_bytes),
                 ],
             },
         ],
         stored_assets={
-            ("v1.2.1", artifacts["bundle"].name): artifacts["bundle"].read_bytes(),
-            ("v1.2.1", artifacts["checksum"].name): artifacts["checksum"].read_bytes(),
-            ("v1.2.1", artifacts["sbom"].name): artifacts["sbom"].read_bytes(),
+            ("v1.2.1", artifacts["bundle"].name): bundle_bytes,
+            ("v1.2.1", artifacts["checksum"].name): checksum_bytes,
+            ("v1.2.1", artifacts["sbom"].name): sbom_bytes,
         },
     )
 
@@ -3580,3 +3756,279 @@ def test_ci_prepare_to_publish_verify_mode_fails_with_zero_writes_when_release_c
         assert len(matching) == 1
         assert matching[0]["draft"] is False
         assert matching[0]["prerelease"] is True
+
+
+@pytest.mark.parametrize("mode", ["verify", "publish"])
+def test_verify_mode_fails_with_zero_writes_when_release_turns_prerelease_and_replaces_asset_before_download(
+    tmp_path: Path,
+    mode: str,
+):
+    work_dir = tmp_path / f"toctou-before-download-{mode}"
+    work_dir.mkdir()
+    _copy_publish_tools(work_dir)
+    artifacts = _write_synthetic_release_artifacts(work_dir, "v1.2.1")
+    good_bundle_bytes = artifacts["bundle"].read_bytes()
+    wrong_bundle_bytes = b"wrong-initial-bundle-bytes"
+    checksum_bytes = artifacts["checksum"].read_bytes()
+    sbom_bytes = artifacts["sbom"].read_bytes()
+
+    replacement_assets = [
+        _asset_record(104, artifacts["bundle"].name, good_bundle_bytes),
+        _asset_record(102, artifacts["checksum"].name, checksum_bytes),
+        _asset_record(103, artifacts["sbom"].name, sbom_bytes),
+    ]
+    env, state_file, _assets_dir, write_log = _setup_stateful_gh_env(
+        work_dir,
+        releases=[
+            {
+                "id": 1,
+                "tag_name": "v1.2.0",
+                "draft": False,
+                "prerelease": False,
+                "assets": [],
+            },
+            {
+                "id": 2,
+                "tag_name": "v1.2.1",
+                "draft": False,
+                "prerelease": False,
+                "assets": [
+                    _asset_record(101, artifacts["bundle"].name, wrong_bundle_bytes),
+                    _asset_record(102, artifacts["checksum"].name, checksum_bytes),
+                    _asset_record(103, artifacts["sbom"].name, sbom_bytes),
+                ],
+            },
+        ],
+        stored_assets_by_id={
+            101: wrong_bundle_bytes,
+            102: checksum_bytes,
+            103: sbom_bytes,
+        },
+        hooks=[
+            {
+                "trigger": "before_asset_download",
+                "call_index": 1,
+                "release_id": 2,
+                "set_release_fields": {"draft": False, "prerelease": True},
+                "replace_assets": replacement_assets,
+                "remove_asset_ids": [101],
+                "copy_assets_by_id": {"104": str(artifacts["bundle"])},
+            }
+        ],
+    )
+
+    insp_res, insp_out = _run_publish_step(
+        work_dir,
+        "Inspect GitHub release state",
+        "v1.2.1",
+        env,
+        mode=mode,
+    )
+    assert insp_res.returncode == 1
+    assert insp_out == {}
+    assert _read_write_log(write_log) == []
+
+    calls = _read_call_log(env)
+    assert not any(call[:2] == ["release", "download"] for call in calls)
+    assert [
+        "api",
+        "-H",
+        "Accept: application/octet-stream",
+        "repos/engramai-co/trading-max/releases/assets/101",
+    ] in calls
+    assert [
+        "api",
+        "-H",
+        "Accept: application/octet-stream",
+        "repos/engramai-co/trading-max/releases/assets/104",
+    ] not in calls
+
+    final_state = json.loads(state_file.read_text(encoding="utf-8"))
+    assert final_state["hooks"][0]["fired"] is True
+    rel_121 = next(r for r in final_state["releases"] if r["id"] == 2)
+    assert rel_121["prerelease"] is True
+    assert [a["id"] for a in rel_121["assets"]] == [104, 102, 103]
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_fragment"),
+    [
+        ("prerelease_and_replaced_asset_id", "changed state during verification re-check"),
+        ("withdrawn_to_draft", "changed state during verification re-check"),
+        ("deleted_release", "HTTP 404"),
+        ("replaced_asset_id_only", "id 101 -> 104"),
+        ("changed_asset_state", "incomplete assets"),
+        ("changed_asset_size", "size "),
+        ("changed_asset_digest", "digest "),
+    ],
+)
+def test_verify_mode_rechecks_same_release_id_after_downloads_and_fails_on_any_change(
+    tmp_path: Path,
+    mutation: str,
+    expected_fragment: str,
+):
+    work_dir = tmp_path / f"recheck-{mutation}"
+    work_dir.mkdir()
+    _copy_publish_tools(work_dir)
+    artifacts = _write_synthetic_release_artifacts(work_dir, "v1.2.1")
+    bundle_bytes = artifacts["bundle"].read_bytes()
+    checksum_bytes = artifacts["checksum"].read_bytes()
+    sbom_bytes = artifacts["sbom"].read_bytes()
+
+    initial_assets = [
+        _asset_record(101, artifacts["bundle"].name, bundle_bytes),
+        _asset_record(102, artifacts["checksum"].name, checksum_bytes),
+        _asset_record(103, artifacts["sbom"].name, sbom_bytes),
+    ]
+    hook: dict[str, object] = {
+        "trigger": "before_release_get",
+        "call_index": 1,
+        "release_id": 2,
+    }
+    if mutation == "prerelease_and_replaced_asset_id":
+        hook["set_release_fields"] = {"draft": False, "prerelease": True}
+        hook["replace_assets"] = [
+            _asset_record(104, artifacts["bundle"].name, bundle_bytes),
+            initial_assets[1],
+            initial_assets[2],
+        ]
+    elif mutation == "withdrawn_to_draft":
+        hook["set_release_fields"] = {"draft": True, "prerelease": False}
+    elif mutation == "deleted_release":
+        hook["delete_release"] = True
+    elif mutation == "replaced_asset_id_only":
+        hook["replace_assets"] = [
+            _asset_record(104, artifacts["bundle"].name, bundle_bytes),
+            initial_assets[1],
+            initial_assets[2],
+        ]
+    elif mutation == "changed_asset_state":
+        hook["replace_assets"] = [
+            _asset_record(101, artifacts["bundle"].name, bundle_bytes, state="starter"),
+            initial_assets[1],
+            initial_assets[2],
+        ]
+    elif mutation == "changed_asset_size":
+        mutated_bundle = dict(initial_assets[0])
+        mutated_bundle["size"] = len(bundle_bytes) + 1
+        hook["replace_assets"] = [mutated_bundle, initial_assets[1], initial_assets[2]]
+    elif mutation == "changed_asset_digest":
+        mutated_bundle = dict(initial_assets[0])
+        mutated_bundle["digest"] = "sha256:" + "0" * 64
+        hook["replace_assets"] = [mutated_bundle, initial_assets[1], initial_assets[2]]
+
+    env, state_file, _assets_dir, write_log = _setup_stateful_gh_env(
+        work_dir,
+        releases=[
+            {
+                "id": 1,
+                "tag_name": "v1.2.0",
+                "draft": False,
+                "prerelease": False,
+                "assets": [],
+            },
+            {
+                "id": 2,
+                "tag_name": "v1.2.1",
+                "draft": False,
+                "prerelease": False,
+                "assets": initial_assets,
+            },
+        ],
+        stored_assets_by_id={
+            101: bundle_bytes,
+            102: checksum_bytes,
+            103: sbom_bytes,
+        },
+        hooks=[hook],
+    )
+
+    insp_res, insp_out = _run_publish_step(
+        work_dir,
+        "Inspect GitHub release state",
+        "v1.2.1",
+        env,
+        mode="verify",
+    )
+    assert insp_res.returncode == 1
+    assert expected_fragment in insp_res.stdout
+    assert insp_out == {}
+    assert _read_write_log(write_log) == []
+
+    calls = _read_call_log(env)
+    for asset_id in (101, 102, 103):
+        assert [
+            "api",
+            "-H",
+            "Accept: application/octet-stream",
+            f"repos/engramai-co/trading-max/releases/assets/{asset_id}",
+        ] in calls
+    assert ["api", "repos/engramai-co/trading-max/releases/2"] in calls
+    assert not any(call[:2] == ["release", "download"] for call in calls)
+
+    final_state = json.loads(state_file.read_text(encoding="utf-8"))
+    assert final_state["hooks"][0]["fired"] is True
+
+
+@pytest.mark.parametrize("mutation", ["replaced_asset_id", "changed_to_prerelease"])
+def test_publish_release_prepublish_verification_rechecks_draft_release_id_before_publishing(
+    tmp_path: Path,
+    mutation: str,
+):
+    work_dir = tmp_path / f"prepublish-{mutation}"
+    work_dir.mkdir()
+    _copy_publish_tools(work_dir)
+    artifacts = _write_synthetic_release_artifacts(work_dir, "v1.2.1")
+    bundle_bytes = artifacts["bundle"].read_bytes()
+    checksum_bytes = artifacts["checksum"].read_bytes()
+    sbom_bytes = artifacts["sbom"].read_bytes()
+
+    hook: dict[str, object] = {
+        "trigger": "before_release_get",
+        "call_index": 1,
+        "release_id": 2,
+    }
+    if mutation == "replaced_asset_id":
+        hook["replace_assets"] = [
+            _asset_record(9999, artifacts["bundle"].name, bundle_bytes),
+            _asset_record(1001, artifacts["checksum"].name, checksum_bytes),
+            _asset_record(1002, artifacts["sbom"].name, sbom_bytes),
+        ]
+    else:
+        hook["set_release_fields"] = {"draft": False, "prerelease": True}
+
+    env, state_file, _assets_dir, write_log = _setup_stateful_gh_env(
+        work_dir,
+        releases=[
+            {
+                "id": 1,
+                "tag_name": "v1.2.0",
+                "draft": False,
+                "prerelease": False,
+                "assets": [],
+            }
+        ],
+        hooks=[hook],
+    )
+
+    pub_res, _ = _run_publish_step(work_dir, "Publish GitHub release", "v1.2.1", env)
+    assert pub_res.returncode == 1
+
+    writes = _read_write_log(write_log)
+    assert writes[0][:2] == ["release", "create"]
+    assert writes[1][:2] == ["release", "upload"]
+    assert not any("--draft=false" in entry for entry in writes)
+
+    calls = _read_call_log(env)
+    for asset_id in (1000, 1001, 1002):
+        assert [
+            "api",
+            "-H",
+            "Accept: application/octet-stream",
+            f"repos/engramai-co/trading-max/releases/assets/{asset_id}",
+        ] in calls
+    assert ["api", "repos/engramai-co/trading-max/releases/2"] in calls
+    assert not any(call[:2] == ["release", "download"] for call in calls)
+
+    final_state = json.loads(state_file.read_text(encoding="utf-8"))
+    assert final_state["hooks"][0]["fired"] is True

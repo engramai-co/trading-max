@@ -61,12 +61,20 @@ class ReleaseAsset:
     asset_id: int | None
     name: str
     state: str | None
+    size: int | None
+    digest: str | None = None
 
 
 def _positive_int(value: object) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int):
         return None
     return value if value > 0 else None
+
+
+def _non_negative_int(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if value >= 0 else None
 
 
 def _gh_executable() -> str:
@@ -151,6 +159,24 @@ def list_releases(repo: str, *, cwd: Path) -> list[dict[str, object]]:
     elif isinstance(payload, dict):
         entries.append(payload)
     return entries
+
+
+def get_release_by_id(repo: str, release_id: int, *, cwd: Path) -> dict[str, object]:
+    validate_repo(repo)
+    if release_id <= 0:
+        raise ReleaseContractError(f"release id must be positive: {release_id!r}")
+    result = _run_gh(
+        cwd,
+        "api",
+        f"repos/{repo}/releases/{release_id}",
+    )
+    raw = result.stdout.strip()
+    if not raw:
+        raise ReleaseContractError(f"empty GitHub release response for release id {release_id}")
+    payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        raise ReleaseContractError(f"unexpected GitHub release payload for release id {release_id}")
+    return payload
 
 
 def classify_releases(releases: list[dict[str, object]], tag: str) -> ReleaseSnapshot:
@@ -251,6 +277,13 @@ def _validate_local_artifacts(tag: str, artifacts: ReleaseArtifacts) -> None:
         )
 
 
+def _release_id(tag: str, release: dict[str, object]) -> int:
+    release_id = _positive_int(release.get("id"))
+    if release_id is None:
+        raise ReleaseContractError(f"release {tag} is missing a valid numeric id")
+    return release_id
+
+
 def _release_assets(release: dict[str, object]) -> list[ReleaseAsset]:
     raw_assets = release.get("assets")
     if not isinstance(raw_assets, list):
@@ -265,7 +298,18 @@ def _release_assets(release: dict[str, object]) -> list[ReleaseAsset]:
         asset_id = _positive_int(asset.get("id"))
         raw_state = asset.get("state")
         state = raw_state if isinstance(raw_state, str) and raw_state else None
-        assets.append(ReleaseAsset(asset_id=asset_id, name=name, state=state))
+        size = _non_negative_int(asset.get("size"))
+        raw_digest = asset.get("digest")
+        digest = raw_digest.strip() if isinstance(raw_digest, str) and raw_digest.strip() else None
+        assets.append(
+            ReleaseAsset(
+                asset_id=asset_id,
+                name=name,
+                state=state,
+                size=size,
+                digest=digest,
+            )
+        )
     return assets
 
 
@@ -273,7 +317,10 @@ def _release_asset_names(release: dict[str, object]) -> list[str]:
     return [asset.name for asset in _release_assets(release)]
 
 
-def _check_expected_asset_names(tag: str, release: dict[str, object]) -> None:
+def _check_expected_asset_names(
+    tag: str,
+    release: dict[str, object],
+) -> dict[str, ReleaseAsset]:
     expected = set(expected_asset_names(tag))
     assets = _release_assets(release)
     actual_list = [asset.name for asset in assets]
@@ -290,14 +337,27 @@ def _check_expected_asset_names(tag: str, release: dict[str, object]) -> None:
             details.append(f"unexpected assets: {', '.join(unexpected)}")
         raise ReleaseContractError(f"release {tag} asset set mismatch ({'; '.join(details)})")
     incomplete = sorted(
-        f"{asset.name} (state={asset.state})"
-        for asset in assets
-        if asset.state is not None and asset.state != "uploaded"
+        f"{asset.name} (state={asset.state})" for asset in assets if asset.state != "uploaded"
     )
     if incomplete:
         raise ReleaseContractError(
             f"release {tag} contains incomplete assets: {', '.join(incomplete)}"
         )
+    missing_ids = sorted(asset.name for asset in assets if asset.asset_id is None)
+    if missing_ids:
+        raise ReleaseContractError(
+            f"release {tag} contains assets without numeric ids: {', '.join(missing_ids)}"
+        )
+    invalid_sizes = sorted(
+        f"{asset.name} (size={asset.size})"
+        for asset in assets
+        if asset.size is None or asset.size <= 0
+    )
+    if invalid_sizes:
+        raise ReleaseContractError(
+            f"release {tag} contains assets with invalid sizes: {', '.join(invalid_sizes)}"
+        )
+    return {asset.name: asset for asset in assets}
 
 
 def _delete_release_asset_by_id(repo: str, asset_id: int, *, cwd: Path) -> None:
@@ -349,32 +409,96 @@ def _artifact_matches(
     return False
 
 
-def _download_release_asset(
+def _download_release_asset_by_id(
     repo: str,
-    tag: str,
-    asset_name: str,
+    release_id: int,
+    asset: ReleaseAsset,
     dest_dir: Path,
     *,
     cwd: Path,
 ) -> Path:
-    _run_gh(
-        cwd,
-        "release",
-        "download",
-        tag,
-        "--repo",
-        repo,
-        "--dir",
-        str(dest_dir),
-        "--pattern",
-        asset_name,
-    )
-    downloaded = dest_dir / asset_name
-    if not downloaded.is_file():
-        raise RuntimeError(
-            f"gh release download did not write expected asset {asset_name!r} for {tag}"
+    validate_repo(repo)
+    if release_id <= 0:
+        raise ReleaseContractError(f"release id must be positive: {release_id!r}")
+    if asset.asset_id is None:
+        raise ReleaseContractError(
+            f"release {release_id} asset {asset.name!r} is missing a valid numeric id"
         )
-    return downloaded
+    dest_path = dest_dir / asset.name
+    endpoint = f"repos/{repo}/releases/assets/{asset.asset_id}"
+    with dest_path.open("wb") as stream:
+        result = subprocess.run(  # noqa: S603
+            [
+                _gh_executable(),
+                "api",
+                "-H",
+                "Accept: application/octet-stream",
+                endpoint,
+            ],
+            cwd=cwd,
+            check=False,
+            stdout=stream,
+            stderr=subprocess.PIPE,
+        )
+    if result.returncode != 0:
+        dest_path.unlink(missing_ok=True)
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(
+            f"gh api -H 'Accept: application/octet-stream' {endpoint} "
+            f"(release_id={release_id}, asset={asset.name}) failed: {detail}"
+        )
+    if not dest_path.is_file():
+        raise RuntimeError(
+            f"gh api did not write expected asset {asset.name!r} "
+            f"(id={asset.asset_id}, release_id={release_id})"
+        )
+    actual_size = dest_path.stat().st_size
+    if asset.size is not None and actual_size != asset.size:
+        raise ReleaseContractError(
+            f"release {release_id} asset {asset.name!r} (id={asset.asset_id}) downloaded "
+            f"{actual_size} bytes, expected {asset.size}"
+        )
+    if asset.digest is not None and asset.digest.startswith("sha256:"):
+        expected_hex = asset.digest.removeprefix("sha256:").lower()
+        actual_hex = _sha256_file(dest_path)
+        if SHA256_HEX_RE.fullmatch(expected_hex) is None or actual_hex != expected_hex:
+            raise ReleaseContractError(
+                f"release {release_id} asset {asset.name!r} (id={asset.asset_id}) digest "
+                f"mismatch (expected {asset.digest}, got sha256:{actual_hex})"
+            )
+    return dest_path
+
+
+def _check_release_identity_and_state(
+    tag: str,
+    release: dict[str, object],
+    *,
+    expected_release_id: int | None,
+    expected_draft: bool,
+    expected_prerelease: bool,
+    phase: str,
+) -> int:
+    release_id = _release_id(tag, release)
+    if expected_release_id is not None and release_id != expected_release_id:
+        raise ReleaseContractError(
+            f"release {tag} changed id during {phase}: expected {expected_release_id}, "
+            f"got {release_id}"
+        )
+    actual_tag = release.get("tag_name")
+    if actual_tag != tag:
+        raise ReleaseContractError(
+            f"release id {release_id} tag_name mismatch during {phase}: "
+            f"expected {tag!r}, got {actual_tag!r}"
+        )
+    actual_draft = bool(release.get("draft", False))
+    actual_prerelease = bool(release.get("prerelease", False))
+    if actual_draft != expected_draft or actual_prerelease != expected_prerelease:
+        raise ReleaseContractError(
+            f"release {tag} (id={release_id}) changed state during {phase}: "
+            f"expected draft={expected_draft}, prerelease={expected_prerelease}; "
+            f"got draft={actual_draft}, prerelease={actual_prerelease}"
+        )
+    return release_id
 
 
 def _verify_release_assets(
@@ -385,16 +509,27 @@ def _verify_release_assets(
     *,
     cwd: Path,
     allow_spdx_metadata_drift: bool,
+    expected_draft: bool = False,
+    expected_prerelease: bool = False,
 ) -> None:
-    _check_expected_asset_names(tag, release)
+    release_id = _check_release_identity_and_state(
+        tag,
+        release,
+        expected_release_id=None,
+        expected_draft=expected_draft,
+        expected_prerelease=expected_prerelease,
+        phase="verification start",
+    )
+    initial_assets = _check_expected_asset_names(tag, release)
     local_by_name = artifacts.as_mapping()
     with tempfile.TemporaryDirectory() as directory:
         download_root = Path(directory)
         for asset_name, local_path in local_by_name.items():
-            remote_path = _download_release_asset(
+            asset = initial_assets[asset_name]
+            remote_path = _download_release_asset_by_id(
                 repo,
-                tag,
-                asset_name,
+                release_id,
+                asset,
                 download_root,
                 cwd=cwd,
             )
@@ -407,6 +542,33 @@ def _verify_release_assets(
                 raise ReleaseContractError(
                     f"release {tag} asset {asset_name} does not match current build artifact"
                 )
+
+    refetched = get_release_by_id(repo, release_id, cwd=cwd)
+    _check_release_identity_and_state(
+        tag,
+        refetched,
+        expected_release_id=release_id,
+        expected_draft=expected_draft,
+        expected_prerelease=expected_prerelease,
+        phase="verification re-check",
+    )
+    refetched_assets = _check_expected_asset_names(tag, refetched)
+    for asset_name, initial_asset in initial_assets.items():
+        current_asset = refetched_assets[asset_name]
+        if current_asset != initial_asset:
+            diffs: list[str] = []
+            if current_asset.asset_id != initial_asset.asset_id:
+                diffs.append(f"id {initial_asset.asset_id} -> {current_asset.asset_id}")
+            if current_asset.state != initial_asset.state:
+                diffs.append(f"state {initial_asset.state!r} -> {current_asset.state!r}")
+            if current_asset.size != initial_asset.size:
+                diffs.append(f"size {initial_asset.size} -> {current_asset.size}")
+            if current_asset.digest != initial_asset.digest:
+                diffs.append(f"digest {initial_asset.digest!r} -> {current_asset.digest!r}")
+            raise ReleaseContractError(
+                f"release {tag} (id={release_id}) asset {asset_name!r} changed during "
+                f"verification ({', '.join(diffs)})"
+            )
 
 
 def _enforce_monotonic_version(
@@ -459,6 +621,7 @@ def precheck_release(
     if snapshot.state == "published":
         if snapshot.target_release is None:
             raise ReleaseContractError(f"missing release payload for published tag {tag}")
+        _release_id(tag, snapshot.target_release)
         _check_expected_asset_names(tag, snapshot.target_release)
         return snapshot
     if mode == "verify":
@@ -492,6 +655,8 @@ def inspect_release(
             artifacts,
             cwd=cwd,
             allow_spdx_metadata_drift=True,
+            expected_draft=False,
+            expected_prerelease=False,
         )
         return InspectResult(
             should_publish=False,
@@ -545,6 +710,8 @@ def publish_release(
             artifacts,
             cwd=cwd,
             allow_spdx_metadata_drift=True,
+            expected_draft=False,
+            expected_prerelease=False,
         )
         return InspectResult(
             should_publish=False,
@@ -590,6 +757,7 @@ def publish_release(
             "--notes-file",
             str(notes_file),
         )
+        release_id = _release_id(tag, snapshot.target_release)
         existing_assets = _release_assets(snapshot.target_release)
         verified_existing: set[str] = set()
         with tempfile.TemporaryDirectory() as directory:
@@ -618,17 +786,21 @@ def publish_release(
                         )
                     _delete_release_asset_by_id(repo, asset.asset_id, cwd=cwd)
                     continue
-                if asset.state is not None and asset.state != "uploaded":
+                if asset.state != "uploaded":
                     raise ReleaseContractError(
                         f"draft release {tag} asset {asset.name!r} has unexpected state "
                         f"{asset.state!r}"
                     )
+                if asset.asset_id is None:
+                    raise ReleaseContractError(
+                        f"draft release {tag} asset {asset.name!r} is missing a valid numeric id"
+                    )
                 asset_download_dir = download_root / str(idx)
                 asset_download_dir.mkdir(parents=True, exist_ok=True)
-                remote_path = _download_release_asset(
+                remote_path = _download_release_asset_by_id(
                     repo,
-                    tag,
-                    asset.name,
+                    release_id,
+                    asset,
                     asset_download_dir,
                     cwd=cwd,
                 )
@@ -681,6 +853,8 @@ def publish_release(
         artifacts,
         cwd=cwd,
         allow_spdx_metadata_drift=False,
+        expected_draft=True,
+        expected_prerelease=False,
     )
 
     _run_gh(
