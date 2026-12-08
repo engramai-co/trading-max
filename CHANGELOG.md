@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.26] - 2026-12-08
+
+### Fixed
+
+- The mean ±1σ band on the P/E history chart no longer reaches below zero when the spread is wider than the mean.
+- Leaving the full security chart clears its benchmark, price axis, moving-average, RSI and MACD settings, so the compact chart no longer keeps settings it cannot show.
+
 ## [1.97.25] - 2026-12-08
 
 ### Changed

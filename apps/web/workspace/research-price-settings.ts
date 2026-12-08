@@ -12,6 +12,12 @@ export const priceRanges = [
 export const compactPriceRanges = ["1D", "5D", "1M", "3M", "YTD", "1Y", "ALL"];
 export const priceIntervals = ["15m", "60m", "1d", "1wk"];
 
+export const fullChartOnlyParams = ["benchmark", "priceScale", "maPeriods", "rsi", "macd"] as const;
+
+export function leaveFullChartParams(): Record<string, null> {
+  return Object.fromEntries(fullChartOnlyParams.map((key) => [key, null]));
+}
+
 export function defaultPriceInterval(range: string) {
   return range === "1D" || range === "5D"
     ? "15m"

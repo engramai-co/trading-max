@@ -8,3 +8,8 @@ it("uses supplied quartiles, deciles and mean independently", () => {
   expect(percentileBand(sample, "mean ±1σ")).toEqual({ low: 10, middle: 15, high: 20 });
   expect(percentileBand({ median: 14 }, "P10–P90")).toBeUndefined();
 });
+
+it("keeps the mean ±1σ band at or above zero when the deviation exceeds the mean", () => {
+  const skewed = { median: 9, mean: 12, standardDeviation: 30 };
+  expect(percentileBand(skewed, "mean ±1σ")).toEqual({ low: 0, middle: 12, high: 42 });
+});

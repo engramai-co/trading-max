@@ -55,6 +55,7 @@ import { useRouteState } from "./route-state";
 import {
   compactPriceRanges,
   incompletePriceRange,
+  leaveFullChartParams,
   priceIntervals,
   priceRanges,
   resolvePriceInterval,
@@ -333,7 +334,7 @@ export function PriceHistory({
                 ? requested
                 : interval,
           }
-        : {}),
+        : leaveFullChartParams()),
     });
   };
   const rangeOptions = ranges.filter((v) => full || compactPriceRanges.includes(v) || v === range)
