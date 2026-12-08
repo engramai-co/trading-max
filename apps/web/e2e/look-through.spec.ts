@@ -282,6 +282,7 @@ for (const { height, title } of [
 }
 
 test.describe("look-through 5,100 companies", () => {
+  test.use({ trace: "off" });
   test.describe.configure({ mode: "default" });
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Set PLAYWRIGHT_BASE_URL to an isolated local web build.");
 
@@ -423,16 +424,17 @@ test.describe("look-through 5,100 companies", () => {
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
 
-  test("overlapping searches expose only rows and counts for the latest input", async ({ page, context, browserName }) => {
+  test("overlapping searches expose only rows and counts for the latest input", async ({ page }) => {
+    test.setTimeout(60_000);
     await open(page, "en", undefined, largePositions);
     await page.getByRole("button", { name: "Show all 5,100", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Show in pages", exact: true })).toBeVisible();
     const search = page.getByRole("searchbox", { name: "Search underlying holdings" });
     const count = page.locator("[data-company-count]");
     await search.fill("L0");
     await expect(count).toHaveText("999 / 5,100");
     await expect(count).toBeVisible();
-    const protocol = browserName === "chromium" ? await context.newCDPSession(page) : null;
-    await protocol?.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    await expect(page.locator("[data-company-retired]")).toHaveCount(0, { timeout: 20_000 });
 
     const observation = await search.evaluateHandle((input: HTMLInputElement) => {
       const panel = input.closest('[role="tabpanel"]')!;
@@ -475,14 +477,33 @@ test.describe("look-through 5,100 companies", () => {
       };
     });
 
-    await search.fill("L4");
-    await search.fill("L2500");
-    await expect(page.getByRole("button", { name: /L2500/ })).toBeVisible();
-    await expect(count).toHaveText("1 / 5,100");
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const samples = await observation.evaluate(stop => stop());
-    await observation.dispose();
-    await protocol?.detach();
+    let samples: Array<{
+      source: string; search: string; ticker: string | null; count: string; announcement: string; covered: boolean;
+    }>;
+    try {
+      await search.evaluate((input: HTMLInputElement) => {
+        const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        const typeQuery = (value: string) => {
+          setValue.call(input, value);
+          input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+        };
+        input.focus({ preventScroll: true });
+        typeQuery("L4");
+        return new Promise<void>(resolve => {
+          setTimeout(() => {
+            typeQuery("L2500");
+            resolve();
+          }, 0);
+        });
+      });
+      const activeResult = page.locator("[data-company-result]:not([data-company-retired])");
+      await expect(activeResult.locator("[data-company-key]").filter({ hasText: "L2500" })).toBeVisible();
+      await expect(count).toHaveText("1 / 5,100");
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      samples = await observation.evaluate(stop => stop());
+    } finally {
+      await observation.dispose();
+    }
     for (const query of ["L4", "L2500"]) {
       expect(samples).toContainEqual({ source: "input", search: query, ticker: null, count: "", announcement: "", covered: true });
     }

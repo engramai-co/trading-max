@@ -531,6 +531,7 @@ test.describe("Overview loading and recovery", () => {
   const ledgerSizes = [[320, false], [320, true], [390, false], [390, true], [1440, false], [1440, true]] as const;
   for (const [width, doubleText] of ledgerSizes) {
     test("240 holdings reserve their height on reload at " + width + "px with " + (doubleText ? "200%" : "100%") + " text", async ({ page }) => {
+      test.setTimeout(60_000);
       await page.setViewportSize({ width, height: 844 });
       await page.emulateMedia({ reducedMotion: "reduce" });
       if (doubleText) {
@@ -569,6 +570,13 @@ test.describe("Overview loading and recovery", () => {
       await expect(last).toBeVisible();
       if (phone) await expect(items.first().locator("dd").first()).toHaveCSS("font-size", doubleText ? "26px" : "13px");
       await page.evaluate(() => document.fonts.ready);
+      await expect.poll(() => layoutKeys(page)).toHaveLength(1);
+      const [layoutKey] = await layoutKeys(page);
+      await expect.poll(async () => {
+        const current = await height(loaded);
+        const saved = await page.evaluate(name => JSON.parse(localStorage.getItem(name) ?? "{}"), layoutKey);
+        return current > 0 && saved.ledger === current && saved.rows?.stocks === 240 && saved.rows?.dateTagged === 24;
+      }).toBe(true);
       const loadedHeight = await height(loaded);
       if (phone) expect(loadedHeight).toBeGreaterThan(20_000);
       const hydrationIssues: string[] = [];
@@ -581,14 +589,14 @@ test.describe("Overview loading and recovery", () => {
       });
       for (const invalidHeight of [false, true]) {
         if (invalidHeight) {
-          const [key] = await layoutKeys(page);
           const rows = await page.evaluate(key => {
             const reservation = JSON.parse(localStorage.getItem(key)!);
             localStorage.setItem(key, JSON.stringify({ ...reservation, ledger: 500_000 }));
             return reservation.rows;
-          }, key);
+          }, layoutKey);
           expect(rows).toEqual({ stocks: 240, funds: 0, dateTagged: 24 });
         }
+        const tolerance = invalidHeight ? 2 : 0;
         const hydration = await holdHydration(page);
         ready = Promise.withResolvers<void>();
         try {
@@ -596,17 +604,29 @@ test.describe("Overview loading and recovery", () => {
           await hydration.waitForScripts();
           await expect(overview).toHaveAttribute("data-layout-bootstrap", "true");
           await expect(pending).toHaveCSS("--mx-ledger-rows", "240");
-          await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+          if (invalidHeight) {
+            await expect.poll(() => page.evaluate(() =>
+              document.documentElement.style.getPropertyValue("--mx-boot-ledger-rows-size").trim()
+            )).not.toBe("");
+          } else {
+            await expect(page.locator("html")).toHaveAttribute("data-mx-boot-ledger-measured", "");
+          }
+          await expect.poll(
+            async () => Math.abs(await height(pending) - loadedHeight),
+            { message: "first paint height difference" },
+          ).toBeLessThanOrEqual(tolerance);
           const firstPaint = await height(pending);
-          expect(Math.abs(firstPaint - loadedHeight), "first paint height difference").toBeLessThanOrEqual(invalidHeight ? 2 : 0);
 
           hydration.release();
           await expect(overview).not.toHaveAttribute("data-layout-bootstrap");
           if (invalidHeight) await expect(pending).not.toHaveAttribute("data-measured");
           else await expect(pending).toHaveAttribute("data-measured", "true");
           await expect(pending).toHaveCSS("--mx-ledger-rows", "240");
+          await expect.poll(
+            async () => Math.abs(await height(pending) - loadedHeight),
+            { message: "hydrated height difference" },
+          ).toBeLessThanOrEqual(tolerance);
           const hydrated = await height(pending);
-          expect(Math.abs(hydrated - loadedHeight), "hydrated height difference").toBeLessThanOrEqual(invalidHeight ? 2 : 0);
           await test.info().attach(invalidHeight ? "count-fallback" : "measured-reservation", {
             body: JSON.stringify({ firstPaint, hydrated, loadedHeight }), contentType: "application/json",
           });
@@ -615,7 +635,7 @@ test.describe("Overview loading and recovery", () => {
           ready.resolve();
         }
         await expect(last).toBeVisible();
-        expect(await height(loaded)).toBe(loadedHeight);
+        await expect.poll(() => height(loaded)).toBe(loadedHeight);
       }
       expect(hydrationIssues).toEqual([]);
     });

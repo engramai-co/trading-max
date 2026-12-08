@@ -114,6 +114,8 @@ uv run python tools/check_changelog_entry.py --expected "$(tr -d '[:space:]' < V
 
 Before changing `deploy/local`, run `uv run pytest hub/api/tests/test_local_upgrade.py` on macOS (~12 minutes; CI skips LaunchAgent tests on Linux).
 
+Before a release pull request, run the Playwright E2E suite against the seeded synthetic broker preview ([docs/operations/broker-mock-preview.md](docs/operations/broker-mock-preview.md)). Keep the macOS screen unlocked (the WebKit `mobile` project cannot run while locked), wrap the run in `caffeinate -dimsu` to prevent sleep, and run the opt-in real-machine performance threshold group separately on a low-load unlocked machine with `TRADING_MAX_RUN_PERF_E2E=1` (`npx --prefix apps/web playwright test --grep @perf`).
+
 Public release maintainers also run:
 
 ```bash

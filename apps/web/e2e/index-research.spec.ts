@@ -1,4 +1,4 @@
-import { expect, test, webkit, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { formatCalendarDate } from "../ui/formatters";
 import { tapRecordsBottom } from "./chart-records";
@@ -106,6 +106,7 @@ async function exercise(page: Page, baseURL: string, name: string) {
   await expect(page.getByRole("region", { name: "累计跟踪差" })).toBeVisible();
   const trackingError = page.getByRole("region", { name: "滚动一年跟踪误差" });
   await expect(trackingError).toBeVisible();
+  await expect(trackingError.locator("[data-tm-chart-ready]")).toBeVisible();
   if (name === "mobile") await expect(trackingError).toHaveCSS("border-top-width", "1px");
   const exactValues = trackingError.getByRole("button", { name: "查看精确读数" });
   await expect(exactValues).toHaveCSS("position", "absolute");
@@ -149,13 +150,18 @@ async function exercise(page: Page, baseURL: string, name: string) {
   await expect(heatmap.locator('button[data-tone="missing"]')).toHaveCount(1);
   await expect(heatmap.locator("button[title]")).toHaveCount(0);
   if (name !== "mobile") {
-    const boxHost = (await heatmap.locator(".mx-index-research-heatmap").boundingBox())!;
-    const box1 = (await heatmap.locator('button[data-key="ZZ0000000001"]').boundingBox())!;
-    const box2 = (await heatmap.locator('button[data-key="ZZ0000000002"]').boundingBox())!;
-    const box3 = (await heatmap.locator('button[data-key="ZZ0000000003"]').boundingBox())!;
-    expect(box1.width).toBeGreaterThanOrEqual(boxHost.width - 2);
-    expect(box2.y).toBeGreaterThanOrEqual(box1.y + box1.height);
-    expect(Math.abs(box2.y - box3.y)).toBeLessThanOrEqual(1);
+    await expect.poll(async () => {
+      const boxHost = await heatmap.locator(".mx-index-research-heatmap").boundingBox();
+      const box1 = await heatmap.locator('button[data-key="ZZ0000000001"]').boundingBox();
+      const box2 = await heatmap.locator('button[data-key="ZZ0000000002"]').boundingBox();
+      const box3 = await heatmap.locator('button[data-key="ZZ0000000003"]').boundingBox();
+      return Boolean(
+        boxHost && box1 && box2 && box3 &&
+        box1.width >= boxHost.width - 2 &&
+        box2.y >= box1.y + box1.height &&
+        Math.abs(box2.y - box3.y) <= 1,
+      );
+    }).toBe(true);
   }
   const tileRadius = await heatmap.locator("button").first().evaluate((el) => getComputedStyle(el).borderTopLeftRadius);
   expect(tileRadius).toBe("12px");
@@ -178,7 +184,7 @@ async function exercise(page: Page, baseURL: string, name: string) {
   await page.getByRole("switch", { name: "对数" }).focus();
   await page.getByRole("switch", { name: "对数" }).press("Space");
   await expect(page.getByRole("switch", { name: "对数" })).toBeChecked();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   if (screenshotDir) {
     await page.emulateMedia({ colorScheme: "dark" });
     await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", "dark");
@@ -432,14 +438,14 @@ test("index reading questions keep the selected series and typed chat uses page 
   await expect(page.locator(".mx-earnings-brief")).toHaveCount(0);
 });
 
-test("the index research lenses fit WebKit at the app width", async ({ baseURL }, info) => {
-  test.skip(info.project.name !== "desktop", "Run the app viewport once");
-  const browser = await webkit.launch();
+test("the index research lenses fit WebKit at the app width", async ({ browser, browserName, baseURL }) => {
+  test.skip(browserName !== "webkit", "Run the native WebKit width check in the WebKit project");
+  const context = await browser.newContext({ viewport: { width: 1100, height: 850 }, baseURL });
   try {
-    const page = await browser.newPage({ viewport: { width: 1100, height: 850 } });
+    const page = await context.newPage();
     await exercise(page, baseURL!, "webkit-1100");
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
 
@@ -513,7 +519,7 @@ for (const [locale, expected] of [
         expect(metrics.textOverflow).not.toBe("ellipsis");
         expect(metrics.whiteSpace).not.toBe("nowrap");
       }
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     }
   });
 }

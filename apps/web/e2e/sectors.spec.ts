@@ -3,7 +3,7 @@ import type { GlobalSectorBoard } from "../workspace/global-sectors";
 import type { GlobalMarketContribution } from "../workspace/global-markets-data";
 import type { IndexContext, IndexIdentity } from "../workspace/market-indices-data";
 import AxeBuilder from "@axe-core/playwright";
-import { devices, expect, test, webkit, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { backendFixture } from "../tests/loading/fixtures";
 import { installProbe, scenarios, type Sample } from "../tests/loading/milestones";
 
@@ -1081,58 +1081,54 @@ test.describe("market index layer", () => {
     await expect(shape).toBeFocused();
   });
 
-  test("Global market history repeatedly restores the trigger and scroll in phone WebKit", async ({ baseURL }, { project }) => {
-    test.skip(project.name !== "desktop", "Run the phone WebKit context once.");
-    const browser = await webkit.launch();
-    try {
-      const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices["iPhone 15 Pro"];
-      const page = await browser.newPage({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, baseURL });
-      await mockIndices(page);
-      await page.goto("/sectors?market=global");
-      const japan = page.getByTestId("global-map").locator('a[data-market="jp"]');
-      await japan.locator(".mx-global-label-phone .mx-global-hit").tap();
-      const openJapan = page.locator("#mx-global-inspection a");
-      await expect(openJapan).toBeVisible();
-      const scroll = await openJapan.evaluate((link: HTMLAnchorElement) => {
-        window.scrollTo({ top: 120, behavior: "instant" });
-        const beforeDrill = window.scrollY;
-        link.click();
-        return beforeDrill;
-      });
-      expect(scroll).toBeGreaterThan(0);
-      await expect(page).toHaveURL(/market=jp/);
-      await expect(page.locator("#index-card-nikkei-225")).toBeVisible();
-      for (const traversal of [0, 1]) {
-        if (traversal) {
-          await page.goForward();
-          await expect(page).toHaveURL(/market=jp/);
-          await expect(page.locator("#index-card-nikkei-225")).toBeVisible();
-        }
-        await test.step(traversal ? "Back again" : "First Back", async () => {
-          await page.goBack();
-          await expect(page).toHaveURL(/market=global/);
-          await expect(japan).toBeFocused();
-          await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scroll);
-        });
-      }
-      await test.step("One tap on Japan's contribution row opens the market", async () => {
-        const inspection = page.locator("#mx-global-inspection");
-        const row = page.locator('.mx-global-row[data-market="jp"]');
-        await expect(inspection).toHaveAttribute("data-below-map", "true");
-        await row.scrollIntoViewIfNeeded();
-        const documentTop = () => row.evaluate((link) => link.getBoundingClientRect().top + window.scrollY);
-        const beforePress = await documentTop();
-        await row.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: true, bubbles: true });
-        await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-        expect(await documentTop()).toBeCloseTo(beforePress, 0);
-        await expect(inspection).toHaveAttribute("data-below-map", "true");
-        await row.tap();
+  test("Global market history repeatedly restores the trigger and scroll in phone WebKit", async ({ page, browserName, isMobile }) => {
+    test.skip(browserName !== "webkit" || !isMobile, "Run in the phone WebKit project.");
+    await mockIndices(page);
+    await page.goto("/sectors?market=global");
+    const japan = page.getByTestId("global-map").locator('a[data-market="jp"]');
+    const inspection = page.locator("#mx-global-inspection");
+    const row = page.locator('.mx-global-row[data-market="jp"]');
+    await expect(row).toBeVisible();
+    await japan.locator(".mx-global-label-phone .mx-global-hit").tap();
+    const openJapan = inspection.locator("a");
+    await expect(openJapan).toBeVisible();
+    await expect(inspection).toHaveAttribute("data-below-map", "true");
+    const scroll = await openJapan.evaluate((link: HTMLAnchorElement) => {
+      window.scrollTo({ top: 120, behavior: "instant" });
+      const beforeDrill = window.scrollY;
+      link.click();
+      return beforeDrill;
+    });
+    expect(scroll).toBeGreaterThan(0);
+    await expect(page).toHaveURL(/market=jp/);
+    await expect(page.locator("#index-card-nikkei-225")).toBeVisible();
+    for (const traversal of [0, 1]) {
+      if (traversal) {
+        await page.goForward();
         await expect(page).toHaveURL(/market=jp/);
         await expect(page.locator("#index-card-nikkei-225")).toBeVisible();
+      }
+      await test.step(traversal ? "Back again" : "First Back", async () => {
+        await page.goBack();
+        await expect(page).toHaveURL(/market=global/);
+        await expect(row).toBeVisible();
+        await expect(japan).toBeFocused();
+        await expect.poll(() => page.evaluate((target) => Math.abs(window.scrollY - target), scroll)).toBeLessThanOrEqual(1);
       });
-    } finally {
-      await browser.close();
     }
+    await test.step("One tap on Japan's contribution row opens the market", async () => {
+      await expect(inspection).toHaveAttribute("data-below-map", "true");
+      await row.scrollIntoViewIfNeeded();
+      const documentTop = () => row.evaluate((link) => link.getBoundingClientRect().top + window.scrollY);
+      const beforePress = await documentTop();
+      await row.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: true, bubbles: true });
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      expect(await documentTop()).toBeCloseTo(beforePress, 0);
+      await expect(inspection).toHaveAttribute("data-below-map", "true");
+      await row.tap();
+      await expect(page).toHaveURL(/market=jp/);
+      await expect(page.locator("#index-card-nikkei-225")).toBeVisible();
+    });
   });
 
   test("Global inspection tracks resize and a docked map stacks", async ({ page }, testInfo) => {

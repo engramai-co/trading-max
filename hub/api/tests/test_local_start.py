@@ -16,6 +16,16 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 
 
+def _isolated_git_env() -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.pop("XDG_CONFIG_HOME", None)
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_ATTR_NOSYSTEM"] = "1"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return env
+
+
 @pytest.fixture
 def foreground_host(tmp_path: Path):
     checkout = tmp_path / "checkout with spaces"
@@ -70,7 +80,7 @@ def foreground_host(tmp_path: Path):
     def launch(**overrides: str) -> subprocess.Popen[str]:
         nonlocal process
         environment = {
-            **os.environ,
+            **_isolated_git_env(),
             "PATH": str(binaries) + os.pathsep + os.environ["PATH"],
             "TRADING_MAX_STATE_ROOT": str(state),
             "TRADING_MAX_NODE_BINARY": str(binaries / "node"),
@@ -152,7 +162,7 @@ def test_start_ignores_stale_init_lock_dir_and_respects_upgrade_journal(foregrou
     blocked = subprocess.run(
         ["/bin/bash", str(state.parent / "checkout with spaces/deploy/local/start.sh")],
         env={
-            **os.environ,
+            **_isolated_git_env(),
             "TRADING_MAX_STATE_ROOT": str(state),
         },
         capture_output=True,
@@ -230,7 +240,12 @@ def test_start_sigkill_during_npm_ci_prevents_late_write_once_locks_acquired(tmp
     for name in ("start.sh", "run-web.sh"):
         shutil.copy2(ROOT / "deploy/local" / name, scripts / name)
     git_bin = shutil.which("git") or "/usr/bin/git"
-    subprocess.run([git_bin, "init", "-b", "main", str(checkout)], check=True, capture_output=True)
+    subprocess.run(
+        [git_bin, "-c", "init.templateDir=", "init", "--template=", "-b", "main", str(checkout)],
+        env=_isolated_git_env(),
+        check=True,
+        capture_output=True,
+    )
     pi_helper = checkout / "hub/backend/src/trading_max/synthesis/_pi"
     pi_package = pi_helper / "node_modules/@earendil-works/pi-ai"
     pi_package.mkdir(parents=True)
@@ -286,7 +301,7 @@ def test_start_sigkill_during_npm_ci_prevents_late_write_once_locks_acquired(tmp
         ["/bin/bash", str(scripts / "start.sh")],
         cwd=checkout,
         env={
-            **os.environ,
+            **_isolated_git_env(),
             "PATH": str(binaries) + os.pathsep + os.environ["PATH"],
             "TRADING_MAX_STATE_ROOT": str(state),
         },

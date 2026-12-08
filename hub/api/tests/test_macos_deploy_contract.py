@@ -15,14 +15,68 @@ if GIT is None:  # pragma: no cover - Git is a repository test prerequisite.
     raise RuntimeError("git executable is required")
 
 
+_ISOLATED_GIT_CONFIG_ARGS: tuple[str, ...] = (
+    "-c",
+    "init.templateDir=",
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "maintenance.auto=false",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "tag.gpgsign=false",
+    "-c",
+    f"core.excludesFile={os.devnull}",
+    "-c",
+    f"core.attributesFile={os.devnull}",
+)
+
+
+def _isolated_git_env(base_env: dict[str, str] | os._Environ[str] | None = None) -> dict[str, str]:
+    source = os.environ if base_env is None else base_env
+    env = {k: v for k, v in source.items() if not k.startswith("GIT_")}
+    env.pop("XDG_CONFIG_HOME", None)
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_ATTR_NOSYSTEM"] = "1"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return env
+
+
 def _git(*arguments: str, cwd: Path) -> str:
-    return subprocess.run(
-        [GIT, *arguments],
+    result = subprocess.run(
+        [GIT, *_ISOLATED_GIT_CONFIG_ARGS, *arguments],
         cwd=cwd,
-        check=True,
+        env=_isolated_git_env(),
+        check=False,
         capture_output=True,
         text=True,
-    ).stdout.strip()
+        timeout=60,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"git {' '.join(arguments)} failed in {cwd} with exit code {result.returncode}:\n"
+            f"{result.stdout}{result.stderr}"
+        )
+    return result.stdout.strip()
+
+
+def _configure_isolated_repo(repo: Path) -> None:
+    for key, value in (
+        ("user.email", "ci@example.invalid"),
+        ("user.name", "CI"),
+        ("gc.auto", "0"),
+        ("maintenance.auto", "false"),
+        ("core.fsmonitor", "false"),
+        ("commit.gpgsign", "false"),
+        ("tag.gpgsign", "false"),
+        ("core.excludesFile", os.devnull),
+        ("core.attributesFile", os.devnull),
+    ):
+        _git("config", key, value, cwd=repo)
 
 
 @pytest.fixture
@@ -32,18 +86,16 @@ def deployment_checkout(tmp_path: Path) -> tuple[Path, str, str]:
     checkout = tmp_path / "service" / "app"
     remote.mkdir()
     source.mkdir()
-    _git("init", "--bare", cwd=remote)
-    _git("init", "-b", "main", cwd=source)
-    _git("config", "user.email", "ci@example.invalid", cwd=source)
-    _git("config", "user.name", "CI", cwd=source)
+    _git("init", "--template=", "--bare", cwd=remote)
+    _git("init", "--template=", "-b", "main", cwd=source)
+    _configure_isolated_repo(source)
     (source / "README.md").write_text("trusted\n", encoding="utf-8")
     _git("add", "README.md", cwd=source)
     _git("commit", "-m", "trusted", cwd=source)
     _git("remote", "add", "origin", str(remote), cwd=source)
     _git("push", "-u", "origin", "main", cwd=source)
     _git("clone", "--branch", "main", str(remote), str(checkout), cwd=tmp_path)
-    _git("config", "user.email", "ci@example.invalid", cwd=checkout)
-    _git("config", "user.name", "CI", cwd=checkout)
+    _configure_isolated_repo(checkout)
     (checkout / "UNREVIEWED.md").write_text("untrusted\n", encoding="utf-8")
     _git("add", "UNREVIEWED.md", cwd=checkout)
     _git("commit", "-m", "untrusted", cwd=checkout)
@@ -61,7 +113,7 @@ def _run_deploy_validation(checkout: Path, target: str) -> subprocess.CompletedP
     if zsh is None:
         pytest.skip("zsh is required to exercise the macOS deploy contract")
     environment = {
-        **os.environ,
+        **_isolated_git_env(),
         "TRADING_MAX_APP_ROOT": str(checkout),
         "TRADING_MAX_DEPLOY_VALIDATE_ONLY": "true",
     }
