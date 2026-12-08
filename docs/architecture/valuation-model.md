@@ -43,7 +43,7 @@ Shared statement-based forecast (`statement-equity-v2` and legacy `equity-proxy-
 
 - **Trailing P/E (`trailing_pe.py`):** keeps `[1.0, 400.0]` (`MEANINGFUL_PE_FLOOR`, `MEANINGFUL_PE_CAP`), rejects `≥5.0×` segment jumps (`SEGMENT_JUMP`), removes `≥100×` power-of-10 unit errors (`SCALE_ERROR_POWER = 2`), handles inferred Q4 retention/restatement, stops carrying EPS beyond `180` days (`MAX_PERIOD_AGE`), uses `pstdev`, and requires `≥60` valid closes (`MINIMUM_SAMPLE`). UI names `aboveCap` and `segmentJump`; `belowFloor` displays plain **Not meaningful**.
 - **NTM P/E (`forward_pe.py`):** last archive row per exchange-local date; blends `0y`/`+1y` EPS (requiring 350–380 d fiscal year, matching currency), falling back to archived Yahoo `forwardPE` as a separate basis. Requires `≥30` rows (`MINIMUM_FORWARD_SAMPLE`); line breaks across `>7`-day gaps.
-- *(Known limitation in `apps/web/workspace/percentile-band.tsx`: the `Mean ±1σ` band does not currently clamp `mean − σ` to `≥0` when `σ > mean`.)*
+- The `Mean ±1σ` band (`apps/web/workspace/percentile-band.tsx`) clamps `mean − σ` at zero.
 
 ## Drafting in Research
 

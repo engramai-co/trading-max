@@ -55,6 +55,7 @@ import { useRouteState } from "./route-state";
 import {
   compactPriceRanges,
   incompletePriceRange,
+  leaveFullChartParams,
   priceIntervals,
   priceRanges,
   resolvePriceInterval,
@@ -333,7 +334,7 @@ export function PriceHistory({
                 ? requested
                 : interval,
           }
-        : {}),
+        : leaveFullChartParams()),
     });
   };
   const rangeOptions = ranges.filter((v) => full || compactPriceRanges.includes(v) || v === range)
@@ -802,7 +803,7 @@ export function PriceHistory({
           {moments.coverage}
           {showEvents && <PriceEventTrack technical moments={moments}
             days={full || eventTrack === true ? days : days.filter((day) => day.marker)}
-            openEarnings={(event) => update({ view: "analyst", analystView: "events", eventId: event.id, eventDate: event.date, chart: null })}
+            openEarnings={(event) => update({ ...leaveFullChartParams(), view: "analyst", analystView: "events", eventId: event.id, eventDate: event.date, chart: null })}
           />}
           <div className={chartDataClass + " min-w-0"}>
           <ChartRecords>

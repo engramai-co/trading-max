@@ -23,7 +23,7 @@ export function percentileBand(
   if (!distribution) return undefined;
   const { median, lowerQuartile, upperQuartile, lowerDecile, upperDecile, mean, standardDeviation } = distribution;
   if (level === "mean ±1σ") return mean == null || standardDeviation == null
-    ? undefined : { low: mean - standardDeviation, high: mean + standardDeviation, middle: mean };
+    ? undefined : { low: Math.max(0, mean - standardDeviation), high: mean + standardDeviation, middle: mean };
   const [low, high] = level === "P10–P90" ? [lowerDecile, upperDecile] : [lowerQuartile, upperQuartile];
   return low == null || high == null ? undefined : { low, high, middle: median };
 }

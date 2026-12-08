@@ -2,12 +2,22 @@ import { describe, expect, it } from "vitest";
 import {
   compactPriceRanges,
   incompletePriceRange,
+  leaveFullChartParams,
   priceRanges,
   resolvePriceInterval,
   supportsPriceRange,
 } from "./research-price-settings";
 
 describe("security chart range and interval", () => {
+  it("clears every setting that only the full chart can change when leaving it", () => {
+    expect(leaveFullChartParams()).toEqual({
+      benchmark: null,
+      priceScale: null,
+      maPeriods: null,
+      rsi: null,
+      macd: null,
+    });
+  });
   it("offers year to date on the compact chart, in the full chart's order", () => {
     expect(compactPriceRanges).toContain("YTD");
     expect(priceRanges.filter((range) => compactPriceRanges.includes(range))).toEqual(
