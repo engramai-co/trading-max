@@ -16,7 +16,7 @@ from datetime import date
 from pathlib import Path
 
 APP_ROOT = Path(__file__).resolve().parents[2]
-for import_root in (APP_ROOT, APP_ROOT / "backend" / "src", APP_ROOT / "services" / "api"):
+for import_root in (APP_ROOT, APP_ROOT / "hub" / "backend" / "src", APP_ROOT / "hub" / "api"):
     if str(import_root) not in sys.path:
         sys.path.insert(0, str(import_root))
 

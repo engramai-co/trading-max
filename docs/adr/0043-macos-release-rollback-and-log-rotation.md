@@ -25,4 +25,4 @@ Proposed (draft extracted from `services/api/tests/` comment cleanup; pending nu
 
 - Operators rolling back from GPT-6.x to 1.97.10 with an explicit 6.x assistant selection must manually re-select a supported model in Settings; this is an accepted trade-off to guarantee revoked cloud consent is never silently restored.
 - Destructive or backward-incompatible SQLite migrations require an explicit multi-release deprecation step.
-- References: [test_macos_release_manager.py](../../services/api/tests/test_macos_release_manager.py), [test_openai_gpt6_migration.py](../../services/api/tests/test_openai_gpt6_migration.py), [test_local_upgrade.py](../../services/api/tests/test_local_upgrade.py).
+- References: [test_macos_release_manager.py](../../hub/api/tests/test_macos_release_manager.py), [test_openai_gpt6_migration.py](../../hub/api/tests/test_openai_gpt6_migration.py), [test_local_upgrade.py](../../hub/api/tests/test_local_upgrade.py).

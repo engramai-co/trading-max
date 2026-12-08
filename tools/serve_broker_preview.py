@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "backend" / "src"), str(ROOT / "services" / "api")]
+sys.path[:0] = [str(ROOT), str(ROOT / "hub" / "backend" / "src"), str(ROOT / "hub" / "api")]
 
 if TYPE_CHECKING:
     from trading_max_api.typed_jobs import TypedJobManager

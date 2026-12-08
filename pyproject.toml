@@ -25,7 +25,7 @@ dev = [
 package = false
 
 [tool.uv.workspace]
-members = ["backend", "services/api"]
+members = ["hub/backend", "hub/api"]
 
 [tool.uv.sources]
 trading-max-api = { workspace = true }
@@ -33,8 +33,8 @@ trading-max-backend = { workspace = true }
 
 [tool.pytest.ini_options]
 addopts = "-q"
-pythonpath = [".", "backend/src"]
-testpaths = ["services/api/tests", "backend/tests"]
+pythonpath = [".", "hub/backend/src"]
+testpaths = ["hub/api/tests", "hub/backend/tests"]
 
 [tool.ruff]
 target-version = "py312"
@@ -79,8 +79,8 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Tests use temporary paths, assertion-heavy fixtures, placeholder credentials,
 # and one deliberate interpreter subprocess smoke test by design.
-"backend/tests/**/*.py" = ["D100", "D104", "PTH", "RUF100", "S101", "S105", "S106"]
-"services/api/tests/**/*.py" = [
+"hub/backend/tests/**/*.py" = ["D100", "D104", "PTH", "RUF100", "S101", "S105", "S106"]
+"hub/api/tests/**/*.py" = [
     "D100",
     "D104",
     "PTH",
@@ -93,8 +93,8 @@ ignore = [
 # These are operator-facing CLIs, so printing a concise result is their API.
 "tools/*.py" = ["T20"]
 # The installed operator CLI intentionally prints concise setup/doctor output.
-"backend/src/trading_max/cli.py" = ["T20"]
-"backend/src/trading_max/onboarding.py" = ["T20"]
+"hub/backend/src/trading_max/cli.py" = ["T20"]
+"hub/backend/src/trading_max/onboarding.py" = ["T20"]
 # Host configuration also prints the exact values an operator needs to review.
 "deploy/macos/configure-host.py" = ["T20"]
 "deploy/local/install-macos-service.py" = ["T20"]

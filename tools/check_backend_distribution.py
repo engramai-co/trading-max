@@ -16,19 +16,19 @@ def validate_distributions(directory: Path) -> None:
     stem = f"trading_max_backend-{version}"
     references = {
         f"reference/data/{path.name}": path.read_bytes()
-        for path in (ROOT / "backend/src/trading_max/reference/data").glob("*.json")
+        for path in (ROOT / "hub/backend/src/trading_max/reference/data").glob("*.json")
     }
     if not references:
         raise ValueError("backend reference data is missing from the source checkout")
     for name in ("package.json", "package-lock.json", "index.mjs", "oauth.mjs"):
         references[f"synthesis/_pi/{name}"] = (
-            ROOT / "backend/src/trading_max/synthesis/_pi" / name
+            ROOT / "hub/backend/src/trading_max/synthesis/_pi" / name
         ).read_bytes()
     for name in ("__init__.py", "completion.py", "model.py", "device_login.py"):
-        references[f"llm/{name}"] = (ROOT / "backend/src/trading_max/llm" / name).read_bytes()
+        references[f"llm/{name}"] = (ROOT / "hub/backend/src/trading_max/llm" / name).read_bytes()
     migrations = {
         f"migrations/{path.name}": path.read_bytes()
-        for path in (ROOT / "backend/migrations").glob("*.sql")
+        for path in (ROOT / "hub/backend/migrations").glob("*.sql")
     }
     if not migrations:
         raise ValueError("database migrations are missing from the source checkout")

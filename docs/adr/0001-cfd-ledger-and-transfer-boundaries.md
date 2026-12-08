@@ -19,15 +19,15 @@ Trading Max ingests manual Trading 212 CFD CSV exports alongside live-synced Inv
 
 ### 1. Header Aliasing and Verbatim Provenance
 
-In [`backend/src/trading_max/analytics/cfd.py`](../../backend/src/trading_max/analytics/cfd.py) (`_HEADERS`), resolve canonical fields strictly through case-insensitive header aliases without positional indexing. Store every original `(header, value)` pair verbatim in `CfdEventProvenance.raw_columns` so downstream audits retain exact broker headings and non-empty unknown columns.
+In [`hub/backend/src/trading_max/analytics/cfd.py`](../../hub/backend/src/trading_max/analytics/cfd.py) (`_HEADERS`), resolve canonical fields strictly through case-insensitive header aliases without positional indexing. Store every original `(header, value)` pair verbatim in `CfdEventProvenance.raw_columns` so downstream audits retain exact broker headings and non-empty unknown columns.
 
 ### 2. Dividend Withholding Semantics
 
-In [`backend/src/trading_max/analytics/cfd.py`](../../backend/src/trading_max/analytics/cfd.py) (`_parse_event`), treat the exported `dividend_net` (`Amount net (account currency)`) as authoritative. Derive `dividend_net = dividend_gross` only when `dividend_net is None` and `withholding_tax == 0` explicitly. Leave `dividend_net = None` when only gross is supplied and tax is blank so missing withholding metadata never inflates net dividends.
+In [`hub/backend/src/trading_max/analytics/cfd.py`](../../hub/backend/src/trading_max/analytics/cfd.py) (`_parse_event`), treat the exported `dividend_net` (`Amount net (account currency)`) as authoritative. Derive `dividend_net = dividend_gross` only when `dividend_net is None` and `withholding_tax == 0` explicitly. Leave `dividend_net = None` when only gross is supplied and tax is blank so missing withholding metadata never inflates net dividends.
 
 ### 3. Unkeyed Event Identity and Deduplication
 
-In [`backend/src/trading_max/analytics/cfd.py`](../../backend/src/trading_max/analytics/cfd.py) (`_event_economic_identity`), compare keyed records (`Transaction`, `Order`, `Closed position`) field-by-field to detect conflicting amounts across overlapping exports that share a broker ID. For standalone unkeyed records (`Overnight interest`, `Dividend adjustment`), return `(*common, event.event_id)`, relying on `_event_identity` hashing their economic fields into `event_id`.
+In [`hub/backend/src/trading_max/analytics/cfd.py`](../../hub/backend/src/trading_max/analytics/cfd.py) (`_event_economic_identity`), compare keyed records (`Transaction`, `Order`, `Closed position`) field-by-field to detect conflicting amounts across overlapping exports that share a broker ID. For standalone unkeyed records (`Overnight interest`, `Dividend adjustment`), return `(*common, event.event_id)`, relying on `_event_identity` hashing their economic fields into `event_id`.
 
 ### 4. Broker Exchange-Rate Direction and GBP Precision
 
@@ -38,7 +38,7 @@ In [`backend/src/trading_max/analytics/cfd.py`](../../backend/src/trading_max/an
 
 ### 5. Household Internal-Transfer Boundary
 
-In [`backend/src/trading_max/application/cfd_stages.py`](../../backend/src/trading_max/application/cfd_stages.py) (`_daily_proxy_csv`):
+In [`hub/backend/src/trading_max/application/cfd_stages.py`](../../hub/backend/src/trading_max/application/cfd_stages.py) (`_daily_proxy_csv`):
 
 - Treat the broker's `Info` counter-account label (`_transfer_profile`) as authoritative for classifying a transfer as household-internal and including it in `CumulativeInternalTransferCounterflowGBP`.
 - Use exact same-day GBP cross-ledger matching against Invest/ISA NAV external flows—requiring non-zero transfer and counterpart, available GBP FX, and `abs(transfer + counterpart) <= Decimal('0.01')`—solely to set verification status (`verified` vs `partial`/`unavailable`), populate `CumulativeMatchedInternalTransferCounterflowGBP` vs `CumulativeUnmatchedInternalTransferGBP`, and emit warnings.
@@ -46,8 +46,8 @@ In [`backend/src/trading_max/application/cfd_stages.py`](../../backend/src/tradi
 
 ### 6. Stage Dependencies and Duplicate Uploads
 
-- **Empty stage dependencies:** In [`backend/src/trading_max/application/cfd_stages.py`](../../backend/src/trading_max/application/cfd_stages.py) (`CfdAccountStage`), keep `CfdAccountStage.dependencies` empty. Read Invest/ISA daily NAV CSV artifacts from `upstream_artifact_ids` first in full/account plans, falling back to `self.snapshots.latest()` when `context.scope == 'cfd'`.
-- **Idempotent cache-rebuilding duplicate uploads:** In [`backend/src/trading_max/ingestion/cfd_imports.py`](../../backend/src/trading_max/ingestion/cfd_imports.py) (`CfdImportStore.import_bytes`), keep original CSVs immutable and content-addressed by SHA-256. Treat matching SHA-256 uploads as economically idempotent (`'status': 'duplicate'`), yet still persist any missing original copy, re-run `_rebuild`, rewrite deterministic caches (`ledger.json` and `analysis.json`), and update `last_imported_at`.
+- **Empty stage dependencies:** In [`hub/backend/src/trading_max/application/cfd_stages.py`](../../hub/backend/src/trading_max/application/cfd_stages.py) (`CfdAccountStage`), keep `CfdAccountStage.dependencies` empty. Read Invest/ISA daily NAV CSV artifacts from `upstream_artifact_ids` first in full/account plans, falling back to `self.snapshots.latest()` when `context.scope == 'cfd'`.
+- **Idempotent cache-rebuilding duplicate uploads:** In [`hub/backend/src/trading_max/ingestion/cfd_imports.py`](../../hub/backend/src/trading_max/ingestion/cfd_imports.py) (`CfdImportStore.import_bytes`), keep original CSVs immutable and content-addressed by SHA-256. Treat matching SHA-256 uploads as economically idempotent (`'status': 'duplicate'`), yet still persist any missing original copy, re-run `_rebuild`, rewrite deterministic caches (`ledger.json` and `analysis.json`), and update `last_imported_at`.
 
 ## Consequences
 
@@ -59,4 +59,4 @@ In [`backend/src/trading_max/application/cfd_stages.py`](../../backend/src/tradi
 - Known internal transfers are never double-counted as household deposits or withdrawals even when same-day matching lags or lacks FX, while unverified status remains explicitly disclosed.
 - Isolated `scope='cfd'` imports avoid re-running broker sync or NAV stages, but full and account plans rely on stage registry ordering to execute `accounts.nav` before `accounts.cfd`.
 - Re-uploading an existing CSV acts as a safe, self-healing cache repair and parser-upgrade mechanism without modifying stored originals or duplicating events.
-- Verified by [`backend/tests/unit/test_cfd.py`](../../backend/tests/unit/test_cfd.py), [`backend/tests/unit/test_cfd_stage.py`](../../backend/tests/unit/test_cfd_stage.py), [`backend/tests/unit/test_cfd_imports.py`](../../backend/tests/unit/test_cfd_imports.py).
+- Verified by [`hub/backend/tests/unit/test_cfd.py`](../../hub/backend/tests/unit/test_cfd.py), [`hub/backend/tests/unit/test_cfd_stage.py`](../../hub/backend/tests/unit/test_cfd_stage.py), [`hub/backend/tests/unit/test_cfd_imports.py`](../../hub/backend/tests/unit/test_cfd_imports.py).

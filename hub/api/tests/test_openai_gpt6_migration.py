@@ -130,7 +130,7 @@ def test_single_source_of_truth_prevents_default_model_drift(
     assert LLMRoutePolicyUpdate().default_route == DEFAULT_ROUTE
     assert OAuthLoginRequest().model == DEFAULT_OPENAI_MODEL
 
-    cli_source = (_REPO_ROOT / "backend" / "src" / "trading_max" / "cli.py").read_text()
+    cli_source = (_REPO_ROOT / "hub" / "backend" / "src" / "trading_max" / "cli.py").read_text()
     assert "TRADING_MAX_LLM_MODEL" in cli_source
     assert "DEFAULT_OPENAI_MODEL" in cli_source
 
@@ -156,11 +156,11 @@ def test_single_source_of_truth_prevents_default_model_drift(
     assert "gpt-5.6" not in web_schema
 
     allowed = {
-        _REPO_ROOT / "backend" / "src" / "trading_max" / "llm_defaults.py",
+        _REPO_ROOT / "hub" / "backend" / "src" / "trading_max" / "llm_defaults.py",
     }
     for root in (
-        _REPO_ROOT / "backend" / "src",
-        _REPO_ROOT / "services" / "api" / "trading_max_api",
+        _REPO_ROOT / "hub" / "backend" / "src",
+        _REPO_ROOT / "hub" / "api" / "trading_max_api",
         _REPO_ROOT / "deploy",
         _REPO_ROOT / "tools",
     ):

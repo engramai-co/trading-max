@@ -43,7 +43,7 @@ through them.
 ## Reference metadata
 
 The repository includes small, reviewable interoperability datasets under
-`backend/src/trading_max/reference/data`. They contain identifier mappings,
+`hub/backend/src/trading_max/reference/data`. They contain identifier mappings,
 historical listing facts, and taxonomy node metadata—not user holdings,
 provider downloads, or licensed issuer-level GICS assignments. Each dataset
 records provenance and a scope notice in the file itself.

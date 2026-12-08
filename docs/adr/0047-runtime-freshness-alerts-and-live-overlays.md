@@ -23,4 +23,4 @@ Hub freshness evaluation, live price alerts, dashboard live overlays, and worker
 
 - Concurrent cycles, newly enrolled accounts, rolling upgrades, and malformed producer payloads degrade predictably without erasing verified balances or surfacing stale alerts.
 - Retaining the `broker_profiles=None` legacy fallback can be reviewed if all callers pass explicit profile sets.
-- References: [test_data_freshness_api.py](../../services/api/tests/test_data_freshness_api.py), [test_listing_entrypoints.py](../../services/api/tests/test_listing_entrypoints.py), [test_dashboard.py](../../services/api/tests/test_dashboard.py), [test_version_runtime_reporting.py](../../services/api/tests/test_version_runtime_reporting.py).
+- References: [test_data_freshness_api.py](../../hub/api/tests/test_data_freshness_api.py), [test_listing_entrypoints.py](../../hub/api/tests/test_listing_entrypoints.py), [test_dashboard.py](../../hub/api/tests/test_dashboard.py), [test_version_runtime_reporting.py](../../hub/api/tests/test_version_runtime_reporting.py).

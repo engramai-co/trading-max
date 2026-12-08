@@ -23,11 +23,11 @@ cd trading-max
 uv sync --all-packages --group dev --frozen
 npm run oauth:install
 npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
-uv run pytest services/api/tests backend/tests
+uv run pytest hub/api/tests hub/backend/tests
 npm --prefix apps/web run build
 ```
 
-`npm run oauth:install` installs the ChatGPT device-code login helper (`backend/src/trading_max/synthesis/_pi`). Model inference runs in Python via Pydantic AI. `npm run test:llm` tests the login helper.
+`npm run oauth:install` installs the ChatGPT device-code login helper (`hub/backend/src/trading_max/synthesis/_pi`). Model inference runs in Python via Pydantic AI. `npm run test:llm` tests the login helper.
 
 Use a separate synthetic state root for manual development; never point tests or dev commands at production state.
 
@@ -57,7 +57,7 @@ Defaults: 5 serial samples per page, entry mode (direct navigation vs rail navig
 Product changes require:
 
 1. advancing `VERSION` by one SemVer increment (`PATCH` fix, `MINOR` feature, `MAJOR` breaking change);
-2. aligning Python packages, npm packages/locks, `backend/src/trading_max/__init__.py` `__version__` and `contracts/openapi.json` with `VERSION`;
+2. aligning Python packages, npm packages/locks, `hub/backend/src/trading_max/__init__.py` `__version__` and `contracts/openapi.json` with `VERSION`;
 3. adding a dated `CHANGELOG.md` entry for that version.
 
 Documentation, screenshots, repository metadata, CI tooling, test-only changes and independent `admin/` or `apps/ios/` deliverables keep `VERSION` unchanged (`tools/release_scope.py` classifies non-product paths and treats unknown paths as product changes). Exceptions:
@@ -73,9 +73,9 @@ After `main` CI succeeds, `.github/workflows/auto-release.yml` creates the annot
 uv sync --all-packages --group dev --frozen
 npm run oauth:install
 npm run test:llm
-uv run ruff check backend services/api tools deploy/macos/*.py deploy/local/install-macos-service.py
-uv run ruff format --check backend services/api tools deploy/macos/*.py deploy/local/install-macos-service.py
-uv run pytest services/api/tests backend/tests
+uv run ruff check hub/backend hub/api tools deploy/macos/*.py deploy/local/install-macos-service.py
+uv run ruff format --check hub/backend hub/api tools deploy/macos/*.py deploy/local/install-macos-service.py
+uv run pytest hub/api/tests hub/backend/tests
 npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
 npm --prefix apps/web run check:api-types
 npm --prefix apps/web run check:architecture
@@ -93,7 +93,7 @@ uv run python tools/check_version_consistency.py
 uv run python tools/check_changelog_entry.py --expected "$(tr -d '[:space:]' < VERSION)"
 ```
 
-Before changing `deploy/local`, run `uv run pytest services/api/tests/test_local_upgrade.py` on macOS (~12 minutes; CI skips LaunchAgent tests on Linux).
+Before changing `deploy/local`, run `uv run pytest hub/api/tests/test_local_upgrade.py` on macOS (~12 minutes; CI skips LaunchAgent tests on Linux).
 
 Public release maintainers also run:
 

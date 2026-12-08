@@ -32,7 +32,7 @@ if legacy.intersection(sys.modules):
             "TRADING_MAX_DATA_ROOT": str(tmp_path / "state"),
             "TRADING_MAX_API_TOKEN": "test-token",
             "PYTHONPATH": os.pathsep.join(
-                (str(ROOT), str(ROOT / "backend" / "src"), str(ROOT / "services" / "api"))
+                (str(ROOT), str(ROOT / "hub" / "backend" / "src"), str(ROOT / "hub" / "api"))
             ),
         }
     )

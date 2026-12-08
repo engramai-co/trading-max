@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-for import_root in (ROOT, ROOT / "backend" / "src", ROOT / "services" / "api"):
+for import_root in (ROOT, ROOT / "hub" / "backend" / "src", ROOT / "hub" / "api"):
     if str(import_root) not in sys.path:
         sys.path.insert(0, str(import_root))
 

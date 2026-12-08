@@ -25,7 +25,7 @@ app_root = Path(os.environ["TRADING_MAX_APP_ROOT"])
 state_root = Path(os.environ["TRADING_MAX_STATE_ROOT"])
 database = SqliteDatabase(
     state_root / "trading_max.db",
-    migrations_dir=app_root / "backend" / "migrations",
+    migrations_dir=app_root / "hub" / "backend" / "migrations",
 )
 try:
     with database.read() as connection:

@@ -19,7 +19,7 @@ Immutable artifacts keep stable logical SHA-256 identities independent of physic
 
 ## Read-only object packs
 
-Pre-`1.97.16` sealed packs at `artifacts/object-packs/blocks/<sha256>.pack` remain readable by `ObjectPacks` (`backend/src/trading_max/infrastructure/object_packs.py`) for keys `artifact/<id>`, `history/<digest>` and `json/<digest>`. No production CLI invokes `ObjectPacks.add()` or `recover_pending()`.
+Pre-`1.97.16` sealed packs at `artifacts/object-packs/blocks/<sha256>.pack` remain readable by `ObjectPacks` (`hub/backend/src/trading_max/infrastructure/object_packs.py`) for keys `artifact/<id>`, `history/<digest>` and `json/<digest>`. No production CLI invokes `ObjectPacks.add()` or `recover_pending()`.
 
 - **Binary format:** 8-byte magic `TMPACK1\0` + 4-byte big-endian directory length + Zstandard level-9 (checksummed) JSON directory `[key, offset, length, sha256]` + Zstandard payload frame (limits: 64 MiB payload, 16 MiB directory, 100,000 records).
 - **Locator index:** derived SQLite file `artifacts/object-packs/index.sqlite3` (`user_version=1`, rollback journal, `WITHOUT ROWID` tables `packs(digest)` and `records(key, pack, offset, size, digest)` + `record_digest` index), opened strictly read-only (`?mode=ro`, `query_only=ON`). Raises `PackIndexMissingError` if `.pack` files exist without `index.sqlite3`. `ObjectPacks.rebuild()` reconstructs the index atomically (`PRAGMA integrity_check` + `fsync` + rename).
@@ -27,7 +27,7 @@ Pre-`1.97.16` sealed packs at `artifacts/object-packs/blocks/<sha256>.pack` rema
 
 ## Rebuildable history query index
 
-`HistoryReader` (`services/api/trading_max_api/history_reader.py`) maintains two separate derived SQLite caches:
+`HistoryReader` (`hub/api/trading_max_api/history_reader.py`) maintains two separate derived SQLite caches:
 
 - `runtime/history-query-cache-v1/index.sqlite3` (latest published snapshot)
 - `runtime/retained-history-query-cache-v1/index.sqlite3` (pinned older retained snapshots)

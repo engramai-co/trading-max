@@ -14,7 +14,7 @@ Parsing free-form prose risks presenting hallucinated balances as verified figur
 - Verify streamed prose atomically per span; keep evidence-only cards on interrupted streams.
 - Preserve backend benchmark endpoint-price invariants, distinguish `undefined` (unknown pointer) from `null` (absent value) in `researchFigure`, and keep `company_profile` excerpts verbatim in English.
 - Redact internal tool arguments before rendering status steps ([work-steps.ts](../../apps/web/workspace/assistant/work-steps.ts)).
-- Record `research-figures.fixture.json` from `test_research_readings` ([test_research_listing.py](../../services/api/tests/test_research_listing.py), [research-figures.test.ts](../../apps/web/workspace/assistant/research-figures.test.ts)).
+- Record `research-figures.fixture.json` from `test_research_readings` ([test_research_listing.py](../../hub/api/tests/test_research_listing.py), [research-figures.test.ts](../../apps/web/workspace/assistant/research-figures.test.ts)).
 
 ## Consequences
 

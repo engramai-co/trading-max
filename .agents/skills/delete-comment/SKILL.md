@@ -5,7 +5,7 @@ description: Remove unnecessary code comments in Trading Max using the comment r
 
 # Delete comments
 
-Trading Max forbids non-directive code comments. Keep every cleanup pass focused on **one area of the code** at a time (for example `backend/src/trading_max/reference`, `services/api/trading_max_api/routes`, `apps/web/lib`, or `deploy/`).
+Trading Max forbids non-directive code comments. Keep every cleanup pass focused on **one area of the code** at a time (for example `hub/backend/src/trading_max/reference`, `hub/api/trading_max_api/routes`, `apps/web/lib`, or `deploy/`).
 
 ## Scope
 
@@ -31,7 +31,7 @@ data = json.load(sys.stdin)
 for item in data["comments"]:
     if item["path"].startswith(prefix):
         print("{path}:{line} [{kind}] {text}".format(**item))
-' "backend/src/trading_max/reference/"
+' "hub/backend/src/trading_max/reference/"
 ```
 
 Each entry contains `path`, `line`, `end_line`, `language`, `kind` (`full-line` or `trailing`), and `text`.
@@ -49,7 +49,7 @@ Open the file around each reported line before deciding. Every counted comment f
 
 ### Examples from this repository
 
-- **Tautology** — `backend/src/trading_max/infrastructure/redaction.py:58`:
+- **Tautology** — `hub/backend/src/trading_max/infrastructure/redaction.py:58`:
   ```python
   # SQLite runtime metadata
   "sqlite_version",
@@ -74,7 +74,7 @@ Open the file around each reported line before deciding. Every counted comment f
   ```
   Mantine was removed from `apps/web` and is banned by the frontend architecture check. Delete the comment; keep the separator contract verified in `numeric-input.test.ts`.
 
-- **Excuse** — `services/api/trading_max_api/models.py:1061-1063`:
+- **Excuse** — `hub/api/trading_max_api/models.py:1061-1063`:
   ```python
   # Temporary request-only compatibility for V1 clients deployed before
   # analysis identity moved from routes to logical lenses.
@@ -82,7 +82,7 @@ Open the file around each reported line before deciding. Every counted comment f
   ```
   The comment excuses keeping a temporary compatibility field. Delete the comment and list `AnalysisRunRequest.pages` as an Excuse for filing so the shim can be retired deliberately.
 
-- **Decision Record** — `backend/src/trading_max/reference/msci_world_sectors.py:38-39`:
+- **Decision Record** — `hub/backend/src/trading_max/reference/msci_world_sectors.py:38-39`:
   ```python
   # MSCI discontinued the old industry-group-derived series (106824) in 2023.
   WorldIndustryIndex("60", 132085),
@@ -121,7 +121,7 @@ Use one line per item:
 Example:
 
 ```markdown
-- [ ] `services/api/trading_max_api/models.py:1063` (`AnalysisRunRequest.pages`) — retire V1 route-based compatibility field once no clients send `pages`.
+- [ ] `hub/api/trading_max_api/models.py:1063` (`AnalysisRunRequest.pages`) — retire V1 route-based compatibility field once no clients send `pages`.
 ```
 
 ## 5. Verify the area and update the baseline
@@ -129,8 +129,8 @@ Example:
 1. Confirm you did not alter runtime behaviour (except safe renames that replace a tautology) and did not delete required bare tool directives. When a reported comment is a directive with a trailing explanation (such as `# noqa: S603 - reason` or `// eslint-disable-next-line rule -- reason`), keep the bare directive if still needed and delete or move only the explanation.
 2. When deleting JSX comments (`{/* ... */}`), remove the empty braces `{}` as well so no empty JSX expression remains.
 3. Run the tests and linters for the area you touched:
-   - Python (`backend/`): `uv run ruff check backend && uv run ruff format --check backend && uv run pytest backend/tests`
-   - API (`services/api/`): `uv run ruff check services/api && uv run ruff format --check services/api && uv run pytest services/api/tests`
+   - Python (`hub/backend/`): `uv run ruff check backend && uv run ruff format --check backend && uv run pytest hub/backend/tests`
+   - API (`hub/api/`): `uv run ruff check services/api && uv run ruff format --check services/api && uv run pytest hub/api/tests`
    - Web (`apps/web/`): `npm --prefix apps/web run lint && npm --prefix apps/web run typecheck && npm --prefix apps/web run check:architecture && npm --prefix apps/web test`
    - Shell (`deploy/`): `for s in deploy/local/*.sh; do bash -n "$s"; done && for s in deploy/macos/*.sh; do zsh -n "$s"; done` (plus relevant deployment tests)
    - Tools (`tools/`): `uv run ruff check tools && uv run ruff format --check tools`

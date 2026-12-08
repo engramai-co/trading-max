@@ -1252,7 +1252,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "trading-max-api", editable = "services/api" }]
+requires-dist = [{ name = "trading-max-api", editable = "hub/api" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1265,7 +1265,7 @@ dev = [
 [[package]]
 name = "trading-max-api"
 version = "1.97.24"
-source = { editable = "services/api" }
+source = { editable = "hub/api" }
 dependencies = [
     { name = "anyio" },
     { name = "exchange-calendars" },
@@ -1292,7 +1292,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.11,<3" },
     { name = "pydantic-ai-slim", specifier = "==2.77.0" },
     { name = "starlette", specifier = ">=0.46,<2" },
-    { name = "trading-max-backend", editable = "backend" },
+    { name = "trading-max-backend", editable = "hub/backend" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.52,<1" },
     { name = "yfinance", specifier = ">=0.2.54" },
 ]
@@ -1300,7 +1300,7 @@ requires-dist = [
 [[package]]
 name = "trading-max-backend"
 version = "1.97.24"
-source = { editable = "backend" }
+source = { editable = "hub/backend" }
 dependencies = [
     { name = "exchange-calendars" },
     { name = "httpx" },

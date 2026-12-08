@@ -19,7 +19,7 @@ from trading_max_api.agent.events import EventArgs, event_data
 from trading_max_api.dashboard_models import ResearchPriceSeries
 from trading_max_api.models import SecuritySearchResult
 
-from backend.tests.unit.test_decision_review import _fill, _trade_columns
+from hub.backend.tests.unit.test_decision_review import _fill, _trade_columns
 from tools.assistant_fixture import DATES
 
 from .test_assistant_insights import bound as bound
@@ -644,7 +644,7 @@ def test_live_alerts_compare_verified_quote_units(
 def test_published_benchmark_uses_completed_bars_on_both_legs(monkeypatch):
     from trading_max.research import market, technical
 
-    from backend.tests.unit.test_market_research import _history
+    from hub.backend.tests.unit.test_market_research import _history
 
     now = pd.Timestamp("2026-11-27T17:59:00Z")
 

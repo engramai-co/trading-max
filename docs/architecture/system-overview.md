@@ -5,8 +5,8 @@ Trading Max is a single-user, local-first, read-only investment workspace. All s
 ## Runtime layers
 
 1. **Web UI and BFF (`apps/web`, `127.0.0.1:3413`):** Next.js standalone server (also installable as a PWA via `manifest.ts`). Calls the API server-side with the internal write token so secrets never reach client JavaScript. Prepares chart histories and paginated records (`pageSize=20`) behind dual in-memory caches ([interface & UI](interface-and-ui.md)).
-2. **FastAPI control plane (`services/api`, `127.0.0.1:8421`):** Serves lens endpoints, OpenAPI schema, snapshot/artifact downloads and MaxAI chat. Writes refresh requests to `trading_max.db` and runs lightweight background schedulers and monitors: `scheduler`, `intraday_scheduler`, `performance_scheduler`, `alert_monitor` (off by default; 300 s held / 900 s watchlist), `sector_monitor` (on by default in `Settings.from_env()` via `TRADING_MAX_SECTOR_MONITOR_ENABLED`), `oauth_login` and `brief_writer`.
-3. **Durable worker (`services/api/trading_max_api/worker_main.py` + `backend/`):** Claims leased jobs in three trigger-isolated lanes (`main`, `-live`, `-analysis`), executes typed application stages and publishes immutable snapshots ([durable job runtime](durable-job-runtime.md)).
+2. **FastAPI control plane (`hub/api`, `127.0.0.1:8421`):** Serves lens endpoints, OpenAPI schema, snapshot/artifact downloads and MaxAI chat. Writes refresh requests to `trading_max.db` and runs lightweight background schedulers and monitors: `scheduler`, `intraday_scheduler`, `performance_scheduler`, `alert_monitor` (off by default; 300 s held / 900 s watchlist), `sector_monitor` (on by default in `Settings.from_env()` via `TRADING_MAX_SECTOR_MONITOR_ENABLED`), `oauth_login` and `brief_writer`.
+3. **Durable worker (`hub/api/trading_max_api/worker_main.py` + `hub/backend/`):** Claims leased jobs in three trigger-isolated lanes (`main`, `-live`, `-analysis`), executes typed application stages and publishes immutable snapshots ([durable job runtime](durable-job-runtime.md)).
 4. **External state root:**
    - `trading_max.db` (SQLite, migrations `0001_initial.sql`–`0030_assistant_model_tiers.sql`): `jobs`, `job_stages`, `job_events`, `worker_heartbeats`, `stage_cache`, `pending_account_check`, integration settings, LLM route policy, `research_estimate_history`, legacy synthesis state (`analysis_runs`, `analysis_latest`, `analysis_latest_lens`) and MaxAI tables (`assistant_preferences`, `assistant_conversations`, `assistant_conversation_entries`, `assistant_readings`, `assistant_brief_attempts`).
    - Content-addressed immutable artifacts under `artifacts/sha256/` with atomic `latest.json` pointer (`SnapshotStore`). Default API manifest reads set `verify_artifacts=False` (no per-artifact checksum sweep). JSON readers (`get_json`/`get_ref`) and the `application/json` branch of artifact download routes verify checksums on read; non-JSON download requests only verify existence via `artifact_path()` and stream the loose file via `FileResponse` without re-hashing (`get_bytes()` checks sidecar digests when called directly). Rebuildable SQLite query caches (`history-query-cache-v1`, `retained-history-query-cache-v1`) and EODHD quota DB (`state/indices/eodhd-v1/budget.sqlite3`) sit alongside ([history storage](history-storage.md)).
@@ -21,7 +21,7 @@ Fresh local installations start scheduled collection disabled. Three Settings sc
 
 Manual scopes: `all`, `accounts`, `research`, `cfd`, plus `live`/`intraday`/`performance`.
 
-- **AI boundary:** interactive read-only **MaxAI** assistant (`services/api/trading_max_api/agent/`) is opt-in and backed by Pydantic AI. Legacy snapshot-bound LLM synthesis defaults to disabled (`TRADING_MAX_LLM_ANALYSIS_ENABLED=false`; `decision_review` is the sole on-demand exemption).
+- **AI boundary:** interactive read-only **MaxAI** assistant (`hub/api/trading_max_api/agent/`) is opt-in and backed by Pydantic AI. Legacy snapshot-bound LLM synthesis defaults to disabled (`TRADING_MAX_LLM_ANALYSIS_ENABLED=false`; `decision_review` is the sole on-demand exemption).
 - **Backups:** standalone scheduled backups and pack-writing maintenance were removed in `v1.97.16`. Local workstation upgrades via `deploy/local/upgrade.sh` (`v1.97.19`) write pre-stop online and post-stop quiescent full-state backups under `~/Backups/Trading Max/`.
 - **Monitoring:** operational monitoring is moving out of the product workspace to a separate admin dashboard on an external VPS.
 
@@ -35,21 +35,21 @@ Manual scopes: `all`, `accounts`, `research`, `cfd`, plus `live`/`intraday`/`per
 | `apps/web/ui/` | Shared chart wrappers and `brand-mark.tsx` |
 | `apps/web/lib/` | Proxy helpers, generated `api-schema.ts`, pure `lib/portfolio/` math + parity fixtures |
 | `apps/web/scripts/`, `apps/web/e2e/`, `apps/web/tests/` | Architecture/bundle/audit checks, Playwright E2E specs and loading benchmark |
-| `services/api/trading_max_api/` | FastAPI app, `routes/`, `projections/` (no route/FastAPI/dashboard imports), `agent/` (MaxAI runtime), schedulers and `worker_main.py` |
-| `backend/src/trading_max/` | Pure `domain/`, `application/` stages, `analytics/`, `ingestion/`, `reference/` (+ `reference/data/`), `research/`, `portfolio_math/` (Python parity port), `llm/`, `synthesis/` (+ `_pi/` Node OAuth helper), `infrastructure/` (stores, chunks, read-only packs, redaction), `worker/` |
-| `backend/migrations/` | Sequential SQL migrations for `trading_max.db` (`0001`–`0030`) |
+| `hub/api/trading_max_api/` | FastAPI app, `routes/`, `projections/` (no route/FastAPI/dashboard imports), `agent/` (MaxAI runtime), schedulers and `worker_main.py` |
+| `hub/backend/src/trading_max/` | Pure `domain/`, `application/` stages, `analytics/`, `ingestion/`, `reference/` (+ `reference/data/`), `research/`, `portfolio_math/` (Python parity port), `llm/`, `synthesis/` (+ `_pi/` Node OAuth helper), `infrastructure/` (stores, chunks, read-only packs, redaction), `worker/` |
+| `hub/backend/migrations/` | Sequential SQL migrations for `trading_max.db` (`0001`–`0030`) |
 | `contracts/` | Generated `openapi.json` HTTP contract |
 | `deploy/local/` | Foreground launcher (`start.sh`), macOS login-service installer (`install-macos-service.py`) and transactional tag upgrader (`upgrade.sh`) |
 | `deploy/macos/` | Operator-managed unattended macOS LaunchAgent deployment (`deploy.sh`, `release-manager.py`, `configure-host.py`) |
 | `tools/` | OpenAPI generator, hygiene/doc/release checks, simulated-broker preview, data importers, MaxAI-Bench |
-| `backend/tests/`, `services/api/tests/` | Python unit, parity, canary and deployment tests |
+| `hub/backend/tests/`, `hub/api/tests/` | Python unit, parity, canary and deployment tests |
 
-*Planned layout note: a later reorganisation will move `backend/` and `services/api/` under `hub/` and add `apps/ios/` and an independent `admin/` dashboard beside `contracts/` and `apps/web/`. Documentation describes the current layout until that move lands.*
+*Planned layout note: a later reorganisation will move `hub/backend/` and `hub/api/` under `hub/` and add `apps/ios/` and an independent `admin/` dashboard beside `contracts/` and `apps/web/`. Documentation describes the current layout until that move lands.*
 
 ## Generated contracts and version surfaces
 
 - `uv run python tools/generate_openapi.py` → `contracts/openapi.json`
 - `npm --prefix apps/web run generate:api-types` → `apps/web/lib/api-schema.ts`
-- Active lockfiles: `uv.lock`, `apps/web/package-lock.json`, `backend/src/trading_max/synthesis/_pi/package-lock.json`. Product version checks align `VERSION` across 13 surfaces (`tools/release_contract.py`).
+- Active lockfiles: `uv.lock`, `apps/web/package-lock.json`, `hub/backend/src/trading_max/synthesis/_pi/package-lock.json`. Product version checks align `VERSION` across 13 surfaces (`tools/release_contract.py`).
 
 Setup: [local installation](../installation/local-installation.md) · Upgrades: [deploy/local/README.md](../../deploy/local/README.md) · API: [docs/api/README.md](../api/README.md).

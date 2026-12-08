@@ -353,7 +353,8 @@ def test_ons_month_precision_licence_and_failed_partition_reach_api_and_agent(tm
     from trading_max.research.calendars.refresh import MACRO_STATUS_KEY, refresh_calendar
 
     fixture = (
-        Path(__file__).resolve().parents[3] / "backend/tests/fixtures/calendars/ons-precision.json"
+        Path(__file__).resolve().parents[3]
+        / "hub/backend/tests/fixtures/calendars/ons-precision.json"
     )
     publishers = [s for s in sources(date(2026, 11, 18)) if s.parser == "ons"]
 

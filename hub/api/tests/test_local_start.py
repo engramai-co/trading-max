@@ -28,7 +28,7 @@ def foreground_host(tmp_path: Path):
     (build / "BUILD_ID").write_text("synthetic")
     (build / "standalone/server.js").touch()
     pi_package = (
-        checkout / "backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai"
+        checkout / "hub/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai"
     )
     pi_package.mkdir(parents=True)
     (pi_package / "package.json").write_text('{"version":"synthetic"}')
@@ -179,7 +179,7 @@ def test_start_first_run_compatible_with_system_python39(tmp_path: Path):
     (build / "BUILD_ID").write_text("synthetic")
     (build / "standalone/server.js").touch()
     pi_package = (
-        checkout / "backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai"
+        checkout / "hub/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai"
     )
     pi_package.mkdir(parents=True)
     (pi_package / "package.json").write_text('{"version":"synthetic"}')
@@ -232,7 +232,7 @@ def test_start_sigkill_during_npm_ci_prevents_late_write_once_locks_acquired(tmp
     git_bin = shutil.which("git") or "/usr/bin/git"
     subprocess.run([git_bin, "init", "-b", "main", str(checkout)], check=True, capture_output=True)
     pi_package = (
-        checkout / "backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai"
+        checkout / "hub/backend/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai"
     )
     pi_package.mkdir(parents=True)
     (pi_package / "package.json").write_text('{"version":"synthetic"}', encoding="utf-8")

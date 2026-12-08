@@ -30,7 +30,7 @@ from trading_max_api.artifacts import ArtifactStore
 from trading_max_api.models import SnapshotManifest
 from trading_max_api.routes.assistant import router
 
-MIGRATIONS = Path(__file__).resolve().parents[3] / "backend" / "migrations"
+MIGRATIONS = Path(__file__).resolve().parents[3] / "hub" / "backend" / "migrations"
 
 
 @dataclass(frozen=True)

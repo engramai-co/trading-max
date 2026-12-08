@@ -79,7 +79,7 @@ from trading_max_api.typed_jobs import TypedJobManager
 from trading_max_api.watchlist import WatchlistStore
 
 ROOT = Path(__file__).resolve().parents[3]
-MIGRATIONS = ROOT / "backend" / "migrations"
+MIGRATIONS = ROOT / "hub" / "backend" / "migrations"
 
 CANARIES: dict[str, str] = {
     "message_secret": "synthetic-secret",
@@ -821,7 +821,7 @@ stream_handler.stream = orig_stream
     stderr_file = tmp_path / "fd2.log"
     env = {
         **os.environ,
-        "PYTHONPATH": f"{ROOT / 'backend' / 'src'}:{ROOT / 'services' / 'api'}:{ROOT}",
+        "PYTHONPATH": f"{ROOT / 'hub' / 'backend' / 'src'}:{ROOT / 'hub' / 'api'}:{ROOT}",
         "PYTHONDONTWRITEBYTECODE": "1",
         "TM_TEST_LOG_DIR": str(tmp_path / "logs"),
     }
@@ -1115,7 +1115,7 @@ def test_service_entrypoints_guard_direct_fd_stdout_stderr_warnings_and_startup_
     """Finding 4: real fd 1/2 redirection shows zero leaks for prints, warnings, and crashes."""
     base_env = {
         **os.environ,
-        "PYTHONPATH": f"{ROOT / 'backend' / 'src'}:{ROOT / 'services' / 'api'}:{ROOT}",
+        "PYTHONPATH": f"{ROOT / 'hub' / 'backend' / 'src'}:{ROOT / 'hub' / 'api'}:{ROOT}",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
 
@@ -1780,7 +1780,7 @@ def test_managed_process_output_blocks_raw_os_write_and_child_fds_across_rotatio
 
     base_env = {
         **os.environ,
-        "PYTHONPATH": f"{ROOT / 'backend' / 'src'}:{ROOT / 'services' / 'api'}:{ROOT}",
+        "PYTHONPATH": f"{ROOT / 'hub' / 'backend' / 'src'}:{ROOT / 'hub' / 'api'}:{ROOT}",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
     log_dir = tmp_path / "launchd-logs"
@@ -1933,7 +1933,7 @@ def test_service_entrypoints_keep_fds_guarded_across_c_stdio_and_atexit_exit(
 
     base_env = {
         **os.environ,
-        "PYTHONPATH": f"{ROOT / 'backend' / 'src'}:{ROOT / 'services' / 'api'}:{ROOT}",
+        "PYTHONPATH": f"{ROOT / 'hub' / 'backend' / 'src'}:{ROOT / 'hub' / 'api'}:{ROOT}",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
     log_dir = tmp_path / "launchd-logs"

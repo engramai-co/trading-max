@@ -6,18 +6,18 @@ Proposed (draft extracted from `services/api/tests/` comment cleanup; pending nu
 
 ## Context
 
-Trading Max maintains an independent standard-library `Decimal` oracle in [independent_money_ledger.py](../../services/api/tests/independent_money_ledger.py) and counterexample suite in [test_counterexamples_ledger_and_fx.py](../../services/api/tests/test_counterexamples_ledger_and_fx.py) to verify Trading 212 Invest/ISA CSV export replay and account-summary baselines against production NAV reconstruction in [historical_nav.py](../../backend/src/trading_max/analytics/historical_nav.py). Several external broker export quirks, test-fixture arithmetic conventions, and FX boundaries cannot be inferred from field names alone:
+Trading Max maintains an independent standard-library `Decimal` oracle in [independent_money_ledger.py](../../hub/api/tests/independent_money_ledger.py) and counterexample suite in [test_counterexamples_ledger_and_fx.py](../../hub/api/tests/test_counterexamples_ledger_and_fx.py) to verify Trading 212 Invest/ISA CSV export replay and account-summary baselines against production NAV reconstruction in [historical_nav.py](../../hub/backend/src/trading_max/analytics/historical_nav.py). Several external broker export quirks, test-fixture arithmetic conventions, and FX boundaries cannot be inferred from field names alone:
 
 - Overlapping Trading 212 exports repeat rows across time while issuers occasionally change display names.
 - The `Exchange rate` column in Trading 212 CSV exports has a counter-intuitive quote direction relative to settlement totals.
 - Dividend and return-of-capital rows in Trading 212 CSV exports populate `No. of shares` with held share count rather than a share-quantity change.
 - Account-summary payloads expose `cash.inPies` in two distinct layouts relative to `totalValue` and `investments.currentValue`.
 - In the independent test ledger fixture, parsed Python `Decimal` values can retain signed `-0` unless folded to `0` before deduplication and string formatting.
-- Historical NAV FX fetching uses a 14-day pre-start lookback (`historical_nav.py`), while the point-in-time FX staleness limit is 7 days ([fx.py](../../backend/src/trading_max/analytics/fx.py) `MAX_FX_AGE` and `independent_money_ledger.py`).
+- Historical NAV FX fetching uses a 14-day pre-start lookback (`historical_nav.py`), while the point-in-time FX staleness limit is 7 days ([fx.py](../../hub/backend/src/trading_max/analytics/fx.py) `MAX_FX_AGE` and `independent_money_ledger.py`).
 
 ## Decision
 
-Unless noted as current production behaviour, items 1–5 document conventions in the independent test ledger ([independent_money_ledger.py](../../services/api/tests/independent_money_ledger.py)):
+Unless noted as current production behaviour, items 1–5 document conventions in the independent test ledger ([independent_money_ledger.py](../../hub/api/tests/independent_money_ledger.py)):
 
 1. **CSV deduplication key columns:** Ignore display `Name` only on rows that carry a security identity (`ISIN` or `Ticker`), because issuers can rename securities between overlapping exports. Cash and card rows retain `Name`, `Merchant name`, and `Merchant category` so distinct unkeyed rows never collapse (`_deduplicate_invest_exports`).
 2. **CSV exchange-rate direction:** Treat Trading 212 `Exchange rate` as units of `Currency (Price / share)` per 1 unit of `Currency (Total)`. When the quote currency is `GBP` or `GBX`, convert the settlement total to GBP by multiplying by the settled rate and quote-unit factor rather than dividing (`_convert_row_total_to_gbp`).
@@ -33,4 +33,4 @@ Unless noted as current production behaviour, items 1–5 document conventions i
 - The independent ledger captures Trading 212 CSV export rules without silently merging unkeyed cash/card rows, inverting FX conversions, or double-counting distribution shares or pie cash, while keeping planned audit targets (`AUD-4.4`, `AUD-4.5`) visibly distinct from current production behaviour.
 - Implementing `AUD-4.4` must keep the 14-day fetch lookback and the 7-day staleness limit separate and turn the `AUD-4.4` strict xfails into passing production assertions.
 - Implementing `AUD-4.5` must lift the planned dividend-label, unknown-action isolation, and return-of-capital behaviour from the independent oracle into production NAV reconstruction.
-- References: [independent_money_ledger.py](../../services/api/tests/independent_money_ledger.py), [test_counterexamples_ledger_and_fx.py](../../services/api/tests/test_counterexamples_ledger_and_fx.py), [historical_nav.py](../../backend/src/trading_max/analytics/historical_nav.py), [fx.py](../../backend/src/trading_max/analytics/fx.py).
+- References: [independent_money_ledger.py](../../hub/api/tests/independent_money_ledger.py), [test_counterexamples_ledger_and_fx.py](../../hub/api/tests/test_counterexamples_ledger_and_fx.py), [historical_nav.py](../../hub/backend/src/trading_max/analytics/historical_nav.py), [fx.py](../../hub/backend/src/trading_max/analytics/fx.py).

@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { parityCases } from "./cases";
 
-const fixture = new URL("../../../../../backend/tests/fixtures/portfolio_math/typescript.json", import.meta.url);
+const fixture = new URL("../../../../../hub/backend/tests/fixtures/portfolio_math/typescript.json", import.meta.url);
 const regenerate = "UPDATE_PORTFOLIO_PARITY=1 npm --prefix apps/web test -- lib/portfolio/parity";
 
 function stringify(value: unknown) {

@@ -14,7 +14,7 @@ type Node = {
 describe("Global sector labels", () => {
   it("matches the shared names for all 11 sectors and 25 industry groups in both languages", () => {
     const { nodes } = JSON.parse(readFileSync(
-      new URL("../../../backend/src/trading_max/reference/data/gics-nodes-2026.json", import.meta.url), "utf8",
+      new URL("../../../hub/backend/src/trading_max/reference/data/gics-nodes-2026.json", import.meta.url), "utf8",
     )) as { nodes: Node[] };
     const sectorNames = new Map(nodes.map(({ sectorCode, sectorName }) => [sectorCode, sectorName]));
     const groupNames = new Map(nodes.map(({ industryGroupCode, industryGroupName }) => [industryGroupCode, industryGroupName]));

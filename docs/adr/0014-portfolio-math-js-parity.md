@@ -6,17 +6,17 @@ Accepted
 
 ## Context
 
-[`backend/src/trading_max/portfolio_math/`](../../backend/src/trading_max/portfolio_math/) mirrors the TypeScript reference implementation in [`apps/web/lib/portfolio/prepared.ts`](../../apps/web/lib/portfolio/prepared.ts). Naive Python equivalents diverge from ECMAScript and V8 behavior on edge cases involving Unicode whitespace, timestamp conversion and ISO date normalization, sort-tie ordering, `undefined` vs `null` object properties, and IEEE-754 signed zeros (`+0.0` vs `-0.0`). In addition, portfolio timeline charts need gap spans for leading and interior missing observations without shading past the latest observed mark, while still disclosing trailing gaps in coverage status.
+[`hub/backend/src/trading_max/portfolio_math/`](../../hub/backend/src/trading_max/portfolio_math/) mirrors the TypeScript reference implementation in [`apps/web/lib/portfolio/prepared.ts`](../../apps/web/lib/portfolio/prepared.ts). Naive Python equivalents diverge from ECMAScript and V8 behavior on edge cases involving Unicode whitespace, timestamp conversion and ISO date normalization, sort-tie ordering, `undefined` vs `null` object properties, and IEEE-754 signed zeros (`+0.0` vs `-0.0`). In addition, portfolio timeline charts need gap spans for leading and interior missing observations without shading past the latest observed mark, while still disclosing trailing gaps in coverage status.
 
 ## Decision
 
 ### 1. Timeline Coverage and Leading vs Trailing Gaps
 
-In [`backend/src/trading_max/portfolio_math/_calendar.py`](../../backend/src/trading_max/portfolio_math/_calendar.py) (`timeline_coverage`), scan range and gap spans only from index `0` through `last` (the final observed bucket in `indexes`). Leading and interior `None` entries appear in `coverage['gaps']`, while trailing unobserved buckets are omitted from gap spans. Continue evaluating `Coverage.status` against `None in indexes` so trailing unobserved buckets still report `'partial'`.
+In [`hub/backend/src/trading_max/portfolio_math/_calendar.py`](../../hub/backend/src/trading_max/portfolio_math/_calendar.py) (`timeline_coverage`), scan range and gap spans only from index `0` through `last` (the final observed bucket in `indexes`). Leading and interior `None` entries appear in `coverage['gaps']`, while trailing unobserved buckets are omitted from gap spans. Continue evaluating `Coverage.status` against `None in indexes` so trailing unobserved buckets still report `'partial'`.
 
 ### 2. ECMAScript Scalar, Timestamp, and ISO Parsing Rules
 
-In [`backend/src/trading_max/portfolio_math/_js.py`](../../backend/src/trading_max/portfolio_math/_js.py):
+In [`hub/backend/src/trading_max/portfolio_math/_js.py`](../../hub/backend/src/trading_max/portfolio_math/_js.py):
 
 | Rule | Symbol | Specification |
 |---|---|---|
@@ -27,14 +27,14 @@ In [`backend/src/trading_max/portfolio_math/_js.py`](../../backend/src/trading_m
 
 ### 3. Timeline Tie-Breaking and Provenance Absence vs `null`
 
-In [`backend/src/trading_max/portfolio_math/history.py`](../../backend/src/trading_max/portfolio_math/history.py) (`_timeline`):
+In [`hub/backend/src/trading_max/portfolio_math/history.py`](../../hub/backend/src/trading_max/portfolio_math/history.py) (`_timeline`):
 
 - **Keep last tie in input order:** Select same-day boundary references with `sorted(same_day, key=lambda item: item[0] or 0)[-1][1]` instead of `max()`. Python's `max()` retains the first tied element, whereas the TypeScript reference stably sorts and picks the last—which changes whether `'T' in last_reference` holds when a date-only string and an intraday `'T'` timestamp collide at UTC midnight.
 - **Distinguish omitted keys from explicit `null`:** When placing timeline provenance anchors, check `('valuationSource' in before) != ('valuationSource' in after)` in addition to `before.get('valuationSource') != after.get('valuationSource')`. In JavaScript, omitted `valuationSource` (`undefined`) and explicit `valuationSource: null` compare unequal (`undefined !== null`), whereas `dict.get()` collapses both to `None`.
 
 ### 4. IEEE-754 Signed-Zero Extrema
 
-In [`backend/src/trading_max/portfolio_math/math.py`](../../backend/src/trading_max/portfolio_math/math.py):
+In [`hub/backend/src/trading_max/portfolio_math/math.py`](../../hub/backend/src/trading_max/portfolio_math/math.py):
 
 - **`drawdowns`:** Match ECMAScript `Math.max` (which always selects `+0` over `-0`, independent of argument order) by replacing `high` when `value == high == 0 and copysign(1, value) > 0`.
 - **`minimum_observed`:** Match ECMAScript `Math.min` (which returns `-0` whenever either tied zero is negative) by replacing `result` when `value == result == 0 and copysign(1, value) < 0`.
@@ -45,4 +45,4 @@ In [`backend/src/trading_max/portfolio_math/math.py`](../../backend/src/trading_
 - `epoch_ms` performs deterministic floor-millisecond truncation with no floating-point precision loss for modern Unix epoch timestamps.
 - Chart overlays shade leading and interior missing timeline spans without drawing gap shading beyond the latest observed mark, while `Coverage.status` accurately reports `'partial'` for trailing unobserved buckets.
 - Contributors must preserve these seemingly non-idiomatic Python checks (such as explicit key presence and `copysign` zero comparisons) unless [`apps/web/lib/portfolio/prepared.ts`](../../apps/web/lib/portfolio/prepared.ts) changes in tandem.
-- Verified by [`backend/tests/portfolio_math/test_typescript_parity.py`](../../backend/tests/portfolio_math/test_typescript_parity.py).
+- Verified by [`hub/backend/tests/portfolio_math/test_typescript_parity.py`](../../hub/backend/tests/portfolio_math/test_typescript_parity.py).

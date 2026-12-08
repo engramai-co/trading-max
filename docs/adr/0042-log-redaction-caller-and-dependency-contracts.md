@@ -6,7 +6,7 @@ Proposed (draft extracted from `services/api/tests/` comment cleanup; pending nu
 
 ## Context
 
-Structured log redaction (overview in [logging-redaction.md](../operations/logging-redaction.md)) must protect credentials and portfolio/symbol identifiers across both application loggers and third-party libraries (`yfinance` and `FastAPI`). Canary tests in [test_log_redaction_canary.py](../../services/api/tests/test_log_redaction_canary.py) encode three external or caller-compatibility details that cannot be read solely from assertion values.
+Structured log redaction (overview in [logging-redaction.md](../operations/logging-redaction.md)) must protect credentials and portfolio/symbol identifiers across both application loggers and third-party libraries (`yfinance` and `FastAPI`). Canary tests in [test_log_redaction_canary.py](../../hub/api/tests/test_log_redaction_canary.py) encode three external or caller-compatibility details that cannot be read solely from assertion values.
 
 ## Decision
 
@@ -17,4 +17,4 @@ Structured log redaction (overview in [logging-redaction.md](../operations/loggi
 ## Consequences
 
 - Upgrading `yfinance` beyond 1.5.2 or `fastapi` across major internal router changes requires checking whether `YfData._make_request` debug formatting or `_IncludedRouter` traversal shifted.
-- References: [test_log_redaction_canary.py](../../services/api/tests/test_log_redaction_canary.py), [logging-redaction.md](../operations/logging-redaction.md).
+- References: [test_log_redaction_canary.py](../../hub/api/tests/test_log_redaction_canary.py), [logging-redaction.md](../operations/logging-redaction.md).

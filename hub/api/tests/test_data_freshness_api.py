@@ -29,7 +29,9 @@ from trading_max_api.models import ResearchAlert, SnapshotManifest
 from trading_max_api.research import ResearchLedger
 from trading_max_api.watchlist import WatchlistStore
 
-FIXTURES = Path(__file__).resolve().parents[3] / "backend" / "tests" / "fixtures" / "calendars"
+FIXTURES = (
+    Path(__file__).resolve().parents[3] / "hub" / "backend" / "tests" / "fixtures" / "calendars"
+)
 
 
 class MutableClock:
