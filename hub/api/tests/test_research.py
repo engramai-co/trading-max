@@ -95,7 +95,7 @@ def test_held_securities_use_the_current_broker_basis(tmp_path):
         )
     payloads = _synthetic_accounts()
     ledger = ResearchLedger(store, watchlist)
-    ledger._read_optional = lambda _manifest, key: payloads.get(key, {})
+    ledger._read_optional = lambda _manifest, key, **_: payloads.get(key, {})
     manifest = SnapshotManifest(
         run_id="synthetic",
         scope="research",
@@ -174,7 +174,7 @@ def test_several_broker_lines_under_one_ticker_name_no_broker_price(tmp_path):
             )
         )
     ledger = ResearchLedger(ArtifactStore(tmp_path), watchlist)
-    ledger._read_optional = lambda _manifest, key: (
+    ledger._read_optional = lambda _manifest, key, **_: (
         broker if key == "account/broker_snapshot_metrics.json" else {}
     )
     manifest = SnapshotManifest(
@@ -290,7 +290,7 @@ def test_fund_lens_daily_change_uses_the_published_previous_close(
             ]
         }
     }
-    monkeypatch.setattr(ledger, "_read_optional", lambda _manifest, key: payloads.get(key, {}))
+    monkeypatch.setattr(ledger, "_read_optional", lambda _manifest, key, **_: payloads.get(key, {}))
     manifest = SnapshotManifest(
         run_id="synthetic",
         scope="research",
@@ -305,7 +305,7 @@ def test_fund_lens_daily_change_uses_the_published_previous_close(
 
 def test_analyst_lens_revision_follows_the_earnings_calendar(tmp_path):
     ledger = ResearchLedger(ArtifactStore(tmp_path), WatchlistStore(tmp_path))
-    ledger._read_optional = lambda _manifest, _key: {}
+    ledger._read_optional = lambda _manifest, _key, **_: {}
 
     def manifest(earnings_sha: str) -> SnapshotManifest:
         return SnapshotManifest(
@@ -367,7 +367,7 @@ def test_report_dates_follow_the_exchange_calendar(tmp_path, monkeypatch):
         },
     }
     ledger = ResearchLedger(ArtifactStore(tmp_path), watchlist)
-    ledger._read_optional = lambda _manifest, key: payloads.get(key, {})
+    ledger._read_optional = lambda _manifest, key, **_: payloads.get(key, {})
     manifest = SnapshotManifest(
         run_id="synthetic",
         scope="research",
@@ -420,7 +420,7 @@ def test_lens_quote_names_its_listing_and_exchange_sessions(tmp_path, monkeypatc
         },
     }
     ledger = ResearchLedger(ArtifactStore(tmp_path), watchlist)
-    ledger._read_optional = lambda _manifest, key: payloads.get(key, {})
+    ledger._read_optional = lambda _manifest, key, **_: payloads.get(key, {})
     manifest = SnapshotManifest(
         run_id="synthetic", scope="research", source="test", created_at=now, artifacts=[]
     )
@@ -669,7 +669,7 @@ def test_research_quote_metadata_and_listing_identity_are_consistent(tmp_path, q
     ledger = ResearchLedger(store, watchlist)
     reads = []
 
-    def read(_manifest, key):
+    def read(_manifest, key, **_):
         reads.append(key)
         return payloads.get(key, {})
 
@@ -1059,7 +1059,7 @@ def test_typed_research_ledger_reports_complete_instrument_coverage(
         },
         "account/lookthrough_metrics.json": {},
     }
-    ledger._read_optional = lambda _manifest, key: payloads.get(key, {})
+    ledger._read_optional = lambda _manifest, key, **_: payloads.get(key, {})
 
     items = ledger.instruments(
         SnapshotManifest(
@@ -1102,7 +1102,7 @@ def test_typed_research_ledger_reports_complete_instrument_coverage(
 def test_typed_earnings_rows_create_a_research_event(tmp_path: Path) -> None:
     watchlist = WatchlistStore(tmp_path / "runtime")
     ledger = ResearchLedger(None, watchlist)  # type: ignore[arg-type]
-    ledger._read_optional = lambda _manifest, key: (
+    ledger._read_optional = lambda _manifest, key, **_: (
         {
             "as_of": "2026-08-07",
             "rows": [{"ticker": "BE", "calendar": {}}],

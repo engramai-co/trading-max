@@ -1588,7 +1588,7 @@ def test_context_validation_and_test_model_tool_schema_smoke(tmp_path):
 
     ws = build_eval_workspace(tmp_path)
     toolset = build_assistant_toolset()
-    assert len(toolset.tools) == 31
+    assert len(toolset.tools) == 32
     agent = build_assistant_agent([toolset])
     deps = ws.deps_for_run("overview", "Europe/London")
     res = asyncio.run(agent.run("Check schema", deps=deps, model=TestModel(call_tools=[])))

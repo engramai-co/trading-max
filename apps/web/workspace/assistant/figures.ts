@@ -40,6 +40,13 @@ const statusWords: Record<string, Words> = {
   ok: ["Data available", "数据可用"], partial: ["Limited coverage", "覆盖不完整"],
   unavailable: ["Data unavailable", "数据不可用"], not_applicable: ["Not applicable", "不适用"],
 };
+const errorCategoryWords: Record<string, Words> = {
+  empty: ["No recorded data", "暂无数据"],
+  unsupported: ["Not supported for this view", "当前视图不支持"],
+  expired: ["Selection expired", "所选数据已过期"],
+  integrity: ["Data integrity check failed", "数据完整性校验失败"],
+  timeout: ["Data lookup timed out", "数据读取超时"],
+};
 const freshnessDatasets: Record<string, Words> = {
   market: ["Market data", "行情"], technical: ["Technical data", "技术指标"],
   fundamentals: ["Fundamentals", "基本面"], financials: ["Financial statements", "财务报表"],
@@ -52,6 +59,30 @@ const freshnessDatasets: Record<string, Words> = {
   invest_decisions: ["Invest decisions", "投资账户交易记录"], isa_decisions: ["ISA decisions", "ISA 交易记录"],
   imported_cfd_events: ["Imported CFD events", "导入的 CFD 事件"],
 };
+const integritySourceNames: Record<string, Words> = {
+  ...freshnessDatasets,
+  coverage: ["Research coverage", "研究覆盖索引"],
+  fund_prices: ["Fund prices", "基金行情"],
+  news: ["News", "新闻"],
+  macro_calendar: ["Macro calendar", "宏观日历"],
+  decisions: ["Decisions", "交易记录"],
+  trade_markers: ["Trade markers", "成交标记"],
+  review_evidence: ["Review evidence", "复盘证据"],
+  invest_cash_flows: ["Invest cash flows", "投资账户现金流"],
+  isa_cash_flows: ["ISA cash flows", "ISA 现金流"],
+};
+function failedSourceText(quality: Json, locale: Locale) {
+  if (!Array.isArray(quality.failed_sources)) return "";
+  const names: string[] = [];
+  for (const raw of quality.failed_sources) {
+    const key = str(raw);
+    if (Object.hasOwn(integritySourceNames, key)) {
+      const label = word(integritySourceNames[key], locale);
+      if (!names.includes(label)) names.push(label);
+    }
+  }
+  return names.join(locale === "zh" ? "、" : ", ");
+}
 const freshnessStates: Record<string, Words> = {
   fresh: ["Up to date", "最新"], aging: ["Ageing", "接近过期"], stale: ["Stale", "已过时"],
   missing: ["Missing", "缺失"], failed: ["Failed", "失败"], unknown: ["Unknown", "未知"],
@@ -246,10 +277,21 @@ export function renderToolField(tool: string, output: Json, pointer: string, loc
   if (!Object.hasOwn(statusWords, status)) return null;
   const data = object(output.data);
   const coverage = str(data.coverage);
-  const issues = object(output.quality).issues;
+  const quality = object(output.quality);
+  const issues = quality.issues;
+  const errorCategory = str(quality.error_category);
   const limited = status === "partial" || (Array.isArray(issues) && issues.length > 0) || (!!coverage && coverage !== "complete");
   const limitedText = word(["limited coverage", "覆盖不完整"], locale);
-  if (pointer === "/status") return status === "ok" && limited ? limitedText : word(statusWords[status], locale);
+  if (pointer === "/status") {
+    const failed = failedSourceText(quality, locale);
+    if ((status === "unavailable" || status === "not_applicable") && Object.hasOwn(errorCategoryWords, errorCategory)) {
+      return [word(errorCategoryWords[errorCategory], locale), errorCategory === "integrity" ? failed : ""].filter(Boolean).join(" · ");
+    }
+    if (status === "partial" && errorCategory === "integrity") {
+      return [word(statusWords.partial, locale), word(errorCategoryWords.integrity, locale), failed].filter(Boolean).join(" · ");
+    }
+    return status === "ok" && limited ? limitedText : word(statusWords[status], locale);
+  }
   if (status !== "ok" && status !== "partial") return null;
   if (pointer === "/data/coverage" && coverage) return limited ? limitedText : word(["Complete coverage", "覆盖完整"], locale);
   if (research !== undefined) return research ? [research.text, limited ? limitedText : ""].filter(Boolean).join(" · ") : null;

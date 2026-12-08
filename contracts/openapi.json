@@ -9142,6 +9142,49 @@
       },
       "EventQuality": {
         "properties": {
+          "error_category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "empty",
+                  "unsupported",
+                  "expired",
+                  "integrity",
+                  "timeout"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Category"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "failed_sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Sources"
+          },
           "issues": {
             "items": {
               "type": "string"
@@ -19853,6 +19896,49 @@
       },
       "Quality": {
         "properties": {
+          "error_category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "empty",
+                  "unsupported",
+                  "expired",
+                  "integrity",
+                  "timeout"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Category"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "failed_sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Sources"
+          },
           "issues": {
             "items": {
               "type": "string"
@@ -31668,7 +31754,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.97.27"
+    "version": "1.97.28"
   },
   "openapi": "3.1.0",
   "paths": {

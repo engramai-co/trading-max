@@ -77,3 +77,23 @@ uv run python tools/evaluate_assistant.py --apply-review /tmp/bench-candidate.js
 uv run python tools/evaluate_assistant.py --calibrate-judge --provider openai --model <judge-model-id> \
   --calibration-split all --max-cost-usd 2.00 --json /tmp/judge-calibration.json
 ```
+
+## MX-15 paired evaluation (`legacy` vs `tuned`)
+
+`tools/assistant_eval_paired.py` compares the `legacy` arm (baseline 23–25 tool menus, baseline `read_research_lens` schema without `discover`, baseline read-before-clock order, full listing pinning, baseline prompt context without page `listing` or research chart window, explicit args, uncached reads, full-table calendar slicing, 7-file research scan) against the `tuned` arm (page-scoped `< 20` tool menus with `enable_page_tools` cross-page fallback, page-bound known defaults, direct bucketed calendar pagination, `research/coverage.json` lens and listing index, per-turn 32 MiB byte-capped read-only cache, and 5-category error taxonomy) on a sealed 10-question bilingual held-out paraphrase suite (`mx15-paired-2026-12-08.v1`, 5 EN / 5 ZH, strictly disjoint from the frozen 32-question `dev` and 8-question `blind` splits) with `repeat >= 3`. Reports record the authoritative full-suite count and SHA-256 seal alongside the selected case IDs and digest, validate both arms' execution completeness and zero execution/stream-storage failures (`execution_valid`) before comparing effectiveness (marking broken runs `incomplete`), and distinguish `subset_trial_passed` (`--cases` smoke runs) from `full_eval_passed` (complete sealed suite).
+
+```bash
+# Offline CI paired gate (zero cost/network, fake FunctionModel, repeat=3)
+uv run python tools/evaluate_assistant.py --paired-eval --offline --repeat 3 --json /tmp/mx15-paired-offline.json
+uv run pytest -p no:cacheprovider hub/api/tests/test_mx15_paired_eval.py
+
+# Real-model paired evaluation on held-out paraphrases (run by merger after configuring provider key)
+uv run python tools/evaluate_assistant.py --paired-eval --bench --provider openai --model <model-id> \
+  --paired-suite mx15 --repeat 3 --max-cost-usd 5.00 --max-requests 400 --max-wall-seconds 900 \
+  --json /tmp/mx15-paired-real.json
+
+# Optional real-model paired evaluation on the full frozen 40-question set (dev + blind)
+uv run python tools/evaluate_assistant.py --paired-eval --bench --provider openai --model <model-id> \
+  --paired-suite all --allow-blind --repeat 3 --max-cost-usd 15.00 --max-requests 1200 --max-wall-seconds 1800 \
+  --json /tmp/mx15-paired-all-real.json
+```

@@ -5,8 +5,11 @@ import { dividendAmount } from "@/lib/dividend-disclosure";
 import earlyClose from "../../tests/fixtures/market-early-close.json";
 import historicalEvents from "../../tests/fixtures/historical-events.json";
 import historicalDividend from "../../tests/fixtures/historical-dividend.json";
-import { verifiedLines } from "./chat-reply";
-import { citationPreview, chatContext, displayTurns, evidenceHref, messageEvidence, observationText, readableDates, sourceLabel, verifiedCitationLine, type Evidence } from "./evidence";
+import { verifiedInterruptedLines, verifiedLines } from "./chat-reply";
+import { citationPreview, chatContext, completedEvidence, displayTurns, evidenceHref, messageEvidence, observationText, readableDates, sourceLabel, verifiedCitationLine, type Evidence } from "./evidence";
+import { beginTurnAttempt, INITIAL_TURN_STORE, settleTurnAttempt } from "./turn-state";
+import { renderToolField } from "./figures";
+import { errorLabel } from "./status-label";
 import type { UIMessage } from "ai";
 
 describe("dates in readings and replies", () => {
@@ -653,5 +656,341 @@ it("binds a saved contribution to its published money window and field", () => {
   expect(Object.fromEntries(new URL(preview!.href!, "http://localhost").searchParams)).toMatchObject({
     view:"money", range:"1M", scope:"isa", moneyFrom:"2026-10-01", moneyTo:"2026-10-30",
     snapshotId:"saved-returns", field:"/data/net_contributions_gbp",
+  });
+});
+
+it("distinguishes the five tool error categories in status citations and error labels", () => {
+  const cases = [
+    ["empty", "unavailable", "No recorded data", "暂无数据", "tool_data_empty"],
+    ["unsupported", "not_applicable", "Not supported for this view", "当前视图不支持", "tool_operation_unsupported"],
+    ["expired", "unavailable", "Selection expired", "所选数据已过期", "tool_selection_expired"],
+    ["integrity", "unavailable", "Data integrity check failed", "数据完整性校验失败", "tool_data_integrity_error"],
+    ["timeout", "unavailable", "Data lookup timed out", "数据读取超时", "tool_timed_out"],
+  ] as const;
+  for (const [category, status, en, zh, code] of cases) {
+    const output = {
+      status,
+      data: null,
+      quality: { issues: [], error_category: category, error_code: code },
+    };
+    expect(renderToolField("read_research_lens", output, "/status", "en", "Europe/London")).toBe(en);
+    expect(renderToolField("read_research_lens", output, "/status", "zh", "Europe/London")).toBe(zh);
+    const labelEn = errorLabel(code, (_zh, english) => english);
+    const labelZh = errorLabel(code, (chinese) => chinese);
+    expect(labelEn).not.toBe("This reading could not be completed.");
+    expect(labelZh).not.toBe("这次解读未能完成。");
+  }
+  expect(
+    renderToolField("read_research_lens", { status: "unavailable", data: null, quality: { issues: [] } }, "/status", "en", "Europe/London"),
+  ).toBe("Data unavailable");
+});
+
+it("keeps internal status receipts for unavailable chart headlines across live turns and history replay", () => {
+  const headlineInput = {
+    args: {
+      ticker: "TEST",
+      date: "2026-02-03",
+      reference: "https://news.example.invalid/story",
+      published_series_id: "0123456789abcdef0123",
+      start: "2026-01-27",
+      end: "2026-02-03",
+    },
+  };
+  const errorCases = [
+    ["expired", "displayed_price_series_mismatch", "tool_selection_expired", "Selection expired", "所选数据已过期"],
+    ["integrity", "artifact_integrity_error", "tool_data_integrity_error", "Data integrity check failed", "数据完整性校验失败"],
+    ["empty", "headline_outside_selected_moment", "tool_data_empty", "No recorded data", "暂无数据"],
+  ] as const;
+
+  for (const [category, reasonCode, errorCode, enLabel, zhLabel] of errorCases) {
+    const output = {
+      status: "unavailable",
+      data: null,
+      snapshot_id: "snap-chart",
+      scope: "public_research",
+      sources: [{ key: "research/technical.json", as_of: "2026-02-03", sha256: "abc123" }],
+      quality: { issues: [], reason_code: reasonCode, error_category: category, error_code: errorCode },
+      evidence_id: "ev_headline_" + category,
+      bound_arguments: { snapshotId: "snap-chart", ticker: "TEST", published_series_id: "0123456789abcdef0123" },
+    };
+    const assistantMsg: UIMessage = {
+      id: "assistant-" + category,
+      role: "assistant",
+      parts: [
+        {
+          type: "dynamic-tool",
+          toolName: "research_headline",
+          toolCallId: "call-" + category,
+          state: "output-available",
+          input: headlineInput,
+          output,
+        },
+        {
+          type: "text",
+          text: "{{/status}} [ev_headline_" + category + "]\n{{insufficient-evidence}} [inference]",
+        },
+      ],
+    };
+
+    const completed = completedEvidence(assistantMsg);
+    expect(completed.size).toBe(1);
+    const entry = completed.get("ev_headline_" + category);
+    expect(entry?.ref.tool).toBe("research_headline");
+    expect(entry?.ref.source).toBe("disclosure");
+    expect(entry?.ref.publisher).toBeUndefined();
+    expect(entry?.ref.arguments?.url).toBeUndefined();
+
+    const zhLines = verifiedLines(assistantMsg, "zh", "Europe/London");
+    expect(zhLines).toHaveLength(2);
+    expect(zhLines[0].text).toBe(zhLabel);
+    const enLines = verifiedLines(assistantMsg, "en", "Europe/London");
+    expect(enLines).toHaveLength(2);
+    expect(enLines[0].text).toBe(enLabel);
+
+    const preview = citationPreview(zhLines[0].evidence!, "zh", "Europe/London");
+    expect(preview).toBeTruthy();
+    expect(preview?.external).toBe(false);
+    expect(preview?.fact).toBe(zhLabel);
+    expect(preview?.href).toBeNull();
+
+    const store = beginTurnAttempt(INITIAL_TURN_STORE, {
+      attemptId: 1,
+      userMessageId: "u-" + category,
+      prompt: "Check chart headline",
+      requestContext: {},
+      turnContext: {},
+      card: null,
+    });
+    const settled = settleTurnAttempt(store, {
+      attemptId: 1,
+      assistantMessage: assistantMsg,
+      isAbort: false,
+      isDisconnect: false,
+      isError: false,
+      sawFinish: true,
+      sawAbort: false,
+      locale: "zh",
+      timeZone: "Europe/London",
+    });
+    expect(settled.announcement?.kind).toBe("completed");
+    expect(settled.store.turns["u-" + category].errorCode).toBeUndefined();
+
+    const userMsg: UIMessage = {
+      id: "u-" + category,
+      role: "user",
+      parts: [{ type: "text", text: "Check chart headline" }],
+    };
+    const replayed = displayTurns([userMsg, assistantMsg])[1];
+    expect(verifiedLines(replayed, "zh", "Europe/London")[0].text).toBe(zhLabel);
+    expect(verifiedInterruptedLines(replayed, "zh", "Europe/London")[0].text).toBe(zhLabel);
+
+    const forgedTitleMsg: UIMessage = {
+      ...assistantMsg,
+      parts: [
+        assistantMsg.parts[0],
+        {
+          type: "text",
+          text: "{{/data/title}} [ev_headline_" + category + "]\n{{insufficient-evidence}} [inference]",
+        },
+      ],
+    };
+    expect(verifiedLines(forgedTitleMsg, "en", "Europe/London")).toEqual([]);
+  }
+
+  const badOkHeadline: UIMessage = {
+    id: "bad-ok",
+    role: "assistant",
+    parts: [
+      {
+        type: "dynamic-tool",
+        toolName: "research_headline",
+        toolCallId: "call-bad",
+        state: "output-available",
+        input: headlineInput,
+        output: {
+          status: "ok",
+          snapshot_id: "snap-chart",
+          evidence_id: "ev_bad_ok",
+          data: { ticker: "TEST", title: "Missing link", publisher: "Wire", url: "javascript:alert(1)", date: "2026-02-03" },
+        },
+      },
+      { type: "text", text: "{{/data/title}} [ev_bad_ok]\n{{insufficient-evidence}} [inference]" },
+    ],
+  };
+  expect(completedEvidence(badOkHeadline).size).toBe(0);
+  expect(verifiedLines(badOkHeadline, "en", "Europe/London")).toEqual([]);
+
+  const expiredIndexHeadline: UIMessage = {
+    id: "expired-index-headline",
+    role: "assistant",
+    parts: [
+      {
+        type: "dynamic-tool",
+        toolName: "research_headline",
+        toolCallId: "call-index-expired",
+        state: "output-available",
+        input: {
+          args: {
+            ticker: "INDEX",
+            index_id: "sp500",
+            date: "2026-02-03",
+            reference: "https://news.example.invalid/index-story",
+            published_series_id: "0123456789abcdef0123",
+            start: "2026-01-27",
+            end: "2026-02-03",
+          },
+        },
+        output: {
+          status: "unavailable",
+          data: null,
+          snapshot_id: "snap-chart",
+          scope: "public_research",
+          quality: {
+            issues: [],
+            reason_code: "displayed_index_series_unavailable",
+            error_category: "expired",
+            error_code: "tool_selection_expired",
+          },
+          evidence_id: "ev_index_headline_expired",
+        },
+      },
+      { type: "text", text: "{{/status}} [ev_index_headline_expired]\n{{insufficient-evidence}} [inference]" },
+    ],
+  };
+  const indexLines = verifiedLines(expiredIndexHeadline, "zh", "Europe/London");
+  expect(indexLines[0].text).toBe("所选数据已过期");
+  const indexPreview = citationPreview(indexLines[0].evidence!, "zh", "Europe/London");
+  expect(indexPreview).toMatchObject({ fact: "所选数据已过期", href: null, external: false });
+
+  const okHeadline: UIMessage = {
+    id: "ok-headline",
+    role: "assistant",
+    parts: [
+      {
+        type: "dynamic-tool",
+        toolName: "research_headline",
+        toolCallId: "call-ok",
+        state: "output-available",
+        input: headlineInput,
+        output: {
+          status: "ok",
+          snapshot_id: "snap-chart",
+          scope: "public_research",
+          evidence_id: "ev_ok_headline",
+          data: {
+            ticker: "TEST",
+            title: "Issuer updates guidance",
+            publisher: "Example Wire",
+            url: "https://news.example.invalid/story",
+            role: "lead",
+            date: "2026-02-03",
+            reference: "https://news.example.invalid/story",
+          },
+          quality: { issues: [] },
+        },
+      },
+      { type: "text", text: "{{/data/title}} [ev_ok_headline]\n{{attribution}} [inference]" },
+    ],
+  };
+  const okLines = verifiedLines(okHeadline, "en", "Europe/London");
+  const okPreview = citationPreview(okLines[0].evidence!, "en", "Europe/London");
+  expect(okPreview?.href).toBeTruthy();
+  const okHref = new URL(okPreview!.href!, "https://workspace.invalid");
+  expect(okHref.pathname).toBe("/research");
+  expect(okHref.searchParams.get("field")).toBe("/data/title");
+  expect(okHref.searchParams.get("evidence")).toBe("research_headline");
+  expect(okHref.searchParams.get("evidenceId")).toBe("ev_ok_headline");
+  expect(okHref.searchParams.get("snapshotId")).toBe("snap-chart");
+});
+
+it("surfaces integrity category and failed sources on partial status receipts while keeping trusted data", () => {
+  const partialIntegrityOutput = {
+    status: "partial",
+    snapshot_id: "snap-integrity",
+    scope: "public_research",
+    evidence_id: "ev_partial_integrity",
+    data: {
+      ticker: "TEST",
+      lens: "fundamentals",
+      items: [{ dataset: "fundamentals", path: "/sector", value: "Technology", as_of: "2026-02-03" }],
+      total_items: 1,
+      next_cursor: null,
+    },
+    quality: {
+      issues: ["artifact_integrity_error"],
+      reason_code: "artifact_integrity_error",
+      error_category: "integrity",
+      error_code: "tool_data_integrity_error",
+      failed_sources: ["financials"],
+    },
+  };
+  expect(renderToolField("read_research_lens", partialIntegrityOutput, "/status", "en", "Europe/London"))
+    .toBe("Limited coverage · Data integrity check failed · Financial statements");
+  expect(renderToolField("read_research_lens", partialIntegrityOutput, "/status", "zh", "Europe/London"))
+    .toBe("覆盖不完整 · 数据完整性校验失败 · 财务报表");
+
+  const unavailableIntegrityOutput = {
+    status: "unavailable",
+    data: null,
+    quality: {
+      issues: ["artifact_integrity_error"],
+      reason_code: "artifact_integrity_error",
+      error_category: "integrity",
+      error_code: "tool_data_integrity_error",
+      failed_sources: ["financials", "coverage"],
+    },
+  };
+  expect(renderToolField("read_research_lens", unavailableIntegrityOutput, "/status", "en", "Europe/London"))
+    .toBe("Data integrity check failed · Financial statements, Research coverage");
+  expect(renderToolField("read_research_lens", unavailableIntegrityOutput, "/status", "zh", "Europe/London"))
+    .toBe("数据完整性校验失败 · 财务报表、研究覆盖索引");
+
+  const normalPartialOutput = {
+    status: "partial",
+    data: partialIntegrityOutput.data,
+    quality: { issues: ["retained_research_row"] },
+  };
+  expect(renderToolField("read_research_lens", normalPartialOutput, "/status", "en", "Europe/London"))
+    .toBe("Limited coverage");
+  expect(renderToolField("read_research_lens", normalPartialOutput, "/status", "zh", "Europe/London"))
+    .toBe("覆盖不完整");
+
+  const assistantMsg: UIMessage = {
+    id: "partial-integrity-turn",
+    role: "assistant",
+    parts: [
+      {
+        type: "dynamic-tool",
+        toolName: "read_research_lens",
+        toolCallId: "call-partial-integrity",
+        state: "output-available",
+        input: { args: { ticker: "TEST", lens: "fundamentals" } },
+        output: partialIntegrityOutput,
+      },
+      {
+        type: "text",
+        text: "{{/data/items/0/value}} [ev_partial_integrity]\n{{/status}} [ev_partial_integrity]",
+      },
+    ],
+  };
+  const zhLines = verifiedLines(assistantMsg, "zh", "Europe/London");
+  expect(zhLines).toHaveLength(2);
+  expect(zhLines[0].text).toContain("Technology");
+  expect(zhLines[0].text).toContain("覆盖不完整");
+  expect(zhLines[1].text).toBe("覆盖不完整 · 数据完整性校验失败 · 财务报表");
+  expect(citationPreview(zhLines[1].evidence!, "zh", "Europe/London")).toMatchObject({
+    fact: "覆盖不完整 · 数据完整性校验失败 · 财务报表",
+    href: null,
+    external: false,
+  });
+
+  const enLines = verifiedLines(assistantMsg, "en", "Europe/London");
+  expect(enLines).toHaveLength(2);
+  expect(enLines[0].text).toContain("Technology");
+  expect(enLines[1].text).toBe("Limited coverage · Data integrity check failed · Financial statements");
+  expect(citationPreview(enLines[1].evidence!, "en", "Europe/London")).toMatchObject({
+    fact: "Limited coverage · Data integrity check failed · Financial statements",
+    href: null,
+    external: false,
   });
 });

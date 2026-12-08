@@ -289,7 +289,7 @@ def test_valuation_preview_uses_the_broker_price_only_for_the_same_listing(
         }
     }
     ledger = ResearchLedger(ArtifactStore(tmp_path), WatchlistStore(tmp_path))
-    ledger._read_optional = lambda _manifest, key: (
+    ledger._read_optional = lambda _manifest, key, **_: (
         broker if key == "account/broker_snapshot_metrics.json" else {}
     )
     lens = _valuation_lens(symbol, unit)

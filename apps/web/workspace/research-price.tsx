@@ -136,7 +136,6 @@ export function PriceHistory({
   const unit = priceData?.currency;
   const priceFigure = (value: unknown, digits = 2) => quoteValue(value, unit, { style: "figure", digits });
   const displayedRange = shown?.range ?? range;
-  useResearchChartWindow(ticker, "technical", displayedRange, priceData?.snapshotId ?? undefined);
   const displayedInterval = shown?.interval ?? interval;
   const updating = Boolean(shown && !current && !query.isError);
   const zoomKey = `tm-research-zoom:${ticker}:${displayedRange}:${displayedInterval}`;
@@ -220,6 +219,11 @@ export function PriceHistory({
   const span = Math.max(0, slotDates.length - 1);
   const low = Math.round(span * visibleZoom.start / 100), high = Math.round(span * visibleZoom.end / 100);
   const seriesId = priceData?.publishedSeriesId || priceData?.observedSeriesId;
+  useResearchChartWindow(ticker, "technical", displayedRange, priceData?.snapshotId ?? undefined, {
+    publishedSeriesId: seriesId ?? undefined,
+    start: slotDates[low]?.slice(0, 10),
+    end: slotDates[high]?.slice(0, 10),
+  });
   const published = current && actualInterval === "1d" && seriesId && eventTrack !== false;
   const moments = useKeyMoments(published ? {ticker: priceData!.ticker, published_series_id: seriesId} : null,
     slotDates[low]?.slice(0, 10), slotDates[high]?.slice(0, 10), priceData?.snapshotId ?? snapshotId);

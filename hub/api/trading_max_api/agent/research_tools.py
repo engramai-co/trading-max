@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from typing import Annotated, Literal
 
 from pydantic import StringConstraints, model_validator
-from trading_max.infrastructure import SnapshotIntegrityError
+from trading_max.infrastructure import ArtifactIntegrityError, SnapshotIntegrityError
 from trading_max.reference.msci_world_sectors import WORLD_INDUSTRY_INDICES
 from trading_max.reference.taxonomy import classification_for_profile
 from trading_max.research.earnings_changes import consensus_estimates
@@ -78,7 +78,10 @@ def sentence_id(sentence: str) -> str:
 def company_profile(ctx: Context, args: SecurityArgs) -> dict:
     """Read the selected company's English business description, numbered sentence by sentence."""
     read = _Read(ctx.deps, "company_profile", args, "public_research")
-    pinned = ctx.deps.selected_listing(args.ticker)
+    try:
+        pinned = ctx.deps.selected_listing(args.ticker)
+    except (ArtifactIntegrityError, SnapshotIntegrityError):
+        return read.integrity("artifact_integrity_error")
     if pinned.venue().conflict:
         return read.missing("listing_unavailable")
     batch = read.read(FUNDAMENTALS) or {}
@@ -201,7 +204,12 @@ def research_position(ctx: Context, args: PositionArgs) -> dict:
             return read.missing()
         try:
             series = deps.price_series(args.ticker, deps.manifest, limit=2000)
-        except (FileNotFoundError, ValueError, SnapshotIntegrityError):
+        except (ArtifactIntegrityError, SnapshotIntegrityError):
+            return read.integrity(
+                "artifact_integrity_error",
+                keys=[key for key in (FUND_PRICES_KEY, TECHNICAL) if read.ref(key) is not None],
+            )
+        except (FileNotFoundError, ValueError):
             return read.missing("published_daily_bars_unavailable")
         if (
             series.published_series_id != args.published_series_id
@@ -336,7 +344,10 @@ def earnings_observations(analyst: dict, today: str) -> dict:
 def research_earnings(ctx: Context, args: SecurityArgs) -> dict:
     """Read the latest reported earnings and consensus EPS or sales for dated fiscal periods."""
     read = _Read(ctx.deps, "research_earnings", args, "public_research")
-    pinned = ctx.deps.selected_listing(args.ticker)
+    try:
+        pinned = ctx.deps.selected_listing(args.ticker)
+    except (ArtifactIntegrityError, SnapshotIntegrityError):
+        return read.integrity("artifact_integrity_error")
     if pinned.venue().conflict:
         return read.missing("listing_calendar_unavailable")
     ticker = pinned.ticker
@@ -419,7 +430,27 @@ def research_headline(ctx: Context, args: HeadlineArgs) -> dict:
     ticker, published = args.ticker, args.date
     if args.published_series_id:
         window = MomentsArgs(**args.model_dump(exclude={"reference"}))
-        selected = moments_data(ctx.deps, window).get("data") or {}
+        moments_result = moments_data(ctx.deps, window)
+        nested_quality = _mapped(moments_result.get("quality"))
+        nested_sources = moments_result.get("sources")
+        nested_status = moments_result.get("status")
+        selected = moments_result.get("data")
+        if nested_status in {"unavailable", "not_applicable"} or not isinstance(selected, dict):
+            outer_status = (
+                nested_status
+                if nested_status in {"unavailable", "not_applicable"}
+                else "unavailable"
+            )
+            envelope = read.result(
+                outer_status,
+                issues=nested_quality.get("issues") or (),
+                reason=nested_quality.get("reason_code") or "headline_outside_selected_moment",
+                error_category=nested_quality.get("error_category"),
+                failed_sources=nested_quality.get("failed_sources") or (),
+            )
+            if isinstance(nested_sources, list) and nested_sources:
+                envelope["sources"] = nested_sources
+            return envelope
         event = next(
             (
                 event
@@ -430,16 +461,37 @@ def research_headline(ctx: Context, args: HeadlineArgs) -> dict:
             None,
         )
         if not event:
+            nested_issues = nested_quality.get("issues") or ()
+            if "artifact_integrity_error" in nested_issues:
+                envelope = read.result(
+                    "unavailable",
+                    reason="artifact_integrity_error",
+                    issues=("artifact_integrity_error",),
+                    error_category="integrity",
+                    failed_sources=nested_quality.get("failed_sources") or (),
+                )
+                if isinstance(nested_sources, list) and nested_sources:
+                    envelope["sources"] = nested_sources
+                return envelope
             return read.missing("headline_outside_selected_moment")
         ticker = selected.get("listing") or selected["ticker"]
         published = event.get("publication_date", args.date)
     if args.published_series_id and not args.index_id:
-        series = ctx.deps.displayed_price_series(args.ticker, args.published_series_id)
+        try:
+            series = ctx.deps.displayed_price_series(args.ticker, args.published_series_id)
+        except (ArtifactIntegrityError, SnapshotIntegrityError):
+            return read.integrity(
+                "artifact_integrity_error",
+                keys=[key for key in (FUND_PRICES_KEY, TECHNICAL) if read.ref(key) is not None],
+            )
         if not series:
             return read.missing("displayed_price_series_mismatch")
         pinned = PinnedListing.from_price_series(args.ticker, series)
     else:
-        pinned = ctx.deps.selected_listing(ticker)
+        try:
+            pinned = ctx.deps.selected_listing(ticker)
+        except (ArtifactIntegrityError, SnapshotIntegrityError):
+            return read.integrity("artifact_integrity_error")
     ticker = pinned.ticker
     stories, keys, _ = moment_stories(read, pinned, _ticker_row(read.read(FINANCIALS), ticker))
     row = next(

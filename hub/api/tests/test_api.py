@@ -508,7 +508,7 @@ def test_research_price_series_is_scoped_and_bounded(
     monkeypatch.setattr(
         ledger,
         "_read_optional",
-        lambda _manifest, key: markers if key == "account/trade_markers.json" else raw,
+        lambda _manifest, key, **_: markers if key == "account/trade_markers.json" else raw,
     )
 
     result = ledger.price_series("be", manifest, limit=2)

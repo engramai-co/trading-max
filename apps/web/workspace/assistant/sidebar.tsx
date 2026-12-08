@@ -419,7 +419,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   const params = useSearchParams();
   const search = params.toString();
   const route = page + "?" + search;
-  const { open, chatReady: ready, pending, model, close, pageCard, handoff, pageContext, researchChartWindows } = useAssistant();
+  const { open, chatReady: ready, pending, model, close, pageCard, handoff, pageContext } = useAssistant();
   const phone = useBreakpoint("phone");
   const openRecord = useAssistantRecordNavigation();
   const [draft, setDraft] = useState(initial.draft);
@@ -841,11 +841,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       t("本期的主要变动是什么？", "What moved most this period?"),
     ],
   };
-  const chart = page === "research" && (pageContext?.lens === "overview" || pageContext?.lens === "technical")
-    ? researchChartWindows[pageContext.lens] : undefined;
   const selection = pageContext?.page === page ? pageContext : undefined;
-  const displayedSelection = chart && selection && !selection.observation && chart.identity === selection.ticker
-    ? { ...selection, range: chart.range, snapshotId: chart.snapshotId ?? selection.snapshotId } : selection;
   const evidence = params.get("evidence");
   const marketCitation = Boolean(params.get("snapshotId")) && (evidence === "market_sector" || evidence === "global_map");
   const usePageForComposer = !handoffBinding && !editedOrigin && (
@@ -853,8 +849,8 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     (page === "sectors" && !marketCitation) ||
     (card.role === "habits" && selection?.observation?.kind === "decision")
   );
-  const openingTarget = editedOrigin ?? resolveTurnTarget(card, page, search, timeZone, displayedSelection);
-  const resolved = usePageForComposer ? resolveTurnTarget(null, page, search, timeZone, displayedSelection) : openingTarget;
+  const openingTarget = editedOrigin ?? resolveTurnTarget(card, page, search, timeZone, selection);
+  const resolved = usePageForComposer ? resolveTurnTarget(null, page, search, timeZone, selection) : openingTarget;
   const composerContextLabel = formatTurnContext(resolved.turnContext, locale, timeZone) || scopeLabel;
   const readingPending = !editedOrigin && Boolean(card.pendingBinding);
   const sendingBlocked = !ready || pending || (!usePageForComposer && readingPending);

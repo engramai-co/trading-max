@@ -75,6 +75,9 @@ class EventSource(BaseModel):
 class EventQuality(BaseModel):
     issues: list[str]
     reason_code: str | None = None
+    error_category: Literal["empty", "unsupported", "expired", "integrity", "timeout"] | None = None
+    error_code: str | None = None
+    failed_sources: list[str] | None = None
 
 
 class UpcomingReading(BaseModel):

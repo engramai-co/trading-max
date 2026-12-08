@@ -168,11 +168,16 @@ def test_isa_attribution_reads_its_own_ledger_from_a_retained_publication(public
         return raw(run_id, key)
 
     monkeypatch.setattr(store, "read_text", missing_invest)
-    assert _call(deps, selected_money, args) == expected
+    next_turn = replace(
+        AssistantDepsFactory(store).for_run(), manifest=manifest, captured_at=STALE_NOW
+    )
+    assert _call(next_turn, selected_money, args) == expected
     assert (
-        _call(deps, tools.period_performance, tools.PeriodArgs(scope="broker_total", range="ALL"))[
-            "status"
-        ]
+        _call(
+            next_turn,
+            tools.period_performance,
+            tools.PeriodArgs(scope="broker_total", range="ALL"),
+        )["status"]
         == "unavailable"
     )
 

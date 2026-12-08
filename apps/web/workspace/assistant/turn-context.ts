@@ -29,6 +29,8 @@ export type TurnContext = {
   scope?: string;
   range?: string;
   ticker?: string;
+  listing?: string;
+  publishedSeriesId?: string;
   lens?: string;
   benchmark?: string;
   start?: string;
@@ -195,6 +197,10 @@ function normalizeTurnContext(raw: unknown): TurnContext | null {
   if (VALID_RANGES.has(range)) ctx.range = range;
   const ticker = str(source.ticker);
   if (ticker && /^[A-Z0-9^=._-]{1,32}$/i.test(ticker)) ctx.ticker = ticker.toUpperCase();
+  const listing = str(source.listing);
+  if (listing && /^[A-Za-z0-9]{1,12}:[A-Za-z0-9^=._-]{1,32}$/.test(listing)) ctx.listing = listing.toUpperCase();
+  const publishedSeriesId = str(source.publishedSeriesId);
+  if (publishedSeriesId && /^[0-9a-f]{20}$/.test(publishedSeriesId)) ctx.publishedSeriesId = publishedSeriesId;
   const lens = str(source.lens);
   if (Object.hasOwn(LENS_LABELS, lens)) ctx.lens = lens;
   const benchmark = str(source.benchmark);
@@ -323,12 +329,15 @@ export function formatTurnContext(
   }
   const date = selected?.date ?? selected?.decision_date ?? ctx.observation?.instant
     ?? (ctx.observation?.end ? undefined : ctx.observation?.date);
-  const start = selected?.start ?? ctx.start ?? ctx.observation?.date;
-  const end = selected?.end ?? ctx.end ?? ctx.observation?.end;
+  const explicitStart = selected?.start ?? ctx.observation?.date;
+  const explicitEnd = selected?.end ?? ctx.observation?.end;
+  const start = explicitStart ?? ctx.start;
+  const end = explicitEnd ?? ctx.end;
+  const preferRange = ctx.page === "research" && Boolean(ctx.range) && !(explicitStart && explicitEnd);
   const horizon = selected?.horizon ?? ctx.horizon;
   if (date) {
     push(readableDates(date, locale, timeZone, now));
-  } else if (start && end) {
+  } else if (!preferRange && start && end) {
     const span = start === end ? start : `${start} – ${end}`;
     push(readableDates(span, locale, timeZone, now));
   } else if (ctx.range) {

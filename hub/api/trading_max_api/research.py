@@ -6,6 +6,7 @@ import threading
 from collections import defaultdict
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -20,6 +21,7 @@ from trading_max.reference.quote_units import major_quote_unit
 from trading_max.reference.security_master import SecurityDescriptor
 from trading_max.reference.venues import venue_mic
 from trading_max.research.calendar import session_schedule
+from trading_max.research.coverage import COVERAGE_INDEX_VERSION
 from trading_max.research.facts import (
     DatasetClock,
     QuoteSnapshot,
@@ -622,6 +624,29 @@ def _enrich_fundamentals(
     return enriched
 
 
+@dataclass(frozen=True, slots=True)
+class _BoundListingPinner:
+    ledger: ResearchLedger
+    exchanges: dict[str, tuple[VenueClaim, ...]]
+    supports_light_listing: bool = True
+
+    def __call__(
+        self,
+        ticker: str,
+        manifest: SnapshotManifest,
+        *,
+        light: bool = False,
+        store: Any = None,
+    ) -> PinnedListing:
+        return self.ledger.pin_listing(
+            ticker,
+            manifest,
+            exchanges=self.exchanges,
+            light=light,
+            store=store,
+        )
+
+
 class ResearchLedger:
     def __init__(
         self,
@@ -683,9 +708,14 @@ class ResearchLedger:
         self,
         manifest: SnapshotManifest,
         key: str,
+        *,
+        store: Any = None,
     ) -> JsonObject:
+        if manifest.artifacts and _artifact(manifest, key) is None:
+            return {}
+        reader = store if store is not None else self.store
         try:
-            return self.store.read_json(manifest.run_id, key)
+            return reader.read_json(manifest.run_id, key)
         except FileNotFoundError:
             return {}
 
@@ -696,6 +726,7 @@ class ResearchLedger:
         parser: Callable[[JsonObject], list[JsonObject]],
         *,
         fallback_key: str | None = None,
+        store: Any = None,
     ) -> list[JsonObject]:
         """Parse an artifact once per content hash.
 
@@ -713,10 +744,12 @@ class ResearchLedger:
             cached = (
                 self._row_cache.get_or_compute(
                     cache_key,
-                    lambda candidate=candidate: parser(self._read_optional(manifest, candidate)),
+                    lambda candidate=candidate: parser(
+                        self._read_optional(manifest, candidate, store=store)
+                    ),
                 )
                 if cache_key is not None
-                else parser(self._read_optional(manifest, candidate))
+                else parser(self._read_optional(manifest, candidate, store=store))
             )
             if cached:
                 return cached
@@ -1269,6 +1302,18 @@ class ResearchLedger:
         return listed
 
     def _held_funds(self, manifest: SnapshotManifest) -> dict[FundListingIdentity, dict[str, dict]]:
+        if manifest.artifacts and not any(
+            _artifact(manifest, key)
+            for key in (
+                SECURITY_MASTER_KEY,
+                BROKER_KEY,
+                LIVE_BROKER_KEY,
+                LOOKTHROUGH_KEY,
+                ETF_SUMMARY_KEY,
+            )
+        ):
+            return {}
+
         def load():
             raw = (
                 self._read_optional(manifest, SECURITY_MASTER_KEY)
@@ -2639,24 +2684,105 @@ class ResearchLedger:
                 return series
         raise FileNotFoundError("cited chart unavailable")
 
-    def pin_listing(self, ticker, manifest, *, exchanges=None) -> PinnedListing:
+    def _light_listing_sources(
+        self, manifest: SnapshotManifest, *, store: Any = None
+    ) -> (
+        tuple[
+            list[JsonObject], list[JsonObject], list[JsonObject], list[JsonObject], list[JsonObject]
+        ]
+        | None
+    ):
+        if _artifact(manifest, "research/coverage.json") is None:
+            return None
+        coverage = self._read_optional(manifest, "research/coverage.json", store=store)
+        if not isinstance(coverage, dict) or coverage.get("indexVersion") != COVERAGE_INDEX_VERSION:
+            return None
+        rows = coverage.get("rows")
+        if not isinstance(rows, list):
+            return None
+        by_ticker = {
+            str(row.get("ticker") or "").upper(): row
+            for row in rows
+            if isinstance(row, dict) and row.get("ticker")
+        }
+        sources = coverage.get("listingSources")
+        listing_sources = sources if isinstance(sources, dict) else {}
+        tech_order = listing_sources.get("technicalOrder")
+        ordered_tech_symbols = (
+            [str(sym).upper() for sym in tech_order if isinstance(sym, str)]
+            if isinstance(tech_order, list)
+            else list(by_ticker)
+        )
+        tech_rows: list[JsonObject] = []
+        for sym in ordered_tech_symbols:
+            venues = (by_ticker.get(sym) or {}).get("datasetVenues")
+            stub = venues.get("technical") if isinstance(venues, dict) else None
+            if isinstance(stub, dict):
+                tech_rows.append(stub)
+        fundamentals: list[JsonObject] = []
+        for row in by_ticker.values():
+            venues = row.get("datasetVenues")
+            stub = venues.get("fundamentals") if isinstance(venues, dict) else None
+            if isinstance(stub, dict):
+                fundamentals.append(stub)
+        raw_markets = listing_sources.get("market")
+        markets: list[JsonObject] = [
+            {**stub, "_venue_claims": row_claims(stub.get("ticker"), stub)}
+            for stub in (raw_markets if isinstance(raw_markets, list) else ())
+            if isinstance(stub, dict) and stub.get("ticker")
+        ]
+        if not markets and _artifact(manifest, LEGACY_MARKET_KEY) is not None:
+            markets = self._cached_rows(
+                manifest, LEGACY_MARKET_KEY, _market_rows_with_claims, store=store
+            )
+        fund_dir = [
+            stub
+            for stub in (listing_sources.get("fundPriceDirectory") or ())
+            if isinstance(stub, dict)
+        ]
+        fund_full = [
+            stub for stub in (listing_sources.get("fundPrices") or ()) if isinstance(stub, dict)
+        ]
+        return tech_rows, fundamentals, markets, [*fund_dir, *fund_full], fund_full
+
+    def pin_listing(
+        self,
+        ticker,
+        manifest,
+        *,
+        exchanges=None,
+        light: bool = False,
+        store: Any = None,
+    ) -> PinnedListing:
         """Select the chart row once, retaining its original symbol and all venue claims."""
         requested = ticker.strip().upper()
         if exchanges is None:
             exchanges = self.watchlist.listing_exchanges()
         listing = self.held_fund(requested, manifest, exchanges)
         route = listing.ticker if listing else self._route_ticker(requested, exchanges)
-        technicals = self._published_technicals(manifest)
-        fundamentals = self._cached_rows(manifest, "research/fundamentals.json", _fundamentals_rows)
-        markets = self._cached_rows(
-            manifest, CURRENT_MARKET_KEY, _market_rows_with_claims, fallback_key=LEGACY_MARKET_KEY
-        )
-        fund_rows = [
-            row
-            for key in (FUND_PRICE_DIRECTORY_KEY, FUND_PRICES_KEY)
-            if _artifact(manifest, key)
-            for row in self._cached_rows(manifest, key, _fundamentals_rows)
-        ]
+        light_sources = self._light_listing_sources(manifest, store=store) if light else None
+        used_light = light_sources is not None
+        if light_sources is not None:
+            tech_rows, fundamentals, markets, fund_rows, light_fund_prices = light_sources
+        else:
+            technicals = self._published_technicals(manifest)
+            tech_rows = technicals.get("rows") or []
+            fundamentals = self._cached_rows(
+                manifest, "research/fundamentals.json", _fundamentals_rows
+            )
+            markets = self._cached_rows(
+                manifest,
+                CURRENT_MARKET_KEY,
+                _market_rows_with_claims,
+                fallback_key=LEGACY_MARKET_KEY,
+            )
+            fund_rows = [
+                row
+                for key in (FUND_PRICE_DIRECTORY_KEY, FUND_PRICES_KEY)
+                if _artifact(manifest, key)
+                for row in self._cached_rows(manifest, key, _fundamentals_rows)
+            ]
+            light_fund_prices = []
 
         def evidence_for(symbol):
             claims = []
@@ -2666,7 +2792,7 @@ class ResearchLedger:
             if unit:
                 units.append(unit)
             for row in (
-                exact_row(technicals.get("rows") or [], symbol),
+                exact_row(tech_rows, symbol),
                 fundamental,
                 *(row for row in fund_rows if row.get("ticker") == symbol),
             ):
@@ -2687,15 +2813,14 @@ class ResearchLedger:
 
         if route != requested:
             exact_claims, _ = evidence_for(requested)
-            rows = technicals.get("rows") or []
-            exact = exact_row(rows, requested) or {}
+            exact = exact_row(tech_rows, requested) or {}
             provider_symbol = (
                 (exact.get("provider_venue") or exact.get("providerVenue") or {}).get("symbol")
                 or exact.get("symbol")
                 or exact.get("yf_ticker")
                 or exact.get("yfTicker")
             )
-            separate_bars = "." not in requested and provider_symbol and exact_row(rows, route)
+            separate_bars = "." not in requested and provider_symbol and exact_row(tech_rows, route)
             exact_venue = resolve_venue(requested, *exact_claims, *exchanges.get(requested, ()))
             if (separate_bars and exact_venue.venues != {"XLON"}) or resolve_venue(
                 requested,
@@ -2705,8 +2830,22 @@ class ResearchLedger:
             ).conflict:
                 route, listing = requested, None
         reference = us_fund(route)
-        technical = _find(technicals.get("rows") or [], route)
-        fund_price = self._fund_price(manifest, route, listing, with_points=True)
+        technical = _find(tech_rows, route)
+        if used_light:
+            fund_price = next(
+                (
+                    row
+                    for row in light_fund_prices
+                    if row.get("ticker") == route
+                    and (
+                        listing is None
+                        or (row.get("isin"), row.get("mic")) == (listing.isin, listing.mic)
+                    )
+                ),
+                None,
+            )
+        else:
+            fund_price = self._fund_price(manifest, route, listing, with_points=True)
         source = fund_price or (None if listing or reference else technical)
         published = str((source or {}).get("ticker") or route).upper()
         aliases = {route} if route != requested else set()
@@ -2740,7 +2879,7 @@ class ResearchLedger:
             tuple(claims),
             tuple(sorted(aliases)),
             listing,
-            source,
+            None if used_light else source,
             bool(fund_price),
             (source or {}).get("currency")
             or (
@@ -2753,9 +2892,7 @@ class ResearchLedger:
     def bind_price_series(self):
         """Freeze the chart and event routing together before a snapshot-bound run."""
         exchanges = self.watchlist.listing_exchanges()
-        return partial(self.price_series, exchanges=exchanges), partial(
-            self.pin_listing, exchanges=exchanges
-        )
+        return partial(self.price_series, exchanges=exchanges), _BoundListingPinner(self, exchanges)
 
     def price_series(self, ticker, manifest, *, limit=504, exchanges=None, pinned=None):
         pinned = pinned or self.pin_listing(ticker, manifest, exchanges=exchanges)

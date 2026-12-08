@@ -33,7 +33,12 @@ export function PricePreview({ ticker, query, summary, pending = false }: {
   const points = inRange(query.data?.points ?? [], range).filter((p) => Number.isFinite(p.close));
   const latest = points.at(-1);
   const snapshotId = latest ? query.data?.snapshotId : undefined;
-  useResearchChartWindow(ticker, "overview", snapshotId ? range : "", snapshotId ?? undefined);
+  const seriesId = query.data?.publishedSeriesId || query.data?.observedSeriesId;
+  useResearchChartWindow(ticker, "overview", snapshotId ? range : "", snapshotId ?? undefined, {
+    publishedSeriesId: seriesId ?? undefined,
+    start: points[0]?.date.slice(0, 10),
+    end: latest?.date.slice(0, 10),
+  });
   const code = query.data?.currency ?? "";
   const bars = candleValues(points);
   const candles = bars.some((bar) => bar[0] != null);
