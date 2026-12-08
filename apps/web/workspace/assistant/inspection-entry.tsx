@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { Suspense } from "react";
 import { useOptionalAssistant } from "./context";
 import type { InspectionProps } from "./inspection";
 
@@ -10,5 +11,9 @@ const Reading = dynamic(() =>
 
 export function PageInspection(props: InspectionProps) {
   const ready = useOptionalAssistant()?.ready ?? false;
-  return ready ? <Reading {...props} /> : null;
+  return ready ? (
+    <Suspense fallback={null}>
+      <Reading {...props} />
+    </Suspense>
+  ) : null;
 }

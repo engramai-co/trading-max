@@ -230,7 +230,13 @@ export function displayTurns(messages: UIMessage[]) {
   for (const message of messages) {
     const previous = turns.at(-1);
     if (previous?.role === "assistant" && message.role === "assistant") {
-      previous.parts = [...previous.parts, ...message.parts];
+      const needsStepBoundary =
+        previous.parts.length > 0 &&
+        message.parts.length > 0 &&
+        message.parts[0]?.type !== "step-start";
+      previous.parts = needsStepBoundary
+        ? [...previous.parts, { type: "step-start" }, ...message.parts]
+        : [...previous.parts, ...message.parts];
     } else {
       turns.push({ ...message });
     }

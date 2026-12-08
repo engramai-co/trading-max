@@ -18,7 +18,10 @@ export const assistantTranscriptClass = [
 export const assistantStepListClass = [
   "mx-assistant-step-list my-2 grid list-none gap-mx-xs py-0 pr-0 pl-1",
   "[&_li]:flex [&_li]:items-center [&_li]:justify-between [&_li]:gap-2",
-  "[&_li>span:first-of-type]:flex-1 [&_li>svg]:flex-none",
-  "[&_small]:block [&_small]:text-[12px]/[inherit] [&_small]:text-muted-foreground",
+  "[&_li>svg]:flex-none",
+  "[&_small]:block [&_small]:text-[0.75rem]/[inherit] [&_small]:text-muted-foreground",
 ].join(" ");
-export const assistantStepStatusClass = "mx-assistant-step-status shrink-0 text-[12px]/[inherit]";
+export const assistantStepStatusClass = "mx-assistant-step-status shrink-0 text-[0.75rem]/[inherit]";
+export const assistantStatusClass = "mx-assistant-status flex min-h-6 items-center gap-2 rounded-md text-[0.8125rem]/[1.25rem] text-muted-foreground";
+export const assistantAnswerClass = "mx-assistant-answer";
+export const assistantTurnBodyClass = "mx-assistant-turn-body flow-root";

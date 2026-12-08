@@ -7,6 +7,7 @@ import { CopyButton } from "@/components/ui/copy-button";
 import { formatDateTime } from "@/ui/formatters";
 import type { components } from "@/lib/api-schema";
 import { useBreakpoint } from "@/lib/hooks";
+import { cn } from "@/lib/utils";
 import { WorkspaceAlertDialog } from "../overlay";
 import { AssistantRuntimeProvider, AuiConfig, ThreadPrimitive, Tools } from "@assistant-ui/react";
 import { useAISDKRuntime } from "@assistant-ui/react-ai-sdk";
@@ -16,28 +17,48 @@ import { DefaultChatTransport, isToolUIPart, lastAssistantMessageIsCompleteWithA
 import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDown, ArrowUp, ChartNoAxesCombined, ChevronDown, ChevronRight,
-  ChevronLeft, History as HistoryIcon, PanelRightClose, Pencil, RotateCw, Square, SquarePen, Trash, X,
+  ChevronLeft, Circle, History as HistoryIcon, PanelRightClose, Pencil, RotateCw, Square, SquarePen, Trash, X,
 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChainOfThoughtStep } from "@/components/ai-elements/chain-of-thought";
+import { Loader } from "@/components/ai-elements/loader";
+import { Shimmer } from "@/components/ai-elements/shimmer";
 import { useLocale } from "@/components/locale-provider";
 import { ASSISTANT_NAME, conversationsErasedEvent } from "../assistant-settings";
-import { ApiError, api, number, object, readApi } from "../data";
-import { StatusMessage, useCopy } from "../foundation";
+import { ApiError, api, number, object, readApi, str } from "../data";
+import { useCopy } from "../foundation";
 import { isImeComposing } from "../shortcut-platform";
 import { CardTitle, EvidenceLink, ReadingLines } from "./cards";
 import { useAssistant, type RoleCard } from "./context";
-import { focusAssistantControl } from "./focus";
+import {
+  captureReadingAnchor,
+  focusAssistantControl,
+  handoffCompletedStatusFocus,
+  handoffRetryFocus,
+  restoreReadingAnchor,
+  type ReadingAnchorSnapshot,
+} from "./focus";
 import { replyText, verifiedInterruptedLines, verifiedLines } from "./chat-reply";
 import { citationPreview, readableDates, sourceLabel } from "./evidence";
 import { phoneRecordHref, useAssistantRecordNavigation } from "./citation";
 import Link from "../link";
+import { AssistantStatusAnnouncer } from "./status-announcer";
 import {
   extractTurnContext,
   formatTurnContext,
   resolveTurnTarget,
   type TurnContext,
 } from "./turn-context";
+import {
+  advanceServerVerifyingChunk,
+  hasVerifiableAnswerProgress,
+  INITIAL_SERVER_VERIFYING_STEP,
+  resolveTurnPhase,
+  selectLiveAnnouncementSignal,
+  type AnnouncementSignal,
+  type ServerVerifyingStepState,
+} from "./turn-phase";
 import {
   INITIAL_TURN_STORE,
   assistantMessageForUserTurn,
@@ -55,12 +76,14 @@ import {
   type TurnStore,
 } from "./turn-state";
 import { extractWorkSteps, stepStatusLabel, type WorkStep } from "./work-steps";
-import { ChatWorkSteps, workToolkit } from "./tool-ui";
+import { ChatWorkSteps, WorkStepIcon, workToolkit } from "./tool-ui";
 import { HoldingsPicker } from "./holdings-picker";
 import { PriceRecord } from "./price-record";
 import { readingSourceClass } from "./reading-classes";
 import {
-  assistantHeadingClass, assistantSparkClass, assistantStepListClass, assistantStepStatusClass, assistantThreadClass, assistantTranscriptClass,
+  assistantAnswerClass, assistantHeadingClass, assistantSparkClass, assistantStatusClass,
+  assistantStepListClass, assistantStepStatusClass, assistantThreadClass, assistantTranscriptClass,
+  assistantTurnBodyClass,
 } from "./sidebar-classes";
 
 const questionClass = [
@@ -84,12 +107,16 @@ const editActionClass = [
   "mx-assistant-edit absolute! [inset-block-start:0] end-[calc(100%+3px)] opacity-0",
   "enabled:focus-visible:opacity-100 pointer-coarse:enabled:opacity-100 [.mx-turn-user:hover_&:enabled]:opacity-100",
 ].join(" ");
-const retryActionClass = "appearance-none rounded-(--radius-control) border border-solid border-border bg-muted px-3 py-[7px]";
-const assistantTurnClass = [
-  "mx-assistant-turn mx-turn-assistant mt-[5px] [&_.mx-reading-source]:[font-size:13px]",
-  "[&_.mx-reading-line]:mb-4 [&_.mx-reading-line]:p-0 [&_.mx-reading-line]:text-[14px]/[22px] [&_.mx-reading-line]:text-foreground",
+const retryActionClass = [
+  "appearance-none rounded-(--radius-control) border border-solid border-border bg-muted px-3 py-[7px]",
+  "motion-safe:transition-[background-color,transform] motion-safe:duration-150 motion-safe:ease-[cubic-bezier(0.23,1,0.32,1)]",
+  "motion-safe:enabled:active:scale-[0.97] [@media(hover:hover)_and_(pointer:fine)]:enabled:hover:bg-(--ghost-hover)",
 ].join(" ");
-const noteClass = "mx-assistant-note text-[13px]/[inherit] text-muted-foreground";
+const assistantTurnClass = [
+  "mx-assistant-turn mx-turn-assistant mt-[5px] [&_.mx-reading-source]:[font-size:0.8125rem]",
+  "[&_.mx-reading-line]:mb-4 [&_.mx-reading-line]:p-0 [&_.mx-reading-line]:text-[0.875rem]/[1.375rem] [&_.mx-reading-line]:text-foreground",
+].join(" ");
+const noteClass = "mx-assistant-note text-[0.8125rem]/[inherit] text-muted-foreground";
 
 function makeConversationId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -108,6 +135,7 @@ type AttemptState = {
   startedAt?: number;
   requestContext: Record<string, unknown>;
   toolStarts: Map<string, number>;
+  verifyingStep: ServerVerifyingStepState;
 };
 
 function attemptDuration(attempt: AttemptState) {
@@ -121,7 +149,11 @@ function needsApproval(message: UIMessage | null | undefined) {
 class TurnTrackingTransport extends DefaultChatTransport<UIMessage> {
   private attempt: AttemptState | null = null;
 
-  constructor(private readonly onToolElapsed: (userId: string, callId: string, elapsedMs: number) => void) {
+  constructor(
+    private readonly onToolElapsed: (userId: string, callId: string, elapsedMs: number) => void,
+    private readonly onToolFailed: (userId: string, callId: string) => void,
+    private readonly onServerVerifyingChange: (userId: string, verifying: boolean) => void,
+  ) {
     super({
       api: "/api/backend/assistant/chat?format=references",
       prepareSendMessagesRequest: ({ id, messages, body }) => ({
@@ -148,15 +180,23 @@ class TurnTrackingTransport extends DefaultChatTransport<UIMessage> {
   }
 
   resumeAttempt(attempt: AttemptState) {
+    this.onServerVerifyingChange(attempt.userMessageId, false);
     this.attempt = {
       ...attempt, sawFinish: false, sawAbort: false, errorCode: undefined, httpStatus: undefined,
       startedAt: attempt.startedAt ?? performance.now(),
       requestContext: attempt.snapshotId ? { ...attempt.requestContext, snapshotId: attempt.snapshotId } : attempt.requestContext,
+      verifyingStep: INITIAL_SERVER_VERIFYING_STEP,
     };
   }
 
-  startAttempt(attempt: Omit<AttemptState, "startedAt" | "toolStarts">) {
-    this.attempt = { ...attempt, startedAt: performance.now(), toolStarts: new Map() };
+  startAttempt(attempt: Omit<AttemptState, "startedAt" | "toolStarts" | "verifyingStep">) {
+    this.onServerVerifyingChange(attempt.userMessageId, false);
+    this.attempt = {
+      ...attempt,
+      startedAt: performance.now(),
+      toolStarts: new Map(),
+      verifyingStep: INITIAL_SERVER_VERIFYING_STEP,
+    };
   }
 
   recordError(message: string) {
@@ -168,12 +208,18 @@ class TurnTrackingTransport extends DefaultChatTransport<UIMessage> {
     const attempt = this.attempt;
     if (!attempt || attempt.stopped) return null;
     attempt.stopped = true;
+    attempt.verifyingStep = INITIAL_SERVER_VERIFYING_STEP;
+    this.onServerVerifyingChange(attempt.userMessageId, false);
     return attempt;
   }
 
   finishAttempt() {
     const attempt = this.attempt;
     this.attempt = null;
+    if (attempt) {
+      attempt.verifyingStep = INITIAL_SERVER_VERIFYING_STEP;
+      this.onServerVerifyingChange(attempt.userMessageId, false);
+    }
     return attempt?.stopped ? null : attempt;
   }
 
@@ -188,16 +234,32 @@ class TurnTrackingTransport extends DefaultChatTransport<UIMessage> {
       throw new DOMException("Aborted", "AbortError");
     }
     const onToolElapsed = this.onToolElapsed;
+    const onToolFailed = this.onToolFailed;
+    const onServerVerifyingChange = this.onServerVerifyingChange;
     return stream.pipeThrough(
       new TransformStream<UIMessageChunk, UIMessageChunk>({
         transform(chunk, controller) {
           if (attempt.stopped || options.abortSignal?.aborted) return;
+          const prevVerifying = attempt.verifyingStep.verifying;
+          attempt.verifyingStep = advanceServerVerifyingChunk(attempt.verifyingStep, chunk);
+          if (attempt.verifyingStep.verifying !== prevVerifying) {
+            onServerVerifyingChange(attempt.userMessageId, attempt.verifyingStep.verifying);
+          }
           if (chunk.type === "finish") attempt.sawFinish = true;
           else if (chunk.type === "abort") attempt.sawAbort = true;
           else if (chunk.type === "tool-input-start" || chunk.type === "tool-input-available") {
             if (!attempt.toolStarts.has(chunk.toolCallId)) attempt.toolStarts.set(chunk.toolCallId, performance.now());
           } else if ((chunk.type === "tool-output-available" && !chunk.preliminary) ||
               chunk.type === "tool-output-error" || chunk.type === "tool-output-denied" || chunk.type === "tool-input-error") {
+            const outputStatus =
+              chunk.type === "tool-output-available" ? str(object(chunk.output).status) : "";
+            if (
+              chunk.type === "tool-output-error" ||
+              chunk.type === "tool-input-error" ||
+              outputStatus === "error"
+            ) {
+              onToolFailed(attempt.userMessageId, chunk.toolCallId);
+            }
             const start = attempt.toolStarts.get(chunk.toolCallId);
             if (start !== undefined) {
               attempt.toolStarts.delete(chunk.toolCallId);
@@ -236,7 +298,15 @@ const VerifiedLines = memo(function VerifiedLines({ lines, showRecord = false }:
     return <Fragment key={i}>
       <p className="mx-reading-line">
         <AnswerText text={text.slice(0, joinedAt)} move={line.move} />
-        <span className="mx-assistant-source-tail whitespace-nowrap"><AnswerText text={text.slice(joinedAt)} move={line.move} />{"\u00a0"}{source}</span>
+        <span className="mx-assistant-source-tail inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-1 [&_.mx-reading-source]:ms-0 [&_.mx-reading-source]:min-w-0 [&_.mx-reading-source]:max-w-full [&_.mx-reading-source]:text-start [&_.mx-reading-source]:whitespace-normal [&_.mx-reading-source]:wrap-anywhere">
+          {joinedAt < text.length && (
+            <span className="min-w-0 max-w-full">
+              <AnswerText text={text.slice(joinedAt)} move={line.move} />
+            </span>
+          )}
+          {" "}
+          {source}
+        </span>
       </p>
       {showRecord && i === 0 && line.evidence?.source === "market" &&
         <PriceRecord evidence={line.evidence} text={text} />}
@@ -266,11 +336,22 @@ function WorkStepItems({ steps, durations }: { steps: WorkStep[]; durations?: Re
     <ol className={assistantStepListClass} role="list">
       {steps.map(step => {
         const duration = durations?.get(step.id);
-        return <li key={step.id} data-step-status={step.status}>
-          <span>{step.label}{step.detail && <small>{step.detail}</small>}</span>
-          <span className={assistantStepStatusClass}>{stepStatusLabel(step.status, locale)}
-            {duration !== undefined && " · " + number(duration / 1000, 1) + t(" 秒", " s")}</span>
-        </li>;
+        return (
+          <ChainOfThoughtStep
+            as="li"
+            key={step.id}
+            status={step.status}
+            icon={<WorkStepIcon status={step.status} />}
+            label={step.label}
+            description={step.detail || undefined}
+            meta={
+              <span className={assistantStepStatusClass}>
+                {stepStatusLabel(step.status, locale)}
+                {duration !== undefined && " · " + number(duration / 1000, 1) + t(" 秒", " s")}
+              </span>
+            }
+          />
+        );
       })}
     </ol>
   );
@@ -283,7 +364,7 @@ function WorkStepsDisclosure({ steps, seconds, durations, children }: {
   if (!steps.length) return null;
   const sources = [...new Set(steps.map(step => step.source).filter(Boolean))];
   return (
-    <Disclosure className="mx-assistant-steps mb-[9px] text-[13px]/[inherit] text-muted-foreground [&[open]_summary_svg]:[transform:rotate(90deg)]">
+    <Disclosure className="mx-assistant-steps mb-[9px] text-[0.8125rem]/[inherit] text-muted-foreground motion-safe:[&_summary_svg]:transition-transform motion-safe:[&_summary_svg]:duration-150 motion-safe:[&_summary_svg]:ease-[cubic-bezier(0.23,1,0.32,1)] [&[open]_summary_svg]:[transform:rotate(90deg)]">
       <summary className="relative -my-[8px] flex min-h-[40px] w-fit list-none items-center gap-1 font-normal text-muted-foreground before:content-none hover:text-link pointer-coarse:my-0 pointer-coarse:min-h-[44px]" tabIndex={0}><ChevronRight size={16} aria-hidden="true" />{
         [t("工作过程", "Work steps"), sources.join(t("、", ", ")), seconds === undefined ? "" : seconds + t(" 秒", " s")].filter(Boolean).join(" · ")
       }</summary>
@@ -299,7 +380,8 @@ function readingSelectionKey(card: RoleCard) {
 type EditedOrigin = Pick<TurnRecord, "requestContext" | "turnContext" | "card">;
 type HandoffBinding = { card: RoleCard; sentFrom?: string; selectionAtSend?: string };
 type ToolDurations = Map<string, ReadonlyMap<string, number>>;
-type ConversationVersion = { messages: UIMessage[]; store: TurnStore; elapsed: Record<string, number>; toolDurations: ToolDurations };
+type FailedToolCalls = Map<string, ReadonlySet<string>>;
+type ConversationVersion = { messages: UIMessage[]; store: TurnStore; elapsed: Record<string, number>; toolDurations: ToolDurations; failedToolCalls: FailedToolCalls };
 type Branches = { userId: string; versions: ConversationVersion[]; selected: number; live?: ConversationVersion };
 type ParkedDraft = { text: string; card: HandoffBinding | null; origin: EditedOrigin | null };
 type RetainedThread = ConversationVersion & {
@@ -308,7 +390,7 @@ type RetainedThread = ConversationVersion & {
 };
 
 function newThread(id: string, sequence: number, messages: UIMessage[] = []): RetainedThread {
-  return { id, sequence, messages, draft: "", bound: null, origin: null, store: INITIAL_TURN_STORE, elapsed: {}, toolDurations: new Map(), branches: null };
+  return { id, sequence, messages, draft: "", bound: null, origin: null, store: INITIAL_TURN_STORE, elapsed: {}, toolDurations: new Map(), failedToolCalls: new Map(), branches: null };
 }
 
 function restoreApproval(thread: RetainedThread, timeZone: string) {
@@ -320,7 +402,7 @@ function restoreApproval(thread: RetainedThread, timeZone: string) {
   const requestContext = { ...object(object(user.metadata).turnContext), snapshotId: turnContext.snapshotId, timezone: timeZone };
   const attempt: AttemptState = {
     id: 0, userMessageId: user.id, sawFinish: true, sawAbort: false, draftRevision: 0, stopped: false,
-    snapshotId: turnContext.snapshotId, requestContext, toolStarts: new Map(),
+    snapshotId: turnContext.snapshotId, requestContext, toolStarts: new Map(), verifyingStep: INITIAL_SERVER_VERIFYING_STEP,
   };
   const store = beginTurnAttempt(thread.store, {
     userMessageId: user.id, attemptId: attempt.id, prompt, requestContext, turnContext, card: null,
@@ -354,18 +436,63 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   const nextAttemptRef = useRef(0);
   const draftRevision = useRef(0);
   const [toolDurations, setToolDurations] = useState(initial.toolDurations);
-  const [transport] = useState(() => new TurnTrackingTransport((userId, callId, elapsedMs) => {
-    setToolDurations(current => {
-      const next = new Map(current);
-      const steps = new Map(next.get(userId));
-      steps.set(callId, elapsedMs);
-      next.set(userId, steps);
-      return next;
-    });
-  }));
+  const [failedToolCalls, setFailedToolCalls] = useState(initial.failedToolCalls);
+  const [serverVerifyingTurns, setServerVerifyingTurns] = useState<Record<string, boolean>>({});
+  const [transport] = useState(
+    () =>
+      new TurnTrackingTransport(
+        (userId, callId, elapsedMs) => {
+          setToolDurations(current => {
+            const next = new Map(current);
+            const steps = new Map(next.get(userId));
+            steps.set(callId, elapsedMs);
+            next.set(userId, steps);
+            return next;
+          });
+        },
+        (userId, callId) => {
+          setFailedToolCalls(current => {
+            const existing = current.get(userId);
+            if (existing?.has(callId)) return current;
+            const next = new Map(current);
+            const updated = new Set(existing);
+            updated.add(callId);
+            next.set(userId, updated);
+            return next;
+          });
+        },
+        (userId, verifying) => {
+          setServerVerifyingTurns(current => {
+            if (Boolean(current[userId]) === verifying) return current;
+            if (!verifying) {
+              const next = { ...current };
+              delete next[userId];
+              return next;
+            }
+            return { ...current, [userId]: true };
+          });
+        },
+      ),
+  );
   const waitingApproval = useRef<AttemptState | null>(restoredApproval?.attempt ?? null);
   const restoredFromStopRef = useRef<{ text: string; userMessageId: string } | null>(null);
-  const [announcement, setAnnouncement] = useState("");
+  const [terminalAnnouncement, setTerminalAnnouncement] = useState<AnnouncementSignal | null>(null);
+  const [completedAttempts, setCompletedAttempts] = useState<Record<string, number>>({});
+  const [reservedHeights, setReservedHeights] = useState<Record<string, number>>({});
+  const [settleHold, setSettleHold] = useState(false);
+  const [retryHandoffHold, setRetryHandoffHold] = useState(false);
+  const userScrolledUpRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
+  const streamingFollowEligibleRef = useRef(false);
+  const retryFollowOnReleaseRef = useRef(false);
+  const retryHandoffCheckPendingRef = useRef(false);
+  const retryPauseFollowRef = useRef(false);
+  const statusNodesRef = useRef<Map<string, HTMLElement>>(new Map());
+  const turnArticleNodesRef = useRef<Map<string, HTMLElement>>(new Map());
+  const turnBodyNodesRef = useRef<Map<string, HTMLElement>>(new Map());
+  const pendingSettleAnchorRef = useRef<ReadingAnchorSnapshot | null>(null);
+  const pendingRetryFocusRef = useRef<string | null>(null);
+  const focusedStatusTurnRef = useRef<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const inputId = useId();
   const [elapsed, setElapsed] = useState(initial.elapsed);
@@ -373,13 +500,36 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   const [parkedDraft, setParkedDraft] = useState(initial.parkedDraft);
   const client = useQueryClient();
 
+  function preserveTurnBeforeSettle(turnId: string) {
+    const turnBody = turnBodyNodesRef.current.get(turnId);
+    const measuredHeight = turnBody
+      ? Math.ceil(turnBody.getBoundingClientRect().height || turnBody.offsetHeight)
+      : 0;
+    streamingFollowEligibleRef.current = false;
+    retryFollowOnReleaseRef.current = false;
+    retryHandoffCheckPendingRef.current = false;
+    retryPauseFollowRef.current = false;
+    setRetryHandoffHold(false);
+    setSettleHold(true);
+    if (measuredHeight > 0) {
+      setReservedHeights(current =>
+        current[turnId] === measuredHeight ? current : { ...current, [turnId]: measuredHeight },
+      );
+    }
+    pendingSettleAnchorRef.current = captureReadingAnchor(
+      scroller.current,
+      turnId,
+      turnArticleNodesRef.current.get(turnId),
+    );
+  }
+
   const setComposerNode = useCallback((node: HTMLTextAreaElement | null) => {
     textareaElement.current = node;
     composerRef(node);
   }, [composerRef]);
 
   const chat = useChat({
-    throttle: 48,
+    throttle: 16,
     id: initial.id,
     messages: initial.messages,
     transport,
@@ -388,6 +538,12 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       const attempt = waitingApproval.current;
       if (!ready || pending || !attempt || !lastAssistantMessageIsCompleteWithApprovalResponses({messages})) return false;
       waitingApproval.current = null;
+      setServerVerifyingTurns(current => {
+        if (!(attempt.userMessageId in current)) return current;
+        const next = { ...current };
+        delete next[attempt.userMessageId];
+        return next;
+      });
       transport.resumeAttempt(attempt);
       return true;
     },
@@ -399,6 +555,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         waitingApproval.current = attempt;
         return;
       }
+      preserveTurnBeforeSettle(attempt.userMessageId);
       const duration = attemptDuration(attempt);
       setElapsed(current => ({ ...current, [attempt.userMessageId]: duration }));
       const settled = settleTurnAttempt(turnStoreRef.current, {
@@ -418,10 +575,15 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       turnStoreRef.current = settled.store;
       setTurnStore(settled.store);
       if (settled.announcement?.kind === "completed") {
+        setCompletedAttempts(current => ({ ...current, [attempt.userMessageId]: attempt.id }));
         void client.invalidateQueries({ queryKey: ["assistant-conversations"] });
       }
       if (settled.announcement && ready) {
-        setAnnouncement(turnAnnouncementText(settled.announcement, t));
+        setTerminalAnnouncement({
+          attemptId: attempt.id,
+          phaseKey: `terminal:${settled.announcement.kind}`,
+          text: turnAnnouncementText(settled.announcement, t),
+        });
       }
     },
   });
@@ -429,13 +591,213 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   const runtime = useAISDKRuntime(chat, { joinStrategy: "concat-content" });
   const { messages, setMessages, sendMessage, stop, status, clearError } = chat;
   const awaitingApproval = needsApproval(messages.at(-1)) && Boolean(turnStore.active);
-  const busy = status === "submitted" || status === "streaming" || awaitingApproval;
+  const settling = status === "submitted" || status === "streaming";
+  const busy = Boolean(turnStore.active) || awaitingApproval;
+  const streamBusy = busy || settling;
+  const activeAttemptId = turnStore.active?.attemptId ?? null;
+  const activeUserMessageId = turnStore.active?.userMessageId ?? null;
+  const activeAssistant = activeUserMessageId ? assistantMessageForUserTurn(messages, activeUserMessageId) : null;
+  const activeSteps = useMemo(
+    () =>
+      activeUserMessageId
+        ? extractWorkSteps(
+            activeAssistant,
+            true,
+            locale,
+            timeZone,
+            failedToolCalls.get(activeUserMessageId),
+          )
+        : [],
+    [activeAssistant, activeUserMessageId, failedToolCalls, locale, timeZone],
+  );
+  const activeTurnPhase = useMemo(
+    () =>
+      activeUserMessageId
+        ? resolveTurnPhase({
+            streaming: true,
+            steps: activeSteps,
+            awaitingApproval: needsApproval(activeAssistant),
+            verifying: hasVerifiableAnswerProgress(
+              activeAssistant,
+              locale,
+              timeZone,
+              Boolean(serverVerifyingTurns[activeUserMessageId]),
+            ),
+            locale,
+          })
+        : null,
+    [activeAssistant, activeSteps, activeUserMessageId, locale, serverVerifyingTurns, timeZone],
+  );
+  const liveAnnouncementSignal = selectLiveAnnouncementSignal({
+    ready,
+    activeAttemptId,
+    activePhase: activeTurnPhase,
+    terminal: terminalAnnouncement,
+  });
   useEffect(() => () => {
     transport.stopAttempt();
     transport.finishAttempt();
     void stop();
   }, [stop, transport]);
   useEffect(() => { if (!ready) void stop(); }, [ready, stop]);
+  useEffect(() => {
+    const viewport = scroller.current;
+    if (!viewport) return;
+    lastScrollTopRef.current = viewport.scrollTop;
+    const onScroll = () => {
+      const distanceFromBottom =
+        viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+      if (distanceFromBottom <= 2) {
+        userScrolledUpRef.current = false;
+        retryPauseFollowRef.current = false;
+      } else if (viewport.scrollTop < lastScrollTopRef.current - 1) {
+        userScrolledUpRef.current = true;
+      }
+      lastScrollTopRef.current = viewport.scrollTop;
+    };
+    viewport.addEventListener("scroll", onScroll, { passive: true });
+    return () => viewport.removeEventListener("scroll", onScroll);
+  }, []);
+  const settledReservedKey = Object.keys(reservedHeights)
+    .filter(id => turnStore.turns[id]?.status !== "streaming")
+    .join(",");
+  const shouldReleaseHandoff = settleHold && !turnStore.active;
+  const isStreamingFollowEligible = Boolean(turnStore.active) && !settleHold && !retryHandoffHold;
+  useLayoutEffect(() => {
+    const viewport = scroller.current;
+    if (!viewport || initial.messages.length === 0) return;
+    if (viewport.scrollHeight > viewport.clientHeight + 1) {
+      viewport.scrollTop = viewport.scrollHeight;
+      lastScrollTopRef.current = viewport.scrollTop;
+    }
+  }, [initial.messages.length]);
+  useEffect(() => {
+    if (!retryHandoffHold) return;
+    const frame = requestAnimationFrame(() => {
+      if (!retryFollowOnReleaseRef.current || userScrolledUpRef.current) {
+        retryPauseFollowRef.current = true;
+      }
+      setRetryHandoffHold(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [retryHandoffHold]);
+  useEffect(() => {
+    if (!isStreamingFollowEligible) return;
+    const viewport = scroller.current;
+    if (!viewport || typeof ResizeObserver === "undefined") return;
+    const followIfOverflowing = () => {
+      if (
+        !streamingFollowEligibleRef.current ||
+        userScrolledUpRef.current ||
+        retryPauseFollowRef.current ||
+        viewport.scrollHeight <= viewport.clientHeight + 1
+      ) {
+        return;
+      }
+      viewport.scrollTop = viewport.scrollHeight;
+      lastScrollTopRef.current = viewport.scrollTop;
+    };
+    const observer = new ResizeObserver(followIfOverflowing);
+    observer.observe(viewport);
+    for (const child of Array.from(viewport.children)) {
+      observer.observe(child);
+    }
+    return () => observer.disconnect();
+  }, [isStreamingFollowEligible, messages.length]);
+  useEffect(() => {
+    if (!settledReservedKey && !shouldReleaseHandoff) return;
+    const releaseIds = settledReservedKey ? settledReservedKey.split(",") : [];
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const release = () => {
+      const anchorTurnId = releaseIds[0];
+      if (anchorTurnId) {
+        pendingSettleAnchorRef.current = captureReadingAnchor(
+          scroller.current,
+          anchorTurnId,
+          turnArticleNodesRef.current.get(anchorTurnId),
+        );
+      }
+      if (releaseIds.length > 0) {
+        setReservedHeights(current => {
+          let changed = false;
+          const next = { ...current };
+          for (const id of releaseIds) {
+            if (id in next) {
+              delete next[id];
+              changed = true;
+            }
+          }
+          return changed ? next : current;
+        });
+      }
+      if (shouldReleaseHandoff) {
+        setSettleHold(false);
+      }
+    };
+    if (reducedMotion) {
+      const frame = requestAnimationFrame(release);
+      return () => cancelAnimationFrame(frame);
+    }
+    const timer = window.setTimeout(release, 220);
+    return () => window.clearTimeout(timer);
+  }, [settledReservedKey, shouldReleaseHandoff]);
+  useLayoutEffect(() => {
+    streamingFollowEligibleRef.current = isStreamingFollowEligible;
+    if (pendingSettleAnchorRef.current) {
+      restoreReadingAnchor(scroller.current, pendingSettleAnchorRef.current);
+      pendingSettleAnchorRef.current = null;
+      if (scroller.current) lastScrollTopRef.current = scroller.current.scrollTop;
+    } else if (
+      isStreamingFollowEligible &&
+      !userScrolledUpRef.current &&
+      !retryPauseFollowRef.current &&
+      scroller.current &&
+      scroller.current.scrollHeight > scroller.current.clientHeight + 1
+    ) {
+      scroller.current.scrollTop = scroller.current.scrollHeight;
+      lastScrollTopRef.current = scroller.current.scrollTop;
+    }
+    let retryFocusDone = false;
+    if (pendingRetryFocusRef.current) {
+      const targetId = pendingRetryFocusRef.current;
+      const statusNode = statusNodesRef.current.get(targetId);
+      if (statusNode) {
+        pendingRetryFocusRef.current = null;
+        handoffRetryFocus(statusNode, textareaElement.current, scroller.current);
+        if (scroller.current) lastScrollTopRef.current = scroller.current.scrollTop;
+        retryFocusDone = true;
+      } else if (turnStore.active?.userMessageId !== targetId) {
+        pendingRetryFocusRef.current = null;
+        focusAssistantControl(textareaElement.current);
+        retryFocusDone = true;
+      } else {
+        focusAssistantControl(textareaElement.current);
+      }
+    }
+    if (
+      retryHandoffCheckPendingRef.current &&
+      !pendingSettleAnchorRef.current &&
+      !pendingRetryFocusRef.current
+    ) {
+      retryHandoffCheckPendingRef.current = false;
+      if (retryFollowOnReleaseRef.current && scroller.current) {
+        const distanceFromBottom =
+          scroller.current.scrollHeight -
+          scroller.current.clientHeight -
+          scroller.current.scrollTop;
+        if (distanceFromBottom > 4) {
+          retryFollowOnReleaseRef.current = false;
+        }
+      }
+    }
+    if (retryFocusDone) return;
+    if (focusedStatusTurnRef.current && turnStore.active?.userMessageId !== focusedStatusTurnRef.current) {
+      focusedStatusTurnRef.current = null;
+      handoffCompletedStatusFocus(true, textareaElement.current);
+    }
+  }, [turnStore, messages, reservedHeights, isStreamingFollowEligible]);
   useEffect(() => {
     if (open && wasHistory.current.history && !history && wasHistory.current.sequence === handoff?.sequence) {
       if (!focusAssistantControl(historyButton.current)) {
@@ -514,6 +876,37 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       next.delete(userMessageId);
       return next;
     });
+    setFailedToolCalls(current => {
+      if (!current.has(userMessageId)) return current;
+      const next = new Map(current);
+      next.delete(userMessageId);
+      return next;
+    });
+    setCompletedAttempts(current => {
+      if (!(userMessageId in current)) return current;
+      const next = { ...current };
+      delete next[userMessageId];
+      return next;
+    });
+    setServerVerifyingTurns(current => {
+      if (!(userMessageId in current)) return current;
+      const next = { ...current };
+      delete next[userMessageId];
+      return next;
+    });
+    if (!params.replaceUserMessageId) {
+      const viewport = scroller.current;
+      if (viewport && viewport.scrollHeight <= viewport.clientHeight + 4) {
+        userScrolledUpRef.current = false;
+      }
+      retryFollowOnReleaseRef.current = false;
+      retryHandoffCheckPendingRef.current = false;
+      retryPauseFollowRef.current = false;
+      streamingFollowEligibleRef.current = true;
+      setRetryHandoffHold(false);
+      setSettleHold(false);
+      setReservedHeights({});
+    }
     transport.startAttempt({
       requestContext: params.requestContext,
       id: attemptId,
@@ -534,7 +927,6 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     });
     turnStoreRef.current = nextStore;
     setTurnStore(nextStore);
-    setAnnouncement(t("正在准备回复…", "Preparing response…"));
 
     void sendMessage({
       id: userMessageId,
@@ -542,6 +934,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       role: "user",
       parts: [{ type: "text", text: params.text }],
     }, { body: { context: params.requestContext } });
+    return userMessageId;
   }
 
   const browsingBranch = branches !== null && branches.selected < branches.versions.length;
@@ -549,12 +942,12 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   function retainThread(): RetainedThread {
     return {
       id: initial.id, sequence: seen, draft, bound: handoffBinding, origin: editedOrigin,
-      editId: editing, parkedDraft, messages, store: turnStoreRef.current, elapsed, toolDurations, branches,
+      editId: editing, parkedDraft, messages, store: turnStoreRef.current, elapsed, toolDurations, failedToolCalls, branches,
     };
   }
 
   function fork(userId: string) {
-    const version = { messages, store: turnStoreRef.current, elapsed, toolDurations };
+    const version = { messages, store: turnStoreRef.current, elapsed, toolDurations, failedToolCalls };
     setBranches({
       userId,
       versions: branches?.userId === userId ? [...branches.versions, version] : [version],
@@ -563,21 +956,31 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   }
 
   function chooseBranch(selected: number) {
-    if (!branches || busy) return;
-    const live = browsingBranch ? branches.live : { messages, store: turnStoreRef.current, elapsed, toolDurations };
+    if (!branches || streamBusy) return;
+    const live = browsingBranch ? branches.live : { messages, store: turnStoreRef.current, elapsed, toolDurations, failedToolCalls };
     const version = branches.versions[selected] ?? live;
     if (!version || !live) return;
+    setCompletedAttempts({});
+    setReservedHeights({});
+    setServerVerifyingTurns({});
+    streamingFollowEligibleRef.current = false;
+    retryFollowOnReleaseRef.current = false;
+    retryHandoffCheckPendingRef.current = false;
+    retryPauseFollowRef.current = false;
+    setRetryHandoffHold(false);
+    setSettleHold(false);
     setMessages(version.messages);
     turnStoreRef.current = version.store;
     setTurnStore(version.store);
     setElapsed(version.elapsed);
     setToolDurations(version.toolDurations);
+    setFailedToolCalls(version.failedToolCalls);
     setBranches({ ...branches, selected, live });
   }
 
   function send(value: string, target: EditedOrigin = resolved) {
     const text = value.trim();
-    if (!text || busy || browsingBranch || transport.hasAttempt() || sendingBlocked) return;
+    if (!text || streamBusy || browsingBranch || transport.hasAttempt() || sendingBlocked) return;
     if (editing) fork(editing);
     restoredFromStopRef.current = null;
     setDraft("");
@@ -602,6 +1005,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     const attempt = transport.stopAttempt() ?? waitingApproval.current;
     if (!attempt) return;
     waitingApproval.current = null;
+    preserveTurnBeforeSettle(attempt.userMessageId);
     const duration = attemptDuration(attempt);
     setElapsed(current => ({ ...current, [attempt.userMessageId]: duration }));
     const active = turnStoreRef.current.active;
@@ -612,7 +1016,11 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       turnStoreRef.current = stopped.store;
       setTurnStore(stopped.store);
       if (stopped.announcement) {
-        setAnnouncement(turnAnnouncementText(stopped.announcement, t));
+        setTerminalAnnouncement({
+          attemptId: active.attemptId,
+          phaseKey: "terminal:stopped",
+          text: turnAnnouncementText(stopped.announcement, t),
+        });
       }
       if (currentRecord && shouldRestoreDraftOnStop(draft, draftRevision.current !== attempt.draftRevision)) {
         setDraft(currentRecord.prompt);
@@ -625,7 +1033,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   }
 
   function retryTurn(record: TurnRecord, useCurrentData = false, currentTarget: EditedOrigin = record) {
-    if (busy || browsingBranch || transport.hasAttempt() || !ready || pending) return;
+    if (streamBusy || browsingBranch || transport.hasAttempt() || !ready || pending) return;
     if (
       restoredFromStopRef.current?.userMessageId === record.userMessageId &&
       restoredFromStopRef.current.text === draft
@@ -637,8 +1045,39 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     const lastUser = messages.findLast(message => message.role === "user");
     const replaceUserMessageId = !useCurrentData && (record.status === "completed" || lastUser?.id === record.userMessageId)
       ? record.userMessageId : undefined;
+    if (replaceUserMessageId) {
+      const measuredNode =
+        turnBodyNodesRef.current.get(replaceUserMessageId) ??
+        turnArticleNodesRef.current.get(replaceUserMessageId);
+      const measuredHeight = measuredNode
+        ? Math.ceil(measuredNode.getBoundingClientRect().height || measuredNode.offsetHeight)
+        : 0;
+      const viewport = scroller.current;
+      const wasAtBottom = Boolean(
+        !userScrolledUpRef.current &&
+          (!viewport || viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 4),
+      );
+      streamingFollowEligibleRef.current = false;
+      retryFollowOnReleaseRef.current = wasAtBottom;
+      retryHandoffCheckPendingRef.current = true;
+      retryPauseFollowRef.current = false;
+      setSettleHold(false);
+      setRetryHandoffHold(true);
+      if (measuredHeight > 0) {
+        setReservedHeights(current =>
+          current[replaceUserMessageId] === measuredHeight
+            ? current
+            : { ...current, [replaceUserMessageId]: measuredHeight },
+        );
+      }
+      pendingSettleAnchorRef.current = captureReadingAnchor(
+        scroller.current,
+        replaceUserMessageId,
+        turnArticleNodesRef.current.get(replaceUserMessageId),
+      );
+    }
     if (record.status === "completed" && !useCurrentData) fork(record.userMessageId);
-    launchAttempt({
+    const launchedId = launchAttempt({
       text: record.prompt,
       requestContext: useCurrentData ? withoutPublication(currentTarget.requestContext) : record.requestContext,
       turnContext: useCurrentData ? withoutPublication(currentTarget.turnContext) : record.turnContext,
@@ -647,10 +1086,11 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       frozenAssistant: !useCurrentData && record.frozenAssistant && verifiedInterruptedLines(record.frozenAssistant, locale, timeZone).length
         ? record.frozenAssistant : undefined,
     });
+    pendingRetryFocusRef.current = launchedId;
   }
 
   function editTurnPrompt(record: TurnRecord) {
-    if (busy || browsingBranch) return;
+    if (streamBusy || browsingBranch) return;
     restoredFromStopRef.current = null;
     setDraft(record.prompt);
     setEditedOrigin(record);
@@ -664,14 +1104,16 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     <div className={assistantHeadingClass}>
       <strong><span className={assistantSparkClass} aria-hidden="true">✦</span>{ASSISTANT_NAME}</strong>
       <div className="mx-assistant-header-actions flex items-center gap-1">
-        <Button variant="ghost" size="icon" tabIndex={0} disabled={busy} onClick={() => onNew(retainThread())} aria-label={t("新对话", "New conversation")}><SquarePen size={16} aria-hidden="true" /></Button>
-        <Button variant="ghost" size="icon" tabIndex={0} ref={historyButton} disabled={busy} onClick={() => onHistory(retainThread())} aria-label={t("历史对话", "Conversation history")}><HistoryIcon size={16} aria-hidden="true" /></Button>
+        <Button variant="ghost" size="icon" tabIndex={0} disabled={streamBusy} onClick={() => onNew(retainThread())} aria-label={t("新对话", "New conversation")}><SquarePen size={16} aria-hidden="true" /></Button>
+        <Button variant="ghost" size="icon" tabIndex={0} ref={historyButton} disabled={streamBusy} onClick={() => onHistory(retainThread())} aria-label={t("历史对话", "Conversation history")}><HistoryIcon size={16} aria-hidden="true" /></Button>
         <Button variant="ghost" size="icon" tabIndex={0} data-assistant-dismiss onClick={close} aria-label={t("关闭侧栏", "Close sidebar")}><PanelRightClose className="mx-assistant-collapse dock-viewport:hidden" size={16} aria-hidden="true" /><X className="mx-assistant-sheet-close hidden dock-viewport:block" size={20} aria-hidden="true" /></Button>
       </div>
     </div>
     <ThreadPrimitive.ViewportProvider>
     <ThreadPrimitive.Viewport className={assistantTranscriptClass} ref={scroller} role="region" tabIndex={0}
-      scrollToBottomOnRunStart={false} aria-label={t("对话", "Conversation")}>
+      autoScroll={false} scrollToBottomOnInitialize={false}
+      scrollToBottomOnRunStart={false} scrollToBottomOnThreadSwitch={false}
+      aria-label={t("对话", "Conversation")}>
       {!messages.length && <div className="mx-assistant-opening px-0 py-1 leading-[1.57]"><CardTitle card={card} />{card.status && <p role="status" className={noteClass}>{card.status}</p>}<ReadingLines card={card} />
         <div className={questionsClass}>{card.questions.map(q => <button className={questionButtonClass} tabIndex={0} key={q} disabled={sendingBlocked || readingPending} onClick={() => send(q, openingTarget)}>{q}</button>)}</div>
       </div>}
@@ -696,7 +1138,32 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         const interrupted = record && isRetryableStatus(record.status) ? record.status : null;
         const streamingTurn = record?.status === "streaming";
         const effectiveAssistant = interrupted && !expiredApproval ? (record?.frozenAssistant ?? null) : (exchange.assistant ?? null);
-        const steps = extractWorkSteps(effectiveAssistant, Boolean(streamingTurn), locale, timeZone);
+        const workStepsSource = interrupted && !expiredApproval
+          ? (record?.workStepsMessage ?? record?.frozenAssistant ?? null)
+          : (exchange.assistant ?? null);
+        const turnId = exchange.user?.id ?? exchange.id;
+        const steps = extractWorkSteps(
+          workStepsSource,
+          Boolean(streamingTurn),
+          locale,
+          timeZone,
+          failedToolCalls.get(turnId),
+        );
+        const stepStatusMap = new Map(steps.map(step => [step.id, step.status]));
+        const turnPhase = resolveTurnPhase({
+          streaming: Boolean(streamingTurn),
+          steps,
+          awaitingApproval: Boolean(streamingTurn && needsApproval(effectiveAssistant)),
+          verifying: hasVerifiableAnswerProgress(
+            effectiveAssistant,
+            locale,
+            timeZone,
+            Boolean(serverVerifyingTurns[turnId]),
+          ),
+          locale,
+        });
+        const completedAttemptId = completedAttempts[turnId];
+        const reservedHeight = reservedHeights[turnId];
         const durations = exchange.user && toolDurations.get(exchange.user.id);
         const verified = !streamingTurn && !expiredApproval && effectiveAssistant
           ? verifyMessage(effectiveAssistant, locale, timeZone, Boolean(interrupted)) : [];
@@ -710,98 +1177,155 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
 
         const branchPicker = branches && branches.userId === exchange.user?.id &&
           <div className="mx-assistant-branches flex items-center gap-1 text-[13px]/[inherit]" aria-label={t("回复分支", "Reply branches")} role="group">
-            <Button size="icon" variant="ghost" tabIndex={0} disabled={busy || branches.selected === 0} onClick={() => chooseBranch(branches.selected - 1)} aria-label={t("上一分支", "Previous branch")}><ChevronLeft size={16} aria-hidden="true" /></Button>
+            <Button size="icon" variant="ghost" tabIndex={0} disabled={streamBusy || branches.selected === 0} onClick={() => chooseBranch(branches.selected - 1)} aria-label={t("上一分支", "Previous branch")}><ChevronLeft size={16} aria-hidden="true" /></Button>
             <span>{branches.selected + 1}/{branches.versions.length + 1}</span>
-            <Button size="icon" variant="ghost" tabIndex={0} disabled={busy || !browsingBranch} onClick={() => chooseBranch(branches.selected + 1)} aria-label={t("下一分支", "Next branch")}><ChevronRight size={16} aria-hidden="true" /></Button>
+            <Button size="icon" variant="ghost" tabIndex={0} disabled={streamBusy || !browsingBranch} onClick={() => chooseBranch(branches.selected + 1)} aria-label={t("下一分支", "Next branch")}><ChevronRight size={16} aria-hidden="true" /></Button>
           </div>;
-        return <li key={exchange.id}>
+        return <li key={exchange.id} data-exchange-id={turnId}>
           {exchange.user && (
             <article className="mx-assistant-turn mx-turn-user relative ms-auto flex w-fit max-w-[92%] flex-col items-end gap-[3px]" aria-label={t("你的消息", "Your message")}>
               <div className="mx-assistant-user-bubble max-w-full whitespace-pre-wrap rounded-[20px] border border-solid border-border bg-secondary px-3.5 py-mx-sm leading-[22px]">{exchange.user.parts.map((p, i) => p.type === "text" ? <p key={i}>{p.text}</p> : null)}</div>
               {userContextLabel && <span className="mx-assistant-turn-context text-[12px]/[14px] text-muted-foreground">{userContextLabel}</span>}
-              {record && !browsingBranch && !interrupted && !streamingTurn && <Button variant="ghost" size="icon" tabIndex={0} className={editActionClass} disabled={busy} onClick={() => editTurnPrompt(record)} aria-label={t("编辑问题", "Edit prompt")}><Pencil size={16} aria-hidden="true" /></Button>}
+              {record && !browsingBranch && !interrupted && !streamingTurn && <Button variant="ghost" size="icon" tabIndex={0} className={editActionClass} disabled={streamBusy} onClick={() => editTurnPrompt(record)} aria-label={t("编辑问题", "Edit prompt")}><Pencil size={16} aria-hidden="true" /></Button>}
             </article>
           )}
           {showAssistantTurn && (
-            <article aria-label={ASSISTANT_NAME}
+            <article
+              ref={node => {
+                if (node) turnArticleNodesRef.current.set(turnId, node);
+                else turnArticleNodesRef.current.delete(turnId);
+              }}
+              aria-label={ASSISTANT_NAME}
               className={assistantTurnClass}
               data-turn-status={record?.status}
             >
-              {streamingTurn ? (
-                <>
-                  {effectiveAssistant && steps.length > 0 ? (
-                    <div className="mx-assistant-work text-[13px]/[inherit] text-muted-foreground">
-                      <ChatWorkSteps messageId={effectiveAssistant.id} durations={durations} />
+              <div
+                ref={node => {
+                  if (node) turnBodyNodesRef.current.set(turnId, node);
+                  else turnBodyNodesRef.current.delete(turnId);
+                }}
+                data-turn-body=""
+                className={cn(assistantTurnBodyClass, streamingTurn && "min-h-18")}
+                style={reservedHeight ? { minHeight: reservedHeight } : undefined}
+              >
+                {streamingTurn && turnPhase ? (
+                  <>
+                    <div
+                      ref={node => {
+                        if (node) statusNodesRef.current.set(turnId, node);
+                        else statusNodesRef.current.delete(turnId);
+                      }}
+                      tabIndex={-1}
+                      data-assistant-status=""
+                      data-turn-phase={turnPhase.kind}
+                      onFocus={() => { focusedStatusTurnRef.current = turnId; }}
+                      onBlur={event => { if (event.relatedTarget && focusedStatusTurnRef.current === turnId) focusedStatusTurnRef.current = null; }}
+                      className={assistantStatusClass}
+                    >
+                      {turnPhase.kind === "awaiting_approval" ? (
+                        <>
+                          <Circle size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                          <span>{turnPhase.label}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Loader size={16} className="text-muted-foreground" />
+                          <Shimmer as="span">{turnPhase.label}</Shimmer>
+                        </>
+                      )}
                     </div>
-                  ) : (
-                    <p className={noteClass}>
-                      {t("正在读取", "Reading ")}{userContextLabel || scopeLabel}…
-                    </p>
-                  )}
-                  <VerifiedLines lines={retained} />
-                </>
-              ) : interrupted && record ? (
-                <>
-                  <p className="mx-assistant-turn-status text-[13px]/[inherit] text-muted-foreground">
-                    {turnStatusText(interrupted, record.errorCode, verified.length > 0, t)}
-                  </p>
-                  <WorkStepsDisclosure steps={steps} durations={durations} seconds={record ? elapsed[record.userMessageId] : undefined} />
-                  {verified.length > 0 && <VerifiedLines lines={verified} />}
-                  <div className={turnActionsClass}>
-                    {["assistant_snapshot_missing", "assistant_approval_expired"].includes(record.errorCode ?? "") ? (
-                      <button className={retryActionClass} type="button" tabIndex={0} disabled={busy || !ready || pending}
-                        onClick={() => retryTurn(record, true, expiredApproval && !storedContext ? resolved : record)}>
-                        {t("按当前数据重试", "Retry with current data")}
-                      </button>
-                    ) : (
-                      <>
-                        <button className={retryActionClass} type="button" tabIndex={0} disabled={busy || !ready || pending} onClick={() => retryTurn(record)}>
-                          {t("重试", "Retry")}
-                        </button>
-                        <button className={retryActionClass} type="button" tabIndex={0} disabled={busy} onClick={() => editTurnPrompt(record)}>
-                          {t("编辑问题", "Edit prompt")}
-                        </button>
-                      </>
+                    {effectiveAssistant && steps.length > 0 && (
+                      <div className="mx-assistant-work text-[0.8125rem]/[inherit] text-muted-foreground">
+                        <ChatWorkSteps
+                          messageId={effectiveAssistant.id}
+                          durations={durations}
+                          stepStatuses={stepStatusMap}
+                          live
+                        />
+                      </div>
                     )}
-                  </div>
-                  {branchPicker}
-                </>
-              ) : (
-                <>
-                  {expiredApproval && <p className={noteClass}>{turnStatusText("failed", "assistant_approval_expired", false, t)}</p>}
-                  <WorkStepsDisclosure steps={steps} durations={durations} seconds={record ? elapsed[record.userMessageId] : undefined}>
-                    {retainedRecord && effectiveAssistant ? <ChatWorkSteps messageId={effectiveAssistant.id} durations={durations} /> : undefined}
-                  </WorkStepsDisclosure>
-                  {verified.length > 0 ? <VerifiedLines lines={verified} showRecord /> : <p className={noteClass}>{unverifiedNotice(t)}</p>}
-                  <div className={turnActionsClass}>
-                    {verified.length > 0 && <CopyButton variant="ghost" size="icon" tabIndex={0} iconOnly
-                      label={t("复制回复", "Copy reply")} copiedLabel={t("已复制", "Copied")} failedLabel={t("无法复制回复", "Could not copy reply")}
-                      value={verified.map(line => replyText(line, locale, timeZone, t)).join("\n")} />}
-                    {record && <Button variant="ghost" size="icon" tabIndex={0} disabled={busy || sendingBlocked || browsingBranch} onClick={() => retryTurn(record)} aria-label={t("重试", "Retry")}><RotateCw size={16} aria-hidden="true" /></Button>}
+                    <VerifiedLines lines={retained} />
+                  </>
+                ) : interrupted && record ? (
+                  <>
+                    <p className="mx-assistant-turn-status text-[0.8125rem]/[inherit] text-muted-foreground">
+                      {turnStatusText(interrupted, record.errorCode, verified.length > 0, t)}
+                    </p>
+                    <WorkStepsDisclosure steps={steps} durations={durations} seconds={record ? elapsed[record.userMessageId] : undefined} />
+                    {verified.length > 0 && <VerifiedLines lines={verified} />}
+                    <div className={turnActionsClass}>
+                      {["assistant_snapshot_missing", "assistant_approval_expired"].includes(record.errorCode ?? "") ? (
+                        <button className={retryActionClass} type="button" tabIndex={0} disabled={streamBusy || !ready || pending}
+                          onClick={() => retryTurn(record, true, expiredApproval && !storedContext ? resolved : record)}>
+                          {t("按当前数据重试", "Retry with current data")}
+                        </button>
+                      ) : (
+                        <>
+                          <button className={retryActionClass} type="button" tabIndex={0} disabled={streamBusy || !ready || pending} onClick={() => retryTurn(record)}>
+                            {t("重试", "Retry")}
+                          </button>
+                          <button className={retryActionClass} type="button" tabIndex={0} disabled={streamBusy} onClick={() => editTurnPrompt(record)}>
+                            {t("编辑问题", "Edit prompt")}
+                          </button>
+                        </>
+                      )}
+                    </div>
                     {branchPicker}
-                    {verified[0]?.evidence && (() => {
-                      const href = citationPreview(verified[0].evidence, locale, timeZone)?.href;
-                      if (!href?.startsWith("/")) return null;
-                      const target = phone ? phoneRecordHref(href) : href;
-                      return <Link className="mx-assistant-show-on-page ms-auto inline-flex min-h-[40px] items-center px-2 py-0 text-[13px]/[inherit] text-muted-foreground hover:text-foreground hover:underline hover:underline-offset-[0.18em] pointer-coarse:min-h-[44px]" href={target}
-                        onNavigate={() => openRecord(target)}>{t("在页面上显示", "Show on page")}</Link>;
-                    })()}
-                  </div>
-                  {verified.length > 0 && exchange === exchanges.at(-1) && <div className={questionsClass}>
-                    {followUps.map(question => <button className={questionButtonClass} type="button" tabIndex={0} key={question} disabled={busy || sendingBlocked || browsingBranch} onClick={() => send(question, record ?? resolved)}>{question}</button>)}
-                  </div>}
-                </>
-              )}
+                  </>
+                ) : (
+                  <>
+                    {expiredApproval && <p className={noteClass}>{turnStatusText("failed", "assistant_approval_expired", false, t)}</p>}
+                    <WorkStepsDisclosure steps={steps} durations={durations} seconds={record ? elapsed[record.userMessageId] : undefined}>
+                      {retainedRecord && effectiveAssistant ? <ChatWorkSteps messageId={effectiveAssistant.id} durations={durations} stepStatuses={stepStatusMap} /> : undefined}
+                    </WorkStepsDisclosure>
+                    {verified.length > 0 ? (
+                      <div
+                        key={completedAttemptId ?? "static"}
+                        className={assistantAnswerClass}
+                        data-answer-enter={completedAttemptId !== undefined ? "true" : undefined}
+                      >
+                        <VerifiedLines lines={verified} showRecord />
+                      </div>
+                    ) : (
+                      <p className={noteClass}>{unverifiedNotice(t)}</p>
+                    )}
+                    <div className={turnActionsClass}>
+                      {verified.length > 0 && <CopyButton variant="ghost" size="icon" tabIndex={0} iconOnly
+                        label={t("复制回复", "Copy reply")} copiedLabel={t("已复制", "Copied")} failedLabel={t("无法复制回复", "Could not copy reply")}
+                        value={verified.map(line => replyText(line, locale, timeZone, t)).join("\n")} />}
+                      {record && <Button variant="ghost" size="icon" tabIndex={0} disabled={streamBusy || sendingBlocked || browsingBranch} onClick={() => retryTurn(record)} aria-label={t("重试", "Retry")}><RotateCw size={16} aria-hidden="true" /></Button>}
+                      {branchPicker}
+                      {verified[0]?.evidence && (() => {
+                        const href = citationPreview(verified[0].evidence, locale, timeZone)?.href;
+                        if (!href?.startsWith("/")) return null;
+                        const target = phone ? phoneRecordHref(href) : href;
+                        return <Link className="mx-assistant-show-on-page ms-auto inline-flex min-h-[40px] items-center px-2 py-0 text-[13px]/[inherit] text-muted-foreground hover:text-foreground hover:underline hover:underline-offset-[0.18em] pointer-coarse:min-h-[44px]" href={target}
+                          onNavigate={() => openRecord(target)}>{t("在页面上显示", "Show on page")}</Link>;
+                      })()}
+                    </div>
+                    {verified.length > 0 && exchange === exchanges.at(-1) && <div className={questionsClass}>
+                      {followUps.map(question => <button className={questionButtonClass} type="button" tabIndex={0} key={question} disabled={streamBusy || sendingBlocked || browsingBranch} onClick={() => send(question, record ?? resolved)}>{question}</button>)}
+                    </div>}
+                  </>
+                )}
+              </div>
             </article>
           )}
         </li>;
       })}</ol>}
     </ThreadPrimitive.Viewport>
-    <ThreadPrimitive.ScrollToBottom className={`mx-assistant-jump relative [margin-block-end:5px] [margin-block-start:-43px] inline-flex items-center gap-mx-xs self-center [&:disabled:not(:focus-visible)]:invisible ${questionClass}`} onClick={() => focusAssistantControl(scroller.current)}>
+    <ThreadPrimitive.ScrollToBottom className={`mx-assistant-jump relative [margin-block-end:5px] [margin-block-start:-43px] inline-flex items-center gap-mx-xs self-center [&:disabled:not(:focus-visible)]:invisible ${questionClass}`} onClick={() => {
+      userScrolledUpRef.current = false;
+      retryPauseFollowRef.current = false;
+      retryFollowOnReleaseRef.current = true;
+      retryHandoffCheckPendingRef.current = false;
+      setRetryHandoffHold(false);
+      focusAssistantControl(scroller.current);
+    }}>
       <ArrowDown size={16} aria-hidden="true" />{t("跳到最新消息", "Jump to latest")}
     </ThreadPrimitive.ScrollToBottom>
     </ThreadPrimitive.ViewportProvider>
-    <span data-assistant-announcement><StatusMessage message={announcement} /></span>
+    <AssistantStatusAnnouncer signal={liveAnnouncementSignal} />
     <form className="mx-assistant-composer relative mx-[17px] mb-[18px] mt-0 grid flex-none gap-1 rounded-(--radius-popover) border border-solid border-border-strong bg-card px-mx-sm py-2 dock-viewport:mx-mx-sm dock-viewport:mb-mx-sm" onSubmit={event => {
       event.preventDefault();
       if ((event.nativeEvent as SubmitEvent).submitter?.hasAttribute("data-assistant-stop")) return;
@@ -834,7 +1358,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
           onKeyDown={e => {
             if (e.key !== "Enter" || e.shiftKey || isImeComposing(e)) return;
             e.preventDefault();
-            if (!busy && !browsingBranch && !sendingBlocked && draft.trim()) e.currentTarget.form?.requestSubmit();
+            if (!streamBusy && !browsingBranch && !sendingBlocked && draft.trim()) e.currentTarget.form?.requestSubmit();
           }} />
       </div>
       <div className="mx-assistant-composer-tools flex items-center gap-1">
@@ -851,7 +1375,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         }} />
         <span className="mx-assistant-current-model ms-auto flex min-w-0 items-center justify-end gap-1 text-[12px]/[inherit] wrap-anywhere text-muted-foreground" title={model ?? undefined}>{model ?? t("模型未报告", "Model unavailable")} {model && <ChevronDown className="shrink-0" size={16} aria-hidden="true" />}</span>
         <Button className="mx-assistant-send ms-1" type={busy ? "button" : "submit"} size="icon" tabIndex={0}
-          disabled={!busy && (sendingBlocked || browsingBranch || !draft.trim())}
+          disabled={!busy && (sendingBlocked || browsingBranch || streamBusy || !draft.trim())}
           data-assistant-stop={busy ? "" : undefined}
           onClick={event => {
             if (!busy) return;

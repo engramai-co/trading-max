@@ -156,3 +156,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0109](0109-web-proxy-compression-streaming-and-route-contracts.md) | Web proxy compression, streaming, and route handler contracts | Accepted |
 | [ADR-0110](0110-web-security-headers-and-host-policy.md) | Web security headers, CSRF checks, and Tailnet Host allowlist | Accepted |
 | [ADR-0111](0111-web-shell-hydration-and-persisted-state.md) | Web shell hydration, pre-paint layout storage, and persisted client keys | Accepted |
+| [ADR-0112](0112-assistant-motion-and-progress.md) | MaxAI Progress Motion, Base UI AI Elements, and Screen-Reader Pacing | Accepted |

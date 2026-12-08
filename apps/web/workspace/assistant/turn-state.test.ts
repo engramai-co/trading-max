@@ -12,6 +12,7 @@ import {
   turnAnnouncementText,
   turnStatusText,
 } from "./turn-state";
+import { extractWorkSteps } from "./work-steps";
 
 const zh = (z: string) => z;
 const en = (_z: string, e: string) => e;
@@ -210,5 +211,64 @@ describe("recoverable interruption and per-turn terminal state", () => {
     expect(exchanges[0].assistant).toBeUndefined();
     expect(exchanges[1].user?.id).toBe("u2");
     expect(exchanges[1].assistant?.id).toBe("a1");
+  });
+
+  it("retains failed tool steps when a finished reply fails citation verification while withholding unverified text", () => {
+    const started = beginTurnAttempt(INITIAL_TURN_STORE, {
+      userMessageId: "u_unverified",
+      attemptId: 1,
+      prompt: "Check SYNT research",
+      requestContext: { page: "research", ticker: "SYNT" },
+      turnContext: { page: "research", ticker: "SYNT" },
+      card: null,
+    });
+    const failedToolUnverifiedReply: UIMessage = {
+      id: "a_unverified",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "t_fail",
+          toolName: "read_research_lens",
+          state: "output-error",
+          input: { args: { ticker: "SYNT", lens: "overview" } },
+          errorText: "upstream_timeout",
+        },
+        { type: "step-start" },
+        {
+          type: "text",
+          text: "Invented unsupported claim £999,999 [ev_missing]",
+        },
+      ],
+    };
+
+    const settled = settleTurnAttempt(started, {
+      attemptId: 1,
+      assistantMessage: failedToolUnverifiedReply,
+      isAbort: false,
+      isDisconnect: false,
+      isError: false,
+      sawFinish: true,
+      sawAbort: false,
+      finishReason: "stop",
+      locale: "zh",
+    });
+
+    const record = settled.store.turns.u_unverified;
+    expect(record.status).toBe("failed");
+    expect(record.errorCode).toBe("assistant_reply_unverified");
+    expect(record.frozenAssistant).toBeNull();
+    expect(verifiedLines(failedToolUnverifiedReply, "zh")).toEqual([]);
+    expect(record.workStepsMessage).not.toBeNull();
+    expect(record.workStepsMessage?.parts.some(part => part.type === "text")).toBe(false);
+    expect(extractWorkSteps(record.workStepsMessage, false, "zh")).toEqual([
+      {
+        id: "t_fail",
+        label: "读取研究资料",
+        detail: "SYNT",
+        status: "failed",
+      },
+    ]);
   });
 });

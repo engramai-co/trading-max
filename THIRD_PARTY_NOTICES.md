@@ -40,6 +40,12 @@ dependencies include:
 Their licences apply to those packages, not to broker or market data obtained
 through them.
 
+## Adapted open-source UI components
+
+| Source | Upstream revision and licence | Local scope and modifications |
+|---|---|---|
+| [Vercel AI Elements](https://github.com/vercel/ai-elements) | Commit [`6a8870c5b99e77bcf812ffe0bba6c3fba8fbdb12`](https://github.com/vercel/ai-elements/tree/6a8870c5b99e77bcf812ffe0bba6c3fba8fbdb12); [Apache License 2.0](https://github.com/vercel/ai-elements/blob/6a8870c5b99e77bcf812ffe0bba6c3fba8fbdb12/LICENSE), Copyright 2023 Vercel, Inc. | [`apps/web/components/ai-elements/`](apps/web/components/ai-elements/) (`loader.tsx`, `shimmer.tsx`, `chain-of-thought.tsx`) adapts only `Loader`, `Shimmer`, and `ChainOfThoughtStep`. Unused collapsible wrappers, Radix UI dependencies, and `motion` were removed; components were rewritten locally on `lucide-react`, `base-luma` tokens, and compositor-only CSS transforms in [`apps/web/app/shadcn-theme.css`](apps/web/app/shadcn-theme.css) with `prefers-reduced-motion` and `forced-colors` fallbacks. |
+
 ## Reference metadata
 
 The repository includes small, reviewable interoperability datasets under

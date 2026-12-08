@@ -6,7 +6,16 @@ import { formatTurnContext } from "./turn-context";
 
 type Words = readonly [zh: string, en: string];
 
-export type WorkStepStatus = "running" | "complete" | "unavailable";
+export type WorkStepStatus =
+  | "running"
+  | "awaiting_approval"
+  | "confirmed"
+  | "declined"
+  | "complete"
+  | "recovered"
+  | "failed"
+  | "interrupted"
+  | "unavailable";
 
 export type WorkStep = {
   id: string;
@@ -64,9 +73,22 @@ const STEP_SOURCES: Record<string, Words> = {
 
 const STATUS_LABELS: Record<WorkStepStatus, Words> = {
   running: ["进行中", "Running"],
+  awaiting_approval: ["等待确认", "Awaiting confirmation"],
+  confirmed: ["已确认", "Confirmed"],
+  declined: ["已拒绝", "Declined"],
   complete: ["已完成", "Complete"],
+  recovered: ["已恢复", "Recovered"],
+  failed: ["失败", "Failed"],
+  interrupted: ["已中断", "Interrupted"],
   unavailable: ["暂不可用", "Unavailable"],
 };
+
+const ENGLISH_PROGRESSIVE_VERBS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^Read\s+/, "Reading "],
+  [/^Check\s+/, "Checking "],
+  [/^Compare\s+/, "Comparing "],
+  [/^Split\s+/, "Splitting "],
+];
 
 export const WORK_TOOL_NAMES = Object.keys(TOOL_STEP_LABELS);
 
@@ -77,9 +99,99 @@ export function toolStepLabel(toolName: string, locale: Locale): string {
   return locale === "en" ? words[1] : words[0];
 }
 
+export function toolProgressLabel(label: string, locale: Locale): string {
+  if (locale === "zh") return `${label}…`;
+  for (const [pattern, replacement] of ENGLISH_PROGRESSIVE_VERBS) {
+    if (pattern.test(label)) return `${label.replace(pattern, replacement)}…`;
+  }
+  return `${label}…`;
+}
+
 export function stepStatusLabel(status: WorkStepStatus, locale: Locale): string {
   const words = STATUS_LABELS[status];
   return locale === "en" ? words[1] : words[0];
+}
+
+const TICKER_PATTERN = /^[\p{L}\p{N}^=._-]{1,32}$/u;
+
+function readPartMetadata(part: unknown): Record<string, unknown> {
+  const record = object(part);
+  const callMeta = object(record.callProviderMetadata);
+  const providerMeta = object(record.providerMetadata);
+  return {
+    ...providerMeta,
+    ...callMeta,
+    pydantic_ai: {
+      ...object(providerMeta.pydantic_ai),
+      ...object(callMeta.pydantic_ai),
+    },
+  };
+}
+
+export function toolProviderOutcome(providerMetadata?: unknown): string {
+  const root = object(providerMetadata);
+  const pydanticMeta = object(root.pydantic_ai);
+  return str(pydanticMeta.outcome) || str(root.outcome);
+}
+
+export function resolveToolStepStatus({
+  partState,
+  isError = false,
+  output,
+  providerMetadata,
+  streaming,
+  sameCallRetried = false,
+  awaitingApproval = false,
+  approvalDecision,
+}: {
+  partState: string;
+  isError?: boolean;
+  output?: unknown;
+  providerMetadata?: unknown;
+  streaming: boolean;
+  sameCallRetried?: boolean;
+  awaitingApproval?: boolean;
+  approvalDecision?: "approved" | "declined" | "closed";
+}): WorkStepStatus {
+  const outcome = toolProviderOutcome(providerMetadata);
+  if (outcome === "interrupted") {
+    return "interrupted";
+  }
+  if (
+    isError ||
+    outcome === "failed" ||
+    outcome === "retried" ||
+    outcome === "denied" ||
+    partState === "output-error" ||
+    partState === "output-denied" ||
+    partState === "input-error" ||
+    partState === "incomplete"
+  ) {
+    return "failed";
+  }
+  if (partState === "output-available" || partState === "complete") {
+    const record = object(output);
+    const outputStatus = str(record.status);
+    if (outputStatus === "error") return "failed";
+    if (outputStatus === "unavailable" || outputStatus === "not_applicable") {
+      return "unavailable";
+    }
+    if (sameCallRetried) {
+      return "recovered";
+    }
+    return "complete";
+  }
+  if (approvalDecision === "declined") return "declined";
+  if (approvalDecision === "closed") return "interrupted";
+  if (approvalDecision === "approved" && !streaming) return "confirmed";
+  if (
+    awaitingApproval ||
+    partState === "requires-action" ||
+    (streaming && partState === "approval-requested")
+  ) {
+    return "awaiting_approval";
+  }
+  return streaming ? "running" : "unavailable";
 }
 
 export function toolStepDetail(args: unknown, result: unknown, locale: Locale, timeZone: string) {
@@ -95,7 +207,7 @@ export function toolStepDetail(args: unknown, result: unknown, locale: Locale, t
   const window = day || (start && end && start !== end ? start + " – " + end : end || start);
   const scope = formatTurnContext({scope: str(output.scope) || str(target.scope)}, locale, timeZone);
   return [
-    /^[\p{L}\p{N}^=._-]{1,32}$/u.test(ticker) && ticker,
+    TICKER_PATTERN.test(ticker) && ticker,
     /^(?:[1-9]\d?[DWMY]|YTD|ALL|MAX)$/.test(range) && range,
     window && readableDates(window, locale, timeZone),
     scope,
@@ -107,10 +219,12 @@ export function extractWorkSteps(
   streaming: boolean,
   locale: Locale,
   timeZone = "Europe/London",
+  priorFailedCallIds?: ReadonlySet<string>,
 ): WorkStep[] {
   if (!message) return [];
   const steps: WorkStep[] = [];
   const indexById = new Map<string, number>();
+  const failedCallIds = new Set<string>(priorFailedCallIds);
 
   for (let i = 0; i < message.parts.length; i++) {
     const part = message.parts[i];
@@ -120,27 +234,35 @@ export function extractWorkSteps(
         : part.type.startsWith("tool-")
           ? part.type.slice(5)
           : "";
-    if (!toolName || !("state" in part)) continue;
+    if (!toolName || !("state" in part) || typeof part.state !== "string") continue;
 
-    const callId = "toolCallId" in part && typeof part.toolCallId === "string"
-      ? part.toolCallId
-      : `step-${i}`;
-    let status: WorkStepStatus;
-    if (part.state === "output-error" || part.state === "output-denied") {
-      status = "unavailable";
-    } else if (part.state === "output-available") {
-      const output = object("output" in part ? part.output : undefined);
-      const outputStatus = str(output.status);
-      status =
-        outputStatus === "unavailable" || outputStatus === "not_applicable" || outputStatus === "error"
-          ? "unavailable"
-          : "complete";
-    } else {
-      status = streaming ? "running" : "unavailable";
+    const partState: string = part.state;
+    const hasCallId = "toolCallId" in part && typeof part.toolCallId === "string" && part.toolCallId.length > 0;
+    const callId = hasCallId ? part.toolCallId : `step-${i}`;
+    const input = "input" in part ? part.input : undefined;
+    const output = "output" in part ? part.output : undefined;
+    const providerMetadata = readPartMetadata(part);
+    const outcome = toolProviderOutcome(providerMetadata);
+
+    const status = resolveToolStepStatus({
+      partState,
+      output,
+      providerMetadata,
+      streaming,
+      sameCallRetried: hasCallId && failedCallIds.has(callId),
+    });
+
+    if (
+      hasCallId &&
+      status === "failed" &&
+      partState !== "output-denied" &&
+      outcome !== "denied"
+    ) {
+      failedCallIds.add(callId);
     }
 
     const source = Object.hasOwn(STEP_SOURCES, toolName) ? STEP_SOURCES[toolName][locale === "en" ? 1 : 0] : undefined;
-    const detail = toolStepDetail("input" in part ? part.input : undefined, "output" in part ? part.output : undefined, locale, timeZone);
+    const detail = toolStepDetail(input, output, locale, timeZone);
     const step: WorkStep = {
       ...(source && { source }),
       ...(detail && { detail }),
