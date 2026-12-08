@@ -8,7 +8,8 @@ import selectors
 import subprocess
 import sys
 import time
-from contextlib import suppress
+from collections.abc import Callable
+from contextlib import ExitStack, suppress
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -57,11 +58,13 @@ class _BarrierProcess:
         *,
         label: str = "worker",
         deadline: float | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+        on_output_line: Callable[[str, str], None] | None = None,
     ) -> None:
         self.label = label
-        self._deadline = (
-            time.monotonic() + _BARRIER_WATCHDOG_SECONDS if deadline is None else deadline
-        )
+        self._monotonic = monotonic
+        self._on_output_line = on_output_line
+        self._deadline = monotonic() + _BARRIER_WATCHDOG_SECONDS if deadline is None else deadline
         self.proc = subprocess.Popen(
             args,
             cwd=str(cwd),
@@ -94,7 +97,7 @@ class _BarrierProcess:
             self._captured.append(self._buffer.decode("utf-8", errors="replace"))
             self._buffer.clear()
 
-    def _consume_ready_line(self) -> tuple[bool, dict]:
+    def _consume_lines(self, *, stop_on_ready: bool) -> tuple[bool, dict]:
         while True:
             newline = self._buffer.find(b"\n")
             if newline == -1:
@@ -102,10 +105,12 @@ class _BarrierProcess:
             raw_line = bytes(self._buffer[: newline + 1])
             del self._buffer[: newline + 1]
             line = raw_line.decode("utf-8", errors="replace")
-            if line.startswith(_BARRIER_READY_PREFIX):
+            if stop_on_ready and line.startswith(_BARRIER_READY_PREFIX):
                 payload = line[len(_BARRIER_READY_PREFIX) :].strip()
                 return True, json.loads(payload) if payload else {}
             self._captured.append(line)
+            if self._on_output_line is not None:
+                self._on_output_line(self.label, line)
 
     def _read_until(self, *, phase: str, stop_on_ready: bool) -> dict | None:
         assert self.proc.stdout is not None
@@ -113,11 +118,10 @@ class _BarrierProcess:
         with selectors.DefaultSelector() as sel:
             sel.register(fd, selectors.EVENT_READ)
             while True:
-                if stop_on_ready:
-                    found, payload = self._consume_ready_line()
-                    if found:
-                        return payload
-                remaining = self._deadline - time.monotonic()
+                found, payload = self._consume_lines(stop_on_ready=stop_on_ready)
+                if found:
+                    return payload
+                remaining = self._deadline - self._monotonic()
                 if remaining <= 0:
                     raise _BarrierTimeoutError(f"{self.label} timed out while {phase}")
                 events = sel.select(timeout=min(remaining, 0.5))
@@ -132,11 +136,13 @@ class _BarrierProcess:
                             payload_text = tail[len(_BARRIER_READY_PREFIX) :].strip()
                             return json.loads(payload_text) if payload_text else {}
                         self._captured.append(tail)
+                        if self._on_output_line is not None:
+                            self._on_output_line(self.label, tail)
                     return None
                 self._buffer.extend(chunk)
 
     def _wait_for_exit(self, *, phase: str) -> None:
-        remaining = max(0.0, self._deadline - time.monotonic())
+        remaining = max(0.0, self._deadline - self._monotonic())
         try:
             self.proc.wait(timeout=remaining)
         except subprocess.TimeoutExpired:
@@ -195,28 +201,44 @@ def _run_barrier_pair(
     cwd: Path,
     reverse: bool = False,
     watchdog_seconds: float = _BARRIER_WATCHDOG_SECONDS,
+    monotonic: Callable[[], float] = time.monotonic,
+    on_output_line: Callable[[str, str], None] | None = None,
 ) -> tuple[dict, dict]:
-    deadline = time.monotonic() + watchdog_seconds
-    p1 = _BarrierProcess(first_args, cwd=cwd, label="worker-1", deadline=deadline)
-    p2 = _BarrierProcess(second_args, cwd=cwd, label="worker-2", deadline=deadline)
-    try:
-        ready_1 = p1.wait_until_ready()
-        ready_2 = p2.wait_until_ready()
-        order = (p2, p1) if reverse else (p1, p2)
-        for proc in order:
-            proc.release_and_wait()
-        return ready_1, ready_2
-    except _BarrierTimeoutError as exc:
-        p1.close(drain=True)
-        p2.close(drain=True)
-        raise AssertionError(
-            f"{exc} (watchdog={watchdog_seconds:.1f}s)\n"
-            f"--- worker-1 (rc={p1.proc.returncode}) ---\n{p1.captured_output()}\n"
-            f"--- worker-2 (rc={p2.proc.returncode}) ---\n{p2.captured_output()}"
-        ) from None
-    finally:
-        p1.close()
-        p2.close()
+    deadline = monotonic() + watchdog_seconds
+    with ExitStack() as stack:
+        p1 = _BarrierProcess(
+            first_args,
+            cwd=cwd,
+            label="worker-1",
+            deadline=deadline,
+            monotonic=monotonic,
+            on_output_line=on_output_line,
+        )
+        stack.callback(p1.close)
+        p2 = _BarrierProcess(
+            second_args,
+            cwd=cwd,
+            label="worker-2",
+            deadline=deadline,
+            monotonic=monotonic,
+            on_output_line=on_output_line,
+        )
+        stack.callback(p2.close)
+        try:
+            ready_1 = p1.wait_until_ready()
+            ready_2 = p2.wait_until_ready()
+            order = (p2, p1) if reverse else (p1, p2)
+            for proc in order:
+                proc.release_and_wait()
+            return ready_1, ready_2
+        except _BarrierTimeoutError as exc:
+            p1.close(drain=True)
+            p2.close(drain=True)
+            raise AssertionError(
+                f"{exc} (watchdog={watchdog_seconds:.1f}s)\n"
+                f"--- worker-1 (rc={p1.proc.returncode}) ---\n{p1.captured_output()}\n"
+                f"--- worker-2 (rc={p2.proc.returncode}) ---\n{p2.captured_output()}"
+            ) from None
 
 
 class MutableClock:
@@ -5115,6 +5137,16 @@ def test_barrier_process_watchdog_terminates_hung_workers_and_reports_output(
 ) -> None:
     import pytest
 
+    class _OffsetMonotonic:
+        def __init__(self) -> None:
+            self.offset = 0.0
+
+        def __call__(self) -> float:
+            return time.monotonic() + self.offset
+
+        def advance(self, seconds: float) -> None:
+            self.offset += seconds
+
     hang_before_ready = (
         "import sys, threading\n"
         "print('worker-hung-before-barrier', flush=True)\n"
@@ -5135,26 +5167,80 @@ def test_barrier_process_watchdog_terminates_hung_workers_and_reports_output(
         "print('worker-ok-finished', flush=True)\n"
     )
 
+    pre_clock = _OffsetMonotonic()
+    pre_triggered = False
+
+    def trigger_pre_timeout(label: str, line: str) -> None:
+        nonlocal pre_triggered
+        if label == "worker-1" and "worker-hung-before-barrier" in line:
+            pre_triggered = True
+            pre_clock.advance(_BARRIER_WATCHDOG_SECONDS + 1.0)
+
     with pytest.raises(AssertionError) as pre_exc:
         _run_barrier_pair(
             [sys.executable, "-c", hang_before_ready],
             [sys.executable, "-c", ok_worker],
             cwd=tmp_path,
-            watchdog_seconds=1.5,
+            monotonic=pre_clock,
+            on_output_line=trigger_pre_timeout,
         )
     pre_msg = str(pre_exc.value)
+    assert pre_triggered is True
+    assert f"watchdog={_BARRIER_WATCHDOG_SECONDS:.1f}s" in pre_msg
     assert "timed out while waiting for barrier" in pre_msg
     assert "worker-hung-before-barrier" in pre_msg
     assert "rc=None" not in pre_msg
+
+    post_clock = _OffsetMonotonic()
+    post_triggered = False
+
+    def trigger_post_timeout(label: str, line: str) -> None:
+        nonlocal post_triggered
+        if label == "worker-1" and "worker-hung-after-release" in line:
+            post_triggered = True
+            post_clock.advance(_BARRIER_WATCHDOG_SECONDS + 1.0)
 
     with pytest.raises(AssertionError) as post_exc:
         _run_barrier_pair(
             [sys.executable, "-c", ready_then_hang],
             [sys.executable, "-c", ok_worker],
             cwd=tmp_path,
-            watchdog_seconds=1.5,
+            monotonic=post_clock,
+            on_output_line=trigger_post_timeout,
         )
     post_msg = str(post_exc.value)
+    assert post_triggered is True
+    assert f"watchdog={_BARRIER_WATCHDOG_SECONDS:.1f}s" in post_msg
     assert "timed out while finishing after release" in post_msg
     assert "worker-hung-after-release" in post_msg
     assert "rc=None" not in post_msg
+
+
+def test_barrier_pair_terminates_first_worker_when_second_spawn_fails(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import pytest
+
+    spawned: list[subprocess.Popen[bytes]] = []
+    real_popen = subprocess.Popen
+
+    def tracking_popen(*args, **kwargs):
+        proc = real_popen(*args, **kwargs)
+        spawned.append(proc)
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", tracking_popen)
+    hang_worker = "import threading\nthreading.Event().wait()\n"
+
+    with pytest.raises(FileNotFoundError):
+        _run_barrier_pair(
+            [sys.executable, "-c", hang_worker],
+            [str(tmp_path / "missing-worker")],
+            cwd=tmp_path,
+        )
+
+    assert len(spawned) == 1
+    assert spawned[0].poll() is not None
+    assert spawned[0].stdin is None or spawned[0].stdin.closed
+    assert spawned[0].stdout is None or spawned[0].stdout.closed

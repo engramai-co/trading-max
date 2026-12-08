@@ -591,7 +591,7 @@ test.describe("Overview loading and recovery", () => {
         const channel = new MessageChannel();
         let active = true;
         let firstVisibleHeight: number | null = null;
-        let frameCount = 0;
+        let bootstrapFrameCount = 0;
         let hydratedFrameCount = 0;
         const samples: Array<{ height: number; bootstrap: boolean }> = [];
         const schedule = () => {
@@ -606,10 +606,14 @@ test.describe("Overview loading and recovery", () => {
           const pendingNode = document.querySelector<HTMLElement>(".mx-overview-holdings .mx-ledger-pending");
           if (pendingNode) {
             const rect = pendingNode.getBoundingClientRect();
-            if (rect.width > 0 && rect.height > 0 && getComputedStyle(pendingNode).visibility !== "hidden") {
+            const style = getComputedStyle(pendingNode);
+            const inLayout = typeof pendingNode.getClientRects === "function"
+              ? pendingNode.getClientRects().length > 0
+              : rect.width > 0;
+            if (inLayout && style.display !== "none" && style.visibility !== "hidden") {
               const bootstrap = document.querySelector(".mx-overview-read")?.getAttribute("data-layout-bootstrap") === "true";
-              frameCount += 1;
-              if (!bootstrap) hydratedFrameCount += 1;
+              if (bootstrap) bootstrapFrameCount += 1;
+              else hydratedFrameCount += 1;
               if (firstVisibleHeight === null) firstVisibleHeight = rect.height;
               const lastSample = samples[samples.length - 1];
               if (!lastSample || lastSample.height !== rect.height || lastSample.bootstrap !== bootstrap) {
@@ -623,7 +627,7 @@ test.describe("Overview loading and recovery", () => {
         Object.assign(window, {
           readPendingPaintTrace: () => ({
             firstVisibleHeight,
-            frameCount,
+            bootstrapFrameCount,
             hydratedFrameCount,
             samples: samples.slice(),
           }),
@@ -636,7 +640,7 @@ test.describe("Overview loading and recovery", () => {
       });
       type PendingPaintTrace = {
         firstVisibleHeight: number | null;
-        frameCount: number;
+        bootstrapFrameCount: number;
         hydratedFrameCount: number;
         samples: Array<{ height: number; bootstrap: boolean }>;
       };
@@ -667,20 +671,7 @@ test.describe("Overview loading and recovery", () => {
           } else {
             await expect(page.locator("html")).toHaveAttribute("data-mx-boot-ledger-measured", "");
           }
-          await expect.poll(async () => (await readPendingPaintTrace()).frameCount).toBeGreaterThanOrEqual(2);
-          const preHydrationTrace = await readPendingPaintTrace();
-          expect(preHydrationTrace.firstVisibleHeight).not.toBeNull();
-          const firstPaint = preHydrationTrace.firstVisibleHeight!;
-          expect(
-            Math.abs(firstPaint - loadedHeight),
-            `first paint height difference (samples=${JSON.stringify(preHydrationTrace.samples)})`,
-          ).toBeLessThanOrEqual(tolerance);
-          for (const sample of preHydrationTrace.samples) {
-            expect(
-              Math.abs(sample.height - loadedHeight),
-              `pre-hydration frame height difference (samples=${JSON.stringify(preHydrationTrace.samples)})`,
-            ).toBeLessThanOrEqual(tolerance);
-          }
+          await expect.poll(async () => (await readPendingPaintTrace()).bootstrapFrameCount).toBeGreaterThanOrEqual(2);
 
           hydration.release();
           await expect(overview).not.toHaveAttribute("data-layout-bootstrap");
@@ -688,7 +679,7 @@ test.describe("Overview loading and recovery", () => {
           else await expect(pending).toHaveAttribute("data-measured", "true");
           await expect(pending).toHaveCSS("--mx-ledger-rows", "240");
           await expect.poll(async () => (await readPendingPaintTrace()).hydratedFrameCount).toBeGreaterThanOrEqual(2);
-          const postHydrationTrace = await page.evaluate(() => {
+          const trace = await page.evaluate(() => {
             const control = window as unknown as {
               stopPendingPaintTrace: () => void;
               readPendingPaintTrace: () => PendingPaintTrace;
@@ -696,21 +687,27 @@ test.describe("Overview loading and recovery", () => {
             control.stopPendingPaintTrace();
             return control.readPendingPaintTrace();
           });
-          const hydratedSamples = postHydrationTrace.samples.filter(sample => !sample.bootstrap);
-          expect(hydratedSamples.length).toBeGreaterThan(0);
-          for (const sample of hydratedSamples) {
+          expect(trace.firstVisibleHeight).not.toBeNull();
+          const firstPaint = trace.firstVisibleHeight!;
+          expect(trace.samples.some(sample => sample.bootstrap)).toBe(true);
+          expect(trace.samples.some(sample => !sample.bootstrap)).toBe(true);
+          expect(
+            Math.abs(firstPaint - loadedHeight),
+            `first paint height difference (samples=${JSON.stringify(trace.samples)})`,
+          ).toBeLessThanOrEqual(tolerance);
+          for (const sample of trace.samples) {
             expect(
               Math.abs(sample.height - loadedHeight),
-              `hydrated frame height difference (samples=${JSON.stringify(postHydrationTrace.samples)})`,
+              `pending frame height difference (bootstrap=${sample.bootstrap}, samples=${JSON.stringify(trace.samples)})`,
             ).toBeLessThanOrEqual(tolerance);
           }
           const hydrated = await height(pending);
           expect(
             Math.abs(hydrated - loadedHeight),
-            `hydrated height difference (samples=${JSON.stringify(postHydrationTrace.samples)})`,
+            `hydrated height difference (samples=${JSON.stringify(trace.samples)})`,
           ).toBeLessThanOrEqual(tolerance);
           await test.info().attach(invalidHeight ? "count-fallback" : "measured-reservation", {
-            body: JSON.stringify({ firstPaint, hydrated, loadedHeight, samples: postHydrationTrace.samples }),
+            body: JSON.stringify({ firstPaint, hydrated, loadedHeight, samples: trace.samples }),
             contentType: "application/json",
           });
         } finally {
