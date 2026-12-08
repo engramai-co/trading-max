@@ -4,6 +4,14 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.29] - 2026-12-08
+
+### Added
+
+- The Hub keeps its own issue record in a separate `diagnostics.db`. It records stale data sources, stalled workers, failed account updates, low disk space, backup state, MaxAI turn and tool failures, and services that restart three times within ten minutes. Each issue has a stable event ID, first and last seen times, impact and recovery time. Resolved issues are kept for 90 days, and gaps in monitoring are recorded as unobserved.
+- A read-only admin API, `GET /admin/v1/state` and `GET /admin/v1/issues`, serves these issues to the operations dashboard. It accepts only a per-Hub credential managed with `trading-max admin-credential` and returns fixed issue codes, impact, times and event IDs.
+- A damaged or locked diagnostics database does not stop the product from starting.
+
 ## [1.97.28] - 2026-12-08
 
 ### Changed
