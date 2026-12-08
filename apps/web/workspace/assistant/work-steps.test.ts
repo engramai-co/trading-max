@@ -84,6 +84,8 @@ describe("visible work step mapping", () => {
     });
     expect(stepStatusLabel("running", "zh")).toBe("进行中");
     expect(stepStatusLabel("running", "en")).toBe("Running");
+    expect(stepStatusLabel("awaiting_approval", "zh")).toBe("等待确认");
+    expect(stepStatusLabel("awaiting_approval", "en")).toBe("Awaiting confirmation");
     expect(stepStatusLabel("complete", "zh")).toBe("已完成");
     expect(stepStatusLabel("complete", "en")).toBe("Complete");
     expect(stepStatusLabel("recovered", "zh")).toBe("已恢复");
@@ -561,5 +563,72 @@ describe("visible work step mapping", () => {
     ]);
     expect(stepStatusLabel(stepsZh[0].status, "zh")).toBe("已中断");
     expect(stepStatusLabel(stepsZh[0].status, "en")).toBe("Interrupted");
+  });
+
+  it("maps requires-action and active approval-requested tools to awaiting_approval without hiding errors or expired history", () => {
+    expect(
+      resolveToolStepStatus({
+        partState: "requires-action",
+        streaming: false,
+      }),
+    ).toBe("awaiting_approval");
+    expect(
+      resolveToolStepStatus({
+        partState: "requires-action",
+        streaming: false,
+        awaitingApproval: true,
+      }),
+    ).toBe("awaiting_approval");
+    expect(
+      resolveToolStepStatus({
+        partState: "requires-action",
+        isError: true,
+        streaming: false,
+        awaitingApproval: true,
+      }),
+    ).toBe("failed");
+    expect(
+      resolveToolStepStatus({
+        partState: "approval-requested",
+        streaming: true,
+      }),
+    ).toBe("awaiting_approval");
+    expect(
+      resolveToolStepStatus({
+        partState: "approval-requested",
+        streaming: false,
+      }),
+    ).toBe("unavailable");
+
+    const approvalPaused: UIMessage = {
+      id: "a_approval_pause",
+      role: "assistant",
+      parts: [
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_gate",
+          toolName: "portfolio_overview",
+          state: "approval-requested",
+          input: { args: { scope: "isa" } },
+          approval: { id: "appr_1" },
+        },
+      ],
+    };
+    expect(extractWorkSteps(approvalPaused, true, "zh")).toEqual([
+      {
+        id: "call_gate",
+        label: "读取账户记录",
+        detail: "ISA",
+        status: "awaiting_approval",
+      },
+    ]);
+    expect(extractWorkSteps(approvalPaused, false, "en")).toEqual([
+      {
+        id: "call_gate",
+        label: "Read account records",
+        detail: "ISA",
+        status: "unavailable",
+      },
+    ]);
   });
 });

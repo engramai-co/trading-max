@@ -40,19 +40,6 @@ export function verifiedInterruptedLines(message: UIMessage, locale: Locale = "e
   });
 }
 
-function isReferenceLineStreamingPrefix(fragment: string): boolean {
-  if (fragment === "{") return true;
-  if (/^\{\{(?:[^{}\s]{0,160}|[^{}\s]{1,160}\}{1,2})$/.test(fragment)) return true;
-  const tagStart = /^\{\{[^{}\s]{1,160}\}\}\s+\[([^\]]*)$/.exec(fragment);
-  if (!tagStart) return false;
-  const idPrefix = tagStart[1];
-  return (
-    "inference".startsWith(idPrefix) ||
-    "ev_".startsWith(idPrefix) ||
-    /^ev_[a-zA-Z0-9_-]*$/.test(idPrefix)
-  );
-}
-
 export function hasVerifiedReferenceProgress(
   message: UIMessage | null | undefined,
   locale: Locale = "en",
@@ -95,11 +82,7 @@ export function hasVerifiedReferenceProgress(
   let verifiedCount = 0;
   let citedCount = 0;
   let previousSubject: ReplySubject | undefined;
-  const hasConfirmedProgress = () =>
-    verifiedCount > 0 &&
-    (lastToolIndex >= 0
-      ? citedCount > 0 || verifiedCount >= 2
-      : verifiedCount >= 2 || citedCount > 0);
+  const hasConfirmedProgress = () => citedCount > 0 || verifiedCount >= 2;
 
   for (const line of completedLines) {
     const verified = verifyLine(line, references, locale, timeZone, previousSubject);
@@ -116,8 +99,6 @@ export function hasVerifiedReferenceProgress(
     if (verifiedTrailing) {
       verifiedCount += 1;
       if (verifiedTrailing.evidence) citedCount += 1;
-    } else if (!isReferenceLineStreamingPrefix(trailingFragment)) {
-      return false;
     }
   }
 

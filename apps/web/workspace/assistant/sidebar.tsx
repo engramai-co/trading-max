@@ -298,7 +298,15 @@ const VerifiedLines = memo(function VerifiedLines({ lines, showRecord = false }:
     return <Fragment key={i}>
       <p className="mx-reading-line">
         <AnswerText text={text.slice(0, joinedAt)} move={line.move} />
-        <span className="mx-assistant-source-tail whitespace-nowrap"><AnswerText text={text.slice(joinedAt)} move={line.move} />{"\u00a0"}{source}</span>
+        <span className="mx-assistant-source-tail inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-1 [&_.mx-reading-source]:ms-0 [&_.mx-reading-source]:min-w-0 [&_.mx-reading-source]:max-w-full [&_.mx-reading-source]:text-start [&_.mx-reading-source]:whitespace-normal [&_.mx-reading-source]:wrap-anywhere">
+          {joinedAt < text.length && (
+            <span className="min-w-0 max-w-full">
+              <AnswerText text={text.slice(joinedAt)} move={line.move} />
+            </span>
+          )}
+          {" "}
+          {source}
+        </span>
       </p>
       {showRecord && i === 0 && line.evidence?.source === "market" &&
         <PriceRecord evidence={line.evidence} text={text} />}

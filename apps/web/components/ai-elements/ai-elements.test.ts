@@ -36,7 +36,7 @@ describe("AI Elements primitives", () => {
     expect(custom.match(/Verifying sources…/g)).toHaveLength(1);
   });
 
-  it("renders ChainOfThoughtStep across all six tool statuses without an unused collapsible wrapper", () => {
+  it("renders ChainOfThoughtStep across all seven tool statuses without an unused collapsible wrapper", () => {
     const tree = renderToStaticMarkup(
       el(
         "ol",
@@ -51,6 +51,17 @@ describe("AI Elements primitives", () => {
           description: "ISA",
           meta: el("span", null, "进行中"),
         }),
+        el(
+          ChainOfThoughtStep,
+          {
+            as: "li",
+            status: "awaiting_approval",
+            label: "读取账户记录",
+            description: "ISA",
+            meta: el("span", null, "等待确认"),
+          },
+          el("div", null, "确认运行工具"),
+        ),
         el(ChainOfThoughtStep, {
           as: "li",
           status: "complete",
@@ -84,6 +95,9 @@ describe("AI Elements primitives", () => {
       ),
     );
     expect(tree).toContain('data-step-status="running"');
+    expect(tree).toContain('data-step-status="awaiting_approval"');
+    expect(tree).toContain("等待确认");
+    expect(tree).toContain("确认运行工具");
     expect(tree).toContain('data-step-status="complete"');
     expect(tree).toContain('data-step-status="recovered"');
     expect(tree).toContain('data-step-status="failed"');

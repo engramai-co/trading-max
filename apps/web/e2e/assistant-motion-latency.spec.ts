@@ -1739,6 +1739,12 @@ test("verifies separated prelude and retry phases, cross-month selective recover
     );
   });
   await expect(status).toHaveAttribute("data-turn-phase", "awaiting_approval");
+  const approvalStep = panel.locator('.mx-assistant-work [data-step-status="awaiting_approval"]');
+  await expect(approvalStep).toHaveCount(1);
+  await expect(approvalStep).toContainText("读取账户记录");
+  await expect(approvalStep.locator(".mx-assistant-step-status")).toHaveText("等待确认");
+  await expect(approvalStep).not.toContainText("暂不可用");
+  await expect(panel.locator('.mx-assistant-work [data-step-status="unavailable"]')).toHaveCount(0);
   await panel.getByRole("button", { name: "确认", exact: true }).click();
   await expect.poll(() =>
     page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
@@ -1893,4 +1899,181 @@ test("verifies separated prelude and retry phases, cross-month selective recover
   await expect(historySteps.locator('[data-step-status="interrupted"]')).toContainText("已中断");
 
   expect((await new AxeBuilder({ page }).include("#mx-assistant-panel").analyze()).violations).toEqual([]);
+});
+
+test("wraps long English news citations without horizontal overflow at 100%, 125%, and 200% root font sizes", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  await installSyntheticChatHarness(page);
+  await page.goto("/analytics?scope=isa&range=3M");
+  await page.locator("[data-assistant-trigger]").click();
+
+  const panel = page.locator("#mx-assistant-panel");
+  const input = panel.locator(".mx-assistant-composer textarea");
+  await expect(input).toBeVisible();
+
+  await input.fill("Check long English headline citations");
+  await expect(panel.locator(".mx-assistant-send")).toBeEnabled();
+  await panel.locator(".mx-assistant-send").click();
+
+  await expect.poll(() =>
+    page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
+  ).toBe(1);
+
+  await page.evaluate(() => {
+    (window as SyntheticChatWindow).__mxSyntheticChat!.push(
+      0,
+      [
+        { type: "start", messageId: "a_long_citation" },
+        { type: "start-step" },
+        {
+          type: "tool-input-available",
+          toolCallId: "t_news_1",
+          toolName: "research_headline",
+          input: { args: { ticker: "TEST", date: "2026-01-30" } },
+        },
+        {
+          type: "tool-input-available",
+          toolCallId: "t_news_2",
+          toolName: "research_headline",
+          input: { args: { ticker: "TEST", date: "2026-01-31" } },
+        },
+        {
+          type: "tool-output-available",
+          toolCallId: "t_news_1",
+          output: {
+            evidence_id: "ev_news_1",
+            status: "ok",
+            scope: "public_research",
+            snapshot_id: "synthetic-motion",
+            data: {
+              ticker: "TEST",
+              title: "Issuer expands foundry output for advanced semiconductors",
+              reference: "article",
+              publisher: "The Wall Street Journal",
+              url: "https://example.invalid/semiconductors",
+              role: "lead",
+              date: "2026-01-30",
+            },
+          },
+        },
+        {
+          type: "tool-output-available",
+          toolCallId: "t_news_2",
+          output: {
+            evidence_id: "ev_news_2",
+            status: "ok",
+            scope: "public_research",
+            snapshot_id: "synthetic-motion",
+            data: {
+              ticker: "TEST",
+              title: "Analysts review supply chain resilience for industrial semiconductors",
+              reference: "article",
+              publisher: "The Wall Street Journal International Markets Desk",
+              url: "https://example.invalid/supply-chain",
+              role: "lead",
+              date: "2026-01-31",
+            },
+          },
+        },
+        { type: "finish-step" },
+        { type: "start-step" },
+        { type: "text-start", id: "txt_news" },
+        {
+          type: "text-delta",
+          id: "txt_news",
+          delta: "{{/data/title}} [ev_news_1]\n{{/data/title}} [ev_news_2]",
+        },
+        { type: "text-end", id: "txt_news" },
+        { type: "finish-step" },
+        { type: "finish", finishReason: "stop" },
+      ],
+      true,
+    );
+  });
+
+  const lines = panel.locator(".mx-assistant-answer .mx-reading-line");
+  await expect(lines).toHaveCount(2);
+  await expect(lines.nth(0)).toContainText("semiconductors”.");
+  await expect(lines.nth(0).locator("button.mx-reading-source")).toContainText("The Wall Street Journal");
+  await expect(lines.nth(1).locator("button.mx-reading-source")).toContainText(
+    "The Wall Street Journal International Markets Desk",
+  );
+
+  const transcript = panel.locator(".mx-assistant-transcript");
+  for (const { rootFontSize, scale } of [
+    { rootFontSize: "100%", scale: 1 },
+    { rootFontSize: "125%", scale: 1.25 },
+    { rootFontSize: "200%", scale: 2 },
+  ] as const) {
+    await page.locator("html").evaluate((node, size) => {
+      node.style.fontSize = size;
+    }, rootFontSize);
+    await expect(page.locator("html")).toHaveCSS("font-size", `${16 * scale}px`);
+    await expect(lines.nth(0)).toHaveCSS("font-size", `${14 * scale}px`);
+    await expect(lines.nth(0).locator("button.mx-reading-source")).toHaveCSS("font-size", `${13 * scale}px`);
+
+    const metrics = await panel.evaluate(() => {
+      const host = document.querySelector<HTMLElement>("#mx-assistant-panel")!;
+      const scroller = host.querySelector<HTMLElement>(".mx-assistant-transcript")!;
+      const scrollerRect = scroller.getBoundingClientRect();
+      const tails = Array.from(host.querySelectorAll<HTMLElement>(".mx-assistant-answer .mx-assistant-source-tail"));
+      const firstTail = tails[0];
+      const firstWord = firstTail?.querySelector<HTMLElement>(":scope > span");
+      const firstButton = firstTail?.querySelector<HTMLElement>("button.mx-reading-source");
+      const secondButton = tails[1]?.querySelector<HTMLElement>("button.mx-reading-source");
+      const buttons = Array.from(host.querySelectorAll<HTMLElement>(".mx-assistant-answer button.mx-reading-source"));
+      return {
+        panelScrollWidth: host.scrollWidth,
+        panelClientWidth: host.clientWidth,
+        transcriptScrollWidth: scroller.scrollWidth,
+        transcriptClientWidth: scroller.clientWidth,
+        docScrollWidth: document.documentElement.scrollWidth,
+        docClientWidth: document.documentElement.clientWidth,
+        scrollerLeft: scrollerRect.left,
+        scrollerRight: scrollerRect.right,
+        firstWordRect: firstWord ? firstWord.getBoundingClientRect().toJSON() : null,
+        firstButtonRect: firstButton ? firstButton.getBoundingClientRect().toJSON() : null,
+        secondButtonRect: secondButton ? secondButton.getBoundingClientRect().toJSON() : null,
+        buttonBounds: buttons.map(button => {
+          const rect = button.getBoundingClientRect();
+          return { left: rect.left, right: rect.right, width: rect.width, height: rect.height };
+        }),
+      };
+    });
+
+    expect(metrics.transcriptScrollWidth, `${rootFontSize} transcript horizontal overflow`).toBeLessThanOrEqual(
+      metrics.transcriptClientWidth,
+    );
+    expect(metrics.panelScrollWidth, `${rootFontSize} panel horizontal overflow`).toBeLessThanOrEqual(
+      metrics.panelClientWidth,
+    );
+    expect(metrics.docScrollWidth, `${rootFontSize} document horizontal overflow`).toBeLessThanOrEqual(
+      metrics.docClientWidth,
+    );
+
+    for (const bounds of metrics.buttonBounds) {
+      expect(bounds.left).toBeGreaterThanOrEqual(metrics.scrollerLeft - 1);
+      expect(bounds.right).toBeLessThanOrEqual(metrics.scrollerRight + 1);
+      expect(bounds.width).toBeGreaterThan(0);
+    }
+
+    if (scale === 1) {
+      expect(metrics.firstWordRect).not.toBeNull();
+      expect(metrics.firstButtonRect).not.toBeNull();
+      expect(metrics.firstButtonRect.left).toBeGreaterThanOrEqual(metrics.firstWordRect.right - 1);
+      expect(metrics.firstButtonRect.top).toBeLessThan(metrics.firstWordRect.bottom);
+    }
+    if (scale === 2) {
+      expect(metrics.firstWordRect).not.toBeNull();
+      expect(metrics.firstButtonRect).not.toBeNull();
+      expect(metrics.firstButtonRect.top).toBeGreaterThan(metrics.firstWordRect.top);
+      expect(metrics.secondButtonRect.height).toBeGreaterThan(22 * scale * 1.5);
+    }
+
+    await expect(lines.nth(0).locator("button.mx-reading-source")).toBeVisible();
+    await expect(lines.nth(1).locator("button.mx-reading-source")).toBeVisible();
+    expect(await transcript.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  }
 });

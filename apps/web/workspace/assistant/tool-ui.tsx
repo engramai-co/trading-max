@@ -42,7 +42,7 @@ export function WorkStepIcon({
   status: WorkStepStatus;
   awaitingApproval?: boolean;
 }) {
-  if (awaitingApproval) {
+  if (awaitingApproval || status === "awaiting_approval") {
     return <Circle size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />;
   }
   if (status === "running") {
@@ -95,19 +95,20 @@ function ToolStep({toolCallId, toolName, args, result, status, isError, timing, 
   const { durations, stepStatuses, live } = useContext(WorkStepsContext);
   const t = useCopy();
   const detail = toolStepDetail(args, result, locale, timeZone);
+  const awaitingApproval = Boolean(approval && approval.approved === undefined && !approval.resolution);
   const ownStatus = resolveToolStepStatus({
     partState: status.type,
     isError,
     output: result,
     streaming: status.type === "running",
+    awaitingApproval,
   });
   const mappedStatus = stepStatuses?.get(toolCallId);
   const state: WorkStepStatus =
     ownStatus === "complete" && (mappedStatus === "recovered" || mappedStatus === "interrupted")
       ? mappedStatus
       : ownStatus;
-  const awaitingApproval = Boolean(approval && approval.approved === undefined && !approval.resolution);
-  const duration = !awaitingApproval && state !== "running"
+  const duration = !awaitingApproval && state !== "running" && state !== "awaiting_approval"
     ? timing?.completedAt != null ? Math.max(0, timing.completedAt - timing.startedAt) : durations?.get(toolCallId)
     : undefined;
 

@@ -10,6 +10,7 @@ import { Shimmer } from "./shimmer";
 
 export type ChainOfThoughtStepStatus =
   | "running"
+  | "awaiting_approval"
   | "complete"
   | "recovered"
   | "failed"
@@ -18,6 +19,7 @@ export type ChainOfThoughtStepStatus =
 
 const stepToneClass: Record<ChainOfThoughtStepStatus, string> = {
   running: "text-foreground",
+  awaiting_approval: "text-foreground",
   complete: "text-muted-foreground",
   recovered: "text-muted-foreground",
   failed: "text-muted-foreground",
@@ -58,7 +60,7 @@ export const ChainOfThoughtStep = memo(function ChainOfThoughtStep({
       data-slot="chain-of-thought-step"
       data-step-status={status}
       className={cn(
-        "flex items-center justify-between gap-2",
+        "flex flex-wrap items-center justify-between gap-2",
         stepToneClass[status],
         animate && "motion-safe:animate-assistant-step-in",
         className,
@@ -69,7 +71,8 @@ export const ChainOfThoughtStep = memo(function ChainOfThoughtStep({
         {title}
         {description ? <small>{description}</small> : null}
       </span>
-      {children ?? meta}
+      {meta}
+      {children ? <div className="basis-full ps-6">{children}</div> : null}
     </Tag>
   );
 });
