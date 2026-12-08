@@ -162,6 +162,10 @@ def daily_data(deps: AssistantDeps, args: DailyArgs) -> Json:
             visible = {p["date"] for p in in_range([{"date": d} for d in calendar], window)}
             daily = [p for p in daily if p["date"] in visible]
     except (ArtifactIntegrityError, SnapshotIntegrityError):
+        for key in HISTORY_KEYS[:3]:
+            read.read_text(key)
+        if not read.has_integrity_error:
+            read.record_unattributed_integrity()
         return read.integrity("artifact_integrity_error", keys=keys)
     except (FileNotFoundError, KeyError, TypeError, ValueError):
         return read.missing("history_unavailable", keys=keys)

@@ -1936,3 +1936,44 @@ def test_partial_source_integrity_failure_preserves_trusted_data_and_reports_fai
     assert "error_category" not in stale_res["quality"]
     assert "error_code" not in stale_res["quality"]
     assert "failed_sources" not in stale_res["quality"]
+
+
+@pytest.mark.parametrize("exc_cls", [ArtifactIntegrityError, SnapshotIntegrityError])
+def test_daily_returns_names_only_the_corrupt_history_file(tmp_path, monkeypatch, exc_cls):
+    store = ArtifactStore(tmp_path)
+    publish_fixture(store)
+    corrupt = tools.HISTORY_KEYS[1]
+    original_json = store.read_json
+    original_text = store.read_text
+
+    def read_json(run_id, key, *args, **kwargs):
+        if key == corrupt:
+            raise exc_cls("corrupt isa history")
+        return original_json(run_id, key, *args, **kwargs)
+
+    def read_text(run_id, key, *args, **kwargs):
+        if key == corrupt:
+            raise exc_cls("corrupt isa history")
+        return original_text(run_id, key, *args, **kwargs)
+
+    monkeypatch.setattr(store, "read_json", read_json)
+    monkeypatch.setattr(store, "read_text", read_text)
+    deps = AssistantDepsFactory(store).for_run("analytics")
+    result = insights.daily_returns(_ctx(deps), insights.DailyArgs(scope="invest", range="3M"))
+    assert result["quality"]["error_category"] == "integrity"
+    assert result["quality"]["failed_sources"] == ["isa_daily_nav"]
+
+
+def test_unattributed_history_integrity_error_names_no_source(tmp_path, monkeypatch):
+    store = ArtifactStore(tmp_path)
+    publish_fixture(store)
+
+    def fail_series(*_args, **_kwargs):
+        raise ArtifactIntegrityError("corrupt series outside the probed files")
+
+    monkeypatch.setattr(insights, "nav_series", fail_series)
+    deps = AssistantDepsFactory(store).for_run("analytics")
+    result = insights.daily_returns(_ctx(deps), insights.DailyArgs(scope="invest", range="3M"))
+    assert result["quality"]["error_category"] == "integrity"
+    assert result["quality"]["error_code"] == "tool_data_integrity_error"
+    assert "failed_sources" not in result["quality"]

@@ -885,6 +885,7 @@ class _Read:
     scope: str
     evidence_context: str | None = None
     _integrity_keys: list[str] = field(default_factory=list, repr=False, compare=False)
+    _unattributed_integrity: list[bool] = field(default_factory=list, repr=False, compare=False)
 
     def ref(self, key: str) -> ArtifactInfo | None:
         manifest = self.deps.manifest
@@ -894,9 +895,13 @@ class _Read:
         if key not in self._integrity_keys:
             self._integrity_keys.append(key)
 
+    def record_unattributed_integrity(self) -> None:
+        if not self._unattributed_integrity:
+            self._unattributed_integrity.append(True)
+
     @property
     def has_integrity_error(self) -> bool:
-        return bool(self._integrity_keys)
+        return bool(self._integrity_keys or self._unattributed_integrity)
 
     def read(self, key: str) -> Json | None:
         run = self.deps.snapshot_id
@@ -946,7 +951,7 @@ class _Read:
         source_keys = list(keys)
         issue_list = list(issues)
         failed_list = list(failed_sources)
-        if self._integrity_keys:
+        if self.has_integrity_error:
             source_keys.extend(self._integrity_keys)
             issue_list.append("artifact_integrity_error")
             failed_list.extend(_source_label(key) for key in self._integrity_keys)
@@ -1012,7 +1017,7 @@ class _Read:
             issues=("artifact_integrity_error",),
             error_category="integrity",
             failed_sources=(
-                () if self._integrity_keys else (_source_label(key) for key in source_keys)
+                () if self.has_integrity_error else (_source_label(key) for key in source_keys)
             ),
         )
 
@@ -1492,12 +1497,10 @@ def _history_input(
             daily = scope_points(daily, math_scope)
             intraday = scope_points(intraday, math_scope)
     except (ArtifactIntegrityError, SnapshotIntegrityError):
-        for code in sorted(codes):
-            key = HISTORY_KEYS["ABC".index(code)]
-            if read.ref(key) is not None:
-                read.record_integrity(key)
+        for key in (BROKER, *HISTORY_KEYS):
+            read.read_text(key)
         if not read.has_integrity_error:
-            read.record_integrity(BROKER)
+            read.record_unattributed_integrity()
         return None
     except (FileNotFoundError, TypeError, ValueError, KeyError):
         return None
