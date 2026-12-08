@@ -11,9 +11,10 @@ import {
 } from "./focus";
 import { AssistantStatusAnnouncer } from "./status-announcer";
 import {
-  hasFinalAnswerText,
+  hasVerifiableAnswerProgress,
   phaseAnnouncementSignal,
   resolveTurnPhase,
+  selectLiveAnnouncementSignal,
   type AnnouncementSignal,
 } from "./turn-phase";
 import { turnAnnouncementText } from "./turn-state";
@@ -28,12 +29,12 @@ afterEach(() => {
 });
 
 describe("assistant turn phase transitions", () => {
-  it("distinguishes inter-tool waiting from final verifying across separated SSE retry steps", () => {
+  it("distinguishes inter-tool waiting, prelude text, mixed-step text, and verified source progress", () => {
     const thinkingZh = resolveTurnPhase({
       streaming: true,
       steps: [],
       awaitingApproval: false,
-      hasFinalText: false,
+      verifying: false,
       locale: "zh",
     });
     expect(thinkingZh).toEqual({
@@ -47,7 +48,7 @@ describe("assistant turn phase transitions", () => {
       streaming: true,
       steps: [],
       awaitingApproval: false,
-      hasFinalText: false,
+      verifying: false,
       locale: "en",
     });
     expect(thinkingEn).toEqual({
@@ -113,17 +114,78 @@ describe("assistant turn phase transitions", () => {
           toolName: "period_performance",
           state: "output-available",
           input: { args: { scope: "isa", range: "1M" } },
-          output: { status: "ok", evidence_id: "ev_pp" },
+          output: {
+            status: "ok",
+            evidence_id: "ev_pp",
+            scope: "isa",
+            data: { period_pnl_gbp: 21.5, window_start: "2026-11-12", window_end: "2026-11-13" },
+          },
         },
       ],
     };
-    const step3TextStart: UIMessage = {
+    const step3EmptyTextStart: UIMessage = {
       id: "a_retry",
       role: "assistant",
       parts: [
         ...step2DoneGap.parts,
         { type: "step-start" },
-        { type: "text", text: "" },
+        { type: "text", text: "", state: "streaming" },
+      ],
+    };
+    const step3PreludeBeforeNextTool: UIMessage = {
+      id: "a_retry",
+      role: "assistant",
+      parts: [
+        ...step2DoneGap.parts,
+        { type: "step-start" },
+        { type: "text", text: "让我再查一下账户总览。", state: "done" },
+      ],
+    };
+    const step3SecondToolRunning: UIMessage = {
+      id: "a_retry",
+      role: "assistant",
+      parts: [
+        ...step3PreludeBeforeNextTool.parts,
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_ov",
+          toolName: "portfolio_overview",
+          state: "input-available",
+          input: { args: { scope: "isa" } },
+        },
+      ],
+    };
+    const step3SecondToolDone: UIMessage = {
+      id: "a_retry",
+      role: "assistant",
+      parts: [
+        ...step3PreludeBeforeNextTool.parts,
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_ov",
+          toolName: "portfolio_overview",
+          state: "output-available",
+          input: { args: { scope: "isa" } },
+          output: {
+            status: "ok",
+            evidence_id: "ev_ov",
+            scope: "isa",
+            data: { total_value_gbp: 12345.67, cash_gbp: 456.78 },
+          },
+        },
+      ],
+    };
+    const step4VerifiedCitationProgress: UIMessage = {
+      id: "a_retry",
+      role: "assistant",
+      parts: [
+        ...step3SecondToolDone.parts,
+        { type: "step-start" },
+        {
+          type: "text",
+          text: "{{/data/period_pnl_gbp}} [ev_pp]\n{{/data/total_value",
+          state: "streaming",
+        },
       ],
     };
 
@@ -133,13 +195,17 @@ describe("assistant turn phase transitions", () => {
       step1ErrorGap,
       step2Running,
       step2DoneGap,
-      step3TextStart,
+      step3EmptyTextStart,
+      step3PreludeBeforeNextTool,
+      step3SecondToolRunning,
+      step3SecondToolDone,
+      step4VerifiedCitationProgress,
     ].map(message =>
       resolveTurnPhase({
         streaming: true,
         steps: extractWorkSteps(message, true, "zh"),
         awaitingApproval: false,
-        hasFinalText: hasFinalAnswerText(message),
+        verifying: hasVerifiableAnswerProgress(message, "zh"),
         locale: "zh",
       }),
     );
@@ -147,6 +213,10 @@ describe("assistant turn phase transitions", () => {
     expect(sequence.map(phase => phase?.kind)).toEqual([
       "thinking",
       "tool",
+      "thinking",
+      "tool",
+      "thinking",
+      "thinking",
       "thinking",
       "tool",
       "thinking",
@@ -158,45 +228,68 @@ describe("assistant turn phase transitions", () => {
       label: "思考中…",
       announcement: null,
     });
-    expect(sequence[4]).toEqual({
-      kind: "thinking",
-      key: "thinking:between-tools",
-      label: "思考中…",
-      announcement: null,
-    });
-    expect(sequence[5]).toEqual({
+    expect(sequence[5]?.kind).toBe("thinking");
+    expect(sequence[6]?.kind).toBe("thinking");
+    expect(sequence[9]).toEqual({
       kind: "verifying",
       key: "verifying",
       label: "核对来源…",
       announcement: "核对来源…",
     });
 
-    const preambleBeforeTool: UIMessage = {
-      id: "a_preamble",
+    const mixedSameStepBeforeNextTool: UIMessage = {
+      id: "a_mixed",
       role: "assistant",
       parts: [
         { type: "step-start" },
-        { type: "text", text: "Checking..." },
         {
           type: "dynamic-tool",
-          toolCallId: "t1",
-          toolName: "portfolio_overview",
+          toolCallId: "p",
+          toolName: "period_performance",
           state: "output-available",
           input: {},
-          output: { status: "ok", evidence_id: "ev_1" },
+          output: {
+            evidence_id: "ev_period",
+            status: "ok",
+            scope: "isa",
+            data: { period_pnl_gbp: 21.5, window_start: "2026-11-12", window_end: "2026-11-13" },
+          },
+        },
+        {
+          type: "text",
+          text: "{{/data/period_pnl_gbp}} [ev_period]\n{{partial-token",
+          state: "streaming",
         },
       ],
     };
-    expect(hasFinalAnswerText(preambleBeforeTool)).toBe(false);
-    expect(
-      resolveTurnPhase({
-        streaming: true,
-        steps: extractWorkSteps(preambleBeforeTool, true, "en"),
-        awaitingApproval: false,
-        hasFinalText: hasFinalAnswerText(preambleBeforeTool),
-        locale: "en",
-      })?.kind,
-    ).toBe("thinking");
+    expect(hasVerifiableAnswerProgress(mixedSameStepBeforeNextTool, "zh")).toBe(false);
+
+    const sameStepUnverifiedTextEnd: UIMessage = {
+      id: "a_mixed_end",
+      role: "assistant",
+      parts: [
+        mixedSameStepBeforeNextTool.parts[0],
+        mixedSameStepBeforeNextTool.parts[1],
+        {
+          type: "text",
+          text: "{{/data/period_pnl_gbp}} [ev_period]\nUnverified extra line",
+          state: "done",
+        },
+      ],
+    };
+    expect(hasVerifiableAnswerProgress(sameStepUnverifiedTextEnd, "en")).toBe(false);
+
+    const serverConfirmedProse: UIMessage = {
+      id: "a_prose_done",
+      role: "assistant",
+      parts: [
+        ...step2DoneGap.parts,
+        { type: "step-start" },
+        { type: "text", text: "Recovered with note ok.", state: "done" },
+      ],
+    };
+    expect(hasVerifiableAnswerProgress(serverConfirmedProse, "en", "Europe/London", false)).toBe(false);
+    expect(hasVerifiableAnswerProgress(serverConfirmedProse, "en", "Europe/London", true)).toBe(true);
 
     const concurrentToolsMsg: UIMessage = {
       id: "a1",
@@ -222,7 +315,7 @@ describe("assistant turn phase transitions", () => {
       streaming: true,
       steps: extractWorkSteps(concurrentToolsMsg, true, "zh"),
       awaitingApproval: false,
-      hasFinalText: false,
+      verifying: false,
       locale: "zh",
     });
     expect(concurrentZh?.label).toBe("读取账户记录等 2 项…");
@@ -232,7 +325,7 @@ describe("assistant turn phase transitions", () => {
       streaming: true,
       steps: extractWorkSteps(concurrentToolsMsg, true, "en"),
       awaitingApproval: false,
-      hasFinalText: false,
+      verifying: false,
       locale: "en",
     });
     expect(concurrentEn?.label).toBe("Reading account records (+1)…");
@@ -243,7 +336,7 @@ describe("assistant turn phase transitions", () => {
         streaming: true,
         steps: extractWorkSteps(concurrentToolsMsg, true, "zh"),
         awaitingApproval: true,
-        hasFinalText: false,
+        verifying: false,
         locale: "zh",
       }),
     ).toEqual({
@@ -253,17 +346,17 @@ describe("assistant turn phase transitions", () => {
       announcement: "等待确认",
     });
 
-    const directTextMsg: UIMessage = {
+    const directInferenceMsg: UIMessage = {
       id: "a1",
       role: "assistant",
-      parts: [{ type: "text", text: "{{cash-flows}} [inference]" }],
+      parts: [{ type: "text", text: "{{cash-flows}} [inference]\n{{benchmark}} [inference]", state: "done" }],
     };
     expect(
       resolveTurnPhase({
         streaming: true,
         steps: [],
         awaitingApproval: false,
-        hasFinalText: hasFinalAnswerText(directTextMsg),
+        verifying: hasVerifiableAnswerProgress(directInferenceMsg, "en"),
         locale: "en",
       }),
     ).toEqual({
@@ -273,12 +366,19 @@ describe("assistant turn phase transitions", () => {
       announcement: "Verifying sources…",
     });
 
+    const directProseMsg: UIMessage = {
+      id: "a_direct_prose",
+      role: "assistant",
+      parts: [{ type: "text", text: "Checking...", state: "streaming" }],
+    };
+    expect(hasVerifiableAnswerProgress(directProseMsg, "en")).toBe(false);
+
     expect(
       resolveTurnPhase({
         streaming: false,
-        steps: extractWorkSteps(step3TextStart, false, "zh"),
+        steps: extractWorkSteps(step4VerifiedCitationProgress, false, "zh"),
         awaitingApproval: false,
-        hasFinalText: true,
+        verifying: true,
         locale: "zh",
       }),
     ).toBeNull();
@@ -658,6 +758,7 @@ describe("live region phase announcer", () => {
       };
       liveRegion.onChildMutation = recordIfCommitted;
 
+      let retainedTerminal: AnnouncementSignal | null = null;
       const pushSignal = async (signal: AnnouncementSignal | null) => {
         await act(async () => {
           root.render(el(AssistantStatusAnnouncer, { signal }));
@@ -669,10 +770,29 @@ describe("live region phase announcer", () => {
           streaming: true,
           steps: extractWorkSteps(message, true, locale),
           awaitingApproval: false,
-          hasFinalText: hasFinalAnswerText(message),
+          verifying: hasVerifiableAnswerProgress(message, locale),
           locale,
         });
-        await pushSignal(phaseAnnouncementSignal(attemptId, phase));
+        await pushSignal(
+          selectLiveAnnouncementSignal({
+            ready: true,
+            activeAttemptId: attemptId,
+            activePhase: phase,
+            terminal: retainedTerminal,
+          }),
+        );
+      };
+
+      const pushTerminal = async (signal: AnnouncementSignal) => {
+        retainedTerminal = signal;
+        await pushSignal(
+          selectLiveAnnouncementSignal({
+            ready: true,
+            activeAttemptId: null,
+            activePhase: null,
+            terminal: retainedTerminal,
+          }),
+        );
       };
 
       await pushPhase(1, null);
@@ -786,9 +906,8 @@ describe("live region phase announcer", () => {
         ],
       });
 
-      let refText = "";
-      for (let i = 0; i < 30; i++) {
-        refText += "x";
+      const fullReply = "{{/data/total_value_gbp}} [ev_1]\n{{cash-flows}} [inference]";
+      for (let i = 1; i <= fullReply.length; i++) {
         await pushPhase(1, {
           id: "a1",
           role: "assistant",
@@ -799,16 +918,21 @@ describe("live region phase announcer", () => {
               toolCallId: "t3",
               toolName: "portfolio_overview",
               state: "output-available",
-              input: {},
-              output: { status: "ok", evidence_id: "ev_1" },
+              input: { args: { scope: "isa" } },
+              output: {
+                status: "ok",
+                evidence_id: "ev_1",
+                scope: "isa",
+                data: { total_value_gbp: 12345.67, cash_gbp: 456.78 },
+              },
             },
             { type: "step-start" },
-            { type: "text", text: refText },
+            { type: "text", text: fullReply.slice(0, i), state: i === fullReply.length ? "done" : "streaming" },
           ],
         });
       }
 
-      await pushSignal({
+      await pushTerminal({
         attemptId: 1,
         phaseKey: "terminal:completed",
         text: turnAnnouncementText({ kind: "completed" }, t),
@@ -828,14 +952,116 @@ describe("live region phase announcer", () => {
       expect(commits).toHaveLength(5);
 
       await pushPhase(2, null);
-      await pushSignal({
+      await pushPhase(2, {
+        id: "a2",
+        role: "assistant",
+        parts: [
+          { type: "step-start" },
+          {
+            type: "dynamic-tool",
+            toolCallId: "t2_1",
+            toolName: "period_performance",
+            state: "input-available",
+            input: { args: { scope: "isa", range: "3M" } },
+          },
+        ],
+      });
+      await pushPhase(2, {
+        id: "a2",
+        role: "assistant",
+        parts: [
+          { type: "step-start" },
+          {
+            type: "dynamic-tool",
+            toolCallId: "t2_1",
+            toolName: "period_performance",
+            state: "output-available",
+            input: { args: { scope: "isa", range: "3M" } },
+            output: {
+              status: "ok",
+              evidence_id: "ev_t2",
+              scope: "isa",
+              data: { period_pnl_gbp: 21.5, window_start: "2026-11-12", window_end: "2026-11-13" },
+            },
+          },
+        ],
+      });
+      await pushPhase(2, {
+        id: "a2",
+        role: "assistant",
+        parts: [
+          { type: "step-start" },
+          {
+            type: "dynamic-tool",
+            toolCallId: "t2_1",
+            toolName: "period_performance",
+            state: "output-available",
+            input: { args: { scope: "isa", range: "3M" } },
+            output: {
+              status: "ok",
+              evidence_id: "ev_t2",
+              scope: "isa",
+              data: { period_pnl_gbp: 21.5, window_start: "2026-11-12", window_end: "2026-11-13" },
+            },
+          },
+          { type: "step-start" },
+          { type: "text", text: "{{/data/period_pnl_gbp}} [ev_t2]\n", state: "streaming" },
+        ],
+      });
+      await pushTerminal({
         attemptId: 2,
         phaseKey: "terminal:stopped",
         text: turnAnnouncementText({ kind: "stopped" }, t),
       });
       expect(commits.slice(5)).toEqual(
-        locale === "zh" ? ["思考中…", "已停止生成。"] : ["Thinking…", "Generation stopped."],
+        locale === "zh"
+          ? ["思考中…", "核对区间收益…", "核对来源…", "已停止生成。"]
+          : ["Thinking…", "Checking period performance…", "Verifying sources…", "Generation stopped."],
       );
+
+      await pushPhase(3, null);
+      await pushPhase(3, {
+        id: "a3",
+        role: "assistant",
+        parts: [
+          { type: "step-start" },
+          {
+            type: "dynamic-tool",
+            toolCallId: "t3_1",
+            toolName: "portfolio_overview",
+            state: "input-available",
+            input: { args: { scope: "isa" } },
+          },
+        ],
+      });
+      await pushPhase(3, {
+        id: "a3",
+        role: "assistant",
+        parts: [
+          { type: "step-start" },
+          {
+            type: "dynamic-tool",
+            toolCallId: "t3_1",
+            toolName: "portfolio_overview",
+            state: "output-error",
+            input: { args: { scope: "isa" } },
+            errorText: "transient",
+          },
+        ],
+      });
+      expect(commits.slice(9)).toEqual(
+        locale === "zh"
+          ? ["思考中…", "读取账户记录…"]
+          : ["Thinking…", "Reading account records…"],
+      );
+      expect(
+        phaseAnnouncementSignal(3, {
+          kind: "thinking",
+          key: "thinking:between-tools",
+          label: "Thinking…",
+          announcement: null,
+        }),
+      ).toBeNull();
 
       await act(async () => {
         root.unmount();
@@ -1039,5 +1265,44 @@ describe("retry focus handoff and reading anchor", () => {
     expect(delta).toBe(180);
     expect(viewport.scrollTop).toBe(430);
     expect(turn2.getBoundingClientRect().top).toBe(beforeTop);
+  });
+
+  it("releases temporary handoff height to natural size while keeping a surviving lower anchor stable on both expansion and contraction", () => {
+    const { doc } = installSyntheticDom();
+    const viewport = doc.body.appendChild(doc.createElement("div"));
+    viewport.layoutTop = 60;
+    viewport.layoutHeight = 300;
+    viewport.scrollTop = 300;
+
+    const turn1 = viewport.appendChild(doc.createElement("li"));
+    turn1.setAttribute("data-exchange-id", "u1");
+    turn1.layoutTop = 60;
+    turn1.layoutHeight = 320;
+
+    const turn2 = viewport.appendChild(doc.createElement("li"));
+    turn2.setAttribute("data-exchange-id", "u2");
+    turn2.layoutTop = 404;
+    turn2.layoutHeight = 200;
+
+    const initialLowerTop = turn2.getBoundingClientRect().top;
+
+    const expandAnchor = captureReadingAnchor(viewport as unknown as HTMLElement, "u1");
+    expect(expandAnchor?.node).toBe(turn2);
+    turn1.layoutHeight = 460;
+    turn2.layoutTop = 544;
+    const expandDelta = restoreReadingAnchor(viewport as unknown as HTMLElement, expandAnchor);
+    expect(expandDelta).toBe(140);
+    expect(turn2.getBoundingClientRect().top).toBe(initialLowerTop);
+    expect(turn2.isConnected).toBe(true);
+
+    const releaseAnchor = captureReadingAnchor(viewport as unknown as HTMLElement, "u1");
+    expect(releaseAnchor?.node).toBe(turn2);
+    turn1.layoutHeight = 140;
+    turn2.layoutTop = 224;
+    const releaseDelta = restoreReadingAnchor(viewport as unknown as HTMLElement, releaseAnchor);
+    expect(releaseDelta).toBe(-320);
+    expect(viewport.scrollTop).toBe(120);
+    expect(turn2.getBoundingClientRect().top).toBe(initialLowerTop);
+    expect(turn2.isConnected).toBe(true);
   });
 });

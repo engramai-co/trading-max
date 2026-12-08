@@ -428,4 +428,227 @@ describe("visible work step mapping", () => {
     expect(stepStatusLabel(stepsZh[0].status, "zh")).toBe("已中断");
     expect(stepStatusLabel(stepsZh[0].status, "en")).toBe("Interrupted");
   });
+
+  it("includes calendar window and query parameters in recovery identity and consumes only one confirmed failure", () => {
+    const crossMonthCalendar: UIMessage = {
+      id: "a_cal",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "nov_fail",
+          toolName: "upcoming_events",
+          state: "output-error",
+          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
+          errorText: "calendar_unavailable",
+        },
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "dec_ok",
+          toolName: "upcoming_events",
+          state: "output-available",
+          input: { args: { scope: "isa", start: "2026-12-01", end: "2026-12-31" } },
+          output: { status: "ok", evidence_id: "ev_dec" },
+        },
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "nov_retry",
+          toolName: "upcoming_events",
+          state: "output-available",
+          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
+          output: { status: "ok", evidence_id: "ev_nov" },
+        },
+      ],
+    };
+    expect(extractWorkSteps(crossMonthCalendar, false, "zh").map(step => [step.id, step.status])).toEqual([
+      ["nov_fail", "failed"],
+      ["dec_ok", "complete"],
+      ["nov_retry", "recovered"],
+    ]);
+
+    const differentMarketAndRange: UIMessage = {
+      id: "a_mkt_range",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "us_cal_fail",
+          toolName: "upcoming_events",
+          state: "output-error",
+          input: { args: { scope: "isa", market: "US", start: "2026-11-01", end: "2026-11-30" } },
+          errorText: "missing",
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "pp_3m_fail",
+          toolName: "period_performance",
+          state: "output-error",
+          input: { args: { scope: "isa", range: "3M" } },
+          errorText: "missing",
+        },
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "jp_cal_ok",
+          toolName: "upcoming_events",
+          state: "output-available",
+          input: { args: { scope: "isa", market: "JP", start: "2026-11-01", end: "2026-11-30" } },
+          output: { status: "ok", evidence_id: "ev_jp" },
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "pp_1y_ok",
+          toolName: "period_performance",
+          state: "output-available",
+          input: { args: { scope: "isa", range: "1Y" } },
+          output: { status: "ok", evidence_id: "ev_1y" },
+        },
+      ],
+    };
+    expect(extractWorkSteps(differentMarketAndRange, false, "en").map(step => [step.id, step.status])).toEqual([
+      ["us_cal_fail", "failed"],
+      ["pp_3m_fail", "failed"],
+      ["jp_cal_ok", "complete"],
+      ["pp_1y_ok", "complete"],
+    ]);
+
+    const reversedWindowCorrected = {
+      id: "a_rev",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "cal_reversed",
+          toolName: "upcoming_events",
+          state: "input-error",
+          input: { args: { scope: "isa", start: "2026-11-30", end: "2026-11-01" } },
+          errorText: "ordered_window",
+        },
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "cal_fixed",
+          toolName: "upcoming_events",
+          state: "output-available",
+          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
+          output: { status: "ok", evidence_id: "ev_fixed" },
+        },
+      ],
+    } as unknown as UIMessage;
+    expect(extractWorkSteps(reversedWindowCorrected, false, "zh").map(step => [step.id, step.status])).toEqual([
+      ["cal_reversed", "failed"],
+      ["cal_fixed", "recovered"],
+    ]);
+
+    const ambiguousMultiFailure: UIMessage = {
+      id: "a_ambig",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "nov_fail_1",
+          toolName: "upcoming_events",
+          state: "output-error",
+          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
+          errorText: "timeout_1",
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "nov_fail_2",
+          toolName: "upcoming_events",
+          state: "output-error",
+          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
+          errorText: "timeout_2",
+        },
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "nov_unlinked_ok",
+          toolName: "upcoming_events",
+          state: "output-available",
+          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
+          output: { status: "ok", evidence_id: "ev_ambig" },
+        },
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "nov_explicit_retry_1",
+          toolName: "upcoming_events",
+          state: "output-available",
+          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
+          output: { status: "ok", retry_of: "nov_fail_1", evidence_id: "ev_r1" },
+        },
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "nov_remaining_retry_2",
+          toolName: "upcoming_events",
+          state: "output-available",
+          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
+          output: { status: "ok", evidence_id: "ev_r2" },
+        },
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "nov_extra_ok",
+          toolName: "upcoming_events",
+          state: "output-available",
+          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
+          output: { status: "ok", evidence_id: "ev_extra" },
+        },
+      ],
+    };
+    expect(extractWorkSteps(ambiguousMultiFailure, false, "zh").map(step => [step.id, step.status])).toEqual([
+      ["nov_fail_1", "failed"],
+      ["nov_fail_2", "failed"],
+      ["nov_unlinked_ok", "complete"],
+      ["nov_explicit_retry_1", "recovered"],
+      ["nov_remaining_retry_2", "recovered"],
+      ["nov_extra_ok", "complete"],
+    ]);
+
+    const ambiguousMalformed: UIMessage = {
+      id: "a_ambig_bad",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "bad_1",
+          toolName: "period_performance",
+          state: "output-error",
+          input: { wrong: 1 },
+          errorText: "bad_1",
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "bad_2",
+          toolName: "period_performance",
+          state: "output-error",
+          input: { wrong: 2 },
+          errorText: "bad_2",
+        },
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "good_one",
+          toolName: "period_performance",
+          state: "output-available",
+          input: { args: { scope: "isa", range: "1M" } },
+          output: { status: "ok", evidence_id: "ev_one" },
+        },
+      ],
+    };
+    expect(extractWorkSteps(ambiguousMalformed, false, "en").map(step => [step.id, step.status])).toEqual([
+      ["bad_1", "failed"],
+      ["bad_2", "failed"],
+      ["good_one", "complete"],
+    ]);
+  });
 });

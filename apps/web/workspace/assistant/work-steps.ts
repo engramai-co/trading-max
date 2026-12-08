@@ -110,9 +110,69 @@ const VALID_SCOPES = new Set(["invest", "isa", "cfd", "broker_total", "household
 const VALID_BENCHMARKS = new Set(["VOO", "QQQ", "VT", "ALL"]);
 const VALID_DOMAINS = new Set(["portfolio", "history", "research", "decisions"]);
 const VALID_DIMENSIONS = new Set(["country", "sector", "gics", "company"]);
+const VALID_CALENDARS = new Set(["month", "quarter", "year"]);
+const VALID_VIEWS = new Set(["money", "returns", "risk"]);
+const VALID_HORIZONS = new Set(["20_sessions", "to_date", "decision_default"]);
+const VALID_SIDES = new Set(["buy", "sell"]);
 const TICKER_PATTERN = /^[\p{L}\p{N}^=._-]{1,32}$/u;
 const LISTING_PATTERN = /^[A-Za-z0-9]{1,12}:[A-Za-z0-9^=._-]{1,32}$/;
 const TOKEN_PATTERN = /^[\p{L}\p{N}:^=._-]{1,64}$/u;
+const RANGE_PATTERN = /^(?:[1-9]\d?[DWMY]|YTD|ALL|MAX)$/;
+const ISO_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+const NON_IDENTITY_KEYS = new Set([
+  "limit",
+  "sort",
+  "offset",
+  "cursor",
+  "page",
+  "snapshotId",
+  "snapshot_id",
+  "timezone",
+  "lens",
+  "group",
+]);
+const KNOWN_TARGET_KEYS = new Set([
+  ...NON_IDENTITY_KEYS,
+  "ticker",
+  "holdingTicker",
+  "listing",
+  "scope",
+  "benchmark",
+  "domain",
+  "dimension",
+  "start",
+  "end",
+  "date",
+  "since",
+  "on_or_before",
+  "decision_date",
+  "observed",
+  "range",
+  "period",
+  "calendar",
+  "view",
+  "horizon",
+  "field",
+  "market",
+  "grouping",
+  "sector",
+  "index_id",
+  "index",
+  "job",
+  "issue",
+  "habit",
+  "habitSection",
+  "category",
+  "entityId",
+  "entity_id",
+  "eventId",
+  "event_id",
+  "side",
+  "ordinal",
+  "reference",
+  "published_series_id",
+]);
 
 type StepSubject = Record<string, string>;
 
@@ -123,6 +183,24 @@ type PendingFailure = {
   subject: StepSubject;
   hasUnresolvedSubjectArg: boolean;
 };
+
+function isValidIsoDay(value: string): boolean {
+  if (!ISO_DAY_PATTERN.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day
+  );
+}
+
+function isValidIsoDateOrInstant(value: string): boolean {
+  if (!ISO_INSTANT_PATTERN.test(value)) return false;
+  if (!isValidIsoDay(value.slice(0, 10))) return false;
+  if (value.length === 10) return true;
+  return !Number.isNaN(Date.parse(value));
+}
 
 function readPartMetadata(part: unknown): Record<string, unknown> {
   const record = object(part);
@@ -168,78 +246,231 @@ function extractStepSubject(args: unknown, result: unknown): {
   const subject: StepSubject = {};
   let hasUnresolvedSubjectArg = false;
 
+  for (const [key, value] of Object.entries(target)) {
+    if (value === undefined || value === null) continue;
+    if (!KNOWN_TARGET_KEYS.has(key)) {
+      hasUnresolvedSubjectArg = true;
+    }
+  }
+
   const rawTicker = (str(target.ticker) || str(target.holdingTicker) || str(data.ticker)).trim();
   if (rawTicker) {
     if (TICKER_PATTERN.test(rawTicker)) subject.ticker = rawTicker.toUpperCase();
     else hasUnresolvedSubjectArg = true;
+  } else if (target.ticker != null || target.holdingTicker != null) {
+    hasUnresolvedSubjectArg = true;
   }
 
   const rawListing = str(target.listing).trim();
   if (rawListing) {
     if (LISTING_PATTERN.test(rawListing)) subject.listing = rawListing.toUpperCase();
     else hasUnresolvedSubjectArg = true;
+  } else if (target.listing != null) {
+    hasUnresolvedSubjectArg = true;
   }
 
   const rawScope = (str(target.scope) || str(output.scope)).trim().toLowerCase();
   if (rawScope) {
     if (VALID_SCOPES.has(rawScope)) subject.scope = rawScope;
     else hasUnresolvedSubjectArg = true;
+  } else if (target.scope != null) {
+    hasUnresolvedSubjectArg = true;
   }
 
   const rawBenchmark = str(target.benchmark).trim().toUpperCase();
   if (rawBenchmark) {
     if (VALID_BENCHMARKS.has(rawBenchmark)) subject.benchmark = rawBenchmark;
     else hasUnresolvedSubjectArg = true;
+  } else if (target.benchmark != null) {
+    hasUnresolvedSubjectArg = true;
   }
 
   const rawDomain = str(target.domain).trim().toLowerCase();
   if (rawDomain) {
     if (VALID_DOMAINS.has(rawDomain)) subject.domain = rawDomain;
     else hasUnresolvedSubjectArg = true;
+  } else if (target.domain != null) {
+    hasUnresolvedSubjectArg = true;
   }
 
   const rawDimension = str(target.dimension).trim().toLowerCase();
   if (rawDimension) {
     if (VALID_DIMENSIONS.has(rawDimension)) subject.dimension = rawDimension;
     else hasUnresolvedSubjectArg = true;
+  } else if (target.dimension != null) {
+    hasUnresolvedSubjectArg = true;
   }
 
-  const tokenFields: ReadonlyArray<readonly [string, string]> = [
-    ["index", str(target.index_id) || str(target.index)],
-    ["market", str(target.market)],
-    ["sector", str(target.sector)],
-    ["job", str(target.job)],
-    ["habit", str(target.habit) || str(target.habitSection)],
-    ["category", str(target.category)],
-    ["entityId", str(target.entityId) || str(target.entity_id)],
-    ["eventId", str(target.eventId) || str(target.event_id)],
+  const rawRange = str(target.range).trim().toUpperCase();
+  if (rawRange) {
+    if (RANGE_PATTERN.test(rawRange)) subject.range = rawRange;
+    else hasUnresolvedSubjectArg = true;
+  } else if (target.range != null) {
+    hasUnresolvedSubjectArg = true;
+  }
+
+  const enumFields: ReadonlyArray<readonly [string, string, unknown, Set<string>]> = [
+    ["calendar", str(target.calendar).trim().toLowerCase(), target.calendar, VALID_CALENDARS],
+    ["view", str(target.view).trim().toLowerCase(), target.view, VALID_VIEWS],
+    ["horizon", str(target.horizon).trim().toLowerCase(), target.horizon, VALID_HORIZONS],
+    ["side", str(target.side).trim().toLowerCase(), target.side, VALID_SIDES],
   ];
-  for (const [key, raw] of tokenFields) {
+  for (const [key, value, rawValue, allowed] of enumFields) {
+    if (value) {
+      if (allowed.has(value)) subject[key] = value;
+      else hasUnresolvedSubjectArg = true;
+    } else if (rawValue != null) {
+      hasUnresolvedSubjectArg = true;
+    }
+  }
+
+  const rawStart = str(target.start).trim();
+  const rawEnd = str(target.end).trim();
+  const startValid = rawStart ? isValidIsoDateOrInstant(rawStart) : false;
+  const endValid = rawEnd ? isValidIsoDateOrInstant(rawEnd) : false;
+  if ((rawStart && !startValid) || (target.start != null && !rawStart)) hasUnresolvedSubjectArg = true;
+  if ((rawEnd && !endValid) || (target.end != null && !rawEnd)) hasUnresolvedSubjectArg = true;
+  if (startValid && endValid) {
+    const ordered =
+      rawStart.length === 10 && rawEnd.length === 10
+        ? rawStart <= rawEnd
+        : Date.parse(rawStart) <= Date.parse(rawEnd);
+    if (ordered) {
+      subject.start = rawStart;
+      subject.end = rawEnd;
+    } else {
+      hasUnresolvedSubjectArg = true;
+    }
+  } else {
+    if (startValid) subject.start = rawStart;
+    if (endValid) subject.end = rawEnd;
+  }
+
+  const dateFields: ReadonlyArray<readonly [string, string, unknown, boolean]> = [
+    ["date", str(target.date).trim(), target.date, false],
+    ["since", str(target.since).trim(), target.since, false],
+    ["onOrBefore", str(target.on_or_before).trim(), target.on_or_before, false],
+    ["decisionDate", str(target.decision_date).trim(), target.decision_date, false],
+    ["observed", str(target.observed).trim(), target.observed, true],
+  ];
+  for (const [key, value, rawValue, allowInstant] of dateFields) {
+    if (value) {
+      const valid = allowInstant ? isValidIsoDateOrInstant(value) : isValidIsoDay(value);
+      if (valid) subject[key] = value;
+      else hasUnresolvedSubjectArg = true;
+    } else if (rawValue != null) {
+      hasUnresolvedSubjectArg = true;
+    }
+  }
+
+  if (target.ordinal !== undefined && target.ordinal !== null) {
+    if (typeof target.ordinal === "number" && Number.isInteger(target.ordinal) && target.ordinal >= 0) {
+      subject.ordinal = String(target.ordinal);
+    } else if (typeof target.ordinal === "string" && /^\d+$/.test(target.ordinal.trim())) {
+      subject.ordinal = target.ordinal.trim();
+    } else {
+      hasUnresolvedSubjectArg = true;
+    }
+  }
+
+  const tokenFields: ReadonlyArray<readonly [string, string, unknown]> = [
+    ["period", str(target.period), target.period],
+    ["field", str(target.field), target.field],
+    ["index", str(target.index_id) || str(target.index), target.index_id ?? target.index],
+    ["market", str(target.market), target.market],
+    ["grouping", str(target.grouping), target.grouping],
+    ["job", str(target.job), target.job],
+    ["issue", str(target.issue), target.issue],
+    ["habit", str(target.habit) || str(target.habitSection), target.habit ?? target.habitSection],
+    ["eventId", str(target.eventId) || str(target.event_id), target.eventId ?? target.event_id],
+    ["publishedSeriesId", str(target.published_series_id), target.published_series_id],
+  ];
+  for (const [key, raw, rawValue] of tokenFields) {
     const trimmed = raw.trim();
     if (trimmed) {
       if (TOKEN_PATTERN.test(trimmed)) subject[key] = trimmed.toLowerCase();
       else hasUnresolvedSubjectArg = true;
+    } else if (rawValue != null) {
+      hasUnresolvedSubjectArg = true;
+    }
+  }
+
+  const textFields: ReadonlyArray<readonly [string, string, unknown, number]> = [
+    ["sector", str(target.sector), target.sector, 80],
+    ["category", str(target.category), target.category, 180],
+    ["entityId", str(target.entityId) || str(target.entity_id), target.entityId ?? target.entity_id, 512],
+    ["reference", str(target.reference), target.reference, 2048],
+  ];
+  for (const [key, raw, rawValue, maxLength] of textFields) {
+    const trimmed = raw.trim();
+    if (trimmed) {
+      if (trimmed.length <= maxLength) subject[key] = trimmed.toLowerCase();
+      else hasUnresolvedSubjectArg = true;
+    } else if (rawValue != null) {
+      hasUnresolvedSubjectArg = true;
     }
   }
 
   return { subject, hasUnresolvedSubjectArg };
 }
 
-function subjectsMatchForRecovery(failed: PendingFailure, current: StepSubject): boolean {
-  const failedKeys = Object.keys(failed.subject);
-  const currentKeys = Object.keys(current);
-  if (failedKeys.length === 0) {
-    return true;
-  }
-  for (const key of failedKeys) {
-    if (current[key] !== failed.subject[key]) return false;
-  }
-  if (!failed.hasUnresolvedSubjectArg) {
-    for (const key of currentKeys) {
-      if (!Object.hasOwn(failed.subject, key)) return false;
-    }
+function subjectsEqual(a: StepSubject, b: StepSubject): boolean {
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    if (b[key] !== a[key]) return false;
   }
   return true;
+}
+
+function subjectsCompatibleForCorrection(failed: StepSubject, current: StepSubject): boolean {
+  for (const key of Object.keys(failed)) {
+    if (current[key] !== failed[key]) return false;
+  }
+  return true;
+}
+
+function matchSinglePendingFailure(
+  pendingFailures: readonly PendingFailure[],
+  params: {
+    callId: string;
+    toolName: string;
+    stepIndex: number;
+    subject: StepSubject;
+    retryOfCallId: string;
+  },
+): number {
+  if (params.retryOfCallId) {
+    return pendingFailures.findIndex(candidate => candidate.callId === params.retryOfCallId);
+  }
+  const sameCallIndex = pendingFailures.findIndex(candidate => candidate.callId === params.callId);
+  if (sameCallIndex >= 0) {
+    return sameCallIndex;
+  }
+
+  const exactMatches: number[] = [];
+  const unresolvedMatches: number[] = [];
+  for (let idx = 0; idx < pendingFailures.length; idx++) {
+    const candidate = pendingFailures[idx];
+    if (candidate.toolName !== params.toolName || candidate.stepIndex >= params.stepIndex) {
+      continue;
+    }
+    if (!candidate.hasUnresolvedSubjectArg) {
+      if (subjectsEqual(candidate.subject, params.subject)) {
+        exactMatches.push(idx);
+      }
+      continue;
+    }
+    if (subjectsCompatibleForCorrection(candidate.subject, params.subject)) {
+      unresolvedMatches.push(idx);
+    }
+  }
+
+  if (exactMatches.length === 1) return exactMatches[0];
+  if (exactMatches.length > 1) return -1;
+  if (unresolvedMatches.length === 1) return unresolvedMatches[0];
+  return -1;
 }
 
 export function resolveToolStepStatus({
@@ -345,32 +576,20 @@ export function extractWorkSteps(
     const { subject, hasUnresolvedSubjectArg } = extractStepSubject(input, output);
     const retryOfCallId = explicitRetryTarget(output, providerMetadata);
 
-    const matchingFailureIndices: number[] = [];
-    for (let idx = 0; idx < pendingFailures.length; idx++) {
-      const candidate = pendingFailures[idx];
-      if (retryOfCallId) {
-        if (candidate.callId === retryOfCallId) matchingFailureIndices.push(idx);
-        continue;
-      }
-      if (candidate.callId === callId) {
-        matchingFailureIndices.push(idx);
-        continue;
-      }
-      if (
-        candidate.toolName === toolName &&
-        candidate.stepIndex < stepIndex &&
-        subjectsMatchForRecovery(candidate, subject)
-      ) {
-        matchingFailureIndices.push(idx);
-      }
-    }
+    const matchedFailureIndex = matchSinglePendingFailure(pendingFailures, {
+      callId,
+      toolName,
+      stepIndex,
+      subject,
+      retryOfCallId,
+    });
 
     const status = resolveToolStepStatus({
       partState,
       output,
       providerMetadata,
       streaming,
-      priorToolFailed: matchingFailureIndices.length > 0,
+      priorToolFailed: matchedFailureIndex >= 0,
     });
 
     const isRecoverableFailure =
@@ -388,10 +607,8 @@ export function extractWorkSteps(
       };
       if (existingFailure >= 0) pendingFailures[existingFailure] = entry;
       else pendingFailures.push(entry);
-    } else if (status === "recovered") {
-      for (let idx = matchingFailureIndices.length - 1; idx >= 0; idx--) {
-        pendingFailures.splice(matchingFailureIndices[idx], 1);
-      }
+    } else if (status === "recovered" && matchedFailureIndex >= 0) {
+      pendingFailures.splice(matchedFailureIndex, 1);
     }
 
     const source = Object.hasOwn(STEP_SOURCES, toolName) ? STEP_SOURCES[toolName][locale === "en" ? 1 : 0] : undefined;

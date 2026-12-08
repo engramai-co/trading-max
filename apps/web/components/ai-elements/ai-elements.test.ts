@@ -120,8 +120,103 @@ describe("AI Elements primitives", () => {
       themeCss.indexOf("@media (prefers-reduced-motion: no-preference)"),
     );
     expect(shimmerStaticBlock).toContain("color: var(--muted-foreground);");
+    expect(shimmerStaticBlock).toContain("background-color: var(--card);");
+    expect(shimmerStaticBlock).toContain("isolation: isolate;");
     expect(shimmerStaticBlock).toContain(".mx-assistant-shimmer-layer");
     expect(shimmerStaticBlock).toContain("display: none;");
     expect(shimmerStaticBlock).not.toContain("animation:");
+  });
+
+  it("maintains at least 4.5:1 WCAG contrast across shimmer highlight peaks in both light and dark themes", () => {
+    const themeCss = readFileSync(resolve(process.cwd(), "app/shadcn-theme.css"), "utf8");
+    const parseHex = (hex: string): [number, number, number] => {
+      const clean = hex.replace("#", "");
+      return [
+        Number.parseInt(clean.slice(0, 2), 16),
+        Number.parseInt(clean.slice(2, 4), 16),
+        Number.parseInt(clean.slice(4, 6), 16),
+      ];
+    };
+    const parseRgbAlpha = (value: string): { rgb: [number, number, number]; alpha: number } => {
+      const match = /rgb\(\s*(\d+)\s+(\d+)\s+(\d+)\s*\/\s*([\d.]+)\s*\)/.exec(value);
+      expect(match).not.toBeNull();
+      return {
+        rgb: [Number(match![1]), Number(match![2]), Number(match![3])],
+        alpha: Number(match![4]),
+      };
+    };
+    const linearize = (channel: number) => {
+      const s = channel / 255;
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    const luminance = ([r, g, b]: [number, number, number]) =>
+      0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
+    const contrastRatio = (c1: [number, number, number], c2: [number, number, number]) => {
+      const l1 = luminance(c1);
+      const l2 = luminance(c2);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const blendChannel = (backdrop: number, src: number, alpha: number, mode: string) => {
+      const b = backdrop / 255;
+      const s = src / 255;
+      let mixed = s;
+      if (mode === "color-burn") {
+        mixed = b === 1 ? 1 : s === 0 ? 0 : 1 - Math.min(1, (1 - b) / s);
+      } else if (mode === "color-dodge") {
+        mixed = b === 0 ? 0 : s === 1 ? 1 : Math.min(1, b / (1 - s));
+      }
+      return ((1 - alpha) * b + alpha * mixed) * 255;
+    };
+    const blendRgb = (
+      backdrop: [number, number, number],
+      src: [number, number, number],
+      alpha: number,
+      mode: string,
+    ): [number, number, number] => [
+      blendChannel(backdrop[0], src[0], alpha, mode),
+      blendChannel(backdrop[1], src[1], alpha, mode),
+      blendChannel(backdrop[2], src[2], alpha, mode),
+    ];
+
+    const darkStart = themeCss.indexOf('html[data-tm-color-scheme="dark"] {');
+    const lightStart = themeCss.indexOf('html[data-tm-color-scheme="light"] {');
+    const contrastStart = themeCss.indexOf("@media (prefers-contrast: more)");
+    const blocks = {
+      dark: themeCss.slice(darkStart, lightStart),
+      light: themeCss.slice(lightStart, contrastStart),
+    };
+
+    for (const [scheme, block] of Object.entries(blocks)) {
+      const cardHex = /--card:\s*(#[0-9a-fA-F]{6});/.exec(block)?.[1];
+      const mutedHex = /--muted-foreground:\s*(#[0-9a-fA-F]{6});/.exec(block)?.[1];
+      const sheenToken = /--mx-shimmer-sheen:\s*([^;]+);/.exec(block)?.[1];
+      const blendMode = /--mx-shimmer-blend:\s*([^;]+);/.exec(block)?.[1]?.trim();
+
+      expect(cardHex, `${scheme} --card`).toBeDefined();
+      expect(mutedHex, `${scheme} --muted-foreground`).toBeDefined();
+      expect(sheenToken, `${scheme} --mx-shimmer-sheen`).toBeDefined();
+      expect(blendMode, `${scheme} --mx-shimmer-blend`).toMatch(/^(color-burn|color-dodge)$/);
+
+      const bg = parseHex(cardHex!);
+      const fg = parseHex(mutedHex!);
+      const sheen = parseRgbAlpha(sheenToken!);
+
+      const staticContrast = contrastRatio(fg, bg);
+      expect(staticContrast, `${scheme} static contrast`).toBeGreaterThanOrEqual(4.5);
+
+      for (const factor of [0, 0.25, 0.5, 0.75, 1]) {
+        const alpha = sheen.alpha * factor;
+        const blendedFg = blendRgb(fg, sheen.rgb, alpha, blendMode!);
+        const blendedBg = blendRgb(bg, sheen.rgb, alpha, blendMode!);
+        const ratio = contrastRatio(blendedFg, blendedBg);
+        expect(ratio, `${scheme} contrast at factor ${factor}`).toBeGreaterThanOrEqual(4.5);
+      }
+
+      const peakFg = blendRgb(fg, sheen.rgb, sheen.alpha, blendMode!);
+      const peakBg = blendRgb(bg, sheen.rgb, sheen.alpha, blendMode!);
+      expect(contrastRatio(peakFg, peakBg), `${scheme} peak contrast improves legibility`).toBeGreaterThan(
+        staticContrast,
+      );
+    }
   });
 });

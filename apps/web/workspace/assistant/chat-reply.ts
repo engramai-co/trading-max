@@ -40,6 +40,70 @@ export function verifiedInterruptedLines(message: UIMessage, locale: Locale = "e
   });
 }
 
+export function hasVerifiedReferenceProgress(
+  message: UIMessage | null | undefined,
+  locale: Locale = "en",
+  timeZone = "Europe/London",
+): boolean {
+  if (!message) return false;
+  let lastToolIndex = -1;
+  for (let i = 0; i < message.parts.length; i++) {
+    const part = message.parts[i];
+    if (part.type === "dynamic-tool" || part.type.startsWith("tool-")) {
+      lastToolIndex = i;
+    }
+  }
+  let sawStepAfterTool = lastToolIndex < 0;
+  let rawText = "";
+  let allDone = true;
+  let hasTextPart = false;
+  for (let i = lastToolIndex + 1; i < message.parts.length; i++) {
+    const part = message.parts[i];
+    if (part.type === "step-start") {
+      sawStepAfterTool = true;
+      continue;
+    }
+    if (sawStepAfterTool && part.type === "text") {
+      hasTextPart = true;
+      rawText += part.text;
+      if (part.state !== "done") allDone = false;
+    }
+  }
+  if (!hasTextPart || !rawText.trim()) return false;
+
+  const hasTrailingNewline = /\n\s*$/.test(rawText);
+  const rawLines = rawText.split(/\n+/).map(line => line.trim()).filter(Boolean);
+  if (!rawLines.length || rawLines.length > 4) return false;
+
+  const completedLines = allDone || hasTrailingNewline ? rawLines : rawLines.slice(0, -1);
+  const trailingFragment = allDone || hasTrailingNewline ? "" : rawLines.at(-1) ?? "";
+  const references = completedEvidence(message);
+
+  let verifiedCount = 0;
+  let citedCount = 0;
+  let previousSubject: ReplySubject | undefined;
+  for (const line of completedLines) {
+    const verified = verifyLine(line, references, locale, timeZone, previousSubject);
+    if (!verified) return false;
+    verifiedCount += 1;
+    if (verified.evidence) citedCount += 1;
+    previousSubject = verified.datedSubject;
+  }
+
+  if (trailingFragment) {
+    const verifiedTrailing = verifyLine(trailingFragment, references, locale, timeZone, previousSubject);
+    if (verifiedTrailing) {
+      verifiedCount += 1;
+      if (verifiedTrailing.evidence) citedCount += 1;
+    } else if (!trailingFragment.startsWith("{{")) {
+      return false;
+    }
+  }
+
+  if (verifiedCount === 0) return false;
+  return lastToolIndex >= 0 ? citedCount > 0 || verifiedCount >= 2 : verifiedCount >= 2 || citedCount > 0;
+}
+
 function verifyLine(
   line: string,
   references: ReturnType<typeof completedEvidence>,

@@ -51,9 +51,9 @@ import {
   type TurnContext,
 } from "./turn-context";
 import {
-  hasFinalAnswerText,
-  phaseAnnouncementSignal,
+  hasVerifiableAnswerProgress,
   resolveTurnPhase,
+  selectLiveAnnouncementSignal,
   type AnnouncementSignal,
 } from "./turn-phase";
 import {
@@ -145,7 +145,10 @@ function needsApproval(message: UIMessage | null | undefined) {
 class TurnTrackingTransport extends DefaultChatTransport<UIMessage> {
   private attempt: AttemptState | null = null;
 
-  constructor(private readonly onToolElapsed: (userId: string, callId: string, elapsedMs: number) => void) {
+  constructor(
+    private readonly onToolElapsed: (userId: string, callId: string, elapsedMs: number) => void,
+    private readonly onServerVerifying: (userId: string) => void,
+  ) {
     super({
       api: "/api/backend/assistant/chat?format=references",
       prepareSendMessagesRequest: ({ id, messages, body }) => ({
@@ -212,13 +215,21 @@ class TurnTrackingTransport extends DefaultChatTransport<UIMessage> {
       throw new DOMException("Aborted", "AbortError");
     }
     const onToolElapsed = this.onToolElapsed;
+    const onServerVerifying = this.onServerVerifying;
     return stream.pipeThrough(
       new TransformStream<UIMessageChunk, UIMessageChunk>({
         transform(chunk, controller) {
           if (attempt.stopped || options.abortSignal?.aborted) return;
           if (chunk.type === "finish") attempt.sawFinish = true;
           else if (chunk.type === "abort") attempt.sawAbort = true;
-          else if (chunk.type === "tool-input-start" || chunk.type === "tool-input-available") {
+          else if (
+            chunk.type === "message-metadata" ||
+            chunk.type === "data-conversation-saved" ||
+            (chunk.type === "data-assistant-phase" &&
+              object((chunk as { data?: unknown }).data).phase === "verifying")
+          ) {
+            onServerVerifying(attempt.userMessageId);
+          } else if (chunk.type === "tool-input-start" || chunk.type === "tool-input-available") {
             if (!attempt.toolStarts.has(chunk.toolCallId)) attempt.toolStarts.set(chunk.toolCallId, performance.now());
           } else if ((chunk.type === "tool-output-available" && !chunk.preliminary) ||
               chunk.type === "tool-output-error" || chunk.type === "tool-output-denied" || chunk.type === "tool-input-error") {
@@ -389,20 +400,33 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   const nextAttemptRef = useRef(0);
   const draftRevision = useRef(0);
   const [toolDurations, setToolDurations] = useState(initial.toolDurations);
-  const [transport] = useState(() => new TurnTrackingTransport((userId, callId, elapsedMs) => {
-    setToolDurations(current => {
-      const next = new Map(current);
-      const steps = new Map(next.get(userId));
-      steps.set(callId, elapsedMs);
-      next.set(userId, steps);
-      return next;
-    });
-  }));
+  const [serverVerifyingTurns, setServerVerifyingTurns] = useState<Record<string, boolean>>({});
+  const [transport] = useState(
+    () =>
+      new TurnTrackingTransport(
+        (userId, callId, elapsedMs) => {
+          setToolDurations(current => {
+            const next = new Map(current);
+            const steps = new Map(next.get(userId));
+            steps.set(callId, elapsedMs);
+            next.set(userId, steps);
+            return next;
+          });
+        },
+        userId => {
+          setServerVerifyingTurns(current => (current[userId] ? current : { ...current, [userId]: true }));
+        },
+      ),
+  );
   const waitingApproval = useRef<AttemptState | null>(restoredApproval?.attempt ?? null);
   const restoredFromStopRef = useRef<{ text: string; userMessageId: string } | null>(null);
   const [terminalAnnouncement, setTerminalAnnouncement] = useState<AnnouncementSignal | null>(null);
   const [completedAttempts, setCompletedAttempts] = useState<Record<string, number>>({});
   const [reservedHeights, setReservedHeights] = useState<Record<string, number>>({});
+  const [settleHold, setSettleHold] = useState(false);
+  const userScrolledUpRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
+  const pendingFollowBottomTurnRef = useRef<string | null>(null);
   const statusNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const turnArticleNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const turnBodyNodesRef = useRef<Map<string, HTMLElement>>(new Map());
@@ -421,11 +445,11 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     const measuredHeight = turnBody
       ? Math.ceil(turnBody.getBoundingClientRect().height || turnBody.offsetHeight)
       : 0;
+    setSettleHold(true);
     if (measuredHeight > 0) {
-      setReservedHeights(current => {
-        const nextHeight = Math.max(current[turnId] ?? 0, measuredHeight);
-        return current[turnId] === nextHeight ? current : { ...current, [turnId]: nextHeight };
-      });
+      setReservedHeights(current =>
+        current[turnId] === measuredHeight ? current : { ...current, [turnId]: measuredHeight },
+      );
     }
     pendingSettleAnchorRef.current = captureReadingAnchor(
       scroller.current,
@@ -513,25 +537,103 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
             streaming: true,
             steps: activeSteps,
             awaitingApproval: needsApproval(activeAssistant),
-            hasFinalText: hasFinalAnswerText(activeAssistant),
+            verifying: hasVerifiableAnswerProgress(
+              activeAssistant,
+              locale,
+              timeZone,
+              Boolean(serverVerifyingTurns[activeUserMessageId]),
+            ),
             locale,
           })
         : null,
-    [activeAssistant, activeSteps, activeUserMessageId, locale],
+    [activeAssistant, activeSteps, activeUserMessageId, locale, serverVerifyingTurns, timeZone],
   );
-  const liveAnnouncementSignal = ready
-    ? (phaseAnnouncementSignal(activeAttemptId, activeTurnPhase) ?? terminalAnnouncement)
-    : null;
+  const liveAnnouncementSignal = selectLiveAnnouncementSignal({
+    ready,
+    activeAttemptId,
+    activePhase: activeTurnPhase,
+    terminal: terminalAnnouncement,
+  });
   useEffect(() => () => {
     transport.stopAttempt();
     transport.finishAttempt();
     void stop();
   }, [stop, transport]);
   useEffect(() => { if (!ready) void stop(); }, [ready, stop]);
+  useEffect(() => {
+    const viewport = scroller.current;
+    if (!viewport) return;
+    lastScrollTopRef.current = viewport.scrollTop;
+    const onScroll = () => {
+      const distanceFromBottom =
+        viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+      if (distanceFromBottom <= 2) {
+        userScrolledUpRef.current = false;
+      } else if (viewport.scrollTop < lastScrollTopRef.current - 1) {
+        userScrolledUpRef.current = true;
+      }
+      lastScrollTopRef.current = viewport.scrollTop;
+    };
+    viewport.addEventListener("scroll", onScroll, { passive: true });
+    return () => viewport.removeEventListener("scroll", onScroll);
+  }, []);
+  const settledReservedKey = Object.keys(reservedHeights)
+    .filter(id => turnStore.turns[id]?.status !== "streaming")
+    .join(",");
+  const shouldReleaseHandoff = settleHold && !turnStore.active;
+  useEffect(() => {
+    if (!settledReservedKey && !shouldReleaseHandoff) return;
+    const releaseIds = settledReservedKey ? settledReservedKey.split(",") : [];
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const release = () => {
+      const anchorTurnId = releaseIds[0];
+      if (anchorTurnId) {
+        pendingSettleAnchorRef.current = captureReadingAnchor(
+          scroller.current,
+          anchorTurnId,
+          turnArticleNodesRef.current.get(anchorTurnId),
+        );
+      }
+      if (releaseIds.length > 0) {
+        setReservedHeights(current => {
+          let changed = false;
+          const next = { ...current };
+          for (const id of releaseIds) {
+            if (id in next) {
+              delete next[id];
+              changed = true;
+            }
+          }
+          return changed ? next : current;
+        });
+      }
+      if (shouldReleaseHandoff) {
+        setSettleHold(false);
+      }
+    };
+    if (reducedMotion) {
+      const frame = requestAnimationFrame(release);
+      return () => cancelAnimationFrame(frame);
+    }
+    const timer = window.setTimeout(release, 220);
+    return () => window.clearTimeout(timer);
+  }, [settledReservedKey, shouldReleaseHandoff]);
   useLayoutEffect(() => {
     if (pendingSettleAnchorRef.current) {
       restoreReadingAnchor(scroller.current, pendingSettleAnchorRef.current);
       pendingSettleAnchorRef.current = null;
+      if (scroller.current) lastScrollTopRef.current = scroller.current.scrollTop;
+    }
+    if (
+      pendingFollowBottomTurnRef.current &&
+      scroller.current &&
+      turnArticleNodesRef.current.has(pendingFollowBottomTurnRef.current)
+    ) {
+      pendingFollowBottomTurnRef.current = null;
+      scroller.current.scrollTop = scroller.current.scrollHeight;
+      lastScrollTopRef.current = scroller.current.scrollTop;
     }
     if (pendingRetryFocusRef.current) {
       const targetId = pendingRetryFocusRef.current;
@@ -539,6 +641,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       if (statusNode) {
         pendingRetryFocusRef.current = null;
         handoffRetryFocus(statusNode, textareaElement.current, scroller.current);
+        if (scroller.current) lastScrollTopRef.current = scroller.current.scrollTop;
         return;
       }
       if (turnStore.active?.userMessageId !== targetId) {
@@ -553,7 +656,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       focusedStatusTurnRef.current = null;
       handoffCompletedStatusFocus(true, textareaElement.current);
     }
-  }, [turnStore, messages.length]);
+  }, [turnStore, messages.length, reservedHeights]);
   useEffect(() => {
     if (open && wasHistory.current.history && !history && wasHistory.current.sequence === handoff?.sequence) {
       if (!focusAssistantControl(historyButton.current)) {
@@ -638,6 +741,19 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       delete next[userMessageId];
       return next;
     });
+    setServerVerifyingTurns(current => {
+      if (!(userMessageId in current)) return current;
+      const next = { ...current };
+      delete next[userMessageId];
+      return next;
+    });
+    if (!params.replaceUserMessageId) {
+      setSettleHold(false);
+      setReservedHeights({});
+      if (!userScrolledUpRef.current) {
+        pendingFollowBottomTurnRef.current = userMessageId;
+      }
+    }
     transport.startAttempt({
       requestContext: params.requestContext,
       id: attemptId,
@@ -693,6 +809,8 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     if (!version || !live) return;
     setCompletedAttempts({});
     setReservedHeights({});
+    setServerVerifyingTurns({});
+    setSettleHold(false);
     setMessages(version.messages);
     turnStoreRef.current = version.store;
     setTurnStore(version.store);
@@ -775,11 +893,13 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       const measuredHeight = measuredNode
         ? Math.ceil(measuredNode.getBoundingClientRect().height || measuredNode.offsetHeight)
         : 0;
+      setSettleHold(true);
       if (measuredHeight > 0) {
-        setReservedHeights(current => ({
-          ...current,
-          [replaceUserMessageId]: Math.max(current[replaceUserMessageId] ?? 0, measuredHeight),
-        }));
+        setReservedHeights(current =>
+          current[replaceUserMessageId] === measuredHeight
+            ? current
+            : { ...current, [replaceUserMessageId]: measuredHeight },
+        );
       }
       pendingSettleAnchorRef.current = captureReadingAnchor(
         scroller.current,
@@ -822,7 +942,8 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     </div>
     <ThreadPrimitive.ViewportProvider>
     <ThreadPrimitive.Viewport className={assistantTranscriptClass} ref={scroller} role="region" tabIndex={0}
-      autoScroll={false} scrollToBottomOnRunStart={false} aria-label={t("对话", "Conversation")}>
+      autoScroll={!settleHold} scrollToBottomOnInitialize={initial.messages.length > 0}
+      scrollToBottomOnRunStart={false} aria-label={t("对话", "Conversation")}>
       {!messages.length && <div className="mx-assistant-opening px-0 py-1 leading-[1.57]"><CardTitle card={card} />{card.status && <p role="status" className={noteClass}>{card.status}</p>}<ReadingLines card={card} />
         <div className={questionsClass}>{card.questions.map(q => <button className={questionButtonClass} tabIndex={0} key={q} disabled={sendingBlocked || readingPending} onClick={() => send(q, openingTarget)}>{q}</button>)}</div>
       </div>}
@@ -852,14 +973,19 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
           : (exchange.assistant ?? null);
         const steps = extractWorkSteps(workStepsSource, Boolean(streamingTurn), locale, timeZone);
         const stepStatusMap = new Map(steps.map(step => [step.id, step.status]));
+        const turnId = exchange.user?.id ?? exchange.id;
         const turnPhase = resolveTurnPhase({
           streaming: Boolean(streamingTurn),
           steps,
           awaitingApproval: Boolean(streamingTurn && needsApproval(effectiveAssistant)),
-          hasFinalText: hasFinalAnswerText(effectiveAssistant),
+          verifying: hasVerifiableAnswerProgress(
+            effectiveAssistant,
+            locale,
+            timeZone,
+            Boolean(serverVerifyingTurns[turnId]),
+          ),
           locale,
         });
-        const turnId = exchange.user?.id ?? exchange.id;
         const completedAttemptId = completedAttempts[turnId];
         const reservedHeight = reservedHeights[turnId];
         const durations = exchange.user && toolDurations.get(exchange.user.id);
@@ -1012,7 +1138,10 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         </li>;
       })}</ol>}
     </ThreadPrimitive.Viewport>
-    <ThreadPrimitive.ScrollToBottom className={`mx-assistant-jump relative [margin-block-end:5px] [margin-block-start:-43px] inline-flex items-center gap-mx-xs self-center [&:disabled:not(:focus-visible)]:invisible ${questionClass}`} onClick={() => focusAssistantControl(scroller.current)}>
+    <ThreadPrimitive.ScrollToBottom className={`mx-assistant-jump relative [margin-block-end:5px] [margin-block-start:-43px] inline-flex items-center gap-mx-xs self-center [&:disabled:not(:focus-visible)]:invisible ${questionClass}`} onClick={() => {
+      userScrolledUpRef.current = false;
+      focusAssistantControl(scroller.current);
+    }}>
       <ArrowDown size={16} aria-hidden="true" />{t("跳到最新消息", "Jump to latest")}
     </ThreadPrimitive.ScrollToBottom>
     </ThreadPrimitive.ViewportProvider>

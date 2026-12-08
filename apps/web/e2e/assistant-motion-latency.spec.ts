@@ -14,19 +14,24 @@ type SyntheticChatController = {
   streamCount: () => number;
 };
 
+type FrameProbeReport = {
+  sameBodyNode: boolean;
+  alwaysConnected: boolean;
+  heightBefore: number;
+  finalHeight: number;
+  finalInlineMinHeight: string;
+  excessBlankPx: number;
+  frameCount: number;
+  maxUserShiftPx: number;
+  maxTurnTopShiftPx: number;
+  maxLowerAnchorShiftPx: number;
+};
+
 type SyntheticChatWindow = typeof window & {
   __mxSyntheticChat?: SyntheticChatController;
   __mxLatencyPromise?: Promise<number>;
   __mxFrameProbe?: {
-    stop: () => Promise<{
-      sameBodyNode: boolean;
-      heightBefore: number;
-      heightAfter: number;
-      frameCount: number;
-      maxUserShiftPx: number;
-      maxTurnTopShiftPx: number;
-      maxLowerAnchorShiftPx: number;
-    }>;
+    stop: () => Promise<FrameProbeReport>;
   };
 };
 
@@ -159,6 +164,8 @@ async function armClickLatencyProbe(
     if (!button || button.disabled) {
       throw new Error(`Expected enabled control ${buttonSelector} (round ${round + 1}, phase ${phase})`);
     }
+    const normalizeEventTimeStamp = (ts: number) =>
+      ts > 1e12 ? ts - performance.timeOrigin : ts;
     const isPaintedAndInViewport = (el: Element | null, clipHost?: Element | null) => {
       if (!(el instanceof HTMLElement) || !el.isConnected) return false;
       const style = getComputedStyle(el);
@@ -195,9 +202,25 @@ async function armClickLatencyProbe(
     (window as SyntheticChatWindow).__mxLatencyPromise = new Promise<number>((resolve, reject) => {
       let settled = false;
       let observer: MutationObserver | null = null;
+      let releaseTs: number | null = null;
+
+      const recordRelease = (event: Event) => {
+        const ts = normalizeEventTimeStamp(event.timeStamp);
+        if (ts > 0 && (releaseTs === null || ts < releaseTs)) {
+          releaseTs = ts;
+        }
+      };
+
+      const cleanupListeners = () => {
+        button.removeEventListener("pointerup", recordRelease, true);
+        button.removeEventListener("mouseup", recordRelease, true);
+        button.removeEventListener("touchend", recordRelease, true);
+      };
+
       const timer = window.setTimeout(() => {
         if (settled) return;
         settled = true;
+        cleanupListeners();
         observer?.disconnect();
         reject(new Error(`Latency sample timed out after ${timeoutMs}ms (round ${round + 1}, phase ${phase})`));
       }, timeoutMs);
@@ -217,14 +240,19 @@ async function armClickLatencyProbe(
             }
             settled = true;
             window.clearTimeout(timer);
+            cleanupListeners();
             observer?.disconnect();
-            resolve(performance.now() - started);
+            resolve(Math.max(0, performance.now() - started));
           });
         });
       };
 
-      const onClick = () => {
-        const started = performance.now();
+      const onClick = (event: MouseEvent) => {
+        const clickTs = normalizeEventTimeStamp(event.timeStamp);
+        const started =
+          releaseTs !== null && clickTs - releaseTs >= 0 && clickTs - releaseTs < 2000
+            ? Math.min(releaseTs, clickTs)
+            : clickTs;
         let waitingPaint = false;
         const triggerConfirm = () => {
           if (waitingPaint || settled) return;
@@ -238,6 +266,9 @@ async function armClickLatencyProbe(
         if (isReady()) triggerConfirm();
       };
 
+      button.addEventListener("pointerup", recordRelease, { capture: true });
+      button.addEventListener("mouseup", recordRelease, { capture: true });
+      button.addEventListener("touchend", recordRelease, { capture: true });
       button.addEventListener("click", onClick, { capture: true, once: true });
     });
   }, params);
@@ -355,8 +386,9 @@ test.skip(
   "Requires an isolated web build.",
 );
 
-test("measures send, stop, toolStart, and verifying visual feedback p95 separately across 30 synthetic rounds", async ({
+test("measures send, stop, toolStart, and verifying visual feedback p95 separately from activation event.timeStamp across 30 synthetic rounds", async ({
   page,
+  isMobile,
 }) => {
   test.setTimeout(120_000);
   await installSyntheticChatHarness(page);
@@ -442,6 +474,11 @@ test("measures send, stop, toolStart, and verifying visual feedback p95 separate
       chunks: [
         { type: "start-step" },
         { type: "text-start", id: `txt_${round}` },
+        {
+          type: "text-delta",
+          id: `txt_${round}`,
+          delta: "{{/data/period_pnl_gbp}} [ev_period]\n",
+        },
       ],
     });
     verifyingSamples.push(verifyingMs);
@@ -478,10 +515,37 @@ test("measures send, stop, toolStart, and verifying visual feedback p95 separate
   expect(summary.p95.stopMs).toBeLessThanOrEqual(P95_BUDGET_MS);
   expect(summary.p95.toolStartMs).toBeLessThanOrEqual(P95_BUDGET_MS);
   expect(summary.p95.verifyingMs).toBeLessThanOrEqual(P95_BUDGET_MS);
+
+  await input.fill("Synthetic main-thread queue check");
+  await expect(sendButton).toBeEnabled();
+  await armClickLatencyProbe(page, {
+    buttonSelector: ".mx-assistant-send",
+    phase: "send",
+    round: ROUNDS,
+    timeoutMs: SAMPLE_TIMEOUT_MS,
+  });
+  const buttonBox = (await sendButton.boundingBox())!;
+  const clickX = buttonBox.x + buttonBox.width / 2;
+  const clickY = buttonBox.y + buttonBox.height / 2;
+  await page.evaluate(() => {
+    window.setTimeout(() => {
+      const end = performance.now() + 180;
+      while (performance.now() < end) {}
+    }, 10);
+  });
+  await page.waitForTimeout(35);
+  if (isMobile) {
+    await page.touchscreen.tap(clickX, clickY);
+  } else {
+    await page.mouse.click(clickX, clickY);
+  }
+  const queuedSendMs = await page.evaluate(() => (window as SyntheticChatWindow).__mxLatencyPromise!);
+  expect(queuedSendMs).toBeGreaterThanOrEqual(100);
+  await panel.locator("[data-assistant-stop]").click();
 });
 
 for (const rootFontSize of ["125%", "200%"] as const) {
-  test(`keeps persistent turn container and stable visible anchor frame-by-frame across completion at ${rootFontSize} font`, async ({
+  test(`keeps persistent turn container, releases handoff height with no trailing gap, and preserves stick-to-bottom and scroll-up anchors at ${rootFontSize} font`, async ({
     page,
   }) => {
     await installSyntheticChatHarness(page);
@@ -573,6 +637,7 @@ for (const rootFontSize of ["125%", "200%"] as const) {
         { type: "finish-step" },
         { type: "start-step" },
         { type: "text-start", id: "txt_long" },
+        { type: "text-delta", id: "txt_long", delta: "{{/data/total_value_gbp}} [ev_ov]\n" },
       ]);
     });
 
@@ -583,41 +648,58 @@ for (const rootFontSize of ["125%", "200%"] as const) {
       const host = document.querySelector("#mx-assistant-panel")!;
       const userTurn = host.querySelector<HTMLElement>(".mx-turn-user")!;
       const turnBody = host.querySelector<HTMLElement>("[data-turn-body]")!;
+      const composer = host.querySelector<HTMLElement>(".mx-assistant-composer")!;
       const initialUserTop = userTurn.getBoundingClientRect().top;
       const initialTurnTop = turnBody.getBoundingClientRect().top;
+      const initialComposerTop = composer.getBoundingClientRect().top;
       const heightBefore = turnBody.getBoundingClientRect().height;
       let maxUserShiftPx = 0;
       let maxTurnTopShiftPx = 0;
+      let maxLowerAnchorShiftPx = 0;
+      let alwaysConnected = true;
       let frameCount = 0;
       let active = true;
 
       const sample = () => {
         frameCount += 1;
         const currentBody = host.querySelector<HTMLElement>("[data-turn-body]");
+        if (!userTurn.isConnected || !currentBody?.isConnected || !composer.isConnected) {
+          alwaysConnected = false;
+        }
         const userShift = Math.abs(userTurn.getBoundingClientRect().top - initialUserTop);
         const turnShift = currentBody
           ? Math.abs(currentBody.getBoundingClientRect().top - initialTurnTop)
           : Infinity;
+        const composerShift = Math.abs(composer.getBoundingClientRect().top - initialComposerTop);
         if (userShift > maxUserShiftPx) maxUserShiftPx = userShift;
         if (turnShift > maxTurnTopShiftPx) maxTurnTopShiftPx = turnShift;
+        if (composerShift > maxLowerAnchorShiftPx) maxLowerAnchorShiftPx = composerShift;
         if (active) requestAnimationFrame(sample);
       };
       requestAnimationFrame(sample);
 
       (window as SyntheticChatWindow).__mxFrameProbe = {
         stop: async () => {
-          await new Promise<void>(resolve => window.setTimeout(resolve, 260));
+          await new Promise<void>(resolve => window.setTimeout(resolve, 360));
           active = false;
           await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
           const finalBody = host.querySelector<HTMLElement>("[data-turn-body]");
+          const bodyRect = finalBody?.getBoundingClientRect();
+          const children = finalBody ? Array.from(finalBody.children) as HTMLElement[] : [];
+          const lastChildRect = children.at(-1)?.getBoundingClientRect();
+          const excessBlankPx =
+            bodyRect && lastChildRect ? Math.max(0, bodyRect.bottom - lastChildRect.bottom) : 0;
           return {
             sameBodyNode: finalBody === turnBody,
+            alwaysConnected,
             heightBefore,
-            heightAfter: finalBody ? finalBody.getBoundingClientRect().height : 0,
+            finalHeight: bodyRect?.height ?? 0,
+            finalInlineMinHeight: finalBody?.style.minHeight ?? "",
+            excessBlankPx,
             frameCount,
             maxUserShiftPx,
             maxTurnTopShiftPx,
-            maxLowerAnchorShiftPx: 0,
+            maxLowerAnchorShiftPx,
           };
         },
       };
@@ -631,7 +713,6 @@ for (const rootFontSize of ["125%", "200%"] as const) {
             type: "text-delta",
             id: "txt_long",
             delta:
-              "{{/data/total_value_gbp}} [ev_ov]\n" +
               "{{/data/period_pnl_gbp}} [ev_pp]\n" +
               "{{/data/portfolio_twr_fraction}} [ev_bm]\n" +
               "{{benchmark}} [inference]",
@@ -647,94 +728,89 @@ for (const rootFontSize of ["125%", "200%"] as const) {
     await expect(panel.locator('.mx-assistant-answer[data-answer-enter="true"] .mx-reading-line')).toHaveCount(4);
     const normalProbe = await page.evaluate(() => (window as SyntheticChatWindow).__mxFrameProbe!.stop());
     expect(normalProbe.sameBodyNode).toBe(true);
+    expect(normalProbe.alwaysConnected).toBe(true);
     expect(normalProbe.frameCount).toBeGreaterThanOrEqual(4);
-    expect(normalProbe.heightAfter).toBeGreaterThanOrEqual(normalProbe.heightBefore - 1);
     expect(normalProbe.maxUserShiftPx).toBeLessThanOrEqual(1);
     expect(normalProbe.maxTurnTopShiftPx).toBeLessThanOrEqual(1);
+    expect(normalProbe.maxLowerAnchorShiftPx).toBeLessThanOrEqual(1);
+    expect(normalProbe.finalInlineMinHeight).toBe("");
+    expect(normalProbe.excessBlankPx).toBeLessThanOrEqual(1);
 
-    await input.fill("第二回合作为下方锚点");
-    await expect(panel.locator(".mx-assistant-send")).toBeEnabled();
-    await panel.locator(".mx-assistant-send").click();
-    await expect.poll(() =>
-      page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
-    ).toBe(2);
-    await page.evaluate(() => {
-      (window as SyntheticChatWindow).__mxSyntheticChat!.push(
-        1,
-        [
-          { type: "start", messageId: "a_second" },
-          { type: "start-step" },
-          {
-            type: "tool-input-available",
-            toolCallId: "t_s2",
-            toolName: "period_performance",
-            input: { args: { scope: "isa", range: "3M" } },
-          },
-          {
-            type: "tool-output-available",
-            toolCallId: "t_s2",
-            output: {
-              evidence_id: "ev_s2",
-              status: "ok",
-              scope: "isa",
-              data: { period_pnl_gbp: 21.5, window_start: "2026-11-12", window_end: "2026-11-13" },
-            },
-          },
-          { type: "finish-step" },
-          { type: "start-step" },
-          { type: "text-start", id: "txt_s2" },
-          {
-            type: "text-delta",
-            id: "txt_s2",
-            delta: "{{/data/period_pnl_gbp}} [ev_s2]\n{{cash-flows}} [inference]",
-          },
-          { type: "text-end", id: "txt_s2" },
-          { type: "finish-step" },
-          { type: "finish", finishReason: "stop" },
-        ],
-        true,
-      );
-    });
-    await expect(panel.locator(".mx-turn-assistant")).toHaveCount(2);
-
+    const longTurnHeight = normalProbe.finalHeight;
     const firstTurn = panel.locator(".mx-turn-assistant").first();
     await firstTurn.getByRole("button", { name: "重试", exact: true }).click();
     await expect.poll(() =>
       page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
-    ).toBe(3);
+    ).toBe(2);
+    await expect(panel.locator("[data-assistant-status]")).toBeVisible();
+
+    const streamingRetryHeight = await panel
+      .locator("[data-turn-body]")
+      .first()
+      .evaluate(node => node.getBoundingClientRect().height);
+    expect(streamingRetryHeight).toBeGreaterThanOrEqual(longTurnHeight - 1);
+
+    const transcript = panel.locator(".mx-assistant-transcript");
+    await transcript.evaluate(node => {
+      node.scrollTop = 0;
+    });
 
     await page.evaluate(() => {
       const host = document.querySelector("#mx-assistant-panel")!;
-      const exchanges = host.querySelectorAll<HTMLElement>("[data-exchange-id]");
-      const turn1Body = exchanges[0].querySelector<HTMLElement>("[data-turn-body]")!;
-      const lowerAnchor = exchanges[1];
-      const initialLowerTop = lowerAnchor.getBoundingClientRect().top;
-      const heightBefore = turn1Body.getBoundingClientRect().height;
+      const exchange = host.querySelector<HTMLElement>("[data-exchange-id]")!;
+      const userTurn = exchange.querySelector<HTMLElement>(".mx-turn-user")!;
+      const turnBody = exchange.querySelector<HTMLElement>("[data-turn-body]")!;
+      const composer = host.querySelector<HTMLElement>(".mx-assistant-composer")!;
+      const initialUserTop = userTurn.getBoundingClientRect().top;
+      const initialTurnTop = turnBody.getBoundingClientRect().top;
+      const initialComposerTop = composer.getBoundingClientRect().top;
+      const heightBefore = turnBody.getBoundingClientRect().height;
+      let maxUserShiftPx = 0;
+      let maxTurnTopShiftPx = 0;
       let maxLowerAnchorShiftPx = 0;
+      let alwaysConnected = true;
       let frameCount = 0;
       let active = true;
 
       const sample = () => {
         frameCount += 1;
-        const shift = Math.abs(lowerAnchor.getBoundingClientRect().top - initialLowerTop);
-        if (shift > maxLowerAnchorShiftPx) maxLowerAnchorShiftPx = shift;
+        const currentBody = exchange.querySelector<HTMLElement>("[data-turn-body]");
+        if (!exchange.isConnected || !userTurn.isConnected || !currentBody?.isConnected || !composer.isConnected) {
+          alwaysConnected = false;
+        }
+        const userShift = Math.abs(userTurn.getBoundingClientRect().top - initialUserTop);
+        const turnShift = currentBody
+          ? Math.abs(currentBody.getBoundingClientRect().top - initialTurnTop)
+          : Infinity;
+        const composerShift = Math.abs(composer.getBoundingClientRect().top - initialComposerTop);
+        if (userShift > maxUserShiftPx) maxUserShiftPx = userShift;
+        if (turnShift > maxTurnTopShiftPx) maxTurnTopShiftPx = turnShift;
+        if (composerShift > maxLowerAnchorShiftPx) maxLowerAnchorShiftPx = composerShift;
         if (active) requestAnimationFrame(sample);
       };
       requestAnimationFrame(sample);
 
       (window as SyntheticChatWindow).__mxFrameProbe = {
         stop: async () => {
-          await new Promise<void>(resolve => window.setTimeout(resolve, 260));
+          await new Promise<void>(resolve => window.setTimeout(resolve, 360));
           active = false;
           await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-          const finalBody = exchanges[0].querySelector<HTMLElement>("[data-turn-body]");
+          const finalBody = exchange.querySelector<HTMLElement>("[data-turn-body]");
+          const bodyRect = finalBody?.getBoundingClientRect();
+          const children = finalBody ? Array.from(finalBody.children) as HTMLElement[] : [];
+          const lastChildRect = children.at(-1)?.getBoundingClientRect();
+          const excessBlankPx =
+            bodyRect && lastChildRect ? Math.max(0, bodyRect.bottom - lastChildRect.bottom) : 0;
           return {
-            sameBodyNode: finalBody === turn1Body,
+            sameBodyNode: finalBody === turnBody,
+            alwaysConnected,
             heightBefore,
-            heightAfter: finalBody ? finalBody.getBoundingClientRect().height : 0,
+            finalHeight: bodyRect?.height ?? 0,
+            finalInlineMinHeight: finalBody?.style.minHeight ?? "",
+            excessBlankPx,
             frameCount,
-            maxUserShiftPx: 0,
-            maxTurnTopShiftPx: 0,
+            maxUserShiftPx,
+            maxTurnTopShiftPx,
             maxLowerAnchorShiftPx,
           };
         },
@@ -743,34 +819,12 @@ for (const rootFontSize of ["125%", "200%"] as const) {
 
     await page.evaluate(() => {
       (window as SyntheticChatWindow).__mxSyntheticChat!.push(
-        2,
+        1,
         [
           { type: "start", messageId: "a_retry_short" },
           { type: "start-step" },
-          {
-            type: "tool-input-available",
-            toolCallId: "t_r1",
-            toolName: "period_performance",
-            input: { args: { scope: "isa", range: "3M" } },
-          },
-          {
-            type: "tool-output-available",
-            toolCallId: "t_r1",
-            output: {
-              evidence_id: "ev_r1",
-              status: "ok",
-              scope: "isa",
-              data: { period_pnl_gbp: 21.5, window_start: "2026-11-12", window_end: "2026-11-13" },
-            },
-          },
-          { type: "finish-step" },
-          { type: "start-step" },
           { type: "text-start", id: "txt_r1" },
-          {
-            type: "text-delta",
-            id: "txt_r1",
-            delta: "{{/data/period_pnl_gbp}} [ev_r1]\n{{cash-flows}} [inference]",
-          },
+          { type: "text-delta", id: "txt_r1", delta: "Unverified short retry [ev_missing]" },
           { type: "text-end", id: "txt_r1" },
           { type: "finish-step" },
           { type: "finish", finishReason: "stop" },
@@ -779,15 +833,254 @@ for (const rootFontSize of ["125%", "200%"] as const) {
       );
     });
 
-    await expect(firstTurn).toHaveAttribute("data-turn-status", "completed");
+    await expect(firstTurn).toHaveAttribute("data-turn-status", "failed");
     const retryProbe = await page.evaluate(() => (window as SyntheticChatWindow).__mxFrameProbe!.stop());
     expect(retryProbe.sameBodyNode).toBe(true);
-    expect(retryProbe.heightAfter).toBeGreaterThanOrEqual(retryProbe.heightBefore - 1);
+    expect(retryProbe.alwaysConnected).toBe(true);
+    expect(retryProbe.maxUserShiftPx).toBeLessThanOrEqual(1);
+    expect(retryProbe.maxTurnTopShiftPx).toBeLessThanOrEqual(1);
     expect(retryProbe.maxLowerAnchorShiftPx).toBeLessThanOrEqual(1);
+    expect(retryProbe.finalInlineMinHeight).toBe("");
+    expect(retryProbe.finalHeight).toBeLessThan(retryProbe.heightBefore - 20);
+    expect(retryProbe.excessBlankPx).toBeLessThanOrEqual(1);
+
+    let streamIdx = 2;
+    let expectedTurns = 1;
+    for (let i = 0; i < 6; i++) {
+      const overflowing = await transcript.evaluate(node => node.scrollHeight > node.clientHeight + 80);
+      if (overflowing) break;
+      await input.fill(`溢出测试回合 ${i + 1}`);
+      await expect(panel.locator(".mx-assistant-send")).toBeEnabled();
+      await panel.locator(".mx-assistant-send").click();
+      await expect.poll(() =>
+        page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
+      ).toBe(streamIdx + 1);
+      await page.evaluate(
+        ({ idx, num }) => {
+          (window as SyntheticChatWindow).__mxSyntheticChat!.push(
+            idx,
+            [
+              { type: "start", messageId: `a_ovf_${num}` },
+              { type: "start-step" },
+              { type: "text-start", id: `txt_ovf_${num}` },
+              {
+                type: "text-delta",
+                id: `txt_ovf_${num}`,
+                delta:
+                  "{{cash-flows}} [inference]\n{{benchmark}} [inference]\n{{concentration}} [inference]\n{{history}} [inference]",
+              },
+              { type: "text-end", id: `txt_ovf_${num}` },
+              { type: "finish-step" },
+              { type: "finish", finishReason: "stop" },
+            ],
+            true,
+          );
+        },
+        { idx: streamIdx, num: i + 1 },
+      );
+      streamIdx += 1;
+      expectedTurns += 1;
+      await expect(panel.locator(".mx-turn-assistant")).toHaveCount(expectedTurns);
+    }
+    expect(await transcript.evaluate(node => node.scrollHeight > node.clientHeight + 40)).toBe(true);
+
+    const jumpButton = panel.locator(".mx-assistant-jump");
+    if (await jumpButton.isEnabled()) {
+      await jumpButton.click();
+    } else {
+      await transcript.evaluate(node => {
+        node.scrollTop = node.scrollHeight;
+      });
+    }
+    await expect.poll(() =>
+      transcript.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop),
+    ).toBeLessThanOrEqual(4);
+
+    await input.fill("贴底跟随验证回合");
+    await expect(panel.locator(".mx-assistant-send")).toBeEnabled();
+    await panel.locator(".mx-assistant-send").click();
+    await expect.poll(() =>
+      page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
+    ).toBe(streamIdx + 1);
+    const followStreamIdx = streamIdx;
+    streamIdx += 1;
+
+    await page.evaluate(idx => {
+      (window as SyntheticChatWindow).__mxSyntheticChat!.push(idx, [
+        { type: "start", messageId: "a_follow" },
+        { type: "start-step" },
+        {
+          type: "tool-input-available",
+          toolCallId: "t_f1",
+          toolName: "portfolio_overview",
+          input: { args: { scope: "isa" } },
+        },
+        {
+          type: "tool-input-available",
+          toolCallId: "t_f2",
+          toolName: "period_performance",
+          input: { args: { scope: "isa", range: "3M" } },
+        },
+      ]);
+    }, followStreamIdx);
+
+    await expect(panel.locator('.mx-assistant-work [data-step-status="running"]')).toHaveCount(2);
+    const followGeometry = await panel.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>(".mx-assistant-transcript")!;
+      const status = scroller.querySelector<HTMLElement>("[data-assistant-status]")!;
+      const running = scroller.querySelectorAll<HTMLElement>('.mx-assistant-work [data-step-status="running"]');
+      const lastRunning = running[running.length - 1]!;
+      const sRect = scroller.getBoundingClientRect();
+      const stRect = status.getBoundingClientRect();
+      const lrRect = lastRunning.getBoundingClientRect();
+      return {
+        distanceFromBottom: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+        statusVisible: stRect.top >= sRect.top - 1 && stRect.bottom <= sRect.bottom + 1,
+        toolVisible: lrRect.top >= sRect.top - 1 && lrRect.bottom <= sRect.bottom + 1,
+      };
+    });
+    expect(followGeometry.distanceFromBottom).toBeLessThanOrEqual(4);
+    expect(followGeometry.statusVisible).toBe(true);
+    expect(followGeometry.toolVisible).toBe(true);
+
+    await page.evaluate(idx => {
+      (window as SyntheticChatWindow).__mxSyntheticChat!.push(
+        idx,
+        [
+          {
+            type: "tool-output-available",
+            toolCallId: "t_f1",
+            output: {
+              evidence_id: "ev_f1",
+              status: "ok",
+              scope: "isa",
+              data: { total_value_gbp: 12345.67, cash_gbp: 456.78 },
+            },
+          },
+          {
+            type: "tool-output-available",
+            toolCallId: "t_f2",
+            output: {
+              evidence_id: "ev_f2",
+              status: "ok",
+              scope: "isa",
+              data: { period_pnl_gbp: 21.5, window_start: "2026-11-12", window_end: "2026-11-13" },
+            },
+          },
+          { type: "finish-step" },
+          { type: "start-step" },
+          { type: "text-start", id: "txt_f" },
+          {
+            type: "text-delta",
+            id: "txt_f",
+            delta: "{{/data/total_value_gbp}} [ev_f1]\n{{/data/period_pnl_gbp}} [ev_f2]",
+          },
+          { type: "text-end", id: "txt_f" },
+          { type: "finish-step" },
+          { type: "finish", finishReason: "stop" },
+        ],
+        true,
+      );
+    }, followStreamIdx);
+    await expect(panel.locator(".mx-turn-assistant").last()).toHaveAttribute("data-turn-status", "completed");
+
+    await transcript.evaluate(node => {
+      node.scrollTop = 0;
+    });
+    await expect(jumpButton).toBeEnabled();
+
+    await page.evaluate(() => {
+      const host = document.querySelector("#mx-assistant-panel")!;
+      const scroller = host.querySelector<HTMLElement>(".mx-assistant-transcript")!;
+      const topExchange = scroller.querySelector<HTMLElement>("[data-exchange-id]")!;
+      const initialTop = topExchange.getBoundingClientRect().top;
+      let maxShift = 0;
+      let alwaysConnected = true;
+      let frameCount = 0;
+      let active = true;
+      const sample = () => {
+        frameCount += 1;
+        if (!topExchange.isConnected) alwaysConnected = false;
+        const shift = Math.abs(topExchange.getBoundingClientRect().top - initialTop);
+        if (shift > maxShift) maxShift = shift;
+        if (active) requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+      (window as SyntheticChatWindow).__mxFrameProbe = {
+        stop: async () => {
+          await new Promise<void>(resolve => window.setTimeout(resolve, 320));
+          active = false;
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          return {
+            sameBodyNode: true,
+            alwaysConnected,
+            heightBefore: 0,
+            finalHeight: scroller.scrollTop,
+            finalInlineMinHeight: "",
+            excessBlankPx: 0,
+            frameCount,
+            maxUserShiftPx: maxShift,
+            maxTurnTopShiftPx: 0,
+            maxLowerAnchorShiftPx: 0,
+          };
+        },
+      };
+    });
+
+    await input.fill("上滚后不拉回底部");
+    await expect(panel.locator(".mx-assistant-send")).toBeEnabled();
+    await panel.locator(".mx-assistant-send").click();
+    await expect.poll(() =>
+      page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
+    ).toBe(streamIdx + 1);
+    const scrolledUpIdx = streamIdx;
+    await page.evaluate(idx => {
+      (window as SyntheticChatWindow).__mxSyntheticChat!.push(
+        idx,
+        [
+          { type: "start", messageId: "a_up" },
+          { type: "start-step" },
+          {
+            type: "tool-input-available",
+            toolCallId: "t_up1",
+            toolName: "period_performance",
+            input: { args: { scope: "isa", range: "3M" } },
+          },
+          {
+            type: "tool-output-available",
+            toolCallId: "t_up1",
+            output: {
+              evidence_id: "ev_up1",
+              status: "ok",
+              scope: "isa",
+              data: { period_pnl_gbp: 21.5, window_start: "2026-11-12", window_end: "2026-11-13" },
+            },
+          },
+          { type: "finish-step" },
+          { type: "start-step" },
+          { type: "text-start", id: "txt_up" },
+          {
+            type: "text-delta",
+            id: "txt_up",
+            delta: "{{/data/period_pnl_gbp}} [ev_up1]\n{{cash-flows}} [inference]",
+          },
+          { type: "text-end", id: "txt_up" },
+          { type: "finish-step" },
+          { type: "finish", finishReason: "stop" },
+        ],
+        true,
+      );
+    }, scrolledUpIdx);
+    await expect(panel.locator(".mx-turn-assistant").last()).toHaveAttribute("data-turn-status", "completed");
+
+    const scrollUpProbe = await page.evaluate(() => (window as SyntheticChatWindow).__mxFrameProbe!.stop());
+    expect(scrollUpProbe.alwaysConnected).toBe(true);
+    expect(scrollUpProbe.finalHeight).toBeLessThanOrEqual(1);
+    expect(scrollUpProbe.maxUserShiftPx).toBeLessThanOrEqual(1);
   });
 }
 
-test("verifies separated retry phases, selective recovery, unverified failed steps, interrupted history, compositor shimmer, and visible scrolled retry focus", async ({
+test("verifies separated prelude and retry phases, cross-month selective recovery, unverified failed steps, interrupted history, high-contrast compositor shimmer, silent turn-2 gaps, and visible scrolled retry focus", async ({
   page,
 }) => {
   await installSyntheticChatHarness(page, {
@@ -825,28 +1118,96 @@ test("verifies separated retry phases, selective recovery, unverified failed ste
 
   const panel = page.locator("#mx-assistant-panel");
   const input = panel.locator(".mx-assistant-composer textarea");
-  await input.fill("检查 AAA 与 BBB 的研究资料");
+  await input.fill("检查 AAA、BBB 与跨月日历");
   await input.press("Enter");
 
   const status = panel.locator("[data-assistant-status]");
   await expect(status).toHaveAttribute("data-turn-phase", "thinking");
 
-  const shimmerCheck = await status.evaluate(node => {
-    const host = node.querySelector<HTMLElement>('[data-slot="ai-shimmer"]');
-    const layer = node.querySelector<HTMLElement>('[data-slot="ai-shimmer-layer"]');
-    const anim = layer?.getAnimations()[0];
-    const effect = anim?.effect as KeyframeEffect | null;
-    const keyframes = effect?.getKeyframes?.() ?? [];
-    return {
-      hostAnimation: host ? getComputedStyle(host).animationName : "",
-      layerAnimation: layer ? getComputedStyle(layer).animationName : "",
-      keyframeKeys: [...new Set(keyframes.flatMap(frame => Object.keys(frame)))],
-    };
-  });
-  expect(shimmerCheck.hostAnimation).toBe("none");
-  expect(shimmerCheck.layerAnimation).toBe("mx-assistant-shimmer");
-  expect(shimmerCheck.keyframeKeys).toContain("transform");
-  expect(shimmerCheck.keyframeKeys).not.toContain("backgroundPosition");
+  const checkShimmerContrast = async (scheme: "dark" | "light") => {
+    await page.locator("html").evaluate((node, nextScheme) => {
+      node.setAttribute("data-tm-color-scheme", nextScheme);
+    }, scheme);
+    return await status.evaluate(node => {
+      const host = node.querySelector<HTMLElement>('[data-slot="ai-shimmer"]');
+      const layer = node.querySelector<HTMLElement>('[data-slot="ai-shimmer-layer"]');
+      const rootStyle = getComputedStyle(document.documentElement);
+      const hostStyle = host ? getComputedStyle(host) : null;
+      const layerStyle = layer ? getComputedStyle(layer) : null;
+      const anim = layer?.getAnimations()[0];
+      const effect = anim?.effect as KeyframeEffect | null;
+      const keyframes = effect?.getKeyframes?.() ?? [];
+
+      const parseColor = (raw: string): [number, number, number, number] => {
+        const nums = raw.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0, 1];
+        return [nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 0, nums[3] ?? 1];
+      };
+      const linearize = (channel: number) => {
+        const s = channel / 255;
+        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      const luminance = (c: [number, number, number]) =>
+        0.2126 * linearize(c[0]) + 0.7152 * linearize(c[1]) + 0.0722 * linearize(c[2]);
+      const contrastRatio = (c1: [number, number, number], c2: [number, number, number]) => {
+        const l1 = luminance(c1);
+        const l2 = luminance(c2);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      };
+      const blendChannel = (backdrop: number, src: number, alpha: number, mode: string) => {
+        const b = backdrop / 255;
+        const s = src / 255;
+        let mixed = s;
+        if (mode === "color-burn") {
+          mixed = b === 1 ? 1 : s === 0 ? 0 : 1 - Math.min(1, (1 - b) / s);
+        } else if (mode === "color-dodge") {
+          mixed = b === 0 ? 0 : s === 1 ? 1 : Math.min(1, b / (1 - s));
+        }
+        return ((1 - alpha) * b + alpha * mixed) * 255;
+      };
+
+      const fg = parseColor(hostStyle?.color ?? "rgb(0,0,0)");
+      const bg = parseColor(hostStyle?.backgroundColor ?? "rgb(255,255,255)");
+      const sheen = parseColor(rootStyle.getPropertyValue("--mx-shimmer-sheen").trim());
+      const blendMode = layerStyle?.mixBlendMode ?? "normal";
+      const peakFg: [number, number, number] = [
+        blendChannel(fg[0], sheen[0], sheen[3], blendMode),
+        blendChannel(fg[1], sheen[1], sheen[3], blendMode),
+        blendChannel(fg[2], sheen[2], sheen[3], blendMode),
+      ];
+      const peakBg: [number, number, number] = [
+        blendChannel(bg[0], sheen[0], sheen[3], blendMode),
+        blendChannel(bg[1], sheen[1], sheen[3], blendMode),
+        blendChannel(bg[2], sheen[2], sheen[3], blendMode),
+      ];
+
+      return {
+        hostAnimation: hostStyle?.animationName ?? "",
+        layerAnimation: layerStyle?.animationName ?? "",
+        blendMode,
+        keyframeKeys: [...new Set(keyframes.flatMap(frame => Object.keys(frame)))],
+        staticContrast: contrastRatio([fg[0], fg[1], fg[2]], [bg[0], bg[1], bg[2]]),
+        peakContrast: contrastRatio(peakFg, peakBg),
+      };
+    });
+  };
+
+  const darkShimmer = await checkShimmerContrast("dark");
+  expect(darkShimmer.hostAnimation).toBe("none");
+  expect(darkShimmer.layerAnimation).toBe("mx-assistant-shimmer");
+  expect(darkShimmer.blendMode).toBe("color-dodge");
+  expect(darkShimmer.keyframeKeys).toContain("transform");
+  expect(darkShimmer.keyframeKeys).not.toContain("backgroundPosition");
+  expect(darkShimmer.staticContrast).toBeGreaterThanOrEqual(4.5);
+  expect(darkShimmer.peakContrast).toBeGreaterThanOrEqual(4.5);
+
+  const lightShimmer = await checkShimmerContrast("light");
+  expect(lightShimmer.hostAnimation).toBe("none");
+  expect(lightShimmer.layerAnimation).toBe("mx-assistant-shimmer");
+  expect(lightShimmer.blendMode).toBe("color-burn");
+  expect(lightShimmer.staticContrast).toBeGreaterThanOrEqual(4.5);
+  expect(lightShimmer.peakContrast).toBeGreaterThanOrEqual(4.5);
+
+  expect((await new AxeBuilder({ page }).include("#mx-assistant-panel").analyze()).violations).toEqual([]);
 
   await expect.poll(() =>
     page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
@@ -886,6 +1247,15 @@ test("verifies separated retry phases, selective recovery, unverified failed ste
   await page.evaluate(() => {
     (window as SyntheticChatWindow).__mxSyntheticChat!.push(0, [
       { type: "start-step" },
+      { type: "text-start", id: "txt_prelude" },
+      { type: "text-delta", id: "txt_prelude", delta: "让我继续重试 AAA 并核对跨月日历。" },
+      { type: "text-end", id: "txt_prelude" },
+    ]);
+  });
+  await expect(status).toHaveAttribute("data-turn-phase", "thinking");
+
+  await page.evaluate(() => {
+    (window as SyntheticChatWindow).__mxSyntheticChat!.push(0, [
       {
         type: "tool-input-available",
         toolCallId: "t_aaa_retry",
@@ -893,16 +1263,44 @@ test("verifies separated retry phases, selective recovery, unverified failed ste
         input: { args: { ticker: "AAA", lens: "technical" } },
       },
       {
+        type: "tool-input-available",
+        toolCallId: "t_nov_fail",
+        toolName: "upcoming_events",
+        input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
+      },
+      {
         type: "tool-output-available",
         toolCallId: "t_aaa_retry",
         output: { status: "ok", evidence_id: "ev_aaa", data: { ticker: "AAA" } },
+      },
+      { type: "tool-output-error", toolCallId: "t_nov_fail", errorText: "calendar_missing" },
+      { type: "finish-step" },
+    ]);
+  });
+
+  await expect(panel.locator('.mx-assistant-work [data-step-status="recovered"]')).toHaveCount(1);
+  await expect(status).toHaveAttribute("data-turn-phase", "thinking");
+
+  await page.evaluate(() => {
+    (window as SyntheticChatWindow).__mxSyntheticChat!.push(0, [
+      { type: "start-step" },
+      {
+        type: "tool-input-available",
+        toolCallId: "t_dec_ok",
+        toolName: "upcoming_events",
+        input: { args: { scope: "isa", start: "2026-12-01", end: "2026-12-31" } },
+      },
+      {
+        type: "tool-output-available",
+        toolCallId: "t_dec_ok",
+        output: { status: "ok", evidence_id: "ev_dec" },
       },
       { type: "finish-step" },
     ]);
   });
 
-  await expect(panel.locator('.mx-assistant-work [data-step-status="recovered"]')).toContainText("已恢复");
-  await expect(panel.locator('.mx-assistant-work [data-step-status="complete"]')).toHaveCount(1);
+  await expect(panel.locator('.mx-assistant-work [data-step-status="recovered"]')).toHaveCount(1);
+  await expect(panel.locator('.mx-assistant-work [data-step-status="complete"]')).toHaveCount(2);
   await expect(status).toHaveAttribute("data-turn-phase", "thinking");
 
   await page.evaluate(() => {
@@ -927,10 +1325,74 @@ test("verifies separated retry phases, selective recovery, unverified failed ste
   const unverifiedDisclosure = firstTurn.locator("details.mx-assistant-steps");
   await expect(unverifiedDisclosure).toBeVisible();
   await unverifiedDisclosure.locator("summary").click();
-  await expect(unverifiedDisclosure.locator('[data-step-status="failed"]')).toContainText("失败");
+  await expect(unverifiedDisclosure.locator('[data-step-status="failed"]')).toHaveCount(2);
   await expect(unverifiedDisclosure.locator('[data-step-status="recovered"]')).toContainText("已恢复");
 
-  for (let i = 1; i <= 6; i++) {
+  await input.fill("验证第二轮工具间隙不重播上轮终态");
+  await input.press("Enter");
+  await expect.poll(() =>
+    page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
+  ).toBe(2);
+  const liveAnnouncement = panel.locator("[data-assistant-announcement]");
+  await expect(liveAnnouncement).toHaveText("思考中…");
+
+  await page.evaluate(() => {
+    (window as SyntheticChatWindow).__mxSyntheticChat!.push(1, [
+      { type: "start", messageId: "a_turn2_silent" },
+      { type: "start-step" },
+      {
+        type: "tool-input-available",
+        toolCallId: "t2_pp",
+        toolName: "period_performance",
+        input: { args: { scope: "isa", range: "3M" } },
+      },
+    ]);
+  });
+  await expect(liveAnnouncement).toHaveText("核对区间收益…");
+  const seqBeforeGap = await liveAnnouncement.getAttribute("data-announcement-seq");
+
+  await page.evaluate(() => {
+    (window as SyntheticChatWindow).__mxSyntheticChat!.push(1, [
+      {
+        type: "tool-output-available",
+        toolCallId: "t2_pp",
+        output: {
+          evidence_id: "ev_t2_pp",
+          status: "ok",
+          scope: "isa",
+          data: { period_pnl_gbp: 21.5, window_start: "2026-11-12", window_end: "2026-11-13" },
+        },
+      },
+      { type: "finish-step" },
+    ]);
+  });
+  await expect(status).toHaveAttribute("data-turn-phase", "thinking");
+  await expect(liveAnnouncement).toHaveAttribute("data-announcement-seq", seqBeforeGap!);
+  await expect(liveAnnouncement).not.toContainText("无法核实");
+  await expect(liveAnnouncement).not.toContainText("回复已就绪");
+
+  await page.evaluate(() => {
+    (window as SyntheticChatWindow).__mxSyntheticChat!.push(
+      1,
+      [
+        { type: "start-step" },
+        { type: "text-start", id: "txt_t2" },
+        {
+          type: "text-delta",
+          id: "txt_t2",
+          delta: "{{/data/period_pnl_gbp}} [ev_t2_pp]\n{{cash-flows}} [inference]",
+        },
+        { type: "text-end", id: "txt_t2" },
+        { type: "finish-step" },
+        { type: "finish", finishReason: "stop" },
+      ],
+      true,
+    );
+  });
+  await expect(panel.locator(".mx-turn-assistant")).toHaveCount(2);
+  await expect(liveAnnouncement).toHaveText("回复已就绪。");
+
+  for (let i = 2; i <= 6; i++) {
     await input.fill(`后续填充对话回合 ${i}`);
     await input.press("Enter");
     await expect.poll(() =>

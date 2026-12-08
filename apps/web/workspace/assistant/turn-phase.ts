@@ -1,5 +1,6 @@
 import type { UIMessage } from "ai";
 import type { Locale } from "@/components/locale-provider";
+import { hasVerifiedReferenceProgress } from "./chat-reply";
 import { toolProgressLabel, type WorkStep } from "./work-steps";
 
 export type TurnPhaseKind = "thinking" | "tool" | "awaiting_approval" | "verifying";
@@ -28,16 +29,35 @@ function isToolPart(part: UIMessage["parts"][number]): boolean {
   return part.type === "dynamic-tool" || part.type.startsWith("tool-");
 }
 
-export function hasFinalAnswerText(message: UIMessage | null | undefined): boolean {
+function hasPostToolNonEmptyText(message: UIMessage | null | undefined): boolean {
   if (!message) return false;
   let lastToolIndex = -1;
   for (let i = 0; i < message.parts.length; i++) {
     if (isToolPart(message.parts[i])) lastToolIndex = i;
   }
+  let sawStepAfterTool = lastToolIndex < 0;
   for (let i = lastToolIndex + 1; i < message.parts.length; i++) {
-    if (message.parts[i].type === "text") return true;
+    const part = message.parts[i];
+    if (part.type === "step-start") {
+      sawStepAfterTool = true;
+      continue;
+    }
+    if (sawStepAfterTool && part.type === "text" && part.text.trim().length > 0) {
+      return true;
+    }
   }
   return false;
+}
+
+export function hasVerifiableAnswerProgress(
+  message: UIMessage | null | undefined,
+  locale: Locale = "en",
+  timeZone = "Europe/London",
+  serverVerifying = false,
+): boolean {
+  if (!message) return false;
+  if (serverVerifying && hasPostToolNonEmptyText(message)) return true;
+  return hasVerifiedReferenceProgress(message, locale, timeZone);
 }
 
 function formatRunningTools(running: readonly WorkStep[], locale: Locale): string {
@@ -54,13 +74,13 @@ export function resolveTurnPhase({
   streaming,
   steps,
   awaitingApproval,
-  hasFinalText,
+  verifying,
   locale,
 }: {
   streaming: boolean;
   steps: readonly WorkStep[];
   awaitingApproval: boolean;
-  hasFinalText: boolean;
+  verifying: boolean;
   locale: Locale;
 }): TurnPhase | null {
   if (!streaming) return null;
@@ -84,7 +104,7 @@ export function resolveTurnPhase({
       announcement: spoken,
     };
   }
-  if (hasFinalText) {
+  if (verifying) {
     const label = locale === "en" ? "Verifying sources…" : "核对来源…";
     return {
       kind: "verifying",
@@ -112,6 +132,24 @@ export function phaseAnnouncementSignal(
     phaseKey: phase.key,
     text: phase.announcement,
   };
+}
+
+export function selectLiveAnnouncementSignal({
+  ready,
+  activeAttemptId,
+  activePhase,
+  terminal,
+}: {
+  ready: boolean;
+  activeAttemptId: number | null | undefined;
+  activePhase: TurnPhase | null;
+  terminal: AnnouncementSignal | null;
+}): AnnouncementSignal | null {
+  if (!ready) return null;
+  if (activeAttemptId !== null && activeAttemptId !== undefined) {
+    return phaseAnnouncementSignal(activeAttemptId, activePhase);
+  }
+  return terminal;
 }
 
 export function nextLiveAnnouncement(
