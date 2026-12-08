@@ -8,6 +8,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Literal
 
 from .paths import backend_package_root
 
@@ -73,7 +74,14 @@ def default_migrations_dir(
 class SqliteDatabase:
     """One process-local SQLite connection configured for durable state."""
 
-    def __init__(self, path: Path, migrations_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        path: Path,
+        migrations_dir: Path | None = None,
+        *,
+        deadline: float | None = None,
+        synchronous: Literal["NORMAL", "FULL"] = "NORMAL",
+    ) -> None:
         self.path = path.expanduser().resolve()
         self.migrations_dir = (
             migrations_dir.expanduser().resolve()
@@ -84,24 +92,41 @@ class SqliteDatabase:
             raise FileNotFoundError(f"database migrations are unavailable: {self.migrations_dir}")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        self.connection = sqlite3.connect(
-            self.path,
-            check_same_thread=False,
-            isolation_level=None,
-        )
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("database open budget exceeded")
+        self.connection = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self.connection.row_factory = sqlite3.Row
-        self.connection.execute("PRAGMA busy_timeout=5000")
-        for attempt in range(8):
-            try:
-                self.connection.execute("PRAGMA journal_mode=WAL")
-                break
-            except sqlite3.OperationalError as exc:
-                if "locked" not in str(exc).lower() or attempt == 7:
-                    raise
-                time.sleep(min(0.05 * (2**attempt), 1.0))
-        self.connection.execute("PRAGMA synchronous=NORMAL")
-        self.connection.execute("PRAGMA foreign_keys=ON")
-        self._migrate()
+        try:
+            for attempt in range(8):
+                try:
+                    self._apply_busy_timeout(deadline)
+                    self.connection.execute("PRAGMA journal_mode=WAL")
+                    break
+                except sqlite3.OperationalError as exc:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        raise TimeoutError("database open budget exceeded") from exc
+                    if "locked" not in str(exc).lower() or attempt == 7:
+                        raise
+                    delay = min(0.05 * (2**attempt), 1.0)
+                    if deadline is not None:
+                        delay = min(delay, max(0.0, deadline - time.monotonic()))
+                    time.sleep(delay)
+            self.connection.execute(f"PRAGMA synchronous={synchronous}")
+            self.connection.execute("PRAGMA foreign_keys=ON")
+            self._migrate(deadline=deadline)
+            self.connection.execute("PRAGMA busy_timeout=5000")
+        except BaseException:
+            self.connection.close()
+            raise
+
+    def _apply_busy_timeout(self, deadline: float | None) -> None:
+        if deadline is None:
+            self.connection.execute("PRAGMA busy_timeout=5000")
+            return
+        remaining_ms = int(max(0.0, (deadline - time.monotonic()) * 1000.0))
+        if remaining_ms <= 0:
+            raise TimeoutError("database open budget exceeded")
+        self.connection.execute(f"PRAGMA busy_timeout={min(5000, remaining_ms)}")
 
     @contextmanager
     def _synchronous_full(self, durable: bool) -> Iterator[None]:
@@ -182,32 +207,43 @@ class SqliteDatabase:
         with self._lock:
             yield self.connection
 
-    def _migrate(self) -> None:
+    def _migrate(self, *, deadline: float | None = None) -> None:
         with self._lock:
-            self.connection.execute(
-                "CREATE TABLE IF NOT EXISTS schema_migrations "
-                "(version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
-            )
-            for migration in sorted(self.migrations_dir.glob("*.sql")):
-                with self.transaction(immediate=True) as connection:
-                    already_applied = connection.execute(
-                        "SELECT 1 FROM schema_migrations WHERE version = ?",
-                        (migration.name,),
-                    ).fetchone()
-                    if already_applied is not None:
-                        continue
-                    statements = (
-                        statement.strip()
-                        for statement in migration.read_text(encoding="utf-8").split(";")
-                    )
-                    for statement in statements:
-                        if statement:
-                            connection.execute(statement)
-                    connection.execute(
-                        "INSERT OR IGNORE INTO schema_migrations(version, applied_at) "
-                        "VALUES (?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
-                        (migration.name,),
-                    )
+            self._apply_busy_timeout(deadline)
+            try:
+                self.connection.execute(
+                    "CREATE TABLE IF NOT EXISTS schema_migrations "
+                    "(version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+                )
+                for migration in sorted(self.migrations_dir.glob("*.sql")):
+                    self._apply_busy_timeout(deadline)
+                    with self.transaction(immediate=True) as connection:
+                        already_applied = connection.execute(
+                            "SELECT 1 FROM schema_migrations WHERE version = ?",
+                            (migration.name,),
+                        ).fetchone()
+                        if already_applied is not None:
+                            continue
+                        statements = (
+                            statement.strip()
+                            for statement in migration.read_text(encoding="utf-8").split(";")
+                        )
+                        for statement in statements:
+                            if statement:
+                                connection.execute(statement)
+                        connection.execute(
+                            "INSERT OR IGNORE INTO schema_migrations(version, applied_at) "
+                            "VALUES (?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                            (migration.name,),
+                        )
+            except sqlite3.OperationalError as exc:
+                if deadline is not None and (
+                    (getattr(exc, "sqlite_errorcode", 0) & 0xFF) == sqlite3.SQLITE_BUSY
+                    or "locked" in str(exc).lower()
+                    or time.monotonic() >= deadline
+                ):
+                    raise TimeoutError("database migration budget exceeded") from exc
+                raise
 
     def close(self, *, deadline: float | None = None) -> bool:
         acquired = (

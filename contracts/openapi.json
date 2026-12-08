@@ -1029,6 +1029,158 @@
         "title": "AccountSummary",
         "type": "object"
       },
+      "AdminErrorDetail": {
+        "additionalProperties": false,
+        "description": "Structured error payload for admin API failures.",
+        "properties": {
+          "code": {
+            "enum": [
+              "admin_auth_required",
+              "admin_credential_invalid",
+              "admin_credential_revoked",
+              "admin_browser_access_forbidden",
+              "admin_method_not_allowed",
+              "invalid_cursor",
+              "cursor_expired",
+              "diagnostics_unavailable"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "resyncRequired": {
+            "default": false,
+            "title": "Resyncrequired",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "AdminErrorDetail",
+        "type": "object"
+      },
+      "AdminErrorResponse": {
+        "additionalProperties": false,
+        "description": "Error envelope returned by the read-only admin API.",
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/AdminErrorDetail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "AdminErrorResponse",
+        "type": "object"
+      },
+      "AdminIssuesResponse": {
+        "additionalProperties": false,
+        "description": "Incremental cursor-paginated diagnostic issue updates.",
+        "properties": {
+          "evaluatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluatedat"
+          },
+          "hasMore": {
+            "default": false,
+            "title": "Hasmore",
+            "type": "boolean"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticIssue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "nextCursor": {
+            "pattern": "^v1\\.[0-9a-f]{32}\\.(?:c\\.)?(?:0|[1-9][0-9]{0,18})$",
+            "title": "Nextcursor",
+            "type": "string"
+          },
+          "schemaVersion": {
+            "const": 1,
+            "default": 1,
+            "title": "Schemaversion",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "nextCursor"
+        ],
+        "title": "AdminIssuesResponse",
+        "type": "object"
+      },
+      "AdminStateResponse": {
+        "additionalProperties": false,
+        "description": "Current active diagnostic snapshot and evaluation metadata.",
+        "properties": {
+          "activeIssues": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticIssue"
+            },
+            "title": "Activeissues",
+            "type": "array"
+          },
+          "backupConfigured": {
+            "default": false,
+            "title": "Backupconfigured",
+            "type": "boolean"
+          },
+          "cursor": {
+            "pattern": "^v1\\.[0-9a-f]{32}\\.(?:0|[1-9][0-9]{0,18})$",
+            "title": "Cursor",
+            "type": "string"
+          },
+          "evaluatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluatedat"
+          },
+          "evaluationStatus": {
+            "default": "never",
+            "enum": [
+              "never",
+              "ok",
+              "degraded"
+            ],
+            "title": "Evaluationstatus",
+            "type": "string"
+          },
+          "retentionDays": {
+            "default": 90,
+            "minimum": 1.0,
+            "title": "Retentiondays",
+            "type": "integer"
+          },
+          "schemaVersion": {
+            "const": 1,
+            "default": 1,
+            "title": "Schemaversion",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cursor"
+        ],
+        "title": "AdminStateResponse",
+        "type": "object"
+      },
       "AdrResearch": {
         "properties": {
           "adrPerOrdinaryShare": {
@@ -7754,6 +7906,106 @@
           "upside"
         ],
         "title": "DeskReading",
+        "type": "object"
+      },
+      "DiagnosticIssue": {
+        "additionalProperties": false,
+        "description": "One deduplicated Hub diagnostic issue without internal IDs or raw errors.",
+        "properties": {
+          "eventId": {
+            "pattern": "^evt_[0-9a-f]{24}$",
+            "title": "Eventid",
+            "type": "string"
+          },
+          "firstSeenAt": {
+            "format": "date-time",
+            "title": "Firstseenat",
+            "type": "string"
+          },
+          "impact": {
+            "enum": [
+              "outage",
+              "degraded",
+              "minor"
+            ],
+            "title": "Impact",
+            "type": "string"
+          },
+          "issueCode": {
+            "enum": [
+              "data_source_stale",
+              "data_source_partial",
+              "worker_stalled",
+              "account_refresh_failed",
+              "disk_space_low",
+              "backup_overdue",
+              "assistant_turn_failed",
+              "assistant_tool_partial_failure",
+              "assistant_turn_recovered",
+              "service_restart_loop",
+              "diagnostics_rule_failed",
+              "diagnostics_store_unavailable",
+              "diagnostics_monitoring_gap"
+            ],
+            "title": "Issuecode",
+            "type": "string"
+          },
+          "lastConfirmedAt": {
+            "format": "date-time",
+            "title": "Lastconfirmedat",
+            "type": "string"
+          },
+          "mergedIntoEventId": {
+            "anyOf": [
+              {
+                "pattern": "^evt_[0-9a-f]{24}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mergedintoeventid"
+          },
+          "resolvedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolvedat"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "resolved",
+              "merged"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+:[a-z0-9_.-]+$",
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "eventId",
+          "issueCode",
+          "subject",
+          "impact",
+          "status",
+          "firstSeenAt",
+          "lastConfirmedAt"
+        ],
+        "title": "DiagnosticIssue",
         "type": "object"
       },
       "DraftAudit": {
@@ -31750,14 +32002,216 @@
         "title": "WorkspaceConfirmation",
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "AdminBearerAuth": {
+        "bearerFormat": "tmadm_<id>.<secret>",
+        "description": "Hub-local read-only admin bearer credential for OVH monitoring.",
+        "scheme": "bearer",
+        "type": "http"
+      }
     }
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.97.28"
+    "version": "1.97.29"
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/v1/issues": {
+      "get": {
+        "description": "Return incremental cursor-paginated Hub diagnostic issue records.",
+        "operationId": "admin_issues_admin_v1_issues_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminIssuesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminErrorResponse"
+                }
+              }
+            },
+            "description": "Method Not Allowed"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminErrorResponse"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AdminBearerAuth": []
+          }
+        ],
+        "summary": "Admin Issues",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/v1/state": {
+      "get": {
+        "description": "Return active Hub diagnostic issues, evaluation freshness, and backup status.",
+        "operationId": "admin_state_admin_v1_state_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminErrorResponse"
+                }
+              }
+            },
+            "description": "Method Not Allowed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AdminBearerAuth": []
+          }
+        ],
+        "summary": "Admin State",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/health": {
       "get": {
         "operationId": "health_health_get",

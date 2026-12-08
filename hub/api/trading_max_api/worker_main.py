@@ -5,8 +5,13 @@ from __future__ import annotations
 import logging
 import os
 import signal
+import threading
 import time
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
 
+from trading_max.diagnostics import DiagnosticsStore, worker_start_instance_key
 from trading_max.infrastructure import get_runtime_build_info, get_sqlite_runtime_info
 
 from .artifacts import ArtifactStore
@@ -28,6 +33,63 @@ from .valuation_assumptions import ValuationAssumptionsStore
 from .watchlist import WatchlistStore
 
 LOGGER = logging.getLogger("trading_max.worker")
+
+
+def _resolve_worker_id() -> str:
+    return os.environ.get("TRADING_MAX_WORKER_ID") or f"worker-{uuid.uuid4().hex[:12]}"
+
+
+def _record_worker_startup(
+    data_root: Path,
+    *,
+    worker_id: str,
+    pid: int | None = None,
+    started_at: datetime | None = None,
+) -> None:
+    resolved_pid = os.getpid() if pid is None else pid
+    resolved_started = started_at or datetime.now(UTC)
+    try:
+        diagnostics_store = DiagnosticsStore(data_root)
+        try:
+            diagnostics_store.record_service_start(
+                "worker",
+                started_at=resolved_started,
+                pid=resolved_pid,
+                worker_id=worker_id,
+                instance_key=worker_start_instance_key(
+                    worker_id=worker_id,
+                    pid=resolved_pid,
+                    started_at=resolved_started,
+                ),
+            )
+        finally:
+            diagnostics_store.close()
+    except Exception:
+        LOGGER.warning("failed to record worker startup in diagnostics store")
+
+
+def _schedule_worker_startup(
+    data_root: Path,
+    *,
+    worker_id: str,
+    pid: int | None = None,
+    started_at: datetime | None = None,
+) -> threading.Thread:
+    resolved_pid = os.getpid() if pid is None else pid
+    resolved_started = started_at or datetime.now(UTC)
+    thread = threading.Thread(
+        target=_record_worker_startup,
+        args=(data_root,),
+        kwargs={
+            "worker_id": worker_id,
+            "pid": resolved_pid,
+            "started_at": resolved_started,
+        },
+        name="trading-max-diag-worker-start",
+        daemon=True,
+    )
+    thread.start()
+    return thread
 
 
 def _run_typed_worker(settings: Settings) -> None:
@@ -54,6 +116,13 @@ def _run_typed_worker(settings: Settings) -> None:
             "build_time": runtime_build.build_time,
             "lease_seconds": settings.worker_lease_seconds,
         },
+    )
+    worker_id = _resolve_worker_id()
+    worker_started_at = datetime.now(UTC)
+    _schedule_worker_startup(
+        settings.data_root,
+        worker_id=worker_id,
+        started_at=worker_started_at,
     )
     store = ArtifactStore(settings.data_root)
     watchlist = WatchlistStore(settings.data_root)
@@ -130,9 +199,10 @@ def _run_typed_worker(settings: Settings) -> None:
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
     main_lane = jobs.start_worker_lanes(
-        worker_id=os.environ.get("TRADING_MAX_WORKER_ID") or None,
+        worker_id=worker_id,
         lease_seconds=settings.worker_lease_seconds,
         poll_seconds=settings.worker_poll_seconds,
+        started_at=worker_started_at,
     )
     LOGGER.info("typed workers started", extra={"worker_id": main_lane.name})
     try:

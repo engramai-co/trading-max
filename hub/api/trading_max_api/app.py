@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from trading_max import __version__ as trading_max_version
+from trading_max.diagnostics import AdminErrorDetail, AdminErrorResponse
 from trading_max.infrastructure import (
     SqliteDatabase,
     get_runtime_build_info,
@@ -64,6 +65,7 @@ from .dashboard_models import (
     ResearchLensSnapshot,
     ResearchShell,
 )
+from .diagnostics import DiagnosticsMonitor, ManagedDiagnosticsStore
 from .evidence_notices import EvidenceNoticeStore
 from .flow_diagnostics import SnapshotFlowDiagnostics
 from .history_reader import HistoryReader
@@ -93,6 +95,8 @@ from .research import ResearchLedger
 from .research_funds import FundResearchService
 from .research_journal import ResearchJournalStore
 from .research_prices import SecurityPriceHistory
+from .routes.admin import has_browser_session_headers
+from .routes.admin import router as admin_router
 from .routes.analysis import router as analysis_router
 from .routes.assistant import router as assistant_router
 from .routes.events import router as events_router
@@ -565,6 +569,23 @@ def create_app(
         universes=market_universes,
         index_depth=index_depth,
     )
+    diagnostics_store = ManagedDiagnosticsStore(settings.data_root)
+    diagnostics_monitor = DiagnosticsMonitor(
+        diagnostics_store,
+        settings=settings,
+        store=store,
+        jobs=jobs,
+        assistant_database=assistant_database,
+        intraday_scheduler=intraday_scheduler,
+        performance_scheduler=performance_scheduler,
+        scheduler=scheduler,
+        alert_monitor=alert_monitor,
+        sector_monitor=sector_monitor,
+        watchlist=watchlist,
+        preferences=preferences,
+        enabled=settings.diagnostics_enabled,
+        interval_seconds=settings.diagnostics_interval_seconds,
+    )
 
     @asynccontextmanager
     async def lifespan(lifespan_app: FastAPI) -> AsyncIterator[None]:
@@ -665,6 +686,8 @@ def create_app(
         alert_monitor.start()
         sector_monitor.start()
         oauth_login.start_cleanup()
+        diagnostics_monitor.schedule_api_start(started_at=lifespan_app.state.started_at)
+        diagnostics_monitor.start()
 
         def background_permitted() -> bool:
             current = preferences.get_assistant_preferences()
@@ -692,6 +715,7 @@ def create_app(
             with suppress(asyncio.CancelledError):
                 await brief_task
             for service in (
+                diagnostics_monitor,
                 scheduler,
                 intraday_scheduler,
                 performance_scheduler,
@@ -762,6 +786,8 @@ def create_app(
     app.state.analysis = analysis
     app.state.alert_monitor = alert_monitor
     app.state.sector_monitor = sector_monitor
+    app.state.diagnostics_store = diagnostics_store
+    app.state.diagnostics = diagnostics_monitor
     eodhd = EodhdIndexPrices(settings.data_root)
 
     def eodhd_configuration() -> tuple[int, str] | None:
@@ -820,6 +846,7 @@ def create_app(
 
     _install_request_guards(app, settings, logger)
     app.include_router(system_router)
+    app.include_router(admin_router)
     app.include_router(settings_router)
     app.include_router(local_workspace_router)
     app.include_router(events_router)
@@ -997,6 +1024,23 @@ def _install_request_guards(
 
     @app.middleware("http")
     async def request_guard(request: Request, call_next):
+        if request.url.path == "/admin" or request.url.path.startswith("/admin/"):
+            if request.method != "GET":
+                return JSONResponse(
+                    status_code=405,
+                    headers={"Allow": "GET", "Cache-Control": "private, no-store"},
+                    content=AdminErrorResponse(
+                        detail=AdminErrorDetail(code="admin_method_not_allowed")
+                    ).model_dump(mode="json", by_alias=True),
+                )
+            if has_browser_session_headers(request):
+                return JSONResponse(
+                    status_code=403,
+                    headers={"Cache-Control": "private, no-store"},
+                    content=AdminErrorResponse(
+                        detail=AdminErrorDetail(code="admin_browser_access_forbidden")
+                    ).model_dump(mode="json", by_alias=True),
+                )
         rejected = production_request_guard(request)
         if rejected is not None:
             return rejected

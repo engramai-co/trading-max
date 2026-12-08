@@ -9,6 +9,7 @@ import time
 import uuid
 from collections.abc import Callable, Sequence
 from contextlib import suppress
+from datetime import datetime
 
 from trading_max.application import StageContext, StageRegistry, StageResult
 from trading_max.application.errors import PublicationCancelled, StageExecutionError, WorkerShutdown
@@ -69,6 +70,7 @@ class DurableWorker:
         synced_accounts: Callable[[JobRecord, tuple[str, ...]], dict[str, str] | None]
         | None = None,
         build_info: RuntimeBuildInfo | None = None,
+        started_at: datetime | None = None,
     ) -> None:
         self.queue = queue
         self.registry = registry
@@ -103,6 +105,7 @@ class DurableWorker:
             lane=lane,
             triggers=self.allowed_triggers,
             build_info=build_info or get_runtime_build_info(),
+            started_at=started_at,
         )
         self.queue.heartbeat_worker(self.worker_id, status="idle")
 

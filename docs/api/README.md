@@ -11,6 +11,7 @@ In production mode, requests with a disallowed `Origin` are rejected. `TRADING_M
 | Prefix | Purpose |
 |---|---|
 | `/health`, `/ready` | JSON health and runtime readiness (HTTP 200 alone is not readiness) |
+| `/admin/v1/state`, `/admin/v1/issues` | Read-only Hub diagnostic state snapshot and cursor-paginated issue history (OVH admin credential only; see [admin credentials](../operations/admin-credentials.md)) |
 | `/v1/dashboard` | Legacy compatibility aggregate plus `/lens/{view}` (pass `detail=summary`), `/history`, `/etfs` and `/etfs/{isin}` |
 | `/v1/research`, `/v2/research` | Instrument directory, ticker shell, lenses, prices, history, estimate history, citations, drafting, events, journal and family-aware v2 valuation preview/maintenance |
 | `/v1/indices`, `/v1/sectors`, `/v1/securities` | Market index catalog/quotes/history/context/research, global contribution/sectors, regional sector boards and security search |

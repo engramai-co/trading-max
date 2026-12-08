@@ -197,3 +197,97 @@ def test_openapi_schema_names_contain_no_python_module_paths() -> None:
     assert module_qualified == []
     assert "ValuationScenarioResult" in schemas
     assert "ValuationScenarioAssumptions" in schemas
+
+
+def test_openapi_models_read_only_admin_diagnostics_contract() -> None:
+    contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
+    paths = contract["paths"]
+    security_schemes = contract.get("components", {}).get("securitySchemes", {})
+    assert security_schemes.get("AdminBearerAuth") == {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "tmadm_<id>.<secret>",
+        "description": "Hub-local read-only admin bearer credential for OVH monitoring.",
+    }
+    for path in ("/admin/v1/state", "/admin/v1/issues"):
+        assert path in paths
+        assert list(paths[path]) == ["get"]
+        operation = paths[path]["get"]
+        assert operation.get("security") == [{"AdminBearerAuth": []}]
+        params = operation.get("parameters", [])
+        assert all(
+            not (param.get("in") == "header" and param.get("name", "").lower() == "authorization")
+            for param in params
+        )
+        assert "503" in operation["responses"]
+
+    schemas = contract["components"]["schemas"]
+    issue = schemas["DiagnosticIssue"]
+    assert issue["additionalProperties"] is False
+    assert set(issue["properties"]) == {
+        "eventId",
+        "issueCode",
+        "subject",
+        "impact",
+        "status",
+        "firstSeenAt",
+        "lastConfirmedAt",
+        "resolvedAt",
+        "mergedIntoEventId",
+    }
+    assert set(issue["properties"]["issueCode"]["enum"]) == {
+        "data_source_stale",
+        "data_source_partial",
+        "worker_stalled",
+        "account_refresh_failed",
+        "disk_space_low",
+        "backup_overdue",
+        "assistant_turn_failed",
+        "assistant_tool_partial_failure",
+        "assistant_turn_recovered",
+        "service_restart_loop",
+        "diagnostics_rule_failed",
+        "diagnostics_store_unavailable",
+        "diagnostics_monitoring_gap",
+    }
+    assert issue["properties"]["impact"]["enum"] == ["outage", "degraded", "minor"]
+    assert issue["properties"]["status"]["enum"] == ["active", "resolved", "merged"]
+    assert issue["properties"]["mergedIntoEventId"]["anyOf"] == [
+        {"pattern": "^evt_[0-9a-f]{24}$", "type": "string"},
+        {"type": "null"},
+    ]
+
+    state_schema = schemas["AdminStateResponse"]
+    assert state_schema["additionalProperties"] is False
+    assert {
+        "schemaVersion",
+        "evaluatedAt",
+        "evaluationStatus",
+        "backupConfigured",
+        "retentionDays",
+        "cursor",
+        "activeIssues",
+    } == set(state_schema["properties"])
+
+    issues_schema = schemas["AdminIssuesResponse"]
+    assert issues_schema["additionalProperties"] is False
+    assert {
+        "schemaVersion",
+        "evaluatedAt",
+        "nextCursor",
+        "hasMore",
+        "issues",
+    } == set(issues_schema["properties"])
+
+    error_detail = schemas["AdminErrorDetail"]
+    assert error_detail["additionalProperties"] is False
+    assert set(error_detail["properties"]["code"]["enum"]) == {
+        "admin_auth_required",
+        "admin_credential_invalid",
+        "admin_credential_revoked",
+        "admin_browser_access_forbidden",
+        "admin_method_not_allowed",
+        "invalid_cursor",
+        "cursor_expired",
+        "diagnostics_unavailable",
+    }
