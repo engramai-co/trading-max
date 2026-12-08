@@ -26,7 +26,7 @@ import { Loader } from "@/components/ai-elements/loader";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { useLocale } from "@/components/locale-provider";
 import { ASSISTANT_NAME, conversationsErasedEvent } from "../assistant-settings";
-import { ApiError, api, number, object, readApi } from "../data";
+import { ApiError, api, number, object, readApi, str } from "../data";
 import { useCopy } from "../foundation";
 import { isImeComposing } from "../shortcut-platform";
 import { CardTitle, EvidenceLink, ReadingLines } from "./cards";
@@ -51,10 +51,13 @@ import {
   type TurnContext,
 } from "./turn-context";
 import {
+  advanceServerVerifyingChunk,
   hasVerifiableAnswerProgress,
+  INITIAL_SERVER_VERIFYING_STEP,
   resolveTurnPhase,
   selectLiveAnnouncementSignal,
   type AnnouncementSignal,
+  type ServerVerifyingStepState,
 } from "./turn-phase";
 import {
   INITIAL_TURN_STORE,
@@ -110,10 +113,10 @@ const retryActionClass = [
   "motion-safe:enabled:active:scale-[0.97] [@media(hover:hover)_and_(pointer:fine)]:enabled:hover:bg-(--ghost-hover)",
 ].join(" ");
 const assistantTurnClass = [
-  "mx-assistant-turn mx-turn-assistant mt-[5px] [&_.mx-reading-source]:[font-size:13px]",
-  "[&_.mx-reading-line]:mb-4 [&_.mx-reading-line]:p-0 [&_.mx-reading-line]:text-[14px]/[22px] [&_.mx-reading-line]:text-foreground",
+  "mx-assistant-turn mx-turn-assistant mt-[5px] [&_.mx-reading-source]:[font-size:0.8125rem]",
+  "[&_.mx-reading-line]:mb-4 [&_.mx-reading-line]:p-0 [&_.mx-reading-line]:text-[0.875rem]/[1.375rem] [&_.mx-reading-line]:text-foreground",
 ].join(" ");
-const noteClass = "mx-assistant-note text-[13px]/[inherit] text-muted-foreground";
+const noteClass = "mx-assistant-note text-[0.8125rem]/[inherit] text-muted-foreground";
 
 function makeConversationId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -132,6 +135,7 @@ type AttemptState = {
   startedAt?: number;
   requestContext: Record<string, unknown>;
   toolStarts: Map<string, number>;
+  verifyingStep: ServerVerifyingStepState;
 };
 
 function attemptDuration(attempt: AttemptState) {
@@ -147,7 +151,8 @@ class TurnTrackingTransport extends DefaultChatTransport<UIMessage> {
 
   constructor(
     private readonly onToolElapsed: (userId: string, callId: string, elapsedMs: number) => void,
-    private readonly onServerVerifying: (userId: string) => void,
+    private readonly onToolFailed: (userId: string, callId: string) => void,
+    private readonly onServerVerifyingChange: (userId: string, verifying: boolean) => void,
   ) {
     super({
       api: "/api/backend/assistant/chat?format=references",
@@ -175,15 +180,23 @@ class TurnTrackingTransport extends DefaultChatTransport<UIMessage> {
   }
 
   resumeAttempt(attempt: AttemptState) {
+    this.onServerVerifyingChange(attempt.userMessageId, false);
     this.attempt = {
       ...attempt, sawFinish: false, sawAbort: false, errorCode: undefined, httpStatus: undefined,
       startedAt: attempt.startedAt ?? performance.now(),
       requestContext: attempt.snapshotId ? { ...attempt.requestContext, snapshotId: attempt.snapshotId } : attempt.requestContext,
+      verifyingStep: INITIAL_SERVER_VERIFYING_STEP,
     };
   }
 
-  startAttempt(attempt: Omit<AttemptState, "startedAt" | "toolStarts">) {
-    this.attempt = { ...attempt, startedAt: performance.now(), toolStarts: new Map() };
+  startAttempt(attempt: Omit<AttemptState, "startedAt" | "toolStarts" | "verifyingStep">) {
+    this.onServerVerifyingChange(attempt.userMessageId, false);
+    this.attempt = {
+      ...attempt,
+      startedAt: performance.now(),
+      toolStarts: new Map(),
+      verifyingStep: INITIAL_SERVER_VERIFYING_STEP,
+    };
   }
 
   recordError(message: string) {
@@ -195,12 +208,18 @@ class TurnTrackingTransport extends DefaultChatTransport<UIMessage> {
     const attempt = this.attempt;
     if (!attempt || attempt.stopped) return null;
     attempt.stopped = true;
+    attempt.verifyingStep = INITIAL_SERVER_VERIFYING_STEP;
+    this.onServerVerifyingChange(attempt.userMessageId, false);
     return attempt;
   }
 
   finishAttempt() {
     const attempt = this.attempt;
     this.attempt = null;
+    if (attempt) {
+      attempt.verifyingStep = INITIAL_SERVER_VERIFYING_STEP;
+      this.onServerVerifyingChange(attempt.userMessageId, false);
+    }
     return attempt?.stopped ? null : attempt;
   }
 
@@ -215,24 +234,32 @@ class TurnTrackingTransport extends DefaultChatTransport<UIMessage> {
       throw new DOMException("Aborted", "AbortError");
     }
     const onToolElapsed = this.onToolElapsed;
-    const onServerVerifying = this.onServerVerifying;
+    const onToolFailed = this.onToolFailed;
+    const onServerVerifyingChange = this.onServerVerifyingChange;
     return stream.pipeThrough(
       new TransformStream<UIMessageChunk, UIMessageChunk>({
         transform(chunk, controller) {
           if (attempt.stopped || options.abortSignal?.aborted) return;
+          const prevVerifying = attempt.verifyingStep.verifying;
+          attempt.verifyingStep = advanceServerVerifyingChunk(attempt.verifyingStep, chunk);
+          if (attempt.verifyingStep.verifying !== prevVerifying) {
+            onServerVerifyingChange(attempt.userMessageId, attempt.verifyingStep.verifying);
+          }
           if (chunk.type === "finish") attempt.sawFinish = true;
           else if (chunk.type === "abort") attempt.sawAbort = true;
-          else if (
-            chunk.type === "message-metadata" ||
-            chunk.type === "data-conversation-saved" ||
-            (chunk.type === "data-assistant-phase" &&
-              object((chunk as { data?: unknown }).data).phase === "verifying")
-          ) {
-            onServerVerifying(attempt.userMessageId);
-          } else if (chunk.type === "tool-input-start" || chunk.type === "tool-input-available") {
+          else if (chunk.type === "tool-input-start" || chunk.type === "tool-input-available") {
             if (!attempt.toolStarts.has(chunk.toolCallId)) attempt.toolStarts.set(chunk.toolCallId, performance.now());
           } else if ((chunk.type === "tool-output-available" && !chunk.preliminary) ||
               chunk.type === "tool-output-error" || chunk.type === "tool-output-denied" || chunk.type === "tool-input-error") {
+            const outputStatus =
+              chunk.type === "tool-output-available" ? str(object(chunk.output).status) : "";
+            if (
+              chunk.type === "tool-output-error" ||
+              chunk.type === "tool-input-error" ||
+              outputStatus === "error"
+            ) {
+              onToolFailed(attempt.userMessageId, chunk.toolCallId);
+            }
             const start = attempt.toolStarts.get(chunk.toolCallId);
             if (start !== undefined) {
               attempt.toolStarts.delete(chunk.toolCallId);
@@ -329,7 +356,7 @@ function WorkStepsDisclosure({ steps, seconds, durations, children }: {
   if (!steps.length) return null;
   const sources = [...new Set(steps.map(step => step.source).filter(Boolean))];
   return (
-    <Disclosure className="mx-assistant-steps mb-[9px] text-[13px]/[inherit] text-muted-foreground motion-safe:[&_summary_svg]:transition-transform motion-safe:[&_summary_svg]:duration-150 motion-safe:[&_summary_svg]:ease-[cubic-bezier(0.23,1,0.32,1)] [&[open]_summary_svg]:[transform:rotate(90deg)]">
+    <Disclosure className="mx-assistant-steps mb-[9px] text-[0.8125rem]/[inherit] text-muted-foreground motion-safe:[&_summary_svg]:transition-transform motion-safe:[&_summary_svg]:duration-150 motion-safe:[&_summary_svg]:ease-[cubic-bezier(0.23,1,0.32,1)] [&[open]_summary_svg]:[transform:rotate(90deg)]">
       <summary className="relative -my-[8px] flex min-h-[40px] w-fit list-none items-center gap-1 font-normal text-muted-foreground before:content-none hover:text-link pointer-coarse:my-0 pointer-coarse:min-h-[44px]" tabIndex={0}><ChevronRight size={16} aria-hidden="true" />{
         [t("工作过程", "Work steps"), sources.join(t("、", ", ")), seconds === undefined ? "" : seconds + t(" 秒", " s")].filter(Boolean).join(" · ")
       }</summary>
@@ -345,7 +372,8 @@ function readingSelectionKey(card: RoleCard) {
 type EditedOrigin = Pick<TurnRecord, "requestContext" | "turnContext" | "card">;
 type HandoffBinding = { card: RoleCard; sentFrom?: string; selectionAtSend?: string };
 type ToolDurations = Map<string, ReadonlyMap<string, number>>;
-type ConversationVersion = { messages: UIMessage[]; store: TurnStore; elapsed: Record<string, number>; toolDurations: ToolDurations };
+type FailedToolCalls = Map<string, ReadonlySet<string>>;
+type ConversationVersion = { messages: UIMessage[]; store: TurnStore; elapsed: Record<string, number>; toolDurations: ToolDurations; failedToolCalls: FailedToolCalls };
 type Branches = { userId: string; versions: ConversationVersion[]; selected: number; live?: ConversationVersion };
 type ParkedDraft = { text: string; card: HandoffBinding | null; origin: EditedOrigin | null };
 type RetainedThread = ConversationVersion & {
@@ -354,7 +382,7 @@ type RetainedThread = ConversationVersion & {
 };
 
 function newThread(id: string, sequence: number, messages: UIMessage[] = []): RetainedThread {
-  return { id, sequence, messages, draft: "", bound: null, origin: null, store: INITIAL_TURN_STORE, elapsed: {}, toolDurations: new Map(), branches: null };
+  return { id, sequence, messages, draft: "", bound: null, origin: null, store: INITIAL_TURN_STORE, elapsed: {}, toolDurations: new Map(), failedToolCalls: new Map(), branches: null };
 }
 
 function restoreApproval(thread: RetainedThread, timeZone: string) {
@@ -366,7 +394,7 @@ function restoreApproval(thread: RetainedThread, timeZone: string) {
   const requestContext = { ...object(object(user.metadata).turnContext), snapshotId: turnContext.snapshotId, timezone: timeZone };
   const attempt: AttemptState = {
     id: 0, userMessageId: user.id, sawFinish: true, sawAbort: false, draftRevision: 0, stopped: false,
-    snapshotId: turnContext.snapshotId, requestContext, toolStarts: new Map(),
+    snapshotId: turnContext.snapshotId, requestContext, toolStarts: new Map(), verifyingStep: INITIAL_SERVER_VERIFYING_STEP,
   };
   const store = beginTurnAttempt(thread.store, {
     userMessageId: user.id, attemptId: attempt.id, prompt, requestContext, turnContext, card: null,
@@ -400,6 +428,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   const nextAttemptRef = useRef(0);
   const draftRevision = useRef(0);
   const [toolDurations, setToolDurations] = useState(initial.toolDurations);
+  const [failedToolCalls, setFailedToolCalls] = useState(initial.failedToolCalls);
   const [serverVerifyingTurns, setServerVerifyingTurns] = useState<Record<string, boolean>>({});
   const [transport] = useState(
     () =>
@@ -413,8 +442,27 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
             return next;
           });
         },
-        userId => {
-          setServerVerifyingTurns(current => (current[userId] ? current : { ...current, [userId]: true }));
+        (userId, callId) => {
+          setFailedToolCalls(current => {
+            const existing = current.get(userId);
+            if (existing?.has(callId)) return current;
+            const next = new Map(current);
+            const updated = new Set(existing);
+            updated.add(callId);
+            next.set(userId, updated);
+            return next;
+          });
+        },
+        (userId, verifying) => {
+          setServerVerifyingTurns(current => {
+            if (Boolean(current[userId]) === verifying) return current;
+            if (!verifying) {
+              const next = { ...current };
+              delete next[userId];
+              return next;
+            }
+            return { ...current, [userId]: true };
+          });
         },
       ),
   );
@@ -424,9 +472,13 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   const [completedAttempts, setCompletedAttempts] = useState<Record<string, number>>({});
   const [reservedHeights, setReservedHeights] = useState<Record<string, number>>({});
   const [settleHold, setSettleHold] = useState(false);
+  const [retryHandoffHold, setRetryHandoffHold] = useState(false);
   const userScrolledUpRef = useRef(false);
   const lastScrollTopRef = useRef(0);
   const streamingFollowEligibleRef = useRef(false);
+  const retryFollowOnReleaseRef = useRef(false);
+  const retryHandoffCheckPendingRef = useRef(false);
+  const retryPauseFollowRef = useRef(false);
   const statusNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const turnArticleNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const turnBodyNodesRef = useRef<Map<string, HTMLElement>>(new Map());
@@ -446,6 +498,10 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       ? Math.ceil(turnBody.getBoundingClientRect().height || turnBody.offsetHeight)
       : 0;
     streamingFollowEligibleRef.current = false;
+    retryFollowOnReleaseRef.current = false;
+    retryHandoffCheckPendingRef.current = false;
+    retryPauseFollowRef.current = false;
+    setRetryHandoffHold(false);
     setSettleHold(true);
     if (measuredHeight > 0) {
       setReservedHeights(current =>
@@ -474,6 +530,12 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       const attempt = waitingApproval.current;
       if (!ready || pending || !attempt || !lastAssistantMessageIsCompleteWithApprovalResponses({messages})) return false;
       waitingApproval.current = null;
+      setServerVerifyingTurns(current => {
+        if (!(attempt.userMessageId in current)) return current;
+        const next = { ...current };
+        delete next[attempt.userMessageId];
+        return next;
+      });
       transport.resumeAttempt(attempt);
       return true;
     },
@@ -528,8 +590,17 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   const activeUserMessageId = turnStore.active?.userMessageId ?? null;
   const activeAssistant = activeUserMessageId ? assistantMessageForUserTurn(messages, activeUserMessageId) : null;
   const activeSteps = useMemo(
-    () => (activeUserMessageId ? extractWorkSteps(activeAssistant, true, locale, timeZone) : []),
-    [activeAssistant, activeUserMessageId, locale, timeZone],
+    () =>
+      activeUserMessageId
+        ? extractWorkSteps(
+            activeAssistant,
+            true,
+            locale,
+            timeZone,
+            failedToolCalls.get(activeUserMessageId),
+          )
+        : [],
+    [activeAssistant, activeUserMessageId, failedToolCalls, locale, timeZone],
   );
   const activeTurnPhase = useMemo(
     () =>
@@ -570,6 +641,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
       if (distanceFromBottom <= 2) {
         userScrolledUpRef.current = false;
+        retryPauseFollowRef.current = false;
       } else if (viewport.scrollTop < lastScrollTopRef.current - 1) {
         userScrolledUpRef.current = true;
       }
@@ -582,7 +654,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     .filter(id => turnStore.turns[id]?.status !== "streaming")
     .join(",");
   const shouldReleaseHandoff = settleHold && !turnStore.active;
-  const isStreamingFollowEligible = Boolean(turnStore.active) && !settleHold;
+  const isStreamingFollowEligible = Boolean(turnStore.active) && !settleHold && !retryHandoffHold;
   useLayoutEffect(() => {
     const viewport = scroller.current;
     if (!viewport || initial.messages.length === 0) return;
@@ -592,6 +664,16 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     }
   }, [initial.messages.length]);
   useEffect(() => {
+    if (!retryHandoffHold) return;
+    const frame = requestAnimationFrame(() => {
+      if (!retryFollowOnReleaseRef.current || userScrolledUpRef.current) {
+        retryPauseFollowRef.current = true;
+      }
+      setRetryHandoffHold(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [retryHandoffHold]);
+  useEffect(() => {
     if (!isStreamingFollowEligible) return;
     const viewport = scroller.current;
     if (!viewport || typeof ResizeObserver === "undefined") return;
@@ -599,6 +681,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       if (
         !streamingFollowEligibleRef.current ||
         userScrolledUpRef.current ||
+        retryPauseFollowRef.current ||
         viewport.scrollHeight <= viewport.clientHeight + 1
       ) {
         return;
@@ -661,12 +744,14 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     } else if (
       isStreamingFollowEligible &&
       !userScrolledUpRef.current &&
+      !retryPauseFollowRef.current &&
       scroller.current &&
       scroller.current.scrollHeight > scroller.current.clientHeight + 1
     ) {
       scroller.current.scrollTop = scroller.current.scrollHeight;
       lastScrollTopRef.current = scroller.current.scrollTop;
     }
+    let retryFocusDone = false;
     if (pendingRetryFocusRef.current) {
       const targetId = pendingRetryFocusRef.current;
       const statusNode = statusNodesRef.current.get(targetId);
@@ -674,16 +759,32 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         pendingRetryFocusRef.current = null;
         handoffRetryFocus(statusNode, textareaElement.current, scroller.current);
         if (scroller.current) lastScrollTopRef.current = scroller.current.scrollTop;
-        return;
-      }
-      if (turnStore.active?.userMessageId !== targetId) {
+        retryFocusDone = true;
+      } else if (turnStore.active?.userMessageId !== targetId) {
         pendingRetryFocusRef.current = null;
         focusAssistantControl(textareaElement.current);
-        return;
+        retryFocusDone = true;
+      } else {
+        focusAssistantControl(textareaElement.current);
       }
-      focusAssistantControl(textareaElement.current);
-      return;
     }
+    if (
+      retryHandoffCheckPendingRef.current &&
+      !pendingSettleAnchorRef.current &&
+      !pendingRetryFocusRef.current
+    ) {
+      retryHandoffCheckPendingRef.current = false;
+      if (retryFollowOnReleaseRef.current && scroller.current) {
+        const distanceFromBottom =
+          scroller.current.scrollHeight -
+          scroller.current.clientHeight -
+          scroller.current.scrollTop;
+        if (distanceFromBottom > 4) {
+          retryFollowOnReleaseRef.current = false;
+        }
+      }
+    }
+    if (retryFocusDone) return;
     if (focusedStatusTurnRef.current && turnStore.active?.userMessageId !== focusedStatusTurnRef.current) {
       focusedStatusTurnRef.current = null;
       handoffCompletedStatusFocus(true, textareaElement.current);
@@ -767,6 +868,12 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       next.delete(userMessageId);
       return next;
     });
+    setFailedToolCalls(current => {
+      if (!current.has(userMessageId)) return current;
+      const next = new Map(current);
+      next.delete(userMessageId);
+      return next;
+    });
     setCompletedAttempts(current => {
       if (!(userMessageId in current)) return current;
       const next = { ...current };
@@ -780,7 +887,15 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       return next;
     });
     if (!params.replaceUserMessageId) {
+      const viewport = scroller.current;
+      if (viewport && viewport.scrollHeight <= viewport.clientHeight + 4) {
+        userScrolledUpRef.current = false;
+      }
+      retryFollowOnReleaseRef.current = false;
+      retryHandoffCheckPendingRef.current = false;
+      retryPauseFollowRef.current = false;
       streamingFollowEligibleRef.current = true;
+      setRetryHandoffHold(false);
       setSettleHold(false);
       setReservedHeights({});
     }
@@ -819,12 +934,12 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   function retainThread(): RetainedThread {
     return {
       id: initial.id, sequence: seen, draft, bound: handoffBinding, origin: editedOrigin,
-      editId: editing, parkedDraft, messages, store: turnStoreRef.current, elapsed, toolDurations, branches,
+      editId: editing, parkedDraft, messages, store: turnStoreRef.current, elapsed, toolDurations, failedToolCalls, branches,
     };
   }
 
   function fork(userId: string) {
-    const version = { messages, store: turnStoreRef.current, elapsed, toolDurations };
+    const version = { messages, store: turnStoreRef.current, elapsed, toolDurations, failedToolCalls };
     setBranches({
       userId,
       versions: branches?.userId === userId ? [...branches.versions, version] : [version],
@@ -834,19 +949,24 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
 
   function chooseBranch(selected: number) {
     if (!branches || streamBusy) return;
-    const live = browsingBranch ? branches.live : { messages, store: turnStoreRef.current, elapsed, toolDurations };
+    const live = browsingBranch ? branches.live : { messages, store: turnStoreRef.current, elapsed, toolDurations, failedToolCalls };
     const version = branches.versions[selected] ?? live;
     if (!version || !live) return;
     setCompletedAttempts({});
     setReservedHeights({});
     setServerVerifyingTurns({});
     streamingFollowEligibleRef.current = false;
+    retryFollowOnReleaseRef.current = false;
+    retryHandoffCheckPendingRef.current = false;
+    retryPauseFollowRef.current = false;
+    setRetryHandoffHold(false);
     setSettleHold(false);
     setMessages(version.messages);
     turnStoreRef.current = version.store;
     setTurnStore(version.store);
     setElapsed(version.elapsed);
     setToolDurations(version.toolDurations);
+    setFailedToolCalls(version.failedToolCalls);
     setBranches({ ...branches, selected, live });
   }
 
@@ -924,8 +1044,17 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       const measuredHeight = measuredNode
         ? Math.ceil(measuredNode.getBoundingClientRect().height || measuredNode.offsetHeight)
         : 0;
+      const viewport = scroller.current;
+      const wasAtBottom = Boolean(
+        !userScrolledUpRef.current &&
+          (!viewport || viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 4),
+      );
       streamingFollowEligibleRef.current = false;
-      setSettleHold(true);
+      retryFollowOnReleaseRef.current = wasAtBottom;
+      retryHandoffCheckPendingRef.current = true;
+      retryPauseFollowRef.current = false;
+      setSettleHold(false);
+      setRetryHandoffHold(true);
       if (measuredHeight > 0) {
         setReservedHeights(current =>
           current[replaceUserMessageId] === measuredHeight
@@ -1004,9 +1133,15 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         const workStepsSource = interrupted && !expiredApproval
           ? (record?.workStepsMessage ?? record?.frozenAssistant ?? null)
           : (exchange.assistant ?? null);
-        const steps = extractWorkSteps(workStepsSource, Boolean(streamingTurn), locale, timeZone);
-        const stepStatusMap = new Map(steps.map(step => [step.id, step.status]));
         const turnId = exchange.user?.id ?? exchange.id;
+        const steps = extractWorkSteps(
+          workStepsSource,
+          Boolean(streamingTurn),
+          locale,
+          timeZone,
+          failedToolCalls.get(turnId),
+        );
+        const stepStatusMap = new Map(steps.map(step => [step.id, step.status]));
         const turnPhase = resolveTurnPhase({
           streaming: Boolean(streamingTurn),
           steps,
@@ -1092,7 +1227,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
                       )}
                     </div>
                     {effectiveAssistant && steps.length > 0 && (
-                      <div className="mx-assistant-work text-[13px]/[inherit] text-muted-foreground">
+                      <div className="mx-assistant-work text-[0.8125rem]/[inherit] text-muted-foreground">
                         <ChatWorkSteps
                           messageId={effectiveAssistant.id}
                           durations={durations}
@@ -1105,7 +1240,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
                   </>
                 ) : interrupted && record ? (
                   <>
-                    <p className="mx-assistant-turn-status text-[13px]/[inherit] text-muted-foreground">
+                    <p className="mx-assistant-turn-status text-[0.8125rem]/[inherit] text-muted-foreground">
                       {turnStatusText(interrupted, record.errorCode, verified.length > 0, t)}
                     </p>
                     <WorkStepsDisclosure steps={steps} durations={durations} seconds={record ? elapsed[record.userMessageId] : undefined} />
@@ -1173,6 +1308,10 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     </ThreadPrimitive.Viewport>
     <ThreadPrimitive.ScrollToBottom className={`mx-assistant-jump relative [margin-block-end:5px] [margin-block-start:-43px] inline-flex items-center gap-mx-xs self-center [&:disabled:not(:focus-visible)]:invisible ${questionClass}`} onClick={() => {
       userScrolledUpRef.current = false;
+      retryPauseFollowRef.current = false;
+      retryFollowOnReleaseRef.current = true;
+      retryHandoffCheckPendingRef.current = false;
+      setRetryHandoffHold(false);
       focusAssistantControl(scroller.current);
     }}>
       <ArrowDown size={16} aria-hidden="true" />{t("跳到最新消息", "Jump to latest")}

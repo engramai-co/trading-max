@@ -95,12 +95,17 @@ function ToolStep({toolCallId, toolName, args, result, status, isError, timing, 
   const { durations, stepStatuses, live } = useContext(WorkStepsContext);
   const t = useCopy();
   const detail = toolStepDetail(args, result, locale, timeZone);
-  const state: WorkStepStatus = stepStatuses?.get(toolCallId) ?? resolveToolStepStatus({
+  const ownStatus = resolveToolStepStatus({
     partState: status.type,
     isError,
     output: result,
     streaming: status.type === "running",
   });
+  const mappedStatus = stepStatuses?.get(toolCallId);
+  const state: WorkStepStatus =
+    ownStatus === "complete" && (mappedStatus === "recovered" || mappedStatus === "interrupted")
+      ? mappedStatus
+      : ownStatus;
   const awaitingApproval = Boolean(approval && approval.approved === undefined && !approval.resolution);
   const duration = !awaitingApproval && state !== "running"
     ? timing?.completedAt != null ? Math.max(0, timing.completedAt - timing.startedAt) : durations?.get(toolCallId)

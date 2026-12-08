@@ -96,7 +96,7 @@ describe("visible work step mapping", () => {
     expect(stepStatusLabel("unavailable", "en")).toBe("Unavailable");
   });
 
-  it("never marks a parallel sibling for another subject or out-of-order return as recovered", () => {
+  it("never infers recovery across different call IDs even for same tool, ticker, view, cursor, or window", () => {
     const sameBatchParallel: UIMessage = {
       id: "a_parallel",
       role: "assistant",
@@ -173,89 +173,75 @@ describe("visible work step mapping", () => {
       ["bbb_1", "complete"],
     ]);
 
-    const nextBatchDifferentSubject: UIMessage = {
-      id: "a_diff",
+    const crossViewAndCursorDifferentIds: UIMessage = {
+      id: "a_cross",
       role: "assistant",
       parts: [
         { type: "step-start" },
         {
           type: "dynamic-tool",
-          toolCallId: "aaa_fail",
+          toolCallId: "aaa_fundamentals_fail",
           toolName: "read_research_lens",
           state: "output-error",
-          input: { args: { ticker: "AAA", lens: "overview" } },
-          errorText: "missing",
+          input: { args: { ticker: "AAA", lens: "fundamentals" } },
+          errorText: "timeout",
         },
-        { type: "step-start" },
         {
           type: "dynamic-tool",
-          toolCallId: "bbb_next",
-          toolName: "read_research_lens",
-          state: "output-available",
-          input: { args: { ticker: "BBB", lens: "overview" } },
-          output: { status: "ok", evidence_id: "ev_bbb", data: { ticker: "BBB" } },
-        },
-      ],
-    };
-    expect(extractWorkSteps(nextBatchDifferentSubject, false, "en").map(step => [step.id, step.status])).toEqual([
-      ["aaa_fail", "failed"],
-      ["bbb_next", "complete"],
-    ]);
-  });
-
-  it("marks only the correlated retry as recovered across view/parameter corrections, call IDs, and history reload", () => {
-    const correctedView: UIMessage = {
-      id: "a_view",
-      role: "assistant",
-      parts: [
-        { type: "step-start" },
-        {
-          type: "dynamic-tool",
-          toolCallId: "aaa_bad_lens",
-          toolName: "read_research_lens",
+          toolCallId: "cal_page2_fail",
+          toolName: "upcoming_events",
           state: "output-error",
-          input: { args: { ticker: "AAA", lens: "options" } },
-          errorText: "lens_unavailable",
-        },
-        {
-          type: "dynamic-tool",
-          toolCallId: "bbb_same_batch",
-          toolName: "read_research_lens",
-          state: "output-available",
-          input: { args: { ticker: "BBB", lens: "overview" } },
-          output: { status: "ok", evidence_id: "ev_bbb", data: { ticker: "BBB" } },
+          input: { args: { scope: "isa", start: "2026-12-01", end: "2026-12-31", cursor: 10 } },
+          errorText: "timeout",
         },
         { type: "step-start" },
         {
           type: "dynamic-tool",
-          toolCallId: "aaa_retry_lens",
+          toolCallId: "aaa_technical_ok",
           toolName: "read_research_lens",
           state: "output-available",
           input: { args: { ticker: "AAA", lens: "technical" } },
-          output: { status: "ok", evidence_id: "ev_aaa", data: { ticker: "AAA" } },
+          output: { status: "ok", evidence_id: "ev_aaa_tech", data: { ticker: "AAA" } },
         },
         {
           type: "dynamic-tool",
-          toolCallId: "ccc_new",
-          toolName: "read_research_lens",
+          toolCallId: "cal_page1_ok",
+          toolName: "upcoming_events",
           state: "output-available",
-          input: { args: { ticker: "CCC", lens: "overview" } },
-          output: { status: "ok", evidence_id: "ev_ccc", data: { ticker: "CCC" } },
+          input: { args: { scope: "isa", start: "2026-12-01", end: "2026-12-31", cursor: 0 } },
+          output: { status: "ok", evidence_id: "ev_cal_p1" },
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "cal_page2_new_id_ok",
+          toolName: "upcoming_events",
+          state: "output-available",
+          input: { args: { scope: "isa", start: "2026-12-01", end: "2026-12-31", cursor: 10 } },
+          output: { status: "ok", evidence_id: "ev_cal_p2" },
         },
       ],
     };
-    expect(extractWorkSteps(correctedView, false, "zh").map(step => [step.id, step.status])).toEqual([
-      ["aaa_bad_lens", "failed"],
-      ["bbb_same_batch", "complete"],
-      ["aaa_retry_lens", "recovered"],
-      ["ccc_new", "complete"],
+    expect(extractWorkSteps(crossViewAndCursorDifferentIds, false, "zh").map(step => [step.id, step.status])).toEqual([
+      ["aaa_fundamentals_fail", "failed"],
+      ["cal_page2_fail", "failed"],
+      ["aaa_technical_ok", "complete"],
+      ["cal_page1_ok", "complete"],
+      ["cal_page2_new_id_ok", "complete"],
     ]);
 
-    const correctedInputError: UIMessage = {
-      id: "a_input_err",
+    const crossMonthAndIdenticalArgsDifferentIds: UIMessage = {
+      id: "a_diff_ids",
       role: "assistant",
       parts: [
         { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "nov_fail",
+          toolName: "upcoming_events",
+          state: "output-error",
+          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
+          errorText: "calendar_unavailable",
+        },
         {
           type: "dynamic-tool",
           toolCallId: "call_bad",
@@ -267,68 +253,171 @@ describe("visible work step mapping", () => {
         { type: "step-start" },
         {
           type: "dynamic-tool",
+          toolCallId: "dec_ok",
+          toolName: "upcoming_events",
+          state: "output-available",
+          input: { args: { scope: "isa", start: "2026-12-01", end: "2026-12-31" } },
+          output: { status: "ok", evidence_id: "ev_dec" },
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "nov_other_id",
+          toolName: "upcoming_events",
+          state: "output-available",
+          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
+          output: { status: "ok", evidence_id: "ev_nov" },
+        },
+        {
+          type: "dynamic-tool",
           toolCallId: "call_good",
           toolName: "period_performance",
           state: "output-available",
           input: { args: { scope: "isa", range: "1M" } },
           output: { status: "ok", evidence_id: "ev_pp" },
         },
-        { type: "step-start" },
-        {
-          type: "dynamic-tool",
-          toolCallId: "call_later",
-          toolName: "period_performance",
-          state: "output-available",
-          input: { args: { scope: "invest", range: "1M" } },
-          output: { status: "ok", evidence_id: "ev_pp2" },
-        },
       ],
     };
-    expect(extractWorkSteps(correctedInputError, false, "zh").map(step => [step.id, step.status])).toEqual([
+    expect(extractWorkSteps(crossMonthAndIdenticalArgsDifferentIds, false, "en").map(step => [step.id, step.status])).toEqual([
+      ["nov_fail", "failed"],
       ["call_bad", "failed"],
-      ["call_good", "recovered"],
-      ["call_later", "complete"],
+      ["dec_ok", "complete"],
+      ["nov_other_id", "complete"],
+      ["call_good", "complete"],
     ]);
+  });
 
-    const explicitCallIdRetry: UIMessage = {
-      id: "a_explicit",
+  it("marks recovered only when the exact same toolCallId fails and later succeeds", () => {
+    const sameCallIdMultiPart: UIMessage = {
+      id: "a_same_id",
       role: "assistant",
       parts: [
         { type: "step-start" },
         {
           type: "dynamic-tool",
-          toolCallId: "fail_1",
-          toolName: "list_holdings",
+          toolCallId: "call_1",
+          toolName: "period_performance",
+          state: "output-error",
+          input: { args: { scope: "isa", range: "3M" } },
+          errorText: "transient_timeout",
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_2",
+          toolName: "portfolio_overview",
           state: "output-error",
           input: { args: { scope: "isa" } },
-          errorText: "transient",
+          errorText: "transient_timeout",
         },
         { type: "step-start" },
         {
           type: "dynamic-tool",
-          toolCallId: "retry_by_id",
-          toolName: "list_holdings",
+          toolCallId: "call_1",
+          toolName: "period_performance",
           state: "output-available",
-          input: { args: { scope: "broker_total" } },
-          output: { status: "ok", retry_of: "fail_1", evidence_id: "ev_hl" },
+          input: { args: { scope: "isa", range: "3M" } },
+          output: { status: "ok", evidence_id: "ev_pp" },
         },
         {
           type: "dynamic-tool",
-          toolCallId: "explicit_flag",
+          toolCallId: "call_3",
           toolName: "portfolio_overview",
           state: "output-available",
-          input: {},
-          output: { status: "ok", recovered: true, evidence_id: "ev_ov" },
+          input: { args: { scope: "isa" } },
+          output: { status: "ok", evidence_id: "ev_ov" },
         },
       ],
     };
-    expect(extractWorkSteps(explicitCallIdRetry, false, "zh").map(step => [step.id, step.status])).toEqual([
-      ["fail_1", "failed"],
-      ["retry_by_id", "recovered"],
-      ["explicit_flag", "recovered"],
+    expect(extractWorkSteps(sameCallIdMultiPart, false, "zh").map(step => [step.id, step.status])).toEqual([
+      ["call_1", "recovered"],
+      ["call_2", "failed"],
+      ["call_3", "complete"],
     ]);
 
-    const historyMessages = [
+    const retryingInProgress: UIMessage = {
+      id: "a_retrying",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_1",
+          toolName: "period_performance",
+          state: "output-error",
+          input: { args: { scope: "isa", range: "3M" } },
+          errorText: "transient_timeout",
+        },
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_1",
+          toolName: "period_performance",
+          state: "input-available",
+          input: { args: { scope: "isa", range: "3M" } },
+        },
+      ],
+    };
+    expect(extractWorkSteps(retryingInProgress, true, "zh").map(step => [step.id, step.status])).toEqual([
+      ["call_1", "running"],
+    ]);
+
+    const inPlaceSameCallId: UIMessage = {
+      id: "a_inplace",
+      role: "assistant",
+      parts: [
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_inplace",
+          toolName: "portfolio_overview",
+          state: "output-available",
+          input: { args: { scope: "isa" } },
+          output: { status: "ok", evidence_id: "ev_ov" },
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_other",
+          toolName: "portfolio_overview",
+          state: "output-available",
+          input: { args: { scope: "isa" } },
+          output: { status: "ok", evidence_id: "ev_ov2" },
+        },
+      ],
+    };
+    expect(
+      extractWorkSteps(inPlaceSameCallId, false, "zh", "Europe/London", new Set(["call_inplace"])).map(step => [
+        step.id,
+        step.status,
+      ]),
+    ).toEqual([
+      ["call_inplace", "recovered"],
+      ["call_other", "complete"],
+    ]);
+
+    const deniedThenAvailable = {
+      id: "a_denied",
+      role: "assistant",
+      parts: [
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_denied",
+          toolName: "portfolio_overview",
+          state: "output-denied",
+          input: {},
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_denied",
+          toolName: "portfolio_overview",
+          state: "output-available",
+          input: {},
+          output: { status: "ok", evidence_id: "ev_d" },
+        },
+      ],
+    } as unknown as UIMessage;
+    expect(extractWorkSteps(deniedThenAvailable, false, "en").map(step => [step.id, step.status])).toEqual([
+      ["call_denied", "complete"],
+    ]);
+
+    const historyDifferentCallIds = [
       { id: "u1", role: "user", parts: [{ type: "text", text: "Check AAA and BBB" }] },
       {
         id: "m1",
@@ -373,11 +462,48 @@ describe("visible work step mapping", () => {
         parts: [{ type: "text", text: "Done" }],
       },
     ] as unknown as UIMessage[];
-    const mergedTurns = displayTurns(historyMessages);
-    expect(extractWorkSteps(mergedTurns[1], false, "zh").map(step => [step.id, step.status])).toEqual([
+    const mergedDifferent = displayTurns(historyDifferentCallIds);
+    expect(extractWorkSteps(mergedDifferent[1], false, "zh").map(step => [step.id, step.status])).toEqual([
       ["c1", "failed"],
       ["c2", "complete"],
-      ["c3", "recovered"],
+      ["c3", "complete"],
+    ]);
+
+    const historySameCallId = [
+      { id: "u2", role: "user", parts: [{ type: "text", text: "Check AAA" }] },
+      {
+        id: "m1",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-read_research_lens",
+            toolCallId: "c_same",
+            state: "output-error",
+            input: { ticker: "AAA" },
+            errorText: "error",
+            providerExecuted: false,
+            callProviderMetadata: { pydantic_ai: { outcome: "retried" } },
+          },
+        ],
+      },
+      {
+        id: "m2",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-read_research_lens",
+            toolCallId: "c_same",
+            state: "output-available",
+            input: { ticker: "AAA" },
+            output: { status: "ok", data: { ticker: "AAA" } },
+            providerExecuted: false,
+          },
+        ],
+      },
+    ] as unknown as UIMessage[];
+    const mergedSame = displayTurns(historySameCallId);
+    expect(extractWorkSteps(mergedSame[1], false, "zh").map(step => [step.id, step.status])).toEqual([
+      ["c_same", "recovered"],
     ]);
 
     expect(
@@ -390,10 +516,18 @@ describe("visible work step mapping", () => {
     expect(
       resolveToolStepStatus({
         partState: "output-available",
-        output: { status: "recovered" },
+        output: { status: "ok" },
         streaming: false,
+        sameCallRetried: true,
       }),
     ).toBe("recovered");
+    expect(
+      resolveToolStepStatus({
+        partState: "output-available",
+        output: { status: "ok", recovered: true },
+        streaming: false,
+      }),
+    ).toBe("complete");
   });
 
   it("maps Pydantic AI v7 serialized interrupted tool metadata to interrupted on history reload", () => {
@@ -427,228 +561,5 @@ describe("visible work step mapping", () => {
     ]);
     expect(stepStatusLabel(stepsZh[0].status, "zh")).toBe("已中断");
     expect(stepStatusLabel(stepsZh[0].status, "en")).toBe("Interrupted");
-  });
-
-  it("includes calendar window and query parameters in recovery identity and consumes only one confirmed failure", () => {
-    const crossMonthCalendar: UIMessage = {
-      id: "a_cal",
-      role: "assistant",
-      parts: [
-        { type: "step-start" },
-        {
-          type: "dynamic-tool",
-          toolCallId: "nov_fail",
-          toolName: "upcoming_events",
-          state: "output-error",
-          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
-          errorText: "calendar_unavailable",
-        },
-        { type: "step-start" },
-        {
-          type: "dynamic-tool",
-          toolCallId: "dec_ok",
-          toolName: "upcoming_events",
-          state: "output-available",
-          input: { args: { scope: "isa", start: "2026-12-01", end: "2026-12-31" } },
-          output: { status: "ok", evidence_id: "ev_dec" },
-        },
-        { type: "step-start" },
-        {
-          type: "dynamic-tool",
-          toolCallId: "nov_retry",
-          toolName: "upcoming_events",
-          state: "output-available",
-          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
-          output: { status: "ok", evidence_id: "ev_nov" },
-        },
-      ],
-    };
-    expect(extractWorkSteps(crossMonthCalendar, false, "zh").map(step => [step.id, step.status])).toEqual([
-      ["nov_fail", "failed"],
-      ["dec_ok", "complete"],
-      ["nov_retry", "recovered"],
-    ]);
-
-    const differentMarketAndRange: UIMessage = {
-      id: "a_mkt_range",
-      role: "assistant",
-      parts: [
-        { type: "step-start" },
-        {
-          type: "dynamic-tool",
-          toolCallId: "us_cal_fail",
-          toolName: "upcoming_events",
-          state: "output-error",
-          input: { args: { scope: "isa", market: "US", start: "2026-11-01", end: "2026-11-30" } },
-          errorText: "missing",
-        },
-        {
-          type: "dynamic-tool",
-          toolCallId: "pp_3m_fail",
-          toolName: "period_performance",
-          state: "output-error",
-          input: { args: { scope: "isa", range: "3M" } },
-          errorText: "missing",
-        },
-        { type: "step-start" },
-        {
-          type: "dynamic-tool",
-          toolCallId: "jp_cal_ok",
-          toolName: "upcoming_events",
-          state: "output-available",
-          input: { args: { scope: "isa", market: "JP", start: "2026-11-01", end: "2026-11-30" } },
-          output: { status: "ok", evidence_id: "ev_jp" },
-        },
-        {
-          type: "dynamic-tool",
-          toolCallId: "pp_1y_ok",
-          toolName: "period_performance",
-          state: "output-available",
-          input: { args: { scope: "isa", range: "1Y" } },
-          output: { status: "ok", evidence_id: "ev_1y" },
-        },
-      ],
-    };
-    expect(extractWorkSteps(differentMarketAndRange, false, "en").map(step => [step.id, step.status])).toEqual([
-      ["us_cal_fail", "failed"],
-      ["pp_3m_fail", "failed"],
-      ["jp_cal_ok", "complete"],
-      ["pp_1y_ok", "complete"],
-    ]);
-
-    const reversedWindowCorrected = {
-      id: "a_rev",
-      role: "assistant",
-      parts: [
-        { type: "step-start" },
-        {
-          type: "dynamic-tool",
-          toolCallId: "cal_reversed",
-          toolName: "upcoming_events",
-          state: "input-error",
-          input: { args: { scope: "isa", start: "2026-11-30", end: "2026-11-01" } },
-          errorText: "ordered_window",
-        },
-        { type: "step-start" },
-        {
-          type: "dynamic-tool",
-          toolCallId: "cal_fixed",
-          toolName: "upcoming_events",
-          state: "output-available",
-          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
-          output: { status: "ok", evidence_id: "ev_fixed" },
-        },
-      ],
-    } as unknown as UIMessage;
-    expect(extractWorkSteps(reversedWindowCorrected, false, "zh").map(step => [step.id, step.status])).toEqual([
-      ["cal_reversed", "failed"],
-      ["cal_fixed", "recovered"],
-    ]);
-
-    const ambiguousMultiFailure: UIMessage = {
-      id: "a_ambig",
-      role: "assistant",
-      parts: [
-        { type: "step-start" },
-        {
-          type: "dynamic-tool",
-          toolCallId: "nov_fail_1",
-          toolName: "upcoming_events",
-          state: "output-error",
-          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
-          errorText: "timeout_1",
-        },
-        {
-          type: "dynamic-tool",
-          toolCallId: "nov_fail_2",
-          toolName: "upcoming_events",
-          state: "output-error",
-          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
-          errorText: "timeout_2",
-        },
-        { type: "step-start" },
-        {
-          type: "dynamic-tool",
-          toolCallId: "nov_unlinked_ok",
-          toolName: "upcoming_events",
-          state: "output-available",
-          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
-          output: { status: "ok", evidence_id: "ev_ambig" },
-        },
-        { type: "step-start" },
-        {
-          type: "dynamic-tool",
-          toolCallId: "nov_explicit_retry_1",
-          toolName: "upcoming_events",
-          state: "output-available",
-          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
-          output: { status: "ok", retry_of: "nov_fail_1", evidence_id: "ev_r1" },
-        },
-        { type: "step-start" },
-        {
-          type: "dynamic-tool",
-          toolCallId: "nov_remaining_retry_2",
-          toolName: "upcoming_events",
-          state: "output-available",
-          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
-          output: { status: "ok", evidence_id: "ev_r2" },
-        },
-        { type: "step-start" },
-        {
-          type: "dynamic-tool",
-          toolCallId: "nov_extra_ok",
-          toolName: "upcoming_events",
-          state: "output-available",
-          input: { args: { scope: "isa", start: "2026-11-01", end: "2026-11-30" } },
-          output: { status: "ok", evidence_id: "ev_extra" },
-        },
-      ],
-    };
-    expect(extractWorkSteps(ambiguousMultiFailure, false, "zh").map(step => [step.id, step.status])).toEqual([
-      ["nov_fail_1", "failed"],
-      ["nov_fail_2", "failed"],
-      ["nov_unlinked_ok", "complete"],
-      ["nov_explicit_retry_1", "recovered"],
-      ["nov_remaining_retry_2", "recovered"],
-      ["nov_extra_ok", "complete"],
-    ]);
-
-    const ambiguousMalformed: UIMessage = {
-      id: "a_ambig_bad",
-      role: "assistant",
-      parts: [
-        { type: "step-start" },
-        {
-          type: "dynamic-tool",
-          toolCallId: "bad_1",
-          toolName: "period_performance",
-          state: "output-error",
-          input: { wrong: 1 },
-          errorText: "bad_1",
-        },
-        {
-          type: "dynamic-tool",
-          toolCallId: "bad_2",
-          toolName: "period_performance",
-          state: "output-error",
-          input: { wrong: 2 },
-          errorText: "bad_2",
-        },
-        { type: "step-start" },
-        {
-          type: "dynamic-tool",
-          toolCallId: "good_one",
-          toolName: "period_performance",
-          state: "output-available",
-          input: { args: { scope: "isa", range: "1M" } },
-          output: { status: "ok", evidence_id: "ev_one" },
-        },
-      ],
-    };
-    expect(extractWorkSteps(ambiguousMalformed, false, "en").map(step => [step.id, step.status])).toEqual([
-      ["bad_1", "failed"],
-      ["bad_2", "failed"],
-      ["good_one", "complete"],
-    ]);
   });
 });

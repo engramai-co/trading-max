@@ -1148,8 +1148,8 @@ test("phone readings preserve their type sizes at a 125% root font", async ({pag
   await message.fill("Read the latest P&L");
   await message.press("Enter");
   const answer = panel.locator(".mx-turn-assistant .mx-reading-line").first();
-  await expect(answer).toHaveCSS("font-size", "14px");
-  await expect(answer.locator("button.mx-reading-source").first()).toHaveCSS("font-size", "13px");
+  await expect(answer).toHaveCSS("font-size", "17.5px");
+  await expect(answer.locator("button.mx-reading-source").first()).toHaveCSS("font-size", "16.25px");
 });
 
 test("assistant composer gives the draft and sizing mirror a 22px line height", async ({page}, info) => {

@@ -25,6 +25,55 @@ export type LiveAnnouncementState = {
   seq: number;
 } | null;
 
+export type ServerVerifyingStepState = {
+  verifying: boolean;
+  hasTextInStep: boolean;
+};
+
+export const INITIAL_SERVER_VERIFYING_STEP: ServerVerifyingStepState = {
+  verifying: false,
+  hasTextInStep: false,
+};
+
+export function advanceServerVerifyingChunk(
+  state: ServerVerifyingStepState,
+  chunk: { type: string; delta?: unknown; data?: unknown },
+): ServerVerifyingStepState {
+  switch (chunk.type) {
+    case "start":
+    case "start-step":
+    case "finish-step":
+    case "finish":
+    case "abort":
+    case "tool-approval-request":
+    case "tool-input-start":
+    case "tool-input-available":
+    case "tool-input-error":
+    case "tool-output-available":
+    case "tool-output-error":
+    case "tool-output-denied":
+      return INITIAL_SERVER_VERIFYING_STEP;
+    case "text-delta":
+      return typeof chunk.delta === "string" && chunk.delta.trim().length > 0
+        ? { ...state, hasTextInStep: true }
+        : state;
+    case "data-assistant-phase": {
+      const phase =
+        chunk.data && typeof chunk.data === "object" && "phase" in chunk.data
+          ? (chunk.data as { phase?: unknown }).phase
+          : undefined;
+      return phase === "verifying"
+        ? { ...state, verifying: true }
+        : { ...state, verifying: false };
+    }
+    case "message-metadata":
+    case "data-conversation-saved":
+      return state.hasTextInStep ? { ...state, verifying: true } : state;
+    default:
+      return state;
+  }
+}
+
 function isToolPart(part: UIMessage["parts"][number]): boolean {
   return part.type === "dynamic-tool" || part.type.startsWith("tool-");
 }

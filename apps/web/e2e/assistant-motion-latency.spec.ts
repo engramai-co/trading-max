@@ -29,7 +29,7 @@ type FrameProbeReport = {
 
 type SyntheticChatWindow = typeof window & {
   __mxSyntheticChat?: SyntheticChatController;
-  __mxLatencyPromise?: Promise<number>;
+  __mxLatencyPromise?: Promise<{ ms: number; sawTouchEnd: boolean }>;
   __mxFrameProbe?: {
     stop: () => Promise<FrameProbeReport>;
   };
@@ -199,12 +199,14 @@ async function armClickLatencyProbe(
       );
     };
 
-    (window as SyntheticChatWindow).__mxLatencyPromise = new Promise<number>((resolve, reject) => {
+    (window as SyntheticChatWindow).__mxLatencyPromise = new Promise<{ ms: number; sawTouchEnd: boolean }>((resolve, reject) => {
       let settled = false;
       let observer: MutationObserver | null = null;
       let releaseTs: number | null = null;
+      let sawTouchEnd = false;
 
       const recordRelease = (event: Event) => {
+        if (event.type === "touchend") sawTouchEnd = true;
         const ts = normalizeEventTimeStamp(event.timeStamp);
         if (ts > 0 && (releaseTs === null || ts < releaseTs)) {
           releaseTs = ts;
@@ -242,7 +244,7 @@ async function armClickLatencyProbe(
             window.clearTimeout(timer);
             cleanupListeners();
             observer?.disconnect();
-            resolve(Math.max(0, performance.now() - started));
+            resolve({ ms: Math.max(0, performance.now() - started), sawTouchEnd });
           });
         });
       };
@@ -388,6 +390,7 @@ test.skip(
 
 test("measures send, stop, toolStart, and verifying visual feedback p95 separately from activation event.timeStamp across 30 synthetic rounds", async ({
   page,
+  isMobile,
 }) => {
   test.setTimeout(120_000);
   await installSyntheticChatHarness(page);
@@ -415,9 +418,11 @@ test("measures send, stop, toolStart, and verifying visual feedback p95 separate
       round,
       timeoutMs: SAMPLE_TIMEOUT_MS,
     });
-    await sendButton.click();
-    const sendMs = await page.evaluate(() => (window as SyntheticChatWindow).__mxLatencyPromise!);
-    sendSamples.push(sendMs);
+    if (isMobile) await sendButton.tap();
+    else await sendButton.click();
+    const sendSample = await page.evaluate(() => (window as SyntheticChatWindow).__mxLatencyPromise!);
+    expect(sendSample.sawTouchEnd).toBe(isMobile);
+    sendSamples.push(sendSample.ms);
 
     await expect.poll(() =>
       page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
@@ -490,9 +495,11 @@ test("measures send, stop, toolStart, and verifying visual feedback p95 separate
       round,
       timeoutMs: SAMPLE_TIMEOUT_MS,
     });
-    await stopButton.click();
-    const stopMs = await page.evaluate(() => (window as SyntheticChatWindow).__mxLatencyPromise!);
-    stopSamples.push(stopMs);
+    if (isMobile) await stopButton.tap();
+    else await stopButton.click();
+    const stopSample = await page.evaluate(() => (window as SyntheticChatWindow).__mxLatencyPromise!);
+    expect(stopSample.sawTouchEnd).toBe(isMobile);
+    stopSamples.push(stopSample.ms);
 
     const newConversation = panel.getByRole("button", { name: "新对话", exact: true });
     await expect(newConversation).toBeEnabled();
@@ -516,7 +523,10 @@ test("measures send, stop, toolStart, and verifying visual feedback p95 separate
   expect(summary.p95.verifyingMs).toBeLessThanOrEqual(P95_BUDGET_MS);
 });
 
-for (const rootFontSize of ["125%", "200%"] as const) {
+for (const { rootFontSize, scale } of [
+  { rootFontSize: "125%", scale: 1.25 },
+  { rootFontSize: "200%", scale: 2 },
+] as const) {
   test(`keeps persistent turn container, releases handoff height with no trailing gap, and preserves stick-to-bottom and scroll-up anchors at ${rootFontSize} font`, async ({
     page,
   }) => {
@@ -525,6 +535,7 @@ for (const rootFontSize of ["125%", "200%"] as const) {
     await page.locator("html").evaluate((node, size) => {
       node.style.fontSize = size;
     }, rootFontSize);
+    await expect(page.locator("html")).toHaveCSS("font-size", `${16 * scale}px`);
     await page.locator("[data-assistant-trigger]").click();
 
     const panel = page.locator("#mx-assistant-panel");
@@ -613,7 +624,10 @@ for (const rootFontSize of ["125%", "200%"] as const) {
       ]);
     });
 
-    await expect(panel.locator('[data-assistant-status][data-turn-phase="verifying"]')).toBeVisible();
+    const statusNode = panel.locator('[data-assistant-status][data-turn-phase="verifying"]');
+    await expect(statusNode).toBeVisible();
+    await expect(statusNode).toHaveCSS("font-size", `${13 * scale}px`);
+    await expect(statusNode).toHaveCSS("line-height", `${20 * scale}px`);
     await expect(panel.locator('.mx-assistant-work [data-step-status="complete"]')).toHaveCount(3);
 
     await page.evaluate(() => {
@@ -699,6 +713,25 @@ for (const rootFontSize of ["125%", "200%"] as const) {
 
     await expect(panel.locator('.mx-assistant-answer[data-answer-enter="true"] .mx-reading-line')).toHaveCount(4);
     const normalProbe = await page.evaluate(() => (window as SyntheticChatWindow).__mxFrameProbe!.stop());
+    const typographyMetrics = await panel.evaluate(() => {
+      const lines = Array.from(document.querySelectorAll<HTMLElement>(".mx-assistant-answer .mx-reading-line"));
+      const sources = Array.from(document.querySelectorAll<HTMLElement>(".mx-assistant-answer .mx-reading-source"));
+      const lineStyle = lines[0] ? getComputedStyle(lines[0]) : null;
+      const sourceStyle = sources[0] ? getComputedStyle(sources[0]) : null;
+      return {
+        bodyFontSize: lineStyle ? parseFloat(lineStyle.fontSize) : 0,
+        bodyLineHeight: lineStyle ? parseFloat(lineStyle.lineHeight) : 0,
+        sourceFontSize: sourceStyle ? parseFloat(sourceStyle.fontSize) : 0,
+        maxLineBoxHeight: Math.max(...lines.map(el => el.getBoundingClientRect().height)),
+      };
+    });
+    expect(typographyMetrics.bodyFontSize).toBeCloseTo(14 * scale, 1);
+    expect(typographyMetrics.bodyLineHeight).toBeCloseTo(22 * scale, 1);
+    expect(typographyMetrics.sourceFontSize).toBeCloseTo(13 * scale, 1);
+    expect(typographyMetrics.maxLineBoxHeight).toBeGreaterThan(22 * scale - 1);
+    if (scale >= 2) {
+      expect(typographyMetrics.maxLineBoxHeight).toBeGreaterThanOrEqual(22 * scale * 1.8);
+    }
     expect(normalProbe.sameBodyNode).toBe(true);
     expect(normalProbe.alwaysConnected).toBe(true);
     expect(normalProbe.frameCount).toBeGreaterThanOrEqual(4);
@@ -954,6 +987,274 @@ for (const rootFontSize of ["125%", "200%"] as const) {
         true,
       );
     }, followStreamIdx);
+    await expect(panel.locator(".mx-turn-assistant").last()).toHaveAttribute("data-turn-status", "completed");
+
+    await input.fill("底部短错误原位重试贴底验证");
+    await expect(panel.locator(".mx-assistant-send")).toBeEnabled();
+    await panel.locator(".mx-assistant-send").click();
+    await expect.poll(() =>
+      page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
+    ).toBe(streamIdx + 1);
+    const shortErrorIdx = streamIdx;
+    streamIdx += 1;
+    await page.evaluate(idx => {
+      (window as SyntheticChatWindow).__mxSyntheticChat!.push(
+        idx,
+        [
+          { type: "start", messageId: "a_short_err" },
+          { type: "start-step" },
+          { type: "text-start", id: "txt_short_err" },
+          { type: "text-delta", id: "txt_short_err", delta: "Unverified short error [ev_missing]" },
+          { type: "text-end", id: "txt_short_err" },
+          { type: "finish-step" },
+          { type: "finish", finishReason: "stop" },
+        ],
+        true,
+      );
+    }, shortErrorIdx);
+    const lastFailedTurn = panel.locator(".mx-turn-assistant").last();
+    await expect(lastFailedTurn).toHaveAttribute("data-turn-status", "failed");
+
+    if (await jumpButton.isEnabled()) {
+      await jumpButton.click();
+    } else {
+      await transcript.evaluate(node => {
+        node.scrollTop = node.scrollHeight;
+      });
+    }
+    await expect.poll(() =>
+      transcript.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop),
+    ).toBeLessThanOrEqual(4);
+
+    await lastFailedTurn.getByRole("button", { name: "重试", exact: true }).click();
+    await expect.poll(() =>
+      page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
+    ).toBe(streamIdx + 1);
+    const inPlaceRetryIdx = streamIdx;
+    streamIdx += 1;
+    await expect(panel.locator("[data-assistant-status]")).toBeVisible();
+
+    await page.evaluate(
+      () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    );
+
+    const retryTools = [
+      { id: "rt_1", name: "portfolio_overview", input: { args: { scope: "isa" } } },
+      { id: "rt_2", name: "period_performance", input: { args: { scope: "isa", range: "3M" } } },
+      { id: "rt_3", name: "compare_benchmarks", input: { args: { scope: "isa", benchmark: "VOO", range: "3M" } } },
+      { id: "rt_4", name: "list_holdings", input: { args: { scope: "isa" } } },
+      { id: "rt_5", name: "lookthrough_exposure", input: { args: { scope: "isa" } } },
+      { id: "rt_6", name: "data_freshness", input: {} },
+    ];
+    await page.evaluate(
+      ({ idx, first }) => {
+        (window as SyntheticChatWindow).__mxSyntheticChat!.push(idx, [
+          { type: "start", messageId: "a_retry_follow" },
+          { type: "start-step" },
+          {
+            type: "tool-input-available",
+            toolCallId: first.id,
+            toolName: first.name,
+            input: first.input,
+          },
+        ]);
+      },
+      { idx: inPlaceRetryIdx, first: retryTools[0] },
+    );
+    await expect(panel.locator('.mx-assistant-work [data-step-status="running"]')).toHaveCount(1);
+
+    for (let i = 1; i < retryTools.length; i++) {
+      await page.evaluate(
+        ({ idx, tool }) => {
+          (window as SyntheticChatWindow).__mxSyntheticChat!.push(idx, [
+            {
+              type: "tool-input-available",
+              toolCallId: tool.id,
+              toolName: tool.name,
+              input: tool.input,
+            },
+          ]);
+        },
+        { idx: inPlaceRetryIdx, tool: retryTools[i] },
+      );
+      await expect(panel.locator('.mx-assistant-work [data-step-status="running"]')).toHaveCount(i + 1);
+    }
+
+    const retryFollowGeometry = await panel.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>(".mx-assistant-transcript")!;
+      const running = scroller.querySelectorAll<HTMLElement>('.mx-assistant-work [data-step-status="running"]');
+      const lastRunning = running[running.length - 1]!;
+      const sRect = scroller.getBoundingClientRect();
+      const lrRect = lastRunning.getBoundingClientRect();
+      return {
+        distanceFromBottom: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+        lastToolVisible: lrRect.top >= sRect.top - 1 && lrRect.bottom <= sRect.bottom + 1,
+      };
+    });
+    expect(retryFollowGeometry.distanceFromBottom).toBeLessThanOrEqual(4);
+    expect(retryFollowGeometry.lastToolVisible).toBe(true);
+
+    await transcript.evaluate(node => {
+      node.scrollTop = 0;
+    });
+    await expect(jumpButton).toBeEnabled();
+
+    await page.evaluate(idx => {
+      (window as SyntheticChatWindow).__mxSyntheticChat!.push(idx, [
+        {
+          type: "tool-input-available",
+          toolCallId: "rt_7",
+          toolName: "recent_decisions",
+          input: { args: { scope: "isa" } },
+        },
+        {
+          type: "tool-input-available",
+          toolCallId: "rt_8",
+          toolName: "upcoming_events",
+          input: { args: { scope: "isa", start: "2026-12-01", end: "2026-12-31" } },
+        },
+      ]);
+    }, inPlaceRetryIdx);
+    await expect(panel.locator('.mx-assistant-work [data-step-status="running"]')).toHaveCount(8);
+    expect(await transcript.evaluate(node => node.scrollTop)).toBeLessThanOrEqual(1);
+
+    await page.evaluate(idx => {
+      (window as SyntheticChatWindow).__mxSyntheticChat!.push(
+        idx,
+        [
+          {
+            type: "tool-output-available",
+            toolCallId: "rt_1",
+            output: {
+              evidence_id: "ev_rt1",
+              status: "ok",
+              scope: "isa",
+              data: { total_value_gbp: 12345.67, cash_gbp: 456.78 },
+            },
+          },
+          { type: "finish-step" },
+          { type: "start-step" },
+          { type: "text-start", id: "txt_rt" },
+          {
+            type: "text-delta",
+            id: "txt_rt",
+            delta: "{{/data/total_value_gbp}} [ev_rt1]\n{{cash-flows}} [inference]",
+          },
+          { type: "text-end", id: "txt_rt" },
+          { type: "finish-step" },
+          { type: "finish", finishReason: "stop" },
+        ],
+        true,
+      );
+    }, inPlaceRetryIdx);
+    await expect(panel.locator(".mx-turn-assistant").last()).toHaveAttribute("data-turn-status", "completed");
+    expect(await transcript.evaluate(node => node.scrollTop)).toBeLessThanOrEqual(1);
+    await expect.poll(() =>
+      panel.locator("[data-turn-body]").last().evaluate(node => node.style.minHeight),
+    ).toBe("");
+
+    if (await jumpButton.isEnabled()) {
+      await jumpButton.click();
+    } else {
+      await transcript.evaluate(node => {
+        node.scrollTop = node.scrollHeight;
+      });
+    }
+    await expect.poll(() =>
+      transcript.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop),
+    ).toBeLessThanOrEqual(4);
+
+    const preRetryScroll = await panel.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>(".mx-assistant-transcript")!;
+      const lastTurn = Array.from(scroller.querySelectorAll<HTMLElement>(".mx-turn-assistant")).at(-1)!;
+      const retryBtn = lastTurn.querySelector<HTMLElement>('button[aria-label="重试"]')!;
+      const sRect = scroller.getBoundingClientRect();
+      const bRect = retryBtn.getBoundingClientRect();
+      const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+      const roomBelow = Math.floor(sRect.bottom - bRect.bottom - 16);
+      const deltaUp = Math.min(maxScroll, Math.max(0, roomBelow));
+      scroller.scrollTop = Math.max(0, maxScroll - deltaUp);
+      const turnRectAfterScroll = lastTurn.getBoundingClientRect();
+      return {
+        scrollTop: scroller.scrollTop,
+        deltaUp,
+        turnTop: turnRectAfterScroll.top,
+        turnTopVisible: turnRectAfterScroll.top >= sRect.top + 1,
+      };
+    });
+    expect(preRetryScroll.deltaUp).toBeGreaterThanOrEqual(24);
+    await expect(jumpButton).toBeEnabled();
+
+    await panel.locator(".mx-turn-assistant").last().getByRole("button", { name: "重试", exact: true }).click();
+    await expect.poll(() =>
+      page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
+    ).toBe(streamIdx + 1);
+    const scrolledUpRetryIdx = streamIdx;
+    streamIdx += 1;
+    await expect(panel.locator("[data-assistant-status]")).toBeVisible();
+    await page.evaluate(
+      () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    );
+    const afterClickState = await panel.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>(".mx-assistant-transcript")!;
+      const lastTurn = Array.from(scroller.querySelectorAll<HTMLElement>(".mx-turn-assistant")).at(-1)!;
+      return {
+        scrollTop: scroller.scrollTop,
+        distanceFromBottom: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+        turnTop: lastTurn.getBoundingClientRect().top,
+      };
+    });
+    if (preRetryScroll.turnTopVisible) {
+      expect(Math.abs(afterClickState.turnTop - preRetryScroll.turnTop)).toBeLessThanOrEqual(1);
+    }
+    expect(afterClickState.distanceFromBottom).toBeGreaterThanOrEqual(24);
+    await expect(jumpButton).toBeEnabled();
+
+    await page.evaluate(
+      ({ idx, tools }) => {
+        (window as SyntheticChatWindow).__mxSyntheticChat!.push(idx, [
+          { type: "start", messageId: "a_retry_scrolled_up" },
+          { type: "start-step" },
+          ...tools.map(tool => ({
+            type: "tool-input-available",
+            toolCallId: `up_${tool.id}`,
+            toolName: tool.name,
+            input: tool.input,
+          })),
+        ]);
+      },
+      { idx: scrolledUpRetryIdx, tools: retryTools },
+    );
+    await expect(panel.locator('.mx-assistant-work [data-step-status="running"]')).toHaveCount(6);
+    const afterToolsState = await panel.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>(".mx-assistant-transcript")!;
+      const lastTurn = Array.from(scroller.querySelectorAll<HTMLElement>(".mx-turn-assistant")).at(-1)!;
+      return {
+        scrollTop: scroller.scrollTop,
+        distanceFromBottom: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+        turnTop: lastTurn.getBoundingClientRect().top,
+      };
+    });
+    expect(Math.abs(afterToolsState.scrollTop - afterClickState.scrollTop)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterToolsState.turnTop - afterClickState.turnTop)).toBeLessThanOrEqual(1);
+    expect(afterToolsState.distanceFromBottom).toBeGreaterThanOrEqual(24);
+    await expect(jumpButton).toBeEnabled();
+
+    await page.evaluate(idx => {
+      (window as SyntheticChatWindow).__mxSyntheticChat!.push(
+        idx,
+        [
+          { type: "finish-step" },
+          { type: "start-step" },
+          { type: "text-start", id: "txt_up_retry" },
+          { type: "text-delta", id: "txt_up_retry", delta: "{{cash-flows}} [inference]\n{{benchmark}} [inference]" },
+          { type: "text-end", id: "txt_up_retry" },
+          { type: "finish-step" },
+          { type: "finish", finishReason: "stop" },
+        ],
+        true,
+      );
+    }, scrolledUpRetryIdx);
     await expect(panel.locator(".mx-turn-assistant").last()).toHaveAttribute("data-turn-status", "completed");
 
     await transcript.evaluate(node => {
@@ -1250,7 +1551,9 @@ test("verifies separated prelude and retry phases, cross-month selective recover
     ]);
   });
 
-  await expect(panel.locator('.mx-assistant-work [data-step-status="recovered"]')).toHaveCount(1);
+  await expect(panel.locator('.mx-assistant-work [data-step-status="recovered"]')).toHaveCount(0);
+  await expect(panel.locator('.mx-assistant-work [data-step-status="complete"]')).toHaveCount(2);
+  await expect(panel.locator('.mx-assistant-work [data-step-status="failed"]')).toHaveCount(2);
   await expect(status).toHaveAttribute("data-turn-phase", "thinking");
 
   await page.evaluate(() => {
@@ -1267,12 +1570,24 @@ test("verifies separated prelude and retry phases, cross-month selective recover
         toolCallId: "t_dec_ok",
         output: { status: "ok", evidence_id: "ev_dec" },
       },
+      {
+        type: "tool-input-available",
+        toolCallId: "t_same_retry",
+        toolName: "portfolio_overview",
+        input: { args: { scope: "isa" } },
+      },
+      { type: "tool-output-error", toolCallId: "t_same_retry", errorText: "transient" },
+      {
+        type: "tool-output-available",
+        toolCallId: "t_same_retry",
+        output: { status: "ok", evidence_id: "ev_same" },
+      },
       { type: "finish-step" },
     ]);
   });
 
   await expect(panel.locator('.mx-assistant-work [data-step-status="recovered"]')).toHaveCount(1);
-  await expect(panel.locator('.mx-assistant-work [data-step-status="complete"]')).toHaveCount(2);
+  await expect(panel.locator('.mx-assistant-work [data-step-status="complete"]')).toHaveCount(3);
   await expect(status).toHaveAttribute("data-turn-phase", "thinking");
 
   await page.evaluate(() => {
@@ -1298,9 +1613,10 @@ test("verifies separated prelude and retry phases, cross-month selective recover
   await expect(unverifiedDisclosure).toBeVisible();
   await unverifiedDisclosure.locator("summary").click();
   await expect(unverifiedDisclosure.locator('[data-step-status="failed"]')).toHaveCount(2);
+  await expect(unverifiedDisclosure.locator('[data-step-status="complete"]')).toHaveCount(3);
   await expect(unverifiedDisclosure.locator('[data-step-status="recovered"]')).toContainText("已恢复");
 
-  await input.fill("验证第二轮工具间隙不重播上轮终态");
+  await input.fill("验证第二轮工具间隙不重播上轮终态与分包引用不倒退");
   await input.press("Enter");
   await expect.poll(() =>
     page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
@@ -1344,16 +1660,37 @@ test("verifies separated prelude and retry phases, cross-month selective recover
   await expect(liveAnnouncement).not.toContainText("回复已就绪");
 
   await page.evaluate(() => {
+    (window as SyntheticChatWindow).__mxSyntheticChat!.push(1, [
+      { type: "start-step" },
+      { type: "text-start", id: "txt_t2" },
+      {
+        type: "text-delta",
+        id: "txt_t2",
+        delta: "{{/data/period_pnl_gbp}} [ev_t2_pp]\n",
+      },
+    ]);
+  });
+  await expect(status).toHaveAttribute("data-turn-phase", "verifying");
+
+  await page.evaluate(() => {
+    (window as SyntheticChatWindow).__mxSyntheticChat!.push(1, [
+      { type: "text-delta", id: "txt_t2", delta: "{" },
+    ]);
+  });
+  await expect(status).toHaveAttribute("data-turn-phase", "verifying");
+
+  await page.evaluate(() => {
+    (window as SyntheticChatWindow).__mxSyntheticChat!.push(1, [
+      { type: "text-delta", id: "txt_t2", delta: "{" },
+    ]);
+  });
+  await expect(status).toHaveAttribute("data-turn-phase", "verifying");
+
+  await page.evaluate(() => {
     (window as SyntheticChatWindow).__mxSyntheticChat!.push(
       1,
       [
-        { type: "start-step" },
-        { type: "text-start", id: "txt_t2" },
-        {
-          type: "text-delta",
-          id: "txt_t2",
-          delta: "{{/data/period_pnl_gbp}} [ev_t2_pp]\n{{cash-flows}} [inference]",
-        },
+        { type: "text-delta", id: "txt_t2", delta: "cash-flows}} [inference]" },
         { type: "text-end", id: "txt_t2" },
         { type: "finish-step" },
         { type: "finish", finishReason: "stop" },
@@ -1364,12 +1701,125 @@ test("verifies separated prelude and retry phases, cross-month selective recover
   await expect(panel.locator(".mx-turn-assistant")).toHaveCount(2);
   await expect(liveAnnouncement).toHaveText("回复已就绪。");
 
-  for (let i = 2; i <= 6; i++) {
+  await input.fill("审批暂停续跑后引导语不误报核对来源");
+  await input.press("Enter");
+  await expect.poll(() =>
+    page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
+  ).toBe(3);
+  await page.evaluate(() => {
+    (window as SyntheticChatWindow).__mxSyntheticChat!.push(
+      2,
+      [
+        { type: "start", messageId: "a_approval_turn" },
+        { type: "start-step" },
+        {
+          type: "tool-input-available",
+          toolCallId: "t_approve_1",
+          toolName: "portfolio_overview",
+          input: { args: { scope: "isa" } },
+        },
+        {
+          type: "data-conversation-saved",
+          data: { conversation_id: "conv_app", entry_ids: ["e1", "e2"] },
+          transient: true,
+        },
+        {
+          type: "message-metadata",
+          messageMetadata: { pydantic_ai: { timestamp: "2026-12-08T16:00:00Z" } },
+        },
+        {
+          type: "tool-approval-request",
+          approvalId: "appr_1",
+          toolCallId: "t_approve_1",
+        },
+        { type: "finish-step" },
+        { type: "finish", finishReason: "stop" },
+      ],
+      true,
+    );
+  });
+  await expect(status).toHaveAttribute("data-turn-phase", "awaiting_approval");
+  await panel.getByRole("button", { name: "确认", exact: true }).click();
+  await expect.poll(() =>
+    page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
+  ).toBe(4);
+  await page.evaluate(() => {
+    (window as SyntheticChatWindow).__mxSyntheticChat!.push(3, [
+      { type: "start", messageId: "a_approval_turn" },
+      {
+        type: "tool-input-available",
+        toolCallId: "t_approve_1",
+        toolName: "portfolio_overview",
+        input: { args: { scope: "isa" } },
+      },
+      {
+        type: "tool-output-available",
+        toolCallId: "t_approve_1",
+        output: {
+          evidence_id: "ev_app_ov",
+          status: "ok",
+          scope: "isa",
+          data: { total_value_gbp: 12345.67, cash_gbp: 456.78 },
+        },
+      },
+      { type: "start-step" },
+      { type: "text-start", id: "txt_app_prelude" },
+      { type: "text-delta", id: "txt_app_prelude", delta: "让我再核对一下区间收益。" },
+      { type: "text-end", id: "txt_app_prelude" },
+    ]);
+  });
+  await expect(status).toHaveAttribute("data-turn-phase", "thinking");
+  await expect(liveAnnouncement).not.toContainText("核对来源");
+
+  await page.evaluate(() => {
+    (window as SyntheticChatWindow).__mxSyntheticChat!.push(3, [
+      {
+        type: "tool-input-available",
+        toolCallId: "t_approve_2",
+        toolName: "period_performance",
+        input: { args: { scope: "isa", range: "3M" } },
+      },
+    ]);
+  });
+  await expect(status).toHaveAttribute("data-turn-phase", "tool");
+  await page.evaluate(() => {
+    (window as SyntheticChatWindow).__mxSyntheticChat!.push(
+      3,
+      [
+        {
+          type: "tool-output-available",
+          toolCallId: "t_approve_2",
+          output: {
+            evidence_id: "ev_app_pp",
+            status: "ok",
+            scope: "isa",
+            data: { period_pnl_gbp: 21.5, window_start: "2026-11-12", window_end: "2026-11-13" },
+          },
+        },
+        { type: "finish-step" },
+        { type: "start-step" },
+        { type: "text-start", id: "txt_app_done" },
+        {
+          type: "text-delta",
+          id: "txt_app_done",
+          delta: "{{/data/total_value_gbp}} [ev_app_ov]\n{{/data/period_pnl_gbp}} [ev_app_pp]",
+        },
+        { type: "text-end", id: "txt_app_done" },
+        { type: "finish-step" },
+        { type: "finish", finishReason: "stop" },
+      ],
+      true,
+    );
+  });
+  await expect(panel.locator(".mx-turn-assistant")).toHaveCount(3);
+
+  let nextFillStream = 4;
+  for (let i = 3; i <= 6; i++) {
     await input.fill(`后续填充对话回合 ${i}`);
     await input.press("Enter");
     await expect.poll(() =>
       page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount()),
-    ).toBe(i + 1);
+    ).toBe(nextFillStream + 1);
     await page.evaluate(
       ({ streamIdx, num }) => {
         (window as SyntheticChatWindow).__mxSyntheticChat!.push(
@@ -1391,8 +1841,9 @@ test("verifies separated prelude and retry phases, cross-month selective recover
           true,
         );
       },
-      { streamIdx: i, num: i },
+      { streamIdx: nextFillStream, num: i },
     );
+    nextFillStream += 1;
     await expect(panel.locator(".mx-turn-assistant")).toHaveCount(i + 1);
   }
 

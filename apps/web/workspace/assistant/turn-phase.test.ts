@@ -11,7 +11,9 @@ import {
 } from "./focus";
 import { AssistantStatusAnnouncer } from "./status-announcer";
 import {
+  advanceServerVerifyingChunk,
   hasVerifiableAnswerProgress,
+  INITIAL_SERVER_VERIFYING_STEP,
   phaseAnnouncementSignal,
   resolveTurnPhase,
   selectLiveAnnouncementSignal,
@@ -382,6 +384,297 @@ describe("assistant turn phase transitions", () => {
         locale: "zh",
       }),
     ).toBeNull();
+  });
+
+  it("never regresses from verifying to thinking across any character split point in streamed citations", () => {
+    const toolParts: UIMessage["parts"] = [
+      { type: "step-start" },
+      {
+        type: "dynamic-tool",
+        toolCallId: "call_pp",
+        toolName: "period_performance",
+        state: "output-available",
+        input: { args: { scope: "isa", range: "3M" } },
+        output: {
+          status: "ok",
+          evidence_id: "ev_pp",
+          scope: "isa",
+          data: { period_pnl_gbp: 21.5, window_start: "2026-11-12", window_end: "2026-11-13" },
+        },
+      },
+      {
+        type: "dynamic-tool",
+        toolCallId: "call_ov",
+        toolName: "portfolio_overview",
+        state: "output-available",
+        input: { args: { scope: "isa" } },
+        output: {
+          status: "ok",
+          evidence_id: "ev_ov",
+          scope: "isa",
+          data: { total_value_gbp: 12345.67, cash_gbp: 456.78 },
+        },
+      },
+      { type: "step-start" },
+    ];
+
+    const splitBraceChunks = [
+      "{{/data/period_pnl_gbp}} [ev_pp]\n",
+      "{",
+      "{",
+      "/data/total_value_gbp}} [ev_ov]",
+    ];
+    let acc = "";
+    const splitBracePhases: Array<string | undefined> = [];
+    for (const chunk of splitBraceChunks) {
+      acc += chunk;
+      const msg: UIMessage = {
+        id: "a_split_brace",
+        role: "assistant",
+        parts: [...toolParts, { type: "text", text: acc, state: "streaming" }],
+      };
+      splitBracePhases.push(
+        resolveTurnPhase({
+          streaming: true,
+          steps: extractWorkSteps(msg, true, "zh"),
+          awaitingApproval: false,
+          verifying: hasVerifiableAnswerProgress(msg, "zh"),
+          locale: "zh",
+        })?.kind,
+      );
+    }
+    expect(splitBracePhases).toEqual(["verifying", "verifying", "verifying", "verifying"]);
+
+    const multiLineCited =
+      "{{/data/period_pnl_gbp}} [ev_pp]\n" +
+      "  {{/data/total_value_gbp}}  [ev_ov]\n" +
+      "{{cash-flows}} [inference]\n" +
+      "{{benchmark}} [inference]";
+    let enteredVerifying = false;
+    for (let cut = 1; cut <= multiLineCited.length; cut++) {
+      const msg: UIMessage = {
+        id: "a_every_cut",
+        role: "assistant",
+        parts: [
+          ...toolParts,
+          {
+            type: "text",
+            text: multiLineCited.slice(0, cut),
+            state: cut === multiLineCited.length ? "done" : "streaming",
+          },
+        ],
+      };
+      const phase = resolveTurnPhase({
+        streaming: true,
+        steps: extractWorkSteps(msg, true, "zh"),
+        awaitingApproval: false,
+        verifying: hasVerifiableAnswerProgress(msg, "zh"),
+        locale: "zh",
+      });
+      if (phase?.kind === "verifying") enteredVerifying = true;
+      if (enteredVerifying) {
+        expect(phase?.kind).toBe("verifying");
+      }
+    }
+    expect(enteredVerifying).toBe(true);
+
+    const multiPartBraceSplit: UIMessage = {
+      id: "a_multipart",
+      role: "assistant",
+      parts: [
+        ...toolParts,
+        { type: "text", text: "{{/data/period_pnl_gbp}} [ev_pp]\n{", state: "streaming" },
+        { type: "text", text: "{/data/total_value", state: "streaming" },
+      ],
+    };
+    expect(hasVerifiableAnswerProgress(multiPartBraceSplit, "en")).toBe(true);
+
+    const inferenceOnly =
+      "{{cash-flows}} [inference]\n{{benchmark}} [inference]\n{{history}} [inference]";
+    let enteredInferenceVerifying = false;
+    for (let cut = 1; cut <= inferenceOnly.length; cut++) {
+      const msg: UIMessage = {
+        id: "a_inf_cuts",
+        role: "assistant",
+        parts: [
+          {
+            type: "text",
+            text: inferenceOnly.slice(0, cut),
+            state: cut === inferenceOnly.length ? "done" : "streaming",
+          },
+        ],
+      };
+      const verifying = hasVerifiableAnswerProgress(msg, "en");
+      if (verifying) enteredInferenceVerifying = true;
+      if (enteredInferenceVerifying) {
+        expect(verifying).toBe(true);
+      }
+    }
+    expect(enteredInferenceVerifying).toBe(true);
+  });
+
+  it("scopes server-verifying flag to the active request/step and clears it on approval pause and resume", async () => {
+    const pauseChunks = [
+      { type: "start" },
+      { type: "start-step" },
+      { type: "tool-input-start" },
+      { type: "tool-input-delta" },
+      { type: "tool-input-available" },
+      { type: "data-conversation-saved" },
+      { type: "message-metadata" },
+      { type: "tool-approval-request" },
+      { type: "finish-step" },
+      { type: "finish" },
+    ];
+    let stepState = INITIAL_SERVER_VERIFYING_STEP;
+    for (const chunk of pauseChunks) {
+      stepState = advanceServerVerifyingChunk(stepState, chunk);
+      expect(stepState.verifying).toBe(false);
+    }
+
+    let explicitState = advanceServerVerifyingChunk(INITIAL_SERVER_VERIFYING_STEP, {
+      type: "data-assistant-phase",
+      data: { phase: "verifying" },
+    });
+    expect(explicitState.verifying).toBe(true);
+    explicitState = advanceServerVerifyingChunk(explicitState, { type: "tool-approval-request" });
+    expect(explicitState.verifying).toBe(false);
+
+    explicitState = advanceServerVerifyingChunk(INITIAL_SERVER_VERIFYING_STEP, {
+      type: "data-assistant-phase",
+      data: { phase: "verifying" },
+    });
+    explicitState = advanceServerVerifyingChunk(explicitState, { type: "start-step" });
+    expect(explicitState.verifying).toBe(false);
+
+    const resumedState = INITIAL_SERVER_VERIFYING_STEP;
+    const resumeChunks = [
+      { type: "start" },
+      { type: "tool-input-available" },
+      { type: "tool-output-available" },
+      { type: "start-step" },
+      { type: "text-start" },
+      { type: "text-delta", delta: "让我再核对一下持仓明细。" },
+      { type: "text-end" },
+    ];
+    let resumeStepState = resumedState;
+    for (const chunk of resumeChunks) {
+      resumeStepState = advanceServerVerifyingChunk(resumeStepState, chunk);
+      expect(resumeStepState.verifying).toBe(false);
+    }
+
+    const resumedPreludeMsg: UIMessage = {
+      id: "a_approval_resume",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_approve",
+          toolName: "portfolio_overview",
+          state: "output-available",
+          input: { args: { scope: "isa" } },
+          output: {
+            status: "ok",
+            evidence_id: "ev_ov",
+            scope: "isa",
+            data: { total_value_gbp: 12345.67, cash_gbp: 456.78 },
+          },
+        },
+        { type: "step-start" },
+        { type: "text", text: "让我再核对一下持仓明细。", state: "done" },
+      ],
+    };
+    expect(hasVerifiableAnswerProgress(resumedPreludeMsg, "zh", "Europe/London", resumeStepState.verifying)).toBe(false);
+    const preludePhase = resolveTurnPhase({
+      streaming: true,
+      steps: extractWorkSteps(resumedPreludeMsg, true, "zh"),
+      awaitingApproval: false,
+      verifying: hasVerifiableAnswerProgress(resumedPreludeMsg, "zh", "Europe/London", resumeStepState.verifying),
+      locale: "zh",
+    });
+    expect(preludePhase?.kind).toBe("thinking");
+    expect(preludePhase?.announcement).toBeNull();
+
+    const nextToolStepState = advanceServerVerifyingChunk(resumeStepState, { type: "tool-input-available" });
+    expect(nextToolStepState.verifying).toBe(false);
+    const nextToolMsg: UIMessage = {
+      ...resumedPreludeMsg,
+      parts: [
+        ...resumedPreludeMsg.parts,
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_holdings",
+          toolName: "list_holdings",
+          state: "input-available",
+          input: { args: { scope: "isa" } },
+        },
+      ],
+    };
+    const nextToolPhase = resolveTurnPhase({
+      streaming: true,
+      steps: extractWorkSteps(nextToolMsg, true, "zh"),
+      awaitingApproval: false,
+      verifying: hasVerifiableAnswerProgress(nextToolMsg, "zh", "Europe/London", nextToolStepState.verifying),
+      locale: "zh",
+    });
+    expect(nextToolPhase?.kind).toBe("tool");
+
+    let finalStepState = INITIAL_SERVER_VERIFYING_STEP;
+    finalStepState = advanceServerVerifyingChunk(finalStepState, { type: "start-step" });
+    finalStepState = advanceServerVerifyingChunk(finalStepState, { type: "text-delta", delta: "Done." });
+    expect(finalStepState.verifying).toBe(false);
+    finalStepState = advanceServerVerifyingChunk(finalStepState, { type: "data-conversation-saved" });
+    expect(finalStepState.verifying).toBe(true);
+    finalStepState = advanceServerVerifyingChunk(finalStepState, { type: "finish-step" });
+    expect(finalStepState.verifying).toBe(false);
+
+    const { doc } = installSyntheticDom();
+    const host = doc.body.appendChild(doc.createElement("div"));
+    const root = createRoot(host as unknown as Element);
+    const commits: string[] = [];
+    await act(async () => {
+      root.render(el(AssistantStatusAnnouncer, { signal: null }));
+    });
+    const liveRegion = host.querySelectorAll('[role="status"]')[0];
+    let lastChild: unknown = null;
+    liveRegion.onChildMutation = () => {
+      const child = liveRegion.childNodes[0] ?? null;
+      if (child && child !== lastChild) {
+        lastChild = child;
+        commits.push(liveRegion.textContent ?? "");
+      }
+    };
+    const pushPhase = async (phase: ReturnType<typeof resolveTurnPhase>) => {
+      await act(async () => {
+        root.render(
+          el(AssistantStatusAnnouncer, {
+            signal: selectLiveAnnouncementSignal({
+              ready: true,
+              activeAttemptId: 1,
+              activePhase: phase,
+              terminal: null,
+            }),
+          }),
+        );
+      });
+    };
+    await pushPhase(
+      resolveTurnPhase({
+        streaming: true,
+        steps: [],
+        awaitingApproval: true,
+        verifying: false,
+        locale: "zh",
+      }),
+    );
+    await pushPhase(preludePhase);
+    await pushPhase(nextToolPhase);
+    expect(commits).toEqual(["等待确认", "读取持仓明细…"]);
+    await act(async () => {
+      root.unmount();
+    });
+    doc.body.removeChild(host);
   });
 });
 
