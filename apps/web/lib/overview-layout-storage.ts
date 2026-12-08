@@ -25,7 +25,7 @@ export type ReadingLayout = {
   disclosure?: { estimated: boolean; attribution: boolean };
 };
 export type LedgerWidth = "wide" | "stacked";
-export type OverviewLayout = { rows: LedgerRows; ledger?: number; ledgerWidth?: LedgerWidth; reading?: ReadingLayout; sectors?: number; brief?: number };
+export type OverviewLayout = { rows: LedgerRows; ledger?: number; ledgerWidth?: LedgerWidth; reading?: ReadingLayout; sectors?: number; brief?: number; briefVisible?: boolean };
 
 const layoutBounds = {
   length: 512,
@@ -47,7 +47,7 @@ function validateLayout(raw: string | null | undefined, bounds: typeof layoutBou
     if (!Number.isSafeInteger(stocks) || !Number.isSafeInteger(funds) || stocks < 0 || funds < 0) return;
     const count = stocks + funds;
     if (count > bounds.rows) return;
-    const { ledger, ledgerWidth, reading, sectors, brief } = layout;
+    const { ledger, ledgerWidth, reading, sectors, brief, briefVisible } = layout;
     const size = (value: number, max: number) => Number.isFinite(value) && value > 0 && value <= max;
     const maxLedger = Math.min(bounds.ledgerCeiling, bounds.ledgerBase + bounds.ledgerPerRow * count);
     const valid: OverviewLayout = { rows: { stocks, funds } };
@@ -59,7 +59,10 @@ function validateLayout(raw: string | null | undefined, bounds: typeof layoutBou
       if (valid.rows.dateTagged && (ledgerWidth === "wide" || ledgerWidth === "stacked")) valid.ledgerWidth = ledgerWidth;
     }
     if (sectors !== undefined && size(sectors, bounds.panel)) valid.sectors = sectors;
-    if (brief !== undefined && size(brief, bounds.panel)) valid.brief = brief;
+    if (brief !== undefined && size(brief, bounds.panel)) {
+      valid.brief = brief;
+      if (briefVisible === true) valid.briefVisible = true;
+    }
     if (!reading || !bounds.ranges.includes(reading.range) ||
         !size(reading.summary, bounds.panel) || !size(reading.history, bounds.panel)) return valid;
     const { range, summary, history, plotTop, disclosure } = reading;
@@ -235,7 +238,7 @@ export function overviewLayoutInitScript(scope: string) {
       root.style.setProperty("--mx-boot-sectors-size", entry.sectors + "px");
       root.setAttribute("data-mx-boot-sectors", "");
     }
-    if (navigator.onLine && entry.brief !== undefined) {
+    if (navigator.onLine && entry.brief !== undefined && entry.briefVisible === true) {
       root.style.setProperty("--mx-boot-brief-size", entry.brief + "px");
       root.style.setProperty("--mx-boot-brief-display", "block");
     }

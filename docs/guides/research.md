@@ -39,7 +39,7 @@ For UCITS funds without automated daily NAV permissions, operators can import lo
 2. Select a valuation family under **Adjust assumptions** when eligible: **Equity cash flow**, **Net income** or **Residual income** (`Year-one ROE`, `Payout ratio`, `Cost of equity`, `Terminal P/B`).
 3. Reverse readings solve for the input implied by the current price (or report **No unique estimate** / bound when unsolvable).
 4. Save explicit versions in **Journal → Model versions** (frozen at their saved basis; optionally mark one version as the Overview baseline).
-5. When MaxAI is shown and enabled, draft proposals and maintenance walks evaluate against frozen public evidence without auto-saving.
+5. Maintenance walks for saved models (**See new evidence**) are always available; when MaxAI is shown and enabled with consent, **✦ Draft** proposals also evaluate against frozen public evidence without auto-saving.
 
 The historical valuation chart switches between **Trailing P/E**, **NTM P/E** and **P/S**, with **Valuation at disclosure** beneath P/E views and `P25–P75` or **Mean ±1σ** bands. Trailing P/E excludes ratios outside `1×–400×` (showing **Not meaningful**, naming cap and `5×` segment-jump exclusions), filters `≥100×` power-of-10 unit errors, stops carrying EPS beyond 180 days, and requires at least 60 valid closes for bands/percentiles (30 archive dates for NTM P/E). Full formulas, filing references and screening rules live in [company valuation](../architecture/valuation-model.md).
 

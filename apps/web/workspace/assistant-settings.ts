@@ -7,6 +7,33 @@ export const assistantStatusKey = ["assistant-status"] as const;
 export const assistantSettingsKey = ["workspace-assistant-settings"] as const;
 export const DISCLOSURE_REVISION = 2;
 
+export type AssistantSettingsNotification = {
+  revision: number;
+  visible?: boolean;
+};
+
+export function serializeAssistantSettingsChange(settings: Pick<AssistantSettings, "revision" | "visible">) {
+  return JSON.stringify({ revision: settings.revision, visible: settings.visible });
+}
+
+export function parseAssistantSettingsChange(value: string | null): AssistantSettingsNotification | null {
+  if (!value) return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (typeof parsed === "number") return { revision: parsed };
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const record = parsed as { revision?: unknown; visible?: unknown };
+      if (typeof record.revision === "number" || typeof record.visible === "boolean") {
+        return {
+          revision: typeof record.revision === "number" ? record.revision : 0,
+          visible: typeof record.visible === "boolean" ? record.visible : undefined,
+        };
+      }
+    }
+  } catch {}
+  return null;
+}
+
 export function connectedAssistantModels(settings: AssistantSettings) {
   return settings.providers.flatMap((provider) => {
     const connection = settings.integrations.find((item) => item.provider === provider.provider);

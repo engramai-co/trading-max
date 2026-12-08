@@ -150,7 +150,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
   const t = useCopy();
   const queryClient = useQueryClient();
   const { locale } = useLocale();
-  const { chatReady: assistantReady, pending: assistantPending } = useAssistant();
+  const { visible: assistantVisible, chatReady: assistantReady, pending: assistantPending } = useAssistant();
   const { data: profile } = useWorkspaceProfile();
   const [accountWidthLabels] = useState(() => ({
     invest: accountName(profile, "A"),
@@ -235,7 +235,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
   const overview = useRef<HTMLDivElement>(null);
   const { key: layoutKey, workspacePrefix, generation, layout, booting } = useOverviewLayout(requestedScope, locale, confirmedEmpty);
   useSaveOverviewLayout(overview, layoutKey, workspacePrefix, generation, !history.isError && runtime.status === "ready" ? displayed : undefined,
-    !initialWaiting && !initialError && !confirmedEmpty && !!data, counts);
+    !initialWaiting && !initialError && !confirmedEmpty && !!data, counts, profile !== undefined ? assistantVisible : undefined);
   const savedReading = layout?.reading;
   const savedRows = layout?.rows;
   const matchingRows = !counts || savedRows && counts.stocks === savedRows.stocks && counts.funds === savedRows.funds &&
@@ -243,8 +243,11 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
   const reservedLayout = initialWaiting && !offline && savedReading?.range === range ? savedReading : undefined;
   const px = (value?: number) => value === undefined ? undefined : value + "px";
   const sectorsHeight = online ? layout?.sectors : undefined;
-  const briefHeight = online ? layout?.brief : undefined;
-  const briefWaiting = initialWaiting ? assistantReady || assistantPending : !!data && assistantPending;
+  const briefAllowed = assistantVisible || booting || layout?.briefVisible === true;
+  const briefHeight = online && (assistantVisible || layout?.briefVisible === true) ? layout?.brief : undefined;
+  const briefWaiting = initialWaiting
+    ? assistantReady || (assistantPending && briefAllowed)
+    : !!data && assistantVisible && assistantPending;
   const pendingStyle = {
     "--mx-overview-summary-size": px(reservedLayout?.summary),
     "--mx-overview-history-size": px(reservedLayout?.history),

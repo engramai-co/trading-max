@@ -13,7 +13,17 @@ import { useBuildNavigationGuard } from "@/ui/publication-provider";
 import { api, ApiError, jsonRequest } from "./data";
 import { Notice, Panel, QueryError, QueryReadStatus, useCopy } from "./foundation";
 import { workspaceProfileKey } from "./profile";
-import { ASSISTANT_NAME, assistantSettingsChange, assistantSettingsKey, conversationsErasedEvent, connectedAssistantModels, complexAssistantModels, consentedFreeformConnection, DISCLOSURE_REVISION } from "./assistant-settings";
+import {
+  ASSISTANT_NAME,
+  assistantSettingsChange,
+  assistantSettingsKey,
+  complexAssistantModels,
+  connectedAssistantModels,
+  consentedFreeformConnection,
+  conversationsErasedEvent,
+  DISCLOSURE_REVISION,
+  serializeAssistantSettingsChange,
+} from "./assistant-settings";
 import { NativePicker } from "./picker";
 import { SettingsLoading } from "./settings-loading";
 import {
@@ -27,6 +37,7 @@ import {
 
 const path = "/settings/assistant";
 const actionKey = [...assistantSettingsKey, "action"];
+const partialProfiles = new WeakSet<UserProfile>();
 type ModelOption = ReturnType<typeof connectedAssistantModels>[number];
 type Dialog = { kind: "consent"; option: ModelOption; complexModel?: string; enable: boolean; revision: number }
   | { kind: "register"; option: ModelOption; revision: number }
@@ -88,11 +99,34 @@ function AssistantControls({ settings, openModels }: { settings: AssistantSettin
   async function publishSettings(next: AssistantSettings) {
     await Promise.all([assistantSettingsKey, workspaceProfileKey].map(queryKey => client.cancelQueries({queryKey, exact:true})));
     client.setQueryData(assistantSettingsKey, next);
-    client.setQueryData<UserProfile>(workspaceProfileKey, previous => previous && ({
-      ...previous, assistantEnabled: next.enabled && next.acceptedConsentRevision === next.consentRevision,
-      assistantVisible: next.visible,
-    }));
-    try { localStorage.setItem(assistantSettingsChange, String(next.revision)); } catch {}
+    const assistantEnabled = next.enabled && next.acceptedConsentRevision === next.consentRevision;
+    let needsProfile = false;
+    client.setQueryData<UserProfile>(workspaceProfileKey, previous => {
+      if (!previous || partialProfiles.has(previous)) {
+        needsProfile = true;
+        const placeholder: UserProfile = {
+          ...(previous ?? {
+            profileId: "local",
+            displayName: "",
+            initials: "",
+            avatarColor: "",
+            locale: "zh",
+            baseCurrency: "GBP",
+            timezone: "Europe/London",
+            accountLabels: {},
+            revision: 0,
+            updatedAt: next.updatedAt,
+          }),
+          assistantEnabled,
+          assistantVisible: next.visible,
+        };
+        partialProfiles.add(placeholder);
+        return placeholder;
+      }
+      return { ...previous, assistantEnabled, assistantVisible: next.visible };
+    });
+    if (needsProfile) void client.invalidateQueries({ queryKey: workspaceProfileKey, exact: true });
+    try { localStorage.setItem(assistantSettingsChange, serializeAssistantSettingsChange(next)); } catch {}
     setDialog(null);
   }
 

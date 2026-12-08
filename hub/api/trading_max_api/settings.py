@@ -576,6 +576,26 @@ class SettingsRepository:
             changes = update.model_dump(by_alias=False, exclude_unset=True)
             enabled = previous.enabled if update.enabled is None else update.enabled
             visible = previous.visible if update.visible is None else update.visible
+            if "visible" in changes and changes.keys() <= {"visible", "expected_revision"}:
+                if visible == previous.visible and bool(raw_row["visible"]) == visible:
+                    return previous
+                return self._commit_assistant_preferences(
+                    connection,
+                    actor=actor,
+                    enabled=previous.enabled,
+                    visible=visible,
+                    persisted_route_id=raw_row["route"],
+                    persisted_complex_route_id=raw_row["complex_route"],
+                    persisted_reasoning=raw_row["reasoning"],
+                    background=previous.background_briefs_enabled,
+                    assumptions=previous.share_valuation_assumptions,
+                    consent=previous.accepted_consent_revision,
+                    accepted_destination=previous.accepted_destination,
+                    accepted_at_iso=raw_row["accepted_at"],
+                    updated_at_iso=_iso(),
+                    revision=previous.revision + 1,
+                    access_changed=False,
+                )
             route_explicit = "route" in changes
             complex_route_explicit = "complex_route" in changes
             reasoning_explicit = "reasoning" in changes
@@ -748,43 +768,80 @@ class SettingsRepository:
                 else now
             )
             revision = previous.revision + 1
-            row = connection.execute(
-                """UPDATE assistant_preferences SET enabled = ?, visible = ?, route = ?, complex_route = ?, reasoning = ?,
-                   background_briefs_enabled = ?, share_valuation_assumptions = ?,
-                   accepted_consent_revision = ?, accepted_destination = ?, accepted_at = ?, revision = ?, updated_at = ?
-                   WHERE preference_id = 'local' RETURNING *""",
-                (
-                    int(enabled),
-                    int(visible),
-                    persisted_route_id,
-                    persisted_complex_route_id,
-                    persisted_reasoning,
-                    int(background),
-                    int(assumptions),
-                    consent,
-                    accepted_destination,
-                    _iso(accepted_at) if accepted_at is not None else None,
-                    revision,
-                    _iso(now),
-                ),
-            ).fetchone()
-            self._audit(
+            return self._commit_assistant_preferences(
                 connection,
                 actor=actor,
-                action="assistant_preferences.updated",
-                integration_id=None,
+                enabled=enabled,
+                visible=visible,
+                persisted_route_id=persisted_route_id,
+                persisted_complex_route_id=persisted_complex_route_id,
+                persisted_reasoning=persisted_reasoning,
+                background=background,
+                assumptions=assumptions,
+                consent=consent,
+                accepted_destination=accepted_destination,
+                accepted_at_iso=_iso(accepted_at) if accepted_at is not None else None,
+                updated_at_iso=_iso(now),
                 revision=revision,
-                metadata={
-                    "enabled": enabled,
-                    "visible": visible,
-                    "accepted_consent_revision": consent,
-                },
+                access_changed=access_changed,
             )
-            if access_changed:
-                self._cancel_assistant_access()
-            else:
-                self._cancel_background_access()
-            return self._assistant_preferences(row)
+
+    def _commit_assistant_preferences(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        actor: str,
+        enabled: bool,
+        visible: bool,
+        persisted_route_id: str | None,
+        persisted_complex_route_id: str | None,
+        persisted_reasoning: str | None,
+        background: bool,
+        assumptions: bool,
+        consent: int | None,
+        accepted_destination: str | None,
+        accepted_at_iso: str | None,
+        updated_at_iso: str,
+        revision: int,
+        access_changed: bool,
+    ) -> AssistantPreferences:
+        row = connection.execute(
+            """UPDATE assistant_preferences SET enabled = ?, visible = ?, route = ?, complex_route = ?, reasoning = ?,
+               background_briefs_enabled = ?, share_valuation_assumptions = ?,
+               accepted_consent_revision = ?, accepted_destination = ?, accepted_at = ?, revision = ?, updated_at = ?
+               WHERE preference_id = 'local' RETURNING *""",
+            (
+                int(enabled),
+                int(visible),
+                persisted_route_id,
+                persisted_complex_route_id,
+                persisted_reasoning,
+                int(background),
+                int(assumptions),
+                consent,
+                accepted_destination,
+                accepted_at_iso,
+                revision,
+                updated_at_iso,
+            ),
+        ).fetchone()
+        self._audit(
+            connection,
+            actor=actor,
+            action="assistant_preferences.updated",
+            integration_id=None,
+            revision=revision,
+            metadata={
+                "enabled": enabled,
+                "visible": visible,
+                "accepted_consent_revision": consent,
+            },
+        )
+        if access_changed:
+            self._cancel_assistant_access()
+        else:
+            self._cancel_background_access()
+        return self._assistant_preferences(row)
 
     def register_assistant_model(
         self, route: LLMRoute, *, preferences_revision: int, provider_revision: int

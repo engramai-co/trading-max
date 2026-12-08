@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { AssistantSettings } from "@/lib/types";
-import { complexAssistantModels, connectedAssistantModels, consentedFreeformConnection } from "./assistant-settings";
+import {
+  complexAssistantModels,
+  connectedAssistantModels,
+  consentedFreeformConnection,
+  parseAssistantSettingsChange,
+  serializeAssistantSettingsChange,
+} from "./assistant-settings";
 
 const settings: AssistantSettings = {
   enabled: false, visible: true, acceptedDestination: null, acceptedConsentRevision: null, acceptedAt: null, consentRevision: 2, revision: 1, updatedAt: "",
@@ -66,5 +72,16 @@ describe("consented freeform connection", () => {
     { route: "openai/current" },
   ])("requires a matching consented freeform destination", (override) => {
     expect(consentedFreeformConnection({ ...configured, ...override }, models)).toBeUndefined();
+  });
+});
+
+describe("assistant settings change notifications", () => {
+  it("serializes and parses revision with visibility while accepting legacy values", () => {
+    const serialized = serializeAssistantSettingsChange({ revision: 4, visible: false });
+    expect(parseAssistantSettingsChange(serialized)).toEqual({ revision: 4, visible: false });
+    expect(parseAssistantSettingsChange(serializeAssistantSettingsChange({ revision: 5, visible: true }))).toEqual({ revision: 5, visible: true });
+    expect(parseAssistantSettingsChange("2")).toEqual({ revision: 2 });
+    expect(parseAssistantSettingsChange("withdrew")).toBeNull();
+    expect(parseAssistantSettingsChange(null)).toBeNull();
   });
 });

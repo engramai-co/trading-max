@@ -721,6 +721,109 @@ def test_hiding_the_assistant_stops_background_binding_and_keeps_chat(assistant_
     assert not chat.cancellation_token.cancelled
 
 
+def test_hiding_after_deleting_model_connection_succeeds_and_audits(assistant_client) -> None:
+    client, _, credentials = assistant_client
+    repo = client.app.state.settings_repository
+    _register(repo, "ollama", "local-model", key=False)
+    _enable(repo, "ollama/local-model")
+    background = resolve_assistant_connection(
+        client.app.state.settings, repo, credentials, background=True
+    )
+    background.before_request()
+
+    assert client.delete(_provider_path("ollama"), headers=_AUTH).status_code == 204
+    current = client.get(_PREFERENCES).json()
+    assert current["visible"] is True and current["enabled"] is True
+
+    stale = client.put(
+        _PREFERENCES,
+        headers=_AUTH,
+        json={"visible": False, "expectedRevision": current["revision"] - 1},
+    )
+    assert stale.status_code == 409
+
+    hidden = client.put(
+        _PREFERENCES,
+        headers=_AUTH,
+        json={"visible": False, "expectedRevision": current["revision"]},
+    )
+    hidden.raise_for_status()
+    payload = hidden.json()
+    assert payload["visible"] is False and payload["enabled"] is True
+    assert payload["revision"] == current["revision"] + 1
+    assert client.get("/v1/profile").json()["assistantVisible"] is False
+    assert background.cancellation_token.cancelled
+
+    with repo.database.read() as connection:
+        audit = connection.execute(
+            "SELECT action, metadata_json FROM settings_audit WHERE action = 'assistant_preferences.updated' AND revision = ?",
+            (payload["revision"],),
+        ).fetchone()
+    assert audit is not None
+    assert json.loads(audit["metadata_json"])["visible"] is False
+
+    unchanged = client.put(
+        _PREFERENCES,
+        headers=_AUTH,
+        json={"visible": False, "expectedRevision": payload["revision"]},
+    )
+    unchanged.raise_for_status()
+    assert unchanged.json()["revision"] == payload["revision"]
+
+    with_access = client.put(
+        _PREFERENCES,
+        headers=_AUTH,
+        json={"visible": False, "enabled": True, "expectedRevision": payload["revision"]},
+    )
+    assert with_access.status_code == 422
+    assert with_access.json()["detail"]["code"] == "provider_not_configured"
+
+
+def test_showing_after_deleting_model_connection_succeeds_and_keeps_access_checks(
+    assistant_client,
+) -> None:
+    client, _, _ = assistant_client
+    repo = client.app.state.settings_repository
+    _register(repo, "ollama", "local-model", key=False)
+    _enable(repo, "ollama/local-model")
+    repo.save_assistant_preferences(AssistantPreferencesUpdate(visible=False))
+
+    assert client.delete(_provider_path("ollama"), headers=_AUTH).status_code == 204
+    current = client.get(_PREFERENCES).json()
+    assert current["visible"] is False and current["enabled"] is True
+
+    shown = client.put(
+        _PREFERENCES,
+        headers=_AUTH,
+        json={"visible": True, "expectedRevision": current["revision"]},
+    )
+    shown.raise_for_status()
+    payload = shown.json()
+    assert payload["visible"] is True and payload["enabled"] is True
+    assert payload["revision"] == current["revision"] + 1
+    assert client.get("/v1/profile").json()["assistantVisible"] is True
+
+    with repo.database.read() as connection:
+        audit = connection.execute(
+            "SELECT metadata_json FROM settings_audit WHERE action = 'assistant_preferences.updated' AND revision = ?",
+            (payload["revision"],),
+        ).fetchone()
+    assert audit is not None
+    assert json.loads(audit["metadata_json"])["visible"] is True
+
+    with_route = client.put(
+        _PREFERENCES,
+        headers=_AUTH,
+        json={
+            "visible": True,
+            "route": "ollama/local-model",
+            "expectedRevision": payload["revision"],
+        },
+    )
+    assert with_route.status_code == 422
+    assert with_route.json()["detail"]["code"] == "provider_not_configured"
+
+
 def test_replacing_a_local_endpoint_invalidates_saved_and_pending_consent(assistant_client):
     client, attempts, _ = assistant_client
     repo = client.app.state.settings_repository

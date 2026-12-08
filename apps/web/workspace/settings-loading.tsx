@@ -74,7 +74,7 @@ export function SettingsLoading({ section, onboarding = false }: {
         {panel(chinese ? "min-h-[371px] max-[767px]:min-h-[368px]" : "min-h-[371px] max-[767px]:min-h-[388px]", <div className="mt-12 grid gap-8">{field}{heading}{control}</div>)}
       </>}
       {section === "assistant" &&
-        panel(chinese ? "min-h-[369px] max-[767px]:min-h-[291px]" : "min-h-[369px] max-[767px]:min-h-[351px]", <div className="grid gap-4">{row}{row}{row}{control}</div>)}
+        panel(chinese ? "min-h-[436px] max-[767px]:min-h-[338px]" : "min-h-[436px] max-[767px]:min-h-[398px]", <div className="grid gap-4 max-[767px]:gap-3">{row}{row}{row}{row}{control}</div>)}
       {section === "automation" && <>
         {panel("min-h-[327px] max-[767px]:min-h-[253px]", <div className="grid gap-4">{row}{row}{row}{heading}</div>)}
         {panel(chinese ? "min-h-[161px] max-[767px]:min-h-[115px]" : "min-h-[161px] max-[767px]:min-h-[137px]", row)}

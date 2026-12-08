@@ -121,13 +121,21 @@ describe("Overview layout bootstrap", () => {
   });
 
   it("applies validated sector and brief geometry independently", () => {
-    const raw = JSON.stringify({ ...layout, reading: null, sectors: 392.5, brief: 82, content: "Synthetic brief text" });
-    expect(parseOverviewLayout(raw)).toEqual({ rows: layout.rows, ledger: layout.ledger, sectors: 392.5, brief: 82 });
+    const raw = JSON.stringify({ ...layout, reading: null, sectors: 392.5, brief: 82, briefVisible: true, content: "Synthetic brief text" });
+    expect(parseOverviewLayout(raw)).toEqual({ rows: layout.rows, ledger: layout.ledger, sectors: 392.5, brief: 82, briefVisible: true });
     const { properties } = runBootstrap(raw);
     expect(properties.get("--mx-boot-sectors-size")).toBe("392.5px");
     expect(properties.get("--mx-boot-brief-size")).toBe("82px");
     expect(properties.get("--mx-boot-brief-display")).toBe("block");
-    expect(parseOverviewLayout(JSON.stringify({ ...layout, sectors: 2_001, brief: -1 }))).toEqual(layout);
+    expect(parseOverviewLayout(JSON.stringify({ ...layout, sectors: 2_001, brief: -1, briefVisible: true }))).toEqual(layout);
+  });
+
+  it("withholds brief bootstrap display when a legacy layout lacks briefVisible", () => {
+    const raw = JSON.stringify({ ...layout, brief: 82 });
+    expect(parseOverviewLayout(raw)).toEqual({ ...layout, brief: 82 });
+    const { properties } = runBootstrap(raw);
+    expect(properties.has("--mx-boot-brief-size")).toBe(false);
+    expect(properties.has("--mx-boot-brief-display")).toBe(false);
   });
 
   it("migrates valid tab-local geometry and removes unsupported or other-workspace keys", () => {
