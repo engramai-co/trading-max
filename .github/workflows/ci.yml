@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -39,8 +39,8 @@ jobs:
               - "pyproject.toml"
               - "uv.lock"
 
-  backend:
-    name: Backend (pytest)
+  backend-checks:
+    name: Backend checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -144,17 +144,12 @@ jobs:
             uv run python tools/check_comments.py
           fi
 
-      - name: Fetch release tag v1.97.20 for upgrade tests
-        run: |
-          if ! git rev-parse --verify --quiet "refs/tags/v1.97.20^{commit}" >/dev/null; then
-            git fetch --no-tags --depth=1 origin refs/tags/v1.97.20:refs/tags/v1.97.20
-          fi
-
-      - name: API test suite
-        run: uv run pytest hub/api/tests
-
       - name: Backend package tests
-        run: uv run pytest hub/backend/tests
+        run: >-
+          uv run python tools/run_ci_pytest.py
+          --label "Backend checks (hub/backend/tests)"
+          --durations=25
+          -- hub/backend/tests
 
       - name: Package entry-point smoke
         run: uv run python -c "import trading_max; import trading_max_api.worker_main"
@@ -166,6 +161,138 @@ jobs:
 
       - name: Python bytecode compile
         run: uv run python -m compileall -q hub/backend/src hub/api tools
+
+  backend-tests-core:
+    name: Backend tests (core)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Sync dependencies
+        run: uv sync --all-packages --group dev --frozen
+
+      - name: Core API test suite
+        run: >-
+          uv run python tools/run_ci_pytest.py
+          --label "Backend tests (core)"
+          --durations=25
+          -- hub/api/tests
+          --ignore=hub/api/tests/test_assistant_chat_eval_gate.py
+          --ignore=hub/api/tests/test_local_upgrade.py
+
+  backend-tests-eval:
+    name: Backend tests (eval)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Sync dependencies
+        run: uv sync --all-packages --group dev --frozen
+
+      - name: Assistant eval gate test suite
+        run: >-
+          uv run python tools/run_ci_pytest.py
+          --label "Backend tests (eval)"
+          --durations=25
+          -- hub/api/tests/test_assistant_chat_eval_gate.py
+
+  backend-tests-upgrade:
+    name: Backend tests (upgrade ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Sync dependencies
+        run: uv sync --all-packages --group dev --frozen
+
+      - name: Fetch release tag v1.97.20 for upgrade tests
+        run: |
+          if ! git rev-parse --verify --quiet "refs/tags/v1.97.20^{commit}" >/dev/null; then
+            git fetch --no-tags --depth=1 origin refs/tags/v1.97.20:refs/tags/v1.97.20
+          fi
+
+      - name: Local upgrade test suite (shard ${{ matrix.shard }}/3)
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_COUNT: "3"
+        run: >-
+          uv run python tools/run_ci_pytest.py
+          --label "Backend tests (upgrade ${SHARD_INDEX}/${SHARD_COUNT})"
+          --durations=25
+          --shard-index "${SHARD_INDEX}"
+          --shard-count "${SHARD_COUNT}"
+          -- hub/api/tests/test_local_upgrade.py
+
+  backend:
+    name: Backend (pytest)
+    needs:
+      - backend-checks
+      - backend-tests-core
+      - backend-tests-eval
+      - backend-tests-upgrade
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify all backend jobs succeeded
+        env:
+          CHECKS_RESULT: ${{ needs.backend-checks.result }}
+          CORE_RESULT: ${{ needs.backend-tests-core.result }}
+          EVAL_RESULT: ${{ needs.backend-tests-eval.result }}
+          UPGRADE_RESULT: ${{ needs.backend-tests-upgrade.result }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for entry in \
+            "Backend checks:${CHECKS_RESULT}" \
+            "Backend tests (core):${CORE_RESULT}" \
+            "Backend tests (eval):${EVAL_RESULT}" \
+            "Backend tests (upgrade):${UPGRADE_RESULT}"
+          do
+            name="${entry%%:*}"
+            result="${entry#*:}"
+            echo "${name}: ${result}"
+            if [ "${result}" != "success" ]; then
+              echo "::error::${name} did not succeed (${result})"
+              failed=1
+            fi
+          done
+          exit "${failed}"
 
   frontend:
     name: Frontend (lint, types, tests, build)

@@ -6,10 +6,13 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 import yaml
+
+from tools import run_ci_pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -343,3 +346,285 @@ def test_security_admin_audit_step_enforces_lockfile_and_audits_dev_dependencies
     )
     assert stale_res.returncode != 0
     assert not stale_log.exists()
+
+
+def test_ci_and_security_concurrency_groups_by_pr_ref_or_commit_sha():
+    for filename, prefix in (("ci.yml", "ci"), ("security.yml", "security")):
+        workflow = yaml.safe_load(
+            (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+        )
+        concurrency = workflow["concurrency"]
+        assert (
+            concurrency["group"]
+            == f"{prefix}-${{{{ github.event_name == 'pull_request' && github.ref || github.sha }}}}"
+        )
+        assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+
+
+def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
+    ci_workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    security_workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/security.yml").read_text(encoding="utf-8")
+    )
+    jobs = ci_workflow["jobs"]
+
+    expected_backend_jobs = [
+        "backend-checks",
+        "backend-tests-core",
+        "backend-tests-eval",
+        "backend-tests-upgrade",
+    ]
+    for job_id in expected_backend_jobs:
+        assert job_id in jobs
+        assert "if" not in jobs[job_id]
+
+    checks_job = jobs["backend-checks"]
+    assert checks_job["name"] == "Backend checks"
+    checks_runs = [step.get("run", "") for step in checks_job["steps"]]
+    checks_text = "\n".join(checks_runs)
+    for required_fragment in (
+        "npm run oauth:install",
+        "npm run test:llm",
+        "tools/check_repository_hygiene.py",
+        "tools/check_release_readiness.py",
+        "tools/generate_openapi.py --check",
+        "uv run ruff check",
+        "uv run ruff format --check",
+        "tools/check_documentation.py",
+        "npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund",
+        "tools/check_comments.py",
+        "tools/run_ci_pytest.py",
+        "--durations=25",
+        "hub/backend/tests",
+        "import trading_max; import trading_max_api.worker_main",
+        "uv build --package trading-max-backend --out-dir dist/backend",
+        "tools/check_backend_distribution.py dist/backend",
+        "compileall -q hub/backend/src hub/api tools",
+    ):
+        assert required_fragment in checks_text
+    comment_step_idx = next(
+        idx for idx, step in enumerate(checks_job["steps"]) if step.get("name") == "Comment ratchet"
+    )
+    backend_pkg_tests_idx = next(
+        idx
+        for idx, step in enumerate(checks_job["steps"])
+        if step.get("name") == "Backend package tests"
+    )
+    assert comment_step_idx < backend_pkg_tests_idx
+
+    core_job = jobs["backend-tests-core"]
+    assert core_job["name"] == "Backend tests (core)"
+    core_text = "\n".join(step.get("run", "") for step in core_job["steps"])
+    assert "tools/run_ci_pytest.py" in core_text
+    assert "--durations=25" in core_text
+    assert "hub/api/tests" in core_text
+    assert "--ignore=hub/api/tests/test_assistant_chat_eval_gate.py" in core_text
+    assert "--ignore=hub/api/tests/test_local_upgrade.py" in core_text
+    assert " -n " not in f" {core_text} "
+
+    eval_job = jobs["backend-tests-eval"]
+    assert eval_job["name"] == "Backend tests (eval)"
+    assert any(
+        str(step.get("uses", "")).startswith("actions/setup-node@") for step in eval_job["steps"]
+    )
+    eval_text = "\n".join(step.get("run", "") for step in eval_job["steps"])
+    assert "tools/run_ci_pytest.py" in eval_text
+    assert "--durations=25" in eval_text
+    assert "hub/api/tests/test_assistant_chat_eval_gate.py" in eval_text
+
+    upgrade_job = jobs["backend-tests-upgrade"]
+    assert upgrade_job["name"] == "Backend tests (upgrade ${{ matrix.shard }}/3)"
+    assert upgrade_job["strategy"]["fail-fast"] is False
+    assert upgrade_job["strategy"]["matrix"]["shard"] == [1, 2, 3]
+    assert any(
+        str(step.get("uses", "")).startswith("actions/setup-node@") for step in upgrade_job["steps"]
+    )
+    upgrade_text = "\n".join(step.get("run", "") for step in upgrade_job["steps"])
+    assert "refs/tags/v1.97.20:refs/tags/v1.97.20" in upgrade_text
+    assert "tools/run_ci_pytest.py" in upgrade_text
+    assert "--durations=25" in upgrade_text
+    assert "--shard-index" in upgrade_text
+    assert "--shard-count" in upgrade_text
+    assert "hub/api/tests/test_local_upgrade.py" in upgrade_text
+
+    aggregator = jobs["backend"]
+    assert aggregator["name"] == "Backend (pytest)"
+    assert aggregator["if"] == "always()"
+    assert aggregator["needs"] == expected_backend_jobs
+    verify_step = aggregator["steps"][0]
+    verify_env_values = set(verify_step["env"].values())
+    for job_id in expected_backend_jobs:
+        assert f"${{{{ needs.{job_id}.result }}}}" in verify_env_values
+
+    for workflow in (ci_workflow, security_workflow):
+        for job in workflow["jobs"].values():
+            for step in job.get("steps", []):
+                uses = step.get("uses")
+                if not uses:
+                    continue
+                reference = str(uses).split("@", maxsplit=1)[-1]
+                assert len(reference) == 40
+                assert all(ch in "0123456789abcdef" for ch in reference)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_rc", "expected_error_label"),
+    [
+        ({}, 0, None),
+        ({"CHECKS_RESULT": "failure"}, 1, "Backend checks"),
+        ({"CORE_RESULT": "cancelled"}, 1, "Backend tests (core)"),
+        ({"EVAL_RESULT": "skipped"}, 1, "Backend tests (eval)"),
+        ({"UPGRADE_RESULT": "failure"}, 1, "Backend tests (upgrade)"),
+        ({"UPGRADE_RESULT": "skipped"}, 1, "Backend tests (upgrade)"),
+        ({"CHECKS_RESULT": ""}, 1, "Backend checks"),
+        ({"CORE_RESULT": "fake:success"}, 1, "Backend tests (core)"),
+    ],
+)
+def test_ci_backend_aggregator_requires_every_backend_job_to_succeed(
+    overrides: dict[str, str],
+    expected_rc: int,
+    expected_error_label: str | None,
+):
+    script = step_script("ci.yml", "Verify all backend jobs succeeded")
+    env = {
+        **os.environ,
+        "CHECKS_RESULT": "success",
+        "CORE_RESULT": "success",
+        "EVAL_RESULT": "success",
+        "UPGRADE_RESULT": "success",
+        **overrides,
+    }
+    result = subprocess.run(
+        ["/bin/bash", "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == expected_rc, result.stderr or result.stdout
+    if expected_error_label is not None:
+        assert f"::error::{expected_error_label} did not succeed" in result.stdout
+
+
+def test_run_ci_pytest_shards_partition_deterministically_and_writes_step_summary(tmp_path: Path):
+    full = list(range(11))
+    shards = [run_ci_pytest.select_shard_indices(11, idx, 3) for idx in (1, 2, 3)]
+    assert [len(s) for s in shards] == [4, 4, 3]
+    assert sorted(i for s in shards for i in s) == full
+    assert len({i for s in shards for i in s}) == 11
+    for bad in ((0, 3), (4, 3), (1, 0)):
+        with pytest.raises(ValueError):
+            run_ci_pytest.select_shard_indices(5, *bad)
+
+    sample = tmp_path / "test_synthetic_shards.py"
+    sample.write_text(
+        "import pytest\n\n"
+        "@pytest.mark.parametrize('n', range(6))\n"
+        "def test_ok(n):\n"
+        "    assert n >= 0\n\n"
+        "@pytest.mark.skip(reason='synthetic skip')\n"
+        "def test_skipped():\n"
+        "    assert True\n",
+        encoding="utf-8",
+    )
+
+    def collect_nodeids(*extra_args: str) -> list[str]:
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools" / "run_ci_pytest.py"),
+                *extra_args,
+                "--",
+                "--collect-only",
+                "-o",
+                "addopts=",
+                "-q",
+                str(sample),
+            ],
+            cwd=ROOT,
+            env={**os.environ, "GITHUB_STEP_SUMMARY": str(tmp_path / "collect-summary.md")},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        assert res.returncode == 0, res.stderr or res.stdout
+        return [line.strip() for line in res.stdout.splitlines() if "::" in line]
+
+    all_ids = collect_nodeids()
+    assert len(all_ids) == 7
+    assert not (tmp_path / "collect-summary.md").exists()
+
+    shard_lists = [
+        collect_nodeids("--shard-index", str(idx), "--shard-count", "3") for idx in (1, 2, 3)
+    ]
+    assert [len(items) for items in shard_lists] == [3, 2, 2]
+    combined = [nodeid for items in shard_lists for nodeid in items]
+    assert len(combined) == len(all_ids)
+    assert set(combined) == set(all_ids)
+    assert shard_lists == [
+        collect_nodeids("--shard-index", str(idx), "--shard-count", "3") for idx in (1, 2, 3)
+    ]
+
+    summary_file = tmp_path / "step-summary.md"
+    run_res = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "tools" / "run_ci_pytest.py"),
+            "--label",
+            "Synthetic shard 1/3",
+            "--durations=2",
+            "--shard-index",
+            "1",
+            "--shard-count",
+            "3",
+            "--",
+            str(sample),
+        ],
+        cwd=ROOT,
+        env={**os.environ, "GITHUB_STEP_SUMMARY": str(summary_file)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert run_res.returncode == 0, run_res.stderr or run_res.stdout
+    assert "slowest 2 durations" in run_res.stdout
+    summary_text = summary_file.read_text(encoding="utf-8")
+    assert "### Synthetic shard 1/3" in summary_text
+    assert "Shard 1/3 (3/7 tests)" in summary_text
+    assert "exit 0" in summary_text
+    table_rows = [
+        line
+        for line in summary_text.splitlines()
+        if line.startswith("| 1 |") or line.startswith("| 2 |") or line.startswith("| 3 |")
+    ]
+    assert len(table_rows) == 2
+
+    failing = tmp_path / "test_synthetic_fail.py"
+    failing.write_text("def test_boom():\n    assert False\n", encoding="utf-8")
+    fail_summary = tmp_path / "fail-summary.md"
+    fail_res = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "tools" / "run_ci_pytest.py"),
+            "--label",
+            "Synthetic failure",
+            "--durations=25",
+            "--",
+            str(failing),
+        ],
+        cwd=ROOT,
+        env={**os.environ, "GITHUB_STEP_SUMMARY": str(fail_summary)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert fail_res.returncode == 1
+    fail_summary_text = fail_summary.read_text(encoding="utf-8")
+    assert "### Synthetic failure" in fail_summary_text
+    assert "1 failed" in fail_summary_text
+    assert "exit 1" in fail_summary_text
+    assert "test_boom" in fail_summary_text
