@@ -15,7 +15,7 @@ const fixtures = async (page: Page, ready = true, earningsGate?: Promise<void>, 
   const readings: string[] = [];
   await page.route("**/api/backend/**", async route => {
     const url = new URL(route.request().url()), path = url.pathname;
-    if (path.endsWith("/profile")) return route.fulfill({json:{...backendFixture(url) as object,assistantEnabled:ready}});
+    if (path.endsWith("/profile")) return route.fulfill({json:{...backendFixture(url) as object,assistantVisible:true,assistantEnabled:ready}});
     if (path.endsWith("/assistant/status")) return route.fulfill({json: {ready}});
     if (path.includes("/assistant/key-moments/")) {
       expect(url.searchParams.get("published_series_id")).toBe(series);
@@ -508,7 +508,7 @@ test("withdrawing consent removes the earnings reservation", async ({page}) => {
   const brief = page.locator(".mx-earnings-brief");
   await expect(brief).toBeVisible();
   expect(await brief.evaluate(el => el.parentElement?.firstElementChild === el)).toBe(true);
-  await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantEnabled:false}}));
+  await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantVisible:true,assistantEnabled:false}}));
   await page.route("**/api/backend/assistant/status", route => route.fulfill({json:{ready:false,code:"assistant_disabled"}}));
   await page.evaluate(() => window.dispatchEvent(new StorageEvent("storage",{key:"trading_max-assistant-settings-revision"})));
   await expect(brief).toHaveCount(0);
@@ -534,7 +534,7 @@ for (const lens of ["analyst","technical"]) {
     const pending = page.waitForRequest(req => req.url().includes(endpoint));
     await page.goto("/research?ticker=SYNT&view=" + lens);
     await pending;
-    await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantEnabled:false}}));
+    await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantVisible:true,assistantEnabled:false}}));
     await page.evaluate(() => window.dispatchEvent(new StorageEvent("storage",{key:"trading_max-assistant-settings-revision"})));
     await expect(page.locator("body")).toHaveAttribute("data-test-read-cancelled","true",{timeout:2000});
     await expect(page.locator(".mx-earnings-brief, .mx-track-moment")).toHaveCount(0);

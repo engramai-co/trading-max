@@ -61,7 +61,7 @@ Open **Settings** (`/settings`) — never paste API keys into chat, flags, files
   - **Market data (optional Alpaca):** enter Paper/live market-data API Key ID and Secret for US IEX/SIP quotes and SIP/BOATS intraday reconstruction, then **Save and enable** ([details](../guides/data-and-metrics.md#optional-alpaca-market-data)).
   - **Index data (optional EODHD):** add an EODHD key for native daily history on TOPIX, Hang Seng TECH, CSI 300 and KOSPI 200 (20 calls/UTC day limit).
 - **Model connections (optional):** connect OpenAI (via ChatGPT device-code sign-in or API key), Anthropic or Google (or, for MaxAI only, hosted OpenRouter or local loopback Ollama / LM Studio with optional API key). All live inference runs in Python via **Pydantic AI**; `@earendil-works/pi-ai` handles only ChatGPT device login. DeepSeek and OpenCode are retained for legacy compatibility only.
-- **MaxAI (optional):** configure quick/complex model tiers, privacy toggles and assistant consent.
+- **MaxAI (optional):** hidden until you turn on **Show MaxAI in the interface**; configure quick/complex model tiers, privacy toggles and assistant consent.
 - **Update schedule:** enable live/intraday anchors (default 600 s, 210-day retention), performance (1800 s) or research & daily reconciliation as desired.
 
 ## First sync and diagnostics

@@ -2442,6 +2442,17 @@
               }
             ],
             "title": "Sharevaluationassumptions"
+          },
+          "visible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visible"
           }
         },
         "title": "AssistantPreferencesUpdate",
@@ -2642,10 +2653,15 @@
             "format": "date-time",
             "title": "Updatedat",
             "type": "string"
+          },
+          "visible": {
+            "title": "Visible",
+            "type": "boolean"
           }
         },
         "required": [
           "enabled",
+          "visible",
           "route",
           "reasoning",
           "backgroundBriefsEnabled",
@@ -29735,6 +29751,11 @@
           "assistantEnabled": {
             "default": false,
             "title": "Assistantenabled",
+            "type": "boolean"
+          },
+          "assistantVisible": {
+            "default": false,
+            "title": "Assistantvisible",
             "type": "boolean"
           },
           "avatarColor": {

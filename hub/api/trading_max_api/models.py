@@ -703,6 +703,7 @@ class WatchlistMutation(ApiModel):
 
 class UserProfile(ApiModel):
     assistant_enabled: bool = False
+    assistant_visible: bool = False
     profile_id: str = "local"
     display_name: str
     initials: str
@@ -822,6 +823,7 @@ class AssistantPreferences(ApiModel):
     model_config = ConfigDict(frozen=True)
 
     enabled: bool
+    visible: bool
     route: str | None
     complex_route: str | None = None
     reasoning: AssistantReasoning | None
@@ -836,6 +838,7 @@ class AssistantPreferences(ApiModel):
 
 class AssistantPreferencesUpdate(ApiModel):
     enabled: bool | None = None
+    visible: bool | None = None
     route: str | None = Field(default=None, max_length=_MAX_ASSISTANT_ROUTE_LENGTH)
     complex_route: str | None = Field(default=None, max_length=_MAX_ASSISTANT_ROUTE_LENGTH)
     reasoning: AssistantReasoning | None = None

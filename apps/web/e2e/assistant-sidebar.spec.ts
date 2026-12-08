@@ -21,7 +21,7 @@ function line(section: string, source: string, tool: string, zh: string, en: str
 async function fixtures(page: Page, ready = true) {
   await page.route("**/api/backend/**", route => {
     const url = new URL(route.request().url());
-    if (url.pathname.endsWith("/profile")) return route.fulfill({json:{...backendFixture(url) as object,assistantEnabled:ready}});
+    if (url.pathname.endsWith("/profile")) return route.fulfill({json:{...backendFixture(url) as object,assistantVisible:true,assistantEnabled:ready}});
     if (url.pathname.endsWith("/assistant/status")) return route.fulfill({json:{ ready, code: ready ? null : "assistant_disabled" }});
     if (url.pathname.endsWith("/reading")) return route.fulfill({contentType:"application/x-ndjson", body:JSON.stringify({type:"result",reading:{
       role: url.pathname.includes("weekly") ? "weekly" : "daily", version:"synthetic", asOf:"2026-01-30T20:00:00Z",
@@ -719,11 +719,11 @@ test("cross-tab withdrawal suspends cached readings and History while the profil
     const path = new URL(request.url()).pathname;
     if (!enabled && path.startsWith("/api/backend/assistant/")) assistantRequests.push(path);
   });
-  const settings = {enabled:true,revision:1,route:"openai/model-a",acceptedConsentRevision:2,consentRevision:2,acceptedDestination:"https://example.org/v1",
+  const settings = {enabled:true,visible:true,revision:1,route:"openai/model-a",acceptedConsentRevision:2,consentRevision:2,acceptedDestination:"https://example.org/v1",
     acceptedAt:"2026-01-01",backgroundBriefsEnabled:false,shareValuationAssumptions:false,providers:[],integrations:[]};
   await page.route("**/api/backend/profile", async route => {
     if (!enabled) await profileWait;
-    await route.fulfill({json:{accountLabels:{},assistantEnabled:enabled}});
+    await route.fulfill({json:{accountLabels:{},assistantVisible:true,assistantEnabled:enabled}});
   });
   await page.route("**/api/backend/assistant/conversations", route => route.fulfill({json:[{id:"saved",title:"Saved weekly follow-up"}]}));
   await page.route("**/api/backend/assistant/status", route => route.fulfill({json:{ready:enabled,code:enabled ? null : "assistant_disabled"}}));
@@ -806,7 +806,7 @@ for (const recovery of ["automatic retry", "focus after retry exhaustion"] as co
   const profiles: ((status:number) => void)[] = [];
   await page.route("**/api/backend/profile", async route => {
     const status = changed ? await new Promise<number>(resolve => profiles.push(resolve)) : 200;
-    await route.fulfill({status, json:{accountLabels:{},assistantEnabled:true}});
+    await route.fulfill({status, json:{accountLabels:{},assistantVisible:true,assistantEnabled:true}});
   });
   const { promise: hold, resolve: releaseStreams } = Promise.withResolvers<void>();
   await page.route(/\/assistant\/(chat\?|roles\/weekly\/reading)/, async route => {
@@ -1652,7 +1652,7 @@ for (const [zone, localDay] of [
   test("an overnight Broker citation opens the original ledger decision in " + zone, async ({page}) => {
     await fixtures(page);
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
-    await page.route("**/api/backend/profile", route => route.fulfill({json:{accountLabels:{}, assistantEnabled:true, timeZone:zone}}));
+    await page.route("**/api/backend/profile", route => route.fulfill({json:{accountLabels:{}, assistantVisible:true, assistantEnabled:true, timeZone:zone}}));
     const output = structuredClone(historicalEvents);
     const trade = output.data.items.find(row => row.kind === "own_trade")!;
     trade.instant = "2026-11-25T00:30:00Z";

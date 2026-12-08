@@ -582,7 +582,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             <strong className={topbarTitle}>{active?.label}</strong>
           </div>
           <div className="mx-topbar-actions flex items-center gap-[4px]">
-            <AssistantEntry />
+            {assistant.visible && <AssistantEntry />}
             {searchTrigger("mx-topbar-search", "bottom-end")}
             <Button
               className={topbarPreference + " " + shellFocus}
@@ -602,7 +602,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
           <div ref={popupContainer} />
         </main>
       </div>
-      <AssistantPanel overlay={compactAssistant} page={active?.href.slice(1) || "overview"} scopeLabel={active?.label ?? t("工作区", "Workspace")} searchOpen={searchOpen} />
+      {assistant.visible && <AssistantPanel overlay={compactAssistant} page={active?.href.slice(1) || "overview"} scopeLabel={active?.label ?? t("工作区", "Workspace")} searchOpen={searchOpen} />}
       <nav inert={assistantOverlay || undefined}
         className={mobileDock}
         ref={dockRef}

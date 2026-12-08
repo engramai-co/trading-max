@@ -332,7 +332,7 @@ def test_account_review_lens_states_when_the_review_was_built(
     assert "reviewAsOf" not in isa.json()
 
 
-def test_review_lens_reserves_habits_only_with_current_consent(
+def test_review_lens_reserves_habits_only_with_current_consent_while_shown(
     research_root, tmp_path, typed_fixture, monkeypatch
 ):
     root = tmp_path / "runtime"
@@ -341,13 +341,18 @@ def test_review_lens_reserves_habits_only_with_current_consent(
     with TestClient(app) as client:
         repository = app.state.settings_repository
         preferences = repository.get_assistant_preferences()
-        for enabled, revision, expected in [
-            (False, ASSISTANT_CONSENT_REVISION, False),
-            (True, ASSISTANT_CONSENT_REVISION - 1, False),
-            (True, ASSISTANT_CONSENT_REVISION, True),
+        for enabled, visible, revision, expected in [
+            (False, True, ASSISTANT_CONSENT_REVISION, False),
+            (True, True, ASSISTANT_CONSENT_REVISION - 1, False),
+            (True, False, ASSISTANT_CONSENT_REVISION, False),
+            (True, True, ASSISTANT_CONSENT_REVISION, True),
         ]:
             selected = preferences.model_copy(
-                update={"enabled": enabled, "accepted_consent_revision": revision}
+                update={
+                    "enabled": enabled,
+                    "visible": visible,
+                    "accepted_consent_revision": revision,
+                }
             )
             monkeypatch.setattr(
                 repository, "get_assistant_preferences", lambda current=selected: current

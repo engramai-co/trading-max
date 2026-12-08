@@ -97,7 +97,7 @@ async function mockOverview(page: Page, controls: {
     }
     if (pathname.endsWith("/profile")) {
       await controls.beforeProfile?.();
-      return route.fulfill({ json: { profileId: "local", accountLabels: {}, assistantEnabled: controls.assistantEnabled?.() ?? controls.fullPage } });
+      return route.fulfill({ json: { profileId: "local", accountLabels: {}, assistantVisible: true, assistantEnabled: controls.assistantEnabled?.() ?? controls.fullPage } });
     }
     if (controls.fullPage && pathname.endsWith("/sectors")) {
       await controls.beforeSupportingReads?.();

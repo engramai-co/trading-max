@@ -226,6 +226,7 @@ def _enable(repository: SettingsRepository, route: str):
     return repository.save_assistant_preferences(
         AssistantPreferencesUpdate(
             enabled=True,
+            visible=True,
             route=route,
             accepted_consent_revision=_CONSENT,
             reasoning="high",
@@ -646,6 +647,78 @@ def test_privacy_preferences_and_consent_follow_the_selected_provider(assistant_
     assert third["backgroundBriefsEnabled"] is False and third["shareValuationAssumptions"] is False
     assert save(backgroundBriefsEnabled=True).json()["shareValuationAssumptions"] is False
     assert save(shareValuationAssumptions=True).json()["backgroundBriefsEnabled"] is True
+
+
+def test_assistant_interface_starts_hidden_and_one_switch_shows_it(assistant_client) -> None:
+    client, _, _ = assistant_client
+    assert client.get(_PREFERENCES).json()["visible"] is False
+    assert client.get("/v1/profile").json()["assistantVisible"] is False
+    assert client.put(_PREFERENCES, json={"visible": True}).status_code == 401
+
+    shown = client.put(_PREFERENCES, headers=_AUTH, json={"visible": True}).json()
+    assert shown["visible"] is True and shown["enabled"] is False
+    assert client.get("/v1/profile").json()["assistantVisible"] is True
+    stale = client.put(_PREFERENCES, headers=_AUTH, json={"visible": False, "expectedRevision": 1})
+    assert stale.status_code == 409
+
+    hidden = client.put(
+        _PREFERENCES,
+        headers=_AUTH,
+        json={"visible": False, "expectedRevision": shown["revision"]},
+    ).json()
+    assert hidden["visible"] is False and hidden["revision"] == shown["revision"] + 1
+    assert client.get("/v1/profile").json()["assistantVisible"] is False
+
+
+def test_upgrade_hides_an_enabled_assistant(tmp_path: Path) -> None:
+    migrations = tmp_path / "migrations"
+    migrations.mkdir()
+    for migration in MIGRATIONS.glob("*.sql"):
+        if migration.name < "0032":
+            shutil.copyfile(migration, migrations / migration.name)
+    destination = provider_spec("openai").base_url
+    database = SqliteDatabase(tmp_path / "trading_max.db", migrations_dir=migrations)
+    with database.transaction() as connection:
+        connection.execute(
+            "UPDATE assistant_preferences SET enabled=1, route='openai/gpt-6-luna', "
+            "accepted_at='2026-11-01T00:00:00Z', accepted_consent_revision=?, "
+            "accepted_destination=?, revision=4",
+            (_CONSENT, destination),
+        )
+    database.close()
+
+    repository = SettingsRepository(tmp_path)
+    try:
+        upgraded = repository.get_assistant_preferences()
+        assert upgraded.enabled and upgraded.background_briefs_enabled
+        assert not upgraded.visible and upgraded.revision == 4
+        profile = repository.get_profile()
+        assert profile.assistant_enabled and not profile.assistant_visible
+    finally:
+        repository.close()
+
+
+def test_hiding_the_assistant_stops_background_binding_and_keeps_chat(assistant_client):
+    client, _, credentials = assistant_client
+    repo = client.app.state.settings_repository
+    _register(repo, "ollama", "local-model", key=False)
+    _enable(repo, "ollama/local-model")
+
+    def bind(*, background: bool):
+        return resolve_assistant_connection(
+            client.app.state.settings, repo, credentials, background=background
+        )
+
+    background = bind(background=True)
+    background.before_request()
+    client.put(_PREFERENCES, json={"visible": False}, headers=_AUTH).raise_for_status()
+    assert background.cancellation_token.cancelled
+    for check in [background.before_request, lambda: bind(background=True)]:
+        with pytest.raises(ProviderRuntimeError, match="assistant_disabled"):
+            check()
+    chat = bind(background=False)
+    chat.before_request()
+    assert not chat.cancellation_token.cancelled
 
 
 def test_replacing_a_local_endpoint_invalidates_saved_and_pending_consent(assistant_client):

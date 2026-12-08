@@ -312,6 +312,10 @@ test("diagnosis opens one factor group and keeps the raw SMA links", async ({ pa
 test("docking MaxAI resizes the plot to its column and keeps chart keyboard readings", async ({ page, isMobile }) => {
   test.skip(isMobile, "Desktop sidebar docks beside the chart.");
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  await page.route("**/api/backend/profile", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), assistantVisible: true } });
+  });
   await page.goto(technical);
   const chart = page.locator(".mx-tech-chart [data-tm-chart-ready]");
   const surface = page.locator(".mx-tech-main");

@@ -1098,7 +1098,7 @@ test.describe("research section navigation", () => {
       await page.addInitScript((value) => localStorage.setItem("trading_max-locale", value), language);
       await page.route("**/api/backend/profile", async (route) => {
         const response = await route.fetch();
-        await route.fulfill({ response, json: { ...await response.json(), assistantEnabled: true } });
+        await route.fulfill({ response, json: { ...await response.json(), assistantVisible: true, assistantEnabled: true } });
       });
       await page.route("**/api/backend/assistant/status", (route) => route.fulfill({ json: { ready: true, code: null } }));
       await page.route("**/api/backend/assistant/roles/earnings-brief/reading", (route) => route.fulfill({
@@ -1185,6 +1185,10 @@ test("opening MaxAI at 1440 keeps all 12 seasonality months on one row", async (
   test.skip(isMobile, "Desktop MaxAI sidebar layout");
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route("**/api/backend/profile", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), assistantVisible: true } });
+  });
   await page.goto("/research?ticker=NVDA&view=technical&technicalView=seasonality");
   const calendar = page.locator(".mx-month-calendar");
   const cells = calendar.locator(".mx-month-cell");

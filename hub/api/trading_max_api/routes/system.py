@@ -897,6 +897,7 @@ def dashboard_lens(
             preferences = app_service(request, "settings_repository").get_assistant_preferences()
             base["review_habits_consented"] = (
                 preferences.enabled
+                and preferences.visible
                 and preferences.accepted_consent_revision == ASSISTANT_CONSENT_REVISION
             )
         except sqlite3.Error:

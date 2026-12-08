@@ -29,6 +29,8 @@ Organises real public provider data into independent per-ticker lenses separate 
 
 ## MaxAI research readings
 
+Shown only while **Show MaxAI in the interface** is on ([ADR-0119](../adr/0119-maxai-interface-switch.md)).
+
 - **Overview (`your-position`):** compares price change since a verified Invest/ISA fill's session close (independent of fill price/P&L).
 - **Price chart (`key_moments.py`):** up to 3 rule-ranked event-backed sessions in the visible daily range; generated only on click.
 - **Earnings brief (`earnings-brief`):** collapsed banner on `fundamentals` and `analyst` matching reported results and dated estimates.

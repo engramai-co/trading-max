@@ -90,6 +90,7 @@ function AssistantControls({ settings, openModels }: { settings: AssistantSettin
     client.setQueryData(assistantSettingsKey, next);
     client.setQueryData<UserProfile>(workspaceProfileKey, previous => previous && ({
       ...previous, assistantEnabled: next.enabled && next.acceptedConsentRevision === next.consentRevision,
+      assistantVisible: next.visible,
     }));
     try { localStorage.setItem(assistantSettingsChange, String(next.revision)); } catch {}
     setDialog(null);
@@ -184,6 +185,12 @@ function AssistantControls({ settings, openModels }: { settings: AssistantSettin
       }}
     />}
   >
+    <div className={settingsRowClass}>
+      <Switch className={settingsSwitchRowClass} label={t("在界面上显示 {name}", "Show {name} in the interface").replace("{name}", ASSISTANT_NAME)}
+        labelPosition="left" saving={save.isPending && save.variables.visible != null}
+        checked={settings.visible} disabled={busy}
+        onCheckedChange={(checked) => update({ visible: checked })} />
+    </div>
     <div className={cn(settingsRowClass, "flex-wrap items-end justify-start gap-3")}>
       {models.length ? <>
         <div role="group" aria-label={t("模型", "Models")} className="flex min-w-0 flex-1 basis-96 flex-wrap items-end gap-3">

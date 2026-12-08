@@ -110,7 +110,7 @@ export type RoleCard = {
 const statusFreshFor = 30_000;
 type Handoff = { card: RoleCard; draft: string; sequence: number; touch: boolean };
 type AssistantState = {
-  open: boolean; ready: boolean; chatReady: boolean; pending: boolean; suspended: boolean; consented: boolean; code: string | null; retryStatus: () => void; model: string | null; toggle: () => void; close: () => void;
+  visible: boolean; open: boolean; ready: boolean; chatReady: boolean; pending: boolean; suspended: boolean; consented: boolean; code: string | null; retryStatus: () => void; model: string | null; toggle: () => void; close: () => void;
   closeForCitation: () => void; consumeCitationDismissal: () => boolean;
   pageCard: RoleCard | null; setPageCard: (card: RoleCard | null) => void;
   pageContext: PageTurnContext | null;
@@ -214,13 +214,15 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const settings = useQuery<AssistantSettings>({
     queryKey: assistantSettingsKey, queryFn: ({ signal }) => api("/settings/assistant", { signal }), enabled: false,
   });
+  const visible = profile.data?.assistantVisible === true;
+  if (!visible && open) setOpen(false);
   const nextRevision = useRef(0);
   const [externalRevision, setExternalRevision] = useState(0);
   const [confirmedRevision, setConfirmedRevision] = useState(0);
   const waitingForConsent = confirmedRevision !== externalRevision;
   const legacyConsent = settings.data && settings.data.enabled && settings.data.acceptedConsentRevision === settings.data.consentRevision;
   const optedIn = profile.data?.assistantEnabled ?? (externalRevision === 0 ? legacyConsent : undefined);
-  const checkStatus = !waitingForConsent && (optedIn === true ||
+  const checkStatus = visible && !waitingForConsent && (optedIn === true ||
     (externalRevision === 0 && optedIn === undefined && open && !profile.isPending));
   const status = useQuery({ queryKey: [...assistantStatusKey, settings.data?.revision ?? null, externalRevision],
     queryFn: ({ signal }) => withTimeoutSignal(signal, 4000, (combined) =>
@@ -300,7 +302,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     () => mergeResearchChartWindow(pageContext, researchChartWindows),
     [pageContext, researchChartWindows],
   );
-  return <Context.Provider value={{ open, ready, chatReady, suspended, consented: !waitingForConsent && optedIn === true && !consentDenied, retryStatus, pending: (waitingForConsent && !profile.isError) || profile.isPending || (checkStatus && (status.isPending || status.isFetching)), model: chatReady ? status.data?.complexModel ?? status.data?.model ?? null : null, code, toggle, close, closeForCitation, consumeCitationDismissal, pageCard, setPageCard, pageContext: resolvedPageContext, setPageContext, researchChartWindows, setResearchChartWindows, continueInSidebar, handoff }}>
+  const pending = profile.isPending ||
+    (visible && ((waitingForConsent && !profile.isError) || (checkStatus && (status.isPending || status.isFetching))));
+  return <Context.Provider value={{ visible, open, ready, chatReady, suspended, consented: visible && !waitingForConsent && optedIn === true && !consentDenied, retryStatus, pending, model: chatReady ? status.data?.complexModel ?? status.data?.model ?? null : null, code, toggle, close, closeForCitation, consumeCitationDismissal, pageCard, setPageCard, pageContext: resolvedPageContext, setPageContext, researchChartWindows, setResearchChartWindows, continueInSidebar, handoff }}>
     {children}
   </Context.Provider>;
 }
