@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2023 Vercel, Inc.
+// Copyright 2026 Engram
 "use client";
 
 import type { CSSProperties, ElementType } from "react";
@@ -25,10 +28,15 @@ function ShimmerComponent({
   return (
     <Component
       data-slot="ai-shimmer"
-      className={cn("mx-assistant-shimmer relative inline-block", className)}
+      className={cn("mx-assistant-shimmer relative inline-block max-w-full overflow-clip align-top", className)}
       style={style}
     >
       {children}
+      <span
+        data-slot="ai-shimmer-layer"
+        aria-hidden="true"
+        className="mx-assistant-shimmer-layer"
+      />
     </Component>
   );
 }

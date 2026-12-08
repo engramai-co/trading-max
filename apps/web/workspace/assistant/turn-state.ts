@@ -27,6 +27,7 @@ export type TurnRecord = {
   status: TurnStatus;
   errorCode?: string;
   frozenAssistant?: UIMessage | null;
+  workStepsMessage?: UIMessage | null;
 };
 
 export type TurnStore = {
@@ -91,6 +92,17 @@ function cloneMessage(message: UIMessage | null | undefined): UIMessage | null {
   }
 }
 
+function cloneToolPartsMessage(message: UIMessage | null | undefined): UIMessage | null {
+  if (!message) return null;
+  const parts = message.parts.filter(
+    part => part.type === "step-start" || part.type === "dynamic-tool" || part.type.startsWith("tool-"),
+  );
+  if (!parts.some(part => part.type === "dynamic-tool" || part.type.startsWith("tool-"))) {
+    return null;
+  }
+  return cloneMessage({ ...message, parts });
+}
+
 export function beginTurnAttempt(
   store: TurnStore,
   params: {
@@ -115,6 +127,7 @@ export function beginTurnAttempt(
         turnContext: params.turnContext,
         card: params.card,
         frozenAssistant: params.frozenAssistant,
+        workStepsMessage: undefined,
         status: "streaming",
       },
     },
@@ -127,11 +140,17 @@ function finishTurn(
   announcement: TurnAnnouncement,
   message?: UIMessage | null,
   snapshotId?: string,
+  workStepsSource?: UIMessage | null,
 ) {
   if (store.active?.attemptId !== attemptId) return { store, announcement: null };
   const { userMessageId } = store.active;
   const record = store.turns[userMessageId];
   const previous = record.frozenAssistant;
+  const nextWorkSteps =
+    announcement.kind === "completed"
+      ? undefined
+      : cloneToolPartsMessage(workStepsSource !== undefined ? workStepsSource : message) ??
+        record.workStepsMessage;
   return {
     store: {
       active: null,
@@ -148,6 +167,7 @@ function finishTurn(
           frozenAssistant: announcement.kind === "completed"
             ? undefined
             : previous ?? cloneMessage(message),
+          workStepsMessage: nextWorkSteps,
         },
       },
     },
@@ -190,8 +210,14 @@ export function settleTurnAttempt(
   } else {
     const lines = assistantMessage ? verifiedLines(assistantMessage, locale, timeZone) : [];
     if (!lines.length) {
-      return finishTurn(store, attemptId, { kind: "failed", status: "failed", errorCode: "assistant_reply_unverified" },
-        null, snapshotId);
+      return finishTurn(
+        store,
+        attemptId,
+        { kind: "failed", status: "failed", errorCode: "assistant_reply_unverified" },
+        null,
+        snapshotId,
+        assistantMessage,
+      );
     }
     const subjects = [...new Set(lines.flatMap(line => line.datedSubject ? [line.datedSubject.subject] : []))];
     announcement = { kind: "completed", ...(subjects.length > 0 && {subjects}) };

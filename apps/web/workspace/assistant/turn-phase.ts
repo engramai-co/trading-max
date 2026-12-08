@@ -8,17 +8,36 @@ export type TurnPhase = {
   kind: TurnPhaseKind;
   key: string;
   label: string;
-  announcement: string;
+  announcement: string | null;
 };
 
-export type AnnouncedPhaseState = {
+export type AnnouncementSignal = {
   attemptId: number;
   phaseKey: string;
+  text: string;
+};
+
+export type LiveAnnouncementState = {
+  attemptId: number;
+  phaseKey: string;
+  text: string;
+  seq: number;
 } | null;
 
-export function hasAssistantTextPart(message: UIMessage | null | undefined): boolean {
+function isToolPart(part: UIMessage["parts"][number]): boolean {
+  return part.type === "dynamic-tool" || part.type.startsWith("tool-");
+}
+
+export function hasFinalAnswerText(message: UIMessage | null | undefined): boolean {
   if (!message) return false;
-  return message.parts.some(part => part.type === "text");
+  let lastToolIndex = -1;
+  for (let i = 0; i < message.parts.length; i++) {
+    if (isToolPart(message.parts[i])) lastToolIndex = i;
+  }
+  for (let i = lastToolIndex + 1; i < message.parts.length; i++) {
+    if (message.parts[i].type === "text") return true;
+  }
+  return false;
 }
 
 function formatRunningTools(running: readonly WorkStep[], locale: Locale): string {
@@ -35,13 +54,13 @@ export function resolveTurnPhase({
   streaming,
   steps,
   awaitingApproval,
-  hasTextPart,
+  hasFinalText,
   locale,
 }: {
   streaming: boolean;
   steps: readonly WorkStep[];
   awaitingApproval: boolean;
-  hasTextPart: boolean;
+  hasFinalText: boolean;
   locale: Locale;
 }): TurnPhase | null {
   if (!streaming) return null;
@@ -56,15 +75,16 @@ export function resolveTurnPhase({
   }
   const running = steps.filter(step => step.status === "running");
   if (running.length > 0) {
-    const label = formatRunningTools(running, locale);
+    const primary = running[0];
+    const spoken = toolProgressLabel(primary.label, locale);
     return {
       kind: "tool",
-      key: `tool:${running[0].id}`,
-      label,
-      announcement: label,
+      key: `tool:${primary.id}`,
+      label: formatRunningTools(running, locale),
+      announcement: spoken,
     };
   }
-  if (steps.length > 0 || hasTextPart) {
+  if (hasFinalText) {
     const label = locale === "en" ? "Verifying sources…" : "核对来源…";
     return {
       kind: "verifying",
@@ -76,23 +96,40 @@ export function resolveTurnPhase({
   const label = locale === "en" ? "Thinking…" : "思考中…";
   return {
     kind: "thinking",
-    key: "thinking",
+    key: steps.length > 0 ? "thinking:between-tools" : "thinking",
     label,
-    announcement: label,
+    announcement: steps.length > 0 ? null : label,
   };
 }
 
-export function nextPhaseAnnouncement(
-  previous: AnnouncedPhaseState,
-  attemptId: number,
+export function phaseAnnouncementSignal(
+  attemptId: number | null | undefined,
   phase: TurnPhase | null,
-): { state: AnnouncedPhaseState; announcement: string | null } {
-  if (!phase) return { state: previous, announcement: null };
-  if (previous && previous.attemptId === attemptId && previous.phaseKey === phase.key) {
-    return { state: previous, announcement: null };
+): AnnouncementSignal | null {
+  if (attemptId === null || attemptId === undefined || !phase || !phase.announcement) return null;
+  return {
+    attemptId,
+    phaseKey: phase.key,
+    text: phase.announcement,
+  };
+}
+
+export function nextLiveAnnouncement(
+  previous: LiveAnnouncementState,
+  signal: AnnouncementSignal | null,
+): LiveAnnouncementState {
+  if (!signal || !signal.text) return previous;
+  if (
+    previous &&
+    previous.attemptId === signal.attemptId &&
+    previous.phaseKey === signal.phaseKey
+  ) {
+    return previous;
   }
   return {
-    state: { attemptId, phaseKey: phase.key },
-    announcement: phase.announcement,
+    attemptId: signal.attemptId,
+    phaseKey: signal.phaseKey,
+    text: signal.text,
+    seq: (previous?.seq ?? 0) + 1,
   };
 }

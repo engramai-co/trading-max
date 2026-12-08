@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2023 Vercel, Inc.
+// Copyright 2026 Engram
 import type { ComponentProps } from "react";
 import { CircleDot, LoaderCircle } from "lucide-react";
 import { cn } from "@/lib/utils";

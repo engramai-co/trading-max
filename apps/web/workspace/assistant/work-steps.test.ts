@@ -1,5 +1,6 @@
 import type { UIMessage } from "ai";
 import { describe, expect, it } from "vitest";
+import { displayTurns } from "./evidence";
 import {
   extractWorkSteps,
   resolveToolStepStatus,
@@ -89,56 +90,294 @@ describe("visible work step mapping", () => {
     expect(stepStatusLabel("recovered", "en")).toBe("Recovered");
     expect(stepStatusLabel("failed", "zh")).toBe("失败");
     expect(stepStatusLabel("failed", "en")).toBe("Failed");
+    expect(stepStatusLabel("interrupted", "zh")).toBe("已中断");
+    expect(stepStatusLabel("interrupted", "en")).toBe("Interrupted");
     expect(stepStatusLabel("unavailable", "zh")).toBe("暂不可用");
     expect(stepStatusLabel("unavailable", "en")).toBe("Unavailable");
   });
 
-  it("marks a retrying tool call as recovered only when an earlier call to the same tool failed or output signals recovery", () => {
-    const message: UIMessage = {
-      id: "a2",
+  it("never marks a parallel sibling for another subject or out-of-order return as recovered", () => {
+    const sameBatchParallel: UIMessage = {
+      id: "a_parallel",
       role: "assistant",
       parts: [
+        { type: "step-start" },
         {
           type: "dynamic-tool",
-          toolCallId: "fail_1",
-          toolName: "period_performance",
+          toolCallId: "aaa_fail",
+          toolName: "read_research_lens",
           state: "output-error",
-          input: {},
-          errorText: "invalid range",
+          input: { args: { ticker: "AAA", lens: "overview" } },
+          errorText: "timeout",
         },
         {
           type: "dynamic-tool",
-          toolCallId: "other_ok",
-          toolName: "portfolio_overview",
+          toolCallId: "bbb_ok",
+          toolName: "read_research_lens",
           state: "output-available",
-          input: {},
-          output: { status: "ok", evidence_id: "ev_ov" },
-        },
-        {
-          type: "dynamic-tool",
-          toolCallId: "retry_ok",
-          toolName: "period_performance",
-          state: "output-available",
-          input: { args: { range: "1M" } },
-          output: { status: "ok", evidence_id: "ev_pp" },
-        },
-        {
-          type: "dynamic-tool",
-          toolCallId: "explicit_rec",
-          toolName: "list_holdings",
-          state: "output-available",
-          input: {},
-          output: { status: "ok", recovered: true, evidence_id: "ev_hl" },
+          input: { args: { ticker: "BBB", lens: "overview" } },
+          output: { status: "ok", evidence_id: "ev_bbb", data: { ticker: "BBB" } },
         },
       ],
     };
 
-    const steps = extractWorkSteps(message, false, "zh");
-    expect(steps.map(step => [step.id, step.status])).toEqual([
+    expect(extractWorkSteps(sameBatchParallel, false, "zh").map(step => [step.id, step.status])).toEqual([
+      ["aaa_fail", "failed"],
+      ["bbb_ok", "complete"],
+    ]);
+
+    const outOfOrderStreaming: UIMessage = {
+      id: "a_ooo",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "aaa_1",
+          toolName: "read_research_lens",
+          state: "input-available",
+          input: { args: { ticker: "AAA", lens: "overview" } },
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "bbb_1",
+          toolName: "read_research_lens",
+          state: "output-available",
+          input: { args: { ticker: "BBB", lens: "overview" } },
+          output: { status: "ok", evidence_id: "ev_bbb", data: { ticker: "BBB" } },
+        },
+      ],
+    };
+    expect(extractWorkSteps(outOfOrderStreaming, true, "zh").map(step => [step.id, step.status])).toEqual([
+      ["aaa_1", "running"],
+      ["bbb_1", "complete"],
+    ]);
+
+    const afterAaaFailed: UIMessage = {
+      ...outOfOrderStreaming,
+      parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "aaa_1",
+          toolName: "read_research_lens",
+          state: "output-error",
+          input: { args: { ticker: "AAA", lens: "overview" } },
+          errorText: "unavailable",
+        },
+        outOfOrderStreaming.parts[2],
+      ],
+    };
+    expect(extractWorkSteps(afterAaaFailed, true, "zh").map(step => [step.id, step.status])).toEqual([
+      ["aaa_1", "failed"],
+      ["bbb_1", "complete"],
+    ]);
+
+    const nextBatchDifferentSubject: UIMessage = {
+      id: "a_diff",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "aaa_fail",
+          toolName: "read_research_lens",
+          state: "output-error",
+          input: { args: { ticker: "AAA", lens: "overview" } },
+          errorText: "missing",
+        },
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "bbb_next",
+          toolName: "read_research_lens",
+          state: "output-available",
+          input: { args: { ticker: "BBB", lens: "overview" } },
+          output: { status: "ok", evidence_id: "ev_bbb", data: { ticker: "BBB" } },
+        },
+      ],
+    };
+    expect(extractWorkSteps(nextBatchDifferentSubject, false, "en").map(step => [step.id, step.status])).toEqual([
+      ["aaa_fail", "failed"],
+      ["bbb_next", "complete"],
+    ]);
+  });
+
+  it("marks only the correlated retry as recovered across view/parameter corrections, call IDs, and history reload", () => {
+    const correctedView: UIMessage = {
+      id: "a_view",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "aaa_bad_lens",
+          toolName: "read_research_lens",
+          state: "output-error",
+          input: { args: { ticker: "AAA", lens: "options" } },
+          errorText: "lens_unavailable",
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "bbb_same_batch",
+          toolName: "read_research_lens",
+          state: "output-available",
+          input: { args: { ticker: "BBB", lens: "overview" } },
+          output: { status: "ok", evidence_id: "ev_bbb", data: { ticker: "BBB" } },
+        },
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "aaa_retry_lens",
+          toolName: "read_research_lens",
+          state: "output-available",
+          input: { args: { ticker: "AAA", lens: "technical" } },
+          output: { status: "ok", evidence_id: "ev_aaa", data: { ticker: "AAA" } },
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "ccc_new",
+          toolName: "read_research_lens",
+          state: "output-available",
+          input: { args: { ticker: "CCC", lens: "overview" } },
+          output: { status: "ok", evidence_id: "ev_ccc", data: { ticker: "CCC" } },
+        },
+      ],
+    };
+    expect(extractWorkSteps(correctedView, false, "zh").map(step => [step.id, step.status])).toEqual([
+      ["aaa_bad_lens", "failed"],
+      ["bbb_same_batch", "complete"],
+      ["aaa_retry_lens", "recovered"],
+      ["ccc_new", "complete"],
+    ]);
+
+    const correctedInputError: UIMessage = {
+      id: "a_input_err",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_bad",
+          toolName: "period_performance",
+          state: "output-error",
+          input: { wrong: 1 },
+          errorText: "validation_error",
+        },
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_good",
+          toolName: "period_performance",
+          state: "output-available",
+          input: { args: { scope: "isa", range: "1M" } },
+          output: { status: "ok", evidence_id: "ev_pp" },
+        },
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_later",
+          toolName: "period_performance",
+          state: "output-available",
+          input: { args: { scope: "invest", range: "1M" } },
+          output: { status: "ok", evidence_id: "ev_pp2" },
+        },
+      ],
+    };
+    expect(extractWorkSteps(correctedInputError, false, "zh").map(step => [step.id, step.status])).toEqual([
+      ["call_bad", "failed"],
+      ["call_good", "recovered"],
+      ["call_later", "complete"],
+    ]);
+
+    const explicitCallIdRetry: UIMessage = {
+      id: "a_explicit",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "fail_1",
+          toolName: "list_holdings",
+          state: "output-error",
+          input: { args: { scope: "isa" } },
+          errorText: "transient",
+        },
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "retry_by_id",
+          toolName: "list_holdings",
+          state: "output-available",
+          input: { args: { scope: "broker_total" } },
+          output: { status: "ok", retry_of: "fail_1", evidence_id: "ev_hl" },
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "explicit_flag",
+          toolName: "portfolio_overview",
+          state: "output-available",
+          input: {},
+          output: { status: "ok", recovered: true, evidence_id: "ev_ov" },
+        },
+      ],
+    };
+    expect(extractWorkSteps(explicitCallIdRetry, false, "zh").map(step => [step.id, step.status])).toEqual([
       ["fail_1", "failed"],
-      ["other_ok", "complete"],
-      ["retry_ok", "recovered"],
-      ["explicit_rec", "recovered"],
+      ["retry_by_id", "recovered"],
+      ["explicit_flag", "recovered"],
+    ]);
+
+    const historyMessages = [
+      { id: "u1", role: "user", parts: [{ type: "text", text: "Check AAA and BBB" }] },
+      {
+        id: "m1",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-read_research_lens",
+            toolCallId: "c1",
+            state: "output-error",
+            input: { ticker: "AAA" },
+            errorText: "error",
+            providerExecuted: false,
+            callProviderMetadata: { pydantic_ai: { outcome: "retried" } },
+          },
+          {
+            type: "tool-read_research_lens",
+            toolCallId: "c2",
+            state: "output-available",
+            input: { ticker: "BBB" },
+            output: { status: "ok", data: { ticker: "BBB" } },
+            providerExecuted: false,
+          },
+        ],
+      },
+      {
+        id: "m2",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-read_research_lens",
+            toolCallId: "c3",
+            state: "output-available",
+            input: { ticker: "AAA", lens: "technical" },
+            output: { status: "ok", data: { ticker: "AAA" } },
+            providerExecuted: false,
+          },
+        ],
+      },
+      {
+        id: "m3",
+        role: "assistant",
+        parts: [{ type: "text", text: "Done" }],
+      },
+    ] as unknown as UIMessage[];
+    const mergedTurns = displayTurns(historyMessages);
+    expect(extractWorkSteps(mergedTurns[1], false, "zh").map(step => [step.id, step.status])).toEqual([
+      ["c1", "failed"],
+      ["c2", "complete"],
+      ["c3", "recovered"],
     ]);
 
     expect(
@@ -155,5 +394,38 @@ describe("visible work step mapping", () => {
         streaming: false,
       }),
     ).toBe("recovered");
+  });
+
+  it("maps Pydantic AI v7 serialized interrupted tool metadata to interrupted on history reload", () => {
+    const serializedInterruptedHistory = [
+      {
+        id: "5860df39-42e5-5cec-8d5d-1d6b1ee8943a",
+        role: "assistant",
+        metadata: { pydantic_ai: { timestamp: "2026-12-08T15:10:21.675226Z" } },
+        parts: [
+          {
+            type: "tool-period_performance",
+            toolCallId: "c_int",
+            state: "output-available",
+            input: { scope: "isa" },
+            output: "Interrupted",
+            providerExecuted: false,
+            callProviderMetadata: { pydantic_ai: { outcome: "interrupted" } },
+          },
+        ],
+      },
+    ] as unknown as UIMessage[];
+
+    const stepsZh = extractWorkSteps(serializedInterruptedHistory[0], false, "zh");
+    expect(stepsZh).toEqual([
+      {
+        id: "c_int",
+        label: "核对区间收益",
+        detail: "ISA",
+        status: "interrupted",
+      },
+    ]);
+    expect(stepStatusLabel(stepsZh[0].status, "zh")).toBe("已中断");
+    expect(stepStatusLabel(stepsZh[0].status, "en")).toBe("Interrupted");
   });
 });

@@ -11,6 +11,7 @@ export type WorkStepStatus =
   | "complete"
   | "recovered"
   | "failed"
+  | "interrupted"
   | "unavailable";
 
 export type WorkStep = {
@@ -72,6 +73,7 @@ const STATUS_LABELS: Record<WorkStepStatus, Words> = {
   complete: ["已完成", "Complete"],
   recovered: ["已恢复", "Recovered"],
   failed: ["失败", "Failed"],
+  interrupted: ["已中断", "Interrupted"],
   unavailable: ["暂不可用", "Unavailable"],
 };
 
@@ -104,21 +106,166 @@ export function stepStatusLabel(status: WorkStepStatus, locale: Locale): string 
   return locale === "en" ? words[1] : words[0];
 }
 
+const VALID_SCOPES = new Set(["invest", "isa", "cfd", "broker_total", "household"]);
+const VALID_BENCHMARKS = new Set(["VOO", "QQQ", "VT", "ALL"]);
+const VALID_DOMAINS = new Set(["portfolio", "history", "research", "decisions"]);
+const VALID_DIMENSIONS = new Set(["country", "sector", "gics", "company"]);
+const TICKER_PATTERN = /^[\p{L}\p{N}^=._-]{1,32}$/u;
+const LISTING_PATTERN = /^[A-Za-z0-9]{1,12}:[A-Za-z0-9^=._-]{1,32}$/;
+const TOKEN_PATTERN = /^[\p{L}\p{N}:^=._-]{1,64}$/u;
+
+type StepSubject = Record<string, string>;
+
+type PendingFailure = {
+  callId: string;
+  toolName: string;
+  stepIndex: number;
+  subject: StepSubject;
+  hasUnresolvedSubjectArg: boolean;
+};
+
+function readPartMetadata(part: unknown): Record<string, unknown> {
+  const record = object(part);
+  const callMeta = object(record.callProviderMetadata);
+  const providerMeta = object(record.providerMetadata);
+  return {
+    ...providerMeta,
+    ...callMeta,
+    pydantic_ai: {
+      ...object(providerMeta.pydantic_ai),
+      ...object(callMeta.pydantic_ai),
+    },
+  };
+}
+
+export function toolProviderOutcome(providerMetadata?: unknown): string {
+  const root = object(providerMetadata);
+  const pydanticMeta = object(root.pydantic_ai);
+  return str(pydanticMeta.outcome) || str(root.outcome);
+}
+
+function explicitRetryTarget(output?: unknown, providerMetadata?: unknown): string {
+  const outputRecord = object(output);
+  const metaRoot = object(providerMetadata);
+  const pydanticMeta = object(metaRoot.pydantic_ai);
+  return (
+    str(outputRecord.retry_of) ||
+    str(outputRecord.retryOf) ||
+    str(outputRecord.retried_call_id) ||
+    str(outputRecord.retriedCallId) ||
+    str(pydanticMeta.retry_of) ||
+    str(pydanticMeta.retried_call_id)
+  );
+}
+
+function extractStepSubject(args: unknown, result: unknown): {
+  subject: StepSubject;
+  hasUnresolvedSubjectArg: boolean;
+} {
+  const output = object(result);
+  const data = object(output.data);
+  const target = { ...object(object(args).args ?? args), ...object(output.bound_arguments) };
+  const subject: StepSubject = {};
+  let hasUnresolvedSubjectArg = false;
+
+  const rawTicker = (str(target.ticker) || str(target.holdingTicker) || str(data.ticker)).trim();
+  if (rawTicker) {
+    if (TICKER_PATTERN.test(rawTicker)) subject.ticker = rawTicker.toUpperCase();
+    else hasUnresolvedSubjectArg = true;
+  }
+
+  const rawListing = str(target.listing).trim();
+  if (rawListing) {
+    if (LISTING_PATTERN.test(rawListing)) subject.listing = rawListing.toUpperCase();
+    else hasUnresolvedSubjectArg = true;
+  }
+
+  const rawScope = (str(target.scope) || str(output.scope)).trim().toLowerCase();
+  if (rawScope) {
+    if (VALID_SCOPES.has(rawScope)) subject.scope = rawScope;
+    else hasUnresolvedSubjectArg = true;
+  }
+
+  const rawBenchmark = str(target.benchmark).trim().toUpperCase();
+  if (rawBenchmark) {
+    if (VALID_BENCHMARKS.has(rawBenchmark)) subject.benchmark = rawBenchmark;
+    else hasUnresolvedSubjectArg = true;
+  }
+
+  const rawDomain = str(target.domain).trim().toLowerCase();
+  if (rawDomain) {
+    if (VALID_DOMAINS.has(rawDomain)) subject.domain = rawDomain;
+    else hasUnresolvedSubjectArg = true;
+  }
+
+  const rawDimension = str(target.dimension).trim().toLowerCase();
+  if (rawDimension) {
+    if (VALID_DIMENSIONS.has(rawDimension)) subject.dimension = rawDimension;
+    else hasUnresolvedSubjectArg = true;
+  }
+
+  const tokenFields: ReadonlyArray<readonly [string, string]> = [
+    ["index", str(target.index_id) || str(target.index)],
+    ["market", str(target.market)],
+    ["sector", str(target.sector)],
+    ["job", str(target.job)],
+    ["habit", str(target.habit) || str(target.habitSection)],
+    ["category", str(target.category)],
+    ["entityId", str(target.entityId) || str(target.entity_id)],
+    ["eventId", str(target.eventId) || str(target.event_id)],
+  ];
+  for (const [key, raw] of tokenFields) {
+    const trimmed = raw.trim();
+    if (trimmed) {
+      if (TOKEN_PATTERN.test(trimmed)) subject[key] = trimmed.toLowerCase();
+      else hasUnresolvedSubjectArg = true;
+    }
+  }
+
+  return { subject, hasUnresolvedSubjectArg };
+}
+
+function subjectsMatchForRecovery(failed: PendingFailure, current: StepSubject): boolean {
+  const failedKeys = Object.keys(failed.subject);
+  const currentKeys = Object.keys(current);
+  if (failedKeys.length === 0) {
+    return true;
+  }
+  for (const key of failedKeys) {
+    if (current[key] !== failed.subject[key]) return false;
+  }
+  if (!failed.hasUnresolvedSubjectArg) {
+    for (const key of currentKeys) {
+      if (!Object.hasOwn(failed.subject, key)) return false;
+    }
+  }
+  return true;
+}
+
 export function resolveToolStepStatus({
   partState,
   isError = false,
   output,
+  providerMetadata,
   streaming,
   priorToolFailed = false,
 }: {
   partState: string;
   isError?: boolean;
   output?: unknown;
+  providerMetadata?: unknown;
   streaming: boolean;
   priorToolFailed?: boolean;
 }): WorkStepStatus {
+  const outcome = toolProviderOutcome(providerMetadata);
+  if (outcome === "interrupted") {
+    return "interrupted";
+  }
   if (
     isError ||
+    outcome === "failed" ||
+    outcome === "retried" ||
+    outcome === "denied" ||
     partState === "output-error" ||
     partState === "output-denied" ||
     partState === "input-error" ||
@@ -154,7 +301,7 @@ export function toolStepDetail(args: unknown, result: unknown, locale: Locale, t
   const window = day || (start && end && start !== end ? start + " – " + end : end || start);
   const scope = formatTurnContext({scope: str(output.scope) || str(target.scope)}, locale, timeZone);
   return [
-    /^[\p{L}\p{N}^=._-]{1,32}$/u.test(ticker) && ticker,
+    TICKER_PATTERN.test(ticker) && ticker,
     /^(?:[1-9]\d?[DWMY]|YTD|ALL|MAX)$/.test(range) && range,
     window && readableDates(window, locale, timeZone),
     scope,
@@ -170,10 +317,15 @@ export function extractWorkSteps(
   if (!message) return [];
   const steps: WorkStep[] = [];
   const indexById = new Map<string, number>();
-  const failedByTool = new Map<string, Set<string>>();
+  const pendingFailures: PendingFailure[] = [];
+  let stepIndex = 0;
 
   for (let i = 0; i < message.parts.length; i++) {
     const part = message.parts[i];
+    if (part.type === "step-start") {
+      stepIndex += 1;
+      continue;
+    }
     const toolName =
       part.type === "dynamic-tool"
         ? part.toolName
@@ -182,29 +334,68 @@ export function extractWorkSteps(
           : "";
     if (!toolName || !("state" in part) || typeof part.state !== "string") continue;
 
+    const partState: string = part.state;
     const callId = "toolCallId" in part && typeof part.toolCallId === "string"
       ? part.toolCallId
       : `step-${i}`;
-    const priorFailedIds = failedByTool.get(toolName);
-    const priorToolFailed = Boolean(
-      priorFailedIds && [...priorFailedIds].some(id => id !== callId),
-    );
+    const input = "input" in part ? part.input : undefined;
+    const output = "output" in part ? part.output : undefined;
+    const providerMetadata = readPartMetadata(part);
+    const outcome = toolProviderOutcome(providerMetadata);
+    const { subject, hasUnresolvedSubjectArg } = extractStepSubject(input, output);
+    const retryOfCallId = explicitRetryTarget(output, providerMetadata);
+
+    const matchingFailureIndices: number[] = [];
+    for (let idx = 0; idx < pendingFailures.length; idx++) {
+      const candidate = pendingFailures[idx];
+      if (retryOfCallId) {
+        if (candidate.callId === retryOfCallId) matchingFailureIndices.push(idx);
+        continue;
+      }
+      if (candidate.callId === callId) {
+        matchingFailureIndices.push(idx);
+        continue;
+      }
+      if (
+        candidate.toolName === toolName &&
+        candidate.stepIndex < stepIndex &&
+        subjectsMatchForRecovery(candidate, subject)
+      ) {
+        matchingFailureIndices.push(idx);
+      }
+    }
+
     const status = resolveToolStepStatus({
-      partState: part.state,
-      output: "output" in part ? part.output : undefined,
+      partState,
+      output,
+      providerMetadata,
       streaming,
-      priorToolFailed,
+      priorToolFailed: matchingFailureIndices.length > 0,
     });
-    if (status === "failed" || status === "unavailable") {
-      const set = failedByTool.get(toolName) ?? new Set<string>();
-      set.add(callId);
-      failedByTool.set(toolName, set);
+
+    const isRecoverableFailure =
+      (status === "failed" && partState !== "output-denied" && outcome !== "denied") ||
+      (status === "unavailable" && (partState === "output-available" || partState === "complete"));
+
+    if (isRecoverableFailure) {
+      const existingFailure = pendingFailures.findIndex(item => item.callId === callId);
+      const entry: PendingFailure = {
+        callId,
+        toolName,
+        stepIndex,
+        subject,
+        hasUnresolvedSubjectArg: hasUnresolvedSubjectArg || partState === "input-error" || outcome === "retried",
+      };
+      if (existingFailure >= 0) pendingFailures[existingFailure] = entry;
+      else pendingFailures.push(entry);
     } else if (status === "recovered") {
-      failedByTool.delete(toolName);
+      for (let idx = matchingFailureIndices.length - 1; idx >= 0; idx--) {
+        pendingFailures.splice(matchingFailureIndices[idx], 1);
+      }
     }
 
     const source = Object.hasOwn(STEP_SOURCES, toolName) ? STEP_SOURCES[toolName][locale === "en" ? 1 : 0] : undefined;
-    const detail = toolStepDetail("input" in part ? part.input : undefined, "output" in part ? part.output : undefined, locale, timeZone);
+    const detail = toolStepDetail(input, output, locale, timeZone);
     const step: WorkStep = {
       ...(source && { source }),
       ...(detail && { detail }),

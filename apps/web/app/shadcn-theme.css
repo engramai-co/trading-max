@@ -60,10 +60,10 @@
   }
   @keyframes mx-assistant-shimmer {
     from {
-      background-position: 100% 0;
+      transform: translateX(-100%);
     }
     to {
-      background-position: 0% 0;
+      transform: translateX(100%);
     }
   }
   @keyframes mx-assistant-answer-in {
@@ -314,6 +314,7 @@
     --shadow-panel: none;
     --shadow-popover: 0 16px 40px rgb(0 0 0 / 0.45);
     --shadow-dialog: 0 24px 64px rgb(0 0 0 / 0.6);
+    --mx-shimmer-sheen: rgb(18 18 20 / 0.32);
   }
 
   html[data-tm-color-scheme="light"] {
@@ -403,6 +404,7 @@
     --shadow-panel: 0 1px 2px rgb(9 9 11 / 0.06);
     --shadow-popover: 0 8px 24px rgb(9 9 11 / 0.12);
     --shadow-dialog: 0 24px 64px rgb(9 9 11 / 0.18);
+    --mx-shimmer-sheen: rgb(255 255 255 / 0.34);
   }
 
   @media (prefers-contrast: more) {
@@ -538,24 +540,27 @@
   .mx-assistant-shimmer {
     color: var(--muted-foreground);
   }
+  .mx-assistant-shimmer-layer {
+    display: none;
+  }
   @media (prefers-reduced-motion: no-preference) {
-    .mx-assistant-shimmer {
-      background-image: linear-gradient(110deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%);
-      background-size: 250% 100%;
-      background-position: 100% 0;
-      background-repeat: no-repeat;
-      -webkit-background-clip: text;
-      background-clip: text;
-      -webkit-text-fill-color: transparent;
-      color: transparent;
+    .mx-assistant-shimmer-layer {
+      display: block;
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background-image: linear-gradient(110deg, transparent 20%, var(--mx-shimmer-sheen) 50%, transparent 80%);
+      transform: translateX(-100%);
       animation: mx-assistant-shimmer var(--mx-shimmer-duration, 1800ms) linear infinite;
+      will-change: transform;
     }
   }
   @media (forced-colors: active) {
     .mx-assistant-shimmer {
-      background-image: none;
-      -webkit-text-fill-color: currentColor;
       color: CanvasText;
+    }
+    .mx-assistant-shimmer-layer {
+      display: none;
       animation: none;
     }
   }

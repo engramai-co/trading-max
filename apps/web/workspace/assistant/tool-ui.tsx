@@ -57,6 +57,9 @@ export function WorkStepIcon({
   if (status === "failed") {
     return <CircleAlert size={16} className="shrink-0 text-destructive" aria-hidden="true" />;
   }
+  if (status === "interrupted") {
+    return <CircleAlert size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />;
+  }
   return <CircleAlert size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />;
 }
 

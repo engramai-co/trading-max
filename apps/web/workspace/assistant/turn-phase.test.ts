@@ -2,12 +2,19 @@ import type { UIMessage } from "ai";
 import { act, createElement as el, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { handoffCompletedStatusFocus, handoffRetryFocus } from "./focus";
 import {
-  hasAssistantTextPart,
-  nextPhaseAnnouncement,
+  captureReadingAnchor,
+  handoffCompletedStatusFocus,
+  handoffRetryFocus,
+  isControlVisibleInContainer,
+  restoreReadingAnchor,
+} from "./focus";
+import { AssistantStatusAnnouncer } from "./status-announcer";
+import {
+  hasFinalAnswerText,
+  phaseAnnouncementSignal,
   resolveTurnPhase,
-  type AnnouncedPhaseState,
+  type AnnouncementSignal,
 } from "./turn-phase";
 import { turnAnnouncementText } from "./turn-state";
 import { extractWorkSteps } from "./work-steps";
@@ -21,12 +28,12 @@ afterEach(() => {
 });
 
 describe("assistant turn phase transitions", () => {
-  it("progresses from thinking to running tools to verifying sources in Chinese and English", () => {
+  it("distinguishes inter-tool waiting from final verifying across separated SSE retry steps", () => {
     const thinkingZh = resolveTurnPhase({
       streaming: true,
       steps: [],
       awaitingApproval: false,
-      hasTextPart: false,
+      hasFinalText: false,
       locale: "zh",
     });
     expect(thinkingZh).toEqual({
@@ -40,7 +47,7 @@ describe("assistant turn phase transitions", () => {
       streaming: true,
       steps: [],
       awaitingApproval: false,
-      hasTextPart: false,
+      hasFinalText: false,
       locale: "en",
     });
     expect(thinkingEn).toEqual({
@@ -50,46 +57,146 @@ describe("assistant turn phase transitions", () => {
       announcement: "Thinking…",
     });
 
-    const singleToolMsg: UIMessage = {
-      id: "a1",
+    const step1Running: UIMessage = {
+      id: "a_retry",
       role: "assistant",
       parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_bad",
+          toolName: "period_performance",
+          state: "input-streaming",
+          input: { wrong: 1 },
+        },
+      ],
+    };
+    const step1ErrorGap: UIMessage = {
+      id: "a_retry",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_bad",
+          toolName: "period_performance",
+          state: "output-error",
+          input: { wrong: 1 },
+          errorText: "validation_error",
+        },
+      ],
+    };
+    const step2Running: UIMessage = {
+      id: "a_retry",
+      role: "assistant",
+      parts: [
+        ...step1ErrorGap.parts,
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_good",
+          toolName: "period_performance",
+          state: "input-available",
+          input: { args: { scope: "isa", range: "1M" } },
+        },
+      ],
+    };
+    const step2DoneGap: UIMessage = {
+      id: "a_retry",
+      role: "assistant",
+      parts: [
+        ...step1ErrorGap.parts,
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "call_good",
+          toolName: "period_performance",
+          state: "output-available",
+          input: { args: { scope: "isa", range: "1M" } },
+          output: { status: "ok", evidence_id: "ev_pp" },
+        },
+      ],
+    };
+    const step3TextStart: UIMessage = {
+      id: "a_retry",
+      role: "assistant",
+      parts: [
+        ...step2DoneGap.parts,
+        { type: "step-start" },
+        { type: "text", text: "" },
+      ],
+    };
+
+    const sequence = [
+      null,
+      step1Running,
+      step1ErrorGap,
+      step2Running,
+      step2DoneGap,
+      step3TextStart,
+    ].map(message =>
+      resolveTurnPhase({
+        streaming: true,
+        steps: extractWorkSteps(message, true, "zh"),
+        awaitingApproval: false,
+        hasFinalText: hasFinalAnswerText(message),
+        locale: "zh",
+      }),
+    );
+
+    expect(sequence.map(phase => phase?.kind)).toEqual([
+      "thinking",
+      "tool",
+      "thinking",
+      "tool",
+      "thinking",
+      "verifying",
+    ]);
+    expect(sequence[2]).toEqual({
+      kind: "thinking",
+      key: "thinking:between-tools",
+      label: "思考中…",
+      announcement: null,
+    });
+    expect(sequence[4]).toEqual({
+      kind: "thinking",
+      key: "thinking:between-tools",
+      label: "思考中…",
+      announcement: null,
+    });
+    expect(sequence[5]).toEqual({
+      kind: "verifying",
+      key: "verifying",
+      label: "核对来源…",
+      announcement: "核对来源…",
+    });
+
+    const preambleBeforeTool: UIMessage = {
+      id: "a_preamble",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        { type: "text", text: "Checking..." },
         {
           type: "dynamic-tool",
           toolCallId: "t1",
           toolName: "portfolio_overview",
-          state: "input-available",
+          state: "output-available",
           input: {},
+          output: { status: "ok", evidence_id: "ev_1" },
         },
       ],
     };
-    const singleToolZh = resolveTurnPhase({
-      streaming: true,
-      steps: extractWorkSteps(singleToolMsg, true, "zh"),
-      awaitingApproval: false,
-      hasTextPart: hasAssistantTextPart(singleToolMsg),
-      locale: "zh",
-    });
-    expect(singleToolZh).toEqual({
-      kind: "tool",
-      key: "tool:t1",
-      label: "读取账户记录…",
-      announcement: "读取账户记录…",
-    });
-
-    const singleToolEn = resolveTurnPhase({
-      streaming: true,
-      steps: extractWorkSteps(singleToolMsg, true, "en"),
-      awaitingApproval: false,
-      hasTextPart: hasAssistantTextPart(singleToolMsg),
-      locale: "en",
-    });
-    expect(singleToolEn).toEqual({
-      kind: "tool",
-      key: "tool:t1",
-      label: "Reading account records…",
-      announcement: "Reading account records…",
-    });
+    expect(hasFinalAnswerText(preambleBeforeTool)).toBe(false);
+    expect(
+      resolveTurnPhase({
+        streaming: true,
+        steps: extractWorkSteps(preambleBeforeTool, true, "en"),
+        awaitingApproval: false,
+        hasFinalText: hasFinalAnswerText(preambleBeforeTool),
+        locale: "en",
+      })?.kind,
+    ).toBe("thinking");
 
     const concurrentToolsMsg: UIMessage = {
       id: "a1",
@@ -111,76 +218,39 @@ describe("assistant turn phase transitions", () => {
         },
       ],
     };
+    const concurrentZh = resolveTurnPhase({
+      streaming: true,
+      steps: extractWorkSteps(concurrentToolsMsg, true, "zh"),
+      awaitingApproval: false,
+      hasFinalText: false,
+      locale: "zh",
+    });
+    expect(concurrentZh?.label).toBe("读取账户记录等 2 项…");
+    expect(concurrentZh?.announcement).toBe("读取账户记录…");
+
+    const concurrentEn = resolveTurnPhase({
+      streaming: true,
+      steps: extractWorkSteps(concurrentToolsMsg, true, "en"),
+      awaitingApproval: false,
+      hasFinalText: false,
+      locale: "en",
+    });
+    expect(concurrentEn?.label).toBe("Reading account records (+1)…");
+    expect(concurrentEn?.announcement).toBe("Reading account records…");
+
     expect(
       resolveTurnPhase({
         streaming: true,
         steps: extractWorkSteps(concurrentToolsMsg, true, "zh"),
-        awaitingApproval: false,
-        hasTextPart: false,
-        locale: "zh",
-      })?.label,
-    ).toBe("读取账户记录等 2 项…");
-    expect(
-      resolveTurnPhase({
-        streaming: true,
-        steps: extractWorkSteps(concurrentToolsMsg, true, "en"),
-        awaitingApproval: false,
-        hasTextPart: false,
-        locale: "en",
-      })?.label,
-    ).toBe("Reading account records (+1)…");
-
-    const approvalPhase = resolveTurnPhase({
-      streaming: true,
-      steps: extractWorkSteps(singleToolMsg, true, "zh"),
-      awaitingApproval: true,
-      hasTextPart: false,
-      locale: "zh",
-    });
-    expect(approvalPhase?.kind).toBe("awaiting_approval");
-    expect(approvalPhase?.label).toBe("等待确认");
-
-    const finishedToolsMsg: UIMessage = {
-      id: "a1",
-      role: "assistant",
-      parts: [
-        {
-          type: "dynamic-tool",
-          toolCallId: "t1",
-          toolName: "portfolio_overview",
-          state: "output-available",
-          input: {},
-          output: { status: "ok", evidence_id: "ev_1" },
-        },
-      ],
-    };
-    expect(
-      resolveTurnPhase({
-        streaming: true,
-        steps: extractWorkSteps(finishedToolsMsg, true, "zh"),
-        awaitingApproval: false,
-        hasTextPart: false,
+        awaitingApproval: true,
+        hasFinalText: false,
         locale: "zh",
       }),
     ).toEqual({
-      kind: "verifying",
-      key: "verifying",
-      label: "核对来源…",
-      announcement: "核对来源…",
-    });
-    expect(
-      resolveTurnPhase({
-        streaming: true,
-        steps: extractWorkSteps(finishedToolsMsg, true, "en"),
-        awaitingApproval: false,
-        hasTextPart: false,
-        locale: "en",
-      }),
-    ).toEqual({
-      kind: "verifying",
-      key: "verifying",
-      label: "Verifying sources…",
-      announcement: "Verifying sources…",
+      kind: "awaiting_approval",
+      key: "awaiting_approval",
+      label: "等待确认",
+      announcement: "等待确认",
     });
 
     const directTextMsg: UIMessage = {
@@ -193,156 +263,36 @@ describe("assistant turn phase transitions", () => {
         streaming: true,
         steps: [],
         awaitingApproval: false,
-        hasTextPart: hasAssistantTextPart(directTextMsg),
-        locale: "zh",
-      })?.kind,
-    ).toBe("verifying");
+        hasFinalText: hasFinalAnswerText(directTextMsg),
+        locale: "en",
+      }),
+    ).toEqual({
+      kind: "verifying",
+      key: "verifying",
+      label: "Verifying sources…",
+      announcement: "Verifying sources…",
+    });
 
     expect(
       resolveTurnPhase({
         streaming: false,
-        steps: extractWorkSteps(finishedToolsMsg, false, "zh"),
+        steps: extractWorkSteps(step3TextStart, false, "zh"),
         awaitingApproval: false,
-        hasTextPart: true,
+        hasFinalText: true,
         locale: "zh",
       }),
     ).toBeNull();
   });
 });
 
-describe("screen reader phase announcement count", () => {
-  it("announces strictly once per phase transition and never per streamed token", () => {
-    for (const locale of ["zh", "en"] as const) {
-      const t = locale === "zh" ? zh : en;
-      const spoken: string[] = [];
-      let state: AnnouncedPhaseState = null;
-
-      const emit = (message: UIMessage | null) => {
-        const phase = resolveTurnPhase({
-          streaming: true,
-          steps: extractWorkSteps(message, true, locale),
-          awaitingApproval: false,
-          hasTextPart: hasAssistantTextPart(message),
-          locale,
-        });
-        const next = nextPhaseAnnouncement(state, 1, phase);
-        state = next.state;
-        if (next.announcement) spoken.push(next.announcement);
-      };
-
-      emit(null);
-      for (let i = 0; i < 25; i++) {
-        emit({
-          id: "a1",
-          role: "assistant",
-          parts: [{ type: "reasoning", text: "r".repeat(i + 1) }],
-        });
-      }
-
-      for (let i = 0; i < 20; i++) {
-        emit({
-          id: "a1",
-          role: "assistant",
-          parts: [
-            {
-              type: "dynamic-tool",
-              toolCallId: "t1",
-              toolName: "portfolio_overview",
-              state: i < 10 ? "input-streaming" : "input-available",
-              input: { partial: i },
-            },
-          ],
-        });
-      }
-
-      let refText = "";
-      for (let i = 0; i < 40; i++) {
-        refText += "x";
-        emit({
-          id: "a1",
-          role: "assistant",
-          parts: [
-            {
-              type: "dynamic-tool",
-              toolCallId: "t1",
-              toolName: "portfolio_overview",
-              state: "output-available",
-              input: {},
-              output: { status: "ok", evidence_id: "ev_1" },
-            },
-            { type: "text", text: refText },
-          ],
-        });
-      }
-
-      spoken.push(turnAnnouncementText({ kind: "completed" }, t));
-
-      expect(spoken).toEqual(
-        locale === "zh"
-          ? ["思考中…", "读取账户记录…", "核对来源…", "回复已就绪。"]
-          : ["Thinking…", "Reading account records…", "Verifying sources…", "Response ready."],
-      );
-      expect(spoken).toHaveLength(4);
-    }
-  });
-
-  it("announces each distinct tool step once and emits a single stopped announcement on cancel", () => {
-    const spoken: string[] = [];
-    let state: AnnouncedPhaseState = null;
-
-    const pushPhase = (message: UIMessage | null) => {
-      const phase = resolveTurnPhase({
-        streaming: true,
-        steps: extractWorkSteps(message, true, "zh"),
-        awaitingApproval: false,
-        hasTextPart: hasAssistantTextPart(message),
-        locale: "zh",
-      });
-      const next = nextPhaseAnnouncement(state, 2, phase);
-      state = next.state;
-      if (next.announcement) spoken.push(next.announcement);
-    };
-
-    pushPhase(null);
-    pushPhase({
-      id: "a2",
-      role: "assistant",
-      parts: [
-        {
-          type: "dynamic-tool",
-          toolCallId: "s1",
-          toolName: "portfolio_overview",
-          state: "input-available",
-          input: {},
-        },
-      ],
-    });
-    pushPhase({
-      id: "a2",
-      role: "assistant",
-      parts: [
-        {
-          type: "dynamic-tool",
-          toolCallId: "s1",
-          toolName: "portfolio_overview",
-          state: "output-available",
-          input: {},
-          output: { status: "ok", evidence_id: "ev_1" },
-        },
-        {
-          type: "dynamic-tool",
-          toolCallId: "s2",
-          toolName: "period_performance",
-          state: "input-available",
-          input: {},
-        },
-      ],
-    });
-    spoken.push(turnAnnouncementText({ kind: "stopped" }, zh));
-
-    expect(spoken).toEqual(["思考中…", "读取账户记录…", "核对区间收益…", "已停止生成。"]);
-  });
-});
+type FakeRect = {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  width: number;
+  height: number;
+};
 
 function installSyntheticDom() {
   type Listener = (event: unknown) => void;
@@ -362,8 +312,15 @@ function installSyntheticDom() {
     disabled: boolean;
     hidden: boolean;
     isConnected: boolean;
+    scrollTop: number;
+    scrollHeight: number;
+    clientHeight: number;
+    layoutTop: number;
+    layoutHeight: number;
+    layoutWidth: number;
     attributes: Map<string, string>;
     listeners: Map<string, Set<Listener>>;
+    onChildMutation?: (node: FakeNode) => void;
     getAttribute: (name: string) => string | null;
     setAttribute: (name: string, value: string) => void;
     setAttributeNS: (_ns: string | null, name: string, value: string) => void;
@@ -383,7 +340,9 @@ function installSyntheticDom() {
     insertBefore: <T extends FakeNode>(child: T, ref: FakeNode | null) => T;
     matches: (selector: string) => boolean;
     closest: (selector: string) => FakeNode | null;
+    querySelectorAll: (selector: string) => FakeNode[];
     getClientRects: () => Array<{ width: number; height: number }>;
+    getBoundingClientRect: () => FakeRect;
     focus: () => void;
   };
   type FakeDoc = {
@@ -417,6 +376,19 @@ function installSyntheticDom() {
     for (const child of node.childNodes) updateConnection(child, connected);
   };
 
+  const readText = (node: FakeNode): string => {
+    if (node.nodeType === 3) return node.nodeValue ?? "";
+    return node.childNodes.map(readText).join("");
+  };
+
+  const notifyMutation = (node: FakeNode) => {
+    let cur: FakeNode | null = node;
+    while (cur) {
+      cur.onChildMutation?.(cur);
+      cur = cur.parentNode;
+    }
+  };
+
   const makeNode = (
     nodeType: number,
     nodeName: string,
@@ -447,6 +419,12 @@ function installSyntheticDom() {
       disabled: false,
       hidden: false,
       isConnected: false,
+      scrollTop: 0,
+      scrollHeight: 0,
+      clientHeight: 0,
+      layoutTop: 0,
+      layoutHeight: 24,
+      layoutWidth: 120,
       attributes: attrs,
       listeners,
       getAttribute: (name: string) => attrs.get(name) ?? null,
@@ -497,12 +475,14 @@ function installSyntheticDom() {
         child.parentNode = node;
         node.childNodes.push(child);
         updateConnection(child, node.isConnected);
+        notifyMutation(node);
         return child;
       },
       removeChild<T extends FakeNode>(child: T): T {
         node.childNodes = node.childNodes.filter(item => item !== child);
         child.parentNode = null;
         updateConnection(child, false);
+        notifyMutation(node);
         return child;
       },
       insertBefore<T extends FakeNode>(child: T, ref: FakeNode | null): T {
@@ -511,10 +491,17 @@ function installSyntheticDom() {
         if (idx === -1) node.childNodes.push(child);
         else node.childNodes.splice(idx, 0, child);
         updateConnection(child, node.isConnected);
+        notifyMutation(node);
         return child;
       },
       matches(selector: string) {
         if (selector === ":disabled") return node.disabled;
+        const attrMatch = /^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/.exec(selector);
+        if (attrMatch) {
+          const [, name, value] = attrMatch;
+          if (!attrs.has(name)) return false;
+          return value === undefined ? true : attrs.get(name) === value;
+        }
         return false;
       },
       closest(selector: string) {
@@ -530,14 +517,60 @@ function installSyntheticDom() {
         }
         return null;
       },
+      querySelectorAll(selector: string) {
+        const found: FakeNode[] = [];
+        const walk = (cur: FakeNode) => {
+          for (const child of cur.childNodes) {
+            if (child.nodeType === 1 && child.matches(selector)) found.push(child);
+            walk(child);
+          }
+        };
+        walk(node);
+        return found;
+      },
       getClientRects() {
-        return node.hidden || !node.isConnected ? [] : [{ width: 120, height: 24 }];
+        return node.hidden || !node.isConnected ? [] : [{ width: node.layoutWidth, height: node.layoutHeight }];
+      },
+      getBoundingClientRect(): FakeRect {
+        let scrollOffset = 0;
+        let cur = node.parentNode;
+        while (cur) {
+          scrollOffset += cur.scrollTop;
+          cur = cur.parentNode;
+        }
+        const top = node.layoutTop - scrollOffset;
+        return {
+          top,
+          bottom: top + node.layoutHeight,
+          left: 0,
+          right: node.layoutWidth,
+          width: node.layoutWidth,
+          height: node.layoutHeight,
+        };
       },
       focus() {
         if (node.ownerDocument) {
           node.ownerDocument.activeElement = node;
         }
       },
+    });
+
+    Object.defineProperty(node, "textContent", {
+      get() {
+        return readText(node);
+      },
+      set(value: string | null) {
+        node.childNodes = [];
+        if (value) {
+          const textNode = makeNode(3, "#text", ownerDocument);
+          textNode.nodeValue = String(value);
+          textNode.data = String(value);
+          textNode.parentNode = node;
+          node.childNodes.push(textNode);
+        }
+        notifyMutation(node);
+      },
+      configurable: true,
     });
     return node;
   };
@@ -574,6 +607,7 @@ function installSyntheticDom() {
   doc.activeElement = doc.body;
   const fakeWindow = {
     document: doc,
+    innerHeight: 600,
     HTMLElement: FakeHTMLElement,
     HTMLButtonElement: FakeHTMLButtonElement,
     HTMLTextAreaElement: FakeHTMLTextAreaElement,
@@ -593,10 +627,225 @@ function installSyntheticDom() {
   vi.stubGlobal("Node", FakeNodeBase);
   vi.stubGlobal("getComputedStyle", () => ({ visibility: "visible" }));
 
-  return { doc, makeNode };
+  return { doc, fakeWindow, makeNode };
 }
 
-describe("retry focus handoff", () => {
+describe("live region phase announcer", () => {
+  it("commits strictly once per phase key to the real role=status live region across tokens, concurrency changes, same-tool switches, and stop", async () => {
+    const { doc } = installSyntheticDom();
+
+    for (const locale of ["zh", "en"] as const) {
+      const t = locale === "zh" ? zh : en;
+      const host = doc.body.appendChild(doc.createElement("div"));
+      const root = createRoot(host as unknown as Element);
+
+      await act(async () => {
+        root.render(el(AssistantStatusAnnouncer, { signal: null }));
+      });
+
+      const liveRegion = host.querySelectorAll('[role="status"]')[0];
+      expect(liveRegion).toBeDefined();
+      expect(liveRegion.getAttribute("aria-atomic")).toBe("true");
+
+      const commits: string[] = [];
+      let lastCommittedChild: unknown = null;
+      const recordIfCommitted = () => {
+        const child = liveRegion.childNodes[0] ?? null;
+        if (child && child !== lastCommittedChild) {
+          lastCommittedChild = child;
+          commits.push(liveRegion.textContent ?? "");
+        }
+      };
+      liveRegion.onChildMutation = recordIfCommitted;
+
+      const pushSignal = async (signal: AnnouncementSignal | null) => {
+        await act(async () => {
+          root.render(el(AssistantStatusAnnouncer, { signal }));
+        });
+      };
+
+      const pushPhase = async (attemptId: number, message: UIMessage | null) => {
+        const phase = resolveTurnPhase({
+          streaming: true,
+          steps: extractWorkSteps(message, true, locale),
+          awaitingApproval: false,
+          hasFinalText: hasFinalAnswerText(message),
+          locale,
+        });
+        await pushSignal(phaseAnnouncementSignal(attemptId, phase));
+      };
+
+      await pushPhase(1, null);
+      for (let i = 0; i < 25; i++) {
+        await pushPhase(1, {
+          id: "a1",
+          role: "assistant",
+          parts: [{ type: "reasoning", text: "r".repeat(i + 1) }],
+        });
+      }
+
+      for (let i = 0; i < 15; i++) {
+        await pushPhase(1, {
+          id: "a1",
+          role: "assistant",
+          parts: [
+            { type: "step-start" },
+            {
+              type: "dynamic-tool",
+              toolCallId: "t1",
+              toolName: "portfolio_overview",
+              state: i < 8 ? "input-streaming" : "input-available",
+              input: { partial: i },
+            },
+          ],
+        });
+      }
+
+      await pushPhase(1, {
+        id: "a1",
+        role: "assistant",
+        parts: [
+          { type: "step-start" },
+          {
+            type: "dynamic-tool",
+            toolCallId: "t1",
+            toolName: "portfolio_overview",
+            state: "input-available",
+            input: {},
+          },
+          {
+            type: "dynamic-tool",
+            toolCallId: "t2",
+            toolName: "period_performance",
+            state: "input-available",
+            input: {},
+          },
+        ],
+      });
+
+      await pushPhase(1, {
+        id: "a1",
+        role: "assistant",
+        parts: [
+          { type: "step-start" },
+          {
+            type: "dynamic-tool",
+            toolCallId: "t1",
+            toolName: "portfolio_overview",
+            state: "input-available",
+            input: {},
+          },
+          {
+            type: "dynamic-tool",
+            toolCallId: "t2",
+            toolName: "period_performance",
+            state: "output-available",
+            input: {},
+            output: { status: "ok", evidence_id: "ev_2" },
+          },
+        ],
+      });
+
+      await pushPhase(1, {
+        id: "a1",
+        role: "assistant",
+        parts: [
+          { type: "step-start" },
+          {
+            type: "dynamic-tool",
+            toolCallId: "t1",
+            toolName: "portfolio_overview",
+            state: "output-error",
+            input: {},
+            errorText: "transient",
+          },
+        ],
+      });
+
+      await pushPhase(1, {
+        id: "a1",
+        role: "assistant",
+        parts: [
+          { type: "step-start" },
+          {
+            type: "dynamic-tool",
+            toolCallId: "t1",
+            toolName: "portfolio_overview",
+            state: "output-error",
+            input: {},
+            errorText: "transient",
+          },
+          { type: "step-start" },
+          {
+            type: "dynamic-tool",
+            toolCallId: "t3",
+            toolName: "portfolio_overview",
+            state: "input-available",
+            input: {},
+          },
+        ],
+      });
+
+      let refText = "";
+      for (let i = 0; i < 30; i++) {
+        refText += "x";
+        await pushPhase(1, {
+          id: "a1",
+          role: "assistant",
+          parts: [
+            { type: "step-start" },
+            {
+              type: "dynamic-tool",
+              toolCallId: "t3",
+              toolName: "portfolio_overview",
+              state: "output-available",
+              input: {},
+              output: { status: "ok", evidence_id: "ev_1" },
+            },
+            { type: "step-start" },
+            { type: "text", text: refText },
+          ],
+        });
+      }
+
+      await pushSignal({
+        attemptId: 1,
+        phaseKey: "terminal:completed",
+        text: turnAnnouncementText({ kind: "completed" }, t),
+      });
+
+      expect(commits).toEqual(
+        locale === "zh"
+          ? ["思考中…", "读取账户记录…", "读取账户记录…", "核对来源…", "回复已就绪。"]
+          : [
+              "Thinking…",
+              "Reading account records…",
+              "Reading account records…",
+              "Verifying sources…",
+              "Response ready.",
+            ],
+      );
+      expect(commits).toHaveLength(5);
+
+      await pushPhase(2, null);
+      await pushSignal({
+        attemptId: 2,
+        phaseKey: "terminal:stopped",
+        text: turnAnnouncementText({ kind: "stopped" }, t),
+      });
+      expect(commits.slice(5)).toEqual(
+        locale === "zh" ? ["思考中…", "已停止生成。"] : ["Thinking…", "Generation stopped."],
+      );
+
+      await act(async () => {
+        root.unmount();
+      });
+      doc.body.removeChild(host);
+    }
+  });
+});
+
+describe("retry focus handoff and reading anchor", () => {
   it("moves focus to the new live status row when Retry disappears and hands off to the composer on completion", async () => {
     const { doc } = installSyntheticDom();
     const container = doc.body.appendChild(doc.createElement("div"));
@@ -709,5 +958,86 @@ describe("retry focus handoff", () => {
     await act(async () => {
       fallbackRoot.unmount();
     });
+  });
+
+  it("scrolls an appended older-turn retry status into the transcript viewport before focusing, or falls back to the visible composer", () => {
+    const { doc } = installSyntheticDom();
+    const scroller = doc.body.appendChild(doc.createElement("div"));
+    scroller.layoutTop = 60;
+    scroller.layoutHeight = 240;
+    scroller.scrollTop = 0;
+
+    const appendedStatus = scroller.appendChild(doc.createElement("div"));
+    appendedStatus.tabIndex = -1;
+    appendedStatus.layoutTop = 680;
+    appendedStatus.layoutHeight = 24;
+
+    const composer = doc.body.appendChild(doc.createElement("textarea"));
+    composer.layoutTop = 320;
+    composer.layoutHeight = 40;
+
+    expect(
+      isControlVisibleInContainer(
+        appendedStatus as unknown as HTMLElement,
+        scroller as unknown as HTMLElement,
+      ),
+    ).toBe(false);
+
+    handoffRetryFocus(
+      appendedStatus as unknown as HTMLElement,
+      composer as unknown as HTMLElement,
+      scroller as unknown as HTMLElement,
+    );
+
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+    expect(
+      isControlVisibleInContainer(
+        appendedStatus as unknown as HTMLElement,
+        scroller as unknown as HTMLElement,
+      ),
+    ).toBe(true);
+    expect(doc.activeElement).toBe(appendedStatus);
+
+    const clippedStatus = doc.body.appendChild(doc.createElement("div"));
+    clippedStatus.tabIndex = -1;
+    clippedStatus.layoutTop = 900;
+    clippedStatus.layoutHeight = 24;
+
+    handoffRetryFocus(
+      clippedStatus as unknown as HTMLElement,
+      composer as unknown as HTMLElement,
+      scroller as unknown as HTMLElement,
+    );
+    expect(doc.activeElement).toBe(composer);
+  });
+
+  it("compensates scrollTop before paint when a turn above the reading anchor grows on settlement", () => {
+    const { doc } = installSyntheticDom();
+    const viewport = doc.body.appendChild(doc.createElement("div"));
+    viewport.layoutTop = 60;
+    viewport.layoutHeight = 300;
+    viewport.scrollTop = 250;
+
+    const turn1 = viewport.appendChild(doc.createElement("li"));
+    turn1.setAttribute("data-exchange-id", "u1");
+    turn1.layoutTop = 60;
+    turn1.layoutHeight = 200;
+
+    const turn2 = viewport.appendChild(doc.createElement("li"));
+    turn2.setAttribute("data-exchange-id", "u2");
+    turn2.layoutTop = 320;
+    turn2.layoutHeight = 200;
+
+    const beforeTop = turn2.getBoundingClientRect().top;
+    const anchor = captureReadingAnchor(viewport as unknown as HTMLElement, "u1");
+    expect(anchor?.node).toBe(turn2);
+
+    turn1.layoutHeight = 380;
+    turn2.layoutTop = 500;
+
+    const delta = restoreReadingAnchor(viewport as unknown as HTMLElement, anchor);
+    expect(delta).toBe(180);
+    expect(viewport.scrollTop).toBe(430);
+    expect(turn2.getBoundingClientRect().top).toBe(beforeTop);
   });
 });

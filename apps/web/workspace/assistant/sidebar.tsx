@@ -7,6 +7,7 @@ import { CopyButton } from "@/components/ui/copy-button";
 import { formatDateTime } from "@/ui/formatters";
 import type { components } from "@/lib/api-schema";
 import { useBreakpoint } from "@/lib/hooks";
+import { cn } from "@/lib/utils";
 import { WorkspaceAlertDialog } from "../overlay";
 import { AssistantRuntimeProvider, AuiConfig, ThreadPrimitive, Tools } from "@assistant-ui/react";
 import { useAISDKRuntime } from "@assistant-ui/react-ai-sdk";
@@ -26,22 +27,35 @@ import { Shimmer } from "@/components/ai-elements/shimmer";
 import { useLocale } from "@/components/locale-provider";
 import { ASSISTANT_NAME, conversationsErasedEvent } from "../assistant-settings";
 import { ApiError, api, number, object, readApi } from "../data";
-import { StatusMessage, useCopy } from "../foundation";
+import { useCopy } from "../foundation";
 import { isImeComposing } from "../shortcut-platform";
 import { CardTitle, EvidenceLink, ReadingLines } from "./cards";
 import { useAssistant, type RoleCard } from "./context";
-import { focusAssistantControl, handoffCompletedStatusFocus, handoffRetryFocus } from "./focus";
+import {
+  captureReadingAnchor,
+  focusAssistantControl,
+  handoffCompletedStatusFocus,
+  handoffRetryFocus,
+  restoreReadingAnchor,
+  type ReadingAnchorSnapshot,
+} from "./focus";
 import { replyText, verifiedInterruptedLines, verifiedLines } from "./chat-reply";
 import { citationPreview, readableDates, sourceLabel } from "./evidence";
 import { phoneRecordHref, useAssistantRecordNavigation } from "./citation";
 import Link from "../link";
+import { AssistantStatusAnnouncer } from "./status-announcer";
 import {
   extractTurnContext,
   formatTurnContext,
   resolveTurnTarget,
   type TurnContext,
 } from "./turn-context";
-import { hasAssistantTextPart, resolveTurnPhase } from "./turn-phase";
+import {
+  hasFinalAnswerText,
+  phaseAnnouncementSignal,
+  resolveTurnPhase,
+  type AnnouncementSignal,
+} from "./turn-phase";
 import {
   INITIAL_TURN_STORE,
   assistantMessageForUserTurn,
@@ -386,11 +400,13 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   }));
   const waitingApproval = useRef<AttemptState | null>(restoredApproval?.attempt ?? null);
   const restoredFromStopRef = useRef<{ text: string; userMessageId: string } | null>(null);
-  const [terminalAnnouncement, setTerminalAnnouncement] = useState("");
+  const [terminalAnnouncement, setTerminalAnnouncement] = useState<AnnouncementSignal | null>(null);
   const [completedAttempts, setCompletedAttempts] = useState<Record<string, number>>({});
   const [reservedHeights, setReservedHeights] = useState<Record<string, number>>({});
   const statusNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const turnArticleNodesRef = useRef<Map<string, HTMLElement>>(new Map());
+  const turnBodyNodesRef = useRef<Map<string, HTMLElement>>(new Map());
+  const pendingSettleAnchorRef = useRef<ReadingAnchorSnapshot | null>(null);
   const pendingRetryFocusRef = useRef<string | null>(null);
   const focusedStatusTurnRef = useRef<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -399,6 +415,24 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   const [seen, setSeen] = useState(initial.sequence);
   const [parkedDraft, setParkedDraft] = useState(initial.parkedDraft);
   const client = useQueryClient();
+
+  function preserveTurnBeforeSettle(turnId: string) {
+    const turnBody = turnBodyNodesRef.current.get(turnId);
+    const measuredHeight = turnBody
+      ? Math.ceil(turnBody.getBoundingClientRect().height || turnBody.offsetHeight)
+      : 0;
+    if (measuredHeight > 0) {
+      setReservedHeights(current => {
+        const nextHeight = Math.max(current[turnId] ?? 0, measuredHeight);
+        return current[turnId] === nextHeight ? current : { ...current, [turnId]: nextHeight };
+      });
+    }
+    pendingSettleAnchorRef.current = captureReadingAnchor(
+      scroller.current,
+      turnId,
+      turnArticleNodesRef.current.get(turnId),
+    );
+  }
 
   const setComposerNode = useCallback((node: HTMLTextAreaElement | null) => {
     textareaElement.current = node;
@@ -426,14 +460,9 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         waitingApproval.current = attempt;
         return;
       }
+      preserveTurnBeforeSettle(attempt.userMessageId);
       const duration = attemptDuration(attempt);
       setElapsed(current => ({ ...current, [attempt.userMessageId]: duration }));
-      setReservedHeights(current => {
-        if (!(attempt.userMessageId in current)) return current;
-        const next = { ...current };
-        delete next[attempt.userMessageId];
-        return next;
-      });
       const settled = settleTurnAttempt(turnStoreRef.current, {
         attemptId: attempt.id,
         assistantMessage,
@@ -455,7 +484,11 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         void client.invalidateQueries({ queryKey: ["assistant-conversations"] });
       }
       if (settled.announcement && ready) {
-        setTerminalAnnouncement(turnAnnouncementText(settled.announcement, t));
+        setTerminalAnnouncement({
+          attemptId: attempt.id,
+          phaseKey: `terminal:${settled.announcement.kind}`,
+          text: turnAnnouncementText(settled.announcement, t),
+        });
       }
     },
   });
@@ -466,6 +499,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   const settling = status === "submitted" || status === "streaming";
   const busy = Boolean(turnStore.active) || awaitingApproval;
   const streamBusy = busy || settling;
+  const activeAttemptId = turnStore.active?.attemptId ?? null;
   const activeUserMessageId = turnStore.active?.userMessageId ?? null;
   const activeAssistant = activeUserMessageId ? assistantMessageForUserTurn(messages, activeUserMessageId) : null;
   const activeSteps = useMemo(
@@ -479,13 +513,15 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
             streaming: true,
             steps: activeSteps,
             awaitingApproval: needsApproval(activeAssistant),
-            hasTextPart: hasAssistantTextPart(activeAssistant),
+            hasFinalText: hasFinalAnswerText(activeAssistant),
             locale,
           })
         : null,
     [activeAssistant, activeSteps, activeUserMessageId, locale],
   );
-  const announcement = ready && activeTurnPhase ? activeTurnPhase.announcement : terminalAnnouncement;
+  const liveAnnouncementSignal = ready
+    ? (phaseAnnouncementSignal(activeAttemptId, activeTurnPhase) ?? terminalAnnouncement)
+    : null;
   useEffect(() => () => {
     transport.stopAttempt();
     transport.finishAttempt();
@@ -493,17 +529,31 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   }, [stop, transport]);
   useEffect(() => { if (!ready) void stop(); }, [ready, stop]);
   useLayoutEffect(() => {
+    if (pendingSettleAnchorRef.current) {
+      restoreReadingAnchor(scroller.current, pendingSettleAnchorRef.current);
+      pendingSettleAnchorRef.current = null;
+    }
     if (pendingRetryFocusRef.current) {
       const targetId = pendingRetryFocusRef.current;
-      pendingRetryFocusRef.current = null;
-      handoffRetryFocus(statusNodesRef.current.get(targetId), textareaElement.current);
+      const statusNode = statusNodesRef.current.get(targetId);
+      if (statusNode) {
+        pendingRetryFocusRef.current = null;
+        handoffRetryFocus(statusNode, textareaElement.current, scroller.current);
+        return;
+      }
+      if (turnStore.active?.userMessageId !== targetId) {
+        pendingRetryFocusRef.current = null;
+        focusAssistantControl(textareaElement.current);
+        return;
+      }
+      focusAssistantControl(textareaElement.current);
       return;
     }
     if (focusedStatusTurnRef.current && turnStore.active?.userMessageId !== focusedStatusTurnRef.current) {
       focusedStatusTurnRef.current = null;
       handoffCompletedStatusFocus(true, textareaElement.current);
     }
-  }, [turnStore.active, messages.length]);
+  }, [turnStore, messages.length]);
   useEffect(() => {
     if (open && wasHistory.current.history && !history && wasHistory.current.sequence === handoff?.sequence) {
       if (!focusAssistantControl(historyButton.current)) {
@@ -678,14 +728,9 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     const attempt = transport.stopAttempt() ?? waitingApproval.current;
     if (!attempt) return;
     waitingApproval.current = null;
+    preserveTurnBeforeSettle(attempt.userMessageId);
     const duration = attemptDuration(attempt);
     setElapsed(current => ({ ...current, [attempt.userMessageId]: duration }));
-    setReservedHeights(current => {
-      if (!(attempt.userMessageId in current)) return current;
-      const next = { ...current };
-      delete next[attempt.userMessageId];
-      return next;
-    });
     const active = turnStoreRef.current.active;
     if (active) {
       const currentAssistant = assistantMessageForUserTurn(messages, active.userMessageId);
@@ -694,7 +739,11 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       turnStoreRef.current = stopped.store;
       setTurnStore(stopped.store);
       if (stopped.announcement) {
-        setTerminalAnnouncement(turnAnnouncementText(stopped.announcement, t));
+        setTerminalAnnouncement({
+          attemptId: active.attemptId,
+          phaseKey: "terminal:stopped",
+          text: turnAnnouncementText(stopped.announcement, t),
+        });
       }
       if (currentRecord && shouldRestoreDraftOnStop(draft, draftRevision.current !== attempt.draftRevision)) {
         setDraft(currentRecord.prompt);
@@ -720,10 +769,23 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     const replaceUserMessageId = !useCurrentData && (record.status === "completed" || lastUser?.id === record.userMessageId)
       ? record.userMessageId : undefined;
     if (replaceUserMessageId) {
-      const measuredHeight = turnArticleNodesRef.current.get(replaceUserMessageId)?.offsetHeight;
-      if (measuredHeight && measuredHeight > 0) {
-        setReservedHeights(current => ({ ...current, [replaceUserMessageId]: measuredHeight }));
+      const measuredNode =
+        turnBodyNodesRef.current.get(replaceUserMessageId) ??
+        turnArticleNodesRef.current.get(replaceUserMessageId);
+      const measuredHeight = measuredNode
+        ? Math.ceil(measuredNode.getBoundingClientRect().height || measuredNode.offsetHeight)
+        : 0;
+      if (measuredHeight > 0) {
+        setReservedHeights(current => ({
+          ...current,
+          [replaceUserMessageId]: Math.max(current[replaceUserMessageId] ?? 0, measuredHeight),
+        }));
       }
+      pendingSettleAnchorRef.current = captureReadingAnchor(
+        scroller.current,
+        replaceUserMessageId,
+        turnArticleNodesRef.current.get(replaceUserMessageId),
+      );
     }
     if (record.status === "completed" && !useCurrentData) fork(record.userMessageId);
     const launchedId = launchAttempt({
@@ -760,7 +822,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     </div>
     <ThreadPrimitive.ViewportProvider>
     <ThreadPrimitive.Viewport className={assistantTranscriptClass} ref={scroller} role="region" tabIndex={0}
-      scrollToBottomOnRunStart={false} aria-label={t("对话", "Conversation")}>
+      autoScroll={false} scrollToBottomOnRunStart={false} aria-label={t("对话", "Conversation")}>
       {!messages.length && <div className="mx-assistant-opening px-0 py-1 leading-[1.57]"><CardTitle card={card} />{card.status && <p role="status" className={noteClass}>{card.status}</p>}<ReadingLines card={card} />
         <div className={questionsClass}>{card.questions.map(q => <button className={questionButtonClass} tabIndex={0} key={q} disabled={sendingBlocked || readingPending} onClick={() => send(q, openingTarget)}>{q}</button>)}</div>
       </div>}
@@ -785,13 +847,16 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         const interrupted = record && isRetryableStatus(record.status) ? record.status : null;
         const streamingTurn = record?.status === "streaming";
         const effectiveAssistant = interrupted && !expiredApproval ? (record?.frozenAssistant ?? null) : (exchange.assistant ?? null);
-        const steps = extractWorkSteps(effectiveAssistant, Boolean(streamingTurn), locale, timeZone);
+        const workStepsSource = interrupted && !expiredApproval
+          ? (record?.workStepsMessage ?? record?.frozenAssistant ?? null)
+          : (exchange.assistant ?? null);
+        const steps = extractWorkSteps(workStepsSource, Boolean(streamingTurn), locale, timeZone);
         const stepStatusMap = new Map(steps.map(step => [step.id, step.status]));
         const turnPhase = resolveTurnPhase({
           streaming: Boolean(streamingTurn),
           steps,
           awaitingApproval: Boolean(streamingTurn && needsApproval(effectiveAssistant)),
-          hasTextPart: hasAssistantTextPart(effectiveAssistant),
+          hasFinalText: hasFinalAnswerText(effectiveAssistant),
           locale,
         });
         const turnId = exchange.user?.id ?? exchange.id;
@@ -814,7 +879,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
             <span>{branches.selected + 1}/{branches.versions.length + 1}</span>
             <Button size="icon" variant="ghost" tabIndex={0} disabled={streamBusy || !browsingBranch} onClick={() => chooseBranch(branches.selected + 1)} aria-label={t("下一分支", "Next branch")}><ChevronRight size={16} aria-hidden="true" /></Button>
           </div>;
-        return <li key={exchange.id}>
+        return <li key={exchange.id} data-exchange-id={turnId}>
           {exchange.user && (
             <article className="mx-assistant-turn mx-turn-user relative ms-auto flex w-fit max-w-[92%] flex-col items-end gap-[3px]" aria-label={t("你的消息", "Your message")}>
               <div className="mx-assistant-user-bubble max-w-full whitespace-pre-wrap rounded-[20px] border border-solid border-border bg-secondary px-3.5 py-mx-sm leading-[22px]">{exchange.user.parts.map((p, i) => p.type === "text" ? <p key={i}>{p.text}</p> : null)}</div>
@@ -832,109 +897,116 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
               className={assistantTurnClass}
               data-turn-status={record?.status}
             >
-              {streamingTurn && turnPhase ? (
-                <div
-                  className={assistantTurnBodyClass}
-                  style={reservedHeight ? { minHeight: reservedHeight } : undefined}
-                >
-                  <div
-                    ref={node => {
-                      if (node) statusNodesRef.current.set(turnId, node);
-                      else statusNodesRef.current.delete(turnId);
-                    }}
-                    tabIndex={-1}
-                    data-assistant-status=""
-                    data-turn-phase={turnPhase.kind}
-                    onFocus={() => { focusedStatusTurnRef.current = turnId; }}
-                    onBlur={event => { if (event.relatedTarget && focusedStatusTurnRef.current === turnId) focusedStatusTurnRef.current = null; }}
-                    className={assistantStatusClass}
-                  >
-                    {turnPhase.kind === "awaiting_approval" ? (
-                      <>
-                        <Circle size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-                        <span>{turnPhase.label}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Loader size={16} className="text-muted-foreground" />
-                        <Shimmer as="span">{turnPhase.label}</Shimmer>
-                      </>
-                    )}
-                  </div>
-                  {effectiveAssistant && steps.length > 0 && (
-                    <div className="mx-assistant-work text-[13px]/[inherit] text-muted-foreground">
-                      <ChatWorkSteps
-                        messageId={effectiveAssistant.id}
-                        durations={durations}
-                        stepStatuses={stepStatusMap}
-                        live
-                      />
-                    </div>
-                  )}
-                  <VerifiedLines lines={retained} />
-                </div>
-              ) : interrupted && record ? (
-                <>
-                  <p className="mx-assistant-turn-status text-[13px]/[inherit] text-muted-foreground">
-                    {turnStatusText(interrupted, record.errorCode, verified.length > 0, t)}
-                  </p>
-                  <WorkStepsDisclosure steps={steps} durations={durations} seconds={record ? elapsed[record.userMessageId] : undefined} />
-                  {verified.length > 0 && <VerifiedLines lines={verified} />}
-                  <div className={turnActionsClass}>
-                    {["assistant_snapshot_missing", "assistant_approval_expired"].includes(record.errorCode ?? "") ? (
-                      <button className={retryActionClass} type="button" tabIndex={0} disabled={streamBusy || !ready || pending}
-                        onClick={() => retryTurn(record, true, expiredApproval && !storedContext ? resolved : record)}>
-                        {t("按当前数据重试", "Retry with current data")}
-                      </button>
-                    ) : (
-                      <>
-                        <button className={retryActionClass} type="button" tabIndex={0} disabled={streamBusy || !ready || pending} onClick={() => retryTurn(record)}>
-                          {t("重试", "Retry")}
-                        </button>
-                        <button className={retryActionClass} type="button" tabIndex={0} disabled={streamBusy} onClick={() => editTurnPrompt(record)}>
-                          {t("编辑问题", "Edit prompt")}
-                        </button>
-                      </>
-                    )}
-                  </div>
-                  {branchPicker}
-                </>
-              ) : (
-                <>
-                  {expiredApproval && <p className={noteClass}>{turnStatusText("failed", "assistant_approval_expired", false, t)}</p>}
-                  <WorkStepsDisclosure steps={steps} durations={durations} seconds={record ? elapsed[record.userMessageId] : undefined}>
-                    {retainedRecord && effectiveAssistant ? <ChatWorkSteps messageId={effectiveAssistant.id} durations={durations} stepStatuses={stepStatusMap} /> : undefined}
-                  </WorkStepsDisclosure>
-                  {verified.length > 0 ? (
+              <div
+                ref={node => {
+                  if (node) turnBodyNodesRef.current.set(turnId, node);
+                  else turnBodyNodesRef.current.delete(turnId);
+                }}
+                data-turn-body=""
+                className={cn(assistantTurnBodyClass, streamingTurn && "min-h-18")}
+                style={reservedHeight ? { minHeight: reservedHeight } : undefined}
+              >
+                {streamingTurn && turnPhase ? (
+                  <>
                     <div
-                      key={completedAttemptId ?? "static"}
-                      className={assistantAnswerClass}
-                      data-answer-enter={completedAttemptId !== undefined ? "true" : undefined}
+                      ref={node => {
+                        if (node) statusNodesRef.current.set(turnId, node);
+                        else statusNodesRef.current.delete(turnId);
+                      }}
+                      tabIndex={-1}
+                      data-assistant-status=""
+                      data-turn-phase={turnPhase.kind}
+                      onFocus={() => { focusedStatusTurnRef.current = turnId; }}
+                      onBlur={event => { if (event.relatedTarget && focusedStatusTurnRef.current === turnId) focusedStatusTurnRef.current = null; }}
+                      className={assistantStatusClass}
                     >
-                      <VerifiedLines lines={verified} showRecord />
+                      {turnPhase.kind === "awaiting_approval" ? (
+                        <>
+                          <Circle size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                          <span>{turnPhase.label}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Loader size={16} className="text-muted-foreground" />
+                          <Shimmer as="span">{turnPhase.label}</Shimmer>
+                        </>
+                      )}
                     </div>
-                  ) : (
-                    <p className={noteClass}>{unverifiedNotice(t)}</p>
-                  )}
-                  <div className={turnActionsClass}>
-                    {verified.length > 0 && <CopyButton variant="ghost" size="icon" tabIndex={0} iconOnly
-                      label={t("复制回复", "Copy reply")} copiedLabel={t("已复制", "Copied")} failedLabel={t("无法复制回复", "Could not copy reply")}
-                      value={verified.map(line => replyText(line, locale, timeZone, t)).join("\n")} />}
-                    {record && <Button variant="ghost" size="icon" tabIndex={0} disabled={streamBusy || sendingBlocked || browsingBranch} onClick={() => retryTurn(record)} aria-label={t("重试", "Retry")}><RotateCw size={16} aria-hidden="true" /></Button>}
+                    {effectiveAssistant && steps.length > 0 && (
+                      <div className="mx-assistant-work text-[13px]/[inherit] text-muted-foreground">
+                        <ChatWorkSteps
+                          messageId={effectiveAssistant.id}
+                          durations={durations}
+                          stepStatuses={stepStatusMap}
+                          live
+                        />
+                      </div>
+                    )}
+                    <VerifiedLines lines={retained} />
+                  </>
+                ) : interrupted && record ? (
+                  <>
+                    <p className="mx-assistant-turn-status text-[13px]/[inherit] text-muted-foreground">
+                      {turnStatusText(interrupted, record.errorCode, verified.length > 0, t)}
+                    </p>
+                    <WorkStepsDisclosure steps={steps} durations={durations} seconds={record ? elapsed[record.userMessageId] : undefined} />
+                    {verified.length > 0 && <VerifiedLines lines={verified} />}
+                    <div className={turnActionsClass}>
+                      {["assistant_snapshot_missing", "assistant_approval_expired"].includes(record.errorCode ?? "") ? (
+                        <button className={retryActionClass} type="button" tabIndex={0} disabled={streamBusy || !ready || pending}
+                          onClick={() => retryTurn(record, true, expiredApproval && !storedContext ? resolved : record)}>
+                          {t("按当前数据重试", "Retry with current data")}
+                        </button>
+                      ) : (
+                        <>
+                          <button className={retryActionClass} type="button" tabIndex={0} disabled={streamBusy || !ready || pending} onClick={() => retryTurn(record)}>
+                            {t("重试", "Retry")}
+                          </button>
+                          <button className={retryActionClass} type="button" tabIndex={0} disabled={streamBusy} onClick={() => editTurnPrompt(record)}>
+                            {t("编辑问题", "Edit prompt")}
+                          </button>
+                        </>
+                      )}
+                    </div>
                     {branchPicker}
-                    {verified[0]?.evidence && (() => {
-                      const href = citationPreview(verified[0].evidence, locale, timeZone)?.href;
-                      if (!href?.startsWith("/")) return null;
-                      const target = phone ? phoneRecordHref(href) : href;
-                      return <Link className="mx-assistant-show-on-page ms-auto inline-flex min-h-[40px] items-center px-2 py-0 text-[13px]/[inherit] text-muted-foreground hover:text-foreground hover:underline hover:underline-offset-[0.18em] pointer-coarse:min-h-[44px]" href={target}
-                        onNavigate={() => openRecord(target)}>{t("在页面上显示", "Show on page")}</Link>;
-                    })()}
-                  </div>
-                  {verified.length > 0 && exchange === exchanges.at(-1) && <div className={questionsClass}>
-                    {followUps.map(question => <button className={questionButtonClass} type="button" tabIndex={0} key={question} disabled={streamBusy || sendingBlocked || browsingBranch} onClick={() => send(question, record ?? resolved)}>{question}</button>)}
-                  </div>}
-                </>
-              )}
+                  </>
+                ) : (
+                  <>
+                    {expiredApproval && <p className={noteClass}>{turnStatusText("failed", "assistant_approval_expired", false, t)}</p>}
+                    <WorkStepsDisclosure steps={steps} durations={durations} seconds={record ? elapsed[record.userMessageId] : undefined}>
+                      {retainedRecord && effectiveAssistant ? <ChatWorkSteps messageId={effectiveAssistant.id} durations={durations} stepStatuses={stepStatusMap} /> : undefined}
+                    </WorkStepsDisclosure>
+                    {verified.length > 0 ? (
+                      <div
+                        key={completedAttemptId ?? "static"}
+                        className={assistantAnswerClass}
+                        data-answer-enter={completedAttemptId !== undefined ? "true" : undefined}
+                      >
+                        <VerifiedLines lines={verified} showRecord />
+                      </div>
+                    ) : (
+                      <p className={noteClass}>{unverifiedNotice(t)}</p>
+                    )}
+                    <div className={turnActionsClass}>
+                      {verified.length > 0 && <CopyButton variant="ghost" size="icon" tabIndex={0} iconOnly
+                        label={t("复制回复", "Copy reply")} copiedLabel={t("已复制", "Copied")} failedLabel={t("无法复制回复", "Could not copy reply")}
+                        value={verified.map(line => replyText(line, locale, timeZone, t)).join("\n")} />}
+                      {record && <Button variant="ghost" size="icon" tabIndex={0} disabled={streamBusy || sendingBlocked || browsingBranch} onClick={() => retryTurn(record)} aria-label={t("重试", "Retry")}><RotateCw size={16} aria-hidden="true" /></Button>}
+                      {branchPicker}
+                      {verified[0]?.evidence && (() => {
+                        const href = citationPreview(verified[0].evidence, locale, timeZone)?.href;
+                        if (!href?.startsWith("/")) return null;
+                        const target = phone ? phoneRecordHref(href) : href;
+                        return <Link className="mx-assistant-show-on-page ms-auto inline-flex min-h-[40px] items-center px-2 py-0 text-[13px]/[inherit] text-muted-foreground hover:text-foreground hover:underline hover:underline-offset-[0.18em] pointer-coarse:min-h-[44px]" href={target}
+                          onNavigate={() => openRecord(target)}>{t("在页面上显示", "Show on page")}</Link>;
+                      })()}
+                    </div>
+                    {verified.length > 0 && exchange === exchanges.at(-1) && <div className={questionsClass}>
+                      {followUps.map(question => <button className={questionButtonClass} type="button" tabIndex={0} key={question} disabled={streamBusy || sendingBlocked || browsingBranch} onClick={() => send(question, record ?? resolved)}>{question}</button>)}
+                    </div>}
+                  </>
+                )}
+              </div>
             </article>
           )}
         </li>;
@@ -944,7 +1016,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       <ArrowDown size={16} aria-hidden="true" />{t("跳到最新消息", "Jump to latest")}
     </ThreadPrimitive.ScrollToBottom>
     </ThreadPrimitive.ViewportProvider>
-    <span data-assistant-announcement><StatusMessage message={announcement} /></span>
+    <AssistantStatusAnnouncer signal={liveAnnouncementSignal} />
     <form className="mx-assistant-composer relative mx-[17px] mb-[18px] mt-0 grid flex-none gap-1 rounded-(--radius-popover) border border-solid border-border-strong bg-card px-mx-sm py-2 dock-viewport:mx-mx-sm dock-viewport:mb-mx-sm" onSubmit={event => {
       event.preventDefault();
       if ((event.nativeEvent as SubmitEvent).submitter?.hasAttribute("data-assistant-stop")) return;
