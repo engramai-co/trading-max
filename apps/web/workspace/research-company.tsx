@@ -32,6 +32,7 @@ import {
 } from "./research-display";
 import { useRouteState } from "./route-state";
 import { SelectPicker } from "./picker";
+import { leaveFullChartParams } from "./research-price-settings";
 
 export { AnalystView } from "./research-analyst";
 export { CompanyOverview } from "./research-overview";
@@ -64,14 +65,13 @@ export function TechnicalView({ data, embedded = false }: { data: ResearchLensSn
   );
   const showAverage = (key: string) =>
     update({
+      ...leaveFullChartParams(),
       technicalView: null,
       priceRange: "1Y",
       interval: "1d",
       chart: null,
       ma: "on",
       highlightMa: key,
-      priceScale: null,
-      benchmark: null,
     });
   return (
     <Panel

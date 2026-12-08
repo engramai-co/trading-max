@@ -13,7 +13,7 @@ Organises real public provider data into independent per-ticker lenses separate 
 
 ## Charts and presentation rules
 
-- **Intervals (`research-price-settings.ts`):** compact auto-intervals are `15m` (`1D`/`5D`), `1d` (`1M`–`2Y`/`YTD`), `1wk` (`ALL`). Full chart adds `6M`/`2Y`; `15m` restricts to `1D`/`5D`/`1M`, `60m` excludes `2Y`/`ALL`, `1wk` excludes `1D`/`5D`. Compact chart defaults to 20/50-bar SMAs (adds 200 when `highlightMa=sma200` or URL `maPeriods` is set). *(Known limitation: exiting Full chart resets `interval` and hides `rsi`/`macd`, while `benchmark`, `priceScale` and `maPeriods` URL params currently remain active.)*
+- **Intervals (`research-price-settings.ts`):** compact auto-intervals are `15m` (`1D`/`5D`), `1d` (`1M`–`2Y`/`YTD`), `1wk` (`ALL`). Full chart adds `6M`/`2Y`; `15m` restricts to `1D`/`5D`/`1M`, `60m` excludes `2Y`/`ALL`, `1wk` excludes `1D`/`5D`. Compact chart defaults to 20/50-bar SMAs (adds 200 when `highlightMa=sma200` or URL `maPeriods` is set). Leaving the full chart, opening an earnings event from it, or jumping to a moving average from Technical data clears the full-chart-only `benchmark`, `priceScale`, `maPeriods`, `rsi` and `macd` params; the SMA switch and highlight stay.
 - **Price & technicals sections:** URL-addressable IDs `price`, `data` (UI title **Technical diagnosis**) and `seasonality`. Dividend history slices the last `120` rows in `disclosures.py` (`hasEarlierRecords` marks truncation). Full-chart benchmark overlay supports `SPY`, `QQQ` and `VT`.
 - Saved valuation model `reason` defaults to `""`. Research-list pin renders in `UniverseHeading` on wide viewports only.
 

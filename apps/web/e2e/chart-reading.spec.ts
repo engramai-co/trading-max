@@ -245,6 +245,18 @@ test.describe("primary chart reading", () => {
     await expect(overview.getByRole("group", { name: /Three months of closing prices/ })).toHaveAttribute("data-tm-chart-ready", "true");
   });
 
+  test("leaving the full chart drops the settings only the full chart can change", async ({ page }) => {
+    await mockPrices(page);
+    await page.goto("/research?ticker=AAPL&view=technical&chart=full&ma=on&benchmark=QQQ&priceScale=log&maPeriods=200&rsi=on&macd=on");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.locator("[data-tm-chart-ready]")).toBeVisible();
+    await dialog.getByRole("button", { name: "Exit fullscreen", exact: true }).click();
+    await expect(dialog).not.toBeVisible();
+    const params = new URL(page.url()).searchParams;
+    expect(["benchmark", "priceScale", "maPeriods", "rsi", "macd", "chart"].filter((key) => params.has(key))).toEqual([]);
+    expect(params.get("ma")).toBe("on");
+  });
+
   test("the index 1D caption says five minutes and empty slots are skipped", async ({ page }) => {
     await page.route("**/api/backend/indices/sp-500/history?**", (route) => route.fulfill({ json: {
       state: "available", range: "1D", index: { scope: "us", source: "Synthetic index" }, asOf: "2026-10-30T13:40:00Z", currency: "USD",
