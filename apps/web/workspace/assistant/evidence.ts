@@ -184,7 +184,7 @@ function recordHref(ref: Evidence): string | null {
         if (a[key]) params.set(key,a[key]);
       }
       if (a.date) params.set("eventDate",a.date);
-      if (ref.tool === "research_headline" && !a.field) params.set("field","/data/title");
+      if (ref.tool === "research_headline" && ref.source === "publisher" && !a.field) params.set("field","/data/title");
       if (a.ticker) params.set("ticker",a.ticker);
     }
     if (a.index || a.index_id) {
@@ -432,7 +432,9 @@ function canReopen(href: string) {
     }
     case "/research": return snapshot && (tool === "company_profile"
       ? params.has("evidenceId") && /^(0|[1-9]\d?)$/.test(params.get("sentence") ?? "") && /^[0-9a-f]{8}$/.test(params.get("sentenceId") ?? "")
-      : params.has("evidenceId") ||
+      : tool === "research_headline"
+        ? params.has("evidenceId") && params.get("field") === "/data/title"
+        : params.has("evidenceId") ||
       ((Boolean(citedEventKind(params.get("event"))) || ["actions", "events"].includes(params.get("analystView") ?? "")) &&
         (params.has("eventId") || params.has("calendarEventId"))));
     case "/health": return tool === "update_issue" && params.has("job");

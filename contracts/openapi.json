@@ -9171,6 +9171,20 @@
             ],
             "title": "Error Code"
           },
+          "failed_sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Sources"
+          },
           "issues": {
             "items": {
               "type": "string"
@@ -19910,6 +19924,20 @@
               }
             ],
             "title": "Error Code"
+          },
+          "failed_sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Sources"
           },
           "issues": {
             "items": {

@@ -4625,6 +4625,8 @@ export interface components {
             error_category?: ("empty" | "unsupported" | "expired" | "integrity" | "timeout") | null;
             /** Error Code */
             error_code?: string | null;
+            /** Failed Sources */
+            failed_sources?: string[] | null;
             /** Issues */
             issues: string[];
             /** Reason Code */
@@ -8000,6 +8002,8 @@ export interface components {
             error_category?: ("empty" | "unsupported" | "expired" | "integrity" | "timeout") | null;
             /** Error Code */
             error_code?: string | null;
+            /** Failed Sources */
+            failed_sources?: string[] | null;
             /** Issues */
             issues: string[];
             /** Reason Code */

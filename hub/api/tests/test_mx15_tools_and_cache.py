@@ -8,6 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -41,10 +42,11 @@ from trading_max_api.index_models import IndexHistory, IndexIdentity, IndexPoint
 from trading_max_api.research import ResearchLedger
 from trading_max_api.research_listing import PinnedListing
 from trading_max_api.routes.assistant import router as assistant_router
+from trading_max_api.routes.research import router as research_router
 from trading_max_api.watchlist import WatchlistStore
 
 from tools.assistant_eval_fixture import _page_sources
-from tools.assistant_fixture import AS_OF
+from tools.assistant_fixture import AS_OF, DATES
 from tools.assistant_fixture import publication as publish_fixture
 
 
@@ -1717,3 +1719,220 @@ def test_switching_index_or_ticker_clears_stale_chart_defaults_and_preserves_exp
         assert res["status"] == "ok"
         assert res["data"]["ticker"] == "QQQ"
         assert res["data"]["close"] == 520.0
+
+
+def test_research_headline_citation_resolution_returns_404_for_empty_error_and_200_for_published_story(
+    tmp_path,
+):
+    store = ArtifactStore(tmp_path)
+    story = {
+        "id": "article",
+        "title": "Issuer publishes outlook",
+        "publisher": "Example Wire",
+        "date": DATES[2],
+        "url": "https://example.invalid/outlook",
+    }
+    publish_fixture(
+        store,
+        extra_artifacts={
+            NEWS_KEY: {"securities": {"TEST": {"items": [story]}}},
+        },
+    )
+    ledger = ResearchLedger(store, WatchlistStore(tmp_path))
+    factory = AssistantDepsFactory(
+        store,
+        bind_price_series=ledger.bind_price_series,
+        observed_prices=ledger.observed_prices,
+        listing_markers=ledger.trade_markers,
+        index_history=lambda _index, _series: None,
+    )
+    deps = factory.for_run("research")
+    series = ledger.price_series("TEST", deps.manifest, limit=2000)
+    assert series.published_series_id is not None
+
+    expired_res = research_tools.research_headline(
+        _ctx(deps),
+        research_tools.HeadlineArgs(
+            ticker="INDEX",
+            date=DATES[2],
+            reference=story["id"],
+            index_id="sp500",
+            published_series_id="0123456789abcdef0123",
+            start=DATES[0],
+            end=DATES[-1],
+        ),
+    )
+    assert expired_res["status"] == "unavailable"
+    assert expired_res["data"] is None
+    assert expired_res["quality"]["error_category"] == "expired"
+    assert expired_res["quality"]["error_code"] == "tool_selection_expired"
+
+    published_res = research_tools.research_headline(
+        _ctx(deps),
+        research_tools.HeadlineArgs(
+            ticker="TEST",
+            date=DATES[2],
+            reference=story["id"],
+            published_series_id=series.published_series_id,
+            start=DATES[0],
+            end=DATES[-1],
+        ),
+    )
+    assert published_res["status"] == "ok"
+    assert published_res["data"]["title"] == story["title"]
+
+    app = FastAPI()
+    app.include_router(research_router)
+    app.state.store = store
+    app.state.research = ledger
+    app.state.assistant = SimpleNamespace(deps_for_run=factory.for_run)
+    with TestClient(app) as client:
+        error_resp = client.get(
+            "/v1/research/INDEX/citation",
+            params={
+                "tool": "research_headline",
+                "snapshotId": expired_res["snapshot_id"],
+                "evidenceId": expired_res["evidence_id"],
+                "series": "0123456789abcdef0123",
+                "index": "sp500",
+                "date": DATES[2],
+                "start": DATES[0],
+                "end": DATES[-1],
+                "reference": story["id"],
+            },
+        )
+        assert error_resp.status_code == 404
+        assert error_resp.json()["detail"] == "cited-research-unavailable"
+
+        ok_resp = client.get(
+            "/v1/research/TEST/citation",
+            params={
+                "tool": "research_headline",
+                "snapshotId": published_res["snapshot_id"],
+                "evidenceId": published_res["evidence_id"],
+                "series": series.published_series_id,
+                "date": DATES[2],
+                "start": DATES[0],
+                "end": DATES[-1],
+                "reference": story["id"],
+            },
+        )
+        assert ok_resp.status_code == 200
+        body = ok_resp.json()
+        assert body["output"]["evidence_id"] == published_res["evidence_id"]
+        assert body["output"]["data"]["title"] == story["title"]
+
+
+@pytest.mark.parametrize("exc_cls", [ArtifactIntegrityError, SnapshotIntegrityError])
+def test_partial_source_integrity_failure_preserves_trusted_data_and_reports_failed_source(
+    tmp_path, exc_cls
+):
+    store = ArtifactStore(tmp_path / exc_cls.__name__)
+    fundamentals = {
+        "rows": [
+            {
+                "ticker": "TEST",
+                "mic": "XNYS",
+                "name": "Synthetic Test Corp",
+                "sector": "Technology",
+                "metrics": {"trailingPE": 18.5, "currency": "USD"},
+            }
+        ]
+    }
+    financials = {
+        "rows": [
+            {
+                "ticker": "TEST",
+                "mic": "XNYS",
+                "financials": {"revenue": 500},
+                "trailingPeHistory": [{"date": "2026-01-31", "value": 18.5}],
+            }
+        ]
+    }
+    technical = {
+        "as_of": "2026-02-03",
+        "rows": [
+            {
+                "ticker": "TEST",
+                "mic": "XNYS",
+                "currency": "USD",
+                "price": 100.0,
+                "as_of": "2026-02-03",
+            }
+        ],
+    }
+    stored = [
+        store.immutable_artifacts.put_json(key=tools.TECHNICAL, payload=technical),
+        store.immutable_artifacts.put_json(key=tools.FUNDAMENTALS, payload=fundamentals),
+        store.immutable_artifacts.put_json(key=tools.FINANCIALS, payload=financials),
+        store.immutable_artifacts.put_json(
+            key=tools.COVERAGE,
+            payload=build_coverage_payload(
+                {
+                    "technical": (technical, AS_OF),
+                    "fundamentals": (fundamentals, AS_OF),
+                    "financials": (financials, AS_OF),
+                }
+            ),
+            kind="research-coverage",
+            producer_version="research-coverage-v1",
+        ),
+    ]
+    store.publish_typed(scope="research", source="partial-integrity", artifacts=stored)
+
+    orig_read_json = store.read_json
+
+    def failing_financials(run_id: str, key: str) -> dict:
+        if key == tools.FINANCIALS:
+            raise exc_cls("corrupted financials payload")
+        return orig_read_json(run_id, key)
+
+    store.read_json = failing_financials
+
+    ledger = ResearchLedger(store, WatchlistStore(tmp_path / exc_cls.__name__))
+    deps = AssistantDepsFactory(
+        store,
+        bind_price_series=ledger.bind_price_series,
+        tool_profile="tuned",
+    ).for_run("research")
+    res = tools.read_research_lens(
+        _ctx(deps),
+        tools.ResearchArgs(ticker="TEST", lens="fundamentals"),
+    )
+    assert res["status"] == "partial"
+    by_path = {item["path"]: item["value"] for item in res["data"]["items"]}
+    assert by_path["/name"] == "Synthetic Test Corp"
+    assert by_path["/sector"] == "Technology"
+    assert "artifact_integrity_error" in res["quality"]["issues"]
+    assert res["quality"]["reason_code"] == "artifact_integrity_error"
+    assert res["quality"]["error_category"] == "integrity"
+    assert res["quality"]["error_code"] == "tool_data_integrity_error"
+    assert res["quality"]["failed_sources"] == ["financials"]
+
+    store.read_json = orig_read_json
+    clean_store = ArtifactStore(tmp_path / (exc_cls.__name__ + "_stale"))
+    stale_cov = build_coverage_payload({"fundamentals": (fundamentals, AS_OF)})
+    stale_cov["rows"][0]["datasets"]["fundamentals"]["state"] = "stale"
+    clean_store.publish_typed(
+        scope="research",
+        source="stale-partial",
+        artifacts=[
+            clean_store.immutable_artifacts.put_json(key=tools.FUNDAMENTALS, payload=fundamentals),
+            clean_store.immutable_artifacts.put_json(
+                key=tools.COVERAGE,
+                payload=stale_cov,
+                kind="research-coverage",
+                producer_version="research-coverage-v1",
+            ),
+        ],
+    )
+    stale_deps = AssistantDepsFactory(clean_store, tool_profile="tuned").for_run("research")
+    stale_res = tools.read_research_lens(
+        _ctx(stale_deps),
+        tools.ResearchArgs(ticker="TEST", lens="fundamentals"),
+    )
+    assert stale_res["status"] == "partial"
+    assert "retained_research_row" in stale_res["quality"]["issues"]
+    assert "error_category" not in stale_res["quality"]
+    assert "error_code" not in stale_res["quality"]
+    assert "failed_sources" not in stale_res["quality"]

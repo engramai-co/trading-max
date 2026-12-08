@@ -49,7 +49,7 @@ type ResearchChartWindowDetails = {
   start?: string;
   end?: string;
 };
-type ResearchChartWindow = {
+export type ResearchChartWindow = {
   identity: string;
   range: string;
   snapshotId?: string;
@@ -57,10 +57,33 @@ type ResearchChartWindow = {
   start?: string;
   end?: string;
 };
-type ResearchChartWindows = Partial<Record<ResearchChartLens, ResearchChartWindow>>;
+export type ResearchChartWindows = Partial<Record<ResearchChartLens, ResearchChartWindow>>;
 const LISTING_PATTERN = /^[A-Za-z0-9]{1,12}:[A-Za-z0-9^=._-]{1,32}$/;
 const SERIES_PATTERN = /^[0-9a-f]{20}$/;
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+export function mergeResearchChartWindow(
+  pageContext: PageTurnContext | null,
+  researchChartWindows: ResearchChartWindows,
+): PageTurnContext | null {
+  if (!pageContext || pageContext.page !== "research" || pageContext.observation) return pageContext;
+  const chartLens = pageContext.lens === "overview" || pageContext.lens === "technical" ? pageContext.lens : null;
+  if (!chartLens) return pageContext;
+  const chartWindow = researchChartWindows[chartLens];
+  const identity = pageContext.indexId || pageContext.ticker;
+  if (!chartWindow || !identity || chartWindow.identity !== identity) return pageContext;
+  if (!pageContext.snapshotId || !chartWindow.snapshotId || pageContext.snapshotId !== chartWindow.snapshotId) {
+    return pageContext;
+  }
+  return {
+    ...pageContext,
+    ...(chartWindow.range && !pageContext.range ? { range: chartWindow.range } : {}),
+    ...(chartWindow.publishedSeriesId && !pageContext.publishedSeriesId
+      ? { publishedSeriesId: chartWindow.publishedSeriesId } : {}),
+    ...(chartWindow.start && chartWindow.end && !pageContext.start && !pageContext.end
+      ? { start: chartWindow.start, end: chartWindow.end } : {}),
+  };
+}
 
 export type RoleCard = {
   role: string; title: string; object: string; questions: readonly string[]; reading?: Reading | null;
@@ -257,23 +280,10 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     setHandoff(previous => ({ card: {...card, origin}, draft, sequence: (previous?.sequence ?? 0) + 1, touch }));
     setOpen(true);
   }
-  const resolvedPageContext = useMemo<PageTurnContext | null>(() => {
-    if (!pageContext || pageContext.page !== "research") return pageContext;
-    const chartLens = pageContext.lens === "overview" || pageContext.lens === "technical" ? pageContext.lens : null;
-    if (!chartLens) return pageContext;
-    const chartWindow = researchChartWindows[chartLens];
-    const identity = pageContext.indexId || pageContext.ticker;
-    if (!chartWindow || !identity || chartWindow.identity !== identity) return pageContext;
-    return {
-      ...pageContext,
-      ...(chartWindow.range && !pageContext.range ? { range: chartWindow.range } : {}),
-      ...(chartWindow.snapshotId && !pageContext.snapshotId ? { snapshotId: chartWindow.snapshotId } : {}),
-      ...(chartWindow.publishedSeriesId && !pageContext.publishedSeriesId
-        ? { publishedSeriesId: chartWindow.publishedSeriesId } : {}),
-      ...(chartWindow.start && chartWindow.end && !pageContext.start && !pageContext.end
-        ? { start: chartWindow.start, end: chartWindow.end } : {}),
-    };
-  }, [pageContext, researchChartWindows]);
+  const resolvedPageContext = useMemo<PageTurnContext | null>(
+    () => mergeResearchChartWindow(pageContext, researchChartWindows),
+    [pageContext, researchChartWindows],
+  );
   return <Context.Provider value={{ open, ready, chatReady, suspended, consented: !waitingForConsent && optedIn === true && !consentDenied, retryStatus, pending: (waitingForConsent && !profile.isError) || profile.isPending || (checkStatus && (status.isPending || status.isFetching)), model: chatReady ? status.data?.complexModel ?? status.data?.model ?? null : null, code, toggle, close, closeForCitation, consumeCitationDismissal, pageCard, setPageCard, pageContext: resolvedPageContext, setPageContext, researchChartWindows, setResearchChartWindows, continueInSidebar, handoff }}>
     {children}
   </Context.Provider>;

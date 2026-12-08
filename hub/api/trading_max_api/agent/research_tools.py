@@ -446,6 +446,7 @@ def research_headline(ctx: Context, args: HeadlineArgs) -> dict:
                 issues=nested_quality.get("issues") or (),
                 reason=nested_quality.get("reason_code") or "headline_outside_selected_moment",
                 error_category=nested_quality.get("error_category"),
+                failed_sources=nested_quality.get("failed_sources") or (),
             )
             if isinstance(nested_sources, list) and nested_sources:
                 envelope["sources"] = nested_sources
@@ -462,7 +463,13 @@ def research_headline(ctx: Context, args: HeadlineArgs) -> dict:
         if not event:
             nested_issues = nested_quality.get("issues") or ()
             if "artifact_integrity_error" in nested_issues:
-                envelope = read.integrity("artifact_integrity_error")
+                envelope = read.result(
+                    "unavailable",
+                    reason="artifact_integrity_error",
+                    issues=("artifact_integrity_error",),
+                    error_category="integrity",
+                    failed_sources=nested_quality.get("failed_sources") or (),
+                )
                 if isinstance(nested_sources, list) and nested_sources:
                     envelope["sources"] = nested_sources
                 return envelope

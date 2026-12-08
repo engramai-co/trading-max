@@ -1,6 +1,6 @@
 import type { UIMessage } from "ai";
 import { describe, expect, it } from "vitest";
-import type { RoleCard } from "./context";
+import { mergeResearchChartWindow, type PageTurnContext, type ResearchChartWindows, type RoleCard } from "./context";
 import {
   extractTurnContext,
   formatTurnContext,
@@ -196,5 +196,139 @@ describe("per-turn assistant context resolution and formatting", () => {
       start: "2026-01-01",
       end: "2026-02-03",
     });
+  });
+
+  it("merges research chart bindings only when page and chart snapshotId match across both refresh orders", () => {
+    const seriesA = "aaaaaaaaaaaaaaaaaaaa";
+    const seriesB = "bbbbbbbbbbbbbbbbbbbb";
+    const pageA: PageTurnContext = {
+      page: "research",
+      ticker: "MSFT",
+      listing: "US:MSFT",
+      lens: "technical",
+      snapshotId: "snap-A",
+    };
+    const pageB: PageTurnContext = {
+      ...pageA,
+      snapshotId: "snap-B",
+    };
+    const chartA: ResearchChartWindows = {
+      technical: {
+        identity: "MSFT",
+        range: "3M",
+        snapshotId: "snap-A",
+        publishedSeriesId: seriesA,
+        start: "2025-11-01",
+        end: "2026-02-01",
+      },
+    };
+    const chartB: ResearchChartWindows = {
+      technical: {
+        identity: "MSFT",
+        range: "6M",
+        snapshotId: "snap-B",
+        publishedSeriesId: seriesB,
+        start: "2025-08-03",
+        end: "2026-02-03",
+      },
+    };
+
+    const steadyA = mergeResearchChartWindow(pageA, chartA);
+    expect(steadyA).toMatchObject({
+      snapshotId: "snap-A",
+      range: "3M",
+      publishedSeriesId: seriesA,
+      start: "2025-11-01",
+      end: "2026-02-01",
+    });
+
+    const pageUpdatedFirst = mergeResearchChartWindow(pageB, chartA);
+    expect(pageUpdatedFirst).toEqual(pageB);
+    expect(pageUpdatedFirst?.publishedSeriesId).toBeUndefined();
+    expect(pageUpdatedFirst?.start).toBeUndefined();
+    expect(pageUpdatedFirst?.end).toBeUndefined();
+    expect(pageUpdatedFirst?.range).toBeUndefined();
+    const resolvedPageFirst = resolveTurnTarget(null, "research", "", "Europe/London", pageUpdatedFirst);
+    expect(resolvedPageFirst.requestContext.snapshotId).toBe("snap-B");
+    expect(resolvedPageFirst.requestContext.publishedSeriesId).toBeUndefined();
+    expect(resolvedPageFirst.requestContext.start).toBeUndefined();
+    expect(resolvedPageFirst.requestContext.end).toBeUndefined();
+
+    const chartUpdatedFirst = mergeResearchChartWindow(pageA, chartB);
+    expect(chartUpdatedFirst).toEqual(pageA);
+    expect(chartUpdatedFirst?.publishedSeriesId).toBeUndefined();
+    expect(chartUpdatedFirst?.start).toBeUndefined();
+    expect(chartUpdatedFirst?.end).toBeUndefined();
+    expect(chartUpdatedFirst?.range).toBeUndefined();
+    const resolvedChartFirst = resolveTurnTarget(null, "research", "", "Europe/London", chartUpdatedFirst);
+    expect(resolvedChartFirst.requestContext.snapshotId).toBe("snap-A");
+    expect(resolvedChartFirst.requestContext.publishedSeriesId).toBeUndefined();
+    expect(resolvedChartFirst.requestContext.start).toBeUndefined();
+    expect(resolvedChartFirst.requestContext.end).toBeUndefined();
+
+    const settledB = mergeResearchChartWindow(pageB, chartB);
+    expect(settledB).toMatchObject({
+      snapshotId: "snap-B",
+      range: "6M",
+      publishedSeriesId: seriesB,
+      start: "2025-08-03",
+      end: "2026-02-03",
+    });
+
+    const missingPageSnapshot = mergeResearchChartWindow({ ...pageA, snapshotId: undefined }, chartA);
+    expect(missingPageSnapshot?.snapshotId).toBeUndefined();
+    expect(missingPageSnapshot?.publishedSeriesId).toBeUndefined();
+    expect(missingPageSnapshot?.start).toBeUndefined();
+    expect(missingPageSnapshot?.end).toBeUndefined();
+
+    const missingChartSnapshot = mergeResearchChartWindow(pageA, {
+      technical: { ...chartA.technical!, snapshotId: undefined },
+    });
+    expect(missingChartSnapshot).toEqual(pageA);
+    expect(missingChartSnapshot?.publishedSeriesId).toBeUndefined();
+
+    const indexPageA: PageTurnContext = {
+      page: "research",
+      indexId: "sp500",
+      ticker: "SPY",
+      lens: "overview",
+      snapshotId: "snap-A",
+    };
+    const indexPageB: PageTurnContext = { ...indexPageA, snapshotId: "snap-B" };
+    const indexChartA: ResearchChartWindows = {
+      overview: {
+        identity: "sp500",
+        range: "3M",
+        snapshotId: "snap-A",
+        publishedSeriesId: seriesA,
+        start: "2025-11-01",
+        end: "2026-02-01",
+      },
+    };
+    const indexChartB: ResearchChartWindows = {
+      overview: {
+        identity: "sp500",
+        range: "3M",
+        snapshotId: "snap-B",
+        publishedSeriesId: seriesB,
+        start: "2025-11-03",
+        end: "2026-02-03",
+      },
+    };
+    expect(mergeResearchChartWindow(indexPageB, indexChartA)).toEqual(indexPageB);
+    expect(mergeResearchChartWindow(indexPageA, indexChartB)).toEqual(indexPageA);
+    expect(mergeResearchChartWindow(indexPageB, indexChartB)).toMatchObject({
+      snapshotId: "snap-B",
+      publishedSeriesId: seriesB,
+      start: "2025-11-03",
+      end: "2026-02-03",
+      range: "3M",
+    });
+
+    const citedPage: PageTurnContext = {
+      ...pageB,
+      observation: { kind: "research_position", evidenceId: "ev_cited" },
+    };
+    expect(mergeResearchChartWindow(citedPage, chartB)).toEqual(citedPage);
   });
 });

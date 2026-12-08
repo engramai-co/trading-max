@@ -751,12 +751,7 @@ it("keeps internal status receipts for unavailable chart headlines across live t
     expect(preview).toBeTruthy();
     expect(preview?.external).toBe(false);
     expect(preview?.fact).toBe(zhLabel);
-    const hrefUrl = new URL(preview!.href!, "https://workspace.invalid");
-    expect(hrefUrl.pathname).toBe("/research");
-    expect(hrefUrl.searchParams.get("field")).toBe("/status");
-    expect(hrefUrl.searchParams.get("evidence")).toBe("research_headline");
-    expect(hrefUrl.searchParams.get("evidenceId")).toBe("ev_headline_" + category);
-    expect(hrefUrl.searchParams.get("snapshotId")).toBe("snap-chart");
+    expect(preview?.href).toBeNull();
 
     const store = beginTurnAttempt(INITIAL_TURN_STORE, {
       attemptId: 1,
@@ -824,4 +819,178 @@ it("keeps internal status receipts for unavailable chart headlines across live t
   };
   expect(completedEvidence(badOkHeadline).size).toBe(0);
   expect(verifiedLines(badOkHeadline, "en", "Europe/London")).toEqual([]);
+
+  const expiredIndexHeadline: UIMessage = {
+    id: "expired-index-headline",
+    role: "assistant",
+    parts: [
+      {
+        type: "dynamic-tool",
+        toolName: "research_headline",
+        toolCallId: "call-index-expired",
+        state: "output-available",
+        input: {
+          args: {
+            ticker: "INDEX",
+            index_id: "sp500",
+            date: "2026-02-03",
+            reference: "https://news.example.invalid/index-story",
+            published_series_id: "0123456789abcdef0123",
+            start: "2026-01-27",
+            end: "2026-02-03",
+          },
+        },
+        output: {
+          status: "unavailable",
+          data: null,
+          snapshot_id: "snap-chart",
+          scope: "public_research",
+          quality: {
+            issues: [],
+            reason_code: "displayed_index_series_unavailable",
+            error_category: "expired",
+            error_code: "tool_selection_expired",
+          },
+          evidence_id: "ev_index_headline_expired",
+        },
+      },
+      { type: "text", text: "{{/status}} [ev_index_headline_expired]\n{{insufficient-evidence}} [inference]" },
+    ],
+  };
+  const indexLines = verifiedLines(expiredIndexHeadline, "zh", "Europe/London");
+  expect(indexLines[0].text).toBe("所选数据已过期");
+  const indexPreview = citationPreview(indexLines[0].evidence!, "zh", "Europe/London");
+  expect(indexPreview).toMatchObject({ fact: "所选数据已过期", href: null, external: false });
+
+  const okHeadline: UIMessage = {
+    id: "ok-headline",
+    role: "assistant",
+    parts: [
+      {
+        type: "dynamic-tool",
+        toolName: "research_headline",
+        toolCallId: "call-ok",
+        state: "output-available",
+        input: headlineInput,
+        output: {
+          status: "ok",
+          snapshot_id: "snap-chart",
+          scope: "public_research",
+          evidence_id: "ev_ok_headline",
+          data: {
+            ticker: "TEST",
+            title: "Issuer updates guidance",
+            publisher: "Example Wire",
+            url: "https://news.example.invalid/story",
+            role: "lead",
+            date: "2026-02-03",
+            reference: "https://news.example.invalid/story",
+          },
+          quality: { issues: [] },
+        },
+      },
+      { type: "text", text: "{{/data/title}} [ev_ok_headline]\n{{attribution}} [inference]" },
+    ],
+  };
+  const okLines = verifiedLines(okHeadline, "en", "Europe/London");
+  const okPreview = citationPreview(okLines[0].evidence!, "en", "Europe/London");
+  expect(okPreview?.href).toBeTruthy();
+  const okHref = new URL(okPreview!.href!, "https://workspace.invalid");
+  expect(okHref.pathname).toBe("/research");
+  expect(okHref.searchParams.get("field")).toBe("/data/title");
+  expect(okHref.searchParams.get("evidence")).toBe("research_headline");
+  expect(okHref.searchParams.get("evidenceId")).toBe("ev_ok_headline");
+  expect(okHref.searchParams.get("snapshotId")).toBe("snap-chart");
+});
+
+it("surfaces integrity category and failed sources on partial status receipts while keeping trusted data", () => {
+  const partialIntegrityOutput = {
+    status: "partial",
+    snapshot_id: "snap-integrity",
+    scope: "public_research",
+    evidence_id: "ev_partial_integrity",
+    data: {
+      ticker: "TEST",
+      lens: "fundamentals",
+      items: [{ dataset: "fundamentals", path: "/sector", value: "Technology", as_of: "2026-02-03" }],
+      total_items: 1,
+      next_cursor: null,
+    },
+    quality: {
+      issues: ["artifact_integrity_error"],
+      reason_code: "artifact_integrity_error",
+      error_category: "integrity",
+      error_code: "tool_data_integrity_error",
+      failed_sources: ["financials"],
+    },
+  };
+  expect(renderToolField("read_research_lens", partialIntegrityOutput, "/status", "en", "Europe/London"))
+    .toBe("Limited coverage · Data integrity check failed · Financial statements");
+  expect(renderToolField("read_research_lens", partialIntegrityOutput, "/status", "zh", "Europe/London"))
+    .toBe("覆盖不完整 · 数据完整性校验失败 · 财务报表");
+
+  const unavailableIntegrityOutput = {
+    status: "unavailable",
+    data: null,
+    quality: {
+      issues: ["artifact_integrity_error"],
+      reason_code: "artifact_integrity_error",
+      error_category: "integrity",
+      error_code: "tool_data_integrity_error",
+      failed_sources: ["financials", "coverage"],
+    },
+  };
+  expect(renderToolField("read_research_lens", unavailableIntegrityOutput, "/status", "en", "Europe/London"))
+    .toBe("Data integrity check failed · Financial statements, Research coverage");
+  expect(renderToolField("read_research_lens", unavailableIntegrityOutput, "/status", "zh", "Europe/London"))
+    .toBe("数据完整性校验失败 · 财务报表、研究覆盖索引");
+
+  const normalPartialOutput = {
+    status: "partial",
+    data: partialIntegrityOutput.data,
+    quality: { issues: ["retained_research_row"] },
+  };
+  expect(renderToolField("read_research_lens", normalPartialOutput, "/status", "en", "Europe/London"))
+    .toBe("Limited coverage");
+  expect(renderToolField("read_research_lens", normalPartialOutput, "/status", "zh", "Europe/London"))
+    .toBe("覆盖不完整");
+
+  const assistantMsg: UIMessage = {
+    id: "partial-integrity-turn",
+    role: "assistant",
+    parts: [
+      {
+        type: "dynamic-tool",
+        toolName: "read_research_lens",
+        toolCallId: "call-partial-integrity",
+        state: "output-available",
+        input: { args: { ticker: "TEST", lens: "fundamentals" } },
+        output: partialIntegrityOutput,
+      },
+      {
+        type: "text",
+        text: "{{/data/items/0/value}} [ev_partial_integrity]\n{{/status}} [ev_partial_integrity]",
+      },
+    ],
+  };
+  const zhLines = verifiedLines(assistantMsg, "zh", "Europe/London");
+  expect(zhLines).toHaveLength(2);
+  expect(zhLines[0].text).toContain("Technology");
+  expect(zhLines[0].text).toContain("覆盖不完整");
+  expect(zhLines[1].text).toBe("覆盖不完整 · 数据完整性校验失败 · 财务报表");
+  expect(citationPreview(zhLines[1].evidence!, "zh", "Europe/London")).toMatchObject({
+    fact: "覆盖不完整 · 数据完整性校验失败 · 财务报表",
+    href: null,
+    external: false,
+  });
+
+  const enLines = verifiedLines(assistantMsg, "en", "Europe/London");
+  expect(enLines).toHaveLength(2);
+  expect(enLines[0].text).toContain("Technology");
+  expect(enLines[1].text).toBe("Limited coverage · Data integrity check failed · Financial statements");
+  expect(citationPreview(enLines[1].evidence!, "en", "Europe/London")).toMatchObject({
+    fact: "Limited coverage · Data integrity check failed · Financial statements",
+    href: null,
+    external: false,
+  });
 });

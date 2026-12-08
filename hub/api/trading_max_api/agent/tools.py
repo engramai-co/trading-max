@@ -130,6 +130,46 @@ _UNSUPPORTED_REASONS = frozenset(
 )
 _INTEGRITY_REASONS = frozenset({"artifact_integrity_error", "snapshot_integrity_error"})
 _TIMEOUT_REASONS = frozenset({"tool_timed_out"})
+_SOURCE_LABELS: dict[str, str] = {
+    MARKET: "market",
+    "research/daily_market.json": "market",
+    TECHNICAL: "technical",
+    FUNDAMENTALS: "fundamentals",
+    FINANCIALS: "financials",
+    ANALYST: "analyst",
+    VALUATION: "valuation",
+    OPTIONS: "options",
+    EARNINGS: "earnings",
+    COVERAGE: "coverage",
+    "research/fund_prices.json": "fund_prices",
+    "research/security_news.json": "news",
+    "research/security_news_status.json": "news",
+    "research/macro_calendar.json": "macro_calendar",
+    BROKER: "broker",
+    LIVE: "intraday_broker",
+    CFD: "cfd_cash_equity_proxy",
+    LOOKTHROUGH: "lookthrough",
+    DECISIONS: "decisions",
+    CFD_LEDGER: "imported_cfd_events",
+    "account/trade_markers.json": "trade_markers",
+    "account/review_evidence.json": "review_evidence",
+    HISTORY_KEYS[0]: "invest_daily_nav",
+    HISTORY_KEYS[1]: "isa_daily_nav",
+    HISTORY_KEYS[2]: "cfd_daily_nav",
+    HISTORY_KEYS[3]: "intraday_nav",
+    HISTORY_KEYS[4]: "intraday_nav",
+    HISTORY_KEYS[5]: "invest_cash_flows",
+    HISTORY_KEYS[6]: "isa_cash_flows",
+}
+
+
+def _source_label(key: str) -> str:
+    if key in _SOURCE_LABELS:
+        return _SOURCE_LABELS[key]
+    stem = key.rsplit("/", 1)[-1]
+    return stem.removesuffix(".json").removesuffix(".csv")
+
+
 _SMALL_UNINDEXED_RESEARCH_BYTES = 512 * 1024
 Context = RunContext[AssistantDeps]
 type Ticker = Annotated[
@@ -823,11 +863,11 @@ def _classify_error(
 ) -> ErrorCategory | None:
     if explicit is not None:
         return explicit
-    if status not in {"unavailable", "not_applicable"}:
-        return None
     issue_set = set(issues)
     if reason in _INTEGRITY_REASONS or "artifact_integrity_error" in issue_set:
         return "integrity"
+    if status not in {"unavailable", "not_applicable"}:
+        return None
     if reason in _TIMEOUT_REASONS or "tool_timed_out" in issue_set:
         return "timeout"
     if status == "not_applicable" or reason in _UNSUPPORTED_REASONS:
@@ -901,18 +941,23 @@ class _Read:
         issues: Iterable[str] = (),
         reason: str | None = None,
         error_category: ErrorCategory | None = None,
+        failed_sources: Iterable[str] = (),
     ) -> Json:
         source_keys = list(keys)
         issue_list = list(issues)
+        failed_list = list(failed_sources)
         if self._integrity_keys:
             source_keys.extend(self._integrity_keys)
             issue_list.append("artifact_integrity_error")
+            failed_list.extend(_source_label(key) for key in self._integrity_keys)
             if status == "ok":
                 status = "partial"
-            elif status == "unavailable" and error_category is None:
-                reason = "artifact_integrity_error"
+            if error_category is None:
+                if status == "unavailable" or reason is None:
+                    reason = "artifact_integrity_error"
                 error_category = "integrity"
         unique_issues = list(dict.fromkeys(issue_list))
+        unique_failed = list(dict.fromkeys(source for source in failed_list if source))
         quality: Json = {"issues": unique_issues}
         if reason:
             quality["reason_code"] = reason
@@ -920,6 +965,8 @@ class _Read:
         if category is not None:
             quality["error_category"] = category
             quality["error_code"] = ERROR_CODES[category]
+        if unique_failed:
+            quality["failed_sources"] = unique_failed
         identity = [self.tool, self.args.model_dump(mode="json"), self.deps.snapshot_id]
         if self.evidence_context is not None:
             identity.append(self.evidence_context)
@@ -957,12 +1004,16 @@ class _Read:
         *,
         keys: Iterable[str] = (),
     ) -> Json:
+        source_keys = tuple(keys)
         return self.result(
             "unavailable",
             reason=reason,
-            keys=keys,
+            keys=source_keys,
             issues=("artifact_integrity_error",),
             error_category="integrity",
+            failed_sources=(
+                () if self._integrity_keys else (_source_label(key) for key in source_keys)
+            ),
         )
 
     def timeout(
