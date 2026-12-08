@@ -50,6 +50,12 @@ class PrepareDecision:
     reason: str
 
 
+@dataclass(frozen=True)
+class GitHubReleaseState:
+    published_tags: frozenset[str]
+    target_state: str
+
+
 def _git_executable() -> str:
     git = shutil.which("git")
     if git is None:
@@ -116,7 +122,7 @@ def highest_semver_tag(tags: Iterable[str]) -> tuple[tuple[int, int, int], str] 
     return best
 
 
-def list_published_release_tags(repo: str, *, cwd: Path) -> set[str]:
+def list_releases(repo: str, *, cwd: Path) -> list[dict[str, object]]:
     if REPO_RE.fullmatch(repo) is None:
         raise ReleaseContractError(f"invalid GitHub repository identifier: {repo!r}")
     result = subprocess.run(  # noqa: S603
@@ -137,25 +143,53 @@ def list_published_release_tags(repo: str, *, cwd: Path) -> set[str]:
         raise RuntimeError(f"failed to list GitHub releases for {repo}: {detail}")
     raw = result.stdout.strip()
     if not raw:
-        return set()
+        return []
     payload = json.loads(raw)
-    entries: list[object] = []
+    entries: list[dict[str, object]] = []
     if isinstance(payload, list):
         for item in payload:
             if isinstance(item, list):
-                entries.extend(item)
-            else:
+                entries.extend(entry for entry in item if isinstance(entry, dict))
+            elif isinstance(item, dict):
                 entries.append(item)
+    elif isinstance(payload, dict):
+        entries.append(payload)
+    return entries
+
+
+def inspect_github_release_state(repo: str, tag: str, *, cwd: Path) -> GitHubReleaseState:
+    entries = list_releases(repo, cwd=cwd)
     published: set[str] = set()
+    matching: list[dict[str, object]] = []
     for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        if entry.get("draft", False) or entry.get("prerelease", False):
-            continue
         tag_name = entry.get("tag_name")
-        if isinstance(tag_name, str) and tag_name:
+        if not isinstance(tag_name, str) or not tag_name:
+            continue
+        is_draft = bool(entry.get("draft", False))
+        is_prerelease = bool(entry.get("prerelease", False))
+        if not is_draft and not is_prerelease:
             published.add(tag_name)
-    return published
+        if tag_name == tag:
+            matching.append(entry)
+
+    if not matching:
+        target_state = "missing"
+    elif any(
+        not bool(entry.get("draft", False)) and bool(entry.get("prerelease", False))
+        for entry in matching
+    ):
+        target_state = "prerelease_conflict"
+    elif len(matching) > 1:
+        target_state = "ambiguous_conflict"
+    elif bool(matching[0].get("draft", False)):
+        target_state = "draft"
+    else:
+        target_state = "published"
+    return GitHubReleaseState(published_tags=frozenset(published), target_state=target_state)
+
+
+def list_published_release_tags(repo: str, *, cwd: Path) -> set[str]:
+    return set(inspect_github_release_state(repo, "", cwd=cwd).published_tags)
 
 
 def _tag_lines(repo_root: Path, *arguments: str) -> list[str]:
@@ -166,6 +200,46 @@ def _tag_lines(repo_root: Path, *arguments: str) -> list[str]:
 def _has_parent_commit(repo_root: Path, commit: str) -> bool:
     result = run_git(repo_root, "rev-parse", "--verify", "--quiet", f"{commit}^", check=False)
     return result.returncode == 0
+
+
+def _last_version_modifying_commit(repo_root: Path, commit: str) -> str | None:
+    result = run_git(
+        repo_root,
+        "log",
+        "-n",
+        "1",
+        "--first-parent",
+        "-m",
+        "--format=%H",
+        commit,
+        "--",
+        "VERSION",
+    )
+    resolved = result.stdout.strip()
+    return resolved or None
+
+
+def _read_commit_file(repo_root: Path, rev: str, relative_path: str) -> str | None:
+    result = run_git(repo_root, "show", f"{rev}:{relative_path}", check=False)
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
+def _commit_introduced_version(
+    repo_root: Path,
+    head_sha: str,
+    version: str,
+) -> tuple[bool, str | None]:
+    last_touch = _last_version_modifying_commit(repo_root, head_sha)
+    if last_touch != head_sha:
+        return False, last_touch
+    if not _has_parent_commit(repo_root, head_sha):
+        return True, last_touch
+    parent_version = _read_commit_file(repo_root, f"{head_sha}^1", "VERSION")
+    if parent_version is None:
+        return True, last_touch
+    return parent_version.strip() != version, last_touch
 
 
 def _create_and_push_annotated_tag(
@@ -222,15 +296,26 @@ def prepare_release(
     version_tuple = parse_semver(version)
     tag = f"v{version}"
 
-    published_tags = list_published_release_tags(repo, cwd=repo_root)
-    highest_published = highest_semver_tag(published_tags)
+    release_state = inspect_github_release_state(repo, tag, cwd=repo_root)
+    highest_published = highest_semver_tag(release_state.published_tags)
     all_git_tags = _tag_lines(repo_root, "tag", "-l", "v*")
     highest_git = highest_semver_tag(all_git_tags)
+
+    def _reject_target_release_conflicts() -> None:
+        if release_state.target_state == "prerelease_conflict":
+            raise ReleaseContractError(
+                f"{tag} already exists as a published prerelease; refusing to overwrite or resume"
+            )
+        if release_state.target_state == "ambiguous_conflict":
+            raise ReleaseContractError(
+                f"multiple GitHub releases exist for {tag}; refusing to proceed"
+            )
 
     tagged_commit = resolve_tag_commit(repo_root, tag)
     if tagged_commit is not None:
         if tagged_commit == head_sha:
-            if tag in published_tags:
+            _reject_target_release_conflicts()
+            if release_state.target_state == "published":
                 return PrepareDecision(
                     should_publish=False,
                     action="skip",
@@ -272,6 +357,28 @@ def prepare_release(
             f"(expected {head_sha} or its ancestor)"
         )
 
+    introduced_at_head, version_commit = _commit_introduced_version(repo_root, head_sha, version)
+    if not introduced_at_head:
+        merged_tags = _tag_lines(repo_root, "tag", "--merged", head_sha, "-l", "v*")
+        highest_ancestor = highest_semver_tag(merged_tags)
+        if highest_ancestor is not None and highest_ancestor[0] > version_tuple:
+            raise ReleaseContractError(
+                f"VERSION {version} is older than ancestor release tag {highest_ancestor[1]}"
+            )
+        introducer_text = version_commit or "an earlier commit"
+        return PrepareDecision(
+            should_publish=False,
+            action="skip",
+            tag=tag,
+            sha=head_sha,
+            reason=(
+                f"VERSION {version} was last modified by {introducer_text}, not {head_sha}; "
+                f"skipping tag creation so the introducing run or manual release workflow can "
+                f"handle {tag}"
+            ),
+        )
+
+    _reject_target_release_conflicts()
     if highest_published is not None and version_tuple <= highest_published[0]:
         raise ReleaseContractError(
             f"VERSION {version} must be greater than highest published release "

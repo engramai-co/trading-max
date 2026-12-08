@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -13,7 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tools import run_ci_pytest
+from tools import run_ci_pytest, verify_release_ci
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -29,8 +30,33 @@ def step_script(workflow: str, name: str) -> str:
     return "\n".join(line[10:] for line in lines[run:end])
 
 
-@pytest.mark.parametrize("tag", ["v1.2.3", "main", "v01.2.3", "v1.2.3$(touch injected)"])
-def test_release_tag_is_validated_as_data_before_checkout(tmp_path: Path, tag: str):
+@pytest.mark.parametrize(
+    ("repo", "is_fork", "git_ref", "tag", "expected_ok"),
+    [
+        ("engramai-co/trading-max", "false", "refs/tags/v1.2.3", "v1.2.3", True),
+        ("engramai-co/trading-max", "true", "refs/tags/v1.2.3", "v1.2.3", False),
+        ("someone-else/trading-max", "false", "refs/tags/v1.2.3", "v1.2.3", False),
+        ("engramai-co/trading-max", "false", "refs/heads/main", "v1.2.3", False),
+        ("engramai-co/trading-max", "false", "refs/tags/v1.2.4", "v1.2.3", False),
+        ("engramai-co/trading-max", "false", "refs/tags/main", "main", False),
+        ("engramai-co/trading-max", "false", "refs/tags/v01.2.3", "v01.2.3", False),
+        (
+            "engramai-co/trading-max",
+            "false",
+            "refs/tags/v1.2.3$(touch injected)",
+            "v1.2.3$(touch injected)",
+            False,
+        ),
+    ],
+)
+def test_release_tag_is_validated_as_data_before_checkout(
+    tmp_path: Path,
+    repo: str,
+    is_fork: str,
+    git_ref: str,
+    tag: str,
+    expected_ok: bool,
+):
     output = tmp_path / "output"
     result = subprocess.run(
         ["/bin/bash", "-c", step_script("release.yml", "Resolve release tag")],
@@ -38,6 +64,9 @@ def test_release_tag_is_validated_as_data_before_checkout(tmp_path: Path, tag: s
         env={
             **os.environ,
             "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "GITHUB_REPOSITORY": repo,
+            "REPOSITORY_FORK": is_fork,
+            "GITHUB_REF": git_ref,
             "REQUESTED_TAG": tag,
             "GITHUB_OUTPUT": str(output),
         },
@@ -45,26 +74,30 @@ def test_release_tag_is_validated_as_data_before_checkout(tmp_path: Path, tag: s
         text=True,
         check=False,
     )
-    assert result.returncode == (0 if tag == "v1.2.3" else 1), result.stderr
+    assert result.returncode == (0 if expected_ok else 1), result.stderr
     assert not (tmp_path / "injected").exists()
-    if result.returncode == 0:
+    if expected_ok:
         assert output.read_text() == f"value={tag}\n"
 
 
 @pytest.mark.parametrize(
-    ("sha", "tag", "expected_ok"),
+    ("repo", "is_fork", "sha", "tag", "expected_ok"),
     [
-        ("a" * 40, "v1.2.3", True),
-        ("A" * 40, "v1.2.3", False),
-        ("a" * 39, "v1.2.3", False),
-        ("a" * 40 + "$(touch injected)", "v1.2.3", False),
-        ("a" * 40, "main", False),
-        ("a" * 40, "v01.2.3", False),
-        ("a" * 40, "v1.2.3$(touch injected)", False),
+        ("engramai-co/trading-max", "false", "a" * 40, "v1.2.3", True),
+        ("engramai-co/trading-max", "true", "a" * 40, "v1.2.3", False),
+        ("someone-else/trading-max", "false", "a" * 40, "v1.2.3", False),
+        ("engramai-co/trading-max", "false", "A" * 40, "v1.2.3", False),
+        ("engramai-co/trading-max", "false", "a" * 39, "v1.2.3", False),
+        ("engramai-co/trading-max", "false", "a" * 40 + "$(touch injected)", "v1.2.3", False),
+        ("engramai-co/trading-max", "false", "a" * 40, "main", False),
+        ("engramai-co/trading-max", "false", "a" * 40, "v01.2.3", False),
+        ("engramai-co/trading-max", "false", "a" * 40, "v1.2.3$(touch injected)", False),
     ],
 )
 def test_publish_release_inputs_are_validated_as_data_before_checkout(
     tmp_path: Path,
+    repo: str,
+    is_fork: str,
     sha: str,
     tag: str,
     expected_ok: bool,
@@ -75,6 +108,8 @@ def test_publish_release_inputs_are_validated_as_data_before_checkout(
         cwd=tmp_path,
         env={
             **os.environ,
+            "GITHUB_REPOSITORY": repo,
+            "REPOSITORY_FORK": is_fork,
             "REQUESTED_SHA": sha,
             "REQUESTED_TAG": tag,
             "GITHUB_OUTPUT": str(output),
@@ -383,7 +418,7 @@ def test_workflow_concurrency_groups_avoid_cancelling_main_and_release_runs():
         (ROOT / ".github/workflows/publish-release.yml").read_text(encoding="utf-8")
     )
     assert publish_workflow["jobs"]["publish"]["concurrency"] == {
-        "group": "publish-release-${{ inputs.tag }}",
+        "group": "publish-release",
         "cancel-in-progress": False,
     }
 
@@ -854,17 +889,30 @@ def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
     assert publish_inputs["tag"]["required"] is True
 
     publish_job = publish_workflow["jobs"]["publish"]
+    for guard in (
+        "!github.event.repository.fork",
+        "github.repository == 'engramai-co/trading-max'",
+    ):
+        assert guard in publish_job["if"]
+    assert publish_job["concurrency"] == {
+        "group": "publish-release",
+        "cancel-in-progress": False,
+    }
     assert publish_job["permissions"] == {
         "contents": "write",
         "id-token": "write",
         "attestations": "write",
     }
-    publish_steps_text = "\n".join(step.get("run", "") for step in publish_job["steps"])
-    publish_uses = [str(step.get("uses", "")) for step in publish_job["steps"] if step.get("uses")]
+    publish_steps = publish_job["steps"]
+    publish_steps_text = "\n".join(step.get("run", "") for step in publish_steps)
+    publish_uses = [str(step.get("uses", "")) for step in publish_steps if step.get("uses")]
     assert "pytest" not in publish_steps_text
     assert "npm run build" not in publish_steps_text
-    assert "uv sync" not in publish_steps_text
+    assert "npm test" not in publish_steps_text
+    assert "--clobber" not in publish_steps_text
+    assert "--clobber" not in (ROOT / "tools/publish_release.py").read_text(encoding="utf-8")
     for expected_fragment in (
+        "tools/publish_release.py precheck",
         "tools/check_release_version.py",
         "tools/check_changelog_entry.py",
         "tools/extract_release_notes.py",
@@ -872,24 +920,64 @@ def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
         "tools/check_public_history.py",
         "git archive --format=tar.gz",
         "sha256sum",
-        "gh release create",
-        "gh release edit",
-        "gh release upload",
+        "uv sync --frozen --all-packages",
+        "npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund",
+        "npm --prefix hub/backend/src/trading_max/synthesis/_pi ci --ignore-scripts --no-audit --no-fund",
+        "tools/publish_release.py inspect",
+        "tools/publish_release.py publish",
     ):
         assert expected_fragment in publish_steps_text
     assert any(ref.startswith("anchore/sbom-action@") for ref in publish_uses)
     assert any(ref.startswith("actions/attest-build-provenance@") for ref in publish_uses)
 
+    step_index = {
+        step.get("name"): idx for idx, step in enumerate(publish_steps) if step.get("name")
+    }
+    assert (
+        step_index["Pre-check release state and SemVer monotonicity"]
+        < step_index["Sync Python dependencies for SBOM"]
+    )
+    assert step_index["Sync Python dependencies for SBOM"] < step_index["Generate release SBOM"]
+    assert step_index["Install npm dependencies for SBOM"] < step_index["Generate release SBOM"]
+    assert step_index["Generate release SBOM"] < step_index["Inspect GitHub release state"]
+    assert (
+        step_index["Inspect GitHub release state"]
+        < step_index["Attest public source bundle provenance"]
+    )
+    assert (
+        step_index["Attest public source bundle provenance"] < step_index["Publish GitHub release"]
+    )
+    attest_step = publish_steps[step_index["Attest public source bundle provenance"]]
+    publish_step = publish_steps[step_index["Publish GitHub release"]]
+    assert "steps.state.outputs.should_publish == 'true'" in attest_step["if"]
+    assert "steps.state.outputs.should_publish == 'true'" in publish_step["if"]
+
     release_triggers = release_workflow[True]
     assert set(release_triggers.keys()) == {"workflow_dispatch"}
-    validate_text = "\n".join(
-        step.get("run", "") for step in release_workflow["jobs"]["validate"]["steps"]
-    )
+    validate_job = release_workflow["jobs"]["validate"]
+    assert validate_job["permissions"] == {"contents": "read", "actions": "read"}
+    for guard in (
+        "!github.event.repository.fork",
+        "github.repository == 'engramai-co/trading-max'",
+    ):
+        assert guard in validate_job["if"]
+    validate_steps = validate_job["steps"]
+    validate_text = "\n".join(step.get("run", "") for step in validate_steps)
+    assert "tools/verify_release_ci.py" in validate_text
     assert "uv run pytest hub/api/tests hub/backend/tests" in validate_text
     assert "npm run build" in validate_text
+    validate_index = {
+        step.get("name"): idx for idx, step in enumerate(validate_steps) if step.get("name")
+    }
+    assert validate_index["Verify main CI checks succeeded"] < validate_index["Sync dependencies"]
     release_publish_job = release_workflow["jobs"]["publish"]
     assert release_publish_job["needs"] == "validate"
     assert release_publish_job["uses"] == "./.github/workflows/publish-release.yml"
+    for guard in (
+        "!github.event.repository.fork",
+        "github.repository == 'engramai-co/trading-max'",
+    ):
+        assert guard in release_publish_job["if"]
     assert release_publish_job["permissions"] == {
         "contents": "write",
         "id-token": "write",
@@ -899,6 +987,15 @@ def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
         "sha": "${{ needs.validate.outputs.sha }}",
         "tag": "${{ needs.validate.outputs.tag }}",
     }
+
+    expected_ci_job_names = {
+        ci_workflow["jobs"][job_id]["name"]
+        for job_id in (
+            *ci_workflow["jobs"]["backend"]["needs"],
+            *ci_workflow["jobs"]["prepare-release"]["needs"],
+        )
+    }
+    assert set(verify_release_ci.REQUIRED_CI_JOB_NAMES) == expected_ci_job_names
 
 
 def _git_cmd(repo: Path, *args: str) -> str:
@@ -1389,3 +1486,1355 @@ def test_ci_prepare_release_handles_initial_baseline_and_gh_api_failure(tmp_path
         "sha": sha_ok,
     }
     assert _git_cmd(origin_ok, "rev-list", "-n", "1", "refs/tags/v1.0.0") == sha_ok
+
+
+def test_ci_prepare_release_skips_non_introducing_followup_commit_until_introducing_commit_tags(
+    tmp_path: Path,
+):
+    base_changelog = [("1.2.0", "2026-12-01", "Baseline 1.2.0.")]
+    repo, origin, sha_120 = _create_prepare_release_repo(
+        tmp_path,
+        "1.2.0",
+        changelog_sections=base_changelog,
+    )
+    _git_cmd(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@engramai.co",
+        "-c",
+        "tag.gpgSign=false",
+        "tag",
+        "-a",
+        "v1.2.0",
+        sha_120,
+        "-m",
+        "Release v1.2.0",
+    )
+    _git_cmd(repo, "push", "--quiet", "origin", "refs/tags/v1.2.0")
+
+    next_changelog = [
+        ("1.2.1", "2026-12-07", "Product commit introducing 1.2.1."),
+        *base_changelog,
+    ]
+    _write_version_surfaces(repo, "1.2.1", changelog_sections=next_changelog)
+    sha_121 = _commit_and_push_main(repo, "product PR bumping 1.2.0 to 1.2.1")
+
+    (repo / "README.md").write_text("# Follow-up docs before A finishes\n", encoding="utf-8")
+    sha_docs = _commit_and_push_main(repo, "docs only commit sharing 1.2.1")
+
+    (repo / "VERSION").write_text("1.2.1\n\n", encoding="utf-8")
+    sha_whitespace = _commit_and_push_main(repo, "whitespace-only touch to VERSION")
+
+    releases_payload = [[{"tag_name": "v1.2.0", "draft": False, "prerelease": False}]]
+
+    res_ws, out_ws = _run_ci_prepare_release_step(tmp_path, repo, sha_whitespace, releases_payload)
+    assert res_ws.returncode == 0, res_ws.stdout + res_ws.stderr
+    assert out_ws == {
+        "should_publish": "false",
+        "action": "skip",
+        "tag": "v1.2.1",
+        "sha": sha_whitespace,
+    }
+    assert _git_cmd(origin, "tag", "-l", "v1.2.1") == ""
+
+    _git_cmd(repo, "checkout", "--quiet", sha_docs)
+    res_docs, out_docs = _run_ci_prepare_release_step(tmp_path, repo, sha_docs, releases_payload)
+    assert res_docs.returncode == 0, res_docs.stdout + res_docs.stderr
+    assert out_docs == {
+        "should_publish": "false",
+        "action": "skip",
+        "tag": "v1.2.1",
+        "sha": sha_docs,
+    }
+    assert sha_121 in res_docs.stdout
+    assert _git_cmd(origin, "tag", "-l", "v1.2.1") == ""
+
+    _git_cmd(repo, "checkout", "--quiet", sha_121)
+    res_intro, out_intro = _run_ci_prepare_release_step(tmp_path, repo, sha_121, releases_payload)
+    assert res_intro.returncode == 0, res_intro.stdout + res_intro.stderr
+    assert out_intro == {
+        "should_publish": "true",
+        "action": "tag",
+        "tag": "v1.2.1",
+        "sha": sha_121,
+    }
+    assert _git_cmd(origin, "rev-list", "-n", "1", "refs/tags/v1.2.1") == sha_121
+
+
+def test_ci_prepare_release_rejects_published_prerelease_conflict(tmp_path: Path):
+    repo, origin, sha_121 = _create_prepare_release_repo(
+        tmp_path,
+        "1.2.1",
+        changelog_sections=[("1.2.1", "2026-12-07", "Prerelease conflict check.")],
+    )
+    prerelease_payload = [
+        [
+            {"tag_name": "v1.2.1", "draft": False, "prerelease": True},
+            {"tag_name": "v1.2.0", "draft": False, "prerelease": False},
+        ]
+    ]
+
+    res_untagged, out_untagged = _run_ci_prepare_release_step(
+        tmp_path,
+        repo,
+        sha_121,
+        prerelease_payload,
+    )
+    assert res_untagged.returncode == 1
+    assert "published prerelease" in res_untagged.stdout
+    assert out_untagged == {}
+    assert _git_cmd(origin, "tag", "-l", "v1.2.1") == ""
+
+    _git_cmd(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@engramai.co",
+        "-c",
+        "tag.gpgSign=false",
+        "tag",
+        "-a",
+        "v1.2.1",
+        sha_121,
+        "-m",
+        "Release v1.2.1",
+    )
+    _git_cmd(repo, "push", "--quiet", "origin", "refs/tags/v1.2.1")
+
+    res_tagged, out_tagged = _run_ci_prepare_release_step(
+        tmp_path,
+        repo,
+        sha_121,
+        prerelease_payload,
+    )
+    assert res_tagged.returncode == 1
+    assert "published prerelease" in res_tagged.stdout
+    assert out_tagged == {}
+
+
+_STATEFUL_GH_SHIM = """#!/usr/bin/env python3
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+state_file = Path(os.environ["FAKE_GH_STATE"])
+assets_dir = Path(os.environ["FAKE_GH_ASSETS"])
+log_file = Path(os.environ["FAKE_GH_WRITE_LOG"])
+assets_dir.mkdir(parents=True, exist_ok=True)
+
+
+def load_state() -> dict[str, object]:
+    if not state_file.exists():
+        return {"releases": [], "ci_runs_pages": [], "ci_jobs_by_key": {}}
+    return json.loads(state_file.read_text(encoding="utf-8"))
+
+
+def save_state(state: dict[str, object]) -> None:
+    state_file.write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+
+def log_write(entry: list[str]) -> None:
+    with log_file.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(entry) + "\\n")
+
+
+def find_release(state: dict[str, object], tag: str) -> dict[str, object] | None:
+    for rel in state["releases"]:
+        if rel["tag_name"] == tag:
+            return rel
+    return None
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    state = load_state()
+    if args[:1] == ["api"]:
+        endpoint = args[-1]
+        if "/releases?" in endpoint or endpoint.endswith("/releases"):
+            releases = list(state.get("releases", []))
+            mid = max(1, len(releases) // 2)
+            pages = [releases[:mid], releases[mid:]] if len(releases) > 1 else [releases]
+            print(json.dumps(pages))
+            return 0
+        if "/actions/workflows/" in endpoint and "/runs?" in endpoint:
+            pages = state.get("ci_runs_pages", [])
+            print(json.dumps(pages))
+            return 0
+        if "/actions/runs/" in endpoint and "/jobs" in endpoint:
+            parts = endpoint.split("?", maxsplit=1)[0].split("/")
+            runs_idx = parts.index("runs")
+            run_id = parts[runs_idx + 1]
+            attempt = parts[runs_idx + 3] if "attempts" in parts else "1"
+            key = f"{run_id}:{attempt}"
+            pages = state.get("ci_jobs_by_key", {}).get(key, [])
+            print(json.dumps(pages))
+            return 0
+        print(f"unsupported fake gh api endpoint: {endpoint}", file=sys.stderr)
+        return 1
+
+    if args[:2] == ["release", "download"]:
+        tag = args[2]
+        dest_dir = Path(".")
+        pattern = None
+        i = 3
+        while i < len(args):
+            if args[i] == "--dir":
+                dest_dir = Path(args[i + 1])
+                i += 2
+            elif args[i] == "--pattern":
+                pattern = args[i + 1]
+                i += 2
+            elif args[i] == "--repo":
+                i += 2
+            else:
+                i += 1
+        rel = find_release(state, tag)
+        if rel is None:
+            print(f"release not found: {tag}", file=sys.stderr)
+            return 1
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        for asset in rel.get("assets", []):
+            name = asset["name"]
+            if pattern is not None and name != pattern:
+                continue
+            src = assets_dir / tag / name
+            if not src.is_file():
+                print(f"missing stored asset {name} for {tag}", file=sys.stderr)
+                return 1
+            shutil.copy2(src, dest_dir / name)
+        return 0
+
+    if args[:2] == ["release", "create"]:
+        log_write(args)
+        tag = args[2]
+        draft = False
+        prerelease = False
+        title = tag
+        body = ""
+        i = 3
+        while i < len(args):
+            flag = args[i]
+            if flag == "--draft":
+                draft = True
+                i += 1
+            elif flag.startswith("--draft="):
+                draft = flag.split("=", 1)[1] == "true"
+                i += 1
+            elif flag == "--prerelease":
+                prerelease = True
+                i += 1
+            elif flag.startswith("--prerelease="):
+                prerelease = flag.split("=", 1)[1] == "true"
+                i += 1
+            elif flag == "--title":
+                title = args[i + 1]
+                i += 2
+            elif flag == "--notes-file":
+                body = Path(args[i + 1]).read_text(encoding="utf-8")
+                i += 2
+            elif flag == "--repo":
+                i += 2
+            elif flag == "--verify-tag":
+                i += 1
+            else:
+                print(f"unexpected create arg: {flag}", file=sys.stderr)
+                return 1
+        if find_release(state, tag) is not None:
+            print(f"release already exists: {tag}", file=sys.stderr)
+            return 1
+        state["releases"].append(
+            {
+                "id": len(state["releases"]) + 1,
+                "tag_name": tag,
+                "name": title,
+                "body": body,
+                "draft": draft,
+                "prerelease": prerelease,
+                "assets": [],
+            }
+        )
+        save_state(state)
+        return 0
+
+    if args[:2] == ["release", "edit"]:
+        log_write(args)
+        tag = args[2]
+        rel = find_release(state, tag)
+        if rel is None:
+            print(f"release not found: {tag}", file=sys.stderr)
+            return 1
+        i = 3
+        while i < len(args):
+            flag = args[i]
+            if flag == "--draft":
+                rel["draft"] = True
+                i += 1
+            elif flag.startswith("--draft="):
+                rel["draft"] = flag.split("=", 1)[1] == "true"
+                i += 1
+            elif flag == "--prerelease":
+                rel["prerelease"] = True
+                i += 1
+            elif flag.startswith("--prerelease="):
+                rel["prerelease"] = flag.split("=", 1)[1] == "true"
+                i += 1
+            elif flag == "--title":
+                rel["name"] = args[i + 1]
+                i += 2
+            elif flag == "--notes-file":
+                rel["body"] = Path(args[i + 1]).read_text(encoding="utf-8")
+                i += 2
+            elif flag == "--repo":
+                i += 2
+            else:
+                print(f"unexpected edit arg: {flag}", file=sys.stderr)
+                return 1
+        save_state(state)
+        return 0
+
+    if args[:2] == ["release", "delete-asset"]:
+        log_write(args)
+        tag = args[2]
+        asset_name = args[3]
+        rel = find_release(state, tag)
+        if rel is None:
+            print(f"release not found: {tag}", file=sys.stderr)
+            return 1
+        if not rel.get("draft", False):
+            print(f"refusing to delete asset on published release {tag}", file=sys.stderr)
+            return 1
+        rel["assets"] = [a for a in rel.get("assets", []) if a["name"] != asset_name]
+        stored = assets_dir / tag / asset_name
+        if stored.exists():
+            stored.unlink()
+        save_state(state)
+        return 0
+
+    if args[:2] == ["release", "upload"]:
+        log_write(args)
+        if "--clobber" in args:
+            print("--clobber is forbidden", file=sys.stderr)
+            return 1
+        tag = args[2]
+        rel = find_release(state, tag)
+        if rel is None:
+            print(f"release not found: {tag}", file=sys.stderr)
+            return 1
+        files: list[Path] = []
+        i = 3
+        while i < len(args):
+            if args[i] == "--repo":
+                i += 2
+            else:
+                files.append(Path(args[i]))
+                i += 1
+        fail_on = os.environ.get("FAKE_GH_FAIL_UPLOAD_ON", "")
+        corrupt_on = os.environ.get("FAKE_GH_CORRUPT_UPLOAD_ON", "")
+        tag_dir = assets_dir / tag
+        tag_dir.mkdir(parents=True, exist_ok=True)
+        existing_names = {a["name"] for a in rel.get("assets", [])}
+        for file_path in files:
+            name = file_path.name
+            if name == fail_on:
+                save_state(state)
+                print(f"synthetic upload failure on {name}", file=sys.stderr)
+                return 1
+            if name in existing_names:
+                print(f"asset already exists without --clobber: {name}", file=sys.stderr)
+                return 1
+            dest = tag_dir / name
+            data = file_path.read_bytes()
+            if name == corrupt_on:
+                data = data + b"corrupted"
+            dest.write_bytes(data)
+            rel.setdefault("assets", []).append({"name": name, "size": len(data)})
+            existing_names.add(name)
+        save_state(state)
+        return 0
+
+    print(f"unsupported fake gh command: {args}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+"""
+
+
+def _setup_stateful_gh_env(
+    work_dir: Path,
+    *,
+    releases: list[dict[str, object]] | None = None,
+    stored_assets: dict[tuple[str, str], bytes] | None = None,
+    ci_runs_pages: list[object] | None = None,
+    ci_jobs_by_key: dict[str, list[object]] | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> tuple[dict[str, str], Path, Path, Path]:
+    shim_dir = work_dir / "fake-gh-bin"
+    shim_dir.mkdir(parents=True, exist_ok=True)
+    gh_bin = shim_dir / "gh"
+    gh_bin.write_text(_STATEFUL_GH_SHIM, encoding="utf-8")
+    gh_bin.chmod(0o700)
+
+    state_file = work_dir / "gh-state.json"
+    assets_dir = work_dir / "gh-assets"
+    write_log = work_dir / "gh-writes.jsonl"
+    if write_log.exists():
+        write_log.unlink()
+    assets_dir.mkdir(parents=True, exist_ok=True)
+
+    state_payload = {
+        "releases": releases or [],
+        "ci_runs_pages": ci_runs_pages or [],
+        "ci_jobs_by_key": ci_jobs_by_key or {},
+    }
+    state_file.write_text(json.dumps(state_payload, indent=2), encoding="utf-8")
+
+    for (tag, name), content in (stored_assets or {}).items():
+        tag_dir = assets_dir / tag
+        tag_dir.mkdir(parents=True, exist_ok=True)
+        (tag_dir / name).write_bytes(content)
+
+    python_bin_dir = str(Path(sys.executable).parent)
+    env = {
+        **os.environ,
+        "PATH": f"{shim_dir}{os.pathsep}{python_bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "FAKE_GH_STATE": str(state_file),
+        "FAKE_GH_ASSETS": str(assets_dir),
+        "FAKE_GH_WRITE_LOG": str(write_log),
+        "GITHUB_REPOSITORY": "engramai-co/trading-max",
+        "GH_TOKEN": "synthetic-secret",
+    }
+    if extra_env:
+        env.update(extra_env)
+    return env, state_file, assets_dir, write_log
+
+
+def _read_write_log(write_log: Path) -> list[list[str]]:
+    if not write_log.exists():
+        return []
+    return [
+        json.loads(line)
+        for line in write_log.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+def _write_synthetic_release_artifacts(
+    work_dir: Path,
+    tag: str,
+    *,
+    bundle_bytes: bytes | None = None,
+    sbom_created: str = "2026-12-08T02:00:00Z",
+    sbom_namespace: str = "https://anchore.com/syft/dir/.-run-1",
+    sbom_packages: list[dict[str, object]] | None = None,
+) -> dict[str, Path]:
+    bundle = work_dir / f"trading-max-{tag}.tar.gz"
+    checksum = work_dir / f"trading-max-{tag}.sha256"
+    sbom = work_dir / f"trading-max-{tag}.spdx.json"
+    notes = work_dir / "release-notes.md"
+
+    raw_bundle = bundle_bytes if bundle_bytes is not None else f"bundle-for-{tag}".encode()
+    bundle.write_bytes(raw_bundle)
+    digest = hashlib.sha256(raw_bundle).hexdigest()
+    checksum.write_text(f"{digest}  {bundle.name}\n", encoding="utf-8")
+    sbom_doc = {
+        "spdxVersion": "SPDX-2.3",
+        "dataLicense": "CC0-1.0",
+        "SPDXID": "SPDXRef-DOCUMENT",
+        "name": ".",
+        "documentNamespace": sbom_namespace,
+        "creationInfo": {
+            "licenseListVersion": "3.26",
+            "creators": ["Organization: Anchore, Inc", "Tool: syft-1.0.0"],
+            "created": sbom_created,
+        },
+        "packages": sbom_packages
+        if sbom_packages is not None
+        else [{"name": "trading-max", "SPDXID": "SPDXRef-pkg-1", "versionInfo": tag[1:]}],
+    }
+    sbom.write_text(json.dumps(sbom_doc, indent=2) + "\n", encoding="utf-8")
+    notes.write_text(f"### Fixed\n\n- Synthetic release notes for {tag}.\n", encoding="utf-8")
+    return {"bundle": bundle, "checksum": checksum, "sbom": sbom, "notes": notes}
+
+
+def _copy_publish_tools(work_dir: Path) -> None:
+    tools_dir = work_dir / "tools"
+    tools_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("publish_release.py", "release_contract.py", "verify_release_ci.py"):
+        shutil.copy2(ROOT / "tools" / name, tools_dir / name)
+
+
+def _run_publish_step(
+    work_dir: Path,
+    step_name: str,
+    tag: str,
+    env: dict[str, str],
+) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
+    output_file = work_dir / "step-output.txt"
+    if output_file.exists():
+        output_file.unlink()
+    output_file.touch()
+    step_env = {
+        **env,
+        "RELEASE_TAG": tag,
+        "RUNNER_TEMP": str(work_dir),
+        "GITHUB_OUTPUT": str(output_file),
+    }
+    res = subprocess.run(
+        ["/bin/bash", "-c", step_script("publish-release.yml", step_name)],
+        cwd=work_dir,
+        env=step_env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    parsed: dict[str, str] = {}
+    for line in output_file.read_text(encoding="utf-8").splitlines():
+        if "=" in line:
+            key, value = line.split("=", maxsplit=1)
+            parsed[key] = value
+    return res, parsed
+
+
+def test_publish_release_state_machine_publishes_missing_and_draft_only_after_verification(
+    tmp_path: Path,
+):
+    missing_dir = tmp_path / "missing"
+    missing_dir.mkdir()
+    _copy_publish_tools(missing_dir)
+    artifacts = _write_synthetic_release_artifacts(missing_dir, "v1.2.1")
+    env, state_file, _assets_dir, write_log = _setup_stateful_gh_env(
+        missing_dir,
+        releases=[
+            {
+                "id": 1,
+                "tag_name": "v1.2.0",
+                "draft": False,
+                "prerelease": False,
+                "assets": [],
+            }
+        ],
+    )
+
+    pre_res, _ = _run_publish_step(
+        missing_dir,
+        "Pre-check release state and SemVer monotonicity",
+        "v1.2.1",
+        env,
+    )
+    assert pre_res.returncode == 0, pre_res.stdout + pre_res.stderr
+    insp_res, insp_out = _run_publish_step(
+        missing_dir,
+        "Inspect GitHub release state",
+        "v1.2.1",
+        env,
+    )
+    assert insp_res.returncode == 0, insp_res.stdout + insp_res.stderr
+    assert insp_out == {"should_publish": "true", "state": "missing"}
+    assert _read_write_log(write_log) == []
+
+    pub_res, _ = _run_publish_step(missing_dir, "Publish GitHub release", "v1.2.1", env)
+    assert pub_res.returncode == 0, pub_res.stdout + pub_res.stderr
+
+    writes = _read_write_log(write_log)
+    assert len(writes) == 3
+    assert writes[0][:2] == ["release", "create"]
+    assert "--draft" in writes[0]
+    assert writes[1][:2] == ["release", "upload"]
+    assert "--clobber" not in writes[1]
+    assert writes[2][:2] == ["release", "edit"]
+    assert "--draft=false" in writes[2]
+
+    final_state = json.loads(state_file.read_text(encoding="utf-8"))
+    rel_121 = next(r for r in final_state["releases"] if r["tag_name"] == "v1.2.1")
+    assert rel_121["draft"] is False
+    assert rel_121["prerelease"] is False
+    assert {a["name"] for a in rel_121["assets"]} == {
+        artifacts["bundle"].name,
+        artifacts["checksum"].name,
+        artifacts["sbom"].name,
+    }
+
+    draft_dir = tmp_path / "draft-resume"
+    draft_dir.mkdir()
+    _copy_publish_tools(draft_dir)
+    draft_artifacts = _write_synthetic_release_artifacts(draft_dir, "v1.2.2")
+    draft_env, draft_state_file, _draft_assets_dir, draft_write_log = _setup_stateful_gh_env(
+        draft_dir,
+        releases=[
+            {
+                "id": 1,
+                "tag_name": "v1.2.1",
+                "draft": False,
+                "prerelease": False,
+                "assets": [],
+            },
+            {
+                "id": 2,
+                "tag_name": "v1.2.2",
+                "draft": True,
+                "prerelease": False,
+                "assets": [
+                    {"name": draft_artifacts["bundle"].name, "size": 5},
+                    {"name": draft_artifacts["checksum"].name, "size": 5},
+                    {"name": "stale-extra.txt", "size": 5},
+                ],
+            },
+        ],
+        stored_assets={
+            ("v1.2.2", draft_artifacts["bundle"].name): draft_artifacts["bundle"].read_bytes(),
+            ("v1.2.2", draft_artifacts["checksum"].name): b"stale-checksum",
+            ("v1.2.2", "stale-extra.txt"): b"extra",
+        },
+    )
+
+    draft_pub, _ = _run_publish_step(draft_dir, "Publish GitHub release", "v1.2.2", draft_env)
+    assert draft_pub.returncode == 0, draft_pub.stdout + draft_pub.stderr
+
+    draft_writes = _read_write_log(draft_write_log)
+    assert draft_writes[0][:2] == ["release", "edit"]
+    assert "--draft=true" in draft_writes[0]
+    assert "--draft=false" not in draft_writes[0]
+    deleted = [entry[3] for entry in draft_writes if entry[:2] == ["release", "delete-asset"]]
+    assert set(deleted) == {draft_artifacts["checksum"].name, "stale-extra.txt"}
+    upload_call = next(entry for entry in draft_writes if entry[:2] == ["release", "upload"])
+    assert "--clobber" not in upload_call
+    assert draft_artifacts["bundle"].name not in " ".join(upload_call)
+    assert draft_artifacts["checksum"].name in " ".join(upload_call)
+    assert draft_artifacts["sbom"].name in " ".join(upload_call)
+    assert draft_writes[-1][:2] == ["release", "edit"]
+    assert "--draft=false" in draft_writes[-1]
+
+    draft_final = json.loads(draft_state_file.read_text(encoding="utf-8"))
+    rel_122 = next(r for r in draft_final["releases"] if r["tag_name"] == "v1.2.2")
+    assert rel_122["draft"] is False
+    assert {a["name"] for a in rel_122["assets"]} == {
+        draft_artifacts["bundle"].name,
+        draft_artifacts["checksum"].name,
+        draft_artifacts["sbom"].name,
+    }
+
+
+def test_publish_release_rerun_after_publish_makes_zero_write_calls(tmp_path: Path):
+    work_dir = tmp_path / "published-rerun"
+    work_dir.mkdir()
+    _copy_publish_tools(work_dir)
+    (work_dir / "first").mkdir()
+    first_artifacts = _write_synthetic_release_artifacts(
+        work_dir / "first",
+        "v1.2.1",
+        sbom_created="2026-12-08T01:00:00Z",
+        sbom_namespace="https://anchore.com/syft/dir/.-first-uuid",
+    )
+    _write_synthetic_release_artifacts(
+        work_dir,
+        "v1.2.1",
+        sbom_created="2026-12-08T02:30:00Z",
+        sbom_namespace="https://anchore.com/syft/dir/.-second-uuid",
+    )
+    env, _state_file, _assets_dir, write_log = _setup_stateful_gh_env(
+        work_dir,
+        releases=[
+            {
+                "id": 1,
+                "tag_name": "v1.2.1",
+                "draft": False,
+                "prerelease": False,
+                "assets": [
+                    {"name": first_artifacts["bundle"].name, "size": 10},
+                    {"name": first_artifacts["checksum"].name, "size": 10},
+                    {"name": first_artifacts["sbom"].name, "size": 10},
+                ],
+            }
+        ],
+        stored_assets={
+            ("v1.2.1", first_artifacts["bundle"].name): first_artifacts["bundle"].read_bytes(),
+            ("v1.2.1", first_artifacts["checksum"].name): first_artifacts["checksum"].read_bytes(),
+            ("v1.2.1", first_artifacts["sbom"].name): first_artifacts["sbom"].read_bytes(),
+        },
+    )
+
+    pre_res, _ = _run_publish_step(
+        work_dir,
+        "Pre-check release state and SemVer monotonicity",
+        "v1.2.1",
+        env,
+    )
+    assert pre_res.returncode == 0, pre_res.stdout + pre_res.stderr
+
+    insp_res, insp_out = _run_publish_step(work_dir, "Inspect GitHub release state", "v1.2.1", env)
+    assert insp_res.returncode == 0, insp_res.stdout + insp_res.stderr
+    assert insp_out == {"should_publish": "false", "state": "published"}
+
+    pub_res, _ = _run_publish_step(work_dir, "Publish GitHub release", "v1.2.1", env)
+    assert pub_res.returncode == 0, pub_res.stdout + pub_res.stderr
+    assert "skipping writes" in pub_res.stdout
+    assert _read_write_log(write_log) == []
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expect_precheck_fail"),
+    [
+        ("missing_sbom", True),
+        ("tampered_bundle", False),
+        ("tampered_sbom_package", False),
+    ],
+)
+def test_publish_release_fails_on_published_missing_or_mismatched_assets(
+    tmp_path: Path,
+    scenario: str,
+    expect_precheck_fail: bool,
+):
+    work_dir = tmp_path / scenario
+    work_dir.mkdir()
+    _copy_publish_tools(work_dir)
+    artifacts = _write_synthetic_release_artifacts(work_dir, "v1.2.1")
+
+    remote_assets = [
+        {"name": artifacts["bundle"].name, "size": 10},
+        {"name": artifacts["checksum"].name, "size": 10},
+        {"name": artifacts["sbom"].name, "size": 10},
+    ]
+    stored_assets = {
+        ("v1.2.1", artifacts["bundle"].name): artifacts["bundle"].read_bytes(),
+        ("v1.2.1", artifacts["checksum"].name): artifacts["checksum"].read_bytes(),
+        ("v1.2.1", artifacts["sbom"].name): artifacts["sbom"].read_bytes(),
+    }
+    if scenario == "missing_sbom":
+        remote_assets = [a for a in remote_assets if a["name"] != artifacts["sbom"].name]
+        del stored_assets[("v1.2.1", artifacts["sbom"].name)]
+    elif scenario == "tampered_bundle":
+        stored_assets[("v1.2.1", artifacts["bundle"].name)] = b"tampered-bundle-bytes"
+    elif scenario == "tampered_sbom_package":
+        tampered_dir = tmp_path / "tampered-sbom"
+        tampered_dir.mkdir()
+        tampered = _write_synthetic_release_artifacts(
+            tampered_dir,
+            "v1.2.1",
+            sbom_packages=[{"name": "unexpected-pkg", "SPDXID": "SPDXRef-x", "versionInfo": "9.9"}],
+        )
+        stored_assets[("v1.2.1", artifacts["sbom"].name)] = tampered["sbom"].read_bytes()
+
+    env, _state_file, _assets_dir, write_log = _setup_stateful_gh_env(
+        work_dir,
+        releases=[
+            {
+                "id": 1,
+                "tag_name": "v1.2.1",
+                "draft": False,
+                "prerelease": False,
+                "assets": remote_assets,
+            }
+        ],
+        stored_assets=stored_assets,
+    )
+
+    pre_res, _ = _run_publish_step(
+        work_dir,
+        "Pre-check release state and SemVer monotonicity",
+        "v1.2.1",
+        env,
+    )
+    assert pre_res.returncode == (1 if expect_precheck_fail else 0)
+
+    insp_res, insp_out = _run_publish_step(work_dir, "Inspect GitHub release state", "v1.2.1", env)
+    assert insp_res.returncode == 1
+    assert insp_out == {}
+
+    pub_res, _ = _run_publish_step(work_dir, "Publish GitHub release", "v1.2.1", env)
+    assert pub_res.returncode == 1
+    assert _read_write_log(write_log) == []
+
+
+def test_publish_release_fails_on_published_prerelease_conflict(tmp_path: Path):
+    work_dir = tmp_path / "prerelease"
+    work_dir.mkdir()
+    _copy_publish_tools(work_dir)
+    artifacts = _write_synthetic_release_artifacts(work_dir, "v1.2.1")
+    env, state_file, _assets_dir, write_log = _setup_stateful_gh_env(
+        work_dir,
+        releases=[
+            {
+                "id": 1,
+                "tag_name": "v1.2.1",
+                "draft": False,
+                "prerelease": True,
+                "assets": [
+                    {"name": artifacts["bundle"].name, "size": 10},
+                    {"name": artifacts["checksum"].name, "size": 10},
+                    {"name": artifacts["sbom"].name, "size": 10},
+                ],
+            }
+        ],
+        stored_assets={
+            ("v1.2.1", artifacts["bundle"].name): artifacts["bundle"].read_bytes(),
+            ("v1.2.1", artifacts["checksum"].name): artifacts["checksum"].read_bytes(),
+            ("v1.2.1", artifacts["sbom"].name): artifacts["sbom"].read_bytes(),
+        },
+    )
+
+    pre_res, _ = _run_publish_step(
+        work_dir,
+        "Pre-check release state and SemVer monotonicity",
+        "v1.2.1",
+        env,
+    )
+    assert pre_res.returncode == 1
+    assert "published prerelease" in pre_res.stdout
+
+    insp_res, insp_out = _run_publish_step(work_dir, "Inspect GitHub release state", "v1.2.1", env)
+    assert insp_res.returncode == 1
+    assert insp_out == {}
+
+    pub_res, _ = _run_publish_step(work_dir, "Publish GitHub release", "v1.2.1", env)
+    assert pub_res.returncode == 1
+    assert _read_write_log(write_log) == []
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    assert state["releases"][0]["prerelease"] is True
+    assert state["releases"][0]["draft"] is False
+
+
+@pytest.mark.parametrize("initial_state", ["missing", "draft", "corrupt_after_upload"])
+def test_publish_release_leaves_draft_unpublished_when_upload_or_verification_fails(
+    tmp_path: Path,
+    initial_state: str,
+):
+    work_dir = tmp_path / initial_state
+    work_dir.mkdir()
+    _copy_publish_tools(work_dir)
+    artifacts = _write_synthetic_release_artifacts(work_dir, "v1.2.1")
+
+    releases: list[dict[str, object]] = []
+    extra_env: dict[str, str] = {}
+    if initial_state == "draft":
+        releases.append(
+            {
+                "id": 1,
+                "tag_name": "v1.2.1",
+                "draft": True,
+                "prerelease": False,
+                "assets": [],
+            }
+        )
+        extra_env["FAKE_GH_FAIL_UPLOAD_ON"] = artifacts["checksum"].name
+    elif initial_state == "missing":
+        extra_env["FAKE_GH_FAIL_UPLOAD_ON"] = artifacts["sbom"].name
+    else:
+        extra_env["FAKE_GH_CORRUPT_UPLOAD_ON"] = artifacts["sbom"].name
+
+    env, state_file, _assets_dir, write_log = _setup_stateful_gh_env(
+        work_dir,
+        releases=releases,
+        extra_env=extra_env,
+    )
+
+    pub_res, _ = _run_publish_step(work_dir, "Publish GitHub release", "v1.2.1", env)
+    assert pub_res.returncode == 1
+
+    writes = _read_write_log(write_log)
+    assert not any("--draft=false" in entry for entry in writes)
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    rel_121 = next(r for r in state["releases"] if r["tag_name"] == "v1.2.1")
+    assert rel_121["draft"] is True
+
+
+def test_publish_release_rejects_interleaved_older_version_after_higher_publishes(tmp_path: Path):
+    base_changelog = [("1.2.0", "2026-12-01", "Baseline 1.2.0.")]
+    repo, _origin, sha_120 = _create_prepare_release_repo(
+        tmp_path,
+        "1.2.0",
+        changelog_sections=base_changelog,
+    )
+    _git_cmd(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@engramai.co",
+        "-c",
+        "tag.gpgSign=false",
+        "tag",
+        "-a",
+        "v1.2.0",
+        sha_120,
+        "-m",
+        "Release v1.2.0",
+    )
+    _git_cmd(repo, "push", "--quiet", "origin", "refs/tags/v1.2.0")
+
+    changelog_121 = [("1.2.1", "2026-12-07", "Version 1.2.1."), *base_changelog]
+    _write_version_surfaces(repo, "1.2.1", changelog_sections=changelog_121)
+    sha_121 = _commit_and_push_main(repo, "bump 1.2.1")
+
+    res_prep_121, out_prep_121 = _run_ci_prepare_release_step(
+        tmp_path,
+        repo,
+        sha_121,
+        [[{"tag_name": "v1.2.0", "draft": False, "prerelease": False}]],
+    )
+    assert res_prep_121.returncode == 0
+    assert out_prep_121["should_publish"] == "true"
+    assert out_prep_121["tag"] == "v1.2.1"
+
+    changelog_122 = [("1.2.2", "2026-12-08", "Version 1.2.2."), *changelog_121]
+    _write_version_surfaces(repo, "1.2.2", changelog_sections=changelog_122)
+    sha_122 = _commit_and_push_main(repo, "bump 1.2.2")
+
+    res_prep_122, out_prep_122 = _run_ci_prepare_release_step(
+        tmp_path,
+        repo,
+        sha_122,
+        [[{"tag_name": "v1.2.0", "draft": False, "prerelease": False}]],
+    )
+    assert res_prep_122.returncode == 0
+    assert out_prep_122["should_publish"] == "true"
+    assert out_prep_122["tag"] == "v1.2.2"
+
+    pub_dir = tmp_path / "interleaved-publish"
+    pub_dir.mkdir()
+    _copy_publish_tools(pub_dir)
+    _write_synthetic_release_artifacts(pub_dir, "v1.2.1")
+    _write_synthetic_release_artifacts(pub_dir, "v1.2.2")
+    env, state_file, _assets_dir, write_log = _setup_stateful_gh_env(
+        pub_dir,
+        releases=[
+            {"id": 1, "tag_name": "v1.2.0", "draft": False, "prerelease": False, "assets": []},
+            {"id": 2, "tag_name": "v1.2.1", "draft": True, "prerelease": False, "assets": []},
+        ],
+    )
+
+    pub_122, _ = _run_publish_step(pub_dir, "Publish GitHub release", "v1.2.2", env)
+    assert pub_122.returncode == 0, pub_122.stdout + pub_122.stderr
+    writes_after_122 = len(_read_write_log(write_log))
+
+    pre_121, _ = _run_publish_step(
+        pub_dir,
+        "Pre-check release state and SemVer monotonicity",
+        "v1.2.1",
+        env,
+    )
+    assert pre_121.returncode == 1
+    assert "highest published release v1.2.2" in pre_121.stdout
+
+    insp_121, insp_out_121 = _run_publish_step(
+        pub_dir,
+        "Inspect GitHub release state",
+        "v1.2.1",
+        env,
+    )
+    assert insp_121.returncode == 1
+    assert insp_out_121 == {}
+
+    pub_121, _ = _run_publish_step(pub_dir, "Publish GitHub release", "v1.2.1", env)
+    assert pub_121.returncode == 1
+    assert "highest published release v1.2.2" in pub_121.stdout
+    assert len(_read_write_log(write_log)) == writes_after_122
+
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    rel_121 = next(r for r in state["releases"] if r["tag_name"] == "v1.2.1")
+    assert rel_121["draft"] is True
+
+
+def test_publish_release_handles_stale_prepare_outputs_on_rerun(tmp_path: Path):
+    stale_older_dir = tmp_path / "stale-older"
+    stale_older_dir.mkdir()
+    _copy_publish_tools(stale_older_dir)
+    _write_synthetic_release_artifacts(stale_older_dir, "v1.9.1")
+    env_older, _state_file, _assets_dir, write_log_older = _setup_stateful_gh_env(
+        stale_older_dir,
+        releases=[
+            {"id": 1, "tag_name": "v1.9.0", "draft": False, "prerelease": False, "assets": []},
+            {"id": 2, "tag_name": "v1.10.0", "draft": False, "prerelease": False, "assets": []},
+        ],
+    )
+    res_older, _ = _run_publish_step(stale_older_dir, "Publish GitHub release", "v1.9.1", env_older)
+    assert res_older.returncode == 1
+    assert "highest published release v1.10.0" in res_older.stdout
+    assert _read_write_log(write_log_older) == []
+
+    stale_done_dir = tmp_path / "stale-already-published"
+    stale_done_dir.mkdir()
+    _copy_publish_tools(stale_done_dir)
+    artifacts = _write_synthetic_release_artifacts(stale_done_dir, "v1.9.1")
+    env_done, _state_done, _assets_done, write_log_done = _setup_stateful_gh_env(
+        stale_done_dir,
+        releases=[
+            {
+                "id": 1,
+                "tag_name": "v1.9.1",
+                "draft": False,
+                "prerelease": False,
+                "assets": [
+                    {"name": artifacts["bundle"].name, "size": 10},
+                    {"name": artifacts["checksum"].name, "size": 10},
+                    {"name": artifacts["sbom"].name, "size": 10},
+                ],
+            }
+        ],
+        stored_assets={
+            ("v1.9.1", artifacts["bundle"].name): artifacts["bundle"].read_bytes(),
+            ("v1.9.1", artifacts["checksum"].name): artifacts["checksum"].read_bytes(),
+            ("v1.9.1", artifacts["sbom"].name): artifacts["sbom"].read_bytes(),
+        },
+    )
+    insp_done, insp_out_done = _run_publish_step(
+        stale_done_dir,
+        "Inspect GitHub release state",
+        "v1.9.1",
+        env_done,
+    )
+    assert insp_done.returncode == 0, insp_done.stdout + insp_done.stderr
+    assert insp_out_done == {"should_publish": "false", "state": "published"}
+    assert _read_write_log(write_log_done) == []
+
+
+def test_release_lineage_steps_require_event_sha_to_match_tagged_commit(tmp_path: Path):
+    repo, _origin, sha_120 = _create_prepare_release_repo(
+        tmp_path,
+        "1.2.0",
+        changelog_sections=[("1.2.0", "2026-12-01", "Baseline.")],
+    )
+    _git_cmd(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@engramai.co",
+        "-c",
+        "tag.gpgSign=false",
+        "tag",
+        "-a",
+        "v1.2.0",
+        sha_120,
+        "-m",
+        "Release v1.2.0",
+    )
+    _git_cmd(repo, "push", "--quiet", "origin", "refs/tags/v1.2.0")
+
+    (repo / "README.md").write_text("newer main commit\n", encoding="utf-8")
+    sha_newer = _commit_and_push_main(repo, "newer commit on main")
+    _git_cmd(repo, "checkout", "--quiet", "refs/tags/v1.2.0")
+
+    output_file = tmp_path / "commit-output.txt"
+    bad_release_commit = subprocess.run(
+        ["/bin/bash", "-c", step_script("release.yml", "Resolve release commit")],
+        cwd=repo,
+        env={
+            **os.environ,
+            "RELEASE_TAG": "v1.2.0",
+            "EVENT_SHA": sha_newer,
+            "GITHUB_OUTPUT": str(output_file),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_release_commit.returncode == 1
+    assert "does not match tag v1.2.0" in bad_release_commit.stderr
+
+    good_release_commit = subprocess.run(
+        ["/bin/bash", "-c", step_script("release.yml", "Resolve release commit")],
+        cwd=repo,
+        env={
+            **os.environ,
+            "RELEASE_TAG": "v1.2.0",
+            "EVENT_SHA": sha_120,
+            "GITHUB_OUTPUT": str(output_file),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert good_release_commit.returncode == 0, good_release_commit.stderr
+    assert output_file.read_text(encoding="utf-8") == f"sha={sha_120}\n"
+
+    bad_publish_lineage = subprocess.run(
+        ["/bin/bash", "-c", step_script("publish-release.yml", "Verify tag and commit lineage")],
+        cwd=repo,
+        env={
+            **os.environ,
+            "RELEASE_SHA": sha_120,
+            "RELEASE_TAG": "v1.2.0",
+            "EVENT_SHA": sha_newer,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_publish_lineage.returncode == 1
+    assert "workflow event commit" in bad_publish_lineage.stderr
+
+    good_publish_lineage = subprocess.run(
+        ["/bin/bash", "-c", step_script("publish-release.yml", "Verify tag and commit lineage")],
+        cwd=repo,
+        env={
+            **os.environ,
+            "RELEASE_SHA": sha_120,
+            "RELEASE_TAG": "v1.2.0",
+            "EVENT_SHA": sha_120,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert good_publish_lineage.returncode == 0, good_publish_lineage.stderr
+
+
+def _all_passing_ci_jobs() -> list[dict[str, object]]:
+    return [
+        {"name": name, "status": "completed", "conclusion": "success"}
+        for name in verify_release_ci.REQUIRED_CI_JOB_NAMES
+    ]
+
+
+def test_release_verify_main_ci_checks_accepts_paginated_latest_attempt_even_if_publish_failed(
+    tmp_path: Path,
+):
+    work_dir = tmp_path / "verify-ci-ok"
+    work_dir.mkdir()
+    _copy_publish_tools(work_dir)
+    target_sha = "b" * 40
+    passing_jobs = _all_passing_ci_jobs()
+    mid = len(passing_jobs) // 2
+
+    env, _state_file, _assets_dir, _write_log = _setup_stateful_gh_env(
+        work_dir,
+        ci_runs_pages=[
+            {
+                "total_count": 3,
+                "workflow_runs": [
+                    {
+                        "id": 100,
+                        "run_number": 50,
+                        "run_attempt": 1,
+                        "head_sha": target_sha,
+                        "head_branch": "main",
+                        "event": "push",
+                        "path": ".github/workflows/ci.yml",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "created_at": "2026-12-08T01:00:00Z",
+                    },
+                    {
+                        "id": 101,
+                        "run_number": 51,
+                        "run_attempt": 1,
+                        "head_sha": target_sha,
+                        "head_branch": "main",
+                        "event": "workflow_dispatch",
+                        "path": ".github/workflows/ci.yml",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "created_at": "2026-12-08T01:05:00Z",
+                    },
+                ],
+            },
+            {
+                "total_count": 3,
+                "workflow_runs": [
+                    {
+                        "id": 102,
+                        "run_number": 52,
+                        "run_attempt": 2,
+                        "head_sha": target_sha,
+                        "head_branch": "main",
+                        "event": "push",
+                        "path": ".github/workflows/ci.yml",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "created_at": "2026-12-08T01:10:00Z",
+                    }
+                ],
+            },
+        ],
+        ci_jobs_by_key={
+            "100:1": [
+                {
+                    "jobs": [
+                        {"name": "Backend checks", "status": "completed", "conclusion": "failure"}
+                    ]
+                }
+            ],
+            "102:1": [
+                {
+                    "jobs": [
+                        {"name": "Dependency audit", "status": "completed", "conclusion": "failure"}
+                    ]
+                }
+            ],
+            "102:2": [
+                {"jobs": passing_jobs[:mid]},
+                {
+                    "jobs": [
+                        *passing_jobs[mid:],
+                        {
+                            "name": "Publish release / Publish source release",
+                            "status": "completed",
+                            "conclusion": "failure",
+                        },
+                    ]
+                },
+            ],
+        },
+        extra_env={"RELEASE_SHA": target_sha},
+    )
+
+    res = subprocess.run(
+        ["/bin/bash", "-c", step_script("release.yml", "Verify main CI checks succeeded")],
+        cwd=work_dir,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "run 102 (attempt 2)" in res.stdout
+
+
+@pytest.mark.parametrize(
+    ("mutated_job", "mutated_status", "mutated_conclusion"),
+    [
+        ("Backend checks", "completed", "failure"),
+        ("Backend tests (core)", "completed", "cancelled"),
+        ("Backend tests (eval)", "completed", "skipped"),
+        ("Backend tests (upgrade 1/3)", "missing", None),
+        ("Backend tests (upgrade 2/3)", "completed", "failure"),
+        ("Backend tests (upgrade 3/3)", "completed", "cancelled"),
+        ("Backend (pytest)", "completed", "skipped"),
+        ("Frontend (lint, types, tests, build)", "missing", None),
+        ("Admin (isolated)", "in_progress", None),
+        ("Migration and deployment contracts", "completed", "skipped"),
+        ("Secret and artifact scan", "completed", "failure"),
+        ("Dependency audit", "completed", "cancelled"),
+    ],
+)
+def test_release_verify_main_ci_checks_rejects_missing_failed_cancelled_or_skipped_jobs(
+    tmp_path: Path,
+    mutated_job: str,
+    mutated_status: str,
+    mutated_conclusion: str | None,
+):
+    work_dir = tmp_path / "verify-ci-fail"
+    work_dir.mkdir()
+    _copy_publish_tools(work_dir)
+    target_sha = "c" * 40
+
+    jobs = []
+    for entry in _all_passing_ci_jobs():
+        if entry["name"] == mutated_job:
+            if mutated_status == "missing":
+                continue
+            jobs.append(
+                {
+                    "name": mutated_job,
+                    "status": mutated_status,
+                    "conclusion": mutated_conclusion,
+                }
+            )
+        else:
+            jobs.append(entry)
+
+    env, _state_file, _assets_dir, _write_log = _setup_stateful_gh_env(
+        work_dir,
+        ci_runs_pages=[
+            {
+                "total_count": 2,
+                "workflow_runs": [
+                    {
+                        "id": 200,
+                        "run_number": 60,
+                        "run_attempt": 1,
+                        "head_sha": target_sha,
+                        "head_branch": "main",
+                        "event": "push",
+                        "path": ".github/workflows/ci.yml",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "created_at": "2026-12-08T01:00:00Z",
+                    },
+                    {
+                        "id": 201,
+                        "run_number": 61,
+                        "run_attempt": 2,
+                        "head_sha": target_sha,
+                        "head_branch": "main",
+                        "event": "push",
+                        "path": ".github/workflows/ci.yml",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "created_at": "2026-12-08T01:10:00Z",
+                    },
+                ],
+            }
+        ],
+        ci_jobs_by_key={
+            "200:1": [{"jobs": _all_passing_ci_jobs()}],
+            "201:1": [{"jobs": _all_passing_ci_jobs()}],
+            "201:2": [{"jobs": jobs}],
+        },
+        extra_env={"RELEASE_SHA": target_sha},
+    )
+
+    res = subprocess.run(
+        ["/bin/bash", "-c", step_script("release.yml", "Verify main CI checks succeeded")],
+        cwd=work_dir,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert res.returncode == 1
+    assert mutated_job in res.stdout
+
+
+def test_release_verify_main_ci_checks_rejects_missing_push_run_on_main(tmp_path: Path):
+    work_dir = tmp_path / "verify-ci-no-run"
+    work_dir.mkdir()
+    _copy_publish_tools(work_dir)
+    target_sha = "d" * 40
+    env, _state_file, _assets_dir, _write_log = _setup_stateful_gh_env(
+        work_dir,
+        ci_runs_pages=[
+            {
+                "total_count": 1,
+                "workflow_runs": [
+                    {
+                        "id": 300,
+                        "run_number": 70,
+                        "run_attempt": 1,
+                        "head_sha": target_sha,
+                        "head_branch": "feature",
+                        "event": "pull_request",
+                        "path": ".github/workflows/ci.yml",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "created_at": "2026-12-08T01:00:00Z",
+                    }
+                ],
+            }
+        ],
+        ci_jobs_by_key={"300:1": [{"jobs": _all_passing_ci_jobs()}]},
+        extra_env={"RELEASE_SHA": target_sha},
+    )
+    res = subprocess.run(
+        ["/bin/bash", "-c", step_script("release.yml", "Verify main CI checks succeeded")],
+        cwd=work_dir,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert res.returncode == 1
+    assert "no ci.yml push workflow run on main" in res.stdout

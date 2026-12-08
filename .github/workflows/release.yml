@@ -18,7 +18,13 @@ permissions:
 jobs:
   validate:
     name: Validate tagged source
+    if: >-
+      !github.event.repository.fork &&
+      github.repository == 'engramai-co/trading-max'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       tag: ${{ steps.tag.outputs.value }}
       sha: ${{ steps.commit.outputs.sha }}
@@ -26,12 +32,23 @@ jobs:
       - name: Resolve release tag
         id: tag
         env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          REPOSITORY_FORK: ${{ github.event.repository.fork }}
+          GITHUB_REF: ${{ github.ref }}
           REQUESTED_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
+          if [ "$REPOSITORY_FORK" = "true" ] || [ "$GITHUB_REPOSITORY" != "engramai-co/trading-max" ]; then
+            echo "manual release is restricted to canonical repository engramai-co/trading-max" >&2
+            exit 1
+          fi
           release_tag="$REQUESTED_TAG"
           if [[ ! "$release_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "release tag must use vMAJOR.MINOR.PATCH" >&2
+            exit 1
+          fi
+          if [ "$GITHUB_REF" != "refs/tags/${release_tag}" ]; then
+            echo "manual release must be triggered at refs/tags/${release_tag} (got ${GITHUB_REF}); use gh workflow run release.yml --ref ${release_tag} -f tag=${release_tag}" >&2
             exit 1
           fi
           echo "value=$release_tag" >> "$GITHUB_OUTPUT"
@@ -41,16 +58,42 @@ jobs:
           ref: refs/tags/${{ steps.tag.outputs.value }}
           fetch-depth: 0
 
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
       - name: Resolve release commit
         id: commit
         env:
           RELEASE_TAG: ${{ steps.tag.outputs.value }}
+          EVENT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          git fetch --force --tags origin
           git fetch origin main --no-tags
           release_commit="$(git rev-list -n 1 "refs/tags/${RELEASE_TAG}")"
+          head_sha="$(git rev-parse HEAD)"
+          if [ "$head_sha" != "$release_commit" ]; then
+            echo "checked out commit ${head_sha} does not match tag ${RELEASE_TAG} (${release_commit})" >&2
+            exit 1
+          fi
+          if [ "$EVENT_SHA" != "$release_commit" ]; then
+            echo "workflow event commit ${EVENT_SHA} does not match tag ${RELEASE_TAG} (${release_commit})" >&2
+            exit 1
+          fi
           git merge-base --is-ancestor "$release_commit" origin/main
           echo "sha=${release_commit}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify main CI checks succeeded
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -euo pipefail
+          python tools/verify_release_ci.py \
+            --repo "$GITHUB_REPOSITORY" \
+            --sha "$RELEASE_SHA"
 
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -113,6 +156,9 @@ jobs:
   publish:
     name: Publish source release
     needs: validate
+    if: >-
+      !github.event.repository.fork &&
+      github.repository == 'engramai-co/trading-max'
     permissions:
       contents: write
       id-token: write

@@ -67,7 +67,17 @@ Documentation, screenshots, repository metadata, CI tooling, test-only changes a
 - `hotfix:no-release` label: urgent regression fix keeping version surfaces unchanged, adding categorized notes under `Unreleased`.
 - `release:documentation` label: maintainer-selected substantial `README.md` or `docs/` milestone with zero product changes, one `PATCH` increment, aligned version surfaces and dated `CHANGELOG.md` notes (cannot combine with `hotfix:no-release`).
 
-On pushes to `main`, `.github/workflows/ci.yml` runs all required checks (including the security scans and macOS migration/deployment contracts), then prepares the release via `tools/prepare_release.py` (creating the annotated `vMAJOR.MINOR.PATCH` tag from `CHANGELOG.md` when `VERSION` advances) and calls `.github/workflows/publish-release.yml` (source archive, checksum, SBOM, attestation and GitHub Release) in the same workflow run. Do not create release tags by hand. If publication fails after checks pass, recover the same run with `gh run rerun <run-id> --failed` (it resumes publication when the tag already points to that commit without a published GitHub Release). `.github/workflows/release.yml` remains available via `workflow_dispatch` as the slow fallback that re-runs full validation before publishing an existing tag.
+On pushes to `main` in `engramai-co/trading-max`, `.github/workflows/ci.yml` runs all required checks (Backend checks/tests, Frontend, Admin, macOS migration/deployment contracts, secret scan and dependency audit), then runs `tools/prepare_release.py` and calls `.github/workflows/publish-release.yml` in the same workflow run:
+
+- **Normal release path:** Only the `main` commit that introduced the current `VERSION` may create and push the annotated `vMAJOR.MINOR.PATCH` tag from `CHANGELOG.md`; same-version follow-up pushes skip tagging and leave publication to the introducing run or the manual fallback. `.github/workflows/publish-release.yml` enters the repository-wide `publish-release` concurrency group (`cancel-in-progress: false`), installs Python and npm dependencies for SBOM parity, builds the source archive, checksum and SBOM, re-checks the highest published SemVer, creates or resumes a draft GitHub Release, uploads and verifies all three assets, and publishes the release only as the final step. Do not create release tags by hand.
+- **Recovering a failed publication:** If checks passed on `main` and publication failed, rerun only the failed jobs on the same `CI` run with `gh run rerun <run-id> --failed`. Reruns never overwrite an already-published release: an intact published release exits cleanly with no writes, a missing/mismatched published release or published prerelease fails, and a draft release resumes uploading and verifying before publishing.
+- **Manual slow fallback:** To re-run full validation and publish an existing tag on `engramai-co/trading-max`, dispatch `.github/workflows/release.yml` directly at the tag ref:
+
+```bash
+gh workflow run release.yml --ref vX.Y.Z -f tag=vX.Y.Z
+```
+
+`release.yml` only runs on `engramai-co/trading-max` (never forks), requires `github.ref` to match `refs/tags/vX.Y.Z` so build provenance attests the tagged commit, verifies that all required `ci.yml` `push` jobs on `main` already succeeded for that commit, runs full backend and web validation, and then calls `.github/workflows/publish-release.yml` through the same `publish-release` concurrency group.
 
 ## Checks
 
