@@ -1497,10 +1497,7 @@ def _history_input(
             daily = scope_points(daily, math_scope)
             intraday = scope_points(intraday, math_scope)
     except (ArtifactIntegrityError, SnapshotIntegrityError):
-        for key in (BROKER, *HISTORY_KEYS):
-            read.read_text(key)
-        if not read.has_integrity_error:
-            read.record_unattributed_integrity()
+        read.record_unattributed_integrity()
         return None
     except (FileNotFoundError, TypeError, ValueError, KeyError):
         return None

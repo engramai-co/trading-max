@@ -144,10 +144,18 @@ def daily_data(deps: AssistantDeps, args: DailyArgs) -> Json:
     keys = [BROKER, *(HISTORY_KEYS["AB".index(c)] for c in sorted(codes))]
     if not codes:
         return read.missing("history_unavailable", keys=keys)
+
+    def history_text(key: str) -> str:
+        try:
+            return deps.store.read_text(deps.snapshot_id, key)
+        except (ArtifactIntegrityError, SnapshotIntegrityError):
+            read.record_integrity(key)
+            raise
+
     try:
         daily = nav_series(
             *(
-                deps.store.read_text(deps.snapshot_id, HISTORY_KEYS[i]) if code in codes else ""
+                history_text(HISTORY_KEYS[i]) if code in codes else ""
                 for i, code in enumerate("AB")
             ),
             include_daily_returns=True,
@@ -156,14 +164,10 @@ def daily_data(deps: AssistantDeps, args: DailyArgs) -> Json:
             calendar = {p["date"] for p in daily}
             for code, key in zip("ABC", HISTORY_KEYS[:3], strict=True):
                 if code not in codes and (code == "C" or code in accounts) and read.ref(key):
-                    calendar.update(
-                        r["Date"] for r in csv_rows(deps.store.read_text(deps.snapshot_id, key))
-                    )
+                    calendar.update(r["Date"] for r in csv_rows(history_text(key)))
             visible = {p["date"] for p in in_range([{"date": d} for d in calendar], window)}
             daily = [p for p in daily if p["date"] in visible]
     except (ArtifactIntegrityError, SnapshotIntegrityError):
-        for key in HISTORY_KEYS[:3]:
-            read.read_text(key)
         if not read.has_integrity_error:
             read.record_unattributed_integrity()
         return read.integrity("artifact_integrity_error", keys=keys)

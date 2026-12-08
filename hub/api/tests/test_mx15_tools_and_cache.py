@@ -1977,3 +1977,41 @@ def test_unattributed_history_integrity_error_names_no_source(tmp_path, monkeypa
     assert result["quality"]["error_category"] == "integrity"
     assert result["quality"]["error_code"] == "tool_data_integrity_error"
     assert "failed_sources" not in result["quality"]
+
+
+def test_unread_account_history_is_never_named_after_an_unattributed_error(tmp_path, monkeypatch):
+    store = ArtifactStore(tmp_path)
+    publish_fixture(store)
+    corrupt = tools.HISTORY_KEYS[1]
+    original_text = store.read_text
+
+    def read_text(run_id, key, *args, **kwargs):
+        if key == corrupt:
+            raise ArtifactIntegrityError("corrupt isa history")
+        return original_text(run_id, key, *args, **kwargs)
+
+    def fail_series(*_args, **_kwargs):
+        raise ArtifactIntegrityError("corrupt series outside the read files")
+
+    monkeypatch.setattr(store, "read_text", read_text)
+    monkeypatch.setattr(insights, "nav_series", fail_series)
+    deps = AssistantDepsFactory(store).for_run("analytics")
+    result = insights.daily_returns(_ctx(deps), insights.DailyArgs(scope="invest", range="ALL"))
+    assert result["quality"]["error_category"] == "integrity"
+    assert "failed_sources" not in result["quality"]
+
+
+def test_period_performance_does_not_name_unread_files_after_a_projection_error(
+    tmp_path, monkeypatch
+):
+    store = ArtifactStore(tmp_path)
+    publish_fixture(store)
+
+    def fail_history(*_args, **_kwargs):
+        raise ArtifactIntegrityError("corrupt projection")
+
+    monkeypatch.setattr(tools, "load_history", fail_history)
+    deps = AssistantDepsFactory(store).for_run("analytics")
+    result = tools.period_performance(_ctx(deps), tools.PeriodArgs(scope="invest", range="ALL"))
+    assert result["quality"].get("error_category") == "integrity"
+    assert "failed_sources" not in result["quality"]
