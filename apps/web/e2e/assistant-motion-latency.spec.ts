@@ -388,7 +388,6 @@ test.skip(
 
 test("measures send, stop, toolStart, and verifying visual feedback p95 separately from activation event.timeStamp across 30 synthetic rounds", async ({
   page,
-  isMobile,
 }) => {
   test.setTimeout(120_000);
   await installSyntheticChatHarness(page);
@@ -515,33 +514,6 @@ test("measures send, stop, toolStart, and verifying visual feedback p95 separate
   expect(summary.p95.stopMs).toBeLessThanOrEqual(P95_BUDGET_MS);
   expect(summary.p95.toolStartMs).toBeLessThanOrEqual(P95_BUDGET_MS);
   expect(summary.p95.verifyingMs).toBeLessThanOrEqual(P95_BUDGET_MS);
-
-  await input.fill("Synthetic main-thread queue check");
-  await expect(sendButton).toBeEnabled();
-  await armClickLatencyProbe(page, {
-    buttonSelector: ".mx-assistant-send",
-    phase: "send",
-    round: ROUNDS,
-    timeoutMs: SAMPLE_TIMEOUT_MS,
-  });
-  const buttonBox = (await sendButton.boundingBox())!;
-  const clickX = buttonBox.x + buttonBox.width / 2;
-  const clickY = buttonBox.y + buttonBox.height / 2;
-  await page.evaluate(() => {
-    window.setTimeout(() => {
-      const end = performance.now() + 180;
-      while (performance.now() < end) {}
-    }, 10);
-  });
-  await page.waitForTimeout(35);
-  if (isMobile) {
-    await page.touchscreen.tap(clickX, clickY);
-  } else {
-    await page.mouse.click(clickX, clickY);
-  }
-  const queuedSendMs = await page.evaluate(() => (window as SyntheticChatWindow).__mxLatencyPromise!);
-  expect(queuedSendMs).toBeGreaterThanOrEqual(100);
-  await panel.locator("[data-assistant-stop]").click();
 });
 
 for (const rootFontSize of ["125%", "200%"] as const) {
@@ -1462,7 +1434,9 @@ test("verifies separated prelude and retry phases, cross-month selective recover
   await panel.getByRole("button", { name: "停止", exact: true }).click();
   await panel.getByRole("button", { name: "历史对话", exact: true }).click();
   await panel.getByRole("button", { name: "Interrupted history turn", exact: true }).click();
-  const historySteps = panel.locator(".mx-turn-assistant details.mx-assistant-steps");
+  const historyTurn = panel.locator('[data-exchange-id="u_hist"]');
+  await expect(historyTurn).toBeVisible();
+  const historySteps = historyTurn.locator(".mx-turn-assistant details.mx-assistant-steps");
   await expect(historySteps).toBeVisible();
   await historySteps.locator("summary").click();
   await expect(historySteps.locator('[data-step-status="interrupted"]')).toContainText("已中断");

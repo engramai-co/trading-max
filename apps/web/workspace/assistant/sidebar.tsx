@@ -426,7 +426,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   const [settleHold, setSettleHold] = useState(false);
   const userScrolledUpRef = useRef(false);
   const lastScrollTopRef = useRef(0);
-  const pendingFollowBottomTurnRef = useRef<string | null>(null);
+  const streamingFollowEligibleRef = useRef(false);
   const statusNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const turnArticleNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const turnBodyNodesRef = useRef<Map<string, HTMLElement>>(new Map());
@@ -445,6 +445,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     const measuredHeight = turnBody
       ? Math.ceil(turnBody.getBoundingClientRect().height || turnBody.offsetHeight)
       : 0;
+    streamingFollowEligibleRef.current = false;
     setSettleHold(true);
     if (measuredHeight > 0) {
       setReservedHeights(current =>
@@ -581,6 +582,37 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     .filter(id => turnStore.turns[id]?.status !== "streaming")
     .join(",");
   const shouldReleaseHandoff = settleHold && !turnStore.active;
+  const isStreamingFollowEligible = Boolean(turnStore.active) && !settleHold;
+  useLayoutEffect(() => {
+    const viewport = scroller.current;
+    if (!viewport || initial.messages.length === 0) return;
+    if (viewport.scrollHeight > viewport.clientHeight + 1) {
+      viewport.scrollTop = viewport.scrollHeight;
+      lastScrollTopRef.current = viewport.scrollTop;
+    }
+  }, [initial.messages.length]);
+  useEffect(() => {
+    if (!isStreamingFollowEligible) return;
+    const viewport = scroller.current;
+    if (!viewport || typeof ResizeObserver === "undefined") return;
+    const followIfOverflowing = () => {
+      if (
+        !streamingFollowEligibleRef.current ||
+        userScrolledUpRef.current ||
+        viewport.scrollHeight <= viewport.clientHeight + 1
+      ) {
+        return;
+      }
+      viewport.scrollTop = viewport.scrollHeight;
+      lastScrollTopRef.current = viewport.scrollTop;
+    };
+    const observer = new ResizeObserver(followIfOverflowing);
+    observer.observe(viewport);
+    for (const child of Array.from(viewport.children)) {
+      observer.observe(child);
+    }
+    return () => observer.disconnect();
+  }, [isStreamingFollowEligible, messages.length]);
   useEffect(() => {
     if (!settledReservedKey && !shouldReleaseHandoff) return;
     const releaseIds = settledReservedKey ? settledReservedKey.split(",") : [];
@@ -621,17 +653,17 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     return () => window.clearTimeout(timer);
   }, [settledReservedKey, shouldReleaseHandoff]);
   useLayoutEffect(() => {
+    streamingFollowEligibleRef.current = isStreamingFollowEligible;
     if (pendingSettleAnchorRef.current) {
       restoreReadingAnchor(scroller.current, pendingSettleAnchorRef.current);
       pendingSettleAnchorRef.current = null;
       if (scroller.current) lastScrollTopRef.current = scroller.current.scrollTop;
-    }
-    if (
-      pendingFollowBottomTurnRef.current &&
+    } else if (
+      isStreamingFollowEligible &&
+      !userScrolledUpRef.current &&
       scroller.current &&
-      turnArticleNodesRef.current.has(pendingFollowBottomTurnRef.current)
+      scroller.current.scrollHeight > scroller.current.clientHeight + 1
     ) {
-      pendingFollowBottomTurnRef.current = null;
       scroller.current.scrollTop = scroller.current.scrollHeight;
       lastScrollTopRef.current = scroller.current.scrollTop;
     }
@@ -656,7 +688,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       focusedStatusTurnRef.current = null;
       handoffCompletedStatusFocus(true, textareaElement.current);
     }
-  }, [turnStore, messages.length, reservedHeights]);
+  }, [turnStore, messages, reservedHeights, isStreamingFollowEligible]);
   useEffect(() => {
     if (open && wasHistory.current.history && !history && wasHistory.current.sequence === handoff?.sequence) {
       if (!focusAssistantControl(historyButton.current)) {
@@ -748,11 +780,9 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       return next;
     });
     if (!params.replaceUserMessageId) {
+      streamingFollowEligibleRef.current = true;
       setSettleHold(false);
       setReservedHeights({});
-      if (!userScrolledUpRef.current) {
-        pendingFollowBottomTurnRef.current = userMessageId;
-      }
     }
     transport.startAttempt({
       requestContext: params.requestContext,
@@ -810,6 +840,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     setCompletedAttempts({});
     setReservedHeights({});
     setServerVerifyingTurns({});
+    streamingFollowEligibleRef.current = false;
     setSettleHold(false);
     setMessages(version.messages);
     turnStoreRef.current = version.store;
@@ -893,6 +924,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       const measuredHeight = measuredNode
         ? Math.ceil(measuredNode.getBoundingClientRect().height || measuredNode.offsetHeight)
         : 0;
+      streamingFollowEligibleRef.current = false;
       setSettleHold(true);
       if (measuredHeight > 0) {
         setReservedHeights(current =>
@@ -942,8 +974,9 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     </div>
     <ThreadPrimitive.ViewportProvider>
     <ThreadPrimitive.Viewport className={assistantTranscriptClass} ref={scroller} role="region" tabIndex={0}
-      autoScroll={!settleHold} scrollToBottomOnInitialize={initial.messages.length > 0}
-      scrollToBottomOnRunStart={false} aria-label={t("对话", "Conversation")}>
+      autoScroll={false} scrollToBottomOnInitialize={false}
+      scrollToBottomOnRunStart={false} scrollToBottomOnThreadSwitch={false}
+      aria-label={t("对话", "Conversation")}>
       {!messages.length && <div className="mx-assistant-opening px-0 py-1 leading-[1.57]"><CardTitle card={card} />{card.status && <p role="status" className={noteClass}>{card.status}</p>}<ReadingLines card={card} />
         <div className={questionsClass}>{card.questions.map(q => <button className={questionButtonClass} tabIndex={0} key={q} disabled={sendingBlocked || readingPending} onClick={() => send(q, openingTarget)}>{q}</button>)}</div>
       </div>}
