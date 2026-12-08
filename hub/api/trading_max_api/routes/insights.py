@@ -27,6 +27,8 @@ class Source(BaseModel):
 class Quality(BaseModel):
     issues: list[str]
     reason_code: str | None = None
+    error_category: Literal["empty", "unsupported", "expired", "integrity", "timeout"] | None = None
+    error_code: str | None = None
 
 
 class Reading[T](BaseModel):

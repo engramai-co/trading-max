@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from typing import Annotated, Literal
 
 from pydantic import StringConstraints, model_validator
-from trading_max.infrastructure import SnapshotIntegrityError
+from trading_max.infrastructure import ArtifactIntegrityError, SnapshotIntegrityError
 from trading_max.reference.msci_world_sectors import WORLD_INDUSTRY_INDICES
 from trading_max.reference.taxonomy import classification_for_profile
 from trading_max.research.earnings_changes import consensus_estimates
@@ -78,7 +78,10 @@ def sentence_id(sentence: str) -> str:
 def company_profile(ctx: Context, args: SecurityArgs) -> dict:
     """Read the selected company's English business description, numbered sentence by sentence."""
     read = _Read(ctx.deps, "company_profile", args, "public_research")
-    pinned = ctx.deps.selected_listing(args.ticker)
+    try:
+        pinned = ctx.deps.selected_listing(args.ticker)
+    except (ArtifactIntegrityError, SnapshotIntegrityError):
+        return read.integrity("artifact_integrity_error")
     if pinned.venue().conflict:
         return read.missing("listing_unavailable")
     batch = read.read(FUNDAMENTALS) or {}
@@ -201,7 +204,9 @@ def research_position(ctx: Context, args: PositionArgs) -> dict:
             return read.missing()
         try:
             series = deps.price_series(args.ticker, deps.manifest, limit=2000)
-        except (FileNotFoundError, ValueError, SnapshotIntegrityError):
+        except (ArtifactIntegrityError, SnapshotIntegrityError):
+            return read.integrity("artifact_integrity_error")
+        except (FileNotFoundError, ValueError):
             return read.missing("published_daily_bars_unavailable")
         if (
             series.published_series_id != args.published_series_id
@@ -336,7 +341,10 @@ def earnings_observations(analyst: dict, today: str) -> dict:
 def research_earnings(ctx: Context, args: SecurityArgs) -> dict:
     """Read the latest reported earnings and consensus EPS or sales for dated fiscal periods."""
     read = _Read(ctx.deps, "research_earnings", args, "public_research")
-    pinned = ctx.deps.selected_listing(args.ticker)
+    try:
+        pinned = ctx.deps.selected_listing(args.ticker)
+    except (ArtifactIntegrityError, SnapshotIntegrityError):
+        return read.integrity("artifact_integrity_error")
     if pinned.venue().conflict:
         return read.missing("listing_calendar_unavailable")
     ticker = pinned.ticker
@@ -439,7 +447,10 @@ def research_headline(ctx: Context, args: HeadlineArgs) -> dict:
             return read.missing("displayed_price_series_mismatch")
         pinned = PinnedListing.from_price_series(args.ticker, series)
     else:
-        pinned = ctx.deps.selected_listing(ticker)
+        try:
+            pinned = ctx.deps.selected_listing(ticker)
+        except (ArtifactIntegrityError, SnapshotIntegrityError):
+            return read.integrity("artifact_integrity_error")
     ticker = pinned.ticker
     stories, keys, _ = moment_stories(read, pinned, _ticker_row(read.read(FINANCIALS), ticker))
     row = next(

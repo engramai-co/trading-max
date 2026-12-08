@@ -27,6 +27,7 @@ from pydantic_ai.exceptions import (
     ModelRateLimitError,
     ModelRequestRejectedError,
     OutputTokenLimitExceeded,
+    RunTimedOut,
     UnexpectedModelBehavior,
     UsageLimitExceeded,
 )
@@ -171,6 +172,7 @@ def run_context(
     scope: str | None = None,
     period: str | None = None,
     ticker: str | None = None,
+    listing: str | None = None,
     lens: str | None = None,
     benchmark: str | None = None,
     window: tuple[str, str] | None = None,
@@ -197,7 +199,11 @@ def run_context(
             if period
             else None,
             f"the catalog index {index_id}" if index_id else None,
-            f"security {ticker}" if ticker else None,
+            f"security {ticker} ({listing})"
+            if ticker and listing
+            else f"security {ticker}"
+            if ticker
+            else None,
             f"the {market} market" if market else None,
             f"the {horizon} review horizon" if horizon else None,
             f"the {habit} habit filter" if habit else None,
@@ -225,6 +231,8 @@ def run_context(
 
 
 def _direct_code(error: BaseException) -> str | None:
+    if isinstance(error, RunTimedOut):
+        return "assistant_timeout"
     if isinstance(error, ProviderError | ProviderRuntimeError):
         return error.code
     if isinstance(error, CredentialsRefreshError | CredentialsPersistenceError):

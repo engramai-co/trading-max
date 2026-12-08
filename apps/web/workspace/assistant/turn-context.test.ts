@@ -164,4 +164,37 @@ describe("per-turn assistant context resolution and formatting", () => {
       expect(formatTurnContext(context, "en", "Europe/London", NOW)).toBe("Exposure · United States · All investment accounts");
     }
   });
+
+  it("preserves listing, chart series id, and chart window dates on research turns", () => {
+    const resolved = resolveTurnTarget(null, "research", "", "Europe/London", {
+      page: "research",
+      ticker: "MSFT",
+      listing: "US:MSFT",
+      publishedSeriesId: "0123456789abcdef0123",
+      lens: "technical",
+      range: "3M",
+      start: "2026-01-01",
+      end: "2026-02-03",
+      snapshotId: "pub-15",
+    });
+    expect(resolved.requestContext).toMatchObject({
+      page: "research",
+      ticker: "MSFT",
+      listing: "US:MSFT",
+      publishedSeriesId: "0123456789abcdef0123",
+      lens: "technical",
+      range: "3M",
+      start: "2026-01-01",
+      end: "2026-02-03",
+      snapshotId: "pub-15",
+    });
+    expect(resolved.turnContext).toMatchObject({
+      page: "research",
+      ticker: "MSFT",
+      listing: "US:MSFT",
+      publishedSeriesId: "0123456789abcdef0123",
+      start: "2026-01-01",
+      end: "2026-02-03",
+    });
+  });
 });

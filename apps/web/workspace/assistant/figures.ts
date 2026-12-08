@@ -40,6 +40,13 @@ const statusWords: Record<string, Words> = {
   ok: ["Data available", "数据可用"], partial: ["Limited coverage", "覆盖不完整"],
   unavailable: ["Data unavailable", "数据不可用"], not_applicable: ["Not applicable", "不适用"],
 };
+const errorCategoryWords: Record<string, Words> = {
+  empty: ["No recorded data", "暂无数据"],
+  unsupported: ["Not supported for this view", "当前视图不支持"],
+  expired: ["Selection expired", "所选数据已过期"],
+  integrity: ["Data integrity check failed", "数据完整性校验失败"],
+  timeout: ["Data lookup timed out", "数据读取超时"],
+};
 const freshnessDatasets: Record<string, Words> = {
   market: ["Market data", "行情"], technical: ["Technical data", "技术指标"],
   fundamentals: ["Fundamentals", "基本面"], financials: ["Financial statements", "财务报表"],
@@ -246,10 +253,17 @@ export function renderToolField(tool: string, output: Json, pointer: string, loc
   if (!Object.hasOwn(statusWords, status)) return null;
   const data = object(output.data);
   const coverage = str(data.coverage);
-  const issues = object(output.quality).issues;
+  const quality = object(output.quality);
+  const issues = quality.issues;
+  const errorCategory = str(quality.error_category);
   const limited = status === "partial" || (Array.isArray(issues) && issues.length > 0) || (!!coverage && coverage !== "complete");
   const limitedText = word(["limited coverage", "覆盖不完整"], locale);
-  if (pointer === "/status") return status === "ok" && limited ? limitedText : word(statusWords[status], locale);
+  if (pointer === "/status") {
+    if ((status === "unavailable" || status === "not_applicable") && Object.hasOwn(errorCategoryWords, errorCategory)) {
+      return word(errorCategoryWords[errorCategory], locale);
+    }
+    return status === "ok" && limited ? limitedText : word(statusWords[status], locale);
+  }
   if (status !== "ok" && status !== "partial") return null;
   if (pointer === "/data/coverage" && coverage) return limited ? limitedText : word(["Complete coverage", "覆盖完整"], locale);
   if (research !== undefined) return research ? [research.text, limited ? limitedText : ""].filter(Boolean).join(" · ") : null;

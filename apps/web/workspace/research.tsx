@@ -320,6 +320,7 @@ function SecurityResearchWorkspace() {
   useAssistantPageContext({
     page: "research",
     ticker: selected ? ticker : undefined,
+    listing: selected ? activeListing ?? undefined : undefined,
     lens: selected ? assistantLens : undefined,
     snapshotId: shown?.data.runId,
   });

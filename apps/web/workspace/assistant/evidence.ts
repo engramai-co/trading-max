@@ -300,6 +300,10 @@ export function chatContext(
     range: range ?? undefined,
     benchmark: benchmark ?? undefined,
     ticker,
+    listing: research?.listing,
+    publishedSeriesId: research?.publishedSeriesId,
+    start: research?.start,
+    end: research?.end,
     lens: research?.lens,
     indexId: research?.indexId,
   };

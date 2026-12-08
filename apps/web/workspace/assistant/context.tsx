@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { profileFreshFor, useWorkspaceProfile, workspaceProfileKey, workspaceProfileQuery } from "../profile";
 import { api } from "../data";
 import { withTimeoutSignal } from "../abort";
@@ -29,6 +29,8 @@ export type PageTurnContext = {
   end?: string;
   benchmark?: string;
   ticker?: string;
+  listing?: string;
+  publishedSeriesId?: string;
   lens?: string;
   indexId?: string;
   market?: string;
@@ -37,9 +39,28 @@ export type PageTurnContext = {
   snapshotId?: string;
   observation?: TurnObservation;
 };
-export type ResearchTurnContext = Pick<PageTurnContext, "ticker" | "lens" | "range" | "indexId">;
+export type ResearchTurnContext = Pick<
+  PageTurnContext,
+  "ticker" | "listing" | "publishedSeriesId" | "lens" | "range" | "start" | "end" | "indexId"
+>;
 type ResearchChartLens = "overview" | "technical";
-type ResearchChartWindows = Partial<Record<ResearchChartLens, { identity: string; range: string; snapshotId?: string }>>;
+type ResearchChartWindowDetails = {
+  publishedSeriesId?: string;
+  start?: string;
+  end?: string;
+};
+type ResearchChartWindow = {
+  identity: string;
+  range: string;
+  snapshotId?: string;
+  publishedSeriesId?: string;
+  start?: string;
+  end?: string;
+};
+type ResearchChartWindows = Partial<Record<ResearchChartLens, ResearchChartWindow>>;
+const LISTING_PATTERN = /^[A-Za-z0-9]{1,12}:[A-Za-z0-9^=._-]{1,32}$/;
+const SERIES_PATTERN = /^[0-9a-f]{20}$/;
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export type RoleCard = {
   role: string; title: string; object: string; questions: readonly string[]; reading?: Reading | null;
@@ -77,32 +98,59 @@ export function usePageRole(card: RoleCard | null, register = true) {
   }, [setPageCard, card, register]);
 }
 export function useAssistantPageContext({
-  page, scope, range, start, end, benchmark, ticker, lens, indexId, market, horizon, habit, snapshotId,
+  page, scope, range, start, end, benchmark, ticker, listing, publishedSeriesId, lens, indexId, market, horizon, habit, snapshotId,
   observation,
 }: PageTurnContext, register = true) {
   const { kind, evidenceId, key, field, date, end: observationEnd, instant, side, ordinal } = observation ?? {};
   const setPageContext = useOptionalAssistant()?.setPageContext;
+  const safeListing = listing && LISTING_PATTERN.test(listing) ? listing.toUpperCase() : undefined;
+  const safeSeries = publishedSeriesId && SERIES_PATTERN.test(publishedSeriesId) ? publishedSeriesId : undefined;
+  const safeDates = start && end && DAY_PATTERN.test(start) && DAY_PATTERN.test(end) && start <= end;
   useEffect(() => {
     if (!register || !setPageContext) return;
     const selection = {
-      page, scope, range, start, end, benchmark, ticker, lens, indexId, market, horizon, habit, snapshotId,
+      page, scope, range,
+      start: safeDates ? start : undefined,
+      end: safeDates ? end : undefined,
+      benchmark, ticker,
+      listing: safeListing,
+      publishedSeriesId: safeSeries,
+      lens, indexId, market, horizon, habit, snapshotId,
       observation: kind ? { kind, evidenceId, key, field, date, end: observationEnd, instant, side, ordinal } : undefined,
     };
     setPageContext(selection);
     return () => setPageContext(current => current === selection ? null : current);
-  }, [setPageContext, register, page, scope, range, start, end, benchmark, ticker, lens, indexId, market,
-    horizon, habit, snapshotId, kind, evidenceId, key, field, date, observationEnd, instant, side, ordinal]);
+  }, [setPageContext, register, page, scope, range, start, end, safeDates, benchmark, ticker,
+    safeListing, safeSeries, lens, indexId, market, horizon, habit, snapshotId,
+    kind, evidenceId, key, field, date, observationEnd, instant, side, ordinal]);
 }
 
-export function useResearchChartWindow(identity: string, lens: ResearchChartLens, range: string, snapshotId?: string) {
-  const { setResearchChartWindows } = useAssistant();
+export function useResearchChartWindow(
+  identity: string,
+  lens: ResearchChartLens,
+  range: string,
+  snapshotId?: string,
+  details?: ResearchChartWindowDetails,
+) {
+  const setResearchChartWindows = useOptionalAssistant()?.setResearchChartWindows;
+  const publishedSeriesId = details?.publishedSeriesId && SERIES_PATTERN.test(details.publishedSeriesId)
+    ? details.publishedSeriesId : undefined;
+  const start = details?.start && DAY_PATTERN.test(details.start) ? details.start : undefined;
+  const end = details?.end && DAY_PATTERN.test(details.end) ? details.end : undefined;
+  const validDates = Boolean(start && end && start <= end);
   useEffect(() => {
-    if (!identity || !range) return;
-    const window = { identity, range, snapshotId };
+    if (!setResearchChartWindows || !identity || !range) return;
+    const window: ResearchChartWindow = {
+      identity,
+      range,
+      snapshotId,
+      ...(publishedSeriesId ? { publishedSeriesId } : {}),
+      ...(validDates ? { start, end } : {}),
+    };
     setResearchChartWindows(current => ({ ...current, [lens]: window }));
     return () => setResearchChartWindows(current =>
       current[lens] === window ? { ...current, [lens]: undefined } : current);
-  }, [setResearchChartWindows, identity, lens, range, snapshotId]);
+  }, [setResearchChartWindows, identity, lens, range, snapshotId, publishedSeriesId, start, end, validDates]);
 }
 
 export function AssistantProvider({ children }: { children: ReactNode }) {
@@ -209,7 +257,24 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     setHandoff(previous => ({ card: {...card, origin}, draft, sequence: (previous?.sequence ?? 0) + 1, touch }));
     setOpen(true);
   }
-  return <Context.Provider value={{ open, ready, chatReady, suspended, consented: !waitingForConsent && optedIn === true && !consentDenied, retryStatus, pending: (waitingForConsent && !profile.isError) || profile.isPending || (checkStatus && (status.isPending || status.isFetching)), model: chatReady ? status.data?.complexModel ?? status.data?.model ?? null : null, code, toggle, close, closeForCitation, consumeCitationDismissal, pageCard, setPageCard, pageContext, setPageContext, researchChartWindows, setResearchChartWindows, continueInSidebar, handoff }}>
+  const resolvedPageContext = useMemo<PageTurnContext | null>(() => {
+    if (!pageContext || pageContext.page !== "research") return pageContext;
+    const chartLens = pageContext.lens === "overview" || pageContext.lens === "technical" ? pageContext.lens : null;
+    if (!chartLens) return pageContext;
+    const chartWindow = researchChartWindows[chartLens];
+    const identity = pageContext.indexId || pageContext.ticker;
+    if (!chartWindow || !identity || chartWindow.identity !== identity) return pageContext;
+    return {
+      ...pageContext,
+      ...(chartWindow.range && !pageContext.range ? { range: chartWindow.range } : {}),
+      ...(chartWindow.snapshotId && !pageContext.snapshotId ? { snapshotId: chartWindow.snapshotId } : {}),
+      ...(chartWindow.publishedSeriesId && !pageContext.publishedSeriesId
+        ? { publishedSeriesId: chartWindow.publishedSeriesId } : {}),
+      ...(chartWindow.start && chartWindow.end && !pageContext.start && !pageContext.end
+        ? { start: chartWindow.start, end: chartWindow.end } : {}),
+    };
+  }, [pageContext, researchChartWindows]);
+  return <Context.Provider value={{ open, ready, chatReady, suspended, consented: !waitingForConsent && optedIn === true && !consentDenied, retryStatus, pending: (waitingForConsent && !profile.isError) || profile.isPending || (checkStatus && (status.isPending || status.isFetching)), model: chatReady ? status.data?.complexModel ?? status.data?.model ?? null : null, code, toggle, close, closeForCitation, consumeCitationDismissal, pageCard, setPageCard, pageContext: resolvedPageContext, setPageContext, researchChartWindows, setResearchChartWindows, continueInSidebar, handoff }}>
     {children}
   </Context.Provider>;
 }

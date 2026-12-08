@@ -15,7 +15,7 @@ from pydantic import AfterValidator, Field, StringConstraints, model_validator
 from trading_max.analytics.decision_review import CALCULATION_VERSION
 from trading_max.analytics.exposure_history import DIMENSIONS, PREFIX, TOP_COMPANIES
 from trading_max.analytics.key_moments import key_moments
-from trading_max.infrastructure import SnapshotIntegrityError
+from trading_max.infrastructure import ArtifactIntegrityError, SnapshotIntegrityError
 from trading_max.portfolio_math import benchmark_comparison, in_range, nav_number, period_return
 from trading_max.research.held_funds import FUND_PRICES_KEY
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
@@ -161,7 +161,9 @@ def daily_data(deps: AssistantDeps, args: DailyArgs) -> Json:
                     )
             visible = {p["date"] for p in in_range([{"date": d} for d in calendar], window)}
             daily = [p for p in daily if p["date"] in visible]
-    except (FileNotFoundError, SnapshotIntegrityError, KeyError, TypeError, ValueError):
+    except (ArtifactIntegrityError, SnapshotIntegrityError):
+        return read.integrity("artifact_integrity_error", keys=keys)
+    except (FileNotFoundError, KeyError, TypeError, ValueError):
         return read.missing("history_unavailable", keys=keys)
     if args.start:
         daily = [p for p in daily if args.start <= p["date"] <= args.end]
@@ -730,7 +732,9 @@ def moments_data(deps: AssistantDeps, args: MomentsArgs) -> Json:
                 reason="published_daily_bars_unavailable",
                 issues=["listing_calendar_unavailable"],
             )
-        except (FileNotFoundError, SnapshotIntegrityError, ValueError):
+        except (ArtifactIntegrityError, SnapshotIntegrityError):
+            return read.integrity("artifact_integrity_error")
+        except (FileNotFoundError, ValueError):
             return read.missing("published_daily_bars_unavailable")
         series_id = series.published_series_id
         price_keys = [

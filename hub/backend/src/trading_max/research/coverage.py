@@ -6,9 +6,97 @@ from typing import Any
 
 from .facts import fingerprint
 
+LENS_ORDER: tuple[str, ...] = (
+    "overview",
+    "fundamentals",
+    "technical",
+    "analyst",
+    "valuation",
+    "options",
+    "ledger",
+)
+
+LENS_DATASET_FIELDS: dict[str, dict[str, tuple[str, ...]]] = {
+    "overview": {
+        "fundamentals": ("name", "sector", "industry", "country", "business_summary"),
+        "technical": ("price", "currency", "as_of", "asset_type"),
+    },
+    "fundamentals": {
+        "fundamentals": ("name", "sector", "industry", "country", "metrics", "business_summary"),
+        "financials": ("financials", "trailingPeHistory"),
+    },
+    "technical": {
+        "technical": (
+            "price",
+            "currency",
+            "as_of",
+            "technical_score",
+            "technical_state",
+            "signals",
+            "returns",
+            "moving_averages",
+            "momentum",
+            "trend_strength",
+            "volume",
+            "structure",
+            "relative_strength",
+            "seasonality",
+            "history_coverage",
+        ),
+    },
+    "analyst": {"analyst": ("analyst",)},
+    "valuation": {
+        "valuation": ("price", "currency", "med", "method", "valuationPolicy", "model_status"),
+    },
+    "options": {
+        "options": (
+            "spot",
+            "currency",
+            "captured_at",
+            "expiry_count",
+            "expiry_range",
+            "aggregate",
+            "gamma_proxy",
+            "expiries",
+            "available_expiries",
+        ),
+    },
+    "ledger": {"earnings": ("calendar", "source")},
+}
+
 
 def row_identity(row: dict[str, Any]) -> str:
     return str(row.get("ticker") or row.get("t") or "").upper()
+
+
+def row_lenses(dataset_name: str, payload: dict[str, Any]) -> dict[str, set[str]]:
+    relevant = [
+        (lens, fields)
+        for lens, datasets in LENS_DATASET_FIELDS.items()
+        if (fields := datasets.get(dataset_name)) is not None
+    ]
+    if not relevant:
+        return {}
+    result: dict[str, set[str]] = {}
+    rows = payload.get("rows")
+    if not isinstance(rows, list):
+        rows = payload.get("fundamentals")
+    if not isinstance(rows, list):
+        return {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        ticker = row_identity(row)
+        if not ticker:
+            continue
+        matched = {
+            lens
+            for lens, fields in relevant
+            if any(row.get(field) not in (None, {}, []) for field in fields)
+        }
+        if matched:
+            result.setdefault(ticker, set()).update(matched)
+    return result
 
 
 def row_clocks(payload: dict[str, Any], *, generated_at: str | None = None) -> dict[str, dict]:

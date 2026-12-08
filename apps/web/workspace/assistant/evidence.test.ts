@@ -7,6 +7,8 @@ import historicalEvents from "../../tests/fixtures/historical-events.json";
 import historicalDividend from "../../tests/fixtures/historical-dividend.json";
 import { verifiedLines } from "./chat-reply";
 import { citationPreview, chatContext, displayTurns, evidenceHref, messageEvidence, observationText, readableDates, sourceLabel, verifiedCitationLine, type Evidence } from "./evidence";
+import { renderToolField } from "./figures";
+import { errorLabel } from "./status-label";
 import type { UIMessage } from "ai";
 
 describe("dates in readings and replies", () => {
@@ -654,4 +656,30 @@ it("binds a saved contribution to its published money window and field", () => {
     view:"money", range:"1M", scope:"isa", moneyFrom:"2026-10-01", moneyTo:"2026-10-30",
     snapshotId:"saved-returns", field:"/data/net_contributions_gbp",
   });
+});
+
+it("distinguishes the five tool error categories in status citations and error labels", () => {
+  const cases = [
+    ["empty", "unavailable", "No recorded data", "暂无数据", "tool_data_empty"],
+    ["unsupported", "not_applicable", "Not supported for this view", "当前视图不支持", "tool_operation_unsupported"],
+    ["expired", "unavailable", "Selection expired", "所选数据已过期", "tool_selection_expired"],
+    ["integrity", "unavailable", "Data integrity check failed", "数据完整性校验失败", "tool_data_integrity_error"],
+    ["timeout", "unavailable", "Data lookup timed out", "数据读取超时", "tool_timed_out"],
+  ] as const;
+  for (const [category, status, en, zh, code] of cases) {
+    const output = {
+      status,
+      data: null,
+      quality: { issues: [], error_category: category, error_code: code },
+    };
+    expect(renderToolField("read_research_lens", output, "/status", "en", "Europe/London")).toBe(en);
+    expect(renderToolField("read_research_lens", output, "/status", "zh", "Europe/London")).toBe(zh);
+    const labelEn = errorLabel(code, (_zh, english) => english);
+    const labelZh = errorLabel(code, (chinese) => chinese);
+    expect(labelEn).not.toBe("This reading could not be completed.");
+    expect(labelZh).not.toBe("这次解读未能完成。");
+  }
+  expect(
+    renderToolField("read_research_lens", { status: "unavailable", data: null, quality: { issues: [] } }, "/status", "en", "Europe/London"),
+  ).toBe("Data unavailable");
 });

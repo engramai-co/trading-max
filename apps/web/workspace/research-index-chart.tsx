@@ -6,6 +6,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
 import type { LineSeriesOption } from "echarts";
 import type { ECharts } from "echarts";
+import { useResearchChartWindow } from "./assistant/context";
 import { markerHeadroom } from "./assistant/marker-layout";
 import { MomentOverlay, useKeyMoments } from "./assistant/moment-controls";
 import { PositionReading } from "./assistant/research-entry";
@@ -182,6 +183,17 @@ export function ResearchIndexChart({ index, catalogue, snapshotId, preview = fal
   const chart = useRef<ECharts | null>(null);
   const security = history?.publishedSeriesId
     ? {ticker: index.symbol || "INDEX", index_id: index.id, published_series_id: history.publishedSeriesId} : null;
+  useResearchChartWindow(
+    index.id,
+    preview ? "overview" : "technical",
+    hasRange ? period : "",
+    snapshotId,
+    {
+      publishedSeriesId: history?.publishedSeriesId ?? undefined,
+      start: dates[0]?.slice(0, 10),
+      end: dates.at(-1)?.slice(0, 10),
+    },
+  );
   const moments = useKeyMoments(!preview && daily ? security : null, dates[0]?.slice(0, 10), dates.at(-1)?.slice(0, 10) ?? "", snapshotId);
   const momentPoints = moments.items.flatMap(moment => {
     const i = dates.findIndex(d => d.slice(0, 10) === moment.date);

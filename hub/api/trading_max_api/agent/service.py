@@ -22,7 +22,12 @@ from fastapi import HTTPException
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 from pydantic_ai import Agent, CancellationToken, DeferredToolResults
 from pydantic_ai.exceptions import RunCancelled, RunTimedOut
-from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ToolAvailabilityDeltaPart,
+    UserPromptPart,
+)
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
@@ -30,16 +35,18 @@ from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, ErrorChunk
 from pydantic_ai.usage import RunUsage
 from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
-from trading_max.infrastructure import SnapshotIntegrityError
+from trading_max.infrastructure import ArtifactIntegrityError, SnapshotIntegrityError
 from trading_max.reference.indices import IndexScope
 
 from ..llm_routing import AssistantTier
-from .deps import AccountScope
+from .cache import TurnSnapshotCache
+from .deps import AccountScope, ToolBindings, ToolProfile
 from .insights import CalendarDay
+from .research_tools import SeriesId
 from .roles import PageRole, RoleContext
 from .runtime import SIDEBAR_FORMAT, USAGE_LIMITS, TurnLimits, error_code, run_context
 from .store import SqliteConversationStore
-from .tools import Lens, PageRange, Ticker
+from .tools import Lens, Listing, PageRange, Ticker
 
 LOGGER = logging.getLogger("trading_max.assistant")
 SDK_VERSION = 7
@@ -139,6 +146,8 @@ class ChatContext(BaseModel):
     scope: AccountScope | None = None
     range: PageRange | ChartRange | None = None
     ticker: Ticker | None = None
+    listing: Listing | None = None
+    published_series_id: SeriesId | None = Field(default=None, alias="publishedSeriesId")
     lens: Lens | ResearchWorkspaceLens | None = None
     benchmark: Literal["VOO", "QQQ", "VT", "ALL"] | None = None
     start: CalendarDay | None = None
@@ -152,6 +161,10 @@ class ChatContext(BaseModel):
 
 
 class _SanitizedEventStream(VercelAIEventStream):
+    async def handle_tool_availability_delta(self, event: Any) -> AsyncIterator[BaseChunk]:
+        if False:
+            yield
+
     async def on_error(self, error: Exception) -> AsyncIterator[BaseChunk]:
         code = error_code(error)
         LOGGER.warning(
@@ -160,6 +173,22 @@ class _SanitizedEventStream(VercelAIEventStream):
         )
         async for chunk in super().on_error(error):
             yield ErrorChunk(error_text=code) if isinstance(chunk, ErrorChunk) else chunk
+
+
+def _strip_internal_deltas(messages: Sequence[ModelMessage]) -> list[ModelMessage]:
+    projected: list[ModelMessage] = []
+    for message in messages:
+        if isinstance(message, ModelRequest):
+            kept = [
+                part for part in message.parts if not isinstance(part, ToolAvailabilityDeltaPart)
+            ]
+            if kept:
+                projected.append(
+                    replace(message, parts=kept) if len(kept) != len(message.parts) else message
+                )
+        else:
+            projected.append(message)
+    return projected
 
 
 def _turn_context_metadata(context: ChatContext, snapshot_id: str | None) -> dict[str, Any] | None:
@@ -257,12 +286,16 @@ def _context(body: dict[str, Any], request: Request) -> ChatContext:
         if (context.horizon or context.habit) and context.page != "review":
             raise ValueError("Review-only filters")
         if (context.start or context.end) and (
-            context.page != "analytics"
+            context.page not in {"analytics", "research"}
             or not context.start
             or not context.end
             or context.start > context.end
         ):
-            raise ValueError("The selected period requires ordered analytics dates")
+            raise ValueError("The selected period requires ordered analytics or research dates")
+        if context.listing and context.page != "research":
+            raise ValueError("Listing selection requires the Research page")
+        if context.published_series_id and context.page != "research":
+            raise ValueError("Chart series selection requires the Research page")
         if observation := context.observation:
             if not context.snapshot_id or (
                 observation.end and (not observation.date or observation.end < observation.date)
@@ -376,6 +409,113 @@ def _log_run(status: str, started: float, model: Model, usage: RunUsage | None =
     )
 
 
+_VALID_PAGE_RANGES = frozenset({"1D", "1W", "1M", "3M", "6M", "YTD", "1Y", "2Y", "ALL"})
+_VALID_RESEARCH_LENSES = frozenset(
+    {"overview", "fundamentals", "technical", "analyst", "valuation", "options", "ledger"}
+)
+_SCOPED_TOOLS = (
+    "portfolio_overview",
+    "list_holdings",
+    "position_detail",
+    "period_performance",
+    "compare_benchmarks",
+    "daily_returns",
+    "recent_decisions",
+    "holding_fx_split",
+    "news_and_events",
+    "upcoming_events",
+    "data_freshness",
+    "decision_timing_and_habits",
+    "price_key_moments",
+)
+_TICKER_TOOLS = (
+    "read_research_lens",
+    "read_valuation_evidence",
+    "research_position",
+    "price_key_moments",
+    "research_earnings",
+    "research_headline",
+    "company_profile",
+    "position_detail",
+)
+
+
+def _page_context_bindings(context: ChatContext) -> tuple[ToolBindings, dict[str, Any]]:
+    bindings: ToolBindings = {}
+
+    def bind(tool: str, **values: str | int | bool | None) -> None:
+        cleaned = {k: v for k, v in values.items() if v is not None}
+        if cleaned:
+            bindings.setdefault(tool, {}).update(cleaned)
+
+    if context.scope:
+        for tool in _SCOPED_TOOLS:
+            bind(tool, scope=context.scope)
+        if context.scope == "broker_total":
+            bind("lookthrough_exposure", scope="broker_total")
+            bind("dated_exposure", scope="broker_total")
+        if context.scope in {"broker_total", "invest", "isa"}:
+            bind("review_patterns", scope=context.scope)
+    if context.range in _VALID_PAGE_RANGES:
+        for tool in (
+            "period_performance",
+            "compare_benchmarks",
+            "daily_returns",
+            "recent_decisions",
+        ):
+            bind(tool, range=context.range)
+    if context.start and context.end:
+        if context.page == "analytics":
+            bind("daily_returns", start=context.start, end=context.end)
+        elif context.page == "research":
+            bind("price_key_moments", start=context.start, end=context.end)
+            if context.published_series_id:
+                bind("research_headline", start=context.start, end=context.end)
+    if context.benchmark:
+        bind("compare_benchmarks", benchmark=context.benchmark)
+        bind("daily_returns", benchmark=context.benchmark)
+    if context.ticker:
+        for tool in _TICKER_TOOLS:
+            bind(tool, ticker=context.ticker)
+    if context.listing:
+        bind("read_valuation_evidence", listing=context.listing)
+    if context.published_series_id:
+        bind("research_position", published_series_id=context.published_series_id)
+        bind("price_key_moments", published_series_id=context.published_series_id)
+        if context.start and context.end:
+            bind("research_headline", published_series_id=context.published_series_id)
+    if context.index_id:
+        bind("research_position", index_id=context.index_id)
+        bind("price_key_moments", index_id=context.index_id)
+        if context.published_series_id and context.start and context.end:
+            bind("research_headline", index_id=context.index_id)
+        if not context.ticker:
+            bind("research_position", ticker="INDEX")
+            bind("price_key_moments", ticker="INDEX")
+    if context.lens in _VALID_RESEARCH_LENSES:
+        bind("read_research_lens", lens=context.lens)
+    if context.horizon:
+        bind("review_patterns", horizon=context.horizon)
+        bind("decision_timing_and_habits", horizon=context.horizon)
+    if context.habit:
+        bind("review_patterns", habit=context.habit)
+    if context.observation and context.observation.kind == "decision":
+        bind(
+            "decision_timing_and_habits",
+            scope=context.scope,
+            ticker=context.ticker,
+            decision_date=context.observation.date,
+            side=context.observation.side,
+            ordinal=context.observation.ordinal,
+        )
+    meta = {
+        "ticker": context.ticker,
+        "index_id": context.index_id,
+        "range": context.range,
+    }
+    return bindings, meta
+
+
 @dataclass
 class AssistantService:
     """Run assistant turns and read or delete stored conversations."""
@@ -387,6 +527,7 @@ class AssistantService:
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     check_ready: Callable[[], Awaitable[dict[str, Any]]] | None = None
     bind_background_model: Callable[[], Awaitable[BoundModel]] | None = None
+    tool_profile: ToolProfile | None = None
     _active: dict[str, float] = field(default_factory=dict, init=False, repr=False)
 
     def release(self, conversation_id: str) -> None:
@@ -442,19 +583,48 @@ class AssistantService:
             raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from None
         zone = _timezone(context.timezone)
         deps = self.deps_for_run(context.page, zone.key)
+        effective_profile = self.tool_profile or getattr(deps, "tool_profile", "tuned")
+        if hasattr(deps, "tool_profile") and deps.tool_profile != effective_profile:
+            raw_store = (
+                deps.store.unwrap() if isinstance(deps.store, TurnSnapshotCache) else deps.store
+            )
+            deps = replace(
+                deps,
+                tool_profile=effective_profile,
+                store=TurnSnapshotCache(
+                    raw_store,
+                    manifest=deps.manifest,
+                    enabled=effective_profile == "tuned",
+                ),
+            )
+        elif hasattr(deps, "store") and not isinstance(deps.store, TurnSnapshotCache):
+            deps = replace(
+                deps,
+                store=TurnSnapshotCache(
+                    deps.store,
+                    manifest=getattr(deps, "manifest", None),
+                    enabled=effective_profile == "tuned",
+                ),
+            )
         if context.snapshot_id:
             try:
                 deps = replace(
                     deps,
                     manifest=deps.store.load_manifest(context.snapshot_id, require_retained=True),
                 )
-            except (FileNotFoundError, SnapshotIntegrityError):
+            except FileNotFoundError:
                 raise HTTPException(404, detail={"code": "assistant_snapshot_missing"}) from None
+            except (ArtifactIntegrityError, SnapshotIntegrityError):
+                raise HTTPException(500, detail={"code": "tool_data_integrity_error"}) from None
         if context._reading:
             role, selected = context._reading
             if role.id == "diagnosis" and not context.snapshot_id:
                 deps = replace(deps, manifest=None)
             deps = role.bind(deps, selected)
+        elif effective_profile == "tuned" and hasattr(deps, "page_bindings"):
+            page_bindings, page_meta = _page_context_bindings(context)
+            if page_bindings:
+                deps = replace(deps, page_bindings=page_bindings, page_binding_meta=page_meta)
         model = bound.model
         started = time.monotonic()
 
@@ -486,6 +656,7 @@ class AssistantService:
                     scope=context.scope,
                     period=context.range,
                     ticker=context.ticker,
+                    listing=context.listing,
                     lens=context.lens,
                     benchmark=context.benchmark,
                     window=(context.start, context.end) if context.start and context.end else None,
@@ -550,7 +721,9 @@ class AssistantService:
         conversation = await self.store.load(conversation_id, scope=CONVERSATION_SCOPE)
         if conversation is None:
             raise HTTPException(status_code=404, detail={"code": "conversation_not_found"})
-        messages = _Adapter.dump_messages(conversation.messages, sdk_version=SDK_VERSION)
+        messages = _Adapter.dump_messages(
+            _strip_internal_deltas(conversation.messages), sdk_version=SDK_VERSION
+        )
         return [
             message.model_dump(mode="json", by_alias=True, exclude_none=True)
             for message in messages

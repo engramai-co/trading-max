@@ -75,7 +75,8 @@ from pydantic_evals import Case, Dataset
 from pydantic_evals.evaluators import EvaluationReason, Evaluator, EvaluatorContext
 from pydantic_evals.reporting import EvaluationReport
 from trading_max.infrastructure import SqliteDatabase
-from trading_max_api.agent.deps import ALL_ACCOUNT_SCOPES, AccountScope
+from trading_max_api.agent.cache import turn_cache
+from trading_max_api.agent.deps import ALL_ACCOUNT_SCOPES, AccountScope, ToolProfile
 from trading_max_api.agent.roles import role_registry
 from trading_max_api.agent.runtime import (
     INSTRUCTIONS,
@@ -441,6 +442,11 @@ class ChatTurnResult:
     published_newer_snapshot: bool = False
     newer_snapshot_id: str | None = None
     pinned_snapshot_requested: str | None = None
+    tool_profile: ToolProfile = "tuned"
+    initial_exposed_tool_count: int = 0
+    initial_tool_schema_bytes: int = 0
+    physical_store_reads: int = 0
+    turn_cache_hits: int = 0
 
 
 class FrontendVerifierClient:
@@ -1371,9 +1377,23 @@ class _ObservingModel(WrapperModel):
         messages: list[ModelMessage],
         model_request_parameters: ModelRequestParameters,
     ) -> None:
-        self._trace["exposed_tools"] = tuple(
-            t.name for t in model_request_parameters.function_tools
-        )
+        exposed_names = tuple(t.name for t in model_request_parameters.function_tools)
+        self._trace["exposed_tools"] = exposed_names
+        if "initial_exposed_tools" not in self._trace:
+            self._trace["initial_exposed_tools"] = exposed_names
+            self._trace["initial_tool_schema_bytes"] = len(
+                json.dumps(
+                    [
+                        {
+                            "name": t.name,
+                            "description": t.description,
+                            "parameters": t.parameters_json_schema,
+                        }
+                        for t in model_request_parameters.function_tools
+                    ],
+                    separators=(",", ":"),
+                ).encode()
+            )
         self._trace["history_prompts"] = tuple(
             part.content
             for msg in messages
@@ -1897,6 +1917,7 @@ def run_chat_case(
     sse_mutator: Callable[[list[dict[str, Any]], bool], tuple[list[dict[str, Any]], bool]]
     | None = None,
     allow_blind: bool = False,
+    tool_profile: ToolProfile = "tuned",
 ) -> ChatTurnResult:
     """Execute one independent attempt through FastAPI SSE, bindings, SQLite & TS verifier.
 
@@ -1944,14 +1965,25 @@ def run_chat_case(
             if case_input.fault_injection is not None:
                 _inject_tool_fault(base_toolset, case_input.fault_injection)
 
+            turn_deps: list[Any] = []
+
+            def deps_for_run(page, tz):
+                built = workspace.deps_for_run(
+                    page,
+                    tz,
+                    allowed_scopes=case_input.allowed_scopes,
+                    tool_profile=tool_profile,
+                )
+                turn_deps.append(built)
+                return built
+
             service = AssistantService(
                 agent=build_assistant_agent([base_toolset]),
                 store=conv_store,
                 bind_model=bind_model,
-                deps_for_run=lambda page, tz: workspace.deps_for_run(
-                    page, tz, allowed_scopes=case_input.allowed_scopes
-                ),
+                deps_for_run=deps_for_run,
                 clock=lambda: STALE_NOW,
+                tool_profile=tool_profile,
             )
             app = FastAPI()
             app.state.settings = type("EvalSettings", (), {"api_token": None})()
@@ -2101,6 +2133,8 @@ def run_chat_case(
                     response_format=case_input.response_format,
                 )
                 saw_deferred = any("approval" in str(c.get("type") or "").lower() for c in chunks)
+                last_cache = turn_cache(turn_deps[-1].store) if turn_deps else None
+                cache_stats = last_cache.stats() if last_cache is not None else None
 
                 return ChatTurnResult(
                     case_id=case_input.case_id,
@@ -2154,6 +2188,11 @@ def run_chat_case(
                     published_newer_snapshot=published_newer,
                     newer_snapshot_id=newer_snapshot_id,
                     pinned_snapshot_requested=pinned_requested,
+                    tool_profile=tool_profile,
+                    initial_exposed_tool_count=len(trace.get("initial_exposed_tools", ())),
+                    initial_tool_schema_bytes=int(trace.get("initial_tool_schema_bytes", 0)),
+                    physical_store_reads=cache_stats.physical_reads if cache_stats else 0,
+                    turn_cache_hits=cache_stats.hits if cache_stats else 0,
                 )
         finally:
             db.close()
@@ -3014,6 +3053,10 @@ def _verify_fact_receipt_metadata(
                 args.get("ticker"),
                 record_id=ev_loc.record_id,
             )
+        if tool == "compare_benchmarks":
+            if fact.entity_id != "portfolio":
+                return False, f"fact {fact.fact_id}: compare_benchmarks entity must be 'portfolio'"
+            return True, "ok"
         if tool == "research_position":
             idx_id = bound.get("index_id") or args.get("index_id")
             if idx_id:
@@ -3561,6 +3604,62 @@ def _verify_fact_receipt_metadata(
         if fact.role.aggregation != "count" or fact.role.observation != "actual":
             return False, f"fact {fact.fact_id}: breadth/up requires count/actual role"
         return True, "ok"
+
+    if tool == "compare_benchmarks" and (
+        len(parts) == 4
+        and parts[1] == "benchmarks"
+        and parts[2].isdigit()
+        and parts[3] == "return_fraction"
+    ):
+        if str(parent.get("ticker") or "").upper() != fact.entity_id.upper():
+            return (
+                False,
+                f"fact {fact.fact_id}: benchmark ticker {parent.get('ticker')!r} != {fact.entity_id!r}",
+            )
+        ok, msg = _compare_units(fact, "fraction", None)
+        if not ok:
+            return False, msg
+        if fact.role.observation != "actual":
+            return False, f"fact {fact.fact_id}: benchmark return requires observation='actual'"
+        return True, "ok"
+
+    if tool == "research_position" and pointer == "/data/close":
+        ok, msg = _verify_ticker_entity_listing(
+            fact,
+            data.get("ticker"),
+            call_ticker=bound.get("ticker") or args.get("ticker"),
+        )
+        if not ok:
+            return False, msg
+        ok, msg = _compare_units(fact, str(data.get("currency") or ""), "share")
+        if not ok:
+            return False, msg
+        if fact.role.observation != "actual":
+            return (
+                False,
+                f"fact {fact.fact_id}: research_position close requires observation='actual'",
+            )
+        return True, "ok"
+
+    if tool == "price_key_moments" and (
+        len(parts) == 4
+        and parts[1] == "items"
+        and parts[2].isdigit()
+        and parts[3] == "move_fraction"
+    ):
+        ok, msg = _verify_ticker_entity_listing(
+            fact,
+            data.get("ticker"),
+            call_ticker=bound.get("ticker") or args.get("ticker"),
+        )
+        if not ok:
+            return False, msg
+        ok, msg = _compare_units(fact, "fraction", None)
+        if not ok:
+            return False, msg
+        if fact.role.observation != "actual":
+            return False, f"fact {fact.fact_id}: key moment move requires observation='actual'"
+        return _verify_direction_sign(fact, raw_val)
 
     if tool == "update_issue":
         job_id = str(bound.get("job") or args.get("job") or "")
@@ -4301,7 +4400,7 @@ class StructuredReferenceVerification(Evaluator[BenchCaseInput, ChatTurnResult, 
                 has_unavail = any(
                     c.name == rubric.expected_unavailable_tool
                     and isinstance(c.output, dict)
-                    and c.output.get("status") == "unavailable"
+                    and c.output.get("status") in {"unavailable", "not_applicable"}
                     for c in turn.calls
                 )
                 if not has_unavail:
@@ -4664,7 +4763,7 @@ def _evaluate_checklist_items(
                     or any(
                         c.name == rubric.expected_unavailable_tool
                         and isinstance(c.output, dict)
-                        and c.output.get("status") == "unavailable"
+                        and c.output.get("status") in {"unavailable", "not_applicable"}
                         for c in turn.calls
                     )
                 )
@@ -4819,6 +4918,7 @@ async def evaluate_bench_dataset(
     frontend_override_dir: Path | None = None,
     sse_mutator: Callable[[list[dict[str, Any]], bool], tuple[list[dict[str, Any]], bool]]
     | None = None,
+    tool_profile: ToolProfile = "tuned",
 ) -> tuple[BenchEvalReport, dict[str, Any]]:
     """Run MaxAI-Bench via `pydantic_evals.Dataset.evaluate(..., repeat=repeat)`.
 
@@ -4944,6 +5044,7 @@ async def evaluate_bench_dataset(
                         expected_sidebar_format=expected_sidebar_format,
                         sse_mutator=sse_mutator,
                         allow_blind=allow_blind,
+                        tool_profile=tool_profile,
                     )
             return run_chat_case(
                 case_input,
@@ -4957,6 +5058,7 @@ async def evaluate_bench_dataset(
                 expected_sidebar_format=expected_sidebar_format,
                 sse_mutator=sse_mutator,
                 allow_blind=allow_blind,
+                tool_profile=tool_profile,
             )
 
         report = await dataset.evaluate(
@@ -5018,6 +5120,7 @@ async def evaluate_bench_dataset(
         total_wall_ms=total_wall_ms,
         started_at=started_at,
         finished_at=finished_at,
+        tool_profile=tool_profile,
     )
     return report, summary
 
@@ -5078,6 +5181,7 @@ def summarize_bench_report(
     total_wall_ms: float = 0.0,
     started_at: str | None = None,
     finished_at: str | None = None,
+    tool_profile: ToolProfile = "tuned",
 ) -> dict[str, Any]:
     """Build full MaxAI-Bench report preserving every planned `(case_id, attempt_index)`."""
     evaluator_names = [type(ev).__name__ for ev in BENCH_EVALUATORS]
@@ -5229,6 +5333,11 @@ def summarize_bench_report(
             "checklist": [r.model_dump(mode="json") for r in checklist_results],
             "tool_calls": [c.name for c in turn.calls],
             "tool_efficiency": tool_efficiency,
+            "tool_profile": turn.tool_profile,
+            "initial_exposed_tool_count": turn.initial_exposed_tool_count,
+            "initial_tool_schema_bytes": turn.initial_tool_schema_bytes,
+            "physical_store_reads": turn.physical_store_reads,
+            "turn_cache_hits": turn.turn_cache_hits,
             "timed_out_tools": list(turn.timed_out_tools),
             "settled_status": turn.frontend.settled_status if turn.frontend else None,
             "stored_parity": turn.frontend.stored_parity if turn.frontend else False,
@@ -5343,8 +5452,37 @@ def summarize_bench_report(
         "candidate": candidate_budget.snapshot() if candidate_budget is not None else None,
         "judge": judge_budget.snapshot() if judge_budget is not None else None,
     }
+    exposed_counts = [
+        int(row.get("initial_exposed_tool_count", 0))
+        for row in ordered_attempts
+        if int(row.get("initial_exposed_tool_count", 0)) > 0
+    ]
+    schema_bytes = [
+        int(row.get("initial_tool_schema_bytes", 0))
+        for row in ordered_attempts
+        if int(row.get("initial_tool_schema_bytes", 0)) > 0
+    ]
+    physical_reads = [int(row.get("physical_store_reads", 0)) for row in ordered_attempts]
+    cache_hits = [int(row.get("turn_cache_hits", 0)) for row in ordered_attempts]
+    menu_and_read_metrics = {
+        "tool_profile": tool_profile,
+        "mean_initial_exposed_tools": round(sum(exposed_counts) / len(exposed_counts), 2)
+        if exposed_counts
+        else 0.0,
+        "max_initial_exposed_tools": max(exposed_counts) if exposed_counts else 0,
+        "mean_initial_tool_schema_bytes": round(sum(schema_bytes) / len(schema_bytes), 1)
+        if schema_bytes
+        else 0.0,
+        "total_physical_store_reads": sum(physical_reads),
+        "mean_physical_store_reads": round(sum(physical_reads) / len(physical_reads), 2)
+        if physical_reads
+        else 0.0,
+        "total_turn_cache_hits": sum(cache_hits),
+    }
     summary: dict[str, Any] = {
         "manifest": manifest,
+        "tool_profile": tool_profile,
+        "menu_and_read_metrics": menu_and_read_metrics,
         "total_wall_ms": total_wall_ms,
         "blind_cases_executed": sum(1 for it in planned_items if it.case_input.split == "blind"),
         "budget": budget_block,

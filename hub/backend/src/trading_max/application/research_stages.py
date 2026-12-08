@@ -33,7 +33,7 @@ from trading_max.infrastructure import (
     StoredSnapshot,
 )
 from trading_max.reference import CatalogSecurityMaster, SecurityMasterCatalog, is_fund_instrument
-from trading_max.research.coverage import merge_rows, row_clocks
+from trading_max.research.coverage import LENS_ORDER, merge_rows, row_clocks, row_lenses
 from trading_max.research.earnings_changes import bind_estimate_changes
 from trading_max.research.estimate_history import (
     ANALYST_KEY,
@@ -1633,6 +1633,7 @@ class TypedPublishSnapshotStage:
             )
             if context.scope in {"all", "research"}:
                 coverage: dict[str, dict] = {}
+                lenses_by_ticker: dict[str, set[str]] = {}
                 for key, ref in refs_by_key.items():
                     if key not in MERGEABLE_RESEARCH_KEYS or key in {
                         "research/market_snapshot.json",
@@ -1648,11 +1649,21 @@ class TypedPublishSnapshotStage:
                         raw, generated_at=ref.generated_at.isoformat()
                     ).items():
                         coverage.setdefault(ticker, {})[name] = clock
+                    for ticker, matched_lenses in row_lenses(name, raw).items():
+                        lenses_by_ticker.setdefault(ticker, set()).update(matched_lenses)
                 capability_ref = self.artifacts.put_json(
                     key="research/coverage.json",
                     payload={
                         "rows": [
-                            {"ticker": ticker, "datasets": datasets}
+                            {
+                                "ticker": ticker,
+                                "datasets": datasets,
+                                "lenses": [
+                                    lens
+                                    for lens in LENS_ORDER
+                                    if lens in lenses_by_ticker.get(ticker, ())
+                                ],
+                            }
                             for ticker, datasets in coverage.items()
                         ]
                     },

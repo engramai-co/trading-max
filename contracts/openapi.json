@@ -9142,6 +9142,35 @@
       },
       "EventQuality": {
         "properties": {
+          "error_category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "empty",
+                  "unsupported",
+                  "expired",
+                  "integrity",
+                  "timeout"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Category"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
           "issues": {
             "items": {
               "type": "string"
@@ -19853,6 +19882,35 @@
       },
       "Quality": {
         "properties": {
+          "error_category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "empty",
+                  "unsupported",
+                  "expired",
+                  "integrity",
+                  "timeout"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Category"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
           "issues": {
             "items": {
               "type": "string"

@@ -3,7 +3,7 @@
 import { formHelpClass, textLinkClass } from "@/ui/workspace-primitives";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { WorkspaceSheet } from "./overlay";
-import { useAssistant } from "./assistant/context";
+import { useAssistant, useAssistantPageContext } from "./assistant/context";
 import { ChevronDown, Ellipsis, Trash } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
@@ -118,6 +118,13 @@ export function IndexResearchWorkspace() {
     tracking: { label: t("跟踪产品", "Tracking products"), short: t("跟踪产品", "Products") },
   };
   const name = index ? t(index.nameZh, index.name) : "";
+  useAssistantPageContext({
+    page: "research",
+    indexId: index?.id,
+    ticker: index?.symbol || undefined,
+    lens: view === "price" ? "technical" : view,
+    snapshotId: shell.data?.status.runId ?? undefined,
+  }, Boolean(index));
   const openTicker = (ticker: string) => {
     setListOpen(false);
     update({ type: null, index: null, view: null, ticker });

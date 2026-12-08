@@ -132,6 +132,13 @@ from tools.assistant_eval_checks import (
     Turn,
 )
 from tools.assistant_eval_fixture import EvalWorkspace
+from tools.assistant_eval_paired import (
+    MX15_PAIRED_ITEMS,
+    audit_mx15_paired_dataset,
+    format_paired_report,
+    paired_offline_model_for,
+    run_paired_eval,
+)
 from tools.assistant_fixture import STALE_NOW
 
 ALL_BENCH_ITEMS: tuple[BenchEvalItem, ...] = (*BENCH_DEV_ITEMS, *BLIND_BENCH_ITEMS)
@@ -628,6 +635,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="new file outside this repo receiving the anonymized blind human review pack",
     )
     parser.add_argument(
+        "--paired-eval",
+        action="store_true",
+        help="run paired legacy vs tuned evaluation with --offline or --bench (requires --repeat >= 3)",
+    )
+    parser.add_argument(
+        "--paired-suite",
+        default="mx15",
+        choices=("mx15", "dev", "all"),
+        help="dataset for --paired-eval (mx15 held-out paraphrases, dev, or all with --allow-blind)",
+    )
+    parser.add_argument(
+        "--tool-profile",
+        default="tuned",
+        choices=("tuned", "legacy"),
+        help="tool menu and read-cost profile for single-arm --offline or --bench runs (default: tuned)",
+    )
+    parser.add_argument(
         "--json", type=Path, metavar="PATH", help="new report file outside this repo"
     )
     args = parser.parse_args(argv)
@@ -712,6 +736,61 @@ def main(argv: Sequence[str] | None = None) -> int:
         return int(not merged["release_rule"]["release_ready"])
 
     if args.offline:
+        if args.paired_eval:
+            if args.repeat < 3:
+                parser.error("--paired-eval requires --repeat >= 3")
+            if args.paired_suite == "all" or args.allow_blind:
+                parser.error("--offline never executes held-out blind cases")
+            if args.llm_judge or args.enable_judge_gate:
+                parser.error("--offline forbids outbound LLMJudge requests")
+            if args.paired_suite == "mx15":
+                audit = audit_mx15_paired_dataset()
+                if not audit["disjoint_from_dev_and_blind"]:
+                    print(
+                        "Paired eval refused: " + "; ".join(audit["errors"]),
+                        file=sys.stderr,
+                    )
+                    return 1
+                paired_pool = MX15_PAIRED_ITEMS
+                legacy_factory = paired_offline_model_for("legacy")
+                tuned_factory = paired_offline_model_for("tuned")
+            else:
+                seal_ok, seal_msg = _dataset_seal_audit()
+                if not seal_ok:
+                    print(f"Paired eval refused: {seal_msg}", file=sys.stderr)
+                    return 1
+                paired_pool = BENCH_DEV_ITEMS
+                legacy_factory = dev_offline_model_for
+                tuned_factory = dev_offline_model_for
+            paired_by_id = {item.case_id: item for item in paired_pool}
+            paired_selected = list(
+                dict.fromkeys(
+                    piece
+                    for group in (args.cases or paired_by_id)
+                    for piece in group.split(",")
+                    if piece
+                )
+            )
+            if not paired_selected or set(paired_selected) - paired_by_id.keys():
+                parser.error("unknown paired case ID; available: " + ", ".join(paired_by_id))
+            paired_chosen = [paired_by_id[cid] for cid in paired_selected]
+            paired_report = asyncio.run(
+                run_paired_eval(
+                    paired_chosen,
+                    legacy_model_for=legacy_factory,
+                    tuned_model_for=tuned_factory,
+                    repeat=args.repeat,
+                    mode="offline_fake_model",
+                    provider="offline-fake",
+                    model_id="function-model",
+                    suite=args.paired_suite,
+                    allow_blind=False,
+                )
+            )
+            if output is not None:
+                _write_json(output, paired_report)
+            print(format_paired_report(paired_report))
+            return int(not paired_report["paired_gate"]["passed"])
         if args.split in {"blind", "all"} or args.allow_blind:
             parser.error(
                 "--offline never executes held-out blind cases (use --split dev|references|prose)"
@@ -776,6 +855,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 allow_blind=False,
                 baseline=baseline_data,
                 explained_regressions=explained,
+                tool_profile=args.tool_profile,
             )
         )
         if review_out is not None:
@@ -1017,6 +1097,81 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "judge calibration report did not pass 54-pair + refusal gate bar "
                     "for the requested judge spec: " + "; ".join(cal_reasons)
                 )
+        if args.paired_eval:
+            if args.repeat < 3:
+                parser.error("--paired-eval requires --repeat >= 3")
+            if args.paired_suite == "mx15":
+                audit = audit_mx15_paired_dataset()
+                if not audit["disjoint_from_dev_and_blind"]:
+                    print(
+                        "Paired eval refused: " + "; ".join(audit["errors"]),
+                        file=sys.stderr,
+                    )
+                    return 1
+                paired_pool = MX15_PAIRED_ITEMS
+            else:
+                try:
+                    paired_pool = select_bench_items(
+                        args.paired_suite, allow_blind=args.allow_blind
+                    )
+                except EvalConfigurationError as exc:
+                    parser.error(str(exc))
+            paired_by_id = {item.case_id: item for item in paired_pool}
+            paired_selected = list(
+                dict.fromkeys(
+                    piece
+                    for group in (args.cases or paired_by_id)
+                    for piece in group.split(",")
+                    if piece
+                )
+            )
+            if not paired_selected or set(paired_selected) - paired_by_id.keys():
+                parser.error("unknown paired case ID; available: " + ", ".join(paired_by_id))
+            paired_chosen = [paired_by_id[cid] for cid in paired_selected]
+            previous_logging_level = logging.root.manager.disable
+            logging.disable(logging.CRITICAL)
+            try:
+                creds = default_credential_store()
+                conn = _connection(args.provider, args.model, args.base_url, creds)
+                cand_ledger = BudgetLedger(
+                    limit=cand_limit,
+                    provider=conn.provider,
+                    model_id=conn.model,
+                    role="candidate",
+                    started_monotonic=perf_counter(),
+                )
+                paired_report = asyncio.run(
+                    run_paired_eval(
+                        paired_chosen,
+                        legacy_model_for=lambda _ci, _ws: build_model(conn, max_retries=0),
+                        tuned_model_for=lambda _ci, _ws: build_model(conn, max_retries=0),
+                        repeat=args.repeat,
+                        mode="real_model",
+                        provider=conn.provider,
+                        model_id=conn.model,
+                        reasoning=args.reasoning,
+                        suite=args.paired_suite,
+                        allow_blind=args.allow_blind,
+                        max_concurrency=args.max_concurrency,
+                        candidate_budget=cand_ledger,
+                    )
+                )
+                if output is not None:
+                    _write_json(output, paired_report)
+            except EvalConfigurationError as exc:
+                parser.error(str(exc))
+            except LLMRouteError:
+                parser.error("model or base URL is not permitted for this provider")
+            except CredentialStoreError:
+                parser.error("operating-system credential store unavailable")
+            except Exception as exc:
+                print(f"Paired evaluation failed: {error_code(exc)}", file=sys.stderr)
+                return 1
+            finally:
+                logging.disable(previous_logging_level)
+            print(format_paired_report(paired_report))
+            return int(not paired_report["paired_gate"]["passed"])
+
         try:
             pool = select_bench_items(args.split, allow_blind=args.allow_blind)
         except EvalConfigurationError as exc:
@@ -1112,6 +1267,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     judge_calibration_report=cal_data,
                     baseline=baseline_data,
                     explained_regressions=explained,
+                    tool_profile=args.tool_profile,
                 )
             )
             if review_out is not None:

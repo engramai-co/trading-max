@@ -6,7 +6,6 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from functools import lru_cache
 from typing import Any, ClassVar, Literal, get_type_hints
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -15,6 +14,7 @@ from pydantic_ai.usage import RunUsage
 
 from ..llm_routing import AssistantTier
 from ..models import ApiModel, JobRecord
+from .cache import DEFAULT_TURN_CACHE_MAX_BYTES, TurnSnapshotCache
 from .deps import AssistantDeps, AssistantSnapshotReader, ToolBindings, bind_arguments
 
 Source = Literal[
@@ -70,13 +70,17 @@ class RoleReading(ApiModel):
     lines: list[ReadingLine]
 
 
-class ReadingSnapshot:
-    """Reuse immutable payloads across tools within one reading and release them together."""
+class ReadingSnapshot(TurnSnapshotCache):
+    """Reuse immutable payloads across tools within one reading under a byte bound."""
 
-    def __init__(self, store: AssistantSnapshotReader):
-        self.load_manifest = store.load_manifest
-        self.read_json = lru_cache(maxsize=24)(store.read_json)
-        self.read_text = lru_cache(maxsize=8)(store.read_text)
+    def __init__(
+        self,
+        store: AssistantSnapshotReader,
+        *,
+        max_bytes: int = DEFAULT_TURN_CACHE_MAX_BYTES,
+    ):
+        inner = store.unwrap() if isinstance(store, TurnSnapshotCache) else store
+        super().__init__(inner, max_bytes=max_bytes, enabled=True)
 
 
 @dataclass(frozen=True)
@@ -91,7 +95,12 @@ class RoleTools:
 
     @classmethod
     def pinned(cls, deps: AssistantDeps, allowed: frozenset[str]) -> RoleTools:
-        return cls(replace(deps, store=ReadingSnapshot(deps.store)), allowed)
+        store = (
+            deps.store
+            if isinstance(deps.store, TurnSnapshotCache) and deps.store.enabled
+            else ReadingSnapshot(deps.store)
+        )
+        return cls(replace(deps, store=store), allowed)
 
     def for_variant(self, context: RoleContext) -> RoleTools:
         """Read a named display variant through the same role on the same publication."""

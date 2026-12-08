@@ -4621,6 +4621,10 @@ export interface components {
         EstimatePeriod: "0q" | "+1q" | "0y" | "+1y";
         /** EventQuality */
         EventQuality: {
+            /** Error Category */
+            error_category?: ("empty" | "unsupported" | "expired" | "integrity" | "timeout") | null;
+            /** Error Code */
+            error_code?: string | null;
             /** Issues */
             issues: string[];
             /** Reason Code */
@@ -7992,6 +7996,10 @@ export interface components {
         };
         /** Quality */
         Quality: {
+            /** Error Category */
+            error_category?: ("empty" | "unsupported" | "expired" | "integrity" | "timeout") | null;
+            /** Error Code */
+            error_code?: string | null;
             /** Issues */
             issues: string[];
             /** Reason Code */
