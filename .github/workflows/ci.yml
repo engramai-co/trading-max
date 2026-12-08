@@ -473,6 +473,7 @@ jobs:
     needs: changes
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       needs.changes.outputs.operations == 'true'
     # The deployment scripts target macOS; its runner ships zsh, so this job no
     # longer depends on an apt mirror being reachable.
@@ -545,3 +546,124 @@ jobs:
           uv run pytest
           hub/api/tests/test_macos_deploy_contract.py
           hub/api/tests/test_macos_release_manager.py
+
+  secret-scan:
+    name: Secret and artifact scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --volume "${GITHUB_WORKSPACE}:/repo" \
+            --workdir /repo \
+            ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git --redact --no-banner --exit-code 1 \
+            --config /repo/.gitleaks.toml .
+
+      - name: Reject generated/runtime files
+        run: python3 tools/check_repository_hygiene.py
+
+  dependency-audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Audit Python dependencies
+        run: |
+          python -m pip install --disable-pip-version-check pip-audit
+          uv export --all-packages --no-dev --no-emit-workspace --frozen > "$RUNNER_TEMP/python-audit-requirements.txt"
+          pip-audit --requirement "$RUNNER_TEMP/python-audit-requirements.txt"
+      - name: Audit admin Python dependencies
+        run: |
+          set -euo pipefail
+          uv lock --check --project admin
+          uv export --project admin --all-groups --no-emit-project --locked > "$RUNNER_TEMP/admin-audit-requirements.txt"
+          pip-audit --requirement "$RUNNER_TEMP/admin-audit-requirements.txt"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Audit frontend dependencies
+        working-directory: apps/web
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run audit:dependencies
+      - name: Audit ChatGPT device login dependencies
+        working-directory: hub/backend/src/trading_max/synthesis/_pi
+        run: npm audit --audit-level=high
+
+  prepare-release:
+    name: Prepare release
+    needs:
+      - backend
+      - frontend
+      - admin
+      - operations
+      - secret-scan
+      - dependency-audit
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      !github.event.repository.fork &&
+      github.repository == 'engramai-co/trading-max'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      should_publish: ${{ steps.release.outputs.should_publish }}
+      action: ${{ steps.release.outputs.action }}
+      tag: ${{ steps.release.outputs.tag }}
+      sha: ${{ steps.release.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Decide release and create tag
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python tools/prepare_release.py \
+            --commit "$RELEASE_SHA" \
+            --repo "$GITHUB_REPOSITORY" \
+            --github-output "$GITHUB_OUTPUT"
+
+  publish-release:
+    name: Publish release
+    needs: prepare-release
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      !github.event.repository.fork &&
+      github.repository == 'engramai-co/trading-max' &&
+      needs.prepare-release.outputs.should_publish == 'true'
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/publish-release.yml
+    with:
+      sha: ${{ needs.prepare-release.outputs.sha }}
+      tag: ${{ needs.prepare-release.outputs.tag }}
+      mode: ${{ (needs.prepare-release.outputs.action == 'tag' || needs.prepare-release.outputs.action == 'resume') && 'publish' || needs.prepare-release.outputs.action }}

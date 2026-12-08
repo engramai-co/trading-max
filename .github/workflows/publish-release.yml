@@ -1,0 +1,222 @@
+name: Publish release
+
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: Full commit SHA to publish
+        required: true
+        type: string
+      tag:
+        description: Existing SemVer tag (vMAJOR.MINOR.PATCH) to publish
+        required: true
+        type: string
+      mode:
+        description: Release mode ("publish" to publish or verify, "verify" for read-only verification)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish source release
+    if: >-
+      !github.event.repository.fork &&
+      github.repository == 'engramai-co/trading-max'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Validate release inputs
+        id: release
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          REPOSITORY_FORK: ${{ github.event.repository.fork }}
+          REQUESTED_SHA: ${{ inputs.sha }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+          REQUESTED_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          if [ "$REPOSITORY_FORK" = "true" ] || [ "$GITHUB_REPOSITORY" != "engramai-co/trading-max" ]; then
+            echo "release publication is restricted to canonical repository engramai-co/trading-max" >&2
+            exit 1
+          fi
+          if [[ ! "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "release sha must be a 40-character lowercase hex commit SHA" >&2
+            exit 1
+          fi
+          if [[ ! "$REQUESTED_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "release tag must use vMAJOR.MINOR.PATCH" >&2
+            exit 1
+          fi
+          if [ "$REQUESTED_MODE" != "publish" ] && [ "$REQUESTED_MODE" != "verify" ]; then
+            echo "release mode must be publish or verify" >&2
+            exit 1
+          fi
+          {
+            echo "sha=${REQUESTED_SHA}"
+            echo "tag=${REQUESTED_TAG}"
+            echo "mode=${REQUESTED_MODE}"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.release.outputs.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify tag and commit lineage
+        env:
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --force --tags origin
+          git fetch origin main --no-tags
+          head_sha="$(git rev-parse HEAD)"
+          if [ "$head_sha" != "$RELEASE_SHA" ]; then
+            echo "checked out commit ${head_sha} does not match requested ${RELEASE_SHA}" >&2
+            exit 1
+          fi
+          if [ "$EVENT_SHA" != "$RELEASE_SHA" ]; then
+            echo "workflow event commit ${EVENT_SHA} does not match requested ${RELEASE_SHA}" >&2
+            exit 1
+          fi
+          tagged_sha="$(git rev-list -n 1 "refs/tags/${RELEASE_TAG}")"
+          if [ "$tagged_sha" != "$RELEASE_SHA" ]; then
+            echo "release tag ${RELEASE_TAG} points to ${tagged_sha}, expected ${RELEASE_SHA}" >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor "$RELEASE_SHA" origin/main
+
+      - name: Pre-check release state and SemVer monotonicity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_MODE: ${{ steps.release.outputs.mode }}
+        run: |
+          set -euo pipefail
+          python tools/publish_release.py precheck \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$RELEASE_TAG" \
+            --mode "$RELEASE_MODE"
+
+      - name: Validate version, changelog, and release readiness
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python tools/check_release_version.py "$RELEASE_TAG"
+          python tools/check_changelog_entry.py --expected "${RELEASE_TAG#v}"
+          python tools/extract_release_notes.py \
+            CHANGELOG.md "${RELEASE_TAG#v}" > "${RUNNER_TEMP:-/tmp}/release-notes.md"
+          python tools/check_repository_hygiene.py
+          python tools/check_release_readiness.py --public
+          python tools/check_documentation.py
+
+      - name: Validate current public-history policy
+        if: ${{ github.event.repository.visibility == 'public' }}
+        run: |
+          set -euo pipefail
+          git fetch origin main --no-tags
+          policy_root="$RUNNER_TEMP/trading-max-main-policy"
+          git worktree add --detach "$policy_root" origin/main
+          trap 'git worktree remove --force "$policy_root" >/dev/null 2>&1 || true' EXIT
+          python "$policy_root/tools/check_public_history.py"
+
+      - name: Create source bundle and checksum
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git archive --format=tar.gz --prefix="trading-max-${RELEASE_TAG}/" \
+            "refs/tags/${RELEASE_TAG}" > "trading-max-${RELEASE_TAG}.tar.gz"
+          sha256sum "trading-max-${RELEASE_TAG}.tar.gz" \
+            > "trading-max-${RELEASE_TAG}.sha256"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: false
+
+      - name: Sync Python dependencies for SBOM
+        run: uv sync --all-packages --group dev --frozen
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Install ChatGPT device login dependencies for SBOM
+        run: npm run oauth:install
+
+      - name: Build web release surface
+        working-directory: apps/web
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+
+      - name: Generate release SBOM
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        with:
+          format: spdx-json
+          output-file: trading-max-${{ steps.release.outputs.tag }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Inspect GitHub release state
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_MODE: ${{ steps.release.outputs.mode }}
+        run: |
+          set -euo pipefail
+          python tools/publish_release.py inspect \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$RELEASE_TAG" \
+            --mode "$RELEASE_MODE" \
+            --bundle "trading-max-${RELEASE_TAG}.tar.gz" \
+            --checksum "trading-max-${RELEASE_TAG}.sha256" \
+            --sbom "trading-max-${RELEASE_TAG}.spdx.json" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Attest public source bundle provenance
+        if: ${{ github.event.repository.visibility == 'public' && steps.release.outputs.mode == 'publish' && steps.state.outputs.should_publish == 'true' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: trading-max-${{ steps.release.outputs.tag }}.tar.gz
+
+      - name: Publish GitHub release
+        if: ${{ steps.release.outputs.mode == 'publish' && steps.state.outputs.should_publish == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_MODE: ${{ steps.release.outputs.mode }}
+        run: |
+          set -euo pipefail
+          python tools/publish_release.py publish \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$RELEASE_TAG" \
+            --mode "$RELEASE_MODE" \
+            --title "Trading Max ${RELEASE_TAG}" \
+            --notes-file "${RUNNER_TEMP:-/tmp}/release-notes.md" \
+            --bundle "trading-max-${RELEASE_TAG}.tar.gz" \
+            --checksum "trading-max-${RELEASE_TAG}.sha256" \
+            --sbom "trading-max-${RELEASE_TAG}.spdx.json"

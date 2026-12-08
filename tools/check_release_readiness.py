@@ -7,8 +7,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINEERING_FILES = (
-    ".github/workflows/auto-release.yml",
+    ".github/workflows/ci.yml",
+    ".github/workflows/publish-release.yml",
     ".github/workflows/release-contract.yml",
+    ".github/workflows/release.yml",
     ".github/ISSUE_TEMPLATE/bug.yml",
     ".github/ISSUE_TEMPLATE/feature.yml",
     ".github/PULL_REQUEST_TEMPLATE.md",
