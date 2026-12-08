@@ -4,6 +4,15 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.28] - 2026-12-08
+
+### Changed
+
+- MaxAI reads events and research much faster. Calendar pages are read directly instead of building the whole table first, and research reads open only the views a question needs. On a 100 MB synthetic research archive, cold discovery fell from about 1.7 s to 11 ms and five concurrent calendar pages from about 1.2 s to 0.1 s.
+- MaxAI starts each page with a smaller tool menu and fills in what the page already shows, such as the listing, chart series and date range. Questions about other pages can still reach their tools.
+- Tool results say whether data is empty, unsupported, expired, damaged or timed out, and name the damaged source when it is known. A result with more pages is no longer reported as partial.
+- Insight and event readings may include `failed_sources` in `quality`.
+
 ## [1.97.27] - 2026-12-08
 
 ### Changed
