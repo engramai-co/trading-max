@@ -246,6 +246,9 @@ def test_start_sigkill_during_npm_ci_prevents_late_write_once_locks_acquired(tmp
         check=True,
         capture_output=True,
     )
+    info_dir = checkout / ".git" / "info"
+    info_dir.mkdir(parents=True, exist_ok=True)
+    (info_dir / "exclude").write_text("", encoding="utf-8")
     pi_helper = checkout / "hub/backend/src/trading_max/synthesis/_pi"
     pi_package = pi_helper / "node_modules/@earendil-works/pi-ai"
     pi_package.mkdir(parents=True)

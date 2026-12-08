@@ -65,6 +65,12 @@ def _git(*arguments: str, cwd: Path) -> str:
 
 
 def _configure_isolated_repo(repo: Path) -> None:
+    git_dir = repo / ".git" if (repo / ".git").is_dir() else repo
+    info_dir = git_dir / "info"
+    info_dir.mkdir(parents=True, exist_ok=True)
+    exclude = info_dir / "exclude"
+    if not exclude.exists():
+        exclude.write_text("", encoding="utf-8")
     for key, value in (
         ("user.email", "ci@example.invalid"),
         ("user.name", "CI"),
@@ -87,6 +93,8 @@ def deployment_checkout(tmp_path: Path) -> tuple[Path, str, str]:
     remote.mkdir()
     source.mkdir()
     _git("init", "--template=", "--bare", cwd=remote)
+    (remote / "info").mkdir(parents=True, exist_ok=True)
+    (remote / "info" / "exclude").write_text("", encoding="utf-8")
     _git("init", "--template=", "-b", "main", cwd=source)
     _configure_isolated_repo(source)
     (source / "README.md").write_text("trusted\n", encoding="utf-8")

@@ -98,6 +98,11 @@ def _git(*arguments: str, cwd: Path) -> str:
 
 
 def _configure_isolated_repo(repo: Path) -> None:
+    info_dir = repo / ".git" / "info"
+    info_dir.mkdir(parents=True, exist_ok=True)
+    exclude = info_dir / "exclude"
+    if not exclude.exists():
+        exclude.write_text("", encoding="utf-8")
     for key, value in (
         ("user.name", "CI"),
         ("user.email", "ci@example.invalid"),
@@ -9855,6 +9860,34 @@ def test_bridge_worker_main_exits_cleanly_on_back_to_back_sigterm(upgrade_env: d
 def test_synthetic_checkout_git_isolation_ignores_host_env_and_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    sentinel_repo = tmp_path / "sentinel-outer"
+    sentinel_repo.mkdir()
+    _git("init", "--template=", "-b", "main", cwd=sentinel_repo)
+    _configure_isolated_repo(sentinel_repo)
+    _git("config", "user.name", "Sentinel Owner", cwd=sentinel_repo)
+    _git("config", "user.email", "sentinel@example.invalid", cwd=sentinel_repo)
+    (sentinel_repo / "sentinel.txt").write_text("sentinel-committed\n", encoding="utf-8")
+    _git("add", "sentinel.txt", cwd=sentinel_repo)
+    _git("commit", "-m", "sentinel initial commit", cwd=sentinel_repo)
+    (sentinel_repo / "staged.txt").write_text("sentinel-staged\n", encoding="utf-8")
+    _git("add", "staged.txt", cwd=sentinel_repo)
+    (sentinel_repo / "sentinel.txt").write_text("sentinel-modified\n", encoding="utf-8")
+    (sentinel_repo / "untracked.txt").write_text("sentinel-untracked\n", encoding="utf-8")
+
+    def _worktree_snapshot(repo: Path) -> dict[str, bytes]:
+        return {
+            path.relative_to(repo).as_posix(): path.read_bytes()
+            for path in sorted(repo.rglob("*"))
+            if path.is_file() and ".git" not in path.parts
+        }
+
+    sentinel_head = _git("rev-parse", "HEAD", cwd=sentinel_repo)
+    sentinel_config = (sentinel_repo / ".git" / "config").read_bytes()
+    sentinel_index = (sentinel_repo / ".git" / "index").read_bytes()
+    sentinel_stage = _git("ls-files", "--stage", cwd=sentinel_repo)
+    sentinel_status = _git("status", "--porcelain=v1", cwd=sentinel_repo)
+    sentinel_worktree = _worktree_snapshot(sentinel_repo)
+
     hostile_home = tmp_path / "hostile-home"
     hostile_xdg = hostile_home / ".config" / "git"
     hostile_xdg.mkdir(parents=True)
@@ -9876,9 +9909,9 @@ def test_synthetic_checkout_git_isolation_ignores_host_env_and_config(
 
     monkeypatch.setenv("HOME", str(hostile_home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(hostile_home / ".config"))
-    monkeypatch.setenv("GIT_DIR", str(ROOT / ".git"))
-    monkeypatch.setenv("GIT_WORK_TREE", str(ROOT))
-    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "poison.index"))
+    monkeypatch.setenv("GIT_DIR", str(sentinel_repo / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(sentinel_repo))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(sentinel_repo / ".git" / "index"))
     monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
     monkeypatch.setenv("GIT_CONFIG_KEY_0", "commit.gpgsign")
     monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
@@ -9886,6 +9919,24 @@ def test_synthetic_checkout_git_isolation_ignores_host_env_and_config(
     checkout = _create_synthetic_checkout(tmp_path)
     assert _git("rev-parse", "--show-toplevel", cwd=checkout) == str(checkout.resolve())
     assert _git("rev-parse", "refs/tags/v1.97.20^{commit}", cwd=checkout)
+    assert (checkout / ".git" / "info" / "exclude").is_file()
+    assert (checkout / ".git" / "info" / "exclude").read_text(encoding="utf-8") == ""
     assert not list((checkout / ".git" / "hooks").glob("*"))
     assert not list(checkout.rglob("__pycache__"))
-    assert not (tmp_path / "poison.index").exists()
+
+    assert _git("rev-parse", "HEAD", cwd=sentinel_repo) == sentinel_head
+    assert _git("config", "--local", "user.name", cwd=sentinel_repo) == "Sentinel Owner"
+    assert _git("config", "--local", "user.email", cwd=sentinel_repo) == "sentinel@example.invalid"
+    assert (sentinel_repo / ".git" / "config").read_bytes() == sentinel_config
+    assert (sentinel_repo / ".git" / "index").read_bytes() == sentinel_index
+    assert _git("ls-files", "--stage", cwd=sentinel_repo) == sentinel_stage
+    assert _git("status", "--porcelain=v1", cwd=sentinel_repo) == sentinel_status
+    assert _worktree_snapshot(sentinel_repo) == sentinel_worktree
+
+    locked_index = tmp_path / "locked.index"
+    locked_index.with_name("locked.index.lock").write_text("locked\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_INDEX_FILE", str(locked_index))
+    (checkout / "probe.txt").write_text("isolated\n", encoding="utf-8")
+    _git("add", "probe.txt", cwd=checkout)
+    _git("commit", "-m", "isolated probe commit", cwd=checkout)
+    assert not locked_index.exists()

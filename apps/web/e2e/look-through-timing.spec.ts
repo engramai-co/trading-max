@@ -77,6 +77,7 @@ async function profileLookThroughFilter({
   phase,
   throttleRate = 1,
   lateMinRows = 4000,
+  dispatchInPage = false,
   independentBusyMs = 0,
 }: {
   browser: Browser;
@@ -85,9 +86,11 @@ async function profileLookThroughFilter({
   phase: "late" | "complete";
   throttleRate?: number;
   lateMinRows?: number;
+  dispatchInPage?: boolean;
   independentBusyMs?: number;
 }) {
   const phone = layout === "phone";
+  const inPageLateDispatch = dispatchInPage && phase === "late";
   const context = await browser.newContext({
     ...(phone ? devices["iPhone 15 Pro"] : devices["Desktop Chrome"]),
     viewport: { width: phone ? 390 : 1440, height: phone ? 844 : 900 }, baseURL,
@@ -107,7 +110,7 @@ async function profileLookThroughFilter({
       await protocol.send("Emulation.setCPUThrottlingRate", { rate: throttleRate });
     }
 
-    await page.evaluate((busyMs) => {
+    await page.evaluate(({ busyMs, dispatchLateInPage, minRows }) => {
       const tasks: LongTaskRecord[] = [];
       const loafs: LoafRecord[] = [];
       const taskObserver = new PerformanceObserver(entries => {
@@ -138,6 +141,7 @@ async function profileLookThroughFilter({
       }
       let started = Infinity;
       let busyDone = busyMs <= 0;
+      let inputDispatched = !dispatchLateInPage;
       let rowsAtInput = 0;
       let pendingAtInput = false;
       let replacedBeforeCleanup = false;
@@ -159,6 +163,31 @@ async function profileLookThroughFilter({
         }
       }, true);
 
+      let triggerObserver: MutationObserver | undefined;
+      if (dispatchLateInPage) {
+        const input = document.querySelector<HTMLInputElement>('input[aria-label="Search underlying holdings"]');
+        if (!input) throw new Error("search input not found");
+        const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        triggerObserver = new MutationObserver(() => {
+          if (inputDispatched) return;
+          const active = document.querySelector("[data-company-records]:not([data-company-retired] *)");
+          const mounted = Number(active?.getAttribute("data-company-records"));
+          const pending = active?.getAttribute("data-company-batches") === "pending";
+          if (!pending || mounted < minRows) return;
+          inputDispatched = true;
+          triggerObserver?.disconnect();
+          window.scrollTo({ top: 0, behavior: "instant" });
+          input.focus({ preventScroll: true });
+          setValue.call(input, "L2500");
+          input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+        });
+        triggerObserver.observe(document.body, {
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["data-company-records", "data-company-batches"],
+        });
+      }
+
       const replacement = new MutationObserver(() => {
         const active = document.querySelector("[data-company-records]:not([data-company-retired] *)");
         const retired = document.querySelector<HTMLElement>("[data-company-retired]");
@@ -175,7 +204,7 @@ async function profileLookThroughFilter({
       });
       replacement.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["data-company-retired"] });
       Object.assign(window, {
-        isFilterProfileReady: () => busyDone && (!replacementMatched || staleRowsChecked) &&
+        isFilterProfileReady: () => inputDispatched && busyDone && (!replacementMatched || staleRowsChecked) &&
           Boolean(document.querySelector('[data-company-records="1"]')) &&
           !document.querySelector("[data-company-retired]"),
         readFilterProfile: (): FilterProfile => {
@@ -199,6 +228,7 @@ async function profileLookThroughFilter({
           loafObserver.disconnect();
         }
         taskObserver.disconnect();
+        triggerObserver?.disconnect();
         replacement.disconnect();
         const windowTasks = tasks.filter(task => task.startTime + task.duration >= started);
         const windowLoafs = loafs.filter(loaf => loaf.startTime + loaf.duration >= started);
@@ -210,26 +240,28 @@ async function profileLookThroughFilter({
           loafSupported,
         };
       } });
-    }, independentBusyMs);
+    }, { busyMs: independentBusyMs, dispatchLateInPage: inPageLateDispatch, minRows: lateMinRows });
 
     const x = target.x + target.width / 2;
     const y = target.y + target.height / 2;
     if (phone) await page.touchscreen.tap(x, y);
     else await page.mouse.click(x, y);
-    await search.evaluate((input: HTMLInputElement) => {
-      window.scrollTo({ top: 0, behavior: "instant" });
-      input.focus({ preventScroll: true });
-    });
-    await page.waitForFunction(({ mode, minRows }) => {
-      const active = document.querySelector("[data-company-records]:not([data-company-retired] *)");
-      const mounted = Number(active?.getAttribute("data-company-records"));
-      const pending = active?.getAttribute("data-company-batches") === "pending";
-      return mode === "late" ? pending && mounted >= minRows : !pending && mounted === 5100;
-    }, { mode: phase, minRows: lateMinRows });
+    if (!inPageLateDispatch) {
+      await search.evaluate((input: HTMLInputElement) => {
+        window.scrollTo({ top: 0, behavior: "instant" });
+        input.focus({ preventScroll: true });
+      });
+      await page.waitForFunction(({ mode, minRows }) => {
+        const active = document.querySelector("[data-company-records]:not([data-company-retired] *)");
+        const mounted = Number(active?.getAttribute("data-company-records"));
+        const pending = active?.getAttribute("data-company-batches") === "pending";
+        return mode === "late" ? pending && mounted >= minRows : !pending && mounted === 5100;
+      }, { mode: phase, minRows: lateMinRows });
 
-    if (phase === "complete") await page.evaluate(() =>
-      new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await page.keyboard.insertText("L2500");
+      if (phase === "complete") await page.evaluate(() =>
+        new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.keyboard.insertText("L2500");
+    }
     await page.waitForFunction(() => (window as unknown as { isFilterProfileReady: () => boolean }).isFilterProfileReady());
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
@@ -245,8 +277,8 @@ async function profileLookThroughFilter({
     expect(measured.replacedBeforeCleanup).toBe(true);
     expect(measured.staleRowsHidden).toBe(true);
     const activeResult = page.locator("[data-company-result]:not([data-company-retired])");
-    await expect(activeResult.locator("[data-company-key]").filter({ hasText: "L2500" })).toBeVisible();
-    await expect(activeResult.locator("[data-company-key]").filter({ hasText: "L0001" })).toHaveCount(0);
+    await expect(activeResult.getByRole("button", { name: /L2500/ })).toBeVisible();
+    await expect(activeResult.getByRole("button", { name: /L0001/ })).toHaveCount(0);
     return measured;
   } finally {
     if (protocol) {
@@ -274,6 +306,7 @@ test.describe("look-through 5,100-company filtering structure", () => {
           phase,
           throttleRate: 1,
           lateMinRows: layout === "phone" ? 500 : 1500,
+          dispatchInPage: phase === "late",
         });
       });
     }

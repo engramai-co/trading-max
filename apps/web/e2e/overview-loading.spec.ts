@@ -587,6 +587,62 @@ test.describe("Overview loading and recovery", () => {
       page.on("console", message => {
         if (message.type() === "error" || message.type() === "warning") hydrationMessage(message.text());
       });
+      await page.addInitScript(() => {
+        const channel = new MessageChannel();
+        let active = true;
+        let firstVisibleHeight: number | null = null;
+        let frameCount = 0;
+        let hydratedFrameCount = 0;
+        const samples: Array<{ height: number; bootstrap: boolean }> = [];
+        const schedule = () => {
+          if (!active) return;
+          requestAnimationFrame(() => {
+            if (!active) return;
+            channel.port2.postMessage(null);
+          });
+        };
+        channel.port1.onmessage = () => {
+          if (!active) return;
+          const pendingNode = document.querySelector<HTMLElement>(".mx-overview-holdings .mx-ledger-pending");
+          if (pendingNode) {
+            const rect = pendingNode.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0 && getComputedStyle(pendingNode).visibility !== "hidden") {
+              const bootstrap = document.querySelector(".mx-overview-read")?.getAttribute("data-layout-bootstrap") === "true";
+              frameCount += 1;
+              if (!bootstrap) hydratedFrameCount += 1;
+              if (firstVisibleHeight === null) firstVisibleHeight = rect.height;
+              const lastSample = samples[samples.length - 1];
+              if (!lastSample || lastSample.height !== rect.height || lastSample.bootstrap !== bootstrap) {
+                samples.push({ height: rect.height, bootstrap });
+              }
+            }
+          }
+          schedule();
+        };
+        schedule();
+        Object.assign(window, {
+          readPendingPaintTrace: () => ({
+            firstVisibleHeight,
+            frameCount,
+            hydratedFrameCount,
+            samples: samples.slice(),
+          }),
+          stopPendingPaintTrace: () => {
+            active = false;
+            channel.port1.close();
+            channel.port2.close();
+          },
+        });
+      });
+      type PendingPaintTrace = {
+        firstVisibleHeight: number | null;
+        frameCount: number;
+        hydratedFrameCount: number;
+        samples: Array<{ height: number; bootstrap: boolean }>;
+      };
+      const readPendingPaintTrace = () => page.evaluate(() =>
+        (window as unknown as { readPendingPaintTrace: () => PendingPaintTrace }).readPendingPaintTrace()
+      );
       for (const invalidHeight of [false, true]) {
         if (invalidHeight) {
           const rows = await page.evaluate(key => {
@@ -611,24 +667,51 @@ test.describe("Overview loading and recovery", () => {
           } else {
             await expect(page.locator("html")).toHaveAttribute("data-mx-boot-ledger-measured", "");
           }
-          await expect.poll(
-            async () => Math.abs(await height(pending) - loadedHeight),
-            { message: "first paint height difference" },
+          await expect.poll(async () => (await readPendingPaintTrace()).frameCount).toBeGreaterThanOrEqual(2);
+          const preHydrationTrace = await readPendingPaintTrace();
+          expect(preHydrationTrace.firstVisibleHeight).not.toBeNull();
+          const firstPaint = preHydrationTrace.firstVisibleHeight!;
+          expect(
+            Math.abs(firstPaint - loadedHeight),
+            `first paint height difference (samples=${JSON.stringify(preHydrationTrace.samples)})`,
           ).toBeLessThanOrEqual(tolerance);
-          const firstPaint = await height(pending);
+          for (const sample of preHydrationTrace.samples) {
+            expect(
+              Math.abs(sample.height - loadedHeight),
+              `pre-hydration frame height difference (samples=${JSON.stringify(preHydrationTrace.samples)})`,
+            ).toBeLessThanOrEqual(tolerance);
+          }
 
           hydration.release();
           await expect(overview).not.toHaveAttribute("data-layout-bootstrap");
           if (invalidHeight) await expect(pending).not.toHaveAttribute("data-measured");
           else await expect(pending).toHaveAttribute("data-measured", "true");
           await expect(pending).toHaveCSS("--mx-ledger-rows", "240");
-          await expect.poll(
-            async () => Math.abs(await height(pending) - loadedHeight),
-            { message: "hydrated height difference" },
-          ).toBeLessThanOrEqual(tolerance);
+          await expect.poll(async () => (await readPendingPaintTrace()).hydratedFrameCount).toBeGreaterThanOrEqual(2);
+          const postHydrationTrace = await page.evaluate(() => {
+            const control = window as unknown as {
+              stopPendingPaintTrace: () => void;
+              readPendingPaintTrace: () => PendingPaintTrace;
+            };
+            control.stopPendingPaintTrace();
+            return control.readPendingPaintTrace();
+          });
+          const hydratedSamples = postHydrationTrace.samples.filter(sample => !sample.bootstrap);
+          expect(hydratedSamples.length).toBeGreaterThan(0);
+          for (const sample of hydratedSamples) {
+            expect(
+              Math.abs(sample.height - loadedHeight),
+              `hydrated frame height difference (samples=${JSON.stringify(postHydrationTrace.samples)})`,
+            ).toBeLessThanOrEqual(tolerance);
+          }
           const hydrated = await height(pending);
+          expect(
+            Math.abs(hydrated - loadedHeight),
+            `hydrated height difference (samples=${JSON.stringify(postHydrationTrace.samples)})`,
+          ).toBeLessThanOrEqual(tolerance);
           await test.info().attach(invalidHeight ? "count-fallback" : "measured-reservation", {
-            body: JSON.stringify({ firstPaint, hydrated, loadedHeight }), contentType: "application/json",
+            body: JSON.stringify({ firstPaint, hydrated, loadedHeight, samples: postHydrationTrace.samples }),
+            contentType: "application/json",
           });
         } finally {
           hydration.release();

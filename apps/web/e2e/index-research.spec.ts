@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { devices, expect, test, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { formatCalendarDate } from "../ui/formatters";
 import { tapRecordsBottom } from "./chart-records";
@@ -440,7 +440,13 @@ test("index reading questions keep the selected series and typed chat uses page 
 
 test("the index research lenses fit WebKit at the app width", async ({ browser, browserName, baseURL }) => {
   test.skip(browserName !== "webkit", "Run the native WebKit width check in the WebKit project");
-  const context = await browser.newContext({ viewport: { width: 1100, height: 850 }, baseURL });
+  const viewport = { width: 1100, height: 850 };
+  const context = await browser.newContext({
+    ...devices["Desktop Safari"],
+    viewport,
+    screen: viewport,
+    baseURL,
+  });
   try {
     const page = await context.newPage();
     await exercise(page, baseURL!, "webkit-1100");

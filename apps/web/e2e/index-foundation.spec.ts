@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { devices, expect, test, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 
 const runId = "synthetic-index-foundation";
@@ -102,7 +102,13 @@ test("an issuer peer opens read-only before it is added", async ({ page, baseURL
 
 test("the peer flow fits the native WebKit width", async ({ browser, browserName, baseURL }) => {
   test.skip(browserName !== "webkit", "Run the native WebKit width check in the WebKit project");
-  const context = await browser.newContext({ viewport: { width: 1100, height: 850 }, baseURL });
+  const viewport = { width: 1100, height: 850 };
+  const context = await browser.newContext({
+    ...devices["Desktop Safari"],
+    viewport,
+    screen: viewport,
+    baseURL,
+  });
   try {
     const page = await context.newPage();
     await runPeerFlow(page, baseURL!, "webkit-1100");

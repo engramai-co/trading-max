@@ -480,7 +480,11 @@ test.describe("look-through 5,100 companies", () => {
       source: string; search: string; ticker: string | null; count: string; announcement: string; covered: boolean;
     }>;
     try {
-      await search.evaluate((input: HTMLInputElement) => {
+      const overlap = await search.evaluate((input: HTMLInputElement) => {
+        const panel = input.closest('[role="tabpanel"]')!;
+        const results = panel.querySelector<HTMLElement>("[data-company-filter-key]")!;
+        const previousFilterKey = results.getAttribute("data-company-filter-key");
+        const inertBeforeFirst = results.inert;
         const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
         const typeQuery = (value: string) => {
           setValue.call(input, value);
@@ -488,15 +492,23 @@ test.describe("look-through 5,100 companies", () => {
         };
         input.focus({ preventScroll: true });
         typeQuery("L4");
-        return new Promise<void>(resolve => {
-          setTimeout(() => {
-            typeQuery("L2500");
-            resolve();
-          }, 0);
-        });
+        const beforeSecond = {
+          inputValue: input.value,
+          inert: results.inert,
+          filterKey: results.getAttribute("data-company-filter-key"),
+        };
+        typeQuery("L2500");
+        return { previousFilterKey, inertBeforeFirst, beforeSecond };
+      });
+      expect(overlap.inertBeforeFirst).toBe(false);
+      expect(overlap.previousFilterKey).toBe(JSON.stringify(["l0", "all", "all", "all", "total"]));
+      expect(overlap.beforeSecond).toEqual({
+        inputValue: "L4",
+        inert: true,
+        filterKey: overlap.previousFilterKey,
       });
       const activeResult = page.locator("[data-company-result]:not([data-company-retired])");
-      await expect(activeResult.locator("[data-company-key]").filter({ hasText: "L2500" })).toBeVisible();
+      await expect(activeResult.getByRole("button", { name: /L2500/ })).toBeVisible();
       await expect(count).toHaveText("1 / 5,100");
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       samples = await observation.evaluate(stop => stop());

@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
+import selectors
 import subprocess
 import sys
+import time
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -38,61 +42,181 @@ FIXTURES = (
 
 
 _BARRIER_READY_PREFIX = "__BARRIER_READY__:"
+_BARRIER_WATCHDOG_SECONDS = 120.0
+
+
+class _BarrierTimeoutError(TimeoutError):
+    pass
 
 
 class _BarrierProcess:
-    def __init__(self, args: list[str], cwd: Path) -> None:
+    def __init__(
+        self,
+        args: list[str],
+        cwd: Path,
+        *,
+        label: str = "worker",
+        deadline: float | None = None,
+    ) -> None:
+        self.label = label
+        self._deadline = (
+            time.monotonic() + _BARRIER_WATCHDOG_SECONDS if deadline is None else deadline
+        )
         self.proc = subprocess.Popen(
             args,
             cwd=str(cwd),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
+            bufsize=0,
         )
-        self._preamble: list[str] = []
+        self._buffer = bytearray()
+        self._captured: list[str] = []
 
-    def wait_until_ready(self) -> dict:
-        assert self.proc.stdout is not None
+    def captured_output(self) -> str:
+        tail = self._buffer.decode("utf-8", errors="replace") if self._buffer else ""
+        return "".join(self._captured) + tail
+
+    def _drain_available(self) -> None:
+        if self.proc.stdout is None or self.proc.stdout.closed:
+            return
+        fd = self.proc.stdout.fileno()
+        with selectors.DefaultSelector() as sel:
+            sel.register(fd, selectors.EVENT_READ)
+            for _ in range(64):
+                if not sel.select(timeout=0):
+                    break
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                self._buffer.extend(chunk)
+        if self._buffer:
+            self._captured.append(self._buffer.decode("utf-8", errors="replace"))
+            self._buffer.clear()
+
+    def _consume_ready_line(self) -> tuple[bool, dict]:
         while True:
-            line = self.proc.stdout.readline()
-            if not line:
-                break
+            newline = self._buffer.find(b"\n")
+            if newline == -1:
+                return False, {}
+            raw_line = bytes(self._buffer[: newline + 1])
+            del self._buffer[: newline + 1]
+            line = raw_line.decode("utf-8", errors="replace")
             if line.startswith(_BARRIER_READY_PREFIX):
                 payload = line[len(_BARRIER_READY_PREFIX) :].strip()
-                return json.loads(payload) if payload else {}
-            self._preamble.append(line)
-        self.proc.wait()
-        output = "".join(self._preamble)
+                return True, json.loads(payload) if payload else {}
+            self._captured.append(line)
+
+    def _read_until(self, *, phase: str, stop_on_ready: bool) -> dict | None:
+        assert self.proc.stdout is not None
+        fd = self.proc.stdout.fileno()
+        with selectors.DefaultSelector() as sel:
+            sel.register(fd, selectors.EVENT_READ)
+            while True:
+                if stop_on_ready:
+                    found, payload = self._consume_ready_line()
+                    if found:
+                        return payload
+                remaining = self._deadline - time.monotonic()
+                if remaining <= 0:
+                    raise _BarrierTimeoutError(f"{self.label} timed out while {phase}")
+                events = sel.select(timeout=min(remaining, 0.5))
+                if not events:
+                    continue
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    if self._buffer:
+                        tail = self._buffer.decode("utf-8", errors="replace")
+                        self._buffer.clear()
+                        if stop_on_ready and tail.startswith(_BARRIER_READY_PREFIX):
+                            payload_text = tail[len(_BARRIER_READY_PREFIX) :].strip()
+                            return json.loads(payload_text) if payload_text else {}
+                        self._captured.append(tail)
+                    return None
+                self._buffer.extend(chunk)
+
+    def _wait_for_exit(self, *, phase: str) -> None:
+        remaining = max(0.0, self._deadline - time.monotonic())
+        try:
+            self.proc.wait(timeout=remaining)
+        except subprocess.TimeoutExpired:
+            raise _BarrierTimeoutError(f"{self.label} timed out while {phase}") from None
+
+    def wait_until_ready(self) -> dict:
+        payload = self._read_until(phase="waiting for barrier", stop_on_ready=True)
+        if payload is not None:
+            return payload
+        self._wait_for_exit(phase="exiting before barrier")
         raise AssertionError(
-            f"worker exited ({self.proc.returncode}) before reaching barrier:\n{output}"
+            f"{self.label} exited ({self.proc.returncode}) before reaching barrier:\n"
+            f"{self.captured_output()}"
         )
 
     def release_and_wait(self) -> None:
         assert self.proc.stdin is not None
-        assert self.proc.stdout is not None
-        self.proc.stdin.write("go\n")
-        self.proc.stdin.flush()
-        self.proc.stdin.close()
-        tail = self.proc.stdout.read()
-        self.proc.wait()
+        if not self.proc.stdin.closed:
+            try:
+                with suppress(BrokenPipeError):
+                    self.proc.stdin.write(b"go\n")
+                    self.proc.stdin.flush()
+            finally:
+                with suppress(BrokenPipeError):
+                    self.proc.stdin.close()
+        self._read_until(phase="finishing after release", stop_on_ready=False)
+        self._wait_for_exit(phase="exiting after release")
         if self.proc.returncode != 0:
-            output = "".join(self._preamble) + tail
-            raise AssertionError(f"worker failed ({self.proc.returncode}):\n{output}")
+            raise AssertionError(
+                f"{self.label} failed ({self.proc.returncode}):\n{self.captured_output()}"
+            )
 
-    def close(self) -> None:
+    def close(self, *, drain: bool = False) -> None:
         if self.proc.stdin is not None and not self.proc.stdin.closed:
-            self.proc.stdin.close()
+            with suppress(BrokenPipeError):
+                self.proc.stdin.close()
+        if drain:
+            self._drain_available()
         if self.proc.poll() is None:
             self.proc.terminate()
             try:
-                self.proc.wait(timeout=5)
+                self.proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
+        if drain:
+            self._drain_available()
         if self.proc.stdout is not None and not self.proc.stdout.closed:
             self.proc.stdout.close()
+
+
+def _run_barrier_pair(
+    first_args: list[str],
+    second_args: list[str],
+    *,
+    cwd: Path,
+    reverse: bool = False,
+    watchdog_seconds: float = _BARRIER_WATCHDOG_SECONDS,
+) -> tuple[dict, dict]:
+    deadline = time.monotonic() + watchdog_seconds
+    p1 = _BarrierProcess(first_args, cwd=cwd, label="worker-1", deadline=deadline)
+    p2 = _BarrierProcess(second_args, cwd=cwd, label="worker-2", deadline=deadline)
+    try:
+        ready_1 = p1.wait_until_ready()
+        ready_2 = p2.wait_until_ready()
+        order = (p2, p1) if reverse else (p1, p2)
+        for proc in order:
+            proc.release_and_wait()
+        return ready_1, ready_2
+    except _BarrierTimeoutError as exc:
+        p1.close(drain=True)
+        p2.close(drain=True)
+        raise AssertionError(
+            f"{exc} (watchdog={watchdog_seconds:.1f}s)\n"
+            f"--- worker-1 (rc={p1.proc.returncode}) ---\n{p1.captured_output()}\n"
+            f"--- worker-2 (rc={p2.proc.returncode}) ---\n{p2.captured_output()}"
+        ) from None
+    finally:
+        p1.close()
+        p2.close()
 
 
 class MutableClock:
@@ -4175,7 +4299,7 @@ store.merge_save(payload)
                 "tickerStates": {},
             }
         )
-        p1 = _BarrierProcess(
+        _run_barrier_pair(
             [
                 sys.executable,
                 "-c",
@@ -4184,9 +4308,6 @@ store.merge_save(payload)
                 ts_1605,
                 json.dumps(first_payload),
             ],
-            cwd=repo_root,
-        )
-        p2 = _BarrierProcess(
             [
                 sys.executable,
                 "-c",
@@ -4197,14 +4318,6 @@ store.merge_save(payload)
             ],
             cwd=repo_root,
         )
-        try:
-            p1.wait_until_ready()
-            p2.wait_until_ready()
-            p1.release_and_wait()
-            p2.release_and_wait()
-        finally:
-            p1.close()
-            p2.close()
         return store.load()
 
     round_1600_fresh_1603 = {
@@ -4717,23 +4830,12 @@ monitor.run_once()
             "price": 190.0,
             "as_of": ts_1602,
         }
-        p1 = _BarrierProcess(
+        r1_cand, r2_cand = _run_barrier_pair(
             [sys.executable, "-c", monitor_worker, json.dumps(cfg1)],
-            cwd=repo_root,
-        )
-        p2 = _BarrierProcess(
             [sys.executable, "-c", monitor_worker, json.dumps(cfg2)],
             cwd=repo_root,
+            reverse=not first_is_r1,
         )
-        try:
-            r1_cand = p1.wait_until_ready()
-            r2_cand = p2.wait_until_ready()
-            order = (p1, p2) if first_is_r1 else (p2, p1)
-            for proc in order:
-                proc.release_and_wait()
-        finally:
-            p1.close()
-            p2.close()
         return live.load(), run1_id, run2_id, r1_cand, r2_cand
 
     for label, first_is_r1 in (("forward", True), ("reverse", False)):
@@ -4913,7 +5015,7 @@ store.merge_save(payload)
                 "tickerStates": {},
             }
         )
-        p1 = _BarrierProcess(
+        _run_barrier_pair(
             [
                 sys.executable,
                 "-c",
@@ -4922,9 +5024,6 @@ store.merge_save(payload)
                 ts_1605,
                 json.dumps(pair[0]),
             ],
-            cwd=repo_root,
-        )
-        p2 = _BarrierProcess(
             [
                 sys.executable,
                 "-c",
@@ -4935,14 +5034,6 @@ store.merge_save(payload)
             ],
             cwd=repo_root,
         )
-        try:
-            p1.wait_until_ready()
-            p2.wait_until_ready()
-            p1.release_and_wait()
-            p2.release_and_wait()
-        finally:
-            p1.close()
-            p2.close()
         merged = store.load()
         assert merged["snapshotRunId"] == "run-2", label
         assert merged["quotes"]["BE"]["asOf"] == ts_1603, label
@@ -5017,3 +5108,53 @@ store.merge_save(payload)
         assert merged["tickerStates"]["BE"]["held"] is False, label
         assert "BE:position:support-breach" not in merged["alerts"], label
         assert merged["activeAlertCount"] == 0, label
+
+
+def test_barrier_process_watchdog_terminates_hung_workers_and_reports_output(
+    tmp_path: Path,
+) -> None:
+    import pytest
+
+    hang_before_ready = (
+        "import sys, threading\n"
+        "print('worker-hung-before-barrier', flush=True)\n"
+        "threading.Event().wait()\n"
+    )
+    ready_then_hang = (
+        "import sys, threading\n"
+        f"print({_BARRIER_READY_PREFIX!r} + '{{}}', flush=True)\n"
+        "if sys.stdin.readline().strip() != 'go':\n"
+        "    raise SystemExit(0)\n"
+        "print('worker-hung-after-release', flush=True)\n"
+        "threading.Event().wait()\n"
+    )
+    ok_worker = (
+        "import sys\n"
+        f"print({_BARRIER_READY_PREFIX!r} + '{{}}', flush=True)\n"
+        "sys.stdin.readline()\n"
+        "print('worker-ok-finished', flush=True)\n"
+    )
+
+    with pytest.raises(AssertionError) as pre_exc:
+        _run_barrier_pair(
+            [sys.executable, "-c", hang_before_ready],
+            [sys.executable, "-c", ok_worker],
+            cwd=tmp_path,
+            watchdog_seconds=1.5,
+        )
+    pre_msg = str(pre_exc.value)
+    assert "timed out while waiting for barrier" in pre_msg
+    assert "worker-hung-before-barrier" in pre_msg
+    assert "rc=None" not in pre_msg
+
+    with pytest.raises(AssertionError) as post_exc:
+        _run_barrier_pair(
+            [sys.executable, "-c", ready_then_hang],
+            [sys.executable, "-c", ok_worker],
+            cwd=tmp_path,
+            watchdog_seconds=1.5,
+        )
+    post_msg = str(post_exc.value)
+    assert "timed out while finishing after release" in post_msg
+    assert "worker-hung-after-release" in post_msg
+    assert "rc=None" not in post_msg
