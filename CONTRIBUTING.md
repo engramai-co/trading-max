@@ -31,6 +31,8 @@ npm --prefix apps/web run build
 
 Use a separate synthetic state root for manual development; never point tests or dev commands at production state.
 
+The API rename and the move into `hub/` are listed in `.git-blame-ignore-revs`. Run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once so `git blame` shows the commits behind each line; `git log --follow` crosses the move.
+
 ## Frontend
 
 The web app uses Tailwind CSS v4 and shadcn/ui (`base-luma` in [`apps/web/components.json`](apps/web/components.json)) on `@base-ui/react`, with `lucide-react` icons. Shared primitives live in `apps/web/components/ui`. Add components from `apps/web` with `npm exec -- shadcn add <component>`, preserve local adaptations and note changes in [`apps/web/components/ui/README.md`](apps/web/components/ui/README.md).
