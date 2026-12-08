@@ -693,6 +693,7 @@ def create_app(
             current = preferences.get_assistant_preferences()
             return bool(
                 current.enabled
+                and current.visible
                 and current.accepted_consent_revision == ASSISTANT_CONSENT_REVISION
                 and current.background_briefs_enabled
             )

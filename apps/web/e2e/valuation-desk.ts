@@ -113,7 +113,7 @@ export async function desk(page: Page, { assistant = false, amend = (review: Rev
   await page.route("**/api/backend/health", (route) => route.fulfill({ json: {
     service: "trading_max-api", status: "ok", latestRunId: "synthetic-run" } }));
   await page.route("**/api/company-logo/**", (route) => route.fulfill({ status: 204 }));
-  await page.route("**/api/backend/profile", (route) => route.fulfill({ json: { assistantEnabled: assistant, accountLabels: {} } }));
+  await page.route("**/api/backend/profile", (route) => route.fulfill({ json: { assistantVisible: true, assistantEnabled: assistant, accountLabels: {} } }));
   await page.route("**/api/backend/research/shell", (route) => route.fulfill({ json: {
     status: { runId: "synthetic-run", overall: "fresh", artifacts: [] }, watchlistCategories: [],
     instruments: [{ ticker: "SYNT", name: "SYNT Synthetic", exchange: "NYSE", website: "", bloombergTicker: "", figi: "",

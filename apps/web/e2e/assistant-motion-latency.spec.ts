@@ -45,7 +45,7 @@ async function installSyntheticChatHarness(
   await page.route("**/api/backend/**", route => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith("/profile")) {
-      return route.fulfill({ json: { ...(backendFixture(url) as object), assistantEnabled: true } });
+      return route.fulfill({ json: { ...(backendFixture(url) as object), assistantVisible: true, assistantEnabled: true } });
     }
     if (url.pathname.endsWith("/assistant/status")) {
       return route.fulfill({ json: { ready: true, code: null, complexModel: "synthetic-model" } });

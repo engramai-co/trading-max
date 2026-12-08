@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.31] - 2026-12-08
+
+### Changed
+
+- MaxAI is hidden by default while its backend is rebuilt. **Show MaxAI in the interface** in Settings → MaxAI controls the top bar entry, Ctrl/Cmd+J, the conversation panel, the Overview brief and every page reading. While MaxAI is hidden, background briefs stop. Consent, model connections and conversations are kept, and turning the setting on restores MaxAI.
+
 ## [1.97.30] - 2026-12-08
 
 ### Changed

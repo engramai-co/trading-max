@@ -179,7 +179,7 @@ async function serve(page: Page, context: () => Context) {
       accountStatus: "active", staleRemindersEnabled: true, warnings: [],
     } });
     return route.fulfill({ json: path.endsWith("/profile")
-      ? { accountLabels: current.namesake ? { A: "Shared", B: "Shared" } : {}, assistantEnabled: true } : {} });
+      ? { accountLabels: current.namesake ? { A: "Shared", B: "Shared" } : {}, assistantVisible: true, assistantEnabled: true } : {} });
   });
 }
 
@@ -1381,7 +1381,7 @@ test.describe("review audit follow-up", () => {
       await page.setViewportSize({ width: 320, height: 720 });
       await serve(page, () => ({ benchmark: 0.02, events: false, isa: true }));
       await page.route("**/api/backend/profile", (route) => route.fulfill({
-        json: { accountLabels: { A: "Main", B: "Savings" }, assistantEnabled: true },
+        json: { accountLabels: { A: "Main", B: "Savings" }, assistantVisible: true, assistantEnabled: true },
       }));
       await page.goto("/review");
       const scope = page.getByRole("group", { name: locale === "en" ? "Review scope" : "复盘范围" });
@@ -2225,7 +2225,7 @@ test("a pinned habit and horizon remain readable with MaxAI off", async ({page},
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires an isolated web build.");
   if (info.project.name === "mobile") await page.setViewportSize({width:390,height:844});
   await serve(page, () => ({ benchmark:0.03, events:true, unpricedBasket:true }));
-  await page.route("**/api/backend/profile", r => r.fulfill({json:{accountLabels:{}, assistantEnabled:false}}));
+  await page.route("**/api/backend/profile", r => r.fulfill({json:{accountLabels:{}, assistantVisible:true, assistantEnabled:false}}));
   await page.goto("/review?account=A&habit=basket_buy&reviewWindow=to_date&snapshotId=synthetic-decision-context");
   await expect(page.locator(".mx-review-filter")).toContainText("同一天买入多只");
   await expect(page.getByRole("button",{name:"至今",exact:true})).toHaveAttribute("aria-pressed","true");
@@ -2251,7 +2251,7 @@ test("a consent change hides cached Review before the other tab's profile resolv
   });
   await page.route("**/api/backend/profile", async route => {
     if (changed) await profileWait;
-    await route.fulfill({json:{accountLabels:{},assistantEnabled:enabled}});
+    await route.fulfill({json:{accountLabels:{},assistantVisible:true,assistantEnabled:enabled}});
   });
   await page.route("**/api/backend/assistant/status", async route => {
     if (changed) await statusWait;

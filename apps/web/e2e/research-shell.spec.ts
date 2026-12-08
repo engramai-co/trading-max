@@ -130,6 +130,10 @@ test.describe("research shell", () => {
 
   test("a pinned list keeps its width and filters while switching the selected research", async ({ page, isMobile }) => {
     test.skip(isMobile, "Pinning is a wide-layout action.");
+    await page.route("**/api/backend/profile", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), assistantVisible: true } });
+    });
     await page.goto("/research?ticker=NVDA&view=technical");
     const trigger = page.locator(".mx-security-switcher");
     await trigger.click();

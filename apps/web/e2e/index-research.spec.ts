@@ -376,7 +376,7 @@ test("tracking names the family and unknown basis when the index catalogue fails
 
 test("index reading questions keep the selected series and typed chat uses page context", async ({ page, baseURL, isMobile }) => {
   await indexFixture(page, baseURL!);
-  await page.route("**/api/backend/profile",route => route.fulfill({json:{accountLabels:{},assistantEnabled:true}}));
+  await page.route("**/api/backend/profile",route => route.fulfill({json:{accountLabels:{},assistantVisible:true,assistantEnabled:true}}));
   const date = points[10].at.slice(0, 10);
   const reads: string[] = [];
   const readingContext = {index_id:index.id, ticker:index.symbol, published_series_id:publishedSeriesId};

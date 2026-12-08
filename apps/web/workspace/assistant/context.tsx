@@ -2,11 +2,13 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { clearOverviewBriefLayout } from "@/lib/overview-layout-storage";
+import { useSnapshotCacheScope } from "@/ui/snapshot-cache-provider";
 import { profileFreshFor, useWorkspaceProfile, workspaceProfileKey, workspaceProfileQuery } from "../profile";
 import { api } from "../data";
 import { withTimeoutSignal } from "../abort";
-import { assistantSettingsChange, assistantSettingsKey, assistantStatusKey } from "../assistant-settings";
-import type { AssistantSettings, AssistantStatus } from "@/lib/types";
+import { assistantSettingsChange, assistantSettingsKey, assistantStatusKey, parseAssistantSettingsChange, type AssistantSettingsNotification } from "../assistant-settings";
+import type { AssistantSettings, AssistantStatus, UserProfile } from "@/lib/types";
 import type { Reading } from "./evidence";
 
 export type TurnObservation = {
@@ -110,7 +112,7 @@ export type RoleCard = {
 const statusFreshFor = 30_000;
 type Handoff = { card: RoleCard; draft: string; sequence: number; touch: boolean };
 type AssistantState = {
-  open: boolean; ready: boolean; chatReady: boolean; pending: boolean; suspended: boolean; consented: boolean; code: string | null; retryStatus: () => void; model: string | null; toggle: () => void; close: () => void;
+  visible: boolean; open: boolean; ready: boolean; chatReady: boolean; pending: boolean; suspended: boolean; consented: boolean; code: string | null; retryStatus: () => void; model: string | null; toggle: () => void; close: () => void;
   closeForCitation: () => void; consumeCitationDismissal: () => boolean;
   pageCard: RoleCard | null; setPageCard: (card: RoleCard | null) => void;
   pageContext: PageTurnContext | null;
@@ -196,10 +198,12 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const profile = useWorkspaceProfile();
   const client = useQueryClient();
+  const overviewScope = useSnapshotCacheScope();
   const [pageCard, setPageCard] = useState<RoleCard | null>(null);
   const [pageContext, setPageContext] = useState<PageTurnContext | null>(null);
   const [researchChartWindows, setResearchChartWindows] = useState<ResearchChartWindows>({});
   const [handoff, setHandoff] = useState<Handoff | null>(null);
+  const nextHandoffSequence = useRef(0);
   const touchInput = useRef(false);
   useEffect(() => {
     const pointerdown = (event: PointerEvent) => { touchInput.current = event.pointerType === "touch"; };
@@ -214,14 +218,18 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const settings = useQuery<AssistantSettings>({
     queryKey: assistantSettingsKey, queryFn: ({ signal }) => api("/settings/assistant", { signal }), enabled: false,
   });
+  const visible = profile.data?.assistantVisible === true;
+  const effectiveOpen = visible && open;
+  if (!visible && open) setOpen(false);
+  if (!visible && handoff) setHandoff(null);
   const nextRevision = useRef(0);
   const [externalRevision, setExternalRevision] = useState(0);
   const [confirmedRevision, setConfirmedRevision] = useState(0);
   const waitingForConsent = confirmedRevision !== externalRevision;
   const legacyConsent = settings.data && settings.data.enabled && settings.data.acceptedConsentRevision === settings.data.consentRevision;
   const optedIn = profile.data?.assistantEnabled ?? (externalRevision === 0 ? legacyConsent : undefined);
-  const checkStatus = !waitingForConsent && (optedIn === true ||
-    (externalRevision === 0 && optedIn === undefined && open && !profile.isPending));
+  const checkStatus = visible && !waitingForConsent && (optedIn === true ||
+    (externalRevision === 0 && optedIn === undefined && effectiveOpen && !profile.isPending));
   const status = useQuery({ queryKey: [...assistantStatusKey, settings.data?.revision ?? null, externalRevision],
     queryFn: ({ signal }) => withTimeoutSignal(signal, 4000, (combined) =>
       api<AssistantStatus>("/assistant/status", { signal: combined, priority: "low" })),
@@ -233,21 +241,54 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const consentDenied = optedIn === false || status.data?.code === "assistant_disabled" || status.data?.code === "assistant_consent_required";
   const suspended = !chatReady && (waitingForConsent || !consentDenied);
   const code = optedIn === false ? "assistant_disabled" : status.data?.code ?? null;
-  const confirmConsent = useCallback(async () => {
+  const confirmConsent = useCallback(async (announced?: AssistantSettingsNotification | null) => {
     const revision = ++nextRevision.current;
     setExternalRevision(revision);
+    const announcedVisible = announced?.visible;
+    const announcedSettings = announced?.settings;
+    const hideImmediately = () => {
+      client.setQueryData<UserProfile>(workspaceProfileKey, previous =>
+        previous?.assistantVisible ? { ...previous, assistantVisible: false } : previous,
+      );
+    };
+    const applyAnnouncedSettings = () => {
+      if (announcedSettings) {
+        client.setQueryData<AssistantSettings>(assistantSettingsKey, previous =>
+          !previous || announcedSettings.revision >= previous.revision ? announcedSettings : previous,
+        );
+      } else if (announcedVisible === false) {
+        client.setQueryData<AssistantSettings>(assistantSettingsKey, previous =>
+          previous?.visible ? { ...previous, visible: false } : previous,
+        );
+      }
+    };
+    if (announcedVisible === false) {
+      setOpen(false);
+      setHandoff(null);
+      hideImmediately();
+      clearOverviewBriefLayout(overviewScope);
+    }
+    applyAnnouncedSettings();
     await Promise.all([
       client.cancelQueries({queryKey:assistantStatusKey}),
       client.cancelQueries({queryKey:["assistant-conversations"]}),
       client.cancelQueries({queryKey:["assistant-reading"]}),
       client.cancelQueries({queryKey:workspaceProfileKey, exact:true}),
+      ...(announced !== undefined ? [client.cancelQueries({queryKey:assistantSettingsKey, exact:true})] : []),
     ]);
     if (revision !== nextRevision.current) return;
+    if (announcedVisible === false) hideImmediately();
+    applyAnnouncedSettings();
+    if (announced !== undefined && !announcedSettings) {
+      void client.invalidateQueries({queryKey:assistantSettingsKey, exact:true});
+    }
     const fresh = await client.query({...workspaceProfileQuery, staleTime:0}).catch(() => null);
     if (revision !== nextRevision.current || typeof fresh?.assistantEnabled !== "boolean") return;
     setConfirmedRevision(revision);
-    void client.invalidateQueries({queryKey:assistantSettingsKey, exact:true});
-  }, [client]);
+    if (announced === undefined) {
+      void client.invalidateQueries({queryKey:assistantSettingsKey, exact:true});
+    }
+  }, [client, overviewScope]);
   const revalidate = useCallback(() => {
     if (waitingForConsent) {
       if (!profile.isFetching) void confirmConsent();
@@ -263,7 +304,10 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   }, [client, profile.dataUpdatedAt, profile.isFetching, checkStatus, status.dataUpdatedAt, waitingForConsent, confirmConsent]);
   useEffect(() => {
     const visible = () => { if (document.visibilityState === "visible") revalidate(); };
-    const changed = (event: StorageEvent) => { if (event.key === assistantSettingsChange) void confirmConsent(); };
+    const changed = (event: StorageEvent) => {
+      if (event.key !== assistantSettingsChange) return;
+      void confirmConsent(parseAssistantSettingsChange(event.newValue));
+    };
     window.addEventListener("storage", changed);
     window.addEventListener("focus", visible);
     document.addEventListener("visibilitychange", visible);
@@ -293,14 +337,17 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     const page = location.pathname.slice(1) || "overview";
     const origin = card.origin ?? {page, search: location.search, snapshotId: card.reading?.snapshotId ?? undefined};
     const touch = touchInput.current;
-    setHandoff(previous => ({ card: {...card, origin}, draft, sequence: (previous?.sequence ?? 0) + 1, touch }));
+    const sequence = ++nextHandoffSequence.current;
+    setHandoff({ card: {...card, origin}, draft, sequence, touch });
     setOpen(true);
   }
   const resolvedPageContext = useMemo<PageTurnContext | null>(
     () => mergeResearchChartWindow(pageContext, researchChartWindows),
     [pageContext, researchChartWindows],
   );
-  return <Context.Provider value={{ open, ready, chatReady, suspended, consented: !waitingForConsent && optedIn === true && !consentDenied, retryStatus, pending: (waitingForConsent && !profile.isError) || profile.isPending || (checkStatus && (status.isPending || status.isFetching)), model: chatReady ? status.data?.complexModel ?? status.data?.model ?? null : null, code, toggle, close, closeForCitation, consumeCitationDismissal, pageCard, setPageCard, pageContext: resolvedPageContext, setPageContext, researchChartWindows, setResearchChartWindows, continueInSidebar, handoff }}>
+  const pending = profile.isPending ||
+    (visible && ((waitingForConsent && !profile.isError) || (checkStatus && (status.isPending || status.isFetching))));
+  return <Context.Provider value={{ visible, open: effectiveOpen, ready, chatReady, suspended, consented: visible && !waitingForConsent && optedIn === true && !consentDenied, retryStatus, pending, model: chatReady ? status.data?.complexModel ?? status.data?.model ?? null : null, code, toggle, close, closeForCitation, consumeCitationDismissal, pageCard, setPageCard, pageContext: resolvedPageContext, setPageContext, researchChartWindows, setResearchChartWindows, continueInSidebar, handoff: visible ? handoff : null }}>
     {children}
   </Context.Provider>;
 }

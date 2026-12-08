@@ -160,3 +160,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0115](0115-hub-diagnostics-and-admin-api.md) | Hub diagnostics database, issue catalog, event identity, and admin credential model | Accepted |
 | [ADR-0116](0116-maxai-tool-menus-bindings-caching-and-errors.md) | MaxAI page-scoped tool menus, parameter bindings, read-cost caching, and error taxonomy | Accepted |
 | [ADR-0118](0118-macos-release-directory-cleanup.md) | Bounded macOS release directory cleanup and single-target recovery | Accepted |
+| [ADR-0119](0119-maxai-interface-switch.md) | MaxAI interface switch, hidden by default | Accepted |

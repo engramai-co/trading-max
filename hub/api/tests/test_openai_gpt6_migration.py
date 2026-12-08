@@ -79,6 +79,7 @@ def _seed_legacy_5_6_state(
         conn.execute(
             """UPDATE assistant_preferences
                SET enabled = 1,
+                   visible = 1,
                    route = ?,
                    complex_route = ?,
                    reasoning = ?,
@@ -458,6 +459,7 @@ def test_reasoning_effort_none_and_minimal_map_to_low_on_62_models(
         synthetic = repo._assistant_preferences(
             {
                 "enabled": 1,
+                "visible": 0,
                 "route": "openai/gpt-6-luna",
                 "complex_route": "openai/gpt-6.2-sol",
                 "reasoning": "none",
@@ -971,6 +973,7 @@ def test_non_openai_62_lookalikes_preserve_minimal_reasoning_on_resolve_and_bind
     repo.save_assistant_preferences(
         AssistantPreferencesUpdate(
             enabled=True,
+            visible=True,
             route=route,
             complex_route=route,
             reasoning="minimal",

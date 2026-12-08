@@ -1489,7 +1489,7 @@ for (const locale of ["en", "zh"] as const) for (const scheme of ["light", "dark
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
     await page.addInitScript(value => localStorage.setItem("trading_max-locale", value), locale);
     await synthetic(page, false);
-    await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantEnabled:true}}));
+    await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantVisible:true,assistantEnabled:true}}));
     await page.route("**/SYNT/valuation-preview*", async route => {
       const body = route.request().method() === "POST" ? route.request().postDataJSON() : null;
       const p = preview("SYNT", 100, "2026-11-04T15:40:00Z", true, body?.scenarios ?? {});
@@ -1560,7 +1560,7 @@ for (const locale of ["en", "zh"] as const) for (const scheme of ["light", "dark
     await page.emulateMedia({colorScheme:scheme, reducedMotion:"reduce"});
     await page.addInitScript(value => localStorage.setItem("trading_max-locale", value), locale);
     await synthetic(page, false);
-    await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantEnabled:true}}));
+    await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantVisible:true,assistantEnabled:true}}));
     let withheld = false;
     let runs = 0;
     await page.route("**/SYNT/valuation-preview*", route => {
@@ -1613,7 +1613,7 @@ test("a missing valuation basis disables drafting without starting a run", async
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local preview.");
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   await synthetic(page, false);
-  await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantEnabled:true}}));
+  await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantVisible:true,assistantEnabled:true}}));
   await page.route("**/SYNT/valuation-preview*", route => route.fulfill({status:422,json:{detail:"complete-ttm-currency-and-share-count-required"}}));
   let runs = 0;
   await page.route("**/SYNT/valuation-draft", route => { runs++; return route.abort(); });
@@ -1628,7 +1628,7 @@ test("cancel a valuation draft and discard a late proposal", async ({ page }) =>
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local preview.");
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   await synthetic(page, false);
-  await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantEnabled:true}}));
+  await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantVisible:true,assistantEnabled:true}}));
   let release!: () => void;
   const delayed = new Promise<void>(resolve => { release = resolve; });
   await page.route("**/SYNT/valuation-draft", async route => {
@@ -1663,7 +1663,7 @@ test("cancel a valuation draft and discard a late proposal", async ({ page }) =>
 async function reviewDraft(page: Page) {
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   const state = await synthetic(page, false);
-  await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantEnabled:true}}));
+  await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantVisible:true,assistantEnabled:true}}));
   let calls = 0;
   await page.route("**/SYNT/valuation-draft", route => { calls++; return route.fulfill({
     contentType:"application/x-ndjson", body:JSON.stringify(draftResponse)+"\n",
@@ -1980,7 +1980,7 @@ test("explicitly choosing the displayed model preserves edited saved assumptions
   await synthetic(page,false);
   let stored = {familySelection:"automatic", scenarios:{base:{...defaults, revenueCagr:0.22}}};
   const selections: (string | null)[] = [];
-  await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantEnabled:true}}));
+  await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantVisible:true,assistantEnabled:true}}));
   await page.route("**/SYNT/valuation-preview*", route => {
     const family = new URL(route.request().url()).searchParams.get("family");
     const body = route.request().method() === "POST" ? route.request().postDataJSON() : undefined;
@@ -2037,7 +2037,7 @@ test("cold disabled valuation stays dormant and cross-tab withdrawal clears shel
   page.on("request", request => { requests.push(request.url()); });
   await page.route("**/api/backend/profile", async route => {
     if (hold) await refresh;
-    await route.fulfill({json:{assistantEnabled:enabled, accountLabels:{}}});
+    await route.fulfill({json:{assistantVisible:true,assistantEnabled:enabled, accountLabels:{}}});
   });
   await page.route("**/api/backend/assistant/status", route => route.fulfill({json:{ready:enabled, code:null}}));
   await page.route("**/api/backend/assistant/conversations", route => route.fulfill({json:[]}));

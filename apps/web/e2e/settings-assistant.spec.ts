@@ -15,7 +15,7 @@ async function open(page: Page, locale: "en" | "zh" = "en", connected = true, op
   const registrations: AssistantModelRegistration[] = [];
   let erasures = 0;
   let settings: AssistantSettings = {
-    enabled: false, route: connected ? null : "openai/model-a", acceptedDestination: null, acceptedConsentRevision: null, acceptedAt: null, reasoning: null,
+    enabled: false, visible: true, route: connected ? null : "openai/model-a", acceptedDestination: null, acceptedConsentRevision: null, acceptedAt: null, reasoning: null,
     backgroundBriefsEnabled: true, shareValuationAssumptions: true, consentRevision: DISCLOSURE_REVISION,
     revision: 1, updatedAt: "2026-01-01T00:00:00Z",
     providers: [

@@ -33,7 +33,7 @@
 - **Look-through.** Direct shares combined with issuer-published ETF holdings to expose underlying companies, countries, GICS sectors and overlap.
 - **Research.** Stocks, funds and indices in one workspace: financials, price charts with your trades, technicals, estimates, valuation scenarios, options and a research journal.
 - **Decision review.** Buys, sells and same-day round trips compared against subsequent closes, plus attribution, unacted moves and cash or weight drift.
-- **Optional MaxAI assistant.** Read-only conversational sidebar and cited readings backed by your own model key or ChatGPT sign-in. Analytics and research work without any model key.
+- **Optional MaxAI assistant.** Read-only conversational sidebar and cited readings backed by your own model key or ChatGPT sign-in, hidden until you turn it on in Settings. Analytics and research work without any model key.
 
 <p align="center">
   <img src="docs/assets/markets-sectors.png" alt="Markets global sectors with index cards, a weighted sector map and Information Technology's intraday move, estimated MSCI World contribution and portfolio exposure" width="49%">

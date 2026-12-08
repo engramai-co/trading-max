@@ -2,18 +2,30 @@
 
 import { WorkspaceAlertDialog, WorkspaceDialog } from "./overlay";
 import { Switch } from "@/components/ui/switch";
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryClient, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { FieldLabel } from "@/components/ui/field";
 import { identifierHints, Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { clearOverviewBriefLayout } from "@/lib/overview-layout-storage";
 import { cn } from "@/lib/utils";
 import type { AssistantModelRegistration, AssistantSettings, AssistantUpdate, UserProfile } from "@/lib/types";
 import { useBuildNavigationGuard } from "@/ui/publication-provider";
+import { useSnapshotCacheScope } from "@/ui/snapshot-cache-provider";
 import { api, ApiError, jsonRequest } from "./data";
 import { Notice, Panel, QueryError, QueryReadStatus, useCopy } from "./foundation";
 import { workspaceProfileKey } from "./profile";
-import { ASSISTANT_NAME, assistantSettingsChange, assistantSettingsKey, conversationsErasedEvent, connectedAssistantModels, complexAssistantModels, consentedFreeformConnection, DISCLOSURE_REVISION } from "./assistant-settings";
+import {
+  ASSISTANT_NAME,
+  assistantSettingsChange,
+  assistantSettingsKey,
+  complexAssistantModels,
+  connectedAssistantModels,
+  consentedFreeformConnection,
+  conversationsErasedEvent,
+  DISCLOSURE_REVISION,
+  serializeAssistantSettingsChange,
+} from "./assistant-settings";
 import { NativePicker } from "./picker";
 import { SettingsLoading } from "./settings-loading";
 import {
@@ -27,6 +39,88 @@ import {
 
 const path = "/settings/assistant";
 const actionKey = [...assistantSettingsKey, "action"];
+const workspaceProfileHash = hashKey(workspaceProfileKey);
+type ProfileSyncState = {
+  partial: boolean;
+  desired: Pick<UserProfile, "assistantEnabled" | "assistantVisible"> | null;
+};
+const profileSyncStates = new WeakMap<QueryClient, ProfileSyncState>();
+const subscribedClients = new WeakSet<QueryClient>();
+
+function getProfileSyncState(client: QueryClient): ProfileSyncState {
+  let state = profileSyncStates.get(client);
+  if (!state) {
+    state = { partial: false, desired: null };
+    profileSyncStates.set(client, state);
+  }
+  if (!subscribedClients.has(client)) {
+    subscribedClients.add(client);
+    client.getQueryCache().subscribe((event) => {
+      if (hashKey(event.query.queryKey) !== workspaceProfileHash) return;
+      const current = profileSyncStates.get(client);
+      if (!current) return;
+      if (event.type === "removed") {
+        current.partial = false;
+        current.desired = null;
+        return;
+      }
+      if (event.type === "updated" && event.action.type === "success" && !event.action.manual) {
+        current.partial = false;
+        const desired = current.desired;
+        current.desired = null;
+        const arrived = event.query.state.data as UserProfile | undefined;
+        if (desired && arrived && (arrived.assistantEnabled !== desired.assistantEnabled || arrived.assistantVisible !== desired.assistantVisible)) {
+          client.setQueryData<UserProfile>(workspaceProfileKey, (previous) =>
+            previous ? { ...previous, ...desired } : previous,
+          );
+          void client.invalidateQueries({ queryKey: workspaceProfileKey, exact: true });
+        }
+      }
+    });
+  }
+  return state;
+}
+
+export async function publishAssistantSettings(client: QueryClient, next: AssistantSettings, scope?: string) {
+  if (!next.visible) clearOverviewBriefLayout(scope);
+  await client.cancelQueries({ queryKey: assistantSettingsKey, exact: true });
+  client.setQueryData(assistantSettingsKey, next);
+  const assistantEnabled = next.enabled && next.acceptedConsentRevision === next.consentRevision;
+  const syncState = getProfileSyncState(client);
+  let hadProfile = false;
+  client.setQueryData<UserProfile>(workspaceProfileKey, (previous) => {
+    hadProfile = previous !== undefined;
+    if (!previous) {
+      syncState.partial = true;
+      return {
+        profileId: "local",
+        displayName: "",
+        initials: "",
+        avatarColor: "",
+        locale: "zh",
+        baseCurrency: "GBP",
+        timezone: "Europe/London",
+        accountLabels: {},
+        revision: 0,
+        updatedAt: next.updatedAt,
+        assistantEnabled,
+        assistantVisible: next.visible,
+      };
+    }
+    return { ...previous, assistantEnabled, assistantVisible: next.visible };
+  });
+  const fetchingProfile = client.isFetching({ queryKey: workspaceProfileKey, exact: true }) > 0;
+  if (!hadProfile || (syncState.partial && !fetchingProfile)) {
+    syncState.desired = null;
+    void client.invalidateQueries({ queryKey: workspaceProfileKey, exact: true });
+  } else if (fetchingProfile) {
+    syncState.desired = { assistantEnabled, assistantVisible: next.visible };
+  } else {
+    syncState.desired = null;
+  }
+  try { localStorage.setItem(assistantSettingsChange, serializeAssistantSettingsChange(next)); } catch {}
+}
+
 type ModelOption = ReturnType<typeof connectedAssistantModels>[number];
 type Dialog = { kind: "consent"; option: ModelOption; complexModel?: string; enable: boolean; revision: number }
   | { kind: "register"; option: ModelOption; revision: number }
@@ -65,6 +159,7 @@ export function AssistantPreferences({ openModels }: { openModels: () => void })
 function AssistantControls({ settings, openModels }: { settings: AssistantSettings; openModels: () => void }) {
   const t = useCopy();
   const client = useQueryClient();
+  const overviewScope = useSnapshotCacheScope();
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const modelId = useId();
   useBuildNavigationGuard(Boolean(dialog));
@@ -86,12 +181,7 @@ function AssistantControls({ settings, openModels }: { settings: AssistantSettin
   const inFlight = () => client.isMutating({ mutationKey: actionKey }) > 0;
 
   async function publishSettings(next: AssistantSettings) {
-    await Promise.all([assistantSettingsKey, workspaceProfileKey].map(queryKey => client.cancelQueries({queryKey, exact:true})));
-    client.setQueryData(assistantSettingsKey, next);
-    client.setQueryData<UserProfile>(workspaceProfileKey, previous => previous && ({
-      ...previous, assistantEnabled: next.enabled && next.acceptedConsentRevision === next.consentRevision,
-    }));
-    try { localStorage.setItem(assistantSettingsChange, String(next.revision)); } catch {}
+    await publishAssistantSettings(client, next, overviewScope);
     setDialog(null);
   }
 
@@ -184,6 +274,12 @@ function AssistantControls({ settings, openModels }: { settings: AssistantSettin
       }}
     />}
   >
+    <div className={settingsRowClass}>
+      <Switch className={settingsSwitchRowClass} label={t("在界面上显示 {name}", "Show {name} in the interface").replace("{name}", ASSISTANT_NAME)}
+        labelPosition="left" saving={save.isPending && save.variables.visible != null}
+        checked={settings.visible} disabled={busy}
+        onCheckedChange={(checked) => update({ visible: checked })} />
+    </div>
     <div className={cn(settingsRowClass, "flex-wrap items-end justify-start gap-3")}>
       {models.length ? <>
         <div role="group" aria-label={t("模型", "Models")} className="flex min-w-0 flex-1 basis-96 flex-wrap items-end gap-3">

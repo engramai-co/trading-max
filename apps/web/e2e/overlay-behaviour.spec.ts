@@ -367,7 +367,7 @@ test.describe("workspace overlays", () => {
     await page.addInitScript(() => localStorage.setItem("mantine-color-scheme-value", "auto"));
     await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
     await page.route("**/api/backend/settings/assistant", (route) => route.fulfill({ json: {
-      enabled: false, route: null, acceptedDestination: null, acceptedConsentRevision: null, acceptedAt: null, reasoning: null,
+      enabled: false, visible: true, route: null, acceptedDestination: null, acceptedConsentRevision: null, acceptedAt: null, reasoning: null,
       backgroundBriefsEnabled: true, shareValuationAssumptions: true, consentRevision: 2,
       revision: 1, updatedAt: "2026-01-01T00:00:00Z", providers: [], integrations: [],
     } }));
@@ -389,7 +389,7 @@ test.describe("workspace overlays", () => {
   test("mobile MaxAI citations show external credit while preserving link activation", async ({ page, isMobile }) => {
     test.skip(!isMobile, "Touch evidence visibility on the mobile project.");
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.route("**/api/backend/profile", (route) => route.fulfill({ json: { accountLabels: {}, assistantEnabled: true } }));
+    await page.route("**/api/backend/profile", (route) => route.fulfill({ json: { accountLabels: {}, assistantVisible: true, assistantEnabled: true } }));
     await page.route("**/api/backend/assistant/status", (route) => route.fulfill({ json: { ready: true, code: null } }));
     await page.route("**/api/backend/assistant/roles/daily/reading", (route) => route.fulfill({
       contentType: "application/x-ndjson",

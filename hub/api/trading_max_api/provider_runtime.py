@@ -145,7 +145,7 @@ def resolve_assistant_connection(
     registering = register_at_revision is not None
     current, integration, access = preferences.assistant_connection_snapshot(background=background)
     if (not current.enabled and not registering) or (
-        background and not current.background_briefs_enabled
+        background and not (current.background_briefs_enabled and current.visible)
     ):
         raise ProviderRuntimeError("assistant_disabled", "enable the assistant in Settings")
     if current.accepted_consent_revision != ASSISTANT_CONSENT_REVISION:

@@ -86,7 +86,7 @@ async function setup(
     const url = new URL(route.request().url());
     const path = url.pathname.replace("/api/backend", "");
     const fixture = backendFixture(url);
-    if (path === "/profile") return route.fulfill({json:{...(fixture as object),assistantEnabled:ready}});
+    if (path === "/profile") return route.fulfill({json:{...(fixture as object),assistantVisible:true,assistantEnabled:ready}});
     if (path === "/assistant/status")
       return route.fulfill({
         json: { ready, code: ready ? null : "assistant_disabled" },

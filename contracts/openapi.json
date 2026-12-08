@@ -2442,6 +2442,17 @@
               }
             ],
             "title": "Sharevaluationassumptions"
+          },
+          "visible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visible"
           }
         },
         "title": "AssistantPreferencesUpdate",
@@ -2642,10 +2653,15 @@
             "format": "date-time",
             "title": "Updatedat",
             "type": "string"
+          },
+          "visible": {
+            "title": "Visible",
+            "type": "boolean"
           }
         },
         "required": [
           "enabled",
+          "visible",
           "route",
           "reasoning",
           "backgroundBriefsEnabled",
@@ -29737,6 +29753,11 @@
             "title": "Assistantenabled",
             "type": "boolean"
           },
+          "assistantVisible": {
+            "default": false,
+            "title": "Assistantvisible",
+            "type": "boolean"
+          },
           "avatarColor": {
             "title": "Avatarcolor",
             "type": "string"
@@ -32014,7 +32035,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.97.30"
+    "version": "1.97.31"
   },
   "openapi": "3.1.0",
   "paths": {

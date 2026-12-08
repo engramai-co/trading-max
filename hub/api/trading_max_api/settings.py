@@ -137,6 +137,7 @@ class SettingsRepository:
     def _profile(row: Any) -> UserProfile:
         return UserProfile(
             assistant_enabled=bool(row["assistant_enabled"]),
+            assistant_visible=bool(row["assistant_visible"]),
             profile_id=row["profile_id"],
             display_name=row["display_name"],
             initials=row["initials"],
@@ -155,7 +156,8 @@ class SettingsRepository:
 
     def _read_profile(self, connection: sqlite3.Connection) -> UserProfile:
         row = connection.execute(
-            """SELECT p.*, a.enabled AND a.accepted_consent_revision = ? AS assistant_enabled
+            """SELECT p.*, a.enabled AND a.accepted_consent_revision = ? AS assistant_enabled,
+                      a.visible AS assistant_visible
                FROM user_profile p LEFT JOIN assistant_preferences a
                ON a.preference_id = p.profile_id WHERE p.profile_id = 'local'""",
             (ASSISTANT_CONSENT_REVISION,),
@@ -487,6 +489,7 @@ class SettingsRepository:
         )
         return AssistantPreferences(
             enabled=bool(row["enabled"]),
+            visible=bool(row["visible"]),
             route=route,
             complex_route=complex_route,
             reasoning=reasoning,
@@ -526,7 +529,8 @@ class SettingsRepository:
     ) -> tuple[int, int | None, int, int | None, int]:
         with self._dispatch_lock:
             return self._dispatch_reader.execute(
-                """SELECT p.enabled, p.accepted_consent_revision, p.revision, i.revision, p.background_briefs_enabled
+                """SELECT p.enabled, p.accepted_consent_revision, p.revision, i.revision,
+                          p.background_briefs_enabled AND p.visible
                    FROM assistant_preferences p LEFT JOIN integration_settings i ON i.integration_id = ?
                    WHERE p.preference_id = 'local'""",
                 (integration_id,),
@@ -571,6 +575,27 @@ class SettingsRepository:
                 )
             changes = update.model_dump(by_alias=False, exclude_unset=True)
             enabled = previous.enabled if update.enabled is None else update.enabled
+            visible = previous.visible if update.visible is None else update.visible
+            if "visible" in changes and changes.keys() <= {"visible", "expected_revision"}:
+                if visible == previous.visible and bool(raw_row["visible"]) == visible:
+                    return previous
+                return self._commit_assistant_preferences(
+                    connection,
+                    actor=actor,
+                    enabled=previous.enabled,
+                    visible=visible,
+                    persisted_route_id=raw_row["route"],
+                    persisted_complex_route_id=raw_row["complex_route"],
+                    persisted_reasoning=raw_row["reasoning"],
+                    background=previous.background_briefs_enabled,
+                    assumptions=previous.share_valuation_assumptions,
+                    consent=previous.accepted_consent_revision,
+                    accepted_destination=previous.accepted_destination,
+                    accepted_at_iso=raw_row["accepted_at"],
+                    updated_at_iso=_iso(),
+                    revision=previous.revision + 1,
+                    access_changed=False,
+                )
             route_explicit = "route" in changes
             complex_route_explicit = "complex_route" in changes
             reasoning_explicit = "reasoning" in changes
@@ -712,6 +737,7 @@ class SettingsRepository:
                 raw_row["accepted_consent_revision"],
                 raw_row["accepted_destination"],
                 bool(raw_row["background_briefs_enabled"]),
+                bool(raw_row["visible"]),
             )
             new_persisted = (
                 enabled,
@@ -722,10 +748,12 @@ class SettingsRepository:
                 consent,
                 accepted_destination,
                 background,
+                visible,
             )
             if (
                 not access_changed
                 and background == previous.background_briefs_enabled
+                and visible == previous.visible
                 and raw_persisted == new_persisted
             ):
                 return previous
@@ -740,38 +768,80 @@ class SettingsRepository:
                 else now
             )
             revision = previous.revision + 1
-            row = connection.execute(
-                """UPDATE assistant_preferences SET enabled = ?, route = ?, complex_route = ?, reasoning = ?,
-                   background_briefs_enabled = ?, share_valuation_assumptions = ?,
-                   accepted_consent_revision = ?, accepted_destination = ?, accepted_at = ?, revision = ?, updated_at = ?
-                   WHERE preference_id = 'local' RETURNING *""",
-                (
-                    int(enabled),
-                    persisted_route_id,
-                    persisted_complex_route_id,
-                    persisted_reasoning,
-                    int(background),
-                    int(assumptions),
-                    consent,
-                    accepted_destination,
-                    _iso(accepted_at) if accepted_at is not None else None,
-                    revision,
-                    _iso(now),
-                ),
-            ).fetchone()
-            self._audit(
+            return self._commit_assistant_preferences(
                 connection,
                 actor=actor,
-                action="assistant_preferences.updated",
-                integration_id=None,
+                enabled=enabled,
+                visible=visible,
+                persisted_route_id=persisted_route_id,
+                persisted_complex_route_id=persisted_complex_route_id,
+                persisted_reasoning=persisted_reasoning,
+                background=background,
+                assumptions=assumptions,
+                consent=consent,
+                accepted_destination=accepted_destination,
+                accepted_at_iso=_iso(accepted_at) if accepted_at is not None else None,
+                updated_at_iso=_iso(now),
                 revision=revision,
-                metadata={"enabled": enabled, "accepted_consent_revision": consent},
+                access_changed=access_changed,
             )
-            if access_changed:
-                self._cancel_assistant_access()
-            else:
-                self._cancel_background_access()
-            return self._assistant_preferences(row)
+
+    def _commit_assistant_preferences(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        actor: str,
+        enabled: bool,
+        visible: bool,
+        persisted_route_id: str | None,
+        persisted_complex_route_id: str | None,
+        persisted_reasoning: str | None,
+        background: bool,
+        assumptions: bool,
+        consent: int | None,
+        accepted_destination: str | None,
+        accepted_at_iso: str | None,
+        updated_at_iso: str,
+        revision: int,
+        access_changed: bool,
+    ) -> AssistantPreferences:
+        row = connection.execute(
+            """UPDATE assistant_preferences SET enabled = ?, visible = ?, route = ?, complex_route = ?, reasoning = ?,
+               background_briefs_enabled = ?, share_valuation_assumptions = ?,
+               accepted_consent_revision = ?, accepted_destination = ?, accepted_at = ?, revision = ?, updated_at = ?
+               WHERE preference_id = 'local' RETURNING *""",
+            (
+                int(enabled),
+                int(visible),
+                persisted_route_id,
+                persisted_complex_route_id,
+                persisted_reasoning,
+                int(background),
+                int(assumptions),
+                consent,
+                accepted_destination,
+                accepted_at_iso,
+                revision,
+                updated_at_iso,
+            ),
+        ).fetchone()
+        self._audit(
+            connection,
+            actor=actor,
+            action="assistant_preferences.updated",
+            integration_id=None,
+            revision=revision,
+            metadata={
+                "enabled": enabled,
+                "visible": visible,
+                "accepted_consent_revision": consent,
+            },
+        )
+        if access_changed:
+            self._cancel_assistant_access()
+        else:
+            self._cancel_background_access()
+        return self._assistant_preferences(row)
 
     def register_assistant_model(
         self, route: LLMRoute, *, preferences_revision: int, provider_revision: int

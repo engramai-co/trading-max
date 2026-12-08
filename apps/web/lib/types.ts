@@ -603,6 +603,7 @@ export type AnalysisRun = {
 
 export type UserProfile = {
   assistantEnabled?: boolean;
+  assistantVisible?: boolean;
   profileId: string;
   displayName: string;
   initials: string;

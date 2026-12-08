@@ -1,9 +1,53 @@
-import { describe, expect, it } from "vitest";
-import type { AssistantSettings } from "@/lib/types";
-import { complexAssistantModels, connectedAssistantModels, consentedFreeformConnection } from "./assistant-settings";
+import { runInNewContext } from "node:vm";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AssistantSettings, UserProfile } from "@/lib/types";
+import {
+  OVERVIEW_LAYOUT_ACTIVE_KEY,
+  OVERVIEW_LAYOUT_VERSION_PREFIX,
+  overviewLayoutInitScript,
+  parseOverviewLayout,
+} from "@/lib/overview-layout-storage";
+import {
+  assistantSettingsChange,
+  assistantSettingsKey,
+  complexAssistantModels,
+  connectedAssistantModels,
+  consentedFreeformConnection,
+  parseAssistantSettingsChange,
+  serializeAssistantSettingsChange,
+} from "./assistant-settings";
+import { workspaceProfileKey, workspaceProfileQuery } from "./profile";
+import { publishAssistantSettings } from "./settings-assistant";
+
+function memoryStorage(initial: Record<string, string> = {}) {
+  const store = new Map<string, string>(Object.entries(initial));
+  return {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value); },
+    removeItem: (key: string) => { store.delete(key); },
+    clear: () => { store.clear(); },
+    key: (index: number) => [...store.keys()][index] ?? null,
+    get length() { return store.size; },
+  } as Storage;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const settings: AssistantSettings = {
-  enabled: false, acceptedDestination: null, acceptedConsentRevision: null, acceptedAt: null, consentRevision: 2, revision: 1, updatedAt: "",
+  enabled: false, visible: true, acceptedDestination: null, acceptedConsentRevision: null, acceptedAt: null, consentRevision: 2, revision: 1, updatedAt: "",
   route: "openai/legacy", reasoning: null, shareValuationAssumptions: true, backgroundBriefsEnabled: true,
   providers: [
     { provider: "openai", label: "OpenAI", models: ["current", "standard", "pro", "max"], defaultModel: "current", complexModels: ["pro", "max"], freeformModels: false, local: false, authMethod: "api_key", baseUrl: "" },
@@ -66,5 +110,174 @@ describe("consented freeform connection", () => {
     { route: "openai/current" },
   ])("requires a matching consented freeform destination", (override) => {
     expect(consentedFreeformConnection({ ...configured, ...override }, models)).toBeUndefined();
+  });
+});
+
+describe("assistant settings change notifications", () => {
+  it("serializes and parses full settings as well as legacy payloads", () => {
+    const serialized = serializeAssistantSettingsChange({ revision: 4, visible: false });
+    expect(parseAssistantSettingsChange(serialized)).toEqual({ revision: 4, visible: false });
+    expect(parseAssistantSettingsChange(serializeAssistantSettingsChange({ revision: 5, visible: true }))).toEqual({ revision: 5, visible: true });
+    expect(parseAssistantSettingsChange("2")).toEqual({ revision: 2 });
+    expect(parseAssistantSettingsChange("withdrew")).toBeNull();
+    expect(parseAssistantSettingsChange(null)).toBeNull();
+
+    const fullSerialized = serializeAssistantSettingsChange(settings);
+    expect(parseAssistantSettingsChange(fullSerialized)).toEqual({
+      revision: settings.revision,
+      visible: settings.visible,
+      settings,
+    });
+  });
+
+  it("keeps the supplemental profile fetch alive across three rapid saves and hydrates full fields", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const gate1 = deferred<UserProfile>();
+    const gate2 = deferred<UserProfile>();
+    const signals: AbortSignal[] = [];
+    const fetchProfile = vi.fn(({ signal }: { signal: AbortSignal }) => {
+      signals.push(signal);
+      return signals.length === 1 ? gate1.promise : gate2.promise;
+    });
+    const observer = new QueryObserver(client, {
+      ...workspaceProfileQuery,
+      queryFn: ({ signal }) => fetchProfile({ signal }),
+    });
+    const unsubscribe = observer.subscribe(() => {});
+
+    try {
+      expect(fetchProfile).toHaveBeenCalledTimes(1);
+      await publishAssistantSettings(client, { ...settings, visible: true, revision: 2 });
+      expect(fetchProfile).toHaveBeenCalledTimes(2);
+      expect(signals[0].aborted).toBe(true);
+      expect(signals[1].aborted).toBe(false);
+
+      await publishAssistantSettings(client, { ...settings, visible: false, revision: 3 });
+      await publishAssistantSettings(client, { ...settings, visible: true, revision: 4 });
+      expect(fetchProfile).toHaveBeenCalledTimes(2);
+      expect(signals[1].aborted).toBe(false);
+      expect(client.getQueryState(workspaceProfileKey)?.fetchStatus).toBe("fetching");
+
+      const fullProfile: UserProfile = {
+        profileId: "local",
+        displayName: "Hydrated workspace",
+        initials: "HW",
+        avatarColor: "blue",
+        locale: "en",
+        baseCurrency: "GBP",
+        timezone: "Europe/London",
+        accountLabels: { A: "Broker Invest", B: "Broker ISA" },
+        revision: 3,
+        updatedAt: "2026-01-01T00:00:00Z",
+        assistantEnabled: false,
+        assistantVisible: true,
+      };
+      gate1.resolve({ ...fullProfile, assistantVisible: false });
+      gate2.resolve(fullProfile);
+      await vi.waitFor(() => {
+        expect(client.getQueryData<UserProfile>(workspaceProfileKey)?.displayName).toBe("Hydrated workspace");
+      });
+      expect(client.getQueryData<UserProfile>(workspaceProfileKey)).toEqual(fullProfile);
+      expect(client.getQueryState(workspaceProfileKey)?.fetchStatus).toBe("idle");
+      expect(client.getQueryData<AssistantSettings>(assistantSettingsKey)?.revision).toBe(4);
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
+
+  it("preserves latest saved visibility and confirms with server when an in-flight profile resolves stale", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const gate1 = deferred<UserProfile>();
+    const gate2 = deferred<UserProfile>();
+    const fullProfile: UserProfile = {
+      profileId: "local",
+      displayName: "Hydrated workspace",
+      initials: "HW",
+      avatarColor: "blue",
+      locale: "en",
+      baseCurrency: "GBP",
+      timezone: "Europe/London",
+      accountLabels: { A: "Broker Invest", B: "Broker ISA" },
+      revision: 3,
+      updatedAt: "2026-01-01T00:00:00Z",
+      assistantEnabled: false,
+      assistantVisible: false,
+    };
+    let reads = 0;
+    const observer = new QueryObserver(client, {
+      ...workspaceProfileQuery,
+      queryFn: () => {
+        reads++;
+        if (reads === 1) return gate1.promise;
+        if (reads === 2) return gate2.promise;
+        return Promise.resolve({ ...fullProfile, assistantVisible: false });
+      },
+    });
+    const unsubscribe = observer.subscribe(() => {});
+
+    try {
+      await publishAssistantSettings(client, { ...settings, visible: true, revision: 2 });
+      await publishAssistantSettings(client, { ...settings, visible: false, revision: 3 });
+      expect(reads).toBe(2);
+
+      gate1.resolve(fullProfile);
+      gate2.resolve({ ...fullProfile, assistantVisible: true });
+      await vi.waitFor(() => {
+        expect(reads).toBe(3);
+      });
+      expect(client.getQueryData<UserProfile>(workspaceProfileKey)).toEqual(fullProfile);
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
+
+  it("clears v3 overview brief layout before overviewLayoutInitScript runs after hiding MaxAI", async () => {
+    const scope = "a".repeat(64);
+    const prefix = OVERVIEW_LAYOUT_VERSION_PREFIX + scope + ":";
+    const key = prefix + "total:en:desktop";
+    const storage = memoryStorage({
+      "trading_max-locale": "en",
+      [OVERVIEW_LAYOUT_ACTIVE_KEY]: prefix,
+      [key]: JSON.stringify({
+        rows: { stocks: 4, funds: 1 },
+        ledger: 320,
+        brief: 82,
+        briefVisible: true,
+      }),
+    });
+    vi.stubGlobal("localStorage", storage);
+    const client = new QueryClient();
+
+    await publishAssistantSettings(client, { ...settings, visible: false, revision: 3 }, scope);
+    expect(parseAssistantSettingsChange(storage.getItem(assistantSettingsChange))).toMatchObject({
+      revision: 3,
+      visible: false,
+    });
+    expect(parseOverviewLayout(storage.getItem(key))).toEqual({
+      rows: { stocks: 4, funds: 1 },
+      ledger: 320,
+    });
+
+    const properties = new Map<string, string>();
+    runInNewContext(overviewLayoutInitScript(scope), {
+      JSON,
+      location: { pathname: "/", search: "" },
+      navigator: { onLine: true },
+      URLSearchParams,
+      matchMedia: () => ({ matches: false }),
+      sessionStorage: memoryStorage(),
+      localStorage: storage,
+      document: {
+        documentElement: {
+          setAttribute: () => {},
+          style: { setProperty: (name: string, value: string) => properties.set(name, value) },
+        },
+      },
+    });
+    expect(properties.get("--mx-boot-ledger-height")).toBe("320px");
+    expect(properties.has("--mx-boot-brief-size")).toBe(false);
+    expect(properties.has("--mx-boot-brief-display")).toBe(false);
   });
 });

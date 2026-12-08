@@ -1,6 +1,7 @@
 import { runInNewContext } from "node:vm";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  clearOverviewBriefLayout,
   OVERVIEW_LAYOUT_ACTIVE_KEY, OVERVIEW_LAYOUT_GENERATION_SUFFIX, OVERVIEW_LAYOUT_VERSION_PREFIX,
   overviewLayoutInitScript, parseOverviewLayout,
 } from "./overview-layout-storage";
@@ -46,6 +47,10 @@ function runBootstrap(raw?: string, legacy: Record<string, string> = {}, extra: 
 }
 
 describe("Overview layout bootstrap", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("uses valid counts and subpixel geometry", () => {
     const raw = JSON.stringify(layout);
     expect(parseOverviewLayout(raw)).toEqual(layout);
@@ -121,13 +126,69 @@ describe("Overview layout bootstrap", () => {
   });
 
   it("applies validated sector and brief geometry independently", () => {
-    const raw = JSON.stringify({ ...layout, reading: null, sectors: 392.5, brief: 82, content: "Synthetic brief text" });
-    expect(parseOverviewLayout(raw)).toEqual({ rows: layout.rows, ledger: layout.ledger, sectors: 392.5, brief: 82 });
+    const raw = JSON.stringify({ ...layout, reading: null, sectors: 392.5, brief: 82, briefVisible: true, content: "Synthetic brief text" });
+    expect(parseOverviewLayout(raw)).toEqual({ rows: layout.rows, ledger: layout.ledger, sectors: 392.5, brief: 82, briefVisible: true });
     const { properties } = runBootstrap(raw);
     expect(properties.get("--mx-boot-sectors-size")).toBe("392.5px");
     expect(properties.get("--mx-boot-brief-size")).toBe("82px");
     expect(properties.get("--mx-boot-brief-display")).toBe("block");
-    expect(parseOverviewLayout(JSON.stringify({ ...layout, sectors: 2_001, brief: -1 }))).toEqual(layout);
+    expect(parseOverviewLayout(JSON.stringify({ ...layout, sectors: 2_001, brief: -1, briefVisible: true }))).toEqual(layout);
+  });
+
+  it("withholds brief bootstrap display when a legacy layout lacks briefVisible", () => {
+    const raw = JSON.stringify({ ...layout, brief: 82 });
+    expect(parseOverviewLayout(raw)).toEqual({ ...layout, brief: 82 });
+    const { properties } = runBootstrap(raw);
+    expect(properties.has("--mx-boot-brief-size")).toBe(false);
+    expect(properties.has("--mx-boot-brief-display")).toBe(false);
+  });
+
+  it("clears brief height and briefVisible across all accounts, locales and viewports for a hidden workspace", () => {
+    const scope = "a".repeat(64);
+    const foreignScope = "b".repeat(64);
+    const otherLocaleKey = prefix + "isa:zh:phone";
+    const foreignKey = OVERVIEW_LAYOUT_VERSION_PREFIX + foreignScope + ":total:en:desktop";
+    const saved = { ...layout, sectors: 392.5, brief: 82, briefVisible: true };
+    const persisted = testStorage({
+      "trading_max-locale": "en",
+      [OVERVIEW_LAYOUT_ACTIVE_KEY]: prefix,
+      [key]: JSON.stringify(saved),
+      [otherLocaleKey]: JSON.stringify(saved),
+      [key + OVERVIEW_LAYOUT_GENERATION_SUFFIX]: "gen-1",
+      [foreignKey]: JSON.stringify(saved),
+    });
+    const session = testStorage({
+      [key]: JSON.stringify(saved),
+    });
+    vi.stubGlobal("localStorage", persisted);
+    vi.stubGlobal("sessionStorage", session);
+
+    clearOverviewBriefLayout(scope);
+
+    expect(parseOverviewLayout(persisted.getItem(key))).toEqual({ ...layout, sectors: 392.5 });
+    expect(parseOverviewLayout(persisted.getItem(otherLocaleKey))).toEqual({ ...layout, sectors: 392.5 });
+    expect(parseOverviewLayout(session.getItem(key))).toEqual({ ...layout, sectors: 392.5 });
+    expect(persisted.getItem(key + OVERVIEW_LAYOUT_GENERATION_SUFFIX)).toBe("gen-1");
+    expect(parseOverviewLayout(persisted.getItem(foreignKey))).toEqual(saved);
+
+    const { properties } = runBootstrap(persisted.getItem(key) ?? undefined);
+    expect(properties.get("--mx-boot-sectors-size")).toBe("392.5px");
+    expect(properties.get("--mx-boot-ledger-height")).toBe("1048.59375px");
+    expect(properties.has("--mx-boot-brief-size")).toBe(false);
+    expect(properties.has("--mx-boot-brief-display")).toBe(false);
+  });
+
+  it("clears brief layout via the active workspace key when scope is omitted", () => {
+    const saved = { ...layout, brief: 82, briefVisible: true };
+    const persisted = testStorage({
+      [OVERVIEW_LAYOUT_ACTIVE_KEY]: prefix,
+      [key]: JSON.stringify(saved),
+    });
+    vi.stubGlobal("localStorage", persisted);
+
+    clearOverviewBriefLayout();
+
+    expect(parseOverviewLayout(persisted.getItem(key))).toEqual(layout);
   });
 
   it("migrates valid tab-local geometry and removes unsupported or other-workspace keys", () => {

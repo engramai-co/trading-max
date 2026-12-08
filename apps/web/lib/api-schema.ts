@@ -2712,6 +2712,8 @@ export interface components {
             route?: string | null;
             /** Sharevaluationassumptions */
             shareValuationAssumptions?: boolean | null;
+            /** Visible */
+            visible?: boolean | null;
         };
         /** AssistantProviderDescriptor */
         AssistantProviderDescriptor: {
@@ -2773,6 +2775,8 @@ export interface components {
              * Format: date-time
              */
             updatedAt: string;
+            /** Visible */
+            visible: boolean;
         };
         /** AssistantStatus */
         AssistantStatus: {
@@ -11456,6 +11460,11 @@ export interface components {
              * @default false
              */
             assistantEnabled: boolean;
+            /**
+             * Assistantvisible
+             * @default false
+             */
+            assistantVisible: boolean;
             /** Avatarcolor */
             avatarColor: string;
             /**

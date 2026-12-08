@@ -94,6 +94,7 @@ export function useSaveOverviewLayout(
   chart: { selection: { range: Range }; history?: object } | undefined,
   ready: boolean,
   rows: LedgerRows | undefined,
+  briefVisible?: boolean,
 ) {
   const stocks = rows?.stocks;
   const funds = rows?.funds;
@@ -130,11 +131,17 @@ export function useSaveOverviewLayout(
         const brief = root.querySelector<HTMLElement>(".mx-overview-brief");
         const digest = brief?.querySelector<HTMLElement>(".mx-digest");
         const digestHeight = digest?.getBoundingClientRect().height;
+        const briefHeight = briefVisible === false
+          ? undefined
+          : briefVisible === undefined
+            ? (prior?.briefVisible ? prior.brief : undefined)
+            : brief && (!digest || digest.hasAttribute("data-waiting")) ? prior?.brief ?? digestHeight : digestHeight;
         const layout: OverviewLayout = {
           rows: { stocks, funds, dateTagged }, ledger: ledgerHeight, reading,
           ledgerWidth: dateTagged ? ledgerWidthClass(ledger) : undefined,
           sectors: sectors?.classList.contains("mx-overview-sectors-pending") ? prior?.sectors : sectors?.getBoundingClientRect().height,
-          brief: brief && (!digest || digest.hasAttribute("data-waiting")) ? prior?.brief ?? digestHeight : digestHeight,
+          brief: briefHeight,
+          briefVisible: briefHeight !== undefined ? true : undefined,
         };
         const validated = parseOverviewLayout(JSON.stringify(layout));
         if (!isActiveOverviewWorkspace(workspace) || localStorage.getItem(key + OVERVIEW_LAYOUT_GENERATION_SUFFIX) !== generation) return;
@@ -150,5 +157,5 @@ export function useSaveOverviewLayout(
     [root, summary, history, plot, ledger].forEach((element) => { if (element) observer.observe(element); });
     save();
     return () => observer.disconnect();
-  }, [host, key, workspace, generation, chart, ready, stocks, funds, dateTagged]);
+  }, [host, key, workspace, generation, chart, ready, stocks, funds, dateTagged, briefVisible]);
 }
