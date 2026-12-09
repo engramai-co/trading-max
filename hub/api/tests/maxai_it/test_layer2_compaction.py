@@ -293,6 +293,9 @@ def test_layer2_32_turns_mx27a_only_hits_400_while_compaction_completes_all_and_
                 )
                 if turn.errors():
                     control_rejected_at = idx
+                    assert [e.get("errorText") for e in turn.errors()] == [
+                        "assistant_context_too_long"
+                    ]
                     assert control_overflow
                     break
         assert control_rejected_at is not None
@@ -436,5 +439,135 @@ def test_layer2_32_turns_mx27a_only_hits_400_while_compaction_completes_all_and_
             assert "u26" in saved_branch_ids
             assert "u29b" in saved_branch_ids
             assert "u32" not in saved_branch_ids
+
+    asyncio.run(scenario())
+
+
+def test_layer2_context_window_400_retries_once_on_shrinkable_and_maps_error_when_unrecoverable(
+    tmp_path: Path,
+) -> None:
+    def overflow_error(msg: str = "maximum context length exceeded") -> StubHttpError:
+        return StubHttpError(
+            status_code=400,
+            body={
+                "error": {
+                    "message": msg,
+                    "type": "invalid_request_error",
+                    "code": "context_length_exceeded",
+                }
+            },
+        )
+
+    async def scenario() -> None:
+        responses: list[Any] = []
+        for idx in (1, 2):
+            responses.append(
+                StubToolCallsStream(
+                    calls=(
+                        StubToolCall(
+                            "list_holdings",
+                            {"scope": "invest"},
+                            tool_call_id=f"call_rec_{idx}",
+                        ),
+                    )
+                )
+            )
+            responses.append(
+                StubTextStream(
+                    chunks=(f"Historical turn {idx} verbose summary " + ("分析细节" * 120),)
+                )
+            )
+
+        def attempt1_reject_if_tool_kept(request: CapturedStubRequest) -> Any:
+            if any(m.get("role") == "tool" for m in request.json_body.get("messages") or []):
+                return overflow_error("strict provider window overflow on attempt 1")
+            return StubTextStream(chunks=("Unexpected direct success.",))
+
+        def attempt2_must_downgrade_prev(request: CapturedStubRequest) -> Any:
+            msgs = request.json_body.get("messages") or []
+            assert not any(m.get("role") == "tool" for m in msgs)
+            users_joined = "\n".join(_user_segments(msgs))
+            assert "Holdings turn 2 question" in users_joined
+            assert "turnContext:" in users_joined
+            assert "Evidence citations" in users_joined
+            assert "tool=list_holdings" in users_joined
+            assert "Holdings turn 3 question" in users_joined
+            return StubTextStream(chunks=("Recovered after minimal retry.",))
+
+        responses.extend(
+            [
+                StubDynamicResponse(attempt1_reject_if_tool_kept),
+                StubDynamicResponse(attempt2_must_downgrade_prev),
+                overflow_error("even minimal retry fails 1"),
+                overflow_error("even minimal retry fails 2"),
+                overflow_error("should not retry a third time"),
+                overflow_error("single turn overflow"),
+                overflow_error("should not retry single turn"),
+            ]
+        )
+
+        stub = LocalOpenAIStub(responses)
+        async with (
+            stub,
+            MaxAIHarness(
+                tmp_path / "l2-recover", local_stub=stub, model_context_window=28_000
+            ) as harness,
+        ):
+            for idx in (1, 2):
+                t = await harness.chat(
+                    "recover-chat",
+                    f"Holdings turn {idx} question.",
+                    message_id=f"r{idx}",
+                    context={"page": "holdings", "scope": "invest", "timezone": "Europe/London"},
+                )
+                assert t.status_code == 200
+                assert t.errors() == []
+                assert t.done_at_end is True
+
+            before_recover = len(stub.requests)
+            recovered = await harness.chat(
+                "recover-chat",
+                "Holdings turn 3 question.",
+                message_id="r3",
+                context={"page": "holdings", "scope": "invest", "timezone": "Europe/London"},
+            )
+            assert recovered.status_code == 200
+            assert recovered.errors() == []
+            assert recovered.done_at_end is True
+            assert "Recovered after minimal retry." in recovered.text()
+            assert len(stub.requests) - before_recover == 2
+
+            saved = (await harness.get_conversation("recover-chat")).json()
+            assert any(
+                part.get("toolCallId") == "call_rec_2"
+                for msg in saved["messages"]
+                for part in msg.get("parts", [])
+            )
+
+            before_double_400 = len(stub.requests)
+            double_fail = await harness.chat(
+                "recover-chat",
+                "Holdings turn 4 question.",
+                message_id="r4",
+                context={"page": "holdings", "scope": "invest", "timezone": "Europe/London"},
+            )
+            assert double_fail.status_code == 200
+            assert [e.get("errorText") for e in double_fail.errors()] == [
+                "assistant_context_too_long"
+            ]
+            assert len(stub.requests) - before_double_400 == 2
+
+            before_single_400 = len(stub.requests)
+            single_fail = await harness.chat(
+                "single-turn-fail",
+                "Single massive question.",
+                message_id="sf1",
+                context={"page": "holdings", "scope": "invest", "timezone": "Europe/London"},
+            )
+            assert single_fail.status_code == 200
+            assert [e.get("errorText") for e in single_fail.errors()] == [
+                "assistant_context_too_long"
+            ]
+            assert len(stub.requests) - before_single_400 == 1
 
     asyncio.run(scenario())

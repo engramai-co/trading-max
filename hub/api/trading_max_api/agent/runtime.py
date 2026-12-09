@@ -31,6 +31,7 @@ from pydantic_ai.exceptions import (
     ModelRateLimitError,
     ModelRequestRejectedError,
     OutputTokenLimitExceeded,
+    RetryModelRequest,
     RunTimedOut,
     UnexpectedModelBehavior,
     UsageLimitExceeded,
@@ -309,6 +310,15 @@ def _turn_context(message: _messages.ModelMessage) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
+def _format_turn_ctx(turn_ctx: dict[str, Any], *, max_items: int | None = None) -> str:
+    items = list(turn_ctx.items())[:max_items] if max_items is not None else list(turn_ctx.items())
+    return ", ".join(
+        f"{k}={_single_line(_compact_json(v) if isinstance(v, dict) else v, 48)}"
+        for k, v in items
+        if v is not None and v != ""
+    )
+
+
 def _extract_turn_summary(
     turn_msgs: Sequence[_messages.ModelMessage],
     turn_idx: int,
@@ -333,14 +343,10 @@ def _extract_turn_summary(
         ),
         200,
     )
-    ctx_pairs = [
-        f"{k}={_single_line(_compact_json(v) if isinstance(v, dict) else v, 48)}"
-        for k, v in list(turn_ctx.items())[:6]
-        if v is not None and v != ""
-    ]
+    ctx_text = _format_turn_ctx(turn_ctx, max_items=6)
     turn_line = (
         f"- Q: {question}"
-        + (f" | ctx: {', '.join(ctx_pairs)}" if ctx_pairs else "")
+        + (f" | ctx: {ctx_text}" if ctx_text else "")
         + (f" | A: {answer}" if answer else "")
     )
     calls: dict[str, _messages.ToolCallPart] = {}
@@ -451,6 +457,32 @@ def _build_summary_text(
     return "\n".join(sections)
 
 
+def _summary_request(summary_text: str) -> _messages.ModelRequest:
+    return _messages.ModelRequest(parts=[_messages.UserPromptPart(content=summary_text)])
+
+
+def _minimal_turn_request(
+    turn_msgs: Sequence[_messages.ModelMessage],
+    allowed_scopes: frozenset[str] | None,
+) -> _messages.ModelRequest:
+    turn_ctx = _turn_context(turn_msgs[0])
+    raw_question = " ".join(
+        _part_visible_text(p) for p in turn_msgs[0].parts if isinstance(p, _messages.UserPromptPart)
+    ).strip()
+    _, citations = _extract_turn_summary(turn_msgs, 0, allowed_scopes)
+    lines = [raw_question]
+    if ctx_text := _format_turn_ctx(turn_ctx):
+        lines.append(f"[turnContext: {ctx_text}]")
+    if citations:
+        lines.append("[Evidence citations]")
+        lines.extend(line for *_, line in citations)
+    metadata = {"turnContext": dict(turn_ctx)} if turn_ctx else None
+    return _messages.ModelRequest(
+        parts=[_messages.UserPromptPart(content="\n".join(lines))],
+        metadata=metadata,
+    )
+
+
 @dataclass
 class CompactContext(AbstractCapability[Any]):
     """Estimate outbound context size and fold earlier turns when a threshold is reached."""
@@ -458,6 +490,8 @@ class CompactContext(AbstractCapability[Any]):
     keep_recent_turns: int = RECENT_HISTORY_TURNS
     _unreported_tokens: int = field(default=0, init=False, repr=False)
     _last_estimated_input: int = field(default=0, init=False, repr=False)
+    _can_shrink: bool = field(default=False, init=False, repr=False)
+    _minimal_retry_step: int | None = field(default=None, init=False, repr=False)
 
     async def for_run(self, ctx: RunContext[Any]) -> CompactContext:
         return replace(self)
@@ -478,46 +512,106 @@ class CompactContext(AbstractCapability[Any]):
         estimated = estimate_request_tokens(request_context)
         window = _model_context_window(request_context.model)
         turn_used = self._turn_used(ctx)
-        if self._should_compact(estimated, turn_used, window):
-            starts = _turn_starts(request_context.messages)
-            if len(starts) > self.keep_recent_turns:
+        window_limit = window - MAX_OUTPUT_TOKENS
+        turn_limit = TURN_HARD_TOKENS - turn_used - MAX_OUTPUT_TOKENS
+        hard_limit = min(window_limit, turn_limit)
+        force_minimal = self._minimal_retry_step == ctx.run_step
+        if force_minimal:
+            self._minimal_retry_step = None
+
+        starts = _turn_starts(request_context.messages)
+        candidate_ctx = request_context
+        can_shrink = False
+
+        if starts:
+            raw_starts = _turn_starts(ctx.messages)
+            raw_msgs = ctx.messages if len(raw_starts) == len(starts) else request_context.messages
+            raw_cuts = raw_starts if raw_msgs is ctx.messages else starts
+            current_scope = _turn_context(raw_msgs[raw_cuts[-1]]).get("scope") or (
+                getattr(ctx.deps, "page_binding_meta", None) or {}
+            ).get("scope")
+            scope_hint = current_scope if isinstance(current_scope, str) else None
+            allowed_scopes = getattr(ctx.deps, "allowed_scopes", None)
+            prefix = list(request_context.messages[: starts[0]])
+
+            def _project_summary(
+                end_idx: int, *, budget: int, include_text: bool
+            ) -> list[_messages.ModelMessage]:
+                if end_idx <= 0 or budget <= 0:
+                    return []
+                bounds = list(zip(raw_cuts, [*raw_cuts[1:], len(raw_msgs)], strict=True))[:end_idx]
+                summary = _build_summary_text(
+                    [raw_msgs[s:e] for s, e in bounds],
+                    current_scope=scope_hint,
+                    allowed_scopes=allowed_scopes,
+                    budget=budget,
+                    include_text=include_text,
+                )
+                return [_summary_request(summary)] if summary else []
+
+            def _fit_with_shrunk_summary(
+                end_idx: int, tail: Sequence[_messages.ModelMessage], *, cap: int
+            ) -> ModelRequestContext:
+                base_tokens = estimate_request_tokens(
+                    replace(request_context, messages=[*prefix, *tail])
+                )
+                avail = max(0, hard_limit - base_tokens - 12)
+                shrunk = _project_summary(end_idx, budget=min(cap, avail), include_text=False)
+                return replace(request_context, messages=[*prefix, *shrunk, *tail])
+
+            can_shrink = len(starts) >= 2
+            if (
+                not force_minimal
+                and len(starts) > self.keep_recent_turns
+                and (self._should_compact(estimated, turn_used, window) or estimated > hard_limit)
+            ):
                 cutoff = (
                     len(request_context.messages)
                     if self.keep_recent_turns == 0
                     else starts[-self.keep_recent_turns]
                 )
-                raw_starts = _turn_starts(ctx.messages)
-                raw_msgs = (
-                    ctx.messages if len(raw_starts) == len(starts) else request_context.messages
+                fold_count = len(starts) - self.keep_recent_turns
+                recent_tail = list(request_context.messages[cutoff:])
+                summary_msgs = _project_summary(
+                    fold_count, budget=COMPACTION_SUMMARY_MAX_TOKENS, include_text=True
                 )
-                raw_cuts = raw_starts if raw_msgs is ctx.messages else starts
-                folded_bounds = list(zip(raw_cuts, [*raw_cuts[1:], len(raw_msgs)], strict=True))[
-                    : len(starts) - self.keep_recent_turns
-                ]
-                folded_turns = [raw_msgs[s:e] for s, e in folded_bounds]
-                current_scope = _turn_context(raw_msgs[raw_cuts[-1]]).get("scope") or (
-                    getattr(ctx.deps, "page_binding_meta", None) or {}
-                ).get("scope")
-                summary_text = _build_summary_text(
-                    folded_turns,
-                    current_scope=current_scope if isinstance(current_scope, str) else None,
-                    allowed_scopes=getattr(ctx.deps, "allowed_scopes", None),
+                candidate_ctx = replace(
+                    request_context, messages=[*prefix, *summary_msgs, *recent_tail]
                 )
-                summary_msgs = (
-                    [_messages.ModelRequest(parts=[_messages.UserPromptPart(content=summary_text)])]
-                    if summary_text
-                    else []
+                if estimate_request_tokens(candidate_ctx) > hard_limit:
+                    candidate_ctx = _fit_with_shrunk_summary(
+                        fold_count, recent_tail, cap=COMPACTION_SUMMARY_MAX_TOKENS
+                    )
+
+            cand_est = estimate_request_tokens(candidate_ctx)
+            if (force_minimal or cand_est > hard_limit) and len(starts) >= 2:
+                min_prev = _minimal_turn_request(
+                    raw_msgs[raw_cuts[-2] : raw_cuts[-1]], allowed_scopes
                 )
-                projected = [
-                    *request_context.messages[: starts[0]],
-                    *summary_msgs,
-                    *request_context.messages[cutoff:],
-                ]
-                next_ctx = replace(request_context, messages=projected)
-                self._last_estimated_input = estimate_request_tokens(next_ctx)
-                return next_ctx
-        self._last_estimated_input = estimated
-        return request_context
+                tail = [min_prev, *request_context.messages[starts[-1] :]]
+                cap = (
+                    512
+                    if force_minimal and cand_est <= hard_limit
+                    else COMPACTION_SUMMARY_MAX_TOKENS
+                )
+                candidate_ctx = _fit_with_shrunk_summary(len(starts) - 2, tail, cap=cap)
+                can_shrink = False
+
+        final_est = estimate_request_tokens(candidate_ctx)
+        if final_est > window_limit:
+            model_name = getattr(request_context.model, "model_name", None) or "unknown"
+            raise ModelContextWindowExceededError(
+                model_name,
+                f"Estimated request tokens ({final_est} + {MAX_OUTPUT_TOKENS}) exceed context window ({window})",
+            )
+        if final_est > turn_limit:
+            raise UsageLimitExceeded(
+                f"Estimated turn tokens ({turn_used} + {final_est} + {MAX_OUTPUT_TOKENS}) "
+                f"exceed limit ({TURN_HARD_TOKENS})"
+            )
+        self._last_estimated_input = final_est
+        self._can_shrink = can_shrink
+        return candidate_ctx
 
     async def after_model_request(
         self,
@@ -532,6 +626,23 @@ class CompactContext(AbstractCapability[Any]):
             missing_out = _estimate_message_tokens(response) if usage.output_tokens == 0 else 0
             self._unreported_tokens += missing_in + missing_out
         return response
+
+    async def on_model_request_error(
+        self,
+        ctx: RunContext[Any],
+        *,
+        request_context: ModelRequestContext,
+        error: Exception,
+    ) -> _messages.ModelResponse:
+        if (
+            isinstance(error, ModelContextWindowExceededError)
+            and not getattr(error, "in_stream", False)
+            and request_context.attempt == 1
+            and self._can_shrink
+        ):
+            self._minimal_retry_step = ctx.run_step
+            raise RetryModelRequest() from error
+        raise error
 
 
 def build_assistant_agent(toolsets: Sequence[AbstractToolset]) -> Agent:
@@ -650,10 +761,10 @@ def _direct_code(error: BaseException) -> str | None:
         return "provider_auth_failed"
     if isinstance(error, ModelRateLimitError | ModelQuotaExceededError):
         return "provider_rate_limited"
-    if isinstance(error, ModelNotFoundError | ModelRequestRejectedError):
-        return "provider_model_rejected"
     if isinstance(error, ModelContextWindowExceededError):
         return "assistant_context_too_long"
+    if isinstance(error, ModelNotFoundError | ModelRequestRejectedError):
+        return "provider_model_rejected"
     if isinstance(error, ContentFilterError):
         return "provider_content_filtered"
     if isinstance(error, OutputTokenLimitExceeded | IncompleteToolCall | UnexpectedModelBehavior):

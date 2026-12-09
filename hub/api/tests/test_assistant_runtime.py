@@ -1454,7 +1454,7 @@ def test_compaction_thresholds_trigger_on_window_soft_line_missing_window_and_tu
         """Read synthetic large payload for threshold checks."""
         return {
             "status": "ok",
-            "data": {"note": note, "blob": "投资" * 16_000},
+            "data": {"note": note, "blob": "投资" * 3_200},
             "evidence_id": "ev_thresh",
         }
 
@@ -1525,11 +1525,11 @@ def test_compaction_thresholds_trigger_on_window_soft_line_missing_window_and_tu
     assert loaded_below is not None
     assert below_msg == trim_older_tool_results(loaded_below.messages[:-1])
 
-    window_override[0] = 60_000
+    window_override[0] = 35_000
     assert (
         client.post(
             "/v1/assistant/chat",
-            json=user_turn("thresh-chat", "u2b", "Turn 2b plain"),
+            json=user_turn("thresh-chat", "u2b", "Turn 2b use-tool"),
         ).status_code
         == 200
     )
@@ -1680,14 +1680,17 @@ def test_compaction_summary_projection_filtering_and_recomputation(tmp_path):
             "snapshot_id": "snap_isa" if scope == "isa" else "snap_inv",
             "scope": scope,
             "bound_arguments": {"scope": scope, "kind": kind},
-            "data": {"note": kind, "blob": "持仓" * 4_500},
+            "data": {
+                "note": kind,
+                "blob": "持仓" * (1_500 if kind == "ok3" else 200),
+            },
             "evidence_id": f"ev_{scope}_{kind}",
         }
 
     class SmallWindowModel(WrapperModel):
         @property
         def context_window(self) -> int:
-            return 22_000
+            return 24_000
 
     async def stream(messages, info: AgentInfo):
         instr = str(info.instructions or "")
@@ -1706,7 +1709,7 @@ def test_compaction_summary_projection_filtering_and_recomputation(tmp_path):
                     )
                 }
                 return
-            yield f"Answer step {step_count[0]}."
+            yield f"Answer step {step_count[0]} " + ("结论分析" * 350) + "."
             return
         text = str(last.parts[0].content)
         if "turn0" in text:
@@ -1729,7 +1732,7 @@ def test_compaction_summary_projection_filtering_and_recomputation(tmp_path):
             }
             return
         if "turn1-notool" in text:
-            yield "Plain historical explanation."
+            yield "Plain historical explanation " + ("历史摘要细节" * 300) + "."
             return
         if "turn2" in text:
             yield {
@@ -1946,3 +1949,219 @@ def test_compaction_summary_prioritizes_current_scope_and_keeps_citations_atomic
     assert tight_cits
     assert all("scope=isa" in line for line in tight_cits)
     assert all(line.endswith(")") for line in tight_cits)
+
+
+def test_hard_cap_shrinks_summary_then_downgrades_previous_turn_and_raises_hard_errors(
+    tmp_path,
+):
+    from pydantic_ai.exceptions import ModelContextWindowExceededError
+    from pydantic_ai.usage import RequestUsage
+    from trading_max_api.agent.runtime import (
+        _SUMMARY_PREFIX,
+        MAX_OUTPUT_TOKENS,
+        error_code,
+    )
+
+    assert (
+        error_code(ModelContextWindowExceededError("m", "context full"))
+        == "assistant_context_too_long"
+    )
+
+    seen: list[list] = []
+    window_ref: list[int] = [60_000]
+    reported_in: list[int] = [200]
+    omit_usage = [False]
+    blob_chars: list[int] = [200]
+
+    def hard_tool(ctx: RunContext[SyntheticDeps], scope: str, tag: str) -> dict:
+        """Return configurable size envelope for hard-cap fallback verification."""
+        return {
+            "status": "ok",
+            "snapshot_id": "snap_hard",
+            "scope": scope,
+            "bound_arguments": {"scope": scope, "tag": tag},
+            "data": {"tag": tag, "blob": "持仓" * blob_chars[0]},
+            "evidence_id": f"ev_hard_{tag}",
+        }
+
+    class HardWindowModel(WrapperModel):
+        @property
+        def context_window(self) -> int:
+            return window_ref[0]
+
+        @asynccontextmanager
+        async def request_stream(
+            self, messages, model_settings, model_request_parameters, run_context=None
+        ):
+            async with self.wrapped.request_stream(
+                messages, model_settings, model_request_parameters, run_context
+            ) as response_stream:
+                response_stream._usage = (
+                    RequestUsage(unmeasured_requests=1)
+                    if omit_usage[0]
+                    else RequestUsage(input_tokens=reported_in[0], output_tokens=20)
+                )
+                yield response_stream
+
+    step_seq = [0]
+
+    async def stream(messages, info: AgentInfo):
+        seen.append(list(messages))
+        last = messages[-1]
+        if isinstance(last, ModelRequest) and any(
+            isinstance(p, ToolReturnPart) for p in last.parts
+        ):
+            step_seq[0] += 1
+            if "loop-unreported" in str(messages[-3]) and step_seq[0] < 4:
+                yield {
+                    0: DeltaToolCall(
+                        name="hard_tool",
+                        json_args=f'{{"scope":"invest","tag":"u{step_seq[0]}"}}',
+                        tool_call_id=f"tc_u_{step_seq[0]}",
+                    )
+                }
+                return
+            yield "Done " + ("结论细节" * 180)
+            return
+        text = str(last.parts[0].content)
+        if "tool-" in text:
+            tag = text.split("tool-", 1)[1].split()[0]
+            yield {
+                0: DeltaToolCall(
+                    name="hard_tool",
+                    json_args=f'{{"scope":"invest","tag":"{tag}"}}',
+                    tool_call_id=f"tc_{tag}",
+                )
+            }
+            return
+        yield "Plain short reply."
+
+    async def bound(tier) -> BoundModel:
+        assert tier == "complex"
+        return BoundModel(
+            HardWindowModel(FunctionModel(stream_function=stream)),
+            run_settings(None),
+        )
+
+    app, service = make_app(tmp_path, stream, bind=bound)
+    service.agent = build_assistant_agent([FunctionToolset([Tool(hard_tool)])])
+    client = TestClient(app)
+
+    blob_chars[0] = 50
+    for idx in range(4):
+        resp = client.post(
+            "/v1/assistant/chat",
+            json={
+                **user_turn("hard-chat", f"h{idx}", f"tool-h{idx} " + ("背景" * 120)),
+                "context": {"page": "holdings", "scope": "invest"},
+            },
+        )
+        assert resp.status_code == 200
+        step_seq[0] = 0
+
+    seen.clear()
+    blob_chars[0] = 1_100
+    window_ref[0] = 17_000
+    resp_b1 = client.post(
+        "/v1/assistant/chat",
+        json={
+            **user_turn("hard-chat", "h4", "tool-h4 " + ("分析" * 200)),
+            "context": {"page": "holdings", "scope": "invest"},
+        },
+    )
+    assert resp_b1.status_code == 200
+    b1_msgs = seen[-1]
+    b1_summary = [
+        str(p.content)
+        for m in b1_msgs
+        if isinstance(m, ModelRequest)
+        for p in m.parts
+        if isinstance(p, UserPromptPart) and _SUMMARY_PREFIX in str(p.content)
+    ]
+    assert len(b1_summary) == 1
+    assert "[Turns]" not in b1_summary[0]
+    assert "[Evidence citations]" in b1_summary[0]
+    assert "ev_hard_h2" in b1_summary[0]
+    b1_tool_ids = {p.tool_call_id for m in b1_msgs for p in m.parts if isinstance(p, ToolCallPart)}
+    assert {"tc_h3", "tc_h4"} <= b1_tool_ids
+
+    seen.clear()
+    blob_chars[0] = 2_400
+    window_ref[0] = 19_000
+    step_seq[0] = 0
+    resp_b2 = client.post(
+        "/v1/assistant/chat",
+        json={
+            **user_turn("hard-chat", "h5", "tool-h5 downgrade prev"),
+            "context": {"page": "holdings", "scope": "invest"},
+        },
+    )
+    assert resp_b2.status_code == 200
+    b2_msgs = seen[-1]
+    b2_tool_ids = {p.tool_call_id for m in b2_msgs for p in m.parts if isinstance(p, ToolCallPart)}
+    assert "tc_h4" not in b2_tool_ids
+    assert "tc_h5" in b2_tool_ids
+    b2_user_text = "\n".join(
+        str(p.content)
+        for m in b2_msgs
+        if isinstance(m, ModelRequest)
+        for p in m.parts
+        if isinstance(p, UserPromptPart)
+    )
+    assert "tool-h4" in b2_user_text
+    assert "turnContext:" in b2_user_text
+    assert "ev_hard_h4" in b2_user_text
+
+    loaded = anyio.run(service.store.load, "hard-chat")
+    assert loaded is not None
+    assert (
+        len(
+            [
+                m
+                for m in loaded.messages
+                if isinstance(m, ModelRequest)
+                for p in m.parts
+                if isinstance(p, UserPromptPart)
+            ]
+        )
+        == 6
+    )
+
+    seen.clear()
+    window_ref[0] = 20_000
+    blob_chars[0] = 5_000
+    step_seq[0] = 0
+    too_big = client.post(
+        "/v1/assistant/chat",
+        json=user_turn("single-over", "s1", "tool-single"),
+    )
+    assert too_big.status_code == 200
+    assert any(c.get("errorText") == "assistant_context_too_long" for c in events(too_big.text))
+    assert len(seen) == 1
+
+    seen.clear()
+    window_ref[0] = 1_000_000
+    blob_chars[0] = 100
+    reported_in[0] = 392_000
+    limit_resp = client.post(
+        "/v1/assistant/chat",
+        json=user_turn("hard-chat", "h6", "tool-h6"),
+    )
+    assert limit_resp.status_code == 200
+    assert any(c.get("errorText") == "assistant_limit_reached" for c in events(limit_resp.text))
+    assert len(seen) == 1
+
+    seen.clear()
+    omit_usage[0] = True
+    window_ref[0] = 1_000_000
+    blob_chars[0] = 45_000
+    step_seq[0] = 0
+    unreported_limit = client.post(
+        "/v1/assistant/chat",
+        json=user_turn("omit-hard", "om1", "tool-loop-unreported"),
+    )
+    assert unreported_limit.status_code == 200
+    assert any(
+        c.get("errorText") == "assistant_limit_reached" for c in events(unreported_limit.text)
+    )
+    assert MAX_OUTPUT_TOKENS == 8_192
