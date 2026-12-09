@@ -218,11 +218,14 @@ def test_get_json_skips_repeat_digest_and_revalidates_after_replacement(
         reader.get_json(artifact.ref.artifact_id)
 
 
-def test_get_json_does_not_cache_when_stamp_changes_mid_read(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("settled", [("s1",), ("s2",)])
+def test_get_json_does_not_cache_when_stamp_changes_mid_read(
+    tmp_path: Path, monkeypatch, settled: tuple
+) -> None:
     store = ContentAddressedArtifactStore(tmp_path)
     artifact = store.put_json(key="research/test.json", payload={"value": 1})
     reader = ContentAddressedArtifactStore(tmp_path)
-    stamp_seq = iter([("s1",), ("s2",), ("s3",), ("s3",)])
+    stamp_seq = iter([("s1",), ("s2",), settled, settled])
     monkeypatch.setattr(reader, "stamp_for", lambda _aid: next(stamp_seq))
 
     canonical_calls = 0
@@ -238,6 +241,31 @@ def test_get_json_does_not_cache_when_stamp_changes_mid_read(tmp_path: Path, mon
     assert canonical_calls == 1
     assert reader.get_json(artifact.ref.artifact_id).payload == {"value": 1}
     assert canonical_calls == 2
+
+
+def test_chunked_json_keeps_full_verification_without_stamping(tmp_path: Path, monkeypatch) -> None:
+    store = ContentAddressedArtifactStore(tmp_path, storage_mode="chunked")
+    payload = {"rows": [{"n": i, "text": "synthetic" * 32} for i in range(2500)]}
+    artifact = store.put_json(key="synthetic.json", payload=payload)
+    reader = ContentAddressedArtifactStore(tmp_path, storage_mode="chunked")
+    assert reader.descriptor(artifact.ref.artifact_id) is not None
+
+    def no_stamp(_artifact_id):
+        raise AssertionError("chunked reads must not stamp every chunk")
+
+    canonical_calls = 0
+    original_canonical = artifacts_module._canonical_json
+
+    def count_canonical(value):
+        nonlocal canonical_calls
+        canonical_calls += 1
+        return original_canonical(value)
+
+    monkeypatch.setattr(reader, "stamp_for", no_stamp)
+    monkeypatch.setattr(artifacts_module, "_canonical_json", count_canonical)
+    for expected_calls in (1, 2):
+        assert reader.get_json(artifact.ref.artifact_id).payload == payload
+        assert canonical_calls == expected_calls
 
 
 def test_get_json_concurrent_reads_are_thread_safe(tmp_path: Path, monkeypatch) -> None:

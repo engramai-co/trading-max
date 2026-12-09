@@ -240,11 +240,16 @@ class ContentAddressedArtifactStore:
         path = self.path_for(artifact_id)
         if not self.exists(artifact_id):
             raise FileNotFoundError(f"artifact not found: {artifact_id}")
-        stamp_before = self._try_stamp(artifact_id)
+        try:
+            chunked = self.descriptor(artifact_id) is not None
+        except (OSError, KeyError, TypeError, ValueError):
+            chunked = True
+        stamp_before = None if chunked else self._try_stamp(artifact_id)
         try:
             raw = self.content_bytes(artifact_id)
             stamp_after = None if stamp_before is None else self._try_stamp(artifact_id)
             envelope = json.loads(raw)
+            del raw
             ref = ArtifactRef.model_validate(envelope["ref"])
             payload = envelope["payload"]
         except (OSError, KeyError, TypeError, ValueError) as exc:
