@@ -176,7 +176,7 @@ def create_app(
                 background=background,
                 stop=shutdown_event,
             )
-            model = build_model(connection.to_model_connection())
+            model = build_model(connection.to_model_connection(), require_finish_reason=True)
         except ProviderRuntimeError as exc:
             status = _ASSISTANT_REFUSAL_STATUS.get(exc.code, 409)
             raise AssistantUnavailable(exc.code, status) from None

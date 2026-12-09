@@ -355,6 +355,7 @@ def _make_model(
     make_client: Callable[[], httpx2.AsyncClient],
     *,
     timeout_s: float,
+    require_finish_reason: bool = False,
 ) -> Model:
     client = make_client()
     name = connection.provider
@@ -362,6 +363,7 @@ def _make_model(
     if key and not key.strip():
         key = None
     model_name = connection.model
+    strict = {"openai_chat_streaming_requires_finish_reason": True} if require_finish_reason else {}
     if name == "openai-codex":
         provider = _CodexProvider(
             credential_source=connection.codex_credentials, http_client=client
@@ -418,7 +420,7 @@ def _make_model(
         )
         if name == "openrouter":
             provider = _OpenRouterProvider(openai_client=sdk)
-            model = OpenRouterModel(model_name, provider=provider)
+            model = OpenRouterModel(model_name, provider=provider, profile=strict or None)
         elif name == "openai":
             provider = OpenAIProvider(openai_client=sdk)
             model = _ResponsesModel(
@@ -440,13 +442,14 @@ def _make_model(
             )
             profile = (
                 {
+                    **strict,
                     "openai_chat_supports_max_completion_tokens": False,
                     "openai_system_prompt_role": "system",
                     "openai_supports_strict_tool_definition": True,
                     "openai_chat_thinking_field": "reasoning_content",
                 }
                 if name in {"deepseek", "opencode"}
-                else None
+                else strict or None
             )
             model_cls = _DeepSeekChatModel if name in {"deepseek", "opencode"} else OpenAIChatModel
             model = model_cls(model_name, provider=provider, profile=profile)
@@ -465,7 +468,11 @@ def _codex_client(provider: Any, factory: Callable[[], httpx2.AsyncClient]) -> h
 
 
 def build_model(
-    connection: ModelConnection, *, timeout_s: float = 180.0, max_retries: int = 2
+    connection: ModelConnection,
+    *,
+    timeout_s: float = 180.0,
+    max_retries: int = 2,
+    require_finish_reason: bool = False,
 ) -> Model:
     """Build a model that uses only an explicit credential and the approved endpoint."""
 
@@ -490,7 +497,13 @@ def build_model(
         )
 
     try:
-        return _make_model(connection, base_url, make_client, timeout_s=timeout_s)
+        return _make_model(
+            connection,
+            base_url,
+            make_client,
+            timeout_s=timeout_s,
+            require_finish_reason=require_finish_reason,
+        )
     except (ImportError, OSError, TypeError, ValueError, UserError):
         raise ProviderError(
             provider=connection.provider, code="provider_runtime_unavailable"

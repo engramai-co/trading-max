@@ -891,7 +891,7 @@ def test_settings_cancel_an_active_turn_before_its_tool_result_is_sent(
     client.app.state.assistant.agent = build_assistant_agent([FunctionToolset([read_amount])])
     monkeypatch.setattr(
         "trading_max_api.app.build_model",
-        lambda connection: FunctionModel(stream_function=model),
+        lambda connection, **_: FunctionModel(stream_function=model),
     )
     turn = {
         "trigger": "submit-message",
@@ -947,7 +947,7 @@ def test_background_only_change_allows_an_open_reply_to_finish(assistant_client,
         await anyio.to_thread.run_sync(resume.wait, abandon_on_cancel=True)
         yield "Finished"
 
-    def build(connection):
+    def build(connection, **_):
         connections.append(connection)
         return FunctionModel(stream_function=reply)
 
@@ -1366,7 +1366,7 @@ def test_tier_status_preferences_and_saved_tool_tests_share_consent(assistant_cl
         "quickModel": quick,
         "complexModel": complex_model,
     }
-    monkeypatch.setattr("trading_max_api.app.build_model", lambda connection: connection.model)
+    monkeypatch.setattr("trading_max_api.app.build_model", lambda connection, **_: connection.model)
     service = client.app.state.assistant
     quick_binding = asyncio.run(service.bind_model("quick"))
     assert quick_binding.model == quick and "thinking" not in quick_binding.settings
