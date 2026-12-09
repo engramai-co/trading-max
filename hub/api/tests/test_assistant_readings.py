@@ -491,7 +491,7 @@ def test_each_reading_binds_its_tier_and_scheduled_readings_use_the_background_b
         "earnings-brief": "complex",
         "exposure": "quick",
         "attribution": "quick",
-        "diagnosis": "quick",
+        "diagnosis": None,
         "market-sector": "quick",
         "market-map": "quick",
         "key-moment": "quick",
@@ -526,6 +526,12 @@ def test_each_reading_binds_its_tier_and_scheduled_readings_use_the_background_b
                 record_anchor=None,
                 facts=lambda *_: [fact, fact],
             )
+            if tier is None:
+                assert role.deterministic is True
+                events = [e async for e in service.events(role, RoleContext(), deps)]
+                assert events[-1].type == "result"
+                assert calls == []
+                continue
             for scheduled in (False, True) if role.is_digest else (False,):
                 events = [
                     e async for e in service.events(role, RoleContext(), deps, scheduled=scheduled)

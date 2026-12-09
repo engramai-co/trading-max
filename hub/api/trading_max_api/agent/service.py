@@ -20,11 +20,15 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import anyio
 from fastapi import HTTPException
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
-from pydantic_ai import Agent, CancellationToken, DeferredToolResults
+from pydantic_ai import Agent, AgentRunResultEvent, CancellationToken, DeferredToolResults
 from pydantic_ai.exceptions import RunCancelled, RunTimedOut
 from pydantic_ai.messages import (
+    FinalResultEvent,
     ModelMessage,
     ModelRequest,
+    PartDeltaEvent,
+    PartEndEvent,
+    PartStartEvent,
     ToolAvailabilityDeltaPart,
     UserPromptPart,
 )
@@ -45,13 +49,27 @@ from .deps import AccountScope, ToolBindings, ToolProfile
 from .insights import CalendarDay
 from .research_tools import SeriesId
 from .roles import PageRole, RoleContext
-from .runtime import SIDEBAR_FORMAT, USAGE_LIMITS, TurnLimits, error_code, run_context
+from .runtime import (
+    USAGE_LIMITS,
+    FirstModelEventTimedOut,
+    TurnLimits,
+    error_code,
+    run_context,
+)
 from .store import SqliteConversationStore
 from .tools import Lens, Listing, PageRange, Ticker
 
 LOGGER = logging.getLogger("trading_max.assistant")
 SDK_VERSION = 7
-RUN_TIMEOUT_SECONDS = 300.0
+RUN_TIMEOUT_SECONDS = 90.0
+FIRST_EVENT_TIMEOUT_SECONDS = 20.0
+_MODEL_STREAM_EVENTS = (
+    PartStartEvent,
+    PartDeltaEvent,
+    PartEndEvent,
+    FinalResultEvent,
+    AgentRunResultEvent,
+)
 CONVERSATION_SCOPE = "workspace"
 CONVERSATION_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 ChatFormat = Literal["prose", "references"]
@@ -181,6 +199,18 @@ class _SanitizedEventStream(VercelAIEventStream):
             media_type=self.content_type,
         )
 
+    async def on_cancelled(self, cancelled: RunCancelled) -> AsyncIterator[BaseChunk]:
+        if isinstance(cancelled, RunTimedOut):
+            code = error_code(cancelled)
+            LOGGER.warning(
+                "assistant run failed",
+                extra={"error_code": code, "error_type": type(cancelled).__name__},
+            )
+            yield ErrorChunk(error_text=code)
+            return
+        async for chunk in super().on_cancelled(cancelled):
+            yield chunk
+
     async def on_error(self, error: Exception) -> AsyncIterator[BaseChunk]:
         code = error_code(error)
         LOGGER.warning(
@@ -189,6 +219,41 @@ class _SanitizedEventStream(VercelAIEventStream):
         )
         async for chunk in super().on_error(error):
             yield ErrorChunk(error_text=code) if isinstance(chunk, ErrorChunk) else chunk
+
+
+async def _with_first_event_timeout(
+    stream: AsyncIterator[Any],
+    timeout_seconds: float,
+) -> AsyncIterator[Any]:
+    ait = aiter(stream)
+    deadline = time.monotonic() + timeout_seconds
+    saw_model_event = False
+    try:
+        while True:
+            if saw_model_event:
+                try:
+                    event = await anext(ait)
+                except StopAsyncIteration:
+                    return
+            else:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise FirstModelEventTimedOut()
+                try:
+                    with anyio.move_on_after(remaining) as scope:
+                        event = await anext(ait)
+                except StopAsyncIteration:
+                    return
+                if scope.cancelled_caught:
+                    raise FirstModelEventTimedOut()
+                if isinstance(event, _MODEL_STREAM_EVENTS):
+                    saw_model_event = True
+            yield event
+    finally:
+        aclose = getattr(ait, "aclose", None)
+        if aclose is not None:
+            with anyio.CancelScope(shield=True):
+                await aclose()
 
 
 def _strip_internal_deltas(messages: Sequence[ModelMessage]) -> list[ModelMessage]:
@@ -227,6 +292,7 @@ def _turn_context_metadata(context: ChatContext, snapshot_id: str | None) -> dic
 @dataclass
 class _Adapter(VercelAIAdapter):
     turn_context: dict[str, Any] | None = None
+    first_event_timeout: float | None = None
 
     def build_event_stream(self) -> _SanitizedEventStream:
         return _SanitizedEventStream(
@@ -236,6 +302,12 @@ class _Adapter(VercelAIAdapter):
             server_message_id=self.server_message_id,
             manage_system_prompt=self.manage_system_prompt,
         )
+
+    def run_stream_native(self, **kwargs: Any) -> AsyncIterator[Any]:
+        stream = super().run_stream_native(**kwargs)
+        if self.first_event_timeout is None:
+            return stream
+        return _with_first_event_timeout(stream, self.first_event_timeout)
 
     def sanitize_messages(
         self,
@@ -617,6 +689,7 @@ class AssistantService:
         return await self.check_ready()
 
     async def chat(self, request: Request, response_format: ChatFormat = "prose") -> Response:
+        _ = response_format
         try:
             body = await request.json() if await request.body() else None
         except ValueError:
@@ -627,7 +700,7 @@ class AssistantService:
         context = _context(body, request)
         self.claim(conversation_id)
         try:
-            return await self._run(request, conversation_id, context, response_format)
+            return await self._run(request, conversation_id, context)
         except BaseException:
             self.release(conversation_id)
             raise
@@ -637,7 +710,6 @@ class AssistantService:
         request: Request,
         conversation_id: str,
         context: ChatContext,
-        response_format: ChatFormat,
     ) -> Response:
         try:
             bound = await self.bind_model("complex")
@@ -707,6 +779,7 @@ class AssistantService:
                 agent=self.agent,
                 sdk_version=SDK_VERSION,
                 turn_context=turn_context,
+                first_event_timeout=FIRST_EVENT_TIMEOUT_SECONDS,
                 model=model,
                 model_settings=bound.settings,
                 cancellation_token=bound.cancellation_token,
@@ -740,7 +813,6 @@ class AssistantService:
                     if context.observation and context.observation.kind == "decision"
                     else ""
                 )
-                + (SIDEBAR_FORMAT if response_format == "references" else "")
                 + (
                     f"\nContinue the {context.role} reading for this object: {context.object}."
                     if context.role

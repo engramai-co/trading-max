@@ -164,7 +164,7 @@ class ReadingService:
                 "provider_not_configured" if status["ready"] else "assistant_unavailable"
             )
 
-        if code := await unavailable_code():
+        if not role.deterministic and (code := await unavailable_code()):
             yield ReadingEvent(type="error", code=code)
             return
         try:
@@ -241,60 +241,66 @@ class ReadingService:
             if not permitted():
                 yield ReadingEvent(type="error", code="assistant_disabled")
                 return
-            if scheduled:
-                bind = self.assistant.bind_background_model
-                if bind is None:
+            if role.deterministic:
+                if not reserve():
                     yield ReadingEvent(type="error", code="assistant_disabled")
                     return
-                bound = await bind()
+                lines = facts
             else:
-                bound = await self.assistant.bind_model(role.tier)
-            if not permitted() or not reserve():
-                yield ReadingEvent(type="error", code="assistant_disabled")
-                return
-            if role.restate is None:
-                output_type = SingleSelection if single else Selection
-                items = [
-                    {"index": i, "section": fact.section, "observation": fact.en}
-                    for i, fact in enumerate(facts)
-                ]
-            else:
-                output_type = SingleRestatement if single else Restatements
-                items = [{"index": i, "sentence": fact.en} for i, fact in enumerate(facts)]
-            agent = Agent(
-                output_type=output_type,
-                instructions=role.prompt,
-                retries=1,
-            )
-            prompt = json.dumps(items, ensure_ascii=False)
-            async with (
-                bound.model,
-                agent.run_stream(
-                    prompt,
-                    model=bound.model,
-                    model_settings=bound.settings,
-                    cancellation_token=bound.cancellation_token,
-                    usage_limits=UsageLimits(request_limit=2),
-                    timeout=RUN_TIMEOUT_SECONDS,
-                ) as stream,
-            ):
-                emitted: list[ReadingLine] = []
-                async for partial in stream.stream_output():
-                    complete = _chosen(role, facts, _settled(role, partial))
-                    if complete is not None and complete != emitted:
-                        if not permitted():
-                            yield ReadingEvent(type="error", code="assistant_disabled")
-                            return
-                        emitted = complete
-                        yield ReadingEvent(type="lines", lines=complete)
-                lines = _chosen(role, facts, await stream.get_output())
-            if lines is None:
-                yield ReadingEvent(type="error", code="provider_invalid_output")
-                return
-            sections = {fact.section for fact in facts if fact.section}
-            if len(sections) <= 4 and not sections.issubset({line.section for line in lines}):
-                yield ReadingEvent(type="error", code="provider_invalid_output")
-                return
+                if scheduled:
+                    bind = self.assistant.bind_background_model
+                    if bind is None:
+                        yield ReadingEvent(type="error", code="assistant_disabled")
+                        return
+                    bound = await bind()
+                else:
+                    bound = await self.assistant.bind_model(role.tier)
+                if not permitted() or not reserve():
+                    yield ReadingEvent(type="error", code="assistant_disabled")
+                    return
+                if role.restate is None:
+                    output_type = SingleSelection if single else Selection
+                    items = [
+                        {"index": i, "section": fact.section, "observation": fact.en}
+                        for i, fact in enumerate(facts)
+                    ]
+                else:
+                    output_type = SingleRestatement if single else Restatements
+                    items = [{"index": i, "sentence": fact.en} for i, fact in enumerate(facts)]
+                agent = Agent(
+                    output_type=output_type,
+                    instructions=role.prompt,
+                    retries=1,
+                )
+                prompt = json.dumps(items, ensure_ascii=False)
+                async with (
+                    bound.model,
+                    agent.run_stream(
+                        prompt,
+                        model=bound.model,
+                        model_settings=bound.settings,
+                        cancellation_token=bound.cancellation_token,
+                        usage_limits=UsageLimits(request_limit=2),
+                        timeout=RUN_TIMEOUT_SECONDS,
+                    ) as stream,
+                ):
+                    emitted: list[ReadingLine] = []
+                    async for partial in stream.stream_output():
+                        complete = _chosen(role, facts, _settled(role, partial))
+                        if complete is not None and complete != emitted:
+                            if not permitted():
+                                yield ReadingEvent(type="error", code="assistant_disabled")
+                                return
+                            emitted = complete
+                            yield ReadingEvent(type="lines", lines=complete)
+                    lines = _chosen(role, facts, await stream.get_output())
+                if lines is None:
+                    yield ReadingEvent(type="error", code="provider_invalid_output")
+                    return
+                sections = {fact.section for fact in facts if fact.section}
+                if len(sections) <= 4 and not sections.issubset({line.section for line in lines}):
+                    yield ReadingEvent(type="error", code="provider_invalid_output")
+                    return
             reading = RoleReading(
                 role=role.id,
                 version=version,
@@ -302,7 +308,7 @@ class ReadingService:
                 as_of=as_of,
                 lines=lines,
             )
-            if not permitted() or await unavailable_code():
+            if not permitted() or (not role.deterministic and await unavailable_code()):
                 yield ReadingEvent(type="error", code="assistant_unavailable")
                 return
             with self.database.transaction(immediate=True) as db:

@@ -80,7 +80,6 @@ from trading_max_api.agent.deps import ALL_ACCOUNT_SCOPES, AccountScope, ToolPro
 from trading_max_api.agent.roles import role_registry
 from trading_max_api.agent.runtime import (
     INSTRUCTIONS,
-    SIDEBAR_FORMAT,
     build_assistant_agent,
     run_settings,
 )
@@ -1894,7 +1893,7 @@ def _extract_delivered_prompt_digests(
         return base_sha, True
     expected_clean = expected_sidebar_format.strip()
     if not expected_clean:
-        return base_sha, False
+        return base_sha, True
     expected_side_sha = canonical_sha256(expected_clean)
     idx = suffix.find(expected_clean)
     if idx < 0:
@@ -2123,9 +2122,7 @@ def run_chat_case(
                         timed_out_set.append(call.name)
 
                 exp_inst = INSTRUCTIONS if expected_instructions is None else expected_instructions
-                exp_sidebar = (
-                    SIDEBAR_FORMAT if expected_sidebar_format is None else expected_sidebar_format
-                )
+                exp_sidebar = "" if expected_sidebar_format is None else expected_sidebar_format
                 delivered_inst_text = trace.get("instructions", "")
                 delivered_inst_sha, delivered_sidebar_ok = _extract_delivered_prompt_digests(
                     delivered_inst_text,
@@ -4853,9 +4850,7 @@ def instructions_digest(
     return canonical_sha256(
         {
             "instructions": INSTRUCTIONS if instructions_text is None else instructions_text,
-            "sidebar_format": SIDEBAR_FORMAT
-            if sidebar_format_text is None
-            else sidebar_format_text,
+            "sidebar_format": "" if sidebar_format_text is None else sidebar_format_text,
         }
     )
 

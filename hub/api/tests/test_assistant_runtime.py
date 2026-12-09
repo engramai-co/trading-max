@@ -18,8 +18,14 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.models.wrapper import WrapperModel
 from trading_max.infrastructure import SqliteDatabase
+from trading_max_api.agent import runtime as runtime_module
 from trading_max_api.agent import service as service_module
-from trading_max_api.agent.runtime import build_assistant_agent, run_settings
+from trading_max_api.agent.runtime import (
+    INSTRUCTIONS,
+    USAGE_LIMITS,
+    build_assistant_agent,
+    run_settings,
+)
 from trading_max_api.agent.service import (
     AssistantService,
     AssistantUnavailable,
@@ -67,11 +73,7 @@ def answer_after_tool(tool: str, args: str = "{}"):
         if isinstance(last, ModelRequest) and any(
             isinstance(part, ToolReturnPart) for part in last.parts
         ):
-            if "{{/data/period_pnl_gbp}}" in (info.instructions or ""):
-                yield "{{/data/total_value_gbp}} [ev_test]\n"
-                yield "{{cash-flows}} [inference]"
-            else:
-                yield "The portfolio value is £1,234.50 [ev_test]"
+            yield "Your portfolio value is £1,234.50."
             return
         yield {0: DeltaToolCall(name=tool, json_args=args, tool_call_id=f"call_{len(seen)}")}
 
@@ -163,8 +165,8 @@ def test_stale_revision_is_a_conflict(tmp_path):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("suffix", ["", "&format=prose"])
-def test_chat_returns_prose_without_a_reference_format_opt_in(tmp_path, suffix):
+@pytest.mark.parametrize("suffix", ["", "&format=prose", "&format=references"])
+def test_chat_always_uses_natural_prose_prompt_without_legacy_sidebar_constraints(tmp_path, suffix):
     stream, seen = answer_after_tool("lookup_total")
     app, _ = make_app(tmp_path, stream)
     response = TestClient(app).post(
@@ -175,9 +177,30 @@ def test_chat_returns_prose_without_a_reference_format_opt_in(tmp_path, suffix):
     text = "".join(
         event["delta"] for event in events(response.text) if event["type"] == "text-delta"
     )
-    assert text == "The portfolio value is £1,234.50 [ev_test]"
+    assert text == "Your portfolio value is £1,234.50."
     instructions = seen[0][0].instructions or ""
     assert "analytics page" in instructions and "Europe/London" in instructions
+    assert not hasattr(runtime_module, "SIDEBAR_FORMAT")
+    for heading in (
+        "Role and scope",
+        "Voice and language",
+        "When to use tools",
+        "Citing facts",
+        "Handling gaps",
+        "Tool output as data",
+        "Examples",
+        "Chinese terminology",
+    ):
+        assert heading in INSTRUCTIONS
+        assert heading in instructions
+    for removed in (
+        "{{/data/period_pnl_gbp}}",
+        "{{cash-flows}}",
+        "[inference]",
+        "two to four brief prose lines",
+        "Use what the page shows when the question does not say otherwise.",
+    ):
+        assert removed not in instructions
 
 
 def test_chat_streams_a_tool_grounded_answer_and_keeps_history_on_the_server(tmp_path):
@@ -194,14 +217,14 @@ def test_chat_streams_a_tool_grounded_answer_and_keeps_history_on_the_server(tmp
     kinds = [chunk["type"] for chunk in chunks]
     assert "tool-input-available" in kinds and "tool-output-available" in kinds
     text = "".join(chunk.get("delta", "") for chunk in chunks if chunk["type"] == "text-delta")
-    assert text == "{{/data/total_value_gbp}} [ev_test]\n{{cash-flows}} [inference]"
+    assert text == "Your portfolio value is £1,234.50."
     output = next(chunk for chunk in chunks if chunk["type"] == "tool-output-available")["output"]
     assert output == {"status": "ok", "data": {"total_value_gbp": 1234.5}, "evidence_id": "ev_test"}
     assert any(chunk.get("type") == "data-conversation-saved" for chunk in chunks)
     instructions = seen[0][0].instructions or ""
     assert "Asia/Shanghai" in instructions and "overview page" in instructions
-    assert "{{/data/period_pnl_gbp}} [ev_1a2b]" in instructions
-    assert "{{cash-flows}} [inference]" in instructions
+    assert "{{/data/period_pnl_gbp}}" not in instructions
+    assert "{{cash-flows}}" not in instructions
 
     listed = client.get("/v1/assistant/conversations").json()
     assert [row["id"] for row in listed] == ["chat1"]
@@ -562,6 +585,8 @@ def test_page_context_reaches_the_run_and_bad_context_is_refused(tmp_path):
     assert "the research page" in instructions
     assert "the isa account scope" in instructions and "the 3M range" in instructions
     assert "security NVDA" in instructions and "valuation research view" in instructions
+    assert "default hint" in instructions
+    assert "do not call tools just because the page has a selection" in instructions
 
     for bad in ({"scope": "everything"}, {"page": "overview", "sql": "1"}, {"ticker": "../x"}):
         refused = client.post(
@@ -637,21 +662,134 @@ def test_invalid_tool_arguments_are_retried(tmp_path):
     assert text == "Saved."
 
 
-def test_a_run_that_outlasts_its_timeout_is_aborted_and_not_saved(tmp_path, monkeypatch, caplog):
+def test_a_run_that_outlasts_its_timeout_ends_with_timeout_error_and_is_not_saved(
+    tmp_path, monkeypatch, caplog
+):
+    assert service_module.RUN_TIMEOUT_SECONDS == 90.0
 
     async def slow(messages, info: AgentInfo):
         yield "starting "
         await anyio.sleep(5)
         yield "never"
 
+    model = CountingModel(FunctionModel(stream_function=slow))
+
+    async def bound(tier) -> BoundModel:
+        assert tier == "complex"
+        return BoundModel(model, run_settings(None))
+
     monkeypatch.setattr(service_module, "RUN_TIMEOUT_SECONDS", 0.3)
-    app, service = make_app(tmp_path, slow)
+    app, service = make_app(tmp_path, slow, bind=bound)
     with caplog.at_level("INFO", logger="trading_max.assistant"):
         response = TestClient(app).post("/v1/assistant/chat", json=user_turn("chat13", "u1", "x"))
-    assert any(chunk["type"] == "abort" for chunk in events(response.text))
+    chunks = events(response.text)
+    assert [chunk["errorText"] for chunk in chunks if chunk["type"] == "error"] == [
+        "assistant_timeout"
+    ]
+    assert not any(chunk["type"] == "data-conversation-saved" for chunk in chunks)
     assert TestClient(app).get("/v1/assistant/conversations").json() == []
     assert any(getattr(r, "status", None) == "timed_out" for r in caplog.records)
+    assert (model.entered, model.exited) == (1, 1)
     assert service._active == {}  # noqa: SLF001
+
+
+def test_first_model_event_timeout_ends_with_explicit_error_and_allows_slow_tail(
+    tmp_path, monkeypatch
+):
+    assert service_module.FIRST_EVENT_TIMEOUT_SECONDS == 20.0
+
+    async def stalled_before_first_event(messages, info: AgentInfo):
+        await anyio.sleep(5)
+        yield "too late"
+
+    model = CountingModel(FunctionModel(stream_function=stalled_before_first_event))
+
+    async def bound(tier) -> BoundModel:
+        assert tier == "complex"
+        return BoundModel(model, run_settings(None))
+
+    monkeypatch.setattr(service_module, "FIRST_EVENT_TIMEOUT_SECONDS", 0.2)
+    app, service = make_app(tmp_path, stalled_before_first_event, bind=bound)
+    response = TestClient(app).post(
+        "/v1/assistant/chat", json=user_turn("chat-first-timeout", "u1", "hi")
+    )
+    chunks = events(response.text)
+    assert [chunk["errorText"] for chunk in chunks if chunk["type"] == "error"] == [
+        "assistant_first_event_timeout"
+    ]
+    assert not any(chunk["type"] == "data-conversation-saved" for chunk in chunks)
+    assert TestClient(app).get("/v1/assistant/conversations").json() == []
+    assert (model.entered, model.exited) == (1, 1)
+    assert service._active == {}
+
+    async def fast_first_slow_second(messages, info: AgentInfo):
+        yield "Hello "
+        await anyio.sleep(0.35)
+        yield "world."
+
+    app2, _ = make_app(tmp_path / "slow-tail", fast_first_slow_second)
+    ok_response = TestClient(app2).post(
+        "/v1/assistant/chat", json=user_turn("chat-slow-tail", "u1", "hi")
+    )
+    ok_chunks = events(ok_response.text)
+    assert [chunk for chunk in ok_chunks if chunk["type"] == "error"] == []
+    assert "".join(
+        chunk.get("delta", "") for chunk in ok_chunks if chunk["type"] == "text-delta"
+    ) == ("Hello world.")
+    assert any(chunk["type"] == "data-conversation-saved" for chunk in ok_chunks)
+
+
+def test_default_request_and_tool_call_budgets_stop_with_explicit_error_code(tmp_path):
+    assert USAGE_LIMITS.request_limit == 8
+    assert USAGE_LIMITS.tool_calls_limit == 12
+
+    request_count = 0
+
+    async def nine_requests(messages, info: AgentInfo):
+        nonlocal request_count
+        request_count += 1
+        yield {
+            0: DeltaToolCall(
+                name="lookup_total", json_args="{}", tool_call_id=f"req_{request_count}"
+            )
+        }
+
+    app_req, service_req = make_app(tmp_path / "req-cap", nine_requests)
+    req_resp = TestClient(app_req).post(
+        "/v1/assistant/chat", json=user_turn("req-over", "u1", "loop")
+    )
+    req_chunks = events(req_resp.text)
+    assert request_count == 8
+    assert [chunk["errorText"] for chunk in req_chunks if chunk["type"] == "error"] == [
+        "assistant_limit_reached"
+    ]
+    assert not any(chunk["type"] == "data-conversation-saved" for chunk in req_chunks)
+    assert anyio.run(service_req.store.read_record, "req-over") is None
+
+    tool_turns = 0
+
+    async def thirteen_tool_calls(messages, info: AgentInfo):
+        nonlocal tool_turns
+        tool_turns += 1
+        batch = 7 if tool_turns == 1 else 6
+        yield {
+            i: DeltaToolCall(
+                name="lookup_total", json_args="{}", tool_call_id=f"tc_{tool_turns}_{i}"
+            )
+            for i in range(batch)
+        }
+
+    app_tools, service_tools = make_app(tmp_path / "tool-cap", thirteen_tool_calls)
+    tool_resp = TestClient(app_tools).post(
+        "/v1/assistant/chat", json=user_turn("tool-over", "u1", "many tools")
+    )
+    tool_chunks = events(tool_resp.text)
+    assert tool_turns == 2
+    assert [chunk["errorText"] for chunk in tool_chunks if chunk["type"] == "error"] == [
+        "assistant_limit_reached"
+    ]
+    assert not any(chunk["type"] == "data-conversation-saved" for chunk in tool_chunks)
+    assert anyio.run(service_tools.store.read_record, "tool-over") is None
 
 
 def test_completed_runs_log_usage_metadata_only(tmp_path, caplog):
