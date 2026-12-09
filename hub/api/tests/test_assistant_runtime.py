@@ -1642,3 +1642,307 @@ def test_compaction_thresholds_trigger_on_window_soft_line_missing_window_and_tu
         )
         for m in seen[-1]
     )
+
+
+def test_compaction_summary_projection_filtering_and_recomputation(tmp_path):
+    from trading_max_api.agent.runtime import _SUMMARY_PREFIX, TrimOlderToolResults
+
+    @dataclass(frozen=True)
+    class ScopedDeps(SyntheticDeps):
+        allowed_scopes: frozenset[str] = frozenset({"invest", "isa"})
+
+    seen: list[tuple[list, str]] = []
+    allowed_ref: list[frozenset[str]] = [frozenset({"invest", "isa"})]
+    step_count = [0]
+
+    def read_holding(ctx: RunContext[SyntheticDeps], scope: str, kind: str) -> dict:
+        """Return ok, missing, or empty-data envelope by kind."""
+        if kind == "missing":
+            return {
+                "status": "missing",
+                "snapshot_id": "snap_old",
+                "scope": scope,
+                "bound_arguments": {"scope": scope, "kind": kind},
+                "data": {"reason": "none"},
+                "evidence_id": "ev_missing_never_cite",
+            }
+        if kind == "empty":
+            return {
+                "status": "ok",
+                "snapshot_id": "snap_old",
+                "scope": scope,
+                "bound_arguments": {"scope": scope, "kind": kind},
+                "data": {},
+                "evidence_id": "ev_empty_never_cite",
+            }
+        return {
+            "status": "ok",
+            "snapshot_id": "snap_isa" if scope == "isa" else "snap_inv",
+            "scope": scope,
+            "bound_arguments": {"scope": scope, "kind": kind},
+            "data": {"note": kind, "blob": "持仓" * 4_500},
+            "evidence_id": f"ev_{scope}_{kind}",
+        }
+
+    class SmallWindowModel(WrapperModel):
+        @property
+        def context_window(self) -> int:
+            return 22_000
+
+    async def stream(messages, info: AgentInfo):
+        instr = str(info.instructions or "")
+        seen.append((list(messages), instr))
+        last = messages[-1]
+        if isinstance(last, ModelRequest) and any(
+            isinstance(p, ToolReturnPart) for p in last.parts
+        ):
+            step_count[0] += 1
+            if "second-call" in str(messages[-3]) and step_count[0] == 1:
+                yield {
+                    0: DeltaToolCall(
+                        name="read_holding",
+                        json_args='{"scope":"invest","kind":"followup"}',
+                        tool_call_id="tc_t4_b",
+                    )
+                }
+                return
+            yield f"Answer step {step_count[0]}."
+            return
+        text = str(last.parts[0].content)
+        if "turn0" in text:
+            yield {
+                0: DeltaToolCall(
+                    name="read_holding",
+                    json_args='{"scope":"isa","kind":"ok0"}',
+                    tool_call_id="tc_t0_ok",
+                ),
+                1: DeltaToolCall(
+                    name="read_holding",
+                    json_args='{"scope":"isa","kind":"missing"}',
+                    tool_call_id="tc_t0_miss",
+                ),
+                2: DeltaToolCall(
+                    name="read_holding",
+                    json_args='{"scope":"isa","kind":"empty"}',
+                    tool_call_id="tc_t0_empty",
+                ),
+            }
+            return
+        if "turn1-notool" in text:
+            yield "Plain historical explanation."
+            return
+        if "turn2" in text:
+            yield {
+                0: DeltaToolCall(
+                    name="read_holding",
+                    json_args='{"scope":"invest","kind":"ok2"}',
+                    tool_call_id="tc_t2_ok",
+                )
+            }
+            return
+        if "turn3" in text:
+            yield {
+                0: DeltaToolCall(
+                    name="read_holding",
+                    json_args='{"scope":"invest","kind":"ok3"}',
+                    tool_call_id="tc_t3_ok",
+                )
+            }
+            return
+        if "turn4" in text:
+            yield {
+                0: DeltaToolCall(
+                    name="read_holding",
+                    json_args='{"scope":"invest","kind":"ok4"}',
+                    tool_call_id="tc_t4_a",
+                )
+            }
+            return
+        yield "Default reply."
+
+    async def bound(tier) -> BoundModel:
+        assert tier == "complex"
+        return BoundModel(
+            SmallWindowModel(FunctionModel(stream_function=stream)), run_settings(None)
+        )
+
+    app, service = make_app(tmp_path, stream, bind=bound)
+    service.deps_for_run = lambda page, tz: ScopedDeps(page, tz, allowed_scopes=allowed_ref[0])
+    service.agent = build_assistant_agent([FunctionToolset([Tool(read_holding)])])
+    client = TestClient(app)
+
+    turns = [
+        ("m0", "turn0 check isa", {"page": "holdings", "scope": "isa"}),
+        ("m1", "turn1-notool explain", {"page": "holdings", "scope": "invest"}),
+        ("m2", "turn2 check invest", {"page": "holdings", "scope": "invest"}),
+        ("m3", "turn3 recent keep", {"page": "holdings", "scope": "invest"}),
+    ]
+    for mid, text, ctx_meta in turns:
+        resp = client.post(
+            "/v1/assistant/chat",
+            json={**user_turn("proj-chat", mid, text), "context": ctx_meta},
+        )
+        assert resp.status_code == 200
+        step_count[0] = 0
+
+    seen.clear()
+    allowed_ref[0] = frozenset({"invest"})
+    resp4 = client.post(
+        "/v1/assistant/chat",
+        json={
+            **user_turn("proj-chat", "m4", "turn4 second-call check"),
+            "context": {"page": "holdings", "scope": "invest"},
+        },
+    )
+    assert resp4.status_code == 200
+    assert len(seen) == 3
+
+    for outbound, instr in seen:
+        assert INSTRUCTIONS in instr
+        summary_parts = [
+            str(p.content)
+            for m in outbound
+            if isinstance(m, ModelRequest)
+            for p in m.parts
+            if isinstance(p, UserPromptPart) and _SUMMARY_PREFIX in str(p.content)
+        ]
+        assert len(summary_parts) == 1
+        summary = summary_parts[0]
+        assert "turn0 check isa" in summary
+        assert "turn1-notool explain" in summary
+        assert "turn2 check invest" in summary
+        assert "ev_invest_ok2" in summary
+        assert "snapshot=snap_inv" in summary
+        assert "scope=invest" in summary
+        assert "ev_isa_ok0" not in summary
+        assert "ev_missing_never_cite" not in summary
+        assert "ev_empty_never_cite" not in summary
+        assert "turn3 recent keep" not in summary
+        assert "scope=isa" in summary
+
+        summary_idx = next(
+            i
+            for i, m in enumerate(outbound)
+            if isinstance(m, ModelRequest)
+            and any(
+                isinstance(p, UserPromptPart) and _SUMMARY_PREFIX in str(p.content) for p in m.parts
+            )
+        )
+        assert not any(
+            isinstance(p, (ToolCallPart, ToolReturnPart))
+            for m in outbound[: summary_idx + 1]
+            for p in m.parts
+        )
+        user_texts_from_summary = [
+            str(p.content)
+            for m in outbound[summary_idx:]
+            if isinstance(m, ModelRequest)
+            for p in m.parts
+            if isinstance(p, UserPromptPart) and _SUMMARY_PREFIX not in str(p.content)
+        ]
+        assert user_texts_from_summary == ["turn3 recent keep", "turn4 second-call check"]
+        recent_tool_ids = [
+            p.tool_call_id
+            for m in outbound[summary_idx + 1 :]
+            for p in m.parts
+            if isinstance(p, ToolCallPart)
+        ]
+        assert "tc_t3_ok" in recent_tool_ids
+
+    assert any(
+        isinstance(p, ToolCallPart) and p.tool_call_id == "tc_t4_a"
+        for m in seen[1][0]
+        for p in m.parts
+    )
+    assert any(
+        isinstance(p, ToolCallPart) and p.tool_call_id == "tc_t4_b"
+        for m in seen[2][0]
+        for p in m.parts
+    )
+
+    loaded = anyio.run(service.store.load, "proj-chat")
+    assert loaded is not None
+    raw_tool_ids = [
+        p.tool_call_id for m in loaded.messages for p in m.parts if isinstance(p, ToolCallPart)
+    ]
+    assert {"tc_t0_ok", "tc_t2_ok", "tc_t3_ok", "tc_t4_a", "tc_t4_b"} <= set(raw_tool_ids)
+    assert any(TrimOlderToolResults().keep_recent_turns == 2 for _ in [1])
+
+
+def test_compaction_summary_prioritizes_current_scope_and_keeps_citations_atomic():
+    from trading_max_api.agent.runtime import (
+        COMPACTION_SUMMARY_MAX_TOKENS,
+        _build_summary_text,
+        _estimate_text_tokens,
+    )
+
+    turns: list[list[ModelRequest | ModelResponse]] = []
+    for idx in range(16):
+        scope = "isa" if idx % 2 == 1 else "invest"
+        turns.append(
+            [
+                ModelRequest(
+                    parts=[UserPromptPart(content=f"Question {idx} {'背景信息' * 40}")],
+                    metadata={"turnContext": {"page": "holdings", "scope": scope}},
+                ),
+                ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            tool_name="read_snapshot",
+                            args={"scope": scope, "ticker": f"T{idx:02d}"},
+                            tool_call_id=f"tc_{idx}",
+                        )
+                    ]
+                ),
+                ModelRequest(
+                    parts=[
+                        ToolReturnPart(
+                            tool_name="read_snapshot",
+                            tool_call_id=f"tc_{idx}",
+                            content={
+                                "status": "ok",
+                                "snapshot_id": f"snap_{idx:02d}",
+                                "scope": scope,
+                                "bound_arguments": {"scope": scope, "ticker": f"T{idx:02d}"},
+                                "data": {"val": idx},
+                                "evidence_id": f"ev_{scope}_{idx:02d}",
+                            },
+                        )
+                    ]
+                ),
+                ModelResponse(parts=[TextPart(content=f"Summary answer {idx} {'结论' * 40}")]),
+            ]
+        )
+
+    summary = _build_summary_text(
+        turns,
+        current_scope="isa",
+        allowed_scopes=frozenset({"invest", "isa"}),
+    )
+    assert _estimate_text_tokens(summary) <= COMPACTION_SUMMARY_MAX_TOKENS
+    isa_cits = [
+        line for line in summary.splitlines() if "scope=isa" in line and line.startswith("- tool=")
+    ]
+    invest_cits = [
+        line
+        for line in summary.splitlines()
+        if "scope=invest" in line and line.startswith("- tool=")
+    ]
+    assert len(isa_cits) == 8
+    assert all(
+        "evidence_id=" in line and "snapshot=" in line and "scope=" in line and "params=(" in line
+        for line in [*isa_cits, *invest_cits]
+    )
+
+    tiny_budget = 340
+    tight = _build_summary_text(
+        turns,
+        current_scope="isa",
+        allowed_scopes=frozenset({"invest", "isa"}),
+        budget=tiny_budget,
+    )
+    assert _estimate_text_tokens(tight) <= tiny_budget
+    tight_cits = [line for line in tight.splitlines() if line.startswith("- tool=")]
+    assert tight_cits
+    assert all("scope=isa" in line for line in tight_cits)
+    assert all(line.endswith(")") for line in tight_cits)

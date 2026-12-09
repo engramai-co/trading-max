@@ -47,6 +47,7 @@ from pydantic_ai.usage import RunUsage
 from trading_max.llm import ProviderError
 
 from ..provider_runtime import ProviderRuntimeError
+from .deps import ALL_ACCOUNT_SCOPES
 from .tools import RoleToolset
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
@@ -128,14 +129,9 @@ def _single_line(text: Any, limit: int = 48) -> str:
     return collapsed if len(collapsed) <= limit else f"{collapsed[: limit - 3]}..."
 
 
-def _summarize_tool_part(
-    part: _messages.ToolReturnPart | _messages.RetryPromptPart,
-    call: _messages.ToolCallPart | None,
-) -> _messages.ToolReturnPart | _messages.RetryPromptPart:
-    content = part.content
-    if isinstance(content, str) and content.startswith(_TRIMMED_TOOL_PREFIX):
-        return part
-    payload = content if isinstance(content, dict) else {}
+def _tool_args_and_snapshot(
+    payload: dict[str, Any], call: _messages.ToolCallPart | None
+) -> tuple[str, str]:
     bound = payload.get("bound_arguments")
     bound_map = bound if isinstance(bound, dict) else {}
     raw = call.args_as_dict() if call is not None else {}
@@ -148,6 +144,20 @@ def _summarize_tool_part(
                 params[k] = v
         pairs = [f"{_single_line(k, 24)}={_single_line(v)}" for k, v in list(params.items())[:6]]
         args_text = ", ".join(pairs) or "none"
+    raw_snap = payload.get("snapshot_id") or bound_map.get("snapshotId")
+    snapshot = _single_line(raw_snap, 64) if isinstance(raw_snap, str) and raw_snap else "none"
+    return args_text, snapshot
+
+
+def _summarize_tool_part(
+    part: _messages.ToolReturnPart | _messages.RetryPromptPart,
+    call: _messages.ToolCallPart | None,
+) -> _messages.ToolReturnPart | _messages.RetryPromptPart:
+    content = part.content
+    if isinstance(content, str) and content.startswith(_TRIMMED_TOOL_PREFIX):
+        return part
+    payload = content if isinstance(content, dict) else {}
+    args_text, snapshot = _tool_args_and_snapshot(payload, call)
     outcome = "retried" if isinstance(part, _messages.RetryPromptPart) else part.outcome
     raw_status = payload.get("status")
     status = (
@@ -155,8 +165,6 @@ def _summarize_tool_part(
         if outcome == "success" and isinstance(raw_status, str) and raw_status
         else outcome
     )
-    raw_snap = payload.get("snapshot_id") or bound_map.get("snapshotId")
-    snapshot = _single_line(raw_snap, 64) if isinstance(raw_snap, str) and raw_snap else "none"
     return replace(
         part,
         content=(
@@ -295,6 +303,154 @@ def _model_context_window(model: Model) -> int:
     return window if isinstance(window, int) and window > 0 else DEFAULT_CONTEXT_WINDOW
 
 
+def _turn_context(message: _messages.ModelMessage) -> dict[str, Any]:
+    meta = getattr(message, "metadata", None)
+    raw = meta.get("turnContext") if isinstance(meta, dict) else None
+    return raw if isinstance(raw, dict) else {}
+
+
+def _extract_turn_summary(
+    turn_msgs: Sequence[_messages.ModelMessage],
+    turn_idx: int,
+    allowed_scopes: frozenset[str] | None,
+) -> tuple[str, list[tuple[str, int, int, tuple[str, ...], str]]]:
+    turn_ctx = _turn_context(turn_msgs[0])
+    question = _single_line(
+        " ".join(
+            _part_visible_text(p)
+            for p in turn_msgs[0].parts
+            if isinstance(p, _messages.UserPromptPart)
+        ),
+        160,
+    )
+    answer = _single_line(
+        " ".join(
+            p.content
+            for m in turn_msgs
+            if isinstance(m, _messages.ModelResponse)
+            for p in m.parts
+            if isinstance(p, _messages.TextPart)
+        ),
+        200,
+    )
+    ctx_pairs = [
+        f"{k}={_single_line(_compact_json(v) if isinstance(v, dict) else v, 48)}"
+        for k, v in list(turn_ctx.items())[:6]
+        if v is not None and v != ""
+    ]
+    turn_line = (
+        f"- Q: {question}"
+        + (f" | ctx: {', '.join(ctx_pairs)}" if ctx_pairs else "")
+        + (f" | A: {answer}" if answer else "")
+    )
+    calls: dict[str, _messages.ToolCallPart] = {}
+    citations: list[tuple[str, int, int, tuple[str, ...], str]] = []
+    for msg in turn_msgs:
+        if isinstance(msg, _messages.ModelResponse):
+            calls.update(
+                (p.tool_call_id, p) for p in msg.parts if isinstance(p, _messages.ToolCallPart)
+            )
+            continue
+        for part in msg.parts:
+            if not isinstance(part, _messages.ToolReturnPart) or part.outcome != "success":
+                continue
+            payload = part.content if isinstance(part.content, dict) else {}
+            if payload.get("status") not in {"ok", "partial"} or not payload.get("data"):
+                continue
+            ev_id = payload.get("evidence_id")
+            if not isinstance(ev_id, str) or not ev_id:
+                continue
+            args_text, snapshot = _tool_args_and_snapshot(payload, calls.get(part.tool_call_id))
+            if snapshot == "none" and isinstance(turn_ctx.get("snapshotId"), str):
+                snapshot = _single_line(turn_ctx["snapshotId"], 64)
+            bound = payload.get("bound_arguments")
+            raw_scope = (
+                payload.get("scope")
+                or (bound.get("scope") if isinstance(bound, dict) else None)
+                or turn_ctx.get("scope")
+            )
+            scope = (
+                _single_line(raw_scope, 32) if isinstance(raw_scope, str) and raw_scope else "none"
+            )
+            if (
+                allowed_scopes is not None
+                and scope in ALL_ACCOUNT_SCOPES
+                and scope not in allowed_scopes
+            ):
+                continue
+            tool_name = _single_line(part.tool_name or "unknown", 64)
+            line = (
+                f"- tool={tool_name} evidence_id={_single_line(ev_id, 64)} "
+                f"snapshot={snapshot} scope={scope} params=({args_text})"
+            )
+            citations.append(
+                (
+                    scope,
+                    turn_idx,
+                    len(citations),
+                    (tool_name, ev_id, snapshot, scope, args_text),
+                    line,
+                )
+            )
+    return turn_line, citations
+
+
+def _build_summary_text(
+    turns: Sequence[Sequence[_messages.ModelMessage]],
+    *,
+    current_scope: str | None,
+    allowed_scopes: frozenset[str] | None,
+    budget: int = COMPACTION_SUMMARY_MAX_TOKENS,
+    include_text: bool = True,
+) -> str:
+    header = (
+        f"{_SUMMARY_PREFIX} non-authoritative historical excerpt; re-call tools "
+        "under this turn's authorization and pinned snapshot for exact figures]"
+    )
+    used = _estimate_text_tokens(header) + 12
+    if used > budget:
+        return ""
+    turn_lines: list[str] = []
+    all_citations: list[tuple[str, int, int, tuple[str, ...], str]] = []
+    for idx, turn_msgs in enumerate(turns):
+        turn_line, citations = _extract_turn_summary(turn_msgs, idx, allowed_scopes)
+        turn_lines.append(turn_line)
+        all_citations.extend(citations)
+    all_citations.sort(
+        key=lambda item: (
+            0 if current_scope and item[0] == current_scope else 1,
+            -item[1],
+            -item[2],
+        )
+    )
+    seen_keys: set[tuple[str, ...]] = set()
+    chosen_cits: list[tuple[int, int, str]] = []
+    for _scope, turn_idx, cit_idx, dedup, line in all_citations:
+        if dedup in seen_keys:
+            continue
+        cost = _estimate_text_tokens(line)
+        if used + cost > budget:
+            continue
+        seen_keys.add(dedup)
+        chosen_cits.append((turn_idx, cit_idx, line))
+        used += cost
+    chosen_turns: list[tuple[int, str]] = []
+    if include_text:
+        for idx in range(len(turn_lines) - 1, -1, -1):
+            cost = _estimate_text_tokens(turn_lines[idx])
+            if used + cost <= budget:
+                chosen_turns.append((idx, turn_lines[idx]))
+                used += cost
+    chosen_turns.sort(key=lambda item: item[0])
+    chosen_cits.sort(key=lambda item: (item[0], item[1]))
+    sections = [header]
+    if chosen_turns:
+        sections.extend(["[Turns]", *(line for _, line in chosen_turns)])
+    if chosen_cits:
+        sections.extend(["[Evidence citations]", *(line for _, _, line in chosen_cits)])
+    return "\n".join(sections)
+
+
 @dataclass
 class CompactContext(AbstractCapability[Any]):
     """Estimate outbound context size and fold earlier turns when a threshold is reached."""
@@ -330,16 +486,31 @@ class CompactContext(AbstractCapability[Any]):
                     if self.keep_recent_turns == 0
                     else starts[-self.keep_recent_turns]
                 )
-                summary_msg = _messages.ModelRequest(
-                    parts=[
-                        _messages.UserPromptPart(
-                            content=f"{_SUMMARY_PREFIX} earlier turns folded; re-call tools for exact figures]"
-                        )
-                    ]
+                raw_starts = _turn_starts(ctx.messages)
+                raw_msgs = (
+                    ctx.messages if len(raw_starts) == len(starts) else request_context.messages
+                )
+                raw_cuts = raw_starts if raw_msgs is ctx.messages else starts
+                folded_bounds = list(zip(raw_cuts, [*raw_cuts[1:], len(raw_msgs)], strict=True))[
+                    : len(starts) - self.keep_recent_turns
+                ]
+                folded_turns = [raw_msgs[s:e] for s, e in folded_bounds]
+                current_scope = _turn_context(raw_msgs[raw_cuts[-1]]).get("scope") or (
+                    getattr(ctx.deps, "page_binding_meta", None) or {}
+                ).get("scope")
+                summary_text = _build_summary_text(
+                    folded_turns,
+                    current_scope=current_scope if isinstance(current_scope, str) else None,
+                    allowed_scopes=getattr(ctx.deps, "allowed_scopes", None),
+                )
+                summary_msgs = (
+                    [_messages.ModelRequest(parts=[_messages.UserPromptPart(content=summary_text)])]
+                    if summary_text
+                    else []
                 )
                 projected = [
                     *request_context.messages[: starts[0]],
-                    summary_msg,
+                    *summary_msgs,
                     *request_context.messages[cutoff:],
                 ]
                 next_ctx = replace(request_context, messages=projected)
