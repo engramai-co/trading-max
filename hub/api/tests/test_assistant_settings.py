@@ -1365,6 +1365,23 @@ def test_tier_status_preferences_and_saved_tool_tests_share_consent(assistant_cl
         "model": quick,
         "quickModel": quick,
         "complexModel": complex_model,
+        "models": [
+            {
+                "routeId": "default",
+                "label": "Default (follow settings)",
+                "provider": "anthropic",
+                "model": complex_model,
+            },
+            *[
+                {
+                    "routeId": f"anthropic/{item}",
+                    "label": f"Anthropic · {item}",
+                    "provider": "anthropic",
+                    "model": item,
+                }
+                for item in provider_spec("anthropic").models
+            ],
+        ],
     }
     monkeypatch.setattr("trading_max_api.app.build_model", lambda connection, **_: connection.model)
     service = client.app.state.assistant
@@ -1655,6 +1672,20 @@ def test_chat_remains_ready_when_only_the_complex_model_is_available(assistant_c
         "model": None,
         "quickModel": None,
         "complexModel": complex_model,
+        "models": [
+            {
+                "routeId": "default",
+                "label": "Default (follow settings)",
+                "provider": provider,
+                "model": complex_model,
+            },
+            {
+                "routeId": f"{provider}/{complex_model}",
+                "label": f"OpenRouter · {complex_model}",
+                "provider": provider,
+                "model": complex_model,
+            },
+        ],
     }
     probe = f"{_provider_path(provider)}/test?saved=true"
     client.post(probe, headers=_AUTH, json={"model": complex_model}).raise_for_status()

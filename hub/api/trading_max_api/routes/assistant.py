@@ -32,6 +32,13 @@ class AssistantConversationMessages(ApiModel):
     messages: list[dict[str, Any]]
 
 
+class AssistantModelOption(ApiModel):
+    route_id: str
+    label: str
+    provider: str
+    model: str
+
+
 class AssistantStatus(ApiModel):
     ready: bool
     quick_ready: bool | None = None
@@ -40,6 +47,7 @@ class AssistantStatus(ApiModel):
     model: str | None = None
     quick_model: str | None = None
     complex_model: str | None = None
+    models: list[AssistantModelOption] = Field(default_factory=list)
 
 
 def _service(request: Request) -> AssistantService:

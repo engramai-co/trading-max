@@ -253,6 +253,8 @@ def test_read_time_normalisation_preserves_sqlite_until_settings_save(
 
         status_resp = client.get("/v1/assistant/status")
         assert status_resp.status_code == 200
+        effective_complex = expected_complex or "gpt-6.2-sol"
+        spec_label = "OpenAI · ChatGPT" if provider == "openai-codex" else "OpenAI"
         assert status_resp.json() == {
             "ready": True,
             "quickReady": True,
@@ -260,7 +262,24 @@ def test_read_time_normalisation_preserves_sqlite_until_settings_save(
             "provider": provider,
             "model": expected_quick,
             "quickModel": expected_quick,
-            "complexModel": expected_complex or "gpt-6.2-sol",
+            "complexModel": effective_complex,
+            "models": [
+                {
+                    "routeId": "default",
+                    "label": "Default (follow settings)",
+                    "provider": provider,
+                    "model": effective_complex,
+                },
+                *[
+                    {
+                        "routeId": f"{provider}/{item}",
+                        "label": f"{spec_label} · {item}",
+                        "provider": provider,
+                        "model": item,
+                    }
+                    for item in ("gpt-6-luna", "gpt-6.2-sol", "gpt-6.2-astra")
+                ],
+            ],
         }
 
         oauth_rejected = client.post(

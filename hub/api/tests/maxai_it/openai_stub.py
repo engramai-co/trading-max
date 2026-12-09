@@ -54,6 +54,7 @@ class StubTextStream:
     send_done: bool = True
     abrupt_close_after: int | None = None
     usage: dict[str, int] | None = None
+    reasoning_content: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,6 +295,8 @@ class LocalOpenAIStub:
             delta: dict[str, Any] = {"content": chunk}
             if idx == 0:
                 delta["role"] = "assistant"
+                if spec.reasoning_content:
+                    delta["reasoning_content"] = spec.reasoning_content
             payload: dict[str, Any] = {
                 "id": completion_id,
                 "object": "chat.completion.chunk",

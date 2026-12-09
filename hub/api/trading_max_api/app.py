@@ -44,13 +44,13 @@ from .agent.background import BriefWriter, completed_publications
 from .agent.deps import AssistantDepsFactory
 from .agent.page_sources import published_page_sources
 from .agent.readings import ReadingService
-from .agent.runtime import build_assistant_agent, run_settings
+from .agent.runtime import ChatRouteCapability, build_assistant_agent, run_settings
 from .agent.service import AssistantService, AssistantUnavailable, BoundModel
 from .agent.store import SqliteConversationStore
 from .agent.tools import build_assistant_toolset
 from .alert_monitor import AlertMonitor, LiveAlertStore
 from .artifacts import ArtifactStore
-from .assistant_settings import ASSISTANT_CONSENT_REVISION
+from .assistant_settings import ASSISTANT_CONSENT_REVISION, connected_assistant_routes
 from .broker_runtime import broker_account_fingerprints_loader, broker_profiles_loader
 from .config import Settings
 from .credentials import (
@@ -72,7 +72,7 @@ from .history_reader import HistoryReader
 from .index_depth import IndexDepth
 from .indices import IndexService
 from .intraday_scheduler import IntradayScheduler
-from .llm_routing import AssistantTier
+from .llm_routing import AssistantTier, ChatRoute, LLMRoute
 from .logging_setup import (
     UNMATCHED_ROUTE,
     configure_logging,
@@ -165,27 +165,42 @@ def create_app(
         stop=shutdown_event,
     )
 
-    async def bind_assistant_model(tier: AssistantTier, *, background: bool = False) -> BoundModel:
+    async def bind_assistant_model(
+        target: AssistantTier | ChatRoute, *, background: bool = False
+    ) -> BoundModel:
+        chat_route = target if isinstance(target, ChatRoute) else None
+        explicit = chat_route is not None and chat_route.route_id is not None
+        tier: AssistantTier = "complex" if chat_route is not None else target
         try:
             connection = await asyncio.to_thread(
                 resolve_assistant_connection,
                 settings,
                 preferences,
                 credentials,
+                chat_route=chat_route,
                 tier=tier,
                 background=background,
                 stop=shutdown_event,
             )
             model = build_model(connection.to_model_connection(), require_finish_reason=True)
-        except ProviderRuntimeError as exc:
-            status = _ASSISTANT_REFUSAL_STATUS.get(exc.code, 409)
+        except (ProviderRuntimeError, ProviderError) as exc:
+            status = (
+                422
+                if explicit and exc.code != "credential_store_unavailable"
+                else _ASSISTANT_REFUSAL_STATUS.get(exc.code, 409)
+            )
             raise AssistantUnavailable(exc.code, status) from None
-        except ProviderError as exc:
-            raise AssistantUnavailable(exc.code, 409) from None
         return BoundModel(
             model,
             run_settings(connection.reasoning),
             connection.cancellation_token,
+            capabilities=()
+            if background
+            else (
+                ChatRouteCapability(
+                    LLMRoute(connection.provider, connection.model), connection.reasoning
+                ),
+            ),
         )
 
     async def assistant_ready() -> dict[str, object]:
@@ -207,8 +222,17 @@ def create_app(
                 "model": None,
                 "quick_model": None,
                 "complex_model": None,
+                "models": [],
             }
-        chat_ready = connection.complex_model is not None
+        default_route = (
+            LLMRoute(connection.provider, connection.complex_model)
+            if connection.complex_model is not None
+            else None
+        )
+        chat_ready = default_route is not None
+        current, integrations = await asyncio.to_thread(
+            lambda: (preferences.get_assistant_preferences(), preferences.list_integrations())
+        )
         return {
             "ready": chat_ready,
             "quick_ready": connection.quick_model is not None,
@@ -217,6 +241,7 @@ def create_app(
             "model": connection.quick_model,
             "quick_model": connection.quick_model,
             "complex_model": connection.complex_model,
+            "models": connected_assistant_routes(current, integrations, default_route),
         }
 
     assistant_database = SqliteDatabase(

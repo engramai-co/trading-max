@@ -2685,6 +2685,17 @@ export interface components {
             /** Validationtoken */
             validationToken: string;
         };
+        /** AssistantModelOption */
+        AssistantModelOption: {
+            /** Label */
+            label: string;
+            /** Model */
+            model: string;
+            /** Provider */
+            provider: string;
+            /** Routeid */
+            routeId: string;
+        };
         /** AssistantModelRegistration */
         AssistantModelRegistration: {
             /** Expectedrevision */
@@ -2786,6 +2797,8 @@ export interface components {
             complexModel?: string | null;
             /** Model */
             model?: string | null;
+            /** Models */
+            models?: components["schemas"]["AssistantModelOption"][];
             /** Provider */
             provider?: string | null;
             /** Quickmodel */

@@ -2308,6 +2308,34 @@
         "title": "AssistantIntegrationRequest",
         "type": "object"
       },
+      "AssistantModelOption": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "routeId": {
+            "title": "Routeid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "routeId",
+          "label",
+          "provider",
+          "model"
+        ],
+        "title": "AssistantModelOption",
+        "type": "object"
+      },
       "AssistantModelRegistration": {
         "additionalProperties": false,
         "properties": {
@@ -2712,6 +2740,13 @@
               }
             ],
             "title": "Model"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/AssistantModelOption"
+            },
+            "title": "Models",
+            "type": "array"
           },
           "provider": {
             "anyOf": [
@@ -32035,7 +32070,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.97.39"
+    "version": "1.97.40"
   },
   "openapi": "3.1.0",
   "paths": {

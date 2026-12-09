@@ -46,6 +46,7 @@ from pydantic_ai.toolsets import AbstractToolset
 from pydantic_ai.usage import RunUsage
 from trading_max.llm import ProviderError
 
+from ..llm_routing import LLMRoute
 from ..provider_runtime import ProviderRuntimeError
 from .deps import ALL_ACCOUNT_SCOPES
 from .tools import RoleToolset
@@ -497,6 +498,67 @@ class CompactContext(AbstractCapability[Any]):
         return response
 
 
+@dataclass
+class ChatRouteCapability(AbstractCapability[Any]):
+    """Strip foreign reasoning outbound and record resolved route metadata per response."""
+
+    route: LLMRoute
+    reasoning: str | None = None
+
+    def _is_foreign(self, msg: _messages.ModelResponse, model: Any) -> bool:
+        target_url = getattr(model, "base_url", None)
+        if (
+            msg.provider_url
+            and isinstance(target_url, str)
+            and msg.provider_url.rstrip("/") != target_url.rstrip("/")
+        ):
+            return True
+        if isinstance(recorded := (msg.metadata or {}).get("provider"), str):
+            return recorded != self.route.provider
+        model_system = getattr(model, "system", None)
+        return bool(model_system and msg.provider_name and msg.provider_name != model_system)
+
+    async def before_model_request(
+        self, ctx: RunContext[Any], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        outbound: list[_messages.ModelMessage] = []
+        changed = False
+        for msg in request_context.messages:
+            if not isinstance(msg, _messages.ModelResponse) or not self._is_foreign(msg, ctx.model):
+                outbound.append(msg)
+                continue
+            changed = True
+            parts = [
+                _messages.TextPart(part.content)
+                if isinstance(part, _messages.TextPart)
+                else _messages.ToolCallPart(
+                    part.tool_name, part.args, tool_call_id=part.tool_call_id
+                )
+                for part in msg.parts
+                if isinstance(part, (_messages.TextPart, _messages.ToolCallPart))
+            ]
+            if parts:
+                outbound.append(_messages.ModelResponse(parts=parts))
+        return replace(request_context, messages=outbound) if changed else request_context
+
+    async def after_model_request(
+        self,
+        ctx: RunContext[Any],
+        *,
+        request_context: ModelRequestContext,
+        response: _messages.ModelResponse,
+    ) -> _messages.ModelResponse:
+        del ctx, request_context
+        metadata = {
+            **(response.metadata or {}),
+            "provider": self.route.provider,
+            "model": response.model_name or self.route.model,
+            "routeId": self.route.route_id,
+            "reasoning": self.reasoning,
+        }
+        return replace(response, metadata=metadata)
+
+
 def build_assistant_agent(toolsets: Sequence[AbstractToolset]) -> Agent:
     """One agent instance serves every run; the model and data are bound per run.
 
@@ -662,6 +724,7 @@ __all__ = [
     "TURN_HARD_TOKENS",
     "TURN_SOFT_TOKENS",
     "USAGE_LIMITS",
+    "ChatRouteCapability",
     "CompactContext",
     "FirstModelEventTimedOut",
     "TrimOlderToolResults",
