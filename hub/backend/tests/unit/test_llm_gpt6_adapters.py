@@ -876,3 +876,12 @@ def test_llm_init_has_single_unoverwritten_all_declaration() -> None:
         "build_model",
         "check_connection",
     }
+
+
+@pytest.mark.parametrize("provider", ["openrouter", "deepseek"])
+def test_only_callers_that_ask_require_a_chat_stream_finish_reason(provider: str) -> None:
+    connection = _connection(provider, "synthetic-model")
+    default = build_model(connection)
+    strict = build_model(connection, require_finish_reason=True)
+    assert not default.profile.get("openai_chat_streaming_requires_finish_reason", False)
+    assert strict.profile["openai_chat_streaming_requires_finish_reason"] is True
