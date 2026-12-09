@@ -355,7 +355,7 @@ def _make_model(
     make_client: Callable[[], httpx2.AsyncClient],
     *,
     timeout_s: float,
-    require_finish_reason: bool,
+    require_finish_reason: bool = False,
 ) -> Model:
     client = make_client()
     name = connection.provider
