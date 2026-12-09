@@ -35,6 +35,7 @@ from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, ErrorChunk
 from pydantic_ai.usage import RunUsage
 from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
+from starlette.types import Receive, Scope, Send
 from trading_max.infrastructure import ArtifactIntegrityError, SnapshotIntegrityError
 from trading_max.reference.indices import IndexScope
 
@@ -164,6 +165,21 @@ class _SanitizedEventStream(VercelAIEventStream):
     async def handle_tool_availability_delta(self, event: Any) -> AsyncIterator[BaseChunk]:
         if False:
             yield
+
+    async def encode_stream(self, stream: AsyncIterator[BaseChunk]) -> AsyncIterator[str]:
+        try:
+            async for event in stream:
+                yield self.encode_event(event)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await _aclose(stream)
+
+    def streaming_response(self, stream: AsyncIterator[BaseChunk]) -> StreamingResponse:
+        return _ClosingStreamingResponse(
+            self.encode_stream(stream),
+            headers=self.response_headers,
+            media_type=self.content_type,
+        )
 
     async def on_error(self, error: Exception) -> AsyncIterator[BaseChunk]:
         code = error_code(error)
@@ -374,23 +390,60 @@ def _context(body: dict[str, Any], request: Request) -> ChatContext:
         raise HTTPException(status_code=422, detail={"code": "assistant_context_invalid"}) from None
 
 
-async def _closing(
-    stream: AsyncIterable[Any], model: Model, release: Callable[[], None]
-) -> AsyncIterator[Any]:
-    """Close the run's stream and the model's HTTP client however the response ends."""
+async def _aclose(stream: Any) -> None:
+    """Close an async iterator or generator when it exposes ``aclose``."""
+    aclose = getattr(stream, "aclose", None)
+    if aclose is not None:
+        await aclose()
 
-    try:
-        async for chunk in stream:
-            yield chunk
-    finally:
+
+class _ClosingStreamingResponse(StreamingResponse):
+    """Shield and close ``body_iterator`` even when downstream ASGI send cancels."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await _aclose(self.body_iterator)
+
+
+class _ClosingStream:
+    """Close the run's stream, model client and active slot however the response ends."""
+
+    def __init__(
+        self,
+        stream: AsyncIterable[Any],
+        model: Model,
+        release: Callable[[], None],
+    ) -> None:
+        self._iterator = aiter(stream)
+        self._model = model
+        self._release = release
+        self._closed = False
+
+    def __aiter__(self) -> _ClosingStream:
+        return self
+
+    async def __anext__(self) -> Any:
+        try:
+            return await anext(self._iterator)
+        except BaseException:
+            await self.aclose()
+            raise
+
+    async def aclose(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
         try:
             with anyio.CancelScope(shield=True):
-                aclose = getattr(stream, "aclose", None)
-                if aclose is not None:
-                    await aclose()
-                await model.__aexit__(None, None, None)
+                try:
+                    await _aclose(self._iterator)
+                finally:
+                    await self._model.__aexit__(None, None, None)
         finally:
-            release()
+            self._release()
 
 
 def _log_run(status: str, started: float, model: Model, usage: RunUsage | None = None):
@@ -709,7 +762,7 @@ class AssistantService:
         if isinstance(response, StreamingResponse):
             if snapshot_id:
                 response.headers["X-Assistant-Snapshot-Id"] = snapshot_id
-            response.body_iterator = _closing(
+            response.body_iterator = _ClosingStream(
                 response.body_iterator,
                 model,
                 lambda: self.release(conversation_id),
