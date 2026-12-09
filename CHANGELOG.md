@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.37] - 2026-12-09
+
+### Fixed
+
+- A MaxAI reply from an OpenAI-compatible model that stops streaming without saying it finished is now reported as a provider error and is not saved as a complete answer. Research synthesis and the connection check keep their previous behaviour.
+
 ## [1.97.36] - 2026-12-09
 
 ### Changed
