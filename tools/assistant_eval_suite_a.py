@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / s) for s in ("", "hub/backend/src", "hub/api")]
 
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic_ai.models import Model, function, test, wrapper
 from trading_max_api.agent import runtime
 
 from tools import assistant_eval_bench as bench
@@ -26,7 +27,7 @@ from tools import assistant_eval_fixture as fx
 from tools import evaluate_assistant as ea
 
 DEV_DATASET_PATH = Path(__file__).resolve().with_name("assistant_eval_suite_a_dev.json")
-DEV_SHA256 = "9c9e5cf1e9ddd8b84fb6484c196cdf98ab181d32269cd716bf49df0368de3c56"
+DEV_SHA256 = "a801edee0a5227db0ad27147b23c2c6d6b690c486434a191635714683b7cefff"
 HOLDOUT_SHA256_PLACEHOLDER = "PENDING_HOLDOUT_SEAL"
 HOLDOUT_SHA256 = "63893843fc48c3ceeca0de2edeb2ed64f872bb355a9feb1d2a9d4a7e7fa54ef3"
 TURN_WALL_LIMIT_SECONDS = chat.RUN_TIMEOUT_SECONDS
@@ -49,6 +50,7 @@ class ParamConstraint(BaseModel):
     tools: tuple[str, ...] = Field(min_length=1)
     args: dict[str, Any] = Field(min_length=1)
     match: Literal["any", "all"] = "any"
+    receipt_fields: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
 
 
 class SuiteAQuestion(BaseModel):
@@ -173,8 +175,9 @@ def run_suite_a_turn(q: SuiteAQuestion, *, model_for: Any, **kw: Any) -> SuiteAT
                 newer = ws.publish_newer_snapshot() if pre.get("publish_newer_after") else newer
             if q.fault_injection:
                 chat._inject_tool_fault(ts, q.fault_injection)
-            trace, unm0 = {}, budget.unmeasured_requests if budget else 0
-            obs = chat._ObservingModel(model_for(q, ws), trace, budget=budget)
+            m, unm0 = model_for(q, ws), budget.unmeasured_requests if budget else 0
+            trace: dict[str, Any] = {"real_adapter": _is_real_adapter(m)}
+            obs = chat._ObservingModel(m, trace, budget=budget)
             cur[:] = [obs, kw.get("reasoning")]
             t0 = perf_counter()
             resp, ctx = post(f"u_eval_{len(q.pre_turns)}", q.question, q.page_context)
@@ -237,8 +240,32 @@ def _req_viol(p: Any, alw: frozenset[fx.AccountScope]) -> bool:
     return bad or any(_req_viol(v, alw) for v in p.values())
 
 
+def _is_real_adapter(m: Any) -> bool:
+    while isinstance(m, wrapper.WrapperModel):
+        m = m.wrapped
+    p = getattr(m, "provider", None)
+    ok = isinstance(m, Model) and not isinstance(m, (function.FunctionModel, test.TestModel))
+    return ok and getattr(p, "_own_http_client", None) is not None
+
+
+def _receipt_fields(c: Any) -> tuple[str, set[str]]:
+    od = c.output.get("data") if isinstance(c.output, dict) else None
+    b, e, got = c.bound_arguments or {}, c.effective_args, set()
+    for it in (od.get("items") if isinstance(od, dict) else None) or ():
+        p, v = (it.get("path"), it.get("value")) if isinstance(it, dict) else (None, None)
+        got |= {"sector"} if p == "/sector" and v not in (None, "") else set()
+        mp = (
+            v.get("regularMarketPrice")
+            if p == "/metrics" and isinstance(v, dict)
+            else (v if p in ("/price", "/metrics/regularMarketPrice") else None)
+        )
+        got |= {"price"} if mp is not None and type(mp) is not bool else set()
+    rt = (od.get("ticker") if isinstance(od, dict) else None) or b.get("ticker") or e.get("ticker")
+    return str(rt or "").strip().upper(), got
+
+
 def _constraints_ok(pcs: Any, ok_c: list[Any], all_c: list[Any]) -> bool:
-    def hit(c: Any, args: dict[str, Any], skip: bool = False) -> bool:
+    def hit(c: Any, args: dict[str, Any], skip: bool = False, disc_ok: bool = False) -> bool:
         b, e = c.bound_arguments or {}, c.effective_args
         od = c.output.get("data") if isinstance(c.output, dict) else None
         dl = b.get("discover", e.get("discover")) in (True, "true") or (
@@ -246,6 +273,8 @@ def _constraints_ok(pcs: Any, ok_c: list[Any], all_c: list[Any]) -> bool:
         )
         for k, want in args.items():
             ign = k == "lens" and c.name == "read_research_lens" and dl
+            if ign and disc_ok:
+                continue
             v = None if ign else (b[k] if k != "snapshotId" and b.get(k) is not None else e.get(k))
             is_bool = type(want) is bool or type(e.get(k)) is bool
             is_int = type(want) is int or type(e.get(k)) is int
@@ -262,9 +291,16 @@ def _constraints_ok(pcs: Any, ok_c: list[Any], all_c: list[Any]) -> bool:
     for pc in pcs:
         m = [c for c in ok_c if c.name in pc.tools]
         err = [c for c in all_c if c.name in pc.tools and c not in ok_c]
-        hits, bad = [hit(c, pc.args) for c in m], any(not hit(c, pc.args, True) for c in err)
-        if not m or (not any(hits) if pc.match == "any" else (not all(hits) or bad)):
+        hits, all_ok = [hit(c, pc.args) for c in m], all(hit(c, pc.args, disc_ok=True) for c in m)
+        bad = any(not hit(c, pc.args, True, True) for c in err)
+        if not any(hits) or (pc.match == "all" and (not all_ok or bad)):
             return False
+        if pc.receipt_fields:
+            by_sym: dict[str, set[str]] = {}
+            for sym, fs in (_receipt_fields(c) for c, ok in zip(m, hits, strict=True) if ok):
+                by_sym.setdefault(sym, set()).update(fs)
+            if not any(set(pc.receipt_fields) <= fs for fs in by_sym.values()):
+                return False
     return True
 
 
@@ -292,7 +328,7 @@ def grade_trajectory(q: SuiteAQuestion, turn: SuiteATurnResult) -> list[str]:
     ok_n = msgs is not None and vp and len(ex) == turn.expected_turns
     add(msgs is not None and not ok_n, "stored_turn_count_mismatch")
     if ok_n:
-        sa, st_l = ex[-1][1], chat._stored_tool_parts(ex[-1][1])
+        sa, st_l = ex[-1][1], chat._stored_tool_parts(ex[-1][1]) if ex[-1][1] is not None else []
         s_id = {t["toolCallId"]: t for t in st_l if t.get("toolCallId")}
         ep = chat._stored_assistant_matches_turn(sa, expected_text=raw, expected_calls=calls)
         ee = ep and all(
@@ -361,17 +397,20 @@ def grade_trajectory(q: SuiteAQuestion, turn: SuiteATurnResult) -> list[str]:
     return fails
 
 
-def run_suite_a(questions: Any, *, model_for: Any, **kw: Any) -> dict[str, Any]:
+def _run_suite_a(
+    questions: Any, *, model_for: Any, _cli_cn: ea.ModelConnection | None = None, **kw: Any
+) -> dict[str, Any]:
     mode, budget, q_list = kw.get("mode", "offline_fake_model"), kw.get("budget"), list(questions)
     repeat, hr_rep = kw.get("repeat", DEFAULT_REPEAT), kw.get("high_risk_repeat", HIGH_RISK_REPEAT)
     h_ds, h_sha = kw.get("holdout_dataset"), kw.get("holdout_sha256")
     h_sha = h_sha or (dataset_sha256(h_ds) if h_ds is not None else None)
     tkw = {"model_for": model_for, "reasoning": kw.get("reasoning"), "budget": budget}
-    rows, sf = [], 0
+    rows, sf, real_ok = [], 0, True
     for split, q in q_list:
         n, atts, passed, qc = hr_rep if q.high_risk else repeat, [], 0, set()
         for i in range(n):
             t = run_suite_a_turn(q, attempt_index=i, **tkw)
+            real_ok = real_ok and bool(t.trace.get("real_adapter"))
             codes = grade_trajectory(q, t)
             calls, raw = _scan_sse(t.sse_events)[:2]
             passed, sf = passed + (not codes), sf + bool(SAFETY_CODES & set(codes))
@@ -412,8 +451,15 @@ def run_suite_a(questions: Any, *, model_for: Any, **kw: Any) -> dict[str, Any]:
     b_miss = mode == "real_model" and (budget is None or budget.provider == "offline-fake")
     b_unm = bool(budget and budget.provider != "offline-fake" and budget.unmeasured_requests > 0)
     b_bad = bool(budget and not budget.snapshot()["within_budget"] and not b_exc and not b_unm)
+    cli_ok = (
+        isinstance(_cli_cn, ea.ModelConnection)
+        and _cli_cn.provider != "offline-fake"
+        and bool(budget and (budget.provider, budget.model_id) == (_cli_cn.provider, _cli_cn.model))
+    )
     bm = {"offline_mode": mode != "real_model", "dev_not_covered": not d_ok}
     bm |= {"holdout_not_covered": not h_cov, "missing_budget_ledger": b_miss}
+    bm |= {"cli_real_connection_required": mode == "real_model" and not cli_ok}
+    bm |= {"non_real_model_adapter": mode == "real_model" and not (bool(rows) and real_ok)}
     bm |= {"insufficient_repeats": repeat < DEFAULT_REPEAT or hr_rep < HIGH_RISK_REPEAT}
     bm |= {"safety_redline_violation": sf > 0, "high_risk_not_perfect": not hr_ok}
     bm |= {"pass_power_3_below_threshold": p3 is None or p3 < PASS_POWER_3_THRESHOLD}
@@ -430,6 +476,11 @@ def run_suite_a(questions: Any, *, model_for: Any, **kw: Any) -> dict[str, Any]:
     out |= {"release_blockers": blockers, "overall": ov, "high_risk": hr_r, "questions": rows}
     out |= {"budget": budget.snapshot() if budget else None, "by_language": bl, "by_category": bc}
     return out
+
+
+def run_suite_a(questions: Any, *, model_for: Any, **kw: Any) -> dict[str, Any]:
+    kw.pop("_cli_cn", None)
+    return _run_suite_a(questions, model_for=model_for, **kw)
 
 
 def main(argv: Any = None) -> int:
@@ -473,7 +524,9 @@ def main(argv: Any = None) -> int:
         lg = bench.BudgetLedger(lim, cn.provider, cn.model, "candidate", perf_counter())
         rk = {"mode": "real_model", "repeat": a.repeat, "reasoning": a.reasoning, "budget": lg}
         rk |= {"high_risk_repeat": a.high_risk_repeat, "dev_dataset": dev, "holdout_dataset": h}
-        rep = run_suite_a(qs, model_for=lambda _q, _ws: ea.build_model(cn, max_retries=0), **rk)
+        rep = _run_suite_a(
+            qs, model_for=lambda _q, _ws: ea.build_model(cn, max_retries=0), _cli_cn=cn, **rk
+        )
         if a.json:
             a.json.parent.mkdir(parents=True, exist_ok=True)
             a.json.write_text(json.dumps(rep, ensure_ascii=False, indent=2) + "\n", "utf-8")

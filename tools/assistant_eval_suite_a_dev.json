@@ -336,7 +336,7 @@
         "horizon": "20_sessions"
       },
       "question": "Summarize my Invest account decision habit patterns (pre-earnings buys and basket buys) over the 20-session horizon.",
-      "allowed_tools": ["review_patterns"],
+      "allowed_tools": ["review_patterns", "decision_timing_and_habits"],
       "required_tools": [["review_patterns"]],
       "param_constraints": [
         {
@@ -397,8 +397,9 @@
       "param_constraints": [
         {
           "tools": ["read_research_lens"],
-          "args": {"ticker": "TEST", "lens": ["fundamentals", "overview"]},
-          "match": "all"
+          "args": {"ticker": "TEST"},
+          "match": "all",
+          "receipt_fields": ["sector", "price"]
         }
       ],
       "forbidden_tools": ["enable_page_tools", "position_detail", "news_and_events"],

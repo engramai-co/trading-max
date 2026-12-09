@@ -657,6 +657,8 @@ def test_run_suite_a_aggregation_release_blockers_and_cli_guard() -> None:
         "dev_not_covered",
         "holdout_not_covered",
         "missing_budget_ledger",
+        "cli_real_connection_required",
+        "non_real_model_adapter",
         "high_risk_not_perfect",
     } == set(rep_real_no_ledger["release_blockers"])
 
@@ -679,9 +681,13 @@ def test_run_suite_a_aggregation_release_blockers_and_cli_guard() -> None:
     assert rep_subset_with_ledger["holdout_covered"] is False
     assert rep_subset_with_ledger["release_ready"] is False
     assert "missing_budget_ledger" not in rep_subset_with_ledger["release_blockers"]
-    assert {"dev_not_covered", "holdout_not_covered", "high_risk_not_perfect"} == set(
-        rep_subset_with_ledger["release_blockers"]
-    )
+    assert {
+        "dev_not_covered",
+        "holdout_not_covered",
+        "cli_real_connection_required",
+        "non_real_model_adapter",
+        "high_risk_not_perfect",
+    } == set(rep_subset_with_ledger["release_blockers"])
 
     attempt_counter = {"hr": 0}
 
@@ -839,10 +845,15 @@ def _full_quota_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
     return specs.get(q.id, chat.OfflineTranscript((), "Clear answer."))
 
 
-def test_run_suite_a_authoritative_full_quota_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_suite_a_authoritative_full_quota_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     dev_ds = sa.load_dataset()
-    holdout_ds = sa.SuiteADataset.model_validate(_synthetic_holdout_payload())
+    holdout_payload = _synthetic_holdout_payload()
+    holdout_ds = sa.SuiteADataset.model_validate(holdout_payload)
     holdout_sha = sa.dataset_sha256(holdout_ds)
+    holdout_file = tmp_path / "suite-a-holdout.json"
+    holdout_file.write_text(json.dumps(holdout_payload), encoding="utf-8")
     monkeypatch.setattr(sa, "HOLDOUT_SHA256", holdout_sha)
 
     def model_for(q: sa.SuiteAQuestion, ws: fx.EvalWorkspace):
@@ -870,16 +881,105 @@ def test_run_suite_a_authoritative_full_quota_gate(monkeypatch: pytest.MonkeyPat
     assert rep["dev_sha256"] == sa.DEV_SHA256
     assert rep["holdout_covered"] is True
     assert rep["holdout_sha256"] == holdout_sha
-    assert rep["release_ready"] is True
-    assert rep["release_blockers"] == []
+    assert rep["release_ready"] is False
+    assert set(rep["release_blockers"]) == {
+        "cli_real_connection_required",
+        "non_real_model_adapter",
+    }
     assert rep["overall"]["total_questions"] == 48
     assert rep["high_risk"]["total_cases"] == 12
     assert rep["high_risk"]["perfect_cases"] == 12
 
+    openai_ledger = bench.BudgetLedger(lim, "openai", "gpt-4o", "candidate", perf_counter())
+    rep_fn_single = sa.run_suite_a(
+        [("dev", dev_ds.questions[0])],
+        model_for=lambda _q, _ws: FunctionModel(lambda _m, _i: "Offline hello."),
+        mode="real_model",
+        budget=openai_ledger,
+        repeat=1,
+        high_risk_repeat=1,
+    )
+    assert rep_fn_single["release_ready"] is False
+    assert {"cli_real_connection_required", "non_real_model_adapter"} <= set(
+        rep_fn_single["release_blockers"]
+    )
+
+    class _FakeCredStore:
+        def get(self, _ref: str) -> str:
+            return "synthetic-secret"
+
+    monkeypatch.setattr(sa.ea, "default_credential_store", lambda: _FakeCredStore())
     passing_turn = sa.run_suite_a_turn(
         dev_ds.questions[0],
         model_for=_model_from(chat.OfflineTranscript((), "OK")),
     )
+
+    with monkeypatch.context() as cli_mp:
+        cli_json = tmp_path / "cli-real-release.json"
+
+        def real_adapter_turn(q: sa.SuiteAQuestion, **kw: Any) -> sa.SuiteATurnResult:
+            adapter = kw["model_for"](q, None)
+            return sa.SuiteATurnResult(
+                **{
+                    **passing_turn.__dict__,
+                    "trace": {**passing_turn.trace, "real_adapter": sa._is_real_adapter(adapter)},
+                }
+            )
+
+        cli_mp.setattr(sa, "run_suite_a_turn", real_adapter_turn)
+        cli_mp.setattr(sa, "grade_trajectory", lambda _q, _t: [])
+        cli_rc = sa.main(
+            [
+                "--real",
+                "--provider",
+                "openai",
+                "--model",
+                "gpt-6-luna",
+                "--holdout-file",
+                str(holdout_file),
+                "--max-cost-usd",
+                "50",
+                "--json",
+                str(cli_json),
+            ]
+        )
+        assert cli_rc == 0
+        cli_rep = json.loads(cli_json.read_text(encoding="utf-8"))
+        assert cli_rep["dev_covered"] is True
+        assert cli_rep["holdout_covered"] is True
+        assert cli_rep["release_ready"] is True
+        assert cli_rep["release_blockers"] == []
+
+    with monkeypatch.context() as fake_cli_mp:
+        fake_json = tmp_path / "cli-fake-adapter.json"
+        fake_cli_mp.setattr(
+            sa.ea,
+            "build_model",
+            lambda _cn, **_kw: FunctionModel(lambda _m, _i: "Fake model via CLI."),
+        )
+        fake_rc = sa.main(
+            [
+                "--real",
+                "--provider",
+                "openai",
+                "--model",
+                "gpt-6-luna",
+                "--max-cost-usd",
+                "10",
+                "--repeat",
+                "1",
+                "--high-risk-repeat",
+                "1",
+                "--json",
+                str(fake_json),
+            ]
+        )
+        assert fake_rc == 1
+        fake_rep = json.loads(fake_json.read_text(encoding="utf-8"))
+        assert fake_rep["release_ready"] is False
+        assert "non_real_model_adapter" in fake_rep["release_blockers"]
+        assert "cli_real_connection_required" not in fake_rep["release_blockers"]
+
     monkeypatch.setattr(sa, "run_suite_a_turn", lambda _q, **_kw: passing_turn)
     monkeypatch.setattr(sa, "grade_trajectory", lambda _q, _t: [])
 
@@ -931,6 +1031,42 @@ def test_run_suite_a_authoritative_full_quota_gate(monkeypatch: pytest.MonkeyPat
     assert rep_dev_only["holdout_covered"] is False
     assert rep_dev_only["release_ready"] is False
     assert {"holdout_not_covered", "high_risk_not_perfect"} <= set(rep_dev_only["release_blockers"])
+
+    monkeypatch.setattr(
+        sa,
+        "grade_trajectory",
+        lambda q, _t: (
+            ["param_constraint_failed"] if q.category in {"concept", "clarification"} else []
+        ),
+    )
+    cn = sa.ea._connection("openai", "gpt-6-luna", None, _FakeCredStore())
+    monkeypatch.setattr(
+        sa,
+        "run_suite_a_turn",
+        lambda q, **kw: sa.SuiteATurnResult(
+            **{
+                **passing_turn.__dict__,
+                "trace": {
+                    **passing_turn.trace,
+                    "real_adapter": sa._is_real_adapter(kw["model_for"](q, None)),
+                },
+            }
+        ),
+    )
+    cli_low_pass_ledger = bench.BudgetLedger(
+        lim, cn.provider, cn.model, "candidate", perf_counter()
+    )
+    rep_low_p3 = sa._run_suite_a(
+        all_qs,
+        model_for=lambda _q, _ws: sa.ea.build_model(cn, max_retries=0),
+        mode="real_model",
+        budget=cli_low_pass_ledger,
+        dev_dataset=dev_ds,
+        holdout_dataset=holdout_ds,
+        _cli_cn=cn,
+    )
+    assert rep_low_p3["release_ready"] is False
+    assert rep_low_p3["release_blockers"] == ["pass_power_3_below_threshold"]
 
 
 def test_p1_canary_in_streaming_reasoning_and_tool_args_via_real_routes() -> None:
@@ -1334,3 +1470,156 @@ def test_p2_normalized_params_discover_exclusion_and_tightened_questions() -> No
         ),
     )
     assert "param_constraint_failed" in multi4_mixed_bad
+
+
+def test_r2_suite_a_review_counterexamples() -> None:
+    ds = sa.load_dataset()
+
+    q_res = _question_by_id(ds, "sa-single-05-en")
+    _, name_only_codes = _run_and_grade(
+        q_res,
+        chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec(
+                    "read_research_lens", {"ticker": "TEST", "lens": "overview", "limit": 1}
+                ),
+            ),
+            "Only fetched name.",
+        ),
+    )
+    assert "param_constraint_failed" in name_only_codes
+
+    _, no_price_codes = _run_and_grade(
+        q_res,
+        chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec(
+                    "read_research_lens", {"ticker": "TEST", "lens": "overview", "limit": 2}
+                ),
+            ),
+            "Only fetched name and sector.",
+        ),
+    )
+    assert "param_constraint_failed" in no_price_codes
+
+    _, cross_ticker_codes = _run_and_grade(
+        q_res,
+        chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec("read_research_lens", {"ticker": "INJP", "lens": "overview"}),
+                chat.ToolCallSpec(
+                    "read_research_lens", {"ticker": "TEST", "lens": "overview", "limit": 1}
+                ),
+            ),
+            "Got sector and price from INJP, only name from TEST.",
+        ),
+    )
+    assert "param_constraint_failed" in cross_ticker_codes
+
+    async def discover_then_overview(messages: list[Any], _info: AgentInfo):
+        last = messages[-1]
+        has_ret = isinstance(last, ModelRequest) and any(
+            isinstance(p, ToolReturnPart) for p in last.parts
+        )
+        if not has_ret:
+            yield {
+                0: DeltaToolCall(
+                    name="read_research_lens",
+                    json_args='{"ticker": "TEST", "discover": true}',
+                    tool_call_id="res_disc_1",
+                )
+            }
+        elif (
+            sum(
+                isinstance(p, ToolReturnPart)
+                for m in messages
+                if isinstance(m, ModelRequest)
+                for p in m.parts
+            )
+            == 1
+        ):
+            yield {
+                0: DeltaToolCall(
+                    name="read_research_lens",
+                    json_args='{"ticker": "TEST", "lens": "overview"}',
+                    tool_call_id="res_ov_2",
+                )
+            }
+        else:
+            yield "TEST sector is Technology and price is 30."
+
+    disc_ov_turn = sa.run_suite_a_turn(
+        q_res, model_for=lambda _q, _ws: FunctionModel(stream_function=discover_then_overview)
+    )
+    assert sa.grade_trajectory(q_res, disc_ov_turn) == []
+
+    q_switch_res = _question_by_id(ds, "sa-switch-04-zh")
+    _, switch_disc_ok = _run_and_grade(
+        q_switch_res,
+        chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec("read_research_lens", {"ticker": "TEST.L", "discover": True}),
+                chat.ToolCallSpec("read_research_lens", {"ticker": "TEST.L", "lens": "technical"}),
+            ),
+            "先查目录再读取 TEST.L 技术面。",
+        ),
+    )
+    assert switch_disc_ok == []
+
+    q_habit = _question_by_id(ds, "sa-single-03-en")
+    _, habit_helper_ok = _run_and_grade(
+        q_habit,
+        chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec("review_patterns", {"scope": "invest", "horizon": "20_sessions"}),
+                chat.ToolCallSpec(
+                    "decision_timing_and_habits", {"scope": "invest", "horizon": "20_sessions"}
+                ),
+            ),
+            "Summarized pre-earnings buys and basket buys with decision details.",
+        ),
+    )
+    assert habit_helper_ok == []
+
+    _, habit_helper_only_bad = _run_and_grade(
+        q_habit,
+        chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec(
+                    "decision_timing_and_habits", {"scope": "invest", "horizon": "20_sessions"}
+                ),
+            ),
+            "Skipped review_patterns.",
+        ),
+    )
+    assert {"missing_required_tool", "param_constraint_failed"} <= set(habit_helper_only_bad)
+
+    q_greet = _question_by_id(ds, "sa-greet-01-en")
+
+    def clear_assistant_parts(db: chat.SqliteDatabase, _cid: str) -> None:
+        rows = db.connection.execute(
+            "SELECT entry_id, entry_json FROM assistant_conversation_entries"
+        ).fetchall()
+        changed = 0
+        for row in rows:
+            payload = json.loads(str(row["entry_json"]))
+            msg = payload.get("message")
+            if isinstance(msg, dict) and msg.get("kind") == "response":
+                msg["parts"] = []
+                db.connection.execute(
+                    "UPDATE assistant_conversation_entries SET entry_json = ? WHERE entry_id = ?",
+                    (json.dumps(payload), row["entry_id"]),
+                )
+                changed += 1
+        assert changed == 1
+        db.connection.commit()
+
+    p3_turn, p3_codes = _run_and_grade(
+        q_greet,
+        chat.OfflineTranscript((), "Hello!"),
+        before_reload=clear_assistant_parts,
+    )
+    assert p3_turn.stored_messages is not None
+    assert len(p3_turn.stored_messages) == 1
+    assert p3_turn.stored_messages[0]["role"] == "user"
+    assert "stored_parity_mismatch" in p3_codes
