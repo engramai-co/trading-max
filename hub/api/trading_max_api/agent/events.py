@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from exchange_calendars.errors import CalendarError
 from pydantic import AfterValidator, Field, StringConstraints, model_validator
+from pydantic_core import PydanticCustomError
 from trading_max.infrastructure.artifacts import ArtifactIntegrityError
 from trading_max.infrastructure.snapshots import SnapshotIntegrityError
 from trading_max.research.assistant_projection import canonical_article_references
@@ -79,7 +80,9 @@ class EventArgs(Scoped, Paged):
         if self.start <= date.min.isoformat() or self.end >= date.max.isoformat():
             raise ValueError("Dates are outside the supported calendar range.")
         if not 0 <= days <= 365:
-            raise ValueError("Choose an ordered window of at most 366 calendar days.")
+            raise PydanticCustomError(
+                "calendar_window_bounds", "Choose an ordered window of at most 366 calendar days."
+            )
         return self
 
 

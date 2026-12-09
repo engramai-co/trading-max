@@ -665,7 +665,27 @@ def test_newly_written_sqlite_json_matches_2_68_contract_for_approval_and_tool_c
 
     actual_multi_sqlite = _dump_sqlite(multi_db)
     _assert_1_97_2_json_contract(actual_multi_sqlite)
-    expected_multi_sqlite = _HISTORY_FIXTURE["cases"]["multi_turn_tool_and_retry"]["sqlite"]
+    expected_multi_sqlite = json.loads(
+        json.dumps(_HISTORY_FIXTURE["cases"]["multi_turn_tool_and_retry"]["sqlite"])
+    )
+    sanitized_retry = json.dumps(
+        {
+            "error_code": "tool_invalid_arguments",
+            "retryable": True,
+            "next_action": "correct_arguments",
+            "missing": ["text"],
+            "unsupported": ["unknown_field"],
+        },
+        separators=(",", ":"),
+    )
+    for row in expected_multi_sqlite["entries"]:
+        entry = json.loads(row["entry_json"])
+        for part in entry["message"].get("parts", []):
+            if part.get("tool_call_id") == "call_bad_1" and part.get("outcome") == "retried":
+                part["content"] = sanitized_retry
+                part["retry"]["cause"] = "model_retry"
+                part.pop("content_file_digests", None)
+        row["entry_json"] = json.dumps(entry)
     assert _normalize_persisted_sqlite(actual_multi_sqlite) == _normalize_persisted_sqlite(
         expected_multi_sqlite
     )
@@ -858,8 +878,24 @@ def test_sse_tool_continuation_and_retry_match_2_68_baseline(tmp_path):
     )
     exp2 = _SSE_FIXTURE["cases"]["tool_retry_recovery"]
     chunks2 = _parse_sse(res2.text)
+    sanitized_error = json.dumps(
+        {
+            "error_code": "tool_invalid_arguments",
+            "retryable": True,
+            "next_action": "correct_arguments",
+            "missing": ["text"],
+            "unsupported": ["unknown_field"],
+        },
+        separators=(",", ":"),
+    )
+    expected_chunks2 = [
+        {**chunk, "errorText": sanitized_error}
+        if chunk.get("type") == "tool-input-error" and chunk.get("toolCallId") == "call_bad"
+        else chunk
+        for chunk in exp2["normalized_chunks"]
+    ]
     assert [c["type"] for c in chunks2] == exp2["chunk_types"]
-    assert _normalize_sse(chunks2) == exp2["normalized_chunks"]
+    assert _normalize_sse(chunks2) == expected_chunks2
     assert (len(TestClient(app2).get("/v1/assistant/conversations").json()) == 1) is exp2["saved"]
 
 
@@ -1124,8 +1160,27 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
         ),
     )
     exp_trunc_tool = _SSE_FIXTURE["cases"]["broken_stream_truncated_tool_call_openai"]
+    sanitized_json_error = json.dumps(
+        {
+            "error_code": "tool_invalid_arguments",
+            "retryable": True,
+            "next_action": "correct_arguments",
+            "invalid": ["arguments"],
+        },
+        separators=(",", ":"),
+    )
+    expected_trunc_chunks = [
+        {**chunk, "errorText": sanitized_json_error}
+        if (
+            chunk.get("type") == "tool-input-error"
+            and chunk.get("toolCallId") == "call_cut"
+            and "json_invalid" in str(chunk.get("errorText", ""))
+        )
+        else chunk
+        for chunk in exp_trunc_tool["normalized_chunks"]
+    ]
     assert [c["type"] for c in chunks] == exp_trunc_tool["chunk_types"]
-    assert _normalize_sse(chunks) == exp_trunc_tool["normalized_chunks"]
+    assert _normalize_sse(chunks) == expected_trunc_chunks
     assert saved is False
 
     for case_key, provider, model_name in (

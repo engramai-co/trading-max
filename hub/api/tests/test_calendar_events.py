@@ -885,3 +885,77 @@ def test_current_scheduled_publication_reserves_space_for_a_ratings_only_lens(tm
     }
     response = client.post("/v1/assistant/roles/earnings-brief/reading", json=query)
     assert json.loads(response.text)["type"] == "result"
+
+
+@pytest.mark.parametrize("tool_name", ["upcoming_events", "news_and_events"])
+def test_calendar_window_validator_reports_start_end_and_fixed_rule_for_both_tools(
+    tmp_path, tool_name
+):
+    import asyncio
+    import json
+
+    from pydantic import ValidationError
+    from pydantic_ai.messages import (
+        ModelResponse,
+        RetryPromptPart,
+        TextPart,
+        ToolCallPart,
+        ToolReturnPart,
+    )
+    from pydantic_ai.models.function import FunctionModel
+    from pydantic_ai.settings import ModelSettings
+    from trading_max_api.agent import tools as agent_tools
+    from trading_max_api.agent.runtime import build_assistant_agent
+
+    with pytest.raises(ValidationError) as exc_info:
+        events.EventArgs(scope="invest", start="2023-01-01", end="2026-01-01")
+    assert exc_info.value.errors()[0]["type"] == "calendar_window_bounds"
+
+    store = ArtifactStore(tmp_path)
+    publish(store)
+    deps = AssistantDepsFactory(store).for_run("overview")
+    seen_parts: list[object] = []
+    step = {"count": 0}
+
+    def scripted(messages, _info):
+        step["count"] += 1
+        if step["count"] == 1:
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        tool_name,
+                        {"scope": "invest", "start": "2023-01-01", "end": "2026-01-01"},
+                        tool_call_id="call_cal_bounds",
+                    )
+                ]
+            )
+        seen_parts.extend(messages[-1].parts)
+        return ModelResponse(parts=[TextPart("Adjusted calendar range.")])
+
+    agent = build_assistant_agent([agent_tools.build_assistant_toolset()])
+    result = asyncio.run(
+        agent.run(
+            "Check events",
+            deps=deps,
+            model=FunctionModel(scripted),
+            model_settings=ModelSettings(tool_choice="auto"),
+        )
+    )
+    assert "Adjusted calendar range." in result.output
+    retries = [
+        p
+        for p in seen_parts
+        if (
+            isinstance(p, RetryPromptPart)
+            or (isinstance(p, ToolReturnPart) and getattr(p, "outcome", None) == "retried")
+        )
+        and p.tool_call_id == "call_cal_bounds"
+    ]
+    assert len(retries) == 1
+    assert json.loads(str(retries[0].content)) == {
+        "error_code": "tool_invalid_arguments",
+        "retryable": True,
+        "next_action": "correct_arguments",
+        "invalid": ["start", "end"],
+        "message": "Choose an ordered window of at most 366 calendar days.",
+    }

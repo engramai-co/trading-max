@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -14,8 +15,14 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from pydantic_ai import Agent, FunctionToolset, ModelRetry, RunContext
-from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+from pydantic_ai import Agent, FunctionToolset, ModelRetry, RunContext, ToolFailed
+from pydantic_ai.messages import (
+    ModelResponse,
+    RetryPromptPart,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+)
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RunUsage
@@ -337,6 +344,8 @@ def test_error_taxonomy_covers_all_five_categories_and_both_integrity_exceptions
     assert empty_res["status"] == "unavailable"
     assert empty_res["quality"]["error_category"] == "empty"
     assert empty_res["quality"]["error_code"] == "tool_data_empty"
+    assert empty_res["quality"]["retryable"] is False
+    assert empty_res["quality"]["next_action"] == "continue_without"
 
     store = ArtifactStore(tmp_path / "full")
     publish_fixture(store)
@@ -347,6 +356,8 @@ def test_error_taxonomy_covers_all_five_categories_and_both_integrity_exceptions
     assert unsupported_res["status"] == "not_applicable"
     assert unsupported_res["quality"]["error_category"] == "unsupported"
     assert unsupported_res["quality"]["error_code"] == "tool_operation_unsupported"
+    assert unsupported_res["quality"]["retryable"] is False
+    assert unsupported_res["quality"]["next_action"] == "continue_without"
 
     ledger = ResearchLedger(store, WatchlistStore(tmp_path / "full"))
     expired_deps = AssistantDepsFactory(
@@ -367,6 +378,8 @@ def test_error_taxonomy_covers_all_five_categories_and_both_integrity_exceptions
     assert expired_res["quality"]["reason_code"] == "displayed_price_series_mismatch"
     assert expired_res["quality"]["error_category"] == "expired"
     assert expired_res["quality"]["error_code"] == "tool_selection_expired"
+    assert expired_res["quality"]["retryable"] is False
+    assert expired_res["quality"]["next_action"] == "continue_without"
 
     for exc_cls in (ArtifactIntegrityError, SnapshotIntegrityError):
         corrupted_store = ArtifactStore(tmp_path / f"corrupt_{exc_cls.__name__}")
@@ -451,10 +464,14 @@ def test_timeout_retry_preserves_recovery_and_exhausted_returns_typed_timeout(tm
     slow = exposed["slow_tool"]
     parsed = slow.args_validator.validate_python({"scope": "invest"})
 
-    with pytest.raises(ModelRetry, match="tool_timed_out"):
+    with pytest.raises(ModelRetry, match="tool_timed_out") as first_timeout:
         asyncio.run(
             toolset.call_tool("slow_tool", parsed, _ctx(deps, retry=0, max_retries=1), slow)
         )
+    retry_payload = json.loads(str(first_timeout.value.message))
+    assert retry_payload["error_code"] == "tool_timed_out"
+    assert retry_payload["retryable"] is True
+    assert retry_payload["next_action"] == "retry_once"
 
     exhausted = asyncio.run(
         toolset.call_tool("slow_tool", parsed, _ctx(deps, retry=1, max_retries=1), slow)
@@ -463,6 +480,8 @@ def test_timeout_retry_preserves_recovery_and_exhausted_returns_typed_timeout(tm
     assert exhausted["quality"]["reason_code"] == "tool_timed_out"
     assert exhausted["quality"]["error_category"] == "timeout"
     assert exhausted["quality"]["error_code"] == "tool_timed_out"
+    assert exhausted["quality"]["retryable"] is False
+    assert exhausted["quality"]["next_action"] == "use_alternative"
 
 
 def test_clean_pagination_with_next_cursor_is_ok_not_partial(tmp_path):
@@ -2014,4 +2033,439 @@ def test_period_performance_does_not_name_unread_files_after_a_projection_error(
     deps = AssistantDepsFactory(store).for_run("analytics")
     result = tools.period_performance(_ctx(deps), tools.PeriodArgs(scope="invest", range="ALL"))
     assert result["quality"].get("error_category") == "integrity"
+    assert result["quality"]["retryable"] is False
+    assert result["quality"]["next_action"] == "continue_without"
     assert "failed_sources" not in result["quality"]
+
+
+def test_mx2_classifications_and_scope_denial_retry_then_fail(tmp_path):
+    store = ArtifactStore(tmp_path / "fund")
+    publish_fixture(
+        store,
+        extra_artifacts={
+            tools.FUNDAMENTALS: {
+                "rows": [
+                    {
+                        "ticker": "TEST",
+                        "currency": "USD",
+                        "metrics": {
+                            "quoteType": "ETF",
+                            "fullExchangeName": "NYSE",
+                            "exchangeTimezoneName": "America/New_York",
+                            "regularMarketPrice": 30,
+                        },
+                    }
+                ]
+            }
+        },
+    )
+    fund_deps = AssistantDepsFactory(store, tool_profile="legacy").for_run("research")
+    fund_res = tools.read_valuation_evidence(
+        _ctx(fund_deps), tools.ValuationArgs(ticker="TEST", listing="US:TEST")
+    )
+    assert fund_res["status"] == "not_applicable"
+    assert fund_res["quality"]["reason_code"] == "equity_valuation_not_applicable_to_fund"
+    assert fund_res["quality"]["error_category"] == "unsupported"
+    assert fund_res["quality"]["error_code"] == "tool_operation_unsupported"
+    assert fund_res["quality"]["retryable"] is False
+    assert fund_res["quality"]["next_action"] == "continue_without"
+
+    partial_res = tools.portfolio_overview(_ctx(fund_deps), tools.Scoped(scope="invest"))
+    assert partial_res["status"] == "partial"
+    assert "retryable" not in partial_res["quality"]
+    assert "next_action" not in partial_res["quality"]
+
+    ok_res = tools.enable_page_tools(_ctx(fund_deps), tools.CrossPageArgs(page="holdings"))
+    assert ok_res["status"] == "ok"
+    assert "retryable" not in ok_res["quality"]
+    assert "next_action" not in ok_res["quality"]
+
+    missing_res = tools.read_research_lens(
+        _ctx(AssistantDepsFactory(store).for_run("research")),
+        tools.ResearchArgs(ticker="UNKNOWN", lens="analyst"),
+    )
+    assert missing_res["status"] == "unavailable"
+    assert missing_res["quality"]["error_category"] == "empty"
+    assert missing_res["quality"]["error_code"] == "tool_data_empty"
+    assert missing_res["quality"]["retryable"] is False
+    assert missing_res["quality"]["next_action"] == "continue_without"
+
+    toolset = tools.RoleToolset(tools.build_assistant_toolset())
+    invest_deps = AssistantDepsFactory(store, allowed_scopes=frozenset({"invest"})).for_run(
+        "overview"
+    )
+    overview_tool = asyncio.run(toolset.get_tools(_ctx(invest_deps)))["portfolio_overview"]
+    bad_args = overview_tool.args_validator.validate_python({"scope": "isa"})
+
+    with pytest.raises(ModelRetry) as retry_exc:
+        asyncio.run(
+            toolset.call_tool(
+                "portfolio_overview",
+                bad_args,
+                _ctx(invest_deps, retry=0, max_retries=1),
+                overview_tool,
+            )
+        )
+    retry_body = json.loads(str(retry_exc.value.message))
+    assert retry_body["error_code"] == "tool_scope_denied"
+    assert retry_body["category"] == "denied"
+    assert retry_body["retryable"] is True
+    assert retry_body["next_action"] == "correct_arguments"
+    assert retry_body["allowed_scopes"] == ["invest"]
+    assert "account scope is not available" in retry_body["message"]
+
+    with pytest.raises(ToolFailed) as fail_exc:
+        asyncio.run(
+            toolset.call_tool(
+                "portfolio_overview",
+                bad_args,
+                _ctx(invest_deps, retry=1, max_retries=1),
+                overview_tool,
+            )
+        )
+    fail_body = json.loads(fail_exc.value.message)
+    assert fail_body["error_code"] == "tool_scope_denied"
+    assert fail_body["category"] == "denied"
+    assert fail_body["retryable"] is False
+    assert fail_body["next_action"] == "continue_without"
+
+    no_scope_deps = AssistantDepsFactory(store, allowed_scopes=frozenset()).for_run("overview")
+    with pytest.raises(ToolFailed) as immediate_fail:
+        asyncio.run(
+            toolset.call_tool(
+                "portfolio_overview",
+                bad_args,
+                _ctx(no_scope_deps, retry=0, max_retries=1),
+                overview_tool,
+            )
+        )
+    immediate_body = json.loads(immediate_fail.value.message)
+    assert immediate_body["error_code"] == "tool_scope_denied"
+    assert immediate_body["retryable"] is False
+    assert immediate_body["next_action"] == "continue_without"
+
+
+def test_mx2_timeout_boundary_leaves_real_cancel_timeout_error_and_text_untouched(tmp_path):
+    store = ArtifactStore(tmp_path)
+    publish_fixture(store)
+    deps = AssistantDepsFactory(store).for_run("overview")
+    registered = tools.build_assistant_toolset()
+    assert registered.tools["portfolio_overview"].function_schema.is_async is True
+
+    inner = FunctionToolset(timeout=0.5)
+    worker_finished = threading.Event()
+
+    @inner.tool(timeout=2.0)
+    def raises_timeout(_ctx: tools.Context, _args: tools.Scoped) -> tools.Json:
+        raise TimeoutError("ordinary internal timeout")
+
+    @inner.tool(timeout=2.0)
+    def raises_timeout_text(_ctx: tools.Context, _args: tools.Scoped) -> tools.Json:
+        raise ModelRetry("Timed out talking to upstream service")
+
+    async def check_async() -> None:
+        loop = asyncio.get_running_loop()
+        worker_started = asyncio.Event()
+
+        def slow_sync(_ctx: tools.Context, args: tools.Scoped) -> tools.Json:
+            loop.call_soon_threadsafe(worker_started.set)
+            time.sleep(0.8)
+            worker_finished.set()
+            return {"status": "ok", "scope": args.scope}
+
+        cancellable_inner = FunctionToolset()
+        cancellable_inner.add_function(
+            tools._async_tool(slow_sync),
+            name="slow_sync",
+            takes_ctx=True,
+            timeout=2.0,
+        )
+        c_role = tools.RoleToolset(cancellable_inner)
+        c_exposed = await c_role.get_tools(_ctx(deps))
+        c_tool = c_exposed["slow_sync"]
+        c_args = c_tool.args_validator.validate_python({"scope": "invest"})
+
+        task = asyncio.create_task(
+            c_role.call_tool("slow_sync", c_args, _ctx(deps, retry=0, max_retries=1), c_tool)
+        )
+        await asyncio.wait_for(worker_started.wait(), timeout=2.0)
+        started_cancel = time.monotonic()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert time.monotonic() - started_cancel < 0.3
+        assert not worker_finished.is_set()
+
+        t_role = tools.RoleToolset(inner)
+        t_exposed = await t_role.get_tools(_ctx(deps))
+        err_tool = t_exposed["raises_timeout"]
+        err_args = err_tool.args_validator.validate_python({"scope": "invest"})
+        with pytest.raises(TimeoutError, match="ordinary internal timeout"):
+            await t_role.call_tool(
+                "raises_timeout", err_args, _ctx(deps, retry=0, max_retries=1), err_tool
+            )
+
+        txt_tool = t_exposed["raises_timeout_text"]
+        with pytest.raises(ModelRetry, match="Timed out talking"):
+            await t_role.call_tool(
+                "raises_timeout_text", err_args, _ctx(deps, retry=0, max_retries=1), txt_tool
+            )
+        with pytest.raises(ToolFailed) as txt_failed:
+            await t_role.call_tool(
+                "raises_timeout_text", err_args, _ctx(deps, retry=1, max_retries=1), txt_tool
+            )
+        assert json.loads(txt_failed.value.message)["error_code"] == "tool_execution_failed"
+
+    asyncio.run(check_async())
+
+
+def test_mx2_validation_capability_sanitizes_fields_and_exhausts_to_tool_failed(tmp_path):
+    store = ArtifactStore(tmp_path)
+    publish_fixture(store)
+    deps = AssistantDepsFactory(store).for_run("holdings")
+    step = {"count": 0}
+    seen_parts: list[object] = []
+
+    def scripted(messages, _info):
+        step["count"] += 1
+        if step["count"] == 1:
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        "list_holdings",
+                        {"scope": "SECRET_RAW_VALUE", "extra_bad": 123},
+                        tool_call_id="call_val_1",
+                    )
+                ]
+            )
+        seen_parts.extend(messages[-1].parts)
+        if step["count"] == 2:
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        "list_holdings",
+                        {"scope": "STILL_BAD_RAW_VALUE"},
+                        tool_call_id="call_val_1",
+                    )
+                ]
+            )
+        return ModelResponse(parts=[TextPart("Handled validation failure gracefully.")])
+
+    agent = build_assistant_agent([tools.build_assistant_toolset()])
+    result = asyncio.run(
+        agent.run(
+            "List holdings",
+            deps=deps,
+            model=FunctionModel(scripted),
+            model_settings=ModelSettings(tool_choice="auto"),
+        )
+    )
+    assert "Handled validation failure gracefully." in result.output
+
+    retry_parts = [
+        p
+        for p in seen_parts
+        if (
+            isinstance(p, RetryPromptPart)
+            or (isinstance(p, ToolReturnPart) and getattr(p, "outcome", None) == "retried")
+        )
+        and p.tool_call_id == "call_val_1"
+    ]
+    assert len(retry_parts) == 1
+    first_text = retry_parts[0].content
+    assert "SECRET_RAW_VALUE" not in str(first_text)
+    first_json = json.loads(str(first_text))
+    assert first_json["error_code"] == "tool_invalid_arguments"
+    assert first_json["retryable"] is True
+    assert first_json["next_action"] == "correct_arguments"
+    assert first_json["invalid"] == ["scope"]
+    assert first_json["unsupported"] == ["unknown_field"]
+    assert set(first_json["allowed"]["scope"]) == {
+        "invest",
+        "isa",
+        "broker_total",
+        "household",
+        "cfd",
+    }
+
+    failed_parts = [
+        p
+        for p in seen_parts
+        if isinstance(p, ToolReturnPart)
+        and p.tool_call_id == "call_val_1"
+        and p.outcome == "failed"
+    ]
+    assert len(failed_parts) == 1
+    assert "STILL_BAD_RAW_VALUE" not in str(failed_parts[0].content)
+    failed_json = json.loads(str(failed_parts[0].content))
+    assert failed_json["error_code"] == "tool_invalid_arguments"
+    assert failed_json["retryable"] is False
+    assert failed_json["next_action"] == "continue_without"
+    assert failed_json["invalid"] == ["scope"]
+
+
+def test_mx2_review_fixes_cover_complete_json_unknown_keys_legacy_and_scope_intersection(
+    tmp_path,
+):
+    store = ArtifactStore(tmp_path)
+    publish_fixture(store)
+    agent = build_assistant_agent([tools.build_assistant_toolset()])
+
+    json_step = {"count": 0}
+    seen_json_parts: list[object] = []
+
+    def complete_bad_json(messages, _info):
+        json_step["count"] += 1
+        if json_step["count"] <= 2:
+            if json_step["count"] == 2:
+                seen_json_parts.extend(messages[-1].parts)
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        "upcoming_events",
+                        '{"scope":"invest",}',
+                        tool_call_id="call_json_complete",
+                    )
+                ],
+                finish_reason="tool_call",
+            )
+        seen_json_parts.extend(messages[-1].parts)
+        return ModelResponse(parts=[TextPart("Completed after ToolFailed.")])
+
+    overview_deps = AssistantDepsFactory(store).for_run("overview")
+    json_res = asyncio.run(
+        agent.run(
+            "Check upcoming events",
+            deps=overview_deps,
+            model=FunctionModel(complete_bad_json),
+            model_settings=ModelSettings(tool_choice="auto"),
+        )
+    )
+    assert "Completed after ToolFailed." in json_res.output
+    failed_json_parts = [
+        p
+        for p in seen_json_parts
+        if isinstance(p, ToolReturnPart)
+        and p.tool_call_id == "call_json_complete"
+        and p.outcome == "failed"
+    ]
+    assert len(failed_json_parts) == 1
+    assert json.loads(str(failed_json_parts[0].content)) == {
+        "error_code": "tool_invalid_arguments",
+        "retryable": False,
+        "next_action": "continue_without",
+        "invalid": ["arguments"],
+    }
+
+    key_step = {"count": 0}
+    seen_key_parts: list[object] = []
+
+    def unknown_key_model(messages, _info):
+        key_step["count"] += 1
+        if key_step["count"] == 1:
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        "portfolio_overview",
+                        {"scope": "invest", "private synthetic note in key": True},
+                        tool_call_id="call_secret_key",
+                    )
+                ]
+            )
+        seen_key_parts.extend(messages[-1].parts)
+        return ModelResponse(parts=[TextPart("Checked key validation.")])
+
+    key_res = asyncio.run(
+        agent.run(
+            "Check overview",
+            deps=overview_deps,
+            model=FunctionModel(unknown_key_model),
+            model_settings=ModelSettings(tool_choice="auto"),
+        )
+    )
+    assert "Checked key validation." in key_res.output
+    key_retry = [
+        p
+        for p in seen_key_parts
+        if (
+            isinstance(p, RetryPromptPart)
+            or (isinstance(p, ToolReturnPart) and getattr(p, "outcome", None) == "retried")
+        )
+        and p.tool_call_id == "call_secret_key"
+    ]
+    assert len(key_retry) == 1
+    assert "private synthetic note in key" not in str(key_retry[0].content)
+    assert json.loads(str(key_retry[0].content)) == {
+        "error_code": "tool_invalid_arguments",
+        "retryable": True,
+        "next_action": "correct_arguments",
+        "unsupported": ["unknown_field"],
+    }
+
+    legacy_deps = AssistantDepsFactory(store, tool_profile="legacy").for_run("research")
+    with pytest.raises(ModelRetry) as legacy_err:
+        tools.read_research_lens(
+            _ctx(legacy_deps),
+            tools.ResearchArgs(ticker="TEST", field="earningsEvents", lens="overview"),
+        )
+    assert json.loads(str(legacy_err.value.message))["allowed"] == {"lens": ["analyst"]}
+
+    toolset = tools.RoleToolset(tools.build_assistant_toolset())
+
+    cfd_deps = AssistantDepsFactory(store, allowed_scopes=frozenset({"cfd"})).for_run("review")
+    review_tool = asyncio.run(toolset.get_tools(_ctx(cfd_deps)))["review_patterns"]
+    review_args = review_tool.args_validator.validate_python({"scope": "invest"})
+    with pytest.raises(ToolFailed) as cfd_fail:
+        asyncio.run(
+            toolset.call_tool(
+                "review_patterns", review_args, _ctx(cfd_deps, retry=0, max_retries=1), review_tool
+            )
+        )
+    cfd_body = json.loads(cfd_fail.value.message)
+    assert cfd_body["error_code"] == "tool_scope_denied"
+    assert cfd_body["category"] == "denied"
+    assert cfd_body["retryable"] is False
+    assert cfd_body["next_action"] == "continue_without"
+    assert "allowed_scopes" not in cfd_body
+
+    bound_deps = replace(
+        AssistantDepsFactory(store, allowed_scopes=frozenset({"invest"})).for_run("overview"),
+        role_bindings={"portfolio_overview": {"scope": "isa"}},
+    )
+    bound_tool = asyncio.run(toolset.get_tools(_ctx(bound_deps)))["portfolio_overview"]
+    bound_args = bound_tool.args_validator.validate_python({})
+    with pytest.raises(ToolFailed) as bound_fail:
+        asyncio.run(
+            toolset.call_tool(
+                "portfolio_overview",
+                bound_args,
+                _ctx(bound_deps, retry=0, max_retries=1),
+                bound_tool,
+            )
+        )
+    bound_body = json.loads(bound_fail.value.message)
+    assert bound_body["error_code"] == "tool_scope_denied"
+    assert bound_body["category"] == "denied"
+    assert bound_body["retryable"] is False
+    assert bound_body["next_action"] == "continue_without"
+    assert "allowed_scopes" not in bound_body
+
+    mixed_deps = AssistantDepsFactory(store, allowed_scopes=frozenset({"invest", "cfd"})).for_run(
+        "review"
+    )
+    mixed_tool = asyncio.run(toolset.get_tools(_ctx(mixed_deps)))["review_patterns"]
+    mixed_args = mixed_tool.args_validator.validate_python({"scope": "isa"})
+    with pytest.raises(ModelRetry) as mixed_retry:
+        asyncio.run(
+            toolset.call_tool(
+                "review_patterns",
+                mixed_args,
+                _ctx(mixed_deps, retry=0, max_retries=1),
+                mixed_tool,
+            )
+        )
+    mixed_body = json.loads(str(mixed_retry.value.message))
+    assert mixed_body["error_code"] == "tool_scope_denied"
+    assert mixed_body["retryable"] is True
+    assert mixed_body["next_action"] == "correct_arguments"
+    assert mixed_body["allowed_scopes"] == ["invest"]

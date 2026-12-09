@@ -1291,10 +1291,11 @@ def test_p2_tool_input_error_parity_and_tampered_error_text() -> None:
         changed = 0
         for row in rows:
             raw = str(row["entry_json"])
-            if "validation_error" in raw:
+            if "validation_error" in raw or "tool_invalid_arguments" in raw:
                 payload = json.loads(raw)
                 row_changed = 0
                 for part in payload.get("message", {}).get("parts", ()):
+                    content = part.get("content") if isinstance(part, dict) else None
                     if (
                         isinstance(part, dict)
                         and part.get("part_kind") == "tool-return"
@@ -1303,6 +1304,14 @@ def test_p2_tool_input_error_parity_and_tampered_error_text() -> None:
                         and isinstance(part["content"][0], dict)
                     ):
                         part["content"][0]["msg"] = "tampered-error-text"
+                        row_changed += 1
+                    elif (
+                        isinstance(part, dict)
+                        and part.get("part_kind") == "tool-return"
+                        and isinstance(content, str)
+                        and "tool_invalid_arguments" in content
+                    ):
+                        part["content"] = "tampered-error-text"
                         row_changed += 1
                 if row_changed:
                     changed += row_changed

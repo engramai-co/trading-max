@@ -7,14 +7,20 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from functools import partial
+from functools import partial, update_wrapper
 from hashlib import sha256
 from math import isfinite
-from typing import Annotated, Any, Literal, cast, get_type_hints
+from typing import Annotated, Any, Literal, NoReturn, cast, get_args, get_type_hints
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from pydantic_ai import ModelRetry, RunContext
+import anyio
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic_ai import ModelRetry, RunContext, ToolFailed
+from pydantic_ai._utils import abandon_threads_on_cancel
+from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.messages import ModelResponse, ToolCallPart
+from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import FunctionToolset, WrapperToolset
+from pydantic_ai.toolsets.function import FunctionToolsetTool
 from trading_max.analytics.exposure_history import DIMENSIONS, TOP_COMPANIES, exposure_rows
 from trading_max.infrastructure import ArtifactIntegrityError, SnapshotIntegrityError
 from trading_max.portfolio_math import (
@@ -98,6 +104,7 @@ MONEY_FIELDS = {
 type Json = dict[str, Any]
 type Status = Literal["ok", "partial", "unavailable", "not_applicable"]
 type ErrorCategory = Literal["empty", "unsupported", "expired", "integrity", "timeout"]
+type NextAction = Literal["retry_once", "correct_arguments", "use_alternative", "continue_without"]
 
 ERROR_CODES: dict[ErrorCategory, str] = {
     "empty": "tool_data_empty",
@@ -105,6 +112,13 @@ ERROR_CODES: dict[ErrorCategory, str] = {
     "expired": "tool_selection_expired",
     "integrity": "tool_data_integrity_error",
     "timeout": "tool_timed_out",
+}
+_ERROR_GUIDANCE: dict[ErrorCategory, tuple[bool, NextAction]] = {
+    "empty": (False, "continue_without"),
+    "unsupported": (False, "continue_without"),
+    "expired": (False, "continue_without"),
+    "integrity": (False, "continue_without"),
+    "timeout": (False, "use_alternative"),
 }
 
 _EXPIRED_REASONS = frozenset(
@@ -339,7 +353,9 @@ class _BoundedValidator:
         if self.reject_keys:
             rejected = sorted(self.reject_keys & value.keys())
             if rejected:
-                raise ModelRetry("Unsupported tool argument(s): " + ", ".join(rejected))
+                raise _arg_retry(
+                    "Unsupported tool argument(s): " + ", ".join(rejected), unsupported=rejected
+                )
         if self.bound:
             return bind_arguments(value, self.bound, self.schema)
         merged = value
@@ -351,9 +367,10 @@ class _BoundedValidator:
             tool_name, owner_page, required_fields = self.required_context
             missing = _missing_selection_fields(tool_name, required_fields, merged)
             if missing:
-                raise ModelRetry(
+                raise _arg_retry(
                     f"{tool_name} requires a selected object from the {owner_page} page; "
-                    f"missing context: {', '.join(missing)}."
+                    f"missing context: {', '.join(missing)}.",
+                    missing=missing,
                 )
         return merged
 
@@ -562,9 +579,113 @@ def _tool_args_model(tool: Any, name: str) -> type[BaseModel] | None:
     return args_type if isinstance(args_type, type) and issubclass(args_type, BaseModel) else None
 
 
-def _is_timeout_retry(message: str) -> bool:
-    lowered = message.lower()
-    return "timed out" in lowered or "tool_timed_out" in lowered
+def _retry_json(error_code: str, retryable: bool, next_action: NextAction, **extra: Any) -> str:
+    payload: Json = {"error_code": error_code, "retryable": retryable, "next_action": next_action}
+    payload.update({key: val for key, val in extra.items() if val not in (None, [], {})})
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+def _arg_retry(message: str, **extra: Any) -> ModelRetry:
+    return ModelRetry(
+        _retry_json("tool_invalid_arguments", True, "correct_arguments", message=message, **extra)
+    )
+
+
+def _rethrow_retry(exc: ModelRetry, ctx: RunContext[Any], *, wrap_plain: bool = False) -> NoReturn:
+    message = exc.message if isinstance(exc.message, str) else str(exc.message)
+    parsed: Json | None = None
+    if message.startswith("{"):
+        try:
+            candidate = json.loads(message)
+        except ValueError:
+            candidate = None
+        if isinstance(candidate, dict) and isinstance(candidate.get("error_code"), str):
+            parsed = candidate
+    if ctx.retry >= ctx.max_retries or (parsed is not None and parsed.get("retryable") is False):
+        default_code = "tool_invalid_arguments" if wrap_plain else "tool_execution_failed"
+        base = parsed or {"error_code": default_code, "message": message}
+        keep = ("category", "missing", "invalid", "unsupported", "message")
+        extra = {k: base[k] for k in keep if k in base}
+        raise ToolFailed(
+            _retry_json(base["error_code"], False, "continue_without", **extra)
+        ) from None
+    if parsed is None and wrap_plain:
+        raise ModelRetry(
+            _retry_json("tool_invalid_arguments", True, "correct_arguments", message=message)
+        ) from None
+    raise exc
+
+
+def _allowed_values(props: Json, fields: list[str]) -> dict[str, list[Any]]:
+    allowed: dict[str, list[Any]] = {}
+    for name in fields:
+        prop = props.get(name)
+        if not isinstance(prop, dict):
+            continue
+        for branch in (prop, *(prop.get("anyOf") or ())):
+            if isinstance(branch, dict) and isinstance(branch.get("enum"), list):
+                allowed[name] = branch["enum"]
+                break
+    return allowed
+
+
+@dataclass
+class ToolArgumentValidationCapability(AbstractCapability[Any]):
+    """Normalize argument validation failures into safe JSON retries or terminal ToolFailed."""
+
+    async def on_tool_validate_error(
+        self,
+        ctx: RunContext[Any],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: Any,
+        error: ValidationError | ModelRetry,
+    ) -> dict[str, Any]:
+        if isinstance(error, ModelRetry):
+            _rethrow_retry(error, ctx, wrap_plain=True)
+        errors = error.errors(include_url=False, include_context=False)
+        props = tool_def.parameters_json_schema.get("properties", {})
+        buckets: dict[str, list[str]] = {"missing": [], "extra_forbidden": [], "invalid": []}
+        message: str | None = None
+        for item in errors:
+            err_type = item.get("type", "")
+            if err_type == "calendar_window_bounds":
+                message = "Choose an ordered window of at most 366 calendar days."
+                names: tuple[str, ...] = ("start", "end")
+                bucket = buckets["invalid"]
+            elif err_type == "extra_forbidden":
+                names = ("unknown_field",)
+                bucket = buckets["extra_forbidden"]
+            else:
+                loc = item.get("loc", ())
+                names = (str(loc[0]) if loc else "",)
+                bucket = buckets.get(err_type, buckets["invalid"])
+            for name in names:
+                label = name if err_type == "extra_forbidden" or name in props else "arguments"
+                if label not in bucket:
+                    bucket.append(label)
+        json_invalid = any(item.get("type") == "json_invalid" for item in errors)
+        last = ctx.messages[-1] if ctx.messages else None
+        truncated = isinstance(last, ModelResponse) and (
+            last.state == "incomplete" or last.finish_reason == "length"
+        )
+        exhausted = ctx.retry >= ctx.max_retries
+        allowed = None if exhausted else _allowed_values(props, buckets["invalid"])
+        action: NextAction = "continue_without" if exhausted else "correct_arguments"
+        payload = _retry_json(
+            "tool_invalid_arguments",
+            not exhausted,
+            action,
+            missing=buckets["missing"],
+            invalid=buckets["invalid"],
+            unsupported=buckets["extra_forbidden"],
+            allowed=allowed,
+            message=message,
+        )
+        if exhausted and not (json_invalid and truncated):
+            raise ToolFailed(payload) from None
+        raise ModelRetry(payload) from None
 
 
 def _bound_string(value: Any) -> str | None:
@@ -623,6 +744,7 @@ def _fallback_error_envelope(
         else _TOOL_DEFAULT_SCOPES.get(tool_name, "workspace")
     )
     identity = [tool_name, dumped, scope, deps.snapshot_id, reason]
+    retryable, next_action = _ERROR_GUIDANCE[category]
     envelope: Json = {
         "status": "unavailable",
         "data": None,
@@ -634,6 +756,8 @@ def _fallback_error_envelope(
             "reason_code": reason,
             "error_category": category,
             "error_code": ERROR_CODES[category],
+            "retryable": retryable,
+            "next_action": next_action,
         },
         "evidence_id": _short_id("ev_", identity),
     }
@@ -827,30 +951,35 @@ class RoleToolset(WrapperToolset):
         return result
 
     async def call_tool(self, name, tool_args, ctx, tool):
+        toolset_timeout = getattr(getattr(tool, "toolset", None), "timeout", None)
+        def_timeout = getattr(getattr(tool, "tool_def", None), "timeout", None)
+        timeout = toolset_timeout if def_timeout is None else def_timeout
+        is_func = isinstance(tool, FunctionToolsetTool)
         try:
-            result = await super().call_tool(name, tool_args, ctx, tool)
-        except (ArtifactIntegrityError, SnapshotIntegrityError):
-            return _fallback_error_envelope(
-                ctx.deps,
-                name,
-                tool_args,
-                category="integrity",
-                reason="artifact_integrity_error",
-            )
-        except ModelRetry as exc:
-            message = exc.message if isinstance(exc.message, str) else str(exc.message)
-            if _is_timeout_retry(message):
+            with anyio.move_on_after(timeout) as scope:
+                if is_func and toolset_timeout is not None:
+                    with abandon_threads_on_cancel():
+                        result = await tool.call_func(tool_args, ctx)
+                else:
+                    inner = (
+                        replace(tool, tool_def=replace(tool.tool_def, timeout=None))
+                        if is_func
+                        else tool
+                    )
+                    result = await super().call_tool(name, tool_args, ctx, inner)
+            if scope.cancelled_caught:
                 if ctx.retry >= ctx.max_retries:
                     return _fallback_error_envelope(
-                        ctx.deps,
-                        name,
-                        tool_args,
-                        category="timeout",
-                        reason="tool_timed_out",
+                        ctx.deps, name, tool_args, category="timeout", reason="tool_timed_out"
                     )
-                if "tool_timed_out" not in message:
-                    raise ModelRetry(f"tool_timed_out: {message}") from None
-            raise
+                msg = "Tool timed out; retry once with the same arguments."
+                raise ModelRetry(_retry_json("tool_timed_out", True, "retry_once", message=msg))
+        except (ArtifactIntegrityError, SnapshotIntegrityError):
+            return _fallback_error_envelope(
+                ctx.deps, name, tool_args, category="integrity", reason="artifact_integrity_error"
+            )
+        except ModelRetry as exc:
+            _rethrow_retry(exc, ctx)
         if isinstance(result, dict):
             return _attach_bound_arguments(ctx.deps, name, tool_args, result)
         return result
@@ -969,8 +1098,11 @@ class _Read:
             quality["reason_code"] = reason
         category = _classify_error(status, reason, unique_issues, error_category)
         if category is not None:
+            retryable, next_action = _ERROR_GUIDANCE[category]
             quality["error_category"] = category
             quality["error_code"] = ERROR_CODES[category]
+            quality["retryable"] = retryable
+            quality["next_action"] = next_action
         if unique_failed:
             quality["failed_sources"] = unique_failed
         identity = [self.tool, self.args.model_dump(mode="json"), self.deps.snapshot_id]
@@ -1036,15 +1168,30 @@ class _Read:
             error_category="timeout",
         )
 
+    def _scope_ok(self, scope: AccountScope) -> bool:
+        return scope in self.deps.allowed_scopes and all(
+            CODE_SCOPE[code] in self.deps.allowed_scopes for code in SCOPE_CODES[scope]
+        )
+
     def account_codes(self, requested: AccountScope) -> set[str]:
-        codes = SCOPE_CODES[requested]
-        if requested not in self.deps.allowed_scopes or any(
-            CODE_SCOPE[code] not in self.deps.allowed_scopes for code in codes
-        ):
-            raise ModelRetry(
-                "That account scope is not available in this run; use an allowed scope."
+        if not self._scope_ok(requested):
+            bound = (self.deps.role_bindings or {}).get(self.tool) or {}
+            scope_field = None if "scope" in bound else type(self.args).model_fields.get("scope")
+            editable = set(get_args(scope_field.annotation)) if scope_field is not None else set()
+            allowed = [s for s in SCOPE_CODES if s in editable and self._scope_ok(s)]
+            fixable = bool(allowed)
+            action: NextAction = "correct_arguments" if fixable else "continue_without"
+            msg = "That account scope is not available in this run; use an allowed scope only if it matches the user request."
+            payload = _retry_json(
+                "tool_scope_denied",
+                fixable,
+                action,
+                category="denied",
+                allowed_scopes=allowed,
+                message=msg,
             )
-        return codes
+            raise ModelRetry(payload)
+        return SCOPE_CODES[requested]
 
     def page_slice(
         self,
@@ -1057,7 +1204,10 @@ class _Read:
         issues: Iterable[str] = (),
     ) -> Json:
         if args.cursor and args.cursor >= total_items:
-            raise ModelRetry("Cursor is outside this result. Repeat the query without a cursor.")
+            raise _arg_retry(
+                "Cursor is outside this result. Repeat the query without a cursor.",
+                invalid=["cursor"],
+            )
         source_keys = tuple(keys)
         existing = tuple(issues)
         max_count = min(args.limit, len(slice_rows), max(total_items - args.cursor, 0))
@@ -1628,7 +1778,7 @@ def period_performance(ctx: Context, args: PeriodArgs) -> Json:
                 issues=issues,
             )
     if args.cursor:
-        raise ModelRetry("A cursor is only valid for a calendar returns page.")
+        raise _arg_retry("A cursor is only valid for a calendar returns page.", invalid=["cursor"])
     return read.result("partial" if issues else "ok", data, keys=keys, issues=issues)
 
 
@@ -2028,7 +2178,9 @@ def _discover_research_lenses(
 
 def _read_research_lens_legacy(ctx: Context, read: _Read, args: ResearchArgs) -> Json:
     if args.field and args.lens != "analyst":
-        raise ModelRetry("Earnings events are available from the analyst lens.")
+        raise _arg_retry(
+            "Earnings events are available from the analyst lens.", allowed={"lens": ["analyst"]}
+        )
     if ctx.deps.listing_error:
         return read.missing(ctx.deps.listing_error)
     try:
@@ -2054,7 +2206,7 @@ def _read_research_lens_legacy(ctx: Context, read: _Read, args: ResearchArgs) ->
         return read.missing("ticker_lens_not_published")
     if args.lens is None:
         if args.cursor:
-            raise ModelRetry("Choose a lens before supplying a cursor.")
+            raise _arg_retry("Choose a lens before supplying a cursor.", invalid=["cursor"])
         return read.result(
             data={
                 "ticker": ticker,
@@ -2131,7 +2283,10 @@ def read_research_lens(ctx: Context, args: ResearchArgs) -> Json:
         return _read_research_lens_legacy(ctx, read, args)
     effective_lens = None if args.discover else args.lens
     if args.field and effective_lens != "analyst":
-        raise ModelRetry("Earnings events are available from the analyst lens.")
+        raise _arg_retry(
+            "Earnings events are available from the analyst lens.",
+            allowed={"lens": ["analyst"], "discover": [False]},
+        )
     if ctx.deps.listing_error:
         return read.missing(ctx.deps.listing_error)
     try:
@@ -2143,7 +2298,7 @@ def read_research_lens(ctx: Context, args: ResearchArgs) -> Json:
         coverage_lookup = _indexed_ticker_lookup(read, COVERAGE)
         if effective_lens is None:
             if args.cursor:
-                raise ModelRetry("Choose a lens before supplying a cursor.")
+                raise _arg_retry("Choose a lens before supplying a cursor.", invalid=["cursor"])
             return _discover_research_lenses(read, pinned, ticker, coverage_lookup)
         rows: list[Json] = []
         keys = []
@@ -2268,7 +2423,10 @@ def read_valuation_evidence(ctx: Context, args: ValuationArgs) -> Json:
             binding, snapshots=read.deps.store, use_slices=ctx.deps.tool_profile != "legacy"
         )
     except EvidenceScopeError:
-        raise ModelRetry("The ticker and listing must match the same exact stored quote.") from None
+        raise _arg_retry(
+            "The ticker and listing must match the same exact stored quote.",
+            invalid=["ticker", "listing"],
+        ) from None
     except EvidenceLimitError:
         return read.missing("valuation_source_limit", error_category="unsupported")
     except (ArtifactIntegrityError, SnapshotIntegrityError):
@@ -2325,7 +2483,11 @@ def data_freshness(ctx: Context, args: FreshnessArgs) -> Json:
     if read.deps.manifest is None:
         return read.missing()
     if args.ticker and args.domain != "research":
-        raise ModelRetry("A ticker is only supported for research freshness.")
+        raise _arg_retry(
+            "A ticker is only supported for research freshness.",
+            allowed={"domain": ["research"]},
+            invalid=["ticker"],
+        )
     broker = bool(codes & BROKER_CODES)
     clocks = _stored_clocks(read, args.ticker) if args.ticker else {}
     sources: list[tuple[str, str]] = []
@@ -2477,7 +2639,9 @@ def recent_decisions(ctx: Context, args: DecisionsArgs) -> Json:
             return read.missing("period_observations_missing", keys=window_keys)
         start = max(args.since or "", history.get("startDay") or end)
     if args.since and _iso(args.since) is None:
-        raise ModelRetry("The starting date must be a valid YYYY-MM-DD calendar date.")
+        raise _arg_retry(
+            "The starting date must be a valid YYYY-MM-DD calendar date.", invalid=["since"]
+        )
     rows = []
     keys = []
     issues = []
@@ -2578,6 +2742,15 @@ def enable_page_tools(ctx: Context, args: CrossPageArgs) -> Json:
     return read.result("ok", payload)
 
 
+def _async_tool(function: Callable[..., Any]) -> Callable[..., Any]:
+    async def run(ctx: Context, args: Any) -> Any:
+        return await anyio.to_thread.run_sync(function, ctx, args, abandon_on_cancel=True)
+
+    update_wrapper(run, function)
+    run.__annotations__ = get_type_hints(function, include_extras=True)
+    return run
+
+
 def build_assistant_toolset() -> FunctionToolset[AssistantDeps]:
     """Construct the fixed Trading Max tool registry for Pydantic AI."""
     from .attribution_role import selected_daily, selected_fx, selected_money
@@ -2635,5 +2808,5 @@ def build_assistant_toolset() -> FunctionToolset[AssistantDeps]:
         (update_issue, 5),
         (enable_page_tools, 4),
     ):
-        toolset.add_function(function, takes_ctx=True, timeout=timeout, strict=True)
+        toolset.add_function(_async_tool(function), takes_ctx=True, timeout=timeout, strict=True)
     return toolset
