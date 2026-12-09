@@ -23,6 +23,7 @@ from trading_max.infrastructure import (
     StoredArtifact,
     StoredBytes,
 )
+from trading_max.stage_timing import staged
 
 from .models import ArtifactInfo, JobScope, SnapshotManifest
 
@@ -88,6 +89,7 @@ class ArtifactStore:
             self._latest_cache = manifest
             return manifest
 
+    @staged("artifact_read")
     def load_manifest(self, run_id: str, *, require_retained: bool = False) -> SnapshotManifest:
         with self._manifest_lock:
             cached = self._manifest_cache.get(run_id)
@@ -277,12 +279,14 @@ class ArtifactStore:
             raise FileNotFoundError("no snapshot has been published")
         return self.artifact_path(manifest.run_id, key)
 
+    @staged("artifact_read")
     def read_json(self, run_id: str, key: str) -> dict[str, Any]:
         _, artifact = self.artifact_path(run_id, key)
         if artifact.media_type != "application/json":
             raise TypeError(f"artifact is not JSON: {key}")
         return self.immutable_artifacts.get_json(_artifact_id(artifact)).payload
 
+    @staged("artifact_read")
     def read_text(self, run_id: str, key: str) -> str:
         _, artifact = self.artifact_path(run_id, key)
         artifact_id = _artifact_id(artifact)

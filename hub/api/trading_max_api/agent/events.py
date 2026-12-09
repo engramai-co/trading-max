@@ -17,6 +17,7 @@ from trading_max.research.calendars.events import window_bounds
 from trading_max.research.calendars.refresh import MACRO_KEY
 from trading_max.research.listing import LONDON, broker_listing
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY, web_url
+from trading_max.stage_timing import staged
 
 from ..research_listing import PinnedListing
 from .cache import TurnSnapshotCache, turn_cache
@@ -1060,6 +1061,7 @@ def _headline_stories_with_refs(articles: list[dict], references: dict[str, str]
     return list(headlines.values())
 
 
+@staged("event_index")
 def _build_event_index(
     deps,
     args: EventArgs,
