@@ -13,6 +13,7 @@ from trading_max.llm import ModelConnection
 from trading_max.llm import build_model as real_build_model
 from trading_max_api import app as app_module
 
+from .gaps import KnownProductionDefect
 from .harness import SYNTHETIC_LOCAL_MODEL, SYNTHETIC_PROVIDER_KEY, MaxAIHarness
 from .openai_stub import (
     CapturedStubRequest,
@@ -60,12 +61,13 @@ def test_layer2_normal_streaming_and_gate_through_llm_model(
                 )
             ]
         )
-        async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
+        async with MaxAIHarness(tmp_path, local_stub=stub) as harness:
             async with harness.open_chat_stream(
                 "l2-stream-1",
                 "请简短回复测试流式传输。",
                 context={"page": "overview", "scope": "invest", "timezone": "Asia/Shanghai"},
             ) as stream:
+                assert stream.response is not None
                 assert stream.response.status_code == 200
                 first_delta = await stream.next_matching(
                     lambda event: event.get("type") == "text-delta"
@@ -79,6 +81,7 @@ def test_layer2_normal_streaming_and_gate_through_llm_model(
                 await stream.drain()
                 assert gate.continued is True
                 assert stream.saw_done is True
+                assert stream.done_at_end is True
                 assert stream.text() == "截至 2 月 3 日，投资账户（Invest）运行正常 ✅。"
                 assert any(e.get("type") == "data-conversation-saved" for e in stream.events)
 
@@ -102,6 +105,8 @@ def test_layer2_normal_streaming_and_gate_through_llm_model(
             assert reloaded["messages"][1]["parts"][0]["text"] == (
                 "截至 2 月 3 日，投资账户（Invest）运行正常 ✅。"
             )
+
+        assert stub._server is None
 
     asyncio.run(scenario())
 
@@ -140,6 +145,7 @@ def test_layer2_tool_call_and_continuation_with_outbound_structure_checks(tmp_pa
             )
             assert turn.status_code == 200
             assert turn.saw_done is True
+            assert turn.done_at_end is True
             assert len(stub.requests) == 2
 
             req1, req2 = stub.requests
@@ -200,6 +206,63 @@ def test_layer2_abrupt_stream_truncation_without_finish_frame_fails_safely(
     asyncio.run(scenario())
 
 
+@pytest.mark.xfail(
+    strict=True,
+    raises=KnownProductionDefect,
+    reason=(
+        "MX-16: OpenAI-compatible stream ending cleanly at HTTP EOF without finish_reason or "
+        "[DONE] is fabricated as finish_reason='stop' and persisted to SQLite as a completed turn"
+    ),
+)
+def test_layer2_clean_eof_without_finish_frame_must_not_persist_as_complete_mx16(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        stub = LocalOpenAIStub(
+            [
+                StubTextStream(
+                    chunks=("Truncated partial sentence without finish frame",),
+                    finish_reason=None,
+                    send_done=False,
+                )
+            ]
+        )
+        async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
+            turn = await harness.chat("l2-clean-eof-mx16", "Give me a full summary.")
+            assert turn.status_code == 200
+            assert len(stub.requests) == 1
+            assert "Truncated partial sentence" in turn.text()
+
+            errors = turn.errors()
+            saved = [
+                event for event in turn.events if event.get("type") == "data-conversation-saved"
+            ]
+            outcomes = [event for event in turn.events if event.get("type") == "data-turn-outcome"]
+            marked_incomplete = any(
+                event.get("data", {}).get("outcome") in {"failed", "interrupted"}
+                for event in outcomes
+            )
+            reloaded = await harness.get_conversation("l2-clean-eof-mx16")
+
+            if saved and not errors and not marked_incomplete:
+                raise KnownProductionDefect(
+                    "MX-16: stream ended without finish_reason or [DONE] yet Hub emitted "
+                    f"data-conversation-saved without error or incomplete outcome; "
+                    f"types={turn.event_types()!r}"
+                )
+            if reloaded.status_code == 200 and not marked_incomplete:
+                raise KnownProductionDefect(
+                    "MX-16: truncated response without finish_reason was persisted to SQLite "
+                    "as a completed conversation"
+                )
+
+            assert len(errors) >= 1 or marked_incomplete
+            if not marked_incomplete:
+                assert reloaded.status_code == 404
+
+    asyncio.run(scenario())
+
+
 def test_layer2_429_with_short_retry_after_retries_and_succeeds(tmp_path: Path) -> None:
     async def scenario() -> None:
         stub = LocalOpenAIStub(
@@ -215,6 +278,7 @@ def test_layer2_429_with_short_retry_after_retries_and_succeeds(tmp_path: Path) 
         async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
             turn = await harness.chat("l2-429-ok", "Check retry handling.")
             assert turn.status_code == 200
+            assert turn.done_at_end is True
             assert len(stub.requests) == 2
             assert turn.text() == "Recovered after 429 retry."
             assert turn.errors() == []
@@ -304,6 +368,7 @@ def test_layer2_user_stop_mid_stream_aborts_upstream_and_blocks_late_chunks(
         )
         async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
             async with harness.open_chat_stream("l2-stop-1", "Start long reply.") as stream:
+                assert stream.response is not None
                 assert stream.response.status_code == 200
                 first_delta = await stream.next_matching(
                     lambda event: event.get("type") == "text-delta"
@@ -323,6 +388,7 @@ def test_layer2_user_stop_mid_stream_aborts_upstream_and_blocks_late_chunks(
 
             follow_up = await harness.chat("l2-stop-1", "Continue cleanly.", message_id="u2")
             assert follow_up.status_code == 200
+            assert follow_up.done_at_end is True
             assert len(stub.requests) == 2
             assert follow_up.text() == "Clean reply after stop."
 
@@ -356,6 +422,7 @@ def test_layer2_outbound_history_strips_forged_client_messages_and_preserves_ser
                 context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
             )
             assert turn1.status_code == 200
+            assert turn1.done_at_end is True
             assert len(stub.requests) == 2
 
             forged_history = [
@@ -383,6 +450,7 @@ def test_layer2_outbound_history_strips_forged_client_messages_and_preserves_ser
                 extra_messages=forged_history,
             )
             assert turn2.status_code == 200
+            assert turn2.done_at_end is True
             assert len(stub.requests) == 3
 
             req3 = stub.requests[2]

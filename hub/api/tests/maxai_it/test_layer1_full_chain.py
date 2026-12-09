@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import signal
+import socket
 from pathlib import Path
 from typing import Any
 
+import pytest
+from trading_max_api.agent.cache import TurnSnapshotCache
+
+from .conftest import NetworkGuard
 from .harness import AUTH_HEADERS, MaxAIHarness
 from .scripted_model import (
     ScriptedModel,
@@ -27,7 +33,12 @@ def _first_index(types: list[str], target: str) -> int:
 def test_real_auth_and_consent_enforcement(tmp_path: Path) -> None:
     async def scenario() -> None:
         script = text_reply("Auth verified.")
+        sigint_before = signal.getsignal(signal.SIGINT)
+        sigterm_before = signal.getsignal(signal.SIGTERM)
         async with MaxAIHarness(tmp_path / "enabled", scripted_model=script) as harness:
+            assert signal.getsignal(signal.SIGINT) is sigint_before
+            assert signal.getsignal(signal.SIGTERM) is sigterm_before
+
             status_resp = await harness.status()
             assert status_resp.status_code == 200
             status_body = status_resp.json()
@@ -48,8 +59,12 @@ def test_real_auth_and_consent_enforcement(tmp_path: Path) -> None:
 
             authorized = await harness.chat("auth-3", "hi", headers=AUTH_HEADERS)
             assert authorized.status_code == 200
+            assert authorized.done_at_end is True
             assert authorized.text() == "Auth verified."
             assert len(script.calls) == 1
+
+        assert signal.getsignal(signal.SIGINT) is sigint_before
+        assert signal.getsignal(signal.SIGTERM) is sigterm_before
 
         disabled_script = text_reply("Should never run.")
         async with MaxAIHarness(
@@ -87,6 +102,7 @@ def test_layer1_plain_text_script_and_sse_ordering(tmp_path: Path) -> None:
             )
             assert turn.status_code == 200
             assert turn.saw_done is True
+            assert turn.done_at_end is True
             assert turn.text() == "Hello from MaxAI."
             assert turn.tool_inputs() == []
             assert turn.tool_outputs() == []
@@ -136,6 +152,7 @@ def test_layer1_single_real_tool_call_and_continuation(tmp_path: Path) -> None:
             )
             assert turn.status_code == 200
             assert turn.saw_done is True
+            assert turn.done_at_end is True
             assert (
                 turn.headers.get("x-assistant-snapshot-id") == harness.workspace.primary_snapshot_id
             )
@@ -166,8 +183,12 @@ def test_layer1_single_real_tool_call_and_continuation(tmp_path: Path) -> None:
             assert _first_index(types, "text-end") < _first_index(types, "data-conversation-saved")
             assert payload["evidence_id"] in turn.text()
 
-            stats = harness.turn_caches[-1].stats()
-            assert stats.physical_reads >= 1
+            assert len(harness.turn_caches) == 1
+            cache = harness.turn_caches[-1]
+            assert isinstance(cache, TurnSnapshotCache)
+            assert not isinstance(cache.unwrap(), TurnSnapshotCache)
+            assert cache.enabled is True
+            assert cache.stats().physical_reads >= 1
 
     asyncio.run(scenario())
 
@@ -203,6 +224,7 @@ def test_layer1_parallel_two_real_tools_and_turn_cache_reuse(tmp_path: Path) -> 
             )
             assert turn.status_code == 200
             assert turn.saw_done is True
+            assert turn.done_at_end is True
             assert len(script.calls) == 2
 
             inputs = {item["toolCallId"]: item for item in turn.tool_inputs()}
@@ -216,8 +238,11 @@ def test_layer1_parallel_two_real_tools_and_turn_cache_reuse(tmp_path: Path) -> 
             assert outputs["call_par_2"]["output"]["data"]["items"][0]["ticker"] == "TEST"
             assert "TEST" in turn.text()
 
-            stats = harness.turn_caches[-1].stats()
-            assert stats.hits >= 1
+            assert len(harness.turn_caches) == 1
+            cache = harness.turn_caches[-1]
+            assert not isinstance(cache.unwrap(), TurnSnapshotCache)
+            assert cache.enabled is True
+            assert cache.stats().hits >= 1
 
     asyncio.run(scenario())
 
@@ -252,6 +277,7 @@ def test_layer1_tool_error_retries_with_fixed_arguments(tmp_path: Path) -> None:
             )
             assert turn.status_code == 200
             assert turn.saw_done is True
+            assert turn.done_at_end is True
             assert len(script.calls) == 3
 
             inputs = [item["toolCallId"] for item in turn.tool_inputs()]
@@ -289,6 +315,7 @@ def test_layer1_invalid_schema_argument_triggers_retry_and_recovers(tmp_path: Pa
                 context={"page": "overview", "timezone": "Europe/London"},
             )
             assert turn.status_code == 200
+            assert turn.done_at_end is True
             assert len(script.calls) == 3
             outputs = {item["toolCallId"]: item["output"] for item in turn.tool_outputs()}
             assert outputs["call_good_schema"]["status"] == "partial"
@@ -298,15 +325,54 @@ def test_layer1_invalid_schema_argument_triggers_retry_and_recovers(tmp_path: Pa
     asyncio.run(scenario())
 
 
-def test_layer1_external_network_guard_blocks_non_loopback() -> None:
-    import socket
+def test_layer1_external_network_guard_blocks_non_loopback(
+    network_guard: NetworkGuard,
+) -> None:
+    with network_guard.expect_block():
+        with pytest.raises(AssertionError, match=r"socket\.getaddrinfo"):
+            socket.getaddrinfo("example.com", 443)
+        with pytest.raises(AssertionError, match=r"socket\.gethostbyname"):
+            socket.gethostbyname("example.com")
+        with pytest.raises(AssertionError, match=r"socket\.gethostbyname_ex"):
+            socket.gethostbyname_ex("example.com")
+        with pytest.raises(AssertionError, match=r"socket\.gethostbyaddr"):
+            socket.gethostbyaddr("93.184.216.34")
+        with pytest.raises(AssertionError, match=r"socket\.create_connection"):
+            socket.create_connection(("93.184.216.34", 443), timeout=1.0)
 
-    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp_sock:
+            with pytest.raises(AssertionError, match=r"socket\.socket\.connect"):
+                tcp_sock.connect(("93.184.216.34", 443))
+            with pytest.raises(AssertionError, match=r"socket\.socket\.connect_ex"):
+                tcp_sock.connect_ex(("93.184.216.34", 443))
+
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp_sock:
+            with pytest.raises(AssertionError, match=r"socket\.socket\.sendto"):
+                udp_sock.sendto(b"ping", ("93.184.216.34", 53))
+            if hasattr(udp_sock, "sendmsg"):
+                with pytest.raises(AssertionError, match=r"socket\.socket\.sendmsg"):
+                    udp_sock.sendmsg([b"ping"], (), 0, ("93.184.216.34", 53))
+
+        async def check_asyncio_hooks() -> None:
+            loop = asyncio.get_running_loop()
+            with pytest.raises(AssertionError, match=r"BaseEventLoop\.getaddrinfo"):
+                await loop.getaddrinfo("example.com", 443)
+            with pytest.raises(AssertionError, match=r"BaseEventLoop\.create_connection"):
+                await loop.create_connection(asyncio.Protocol, "93.184.216.34", 443)
+            with pytest.raises(AssertionError, match=r"BaseEventLoop\.create_datagram_endpoint"):
+                await loop.create_datagram_endpoint(
+                    asyncio.DatagramProtocol, remote_addr=("93.184.216.34", 53)
+                )
+
+        asyncio.run(check_asyncio_hooks())
+
+    assert network_guard.violations == []
+
+    with pytest.raises(AssertionError, match=r"socket\.getaddrinfo"):
         socket.getaddrinfo("example.com", 443)
-    except AssertionError as exc:
-        assert "external hosts" in str(exc)
-    else:
-        raise AssertionError("Non-loopback lookup should be blocked by the autouse network guard")
+    assert len(network_guard.violations) == 1
+    assert "example.com" in network_guard.violations[0]
+    network_guard.violations.clear()
 
 
 def test_layer1_scripted_model_exhaustion_reports_sanitized_error(tmp_path: Path) -> None:

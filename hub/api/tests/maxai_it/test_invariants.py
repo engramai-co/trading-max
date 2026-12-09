@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from .gaps import KnownProductionDefect
 from .harness import MaxAIHarness
 from .scripted_model import (
     Gate,
     ScriptedModel,
     TextStep,
     ToolCallSpec,
+    latest_retry_prompts,
     retry_after_tool_error,
     text_reply,
     tool_then_answer,
@@ -27,6 +32,7 @@ def test_gate_proves_first_segment_arrives_before_second_is_generated(tmp_path: 
             MaxAIHarness(tmp_path, scripted_model=script) as harness,
             harness.open_chat_stream("gate-live-1", "Stream two parts.") as stream,
         ):
+            assert stream.response is not None
             assert stream.response.status_code == 200
             first_delta = await stream.next_matching(
                 lambda event: event.get("type") == "text-delta"
@@ -40,6 +46,7 @@ def test_gate_proves_first_segment_arrives_before_second_is_generated(tmp_path: 
             await stream.drain()
             assert gate.continued is True
             assert stream.saw_done is True
+            assert stream.done_at_end is True
             assert stream.text() == "First live chunk. Second gated chunk."
 
     asyncio.run(scenario())
@@ -56,6 +63,7 @@ def test_stop_mid_stream_blocks_late_content_and_releases_conversation(tmp_path:
         )
         async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
             async with harness.open_chat_stream("stop-chat-1", "Start answering.") as stream:
+                assert stream.response is not None
                 assert stream.response.status_code == 200
                 first_delta = await stream.next_matching(
                     lambda event: event.get("type") == "text-delta"
@@ -86,6 +94,118 @@ def test_stop_mid_stream_blocks_late_content_and_releases_conversation(tmp_path:
     asyncio.run(scenario())
 
 
+@pytest.mark.xfail(
+    strict=True,
+    raises=KnownProductionDefect,
+    reason=(
+        "MX-25: client disconnect while StreamingResponse is suspended in downstream ASGI send "
+        "exits async-for without closing _closing, retaining the conversation slot and model "
+        "client until cyclic GC or the 330s abandoned-run expiry"
+    ),
+)
+def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        send_gate = Gate()
+        delta_count = 0
+        model_exits = 0
+        script = ScriptedModel(
+            [
+                TextStep(
+                    chunks=(
+                        "Chunk 1 visible. ",
+                        "Chunk 2 held in downstream send. ",
+                        "Chunk 3 queued. ",
+                        "Chunk 4 queued. ",
+                        "Chunk 5 queued.",
+                    )
+                ),
+                TextStep(chunks=("Immediate retry succeeded after downstream disconnect.",)),
+            ]
+        )
+
+        def send_gate_wrapper(app: Any) -> Any:
+            async def asgi(scope: Any, receive: Any, send: Any) -> None:
+                async def gated_send(message: Any) -> None:
+                    nonlocal delta_count
+                    if scope["type"] == "http" and message["type"] == "http.response.body":
+                        body = message.get("body", b"")
+                        if b'"text-delta"' in body:
+                            delta_count += 1
+                            if delta_count == 2:
+                                await send_gate.pause()
+                    await send(message)
+
+                await app(scope, receive, gated_send)
+
+            return asgi
+
+        gc_was_enabled = gc.isenabled()
+        async with MaxAIHarness(
+            tmp_path,
+            scripted_model=script,
+            asgi_wrapper=send_gate_wrapper,
+        ) as harness:
+            orig_bind = harness.app.state.assistant.bind_model
+
+            async def tracked_bind(tier: Any, *, background: bool = False) -> Any:
+                bound = await orig_bind(tier, background=background)
+                orig_aexit = bound.model.__aexit__
+
+                async def tracked_aexit(*args: Any) -> Any:
+                    nonlocal model_exits
+                    model_exits += 1
+                    return await orig_aexit(*args)
+
+                bound.model.__aexit__ = tracked_aexit
+                return bound
+
+            harness.app.state.assistant.bind_model = tracked_bind
+
+            try:
+                async with harness.open_chat_stream("mx25-disconnect", "Stream chunks.") as stream:
+                    assert stream.response is not None
+                    assert stream.response.status_code == 200
+                    first_delta = await stream.next_matching(
+                        lambda event: event.get("type") == "text-delta"
+                    )
+                    assert first_delta["delta"] == "Chunk 1 visible. "
+                    await send_gate.wait_until_reached()
+                    gc.disable()
+                    await stream.close()
+
+                await asyncio.sleep(0.05)
+                send_gate.open()
+                await harness.wait_until_requests_drained()
+
+                leaked_slot = "mx25-disconnect" in harness.app.state.assistant._active
+                exits_after_disconnect = model_exits
+                follow_up = await harness.chat(
+                    "mx25-disconnect",
+                    "Retry immediately.",
+                    message_id="u2",
+                )
+
+                if leaked_slot or exits_after_disconnect < 1 or follow_up.status_code == 409:
+                    raise KnownProductionDefect(
+                        "MX-25: downstream ASGI send disconnect did not release resources on "
+                        f"request completion (leaked_slot={leaked_slot}, "
+                        f"model_exits={exits_after_disconnect}, "
+                        f"retry_status={follow_up.status_code})"
+                    )
+
+                assert follow_up.status_code == 200
+                assert follow_up.done_at_end is True
+                assert follow_up.text() == "Immediate retry succeeded after downstream disconnect."
+                assert model_exits == 2
+            finally:
+                send_gate.open()
+                if gc_was_enabled:
+                    gc.enable()
+                    gc.collect()
+
+    asyncio.run(scenario())
+
+
 def test_persisted_sqlite_conversation_matches_stream_across_app_reload(tmp_path: Path) -> None:
     async def scenario() -> None:
         def turn1_answer(returns: list[Any]) -> tuple[str, ...]:
@@ -111,6 +231,7 @@ def test_persisted_sqlite_conversation_matches_stream_across_app_reload(tmp_path
                 context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
             )
             assert first.status_code == 200
+            assert first.done_at_end is True
             assert any(e.get("type") == "data-conversation-saved" for e in first.events)
             first_output = first.tool_outputs()[0]["output"]
 
@@ -121,6 +242,7 @@ def test_persisted_sqlite_conversation_matches_stream_across_app_reload(tmp_path
                 context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
             )
             assert second.status_code == 200
+            assert second.done_at_end is True
             assert any(e.get("type") == "data-conversation-saved" for e in second.events)
 
             live_reload = await harness.get_conversation("persist-1")
@@ -196,13 +318,31 @@ def test_cross_account_isolation_blocks_unauthorized_isa_and_broker_total(tmp_pa
                 context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
             )
             assert turn.status_code == 200
+            assert turn.done_at_end is True
+
+            retry_feedback = " ".join(
+                str(part.content)
+                for part in latest_retry_prompts(invest_only_script.calls[1].messages)
+            )
+            assert "account scope is not available" in retry_feedback
+            assert "FICT" not in retry_feedback
+            assert "420" not in retry_feedback
+            assert "320" not in retry_feedback
+
             outputs = turn.tool_outputs()
             assert len(outputs) == 1
             assert outputs[0]["toolCallId"] == "call_allowed_invest"
-            assert outputs[0]["output"]["scope"] == "invest"
-            serialized_outputs = str(outputs)
-            assert "FICT" not in serialized_outputs
-            assert "420" not in serialized_outputs
+            payload = outputs[0]["output"]
+            assert payload["scope"] == "invest"
+            data = payload["data"]
+            assert data["currency"] == "GBP"
+            assert round(data["total_value_gbp"], 3) == 1005.657
+            assert round(data["invested_gbp"], 3) == 900.657
+            assert round(data["cash_gbp"], 3) == 100.0
+            components = data["components"]
+            assert [component["scope"] for component in components] == ["invest"]
+            assert round(components[0]["total_value_gbp"], 3) == 1005.657
+            assert round(components[0]["invested_gbp"], 3) == 900.657
 
         broker_total_script = retry_after_tool_error(
             bad_call=ToolCallSpec(
@@ -232,8 +372,25 @@ def test_cross_account_isolation_blocks_unauthorized_isa_and_broker_total(tmp_pa
                 context={"page": "holdings", "scope": "invest", "timezone": "Europe/London"},
             )
             assert turn2.status_code == 200
-            items = turn2.tool_outputs()[0]["output"]["data"]["items"]
+            assert turn2.done_at_end is True
+
+            retry_feedback2 = " ".join(
+                str(part.content)
+                for part in latest_retry_prompts(broker_total_script.calls[1].messages)
+            )
+            assert "account scope is not available" in retry_feedback2
+            assert "FICT" not in retry_feedback2
+            assert "420" not in retry_feedback2
+
+            outputs2 = turn2.tool_outputs()
+            assert len(outputs2) == 1
+            assert outputs2[0]["toolCallId"] == "call_allowed_holdings"
+            payload2 = outputs2[0]["output"]
+            assert payload2["scope"] == "invest"
+            items = payload2["data"]["items"]
             assert [row["ticker"] for row in items] == ["TEST"]
+            assert {row["scope"] for row in items} == {"invest"}
+            assert all(row["ticker"] != "FICT" for row in items)
 
     asyncio.run(scenario())
 
@@ -277,6 +434,7 @@ def test_cross_snapshot_isolation_pins_older_snapshot_after_newer_publish(tmp_pa
                 },
             )
             assert pinned_turn.status_code == 200
+            assert pinned_turn.done_at_end is True
             assert pinned_turn.headers.get("x-assistant-snapshot-id") == snap_1
             pinned_output = pinned_turn.tool_outputs()[0]["output"]
             assert pinned_output["snapshot_id"] == snap_1
@@ -292,6 +450,7 @@ def test_cross_snapshot_isolation_pins_older_snapshot_after_newer_publish(tmp_pa
                 },
             )
             assert latest_turn.status_code == 200
+            assert latest_turn.done_at_end is True
             assert latest_turn.headers.get("x-assistant-snapshot-id") == snap_2
             latest_output = latest_turn.tool_outputs()[0]["output"]
             assert latest_output["snapshot_id"] == snap_2
@@ -328,6 +487,7 @@ def test_bilingual_chinese_english_multibyte_streaming_and_reload_without_trunca
             )
             assert turn.status_code == 200
             assert turn.saw_done is True
+            assert turn.done_at_end is True
             assert turn.text() == expected
             assert "\ufffd" not in turn.text()
 

@@ -5,15 +5,16 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import socket
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
 import uvicorn
 from fastapi import FastAPI
-from trading_max_api.agent.cache import TurnSnapshotCache
+from trading_max_api.agent.cache import TurnSnapshotCache, turn_cache
 from trading_max_api.agent.deps import ALL_ACCOUNT_SCOPES, AccountScope
 from trading_max_api.agent.runtime import run_settings
 from trading_max_api.agent.service import AssistantUnavailable, BoundModel, ChatFormat
@@ -44,8 +45,9 @@ AUTH_HEADERS = {"Authorization": f"Bearer {SYNTHETIC_API_TOKEN}"}
 
 
 class _TestUvicornServer(uvicorn.Server):
-    def install_signal_handlers(self) -> None:
-        return
+    @contextlib.contextmanager
+    def capture_signals(self) -> Iterator[None]:
+        yield
 
 
 def _bind_loopback_socket() -> tuple[socket.socket, int]:
@@ -139,6 +141,8 @@ class MaxAIHarness:
         workspace: EvalWorkspace | None = None,
         enabled: bool = True,
         consent_revision: int | None = ASSISTANT_CONSENT_REVISION,
+        captured_at: datetime = PUBLISHED_AT,
+        asgi_wrapper: Callable[[Any], Any] | None = None,
     ) -> None:
         if (scripted_model is None) == (local_stub is None):
             raise ValueError(
@@ -154,6 +158,9 @@ class MaxAIHarness:
         self.turn_caches: list[TurnSnapshotCache] = []
         self._enabled = enabled
         self._consent_revision = consent_revision
+        self._captured_at = captured_at
+        self._asgi_wrapper = asgi_wrapper
+        self._started_stub = False
         self._app: FastAPI | None = None
         self._server: _TestUvicornServer | None = None
         self._serve_task: asyncio.Task[None] | None = None
@@ -198,23 +205,24 @@ class MaxAIHarness:
             consent_revision=self._consent_revision,
         )
 
-        workspace = self.workspace
+        production_deps_for_run = app.state.assistant.deps_for_run
         allowed_scopes = self.allowed_scopes
+        captured_at = self._captured_at
         turn_caches = self.turn_caches
 
         def deps_for_run(page_hint: str | None, timezone: str | None) -> Any:
-            deps = workspace.deps_for_run(
-                page_hint,
-                timezone,
-                allowed_scopes=allowed_scopes,
-                tool_profile="tuned",
-            )
-            cache = TurnSnapshotCache(deps.store, manifest=deps.manifest, enabled=True)
-            turn_caches.append(cache)
-            return replace(deps, store=cache)
+            deps = production_deps_for_run(page_hint, timezone)
+            overrides: dict[str, Any] = {"captured_at": captured_at}
+            if allowed_scopes != ALL_ACCOUNT_SCOPES:
+                overrides["allowed_scopes"] = frozenset(allowed_scopes)
+            deps = replace(deps, **overrides)
+            cache = turn_cache(deps.store)
+            if cache is not None:
+                turn_caches.append(cache)
+            return deps
 
         app.state.assistant.deps_for_run = deps_for_run
-        app.state.assistant.clock = lambda: PUBLISHED_AT
+        app.state.assistant.clock = lambda: captured_at
 
         if self.scripted_model is not None:
             scripted = self.scripted_model
@@ -247,47 +255,75 @@ class MaxAIHarness:
         return app
 
     async def start(self) -> None:
-        if self.local_stub is not None and self.local_stub._server is None:
-            await self.local_stub.start()
-        self._app = self._build_app()
-        self._socket, self._port = _bind_loopback_socket()
-        config = uvicorn.Config(
-            self._app,
-            log_level="warning",
-            access_log=False,
-        )
-        self._server = _TestUvicornServer(config)
-        self._serve_task = asyncio.create_task(self._server.serve(sockets=[self._socket]))
-        deadline = asyncio.get_running_loop().time() + 10.0
-        while not self._server.started:
-            if self._serve_task.done():
-                self._serve_task.result()
-                raise RuntimeError("Uvicorn server stopped before startup completed")
-            if asyncio.get_running_loop().time() > deadline:
-                raise TimeoutError("Timed out starting in-loop uvicorn server")
-            await asyncio.sleep(0.005)
-        self._client = httpx.AsyncClient(
-            base_url=self.base_url,
-            trust_env=False,
-            timeout=httpx.Timeout(15.0),
-        )
+        try:
+            if self.local_stub is not None and self.local_stub._server is None:
+                await self.local_stub.start()
+                self._started_stub = True
+            self._app = self._build_app()
+            self._socket, self._port = _bind_loopback_socket()
+            asgi_app: Any = (
+                self._asgi_wrapper(self._app) if self._asgi_wrapper is not None else self._app
+            )
+            config = uvicorn.Config(
+                asgi_app,
+                log_level="warning",
+                access_log=False,
+            )
+            self._server = _TestUvicornServer(config)
+            self._serve_task = asyncio.create_task(self._server.serve(sockets=[self._socket]))
+            deadline = asyncio.get_running_loop().time() + 10.0
+            while not self._server.started:
+                if self._serve_task.done():
+                    self._serve_task.result()
+                    raise RuntimeError("Uvicorn server stopped before startup completed")
+                if asyncio.get_running_loop().time() > deadline:
+                    raise TimeoutError("Timed out starting in-loop uvicorn server")
+                await asyncio.sleep(0.005)
+            self._client = httpx.AsyncClient(
+                base_url=self.base_url,
+                trust_env=False,
+                timeout=httpx.Timeout(15.0),
+            )
+        except BaseException:
+            await self.close()
+            raise
 
     async def close(self) -> None:
-        if self._client is not None:
-            await self._client.aclose()
-            self._client = None
-        if self._server is not None:
-            self._server.should_exit = True
-        if self._serve_task is not None:
-            with contextlib.suppress(asyncio.CancelledError):
-                await asyncio.wait_for(self._serve_task, timeout=10.0)
-            self._serve_task = None
-        if self._socket is not None:
-            self._socket.close()
-            self._socket = None
-        self._server = None
-        self._app = None
-        self._port = None
+        try:
+            if self._client is not None:
+                client = self._client
+                self._client = None
+                await client.aclose()
+        finally:
+            try:
+                if self._server is not None:
+                    self._server.should_exit = True
+                if self._serve_task is not None:
+                    task = self._serve_task
+                    self._serve_task = None
+                    try:
+                        await asyncio.wait_for(task, timeout=10.0)
+                    except TimeoutError:
+                        task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await task
+                    except asyncio.CancelledError:
+                        pass
+            finally:
+                try:
+                    if self._socket is not None:
+                        sock = self._socket
+                        self._socket = None
+                        sock.close()
+                finally:
+                    try:
+                        if self._started_stub and self.local_stub is not None:
+                            self._started_stub = False
+                            await self.local_stub.close()
+                    finally:
+                        self._server = None
+                        self._app = None
+                        self._port = None
 
     async def __aenter__(self) -> MaxAIHarness:
         await self.start()
@@ -353,6 +389,7 @@ class MaxAIHarness:
             extra_messages=extra_messages,
         ) as stream:
             raw_body = b""
+            assert stream.response is not None
             if stream.response.status_code == 200:
                 await stream.drain(wait_seconds=wait_seconds)
             else:
@@ -362,6 +399,7 @@ class MaxAIHarness:
                 headers=dict(stream.response.headers),
                 events=list(stream.events),
                 saw_done=stream.saw_done,
+                done_event_index=stream.done_event_index,
                 body=raw_body,
             )
 
@@ -399,6 +437,17 @@ class MaxAIHarness:
                 )
             await asyncio.sleep(0.01)
 
+    async def wait_until_requests_drained(self, *, wait_seconds: float = 5.0) -> None:
+        if self._server is None:
+            raise RuntimeError("MaxAIHarness has not been started")
+        deadline = asyncio.get_running_loop().time() + wait_seconds
+        while self._server.server_state.tasks:
+            if asyncio.get_running_loop().time() > deadline:
+                raise TimeoutError(
+                    f"Uvicorn request tasks did not drain: {len(self._server.server_state.tasks)}"
+                )
+            await asyncio.sleep(0.01)
+
     @contextlib.asynccontextmanager
     async def reopened_app(self) -> AsyncIterator[MaxAIHarness]:
         """Start a fresh create_app instance over the same data_root and SQLite database."""
@@ -411,6 +460,7 @@ class MaxAIHarness:
             workspace=self.workspace,
             enabled=self._enabled,
             consent_revision=self._consent_revision,
+            captured_at=self._captured_at,
         )
         async with reopened:
             yield reopened

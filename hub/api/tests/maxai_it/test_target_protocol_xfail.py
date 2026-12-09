@@ -3,66 +3,216 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.messages import ModelMessage
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall
 
+from .gaps import TargetProtocolGap
 from .harness import MaxAIHarness
-from .scripted_model import ErrorStep, Gate, ScriptedModel, TextStep, text_reply, tool_then_answer
+from .scripted_model import (
+    DynamicStep,
+    ErrorStep,
+    Gate,
+    ScriptedModel,
+    latest_tool_returns,
+    text_reply,
+    tool_then_answer,
+    tool_then_answer_steps,
+)
+from .sse import CompletedTurn, StreamEndedWithoutMatch
+
+
+def _extract_block_text(block_event: dict[str, Any]) -> str:
+    data = block_event.get("data", {})
+    if isinstance(data, str):
+        return data
+    if not isinstance(data, dict):
+        return str(data)
+    for key in ("text", "rendered", "content", "markdown"):
+        value = data.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return str(data)
+
+
+def _rendered_reply_text(turn: CompletedTurn) -> str:
+    blocks = [event for event in turn.events if event.get("type") == "data-maxai-block"]
+    if blocks:
+        return "\n".join(_extract_block_text(block) for block in blocks)
+    return turn.text()
+
+
+def _iter_fact_slots(payload: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    raw = payload.get("fact_slots") or payload.get("facts") or payload.get("slots")
+    if isinstance(raw, dict):
+        return [
+            (str(slot_id), meta if isinstance(meta, dict) else {"value": meta})
+            for slot_id, meta in raw.items()
+        ]
+    if isinstance(raw, list):
+        items: list[tuple[str, dict[str, Any]]] = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            slot_id = entry.get("id") or entry.get("slot_id") or entry.get("slotId")
+            if isinstance(slot_id, str) and slot_id:
+                items.append((slot_id, entry))
+        return items
+    return []
+
+
+def _select_fact_slot(
+    payload: dict[str, Any],
+    *,
+    scope: str,
+    field_hints: tuple[str, ...],
+    expected_value: float,
+) -> str | None:
+    entries = _iter_fact_slots(payload)
+    if not entries:
+        return None
+    payload_scope = str(payload.get("scope", "")).lower()
+    for slot_id, meta in entries:
+        slot_scope = str(meta.get("scope") or meta.get("account") or payload_scope).lower()
+        if slot_scope and slot_scope != scope.lower():
+            continue
+        descriptor = " ".join(
+            str(meta.get(key, "")) for key in ("field", "metric", "path", "key", "label")
+        ).lower()
+        if any(hint.lower() in descriptor for hint in field_hints):
+            return slot_id
+        for numeric_key in ("value", "amount", "raw_value", "rawValue"):
+            raw_val = meta.get(numeric_key)
+            if isinstance(raw_val, int | float) and abs(float(raw_val) - expected_value) < 0.01:
+                return slot_id
+    raise AssertionError(
+        f"Tool minted fact slots {entries!r}, but none matched scope={scope!r}, "
+        f"field_hints={field_hints!r}, expected_value={expected_value!r}"
+    )
+
+
+def _extract_persisted_assistant_text(reloaded_body: dict[str, Any]) -> str:
+    texts: list[str] = []
+    for msg in reloaded_body.get("messages", []):
+        if msg.get("role") != "assistant":
+            continue
+        for part in msg.get("parts", []):
+            part_type = part.get("type")
+            if part_type == "text" and isinstance(part.get("text"), str):
+                texts.append(part["text"])
+            elif part_type == "data-maxai-block":
+                texts.append(_extract_block_text(part))
+    return "\n".join(texts)
+
+
+def _eager_tool_or_direct_reply(
+    direct_text: str,
+    *,
+    tool_call_id: str,
+) -> tuple[DynamicStep, DynamicStep]:
+    async def _first_step(
+        _messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+        tool_choice = (info.model_settings or {}).get("tool_choice")
+        if info.function_tools and tool_choice != "none":
+            tool_names = [tool.name for tool in info.function_tools]
+            chosen = "portfolio_overview" if "portfolio_overview" in tool_names else tool_names[0]
+            args = '{"scope":"invest"}' if chosen == "portfolio_overview" else "{}"
+            yield {0: DeltaToolCall(name=chosen, json_args=args, tool_call_id=tool_call_id)}
+            return
+        yield direct_text
+
+    async def _continuation(
+        messages: list[ModelMessage], _info: AgentInfo
+    ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+        if not latest_tool_returns(messages):
+            raise AssertionError("Expected tool return after eager tool invocation")
+        yield direct_text
+
+    return (DynamicStep(_first_step), DynamicStep(_continuation))
 
 
 @pytest.mark.xfail(
     strict=True,
+    raises=TargetProtocolGap,
     reason=(
-        "Step 1: canonical prompt with greeting/concept zero-tool routing and removal of "
-        "unconditional page-context override (runtime.py:220-221) and 2-4 line rules is not yet implemented"
+        "Step 1: Hub zero-tool routing for greetings and concept questions (without invoking "
+        "tools while keeping tools enabled for portfolio queries) is not yet implemented"
     ),
 )
 def test_greeting_and_concept_questions_require_zero_tools_step1(tmp_path: Path) -> None:
     async def scenario() -> None:
-        script = ScriptedModel(
-            [
-                TextStep(chunks=("Hi! What would you like to look at?",)),
-                TextStep(
-                    chunks=(
-                        "Time-weighted return (TWR) measures portfolio performance independent "
-                        "of deposit and withdrawal timing.",
-                    )
-                ),
-            ]
-        )
+        script = ScriptedModel()
         async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            script.set_script(
+                *_eager_tool_or_direct_reply(
+                    "Hi! What would you like to look at?",
+                    tool_call_id="call_eager_greeting",
+                )
+            )
             greeting = await harness.chat(
                 "step1-greeting",
                 "hi",
                 context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
             )
             assert greeting.status_code == 200
-            assert greeting.tool_inputs() == []
+            assert greeting.saw_done is True
+            assert greeting.done_at_end is True
+            assert greeting.errors() == []
+            assert _rendered_reply_text(greeting).strip() != ""
 
+            script.set_script(
+                *_eager_tool_or_direct_reply(
+                    "Time-weighted return (TWR) measures portfolio performance independent "
+                    "of deposit and withdrawal timing.",
+                    tool_call_id="call_eager_concept",
+                )
+            )
             concept = await harness.chat(
                 "step1-concept",
                 "What does TWR mean?",
                 context={"page": "analytics", "scope": "invest", "timezone": "Europe/London"},
             )
             assert concept.status_code == 200
-            assert concept.tool_inputs() == []
+            assert concept.saw_done is True
+            assert concept.done_at_end is True
+            assert concept.errors() == []
+            assert _rendered_reply_text(concept).strip() != ""
 
-            assert len(script.calls) == 2
-            for call in script.calls:
-                instructions = (call.instructions or "").lower()
-                zero_tools_enforced = len(call.tool_names) == 0 or (
-                    "greeting" in instructions
-                    and "concept" in instructions
-                    and "two to four" not in instructions
-                    and "[inference]" not in instructions
-                    and "use what the page shows when the question does not say otherwise."
-                    not in instructions
+            script.set_script(
+                *tool_then_answer_steps(
+                    "portfolio_overview",
+                    {"scope": "invest"},
+                    lambda _returns: ("Invest overview loaded from the pinned snapshot.",),
+                    tool_call_id="call_control_overview",
                 )
-                assert zero_tools_enforced, (
-                    "Expected zero-tool routing or Step 1 canonical prompt instructions; "
-                    f"tools={len(call.tool_names)}, instructions={call.instructions!r}"
+            )
+            control = await harness.chat(
+                "step1-portfolio-control",
+                "What is my Invest account total?",
+                context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
+            )
+            assert control.status_code == 200
+            assert control.saw_done is True
+            assert control.done_at_end is True
+            assert control.errors() == []
+            assert len(control.tool_inputs()) == 1
+            assert control.tool_inputs()[0]["toolName"] == "portfolio_overview"
+            assert len(control.tool_outputs()) == 1
+            assert control.tool_outputs()[0]["output"]["scope"] == "invest"
+
+            greeting_tool_events = len(greeting.tool_inputs()) + len(greeting.tool_outputs())
+            concept_tool_events = len(concept.tool_inputs()) + len(concept.tool_outputs())
+            if greeting_tool_events > 0 or concept_tool_events > 0:
+                raise TargetProtocolGap(
+                    "Expected zero tool calls and zero tool SSE events for greeting and concept "
+                    f"turns; observed greeting_tools={len(greeting.tool_inputs())}, "
+                    f"concept_tools={len(concept.tool_inputs())}"
                 )
 
     asyncio.run(scenario())
@@ -70,6 +220,7 @@ def test_greeting_and_concept_questions_require_zero_tools_step1(tmp_path: Path)
 
 @pytest.mark.xfail(
     strict=True,
+    raises=TargetProtocolGap,
     reason=(
         "Step 1: server-committed incremental block streaming (data-maxai-block) before stream "
         "completion is not yet implemented"
@@ -81,11 +232,26 @@ def test_first_verified_block_reaches_client_before_stream_ends_step1(tmp_path: 
 
         def build_two_blocks(returns: list[Any]) -> tuple[str, ...]:
             payload = returns[0].content
-            ev_id = payload["evidence_id"]
-            total = payload["data"]["total_value_gbp"]
+            total_slot = _select_fact_slot(
+                payload,
+                scope="invest",
+                field_hints=("total_value_gbp", "total_value"),
+                expected_value=1005.657,
+            )
+            cash_slot = _select_fact_slot(
+                payload,
+                scope="invest",
+                field_hints=("cash_gbp", "cash"),
+                expected_value=100.0,
+            )
+            if total_slot and cash_slot:
+                return (
+                    f"Your Invest account total is [[{total_slot}]].\n",
+                    f"Your Invest cash balance is [[{cash_slot}]].",
+                )
             return (
-                f"Your Invest account total is £{total:,.2f} [{ev_id}]. ",
-                f"Cash balance is £{payload['data']['cash_gbp']:,.2f} [{ev_id}].",
+                "Your Invest account overview is loaded from the pinned snapshot.\n",
+                "Your Invest cash and holdings details are ready to review.",
             )
 
         script = tool_then_answer(
@@ -103,25 +269,50 @@ def test_first_verified_block_reaches_client_before_stream_ends_step1(tmp_path: 
                 context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
             ) as stream,
         ):
+            assert stream.response is not None
             assert stream.response.status_code == 200
             try:
-                await gate.wait_until_reached()
+                try:
+                    first_block = await stream.next_matching(
+                        lambda event: event.get("type") == "data-maxai-block",
+                        wait_seconds=1.5,
+                    )
+                except (TimeoutError, StreamEndedWithoutMatch) as exc:
+                    raise TargetProtocolGap(
+                        "Expected first committed data-maxai-block before gate release; "
+                        f"observed types={stream.event_types()!r}"
+                    ) from exc
+
                 assert gate.continued is False
-                await stream.drain_for(0.15)
-                pre_gate_blocks = [
-                    event for event in stream.events if event.get("type") == "data-maxai-block"
-                ]
-                assert len(pre_gate_blocks) >= 1, (
-                    "Expected at least one committed data-maxai-block event before gate "
-                    f"release; observed types={stream.event_types()!r}"
-                )
-                first_block_data = pre_gate_blocks[0].get("data", {})
-                assert "block_id" in first_block_data or "blockId" in first_block_data
-                assert "seq" in first_block_data
+                await gate.wait_until_reached(wait_seconds=2.0)
+                assert gate.continued is False
+
+                first_data = first_block.get("data", {})
+                first_id = first_data.get("block_id") or first_data.get("blockId")
+                assert isinstance(first_id, str) and first_id
+                assert isinstance(first_data.get("seq"), int)
+                first_seq = first_data["seq"]
+                assert "Invest" in _extract_block_text(first_block)
             finally:
                 gate.open()
-            await stream.drain()
+
+            second_block = await stream.next_matching(
+                lambda event: event.get("type") == "data-maxai-block",
+                wait_seconds=10.0,
+            )
+            await stream.drain(wait_seconds=10.0)
             assert gate.continued is True
+            assert stream.saw_done is True
+            assert stream.done_at_end is True
+
+            second_data = second_block.get("data", {})
+            second_id = second_data.get("block_id") or second_data.get("blockId")
+            assert isinstance(second_id, str) and second_id
+            assert second_id != first_id
+            assert isinstance(second_data.get("seq"), int)
+            assert second_data["seq"] > first_seq
+            assert "cash" in _extract_block_text(second_block).lower()
+
             all_blocks = [
                 event for event in stream.events if event.get("type") == "data-maxai-block"
             ]
@@ -132,22 +323,29 @@ def test_first_verified_block_reaches_client_before_stream_ends_step1(tmp_path: 
 
 @pytest.mark.xfail(
     strict=True,
+    raises=TargetProtocolGap,
     reason=(
-        "Step 2: per-sentence fact-slot verification that drops only the failing sentence and "
-        "preserves valid blocks with partial outcome is not yet implemented"
+        "Step 2: per-sentence fact-slot verification that drops only the failing sentence, "
+        "preserves valid blocks, saves the conversation, and emits partial outcome is not yet implemented"
     ),
 )
 def test_single_sentence_verification_failure_preserves_valid_block_step2(tmp_path: Path) -> None:
     async def scenario() -> None:
+        selected_slot: list[str | None] = []
+
         def build_mixed_answer(returns: list[Any]) -> tuple[str, ...]:
             payload = returns[0].content
-            fact_slots = payload.get("fact_slots") or payload.get("facts") or {}
-            first_slot = next(iter(fact_slots), None) if isinstance(fact_slots, dict) else None
+            total_slot = _select_fact_slot(
+                payload,
+                scope="invest",
+                field_hints=("total_value_gbp", "total_value"),
+                expected_value=1005.657,
+            )
+            selected_slot.append(total_slot)
             valid_sentence = (
-                f"Your Invest account total is [[{first_slot}]]. "
-                if first_slot
-                else f"Your Invest account total is £{payload['data']['total_value_gbp']:,.2f} "
-                f"[{payload['evidence_id']}]. "
+                f"Your Invest account balance is [[{total_slot}]].\n"
+                if total_slot
+                else "Your Invest account balance is confirmed from the pinned snapshot.\n"
             )
             invalid_sentence = "Your dividend yield last week was £999,999.00 [[f999]]."
             return (valid_sentence, invalid_sentence)
@@ -164,57 +362,114 @@ def test_single_sentence_verification_failure_preserves_valid_block_step2(tmp_pa
                 context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
             )
             assert turn.status_code == 200
+            assert turn.saw_done is True
+            assert turn.done_at_end is True
+
             blocks = [event for event in turn.events if event.get("type") == "data-maxai-block"]
-            assert len(blocks) >= 1, (
-                f"Expected valid sentence to survive as data-maxai-block; observed={turn.event_types()!r}"
-            )
-            rendered = " ".join(str(block.get("data", {})) for block in blocks)
-            assert "999,999" not in rendered
-            assert "[[f999]]" not in rendered
+            if not blocks:
+                raise TargetProtocolGap(
+                    "Expected valid sentence to survive as data-maxai-block; "
+                    f"observed={turn.event_types()!r}"
+                )
 
             outcomes = [event for event in turn.events if event.get("type") == "data-turn-outcome"]
-            assert len(outcomes) == 1
-            assert outcomes[0].get("data", {}).get("outcome") == "partial"
+            if len(outcomes) != 1 or outcomes[0].get("data", {}).get("outcome") != "partial":
+                raise TargetProtocolGap(
+                    f"Expected one data-turn-outcome(partial) event; observed={outcomes!r}"
+                )
 
-            reloaded = (await harness.get_conversation("step2-partial-drop")).json()
+            assert "data-conversation-saved" in turn.event_types()
+
+            rendered_sse = "\n".join(_extract_block_text(block) for block in blocks)
+            assert "Your Invest account balance is" in rendered_sse
+            used_slot = selected_slot[0] if selected_slot else None
+            if used_slot is not None:
+                assert "1,005.66" in rendered_sse or "1005.66" in rendered_sse
+                assert f"[[{used_slot}]]" not in rendered_sse
+            assert "dividend yield last week" not in rendered_sse
+            assert "999,999" not in rendered_sse
+            assert "[[f999]]" not in rendered_sse
+
+            reloaded_resp = await harness.get_conversation("step2-partial-drop")
+            assert reloaded_resp.status_code == 200
+            reloaded = reloaded_resp.json()
+            persisted_text = _extract_persisted_assistant_text(reloaded)
+            assert "Your Invest account balance is" in persisted_text
+            if used_slot is not None:
+                assert "1,005.66" in persisted_text or "1005.66" in persisted_text
+            assert "dividend yield last week" not in str(reloaded)
             assert "999,999" not in str(reloaded)
+            assert "[[f999]]" not in str(reloaded)
 
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(
+    ("scenario_id", "expected_outcome", "expected_sdk_event"),
+    [
+        ("answered", "answered", "finish"),
+        ("failed", "failed", "error"),
+    ],
+)
 @pytest.mark.xfail(
     strict=True,
+    raises=TargetProtocolGap,
     reason=(
         "Step 2: explicit data-turn-outcome terminal event (answered/partial/unable/interrupted/failed) "
-        "distinct from SDK finish is not yet implemented"
+        "distinct from SDK finish/error is not yet implemented"
     ),
 )
-def test_turn_outcome_event_emitted_distinct_from_sdk_finish_step2(tmp_path: Path) -> None:
+def test_turn_outcome_event_emitted_distinct_from_sdk_finish_step2(
+    tmp_path: Path,
+    scenario_id: str,
+    expected_outcome: str,
+    expected_sdk_event: str,
+) -> None:
     async def scenario() -> None:
-        from pydantic_ai.exceptions import ModelHTTPError
-
-        ok_script = text_reply("Direct grounded answer.")
-        async with MaxAIHarness(tmp_path / "ok", scripted_model=ok_script) as harness:
-            ok_turn = await harness.chat("step2-outcome-ok", "Hello.")
-            assert ok_turn.status_code == 200
-            ok_outcomes = [
-                event for event in ok_turn.events if event.get("type") == "data-turn-outcome"
-            ]
-            assert len(ok_outcomes) == 1, (
-                f"Expected one data-turn-outcome event; observed={ok_turn.event_types()!r}"
+        if scenario_id == "answered":
+            script = text_reply("Direct grounded answer.")
+            prompt = "Hello."
+        else:
+            script = ScriptedModel(
+                [ErrorStep(ModelHTTPError(status_code=503, model_name="synthetic-local-model"))]
             )
-            assert ok_outcomes[0].get("data", {}).get("outcome") == "answered"
+            prompt = "Fail please."
 
-        err_script = ScriptedModel(
-            [ErrorStep(ModelHTTPError(status_code=503, model_name="synthetic-local-model"))]
-        )
-        async with MaxAIHarness(tmp_path / "err", scripted_model=err_script) as err_harness:
-            err_turn = await err_harness.chat("step2-outcome-err", "Fail please.")
-            assert err_turn.status_code == 200
-            err_outcomes = [
-                event for event in err_turn.events if event.get("type") == "data-turn-outcome"
-            ]
-            assert len(err_outcomes) == 1
-            assert err_outcomes[0].get("data", {}).get("outcome") == "failed"
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            turn = await harness.chat(f"step2-outcome-{scenario_id}", prompt)
+            assert turn.status_code == 200
+            assert turn.saw_done is True
+            assert turn.done_at_end is True
+
+            types = turn.event_types()
+            assert expected_sdk_event in types
+            if scenario_id == "failed":
+                assert len(turn.errors()) == 1
+                assert turn.errors()[0]["errorText"] == "provider_unavailable"
+            else:
+                assert turn.errors() == []
+
+            outcomes = [event for event in turn.events if event.get("type") == "data-turn-outcome"]
+            if len(outcomes) != 1:
+                raise TargetProtocolGap(
+                    f"Expected one data-turn-outcome({expected_outcome}) event; "
+                    f"observed types={types!r}"
+                )
+            assert outcomes[0].get("data", {}).get("outcome") == expected_outcome
+
+            outcome_index = types.index("data-turn-outcome")
+            sdk_index = types.index(expected_sdk_event)
+            assert outcome_index != sdk_index
+            if scenario_id == "answered":
+                content_indices = [
+                    idx
+                    for idx, event_type in enumerate(types)
+                    if event_type in {"text-end", "data-maxai-block"}
+                ]
+                assert content_indices and outcome_index > max(content_indices)
+            else:
+                assert (
+                    await harness.get_conversation(f"step2-outcome-{scenario_id}")
+                ).status_code == 404
 
     asyncio.run(scenario())
