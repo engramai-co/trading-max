@@ -44,6 +44,7 @@ from trading_max_api.agent.service import (
 )
 from trading_max_api.agent.store import SqliteConversationStore
 from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.llm_routing import ChatRoute
 from trading_max_api.models import SnapshotManifest
 from trading_max_api.routes.assistant import router
 
@@ -92,8 +93,8 @@ def answer_after_tool(tool: str, args: str = "{}"):
 
 
 def make_app(tmp_path: Path, stream, *, bind=None) -> tuple[FastAPI, AssistantService]:
-    async def bound(tier) -> BoundModel:
-        assert tier == "complex"
+    async def bound(target) -> BoundModel:
+        assert target == ChatRoute()
         return BoundModel(FunctionModel(stream_function=stream), run_settings(None))
 
     service = AssistantService(
@@ -278,8 +279,8 @@ def test_follow_ups_have_independent_token_budgets(tmp_path):
 
     stream, seen = answer_after_tool("lookup_total")
 
-    async def bound(tier) -> BoundModel:
-        assert tier == "complex"
+    async def bound(target) -> BoundModel:
+        assert target == ChatRoute()
         return BoundModel(
             FixedUsageModel(FunctionModel(stream_function=stream)),
             run_settings(None),
@@ -304,8 +305,8 @@ def test_follow_ups_have_independent_token_budgets(tmp_path):
 
 
 def test_unavailable_assistant_and_invalid_ids_are_rejected_before_any_run(tmp_path):
-    async def disabled(tier) -> BoundModel:
-        assert tier == "complex"
+    async def disabled(target) -> BoundModel:
+        assert target == ChatRoute()
         raise AssistantUnavailable("assistant_disabled", 403)
 
     stream, seen = answer_after_tool("lookup_total")
@@ -388,8 +389,8 @@ def test_the_model_client_is_released_after_the_stream(tmp_path):
     stream, _ = answer_after_tool("lookup_total")
     model = CountingModel(FunctionModel(stream_function=stream))
 
-    async def bound(tier) -> BoundModel:
-        assert tier == "complex"
+    async def bound(target) -> BoundModel:
+        assert target == ChatRoute()
         return BoundModel(model, run_settings(None))
 
     app, _ = make_app(tmp_path, stream, bind=bound)
@@ -417,8 +418,8 @@ def test_closing_the_connection_cancels_the_run(tmp_path):
 
     model = CountingModel(FunctionModel(stream_function=slow))
 
-    async def bound(tier) -> BoundModel:
-        assert tier == "complex"
+    async def bound(target) -> BoundModel:
+        assert target == ChatRoute()
         return BoundModel(model, run_settings(None))
 
     app, _ = make_app(tmp_path, slow, bind=bound)
@@ -472,8 +473,8 @@ def test_downstream_send_disconnect_closes_generator_model_and_slot(tmp_path):
 
     model = CountingModel(FunctionModel(stream_function=slow))
 
-    async def bound(tier) -> BoundModel:
-        assert tier == "complex"
+    async def bound(target) -> BoundModel:
+        assert target == ChatRoute()
         return BoundModel(model, run_settings(None))
 
     app, service = make_app(tmp_path, slow, bind=bound)
@@ -542,8 +543,8 @@ def test_disconnect_before_stream_starts_releases_model_and_slot(tmp_path):
 
     model = CountingModel(FunctionModel(stream_function=stream))
 
-    async def bound(tier) -> BoundModel:
-        assert tier == "complex"
+    async def bound(target) -> BoundModel:
+        assert target == ChatRoute()
         return BoundModel(model, run_settings(None))
 
     app, service = make_app(tmp_path, stream, bind=bound)
@@ -688,8 +689,8 @@ def test_invalid_tool_arguments_are_retried(tmp_path):
         """Read-only synthetic tool with a required argument."""
         return f"saved:{text}"
 
-    async def bound(tier) -> BoundModel:
-        assert tier == "complex"
+    async def bound(target) -> BoundModel:
+        assert target == ChatRoute()
         return BoundModel(FunctionModel(stream_function=stream), run_settings(None))
 
     app, service = make_app(tmp_path, stream, bind=bound)
@@ -712,8 +713,8 @@ def test_a_run_that_outlasts_its_timeout_ends_with_timeout_error_and_is_not_save
 
     model = CountingModel(FunctionModel(stream_function=slow))
 
-    async def bound(tier) -> BoundModel:
-        assert tier == "complex"
+    async def bound(target) -> BoundModel:
+        assert target == ChatRoute()
         return BoundModel(model, run_settings(None))
 
     monkeypatch.setattr(service_module, "RUN_TIMEOUT_SECONDS", 0.3)
@@ -742,8 +743,8 @@ def test_first_model_event_timeout_ends_with_explicit_error_and_allows_slow_tail
 
     model = CountingModel(FunctionModel(stream_function=stalled_before_first_event))
 
-    async def bound(tier) -> BoundModel:
-        assert tier == "complex"
+    async def bound(target) -> BoundModel:
+        assert target == ChatRoute()
         return BoundModel(model, run_settings(None))
 
     monkeypatch.setattr(service_module, "FIRST_EVENT_TIMEOUT_SECONDS", 0.2)
@@ -829,8 +830,8 @@ def test_turn_allows_many_requests_and_tool_calls_but_stops_on_token_limit(tmp_p
     async def one_reply(messages, info: AgentInfo):
         yield "Too many tokens."
 
-    async def bound_over(tier) -> BoundModel:
-        assert tier == "complex"
+    async def bound_over(target) -> BoundModel:
+        assert target == ChatRoute()
         return BoundModel(
             OverTokenBudgetModel(FunctionModel(stream_function=one_reply)),
             run_settings(None),
@@ -851,8 +852,8 @@ def test_turn_allows_many_requests_and_tool_calls_but_stops_on_token_limit(tmp_p
 def test_run_timeout_includes_model_binding_delay(tmp_path, monkeypatch):
     monkeypatch.setattr(service_module, "RUN_TIMEOUT_SECONDS", 0.25)
 
-    async def stalled_bind(tier) -> BoundModel:
-        assert tier == "complex"
+    async def stalled_bind(target) -> BoundModel:
+        assert target == ChatRoute()
         await anyio.sleep(0.5)
         return BoundModel(FunctionModel(stream_function=answer_after_tool("lookup_total")[0]), {})
 
@@ -877,8 +878,8 @@ def test_run_timeout_includes_model_binding_delay(tmp_path, monkeypatch):
 
     model = CountingModel(FunctionModel(stream_function=slow_tail))
 
-    async def slow_bind_then_stream(tier) -> BoundModel:
-        assert tier == "complex"
+    async def slow_bind_then_stream(target) -> BoundModel:
+        assert target == ChatRoute()
         await anyio.sleep(0.15)
         return BoundModel(model, run_settings(None))
 
@@ -925,6 +926,7 @@ def test_the_wired_app_reports_why_the_assistant_cannot_start(tmp_path):
             "model": None,
             "quickModel": None,
             "complexModel": None,
+            "models": [],
         }
         refused = client.post("/v1/assistant/chat", json=user_turn("chat15", "u1", "hi"))
         assert refused.status_code == 403
@@ -1495,7 +1497,7 @@ def test_compaction_thresholds_trigger_on_window_soft_line_missing_window_and_tu
         yield "Plain reply."
 
     async def bound(tier) -> BoundModel:
-        assert tier == "complex"
+        assert tier == ChatRoute()
         return BoundModel(
             ConfigurableModel(FunctionModel(stream_function=stream)),
             run_settings(None),
@@ -1762,7 +1764,7 @@ def test_compaction_summary_projection_filtering_and_recomputation(tmp_path):
         yield "Default reply."
 
     async def bound(tier) -> BoundModel:
-        assert tier == "complex"
+        assert tier == ChatRoute()
         return BoundModel(
             SmallWindowModel(FunctionModel(stream_function=stream)), run_settings(None)
         )
@@ -2155,7 +2157,7 @@ def test_hard_cap_rejects_known_window_and_turn_budget_and_allows_unknown_window
         yield "Plain short reply."
 
     async def bound(tier) -> BoundModel:
-        assert tier == "complex"
+        assert tier == ChatRoute()
         return BoundModel(
             HardWindowModel(FunctionModel(stream_function=stream)),
             run_settings(None),

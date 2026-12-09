@@ -28,6 +28,7 @@ from .llm_routing import (
     DEFAULT_ROUTE,
     PROVIDER_REGISTRY,
     AssistantTier,
+    ChatRoute,
     LLMProvider,
     LLMRoute,
     LLMRouteError,
@@ -131,6 +132,7 @@ def resolve_assistant_connection(
     preferences: SettingsRepository,
     credentials: CredentialStore,
     *,
+    chat_route: ChatRoute | None = None,
     requested_route: str | None = None,
     register_at_revision: int | None = None,
     tier: AssistantTier = "quick",
@@ -143,6 +145,7 @@ def resolve_assistant_connection(
     Run in a worker thread: the credential manager is synchronous.
     """
     registering = register_at_revision is not None
+    explicit_route_id = chat_route.route_id if chat_route is not None else None
     current, integration, access = preferences.assistant_connection_snapshot(background=background)
     if (not current.enabled and not registering) or (
         background and not (current.background_briefs_enabled and current.visible)
@@ -170,6 +173,11 @@ def resolve_assistant_connection(
                 raise ProviderRuntimeError(
                     "assistant_consent_required", "review the selected assistant destination"
                 )
+        elif explicit_route_id is not None:
+            route = parse_assistant_route(explicit_route_id)
+            if route.provider != quick.provider:
+                spec = PROVIDER_REGISTRY[route.provider]
+                integration = preferences.get_integration(route.provider)
         elif requested_route is not None:
             if requested_route == quick.route_id:
                 route = quick
@@ -182,14 +190,14 @@ def resolve_assistant_connection(
         elif for_readiness and not quick_available:
             route = complex_route
         integration, base_url = validate_assistant_integration(
-            route, integration, allow_unregistered_model=registering
+            route,
+            integration,
+            preferences=current,
+            allow_unregistered_model=registering,
+            restrict_to_eligible=explicit_route_id is not None,
         )
     except AssistantSettingsError as exc:
         raise ProviderRuntimeError(exc.code, str(exc)) from None
-    if current.accepted_destination != base_url:
-        raise ProviderRuntimeError(
-            "assistant_consent_required", "review the selected assistant destination"
-        )
 
     def before_request() -> None:
         try:
@@ -230,6 +238,15 @@ def resolve_assistant_connection(
         )
     )
     before_request()
+    reasoning = (
+        chat_route.reasoning
+        if chat_route is not None and chat_route.reasoning is not None
+        else current.reasoning
+        if requested_route is None
+        and explicit_route_id is None
+        and (tier == "complex" or background)
+        else None
+    )
     return AssistantConnection(
         provider=route.provider,
         model=route.model,
@@ -238,12 +255,7 @@ def resolve_assistant_connection(
         base_url=base_url,
         api_key=key,
         codex_credentials=codex_credentials,
-        reasoning=normalize_reasoning_for_model(
-            route.route_id,
-            current.reasoning
-            if requested_route is None and (tier == "complex" or background)
-            else None,
-        ),
+        reasoning=normalize_reasoning_for_model(route.route_id, reasoning),
         route_id=route.route_id,
         provider_revision=integration.revision,
         preferences_revision=current.revision,

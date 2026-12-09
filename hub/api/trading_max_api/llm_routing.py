@@ -36,6 +36,17 @@ LLMProvider = Literal[
 ProviderAuth = Literal["api_key", "oauth", "optional_api_key"]
 AssistantTier = Literal["quick", "complex"]
 
+
+@dataclass(frozen=True, slots=True)
+class ChatRoute:
+    route_id: str | None = None
+    reasoning: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.route_id == "default":
+            object.__setattr__(self, "route_id", None)
+
+
 SYNTHESIS_WORKLOADS = ("portfolio", "ticker", "taxonomy")
 WORKLOADS = (*SYNTHESIS_WORKLOADS, "assistant")
 _ALL_WORKLOADS = frozenset(WORKLOADS)
@@ -300,6 +311,8 @@ __all__ = [
     "PROVIDER_REGISTRY",
     "SYNTHESIS_WORKLOADS",
     "WORKLOADS",
+    "AssistantTier",
+    "ChatRoute",
     "LLMProvider",
     "LLMRoute",
     "LLMRouteError",

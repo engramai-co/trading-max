@@ -14,18 +14,20 @@ import time
 from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, get_args
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import anyio
 from fastapi import HTTPException
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 from pydantic_ai import Agent, AgentRunResultEvent, CancellationToken, DeferredToolResults
+from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import RunCancelled, RunTimedOut
 from pydantic_ai.messages import (
     FinalResultEvent,
     ModelMessage,
     ModelRequest,
+    ModelResponse,
     PartDeltaEvent,
     PartEndEvent,
     PartStartEvent,
@@ -34,6 +36,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
+from pydantic_ai.ui._adapter import get_ui_message_id
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
 from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, ErrorChunk
 from pydantic_ai.usage import RunUsage
@@ -43,19 +46,14 @@ from starlette.types import Receive, Scope, Send
 from trading_max.infrastructure import ArtifactIntegrityError, SnapshotIntegrityError
 from trading_max.reference.indices import IndexScope
 
-from ..llm_routing import AssistantTier
+from ..llm_routing import AssistantTier, ChatRoute
+from ..models import AssistantReasoning
 from .cache import TurnSnapshotCache
 from .deps import AccountScope, ToolBindings, ToolProfile
 from .insights import CalendarDay
 from .research_tools import SeriesId
 from .roles import PageRole, RoleContext
-from .runtime import (
-    USAGE_LIMITS,
-    FirstModelEventTimedOut,
-    TurnLimits,
-    error_code,
-    run_context,
-)
+from .runtime import USAGE_LIMITS, FirstModelEventTimedOut, TurnLimits, error_code, run_context
 from .store import SqliteConversationStore
 from .tools import Lens, Listing, PageRange, Ticker
 
@@ -81,6 +79,7 @@ PageHint = Literal[
 DEFAULT_TIMEZONE = "Europe/London"
 LIST_LIMIT = 100
 MAX_ACTIVE_RUNS = 2
+_VALID_REASONING = frozenset(get_args(AssistantReasoning))
 
 
 class AssistantUnavailable(RuntimeError):
@@ -97,6 +96,7 @@ class BoundModel:
     model: Model
     settings: ModelSettings
     cancellation_token: CancellationToken | None = None
+    capabilities: tuple[AbstractCapability[Any], ...] = ()
 
 
 class DepsForRun(Protocol):
@@ -653,13 +653,38 @@ def _page_context_bindings(context: ChatContext) -> tuple[ToolBindings, dict[str
     return bindings, meta
 
 
+def _turn_metadata(messages: Sequence[ModelMessage], body: dict[str, Any]) -> dict[str, Any] | None:
+    message_id = body.get("messageId")
+    msgs = body.get("messages")
+    uid = None
+    if isinstance(msgs, list):
+        for msg in reversed(msgs):
+            if isinstance(msg, dict) and msg.get("role") == "user":
+                uid = msg.get("id")
+                break
+    latest: ModelResponse | None = None
+    after_user: ModelResponse | None = None
+    for msg in reversed(messages):
+        if isinstance(msg, ModelResponse):
+            if isinstance(message_id, str) and get_ui_message_id(msg) == message_id:
+                return msg.metadata
+            latest = latest or msg
+            after_user = msg
+        elif isinstance(msg, ModelRequest):
+            if isinstance(uid, str) and get_ui_message_id(msg) == uid and after_user is not None:
+                return after_user.metadata
+            if any(isinstance(part, UserPromptPart) for part in msg.parts):
+                after_user = None
+    return latest.metadata if latest is not None else None
+
+
 @dataclass
 class AssistantService:
     """Run assistant turns and read or delete stored conversations."""
 
     agent: Agent
     store: SqliteConversationStore
-    bind_model: Callable[[AssistantTier], Awaitable[BoundModel]]
+    bind_model: Callable[[AssistantTier | ChatRoute], Awaitable[BoundModel]]
     deps_for_run: DepsForRun
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     check_ready: Callable[[], Awaitable[dict[str, Any]]] | None = None
@@ -688,8 +713,18 @@ class AssistantService:
         """Whether a turn could start now, without calling the model."""
 
         if self.check_ready is None:
-            return {"ready": True, "code": None, "provider": None, "model": None}
+            return {"ready": True, "code": None, "provider": None, "model": None, "models": []}
         return await self.check_ready()
+
+    async def _resolve_chat_route(self, conversation_id: str, body: dict[str, Any]) -> ChatRoute:
+        reasoning = body.get("reasoning")
+        if (requested_route := body.get("routeId")) is not None:
+            return ChatRoute(requested_route, reasoning)
+        conversation = await self.store.load(conversation_id, scope=CONVERSATION_SCOPE)
+        meta = _turn_metadata(conversation.messages, body) if conversation else None
+        if meta and isinstance(saved_route := meta.get("routeId"), str):
+            return ChatRoute(saved_route, reasoning or meta.get("reasoning"))
+        return ChatRoute(None, reasoning)
 
     async def chat(self, request: Request, response_format: ChatFormat = "prose") -> Response:
         _ = response_format
@@ -697,13 +732,23 @@ class AssistantService:
             body = await request.json() if await request.body() else None
         except ValueError:
             body = None
-        conversation_id = body.get("id") if isinstance(body, dict) else None
-        if not isinstance(conversation_id, str) or not CONVERSATION_ID.fullmatch(conversation_id):
+        if (
+            not isinstance(body, dict)
+            or not isinstance(conversation_id := body.get("id"), str)
+            or not CONVERSATION_ID.fullmatch(conversation_id)
+        ):
             raise HTTPException(status_code=422, detail={"code": "conversation_id_invalid"})
+        raw_route, raw_reasoning = body.get("routeId"), body.get("reasoning")
+        if raw_route is not None and (not isinstance(raw_route, str) or not raw_route.strip()):
+            raise HTTPException(status_code=422, detail={"code": "provider_route_invalid"})
+        if raw_reasoning is not None and (
+            not isinstance(raw_reasoning, str) or raw_reasoning not in _VALID_REASONING
+        ):
+            raise HTTPException(status_code=422, detail={"code": "assistant_reasoning_invalid"})
         context = _context(body, request)
         self.claim(conversation_id)
         try:
-            return await self._run(request, conversation_id, context)
+            return await self._run(request, conversation_id, context, body)
         except BaseException:
             self.release(conversation_id)
             raise
@@ -713,6 +758,7 @@ class AssistantService:
         request: Request,
         conversation_id: str,
         context: ChatContext,
+        body: dict[str, Any],
     ) -> Response:
         started = time.monotonic()
         deadline = started + RUN_TIMEOUT_SECONDS
@@ -720,8 +766,9 @@ class AssistantService:
         entered = False
         try:
             with anyio.move_on_after(RUN_TIMEOUT_SECONDS) as prep_scope:
+                chat_route = await self._resolve_chat_route(conversation_id, body)
                 try:
-                    bound = await self.bind_model("complex")
+                    bound = await self.bind_model(chat_route)
                 except AssistantUnavailable as exc:
                     raise HTTPException(
                         status_code=exc.status_code, detail={"code": exc.code}
@@ -808,6 +855,7 @@ class AssistantService:
                     model=model,
                     model_settings=bound.settings,
                     cancellation_token=bound.cancellation_token,
+                    capabilities=bound.capabilities or None,
                     deps=deps,
                     instructions=run_context(
                         now=self.clock(),
