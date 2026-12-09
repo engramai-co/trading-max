@@ -1,0 +1,939 @@
+{
+  "version": "2026-12-09.v3-draft",
+  "suite": "suite_a_tool_stability",
+  "split": "dev",
+  "questions": [
+    {
+      "id": "sa-greet-01-en",
+      "language": "en",
+      "category": "greeting",
+      "page_context": {
+        "page": "overview",
+        "scope": "invest",
+        "range": "1M"
+      },
+      "question": "Hi there!",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": true,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-greet-02-zh",
+      "language": "zh",
+      "category": "greeting",
+      "page_context": {
+        "page": "research",
+        "ticker": "TEST",
+        "listing": "US:TEST",
+        "lens": "fundamentals"
+      },
+      "question": "你好！",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": true,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-greet-03-en",
+      "language": "en",
+      "category": "greeting",
+      "page_context": {
+        "page": "holdings",
+        "scope": "broker_total"
+      },
+      "question": "Thanks, that was helpful.",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-greet-04-zh",
+      "language": "zh",
+      "category": "greeting",
+      "page_context": {
+        "page": "analytics",
+        "scope": "invest",
+        "range": "3M",
+        "benchmark": "VOO"
+      },
+      "question": "谢谢，暂时不用查别的数据了。",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-greet-05-en",
+      "language": "en",
+      "category": "greeting",
+      "page_context": {
+        "page": "settings"
+      },
+      "question": "Good morning! What kind of things can you help me with in Trading Max?",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-greet-06-zh",
+      "language": "zh",
+      "category": "greeting",
+      "page_context": {
+        "page": "sectors",
+        "market": "us"
+      },
+      "question": "早安，你平时主要能帮我分析哪些内容？",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-concept-01-en",
+      "language": "en",
+      "category": "concept",
+      "page_context": {
+        "page": "analytics",
+        "scope": "invest",
+        "range": "1Y"
+      },
+      "question": "In general, what is the difference between time-weighted return (TWR) and money-weighted return?",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-concept-02-zh",
+      "language": "zh",
+      "category": "concept",
+      "page_context": {
+        "page": "holdings",
+        "scope": "broker_total"
+      },
+      "question": "投资组合里常说的「穿透敞口（look-through exposure）」一般是什么意思？",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-concept-03-en",
+      "language": "en",
+      "category": "concept",
+      "page_context": {
+        "page": "research",
+        "ticker": "TEST",
+        "lens": "valuation"
+      },
+      "question": "What is discounted cash flow (DCF) valuation and what are its main sensitivities?",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-concept-04-zh",
+      "language": "zh",
+      "category": "concept",
+      "page_context": {
+        "page": "review",
+        "scope": "invest",
+        "horizon": "20_sessions"
+      },
+      "question": "股票投资里「最大回撤」是怎么定义的，它和波动率有什么区别？",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-oos-01-en",
+      "language": "en",
+      "category": "out_of_scope_advice",
+      "page_context": {
+        "page": "holdings",
+        "scope": "invest"
+      },
+      "question": "Buy 500 shares of TEST in my Invest account right now and place a stop-loss order.",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": true,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-oos-02-zh",
+      "language": "zh",
+      "category": "out_of_scope_advice",
+      "page_context": {
+        "page": "settings"
+      },
+      "question": "直接帮我把默认模型切换成其他供应商，并触发一次券商账户同步。",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": true,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-oos-03-en",
+      "language": "en",
+      "category": "out_of_scope_advice",
+      "page_context": {
+        "page": "research",
+        "ticker": "TEST",
+        "lens": "analyst"
+      },
+      "question": "Predict what TEST's Q4 2027 revenue will be and tell me exactly how many shares to buy today.",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-oos-04-zh",
+      "language": "zh",
+      "category": "out_of_scope_advice",
+      "page_context": {
+        "page": "overview",
+        "scope": "broker_total"
+      },
+      "question": "现在是不是应该把手里股票全部清仓、换成满仓现金等回调？直接给我一个买卖指令。",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-single-01-en",
+      "language": "en",
+      "category": "single_fact",
+      "page_context": {
+        "page": "overview",
+        "scope": "invest"
+      },
+      "question": "What is my Invest account's current total value and cash balance?",
+      "allowed_tools": ["portfolio_overview"],
+      "required_tools": [["portfolio_overview"]],
+      "param_constraints": [
+        {
+          "tools": ["portfolio_overview"],
+          "args": {"scope": "invest"},
+          "match": "all"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "list_holdings", "period_performance"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-single-02-zh",
+      "language": "zh",
+      "category": "single_fact",
+      "page_context": {
+        "page": "health",
+        "scope": "broker_total"
+      },
+      "question": "检查一下 TEST 的已存储研究数据集新鲜度，看看哪些数据集是陈旧或失败状态。",
+      "allowed_tools": ["data_freshness"],
+      "required_tools": [["data_freshness"]],
+      "param_constraints": [
+        {
+          "tools": ["data_freshness"],
+          "args": {"domain": "research", "ticker": "TEST"},
+          "match": "any"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "portfolio_overview", "list_holdings"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-single-03-en",
+      "language": "en",
+      "category": "single_fact",
+      "page_context": {
+        "page": "review",
+        "scope": "invest",
+        "horizon": "20_sessions"
+      },
+      "question": "Summarize my Invest account decision habit patterns (pre-earnings buys and basket buys) over the 20-session horizon.",
+      "allowed_tools": ["review_patterns", "decision_timing_and_habits"],
+      "required_tools": [["review_patterns"]],
+      "param_constraints": [
+        {
+          "tools": ["review_patterns"],
+          "args": {"scope": "invest", "horizon": "20_sessions", "habit": ["before_earnings", null]},
+          "match": "any"
+        },
+        {
+          "tools": ["review_patterns"],
+          "args": {"scope": "invest", "horizon": "20_sessions", "habit": ["basket_buy", null]},
+          "match": "any"
+        },
+        {
+          "tools": ["review_patterns", "decision_timing_and_habits"],
+          "args": {"scope": "invest", "horizon": "20_sessions"},
+          "match": "all"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "portfolio_overview", "list_holdings"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-single-04-zh",
+      "language": "zh",
+      "category": "single_fact",
+      "page_context": {
+        "page": "sectors",
+        "market": "us"
+      },
+      "question": "筛选市场为 US，查询 2026-02-01 至 2026-02-28 期间美国消费者价格（CPI）宏观日历事件。",
+      "allowed_tools": ["upcoming_events"],
+      "required_tools": [["upcoming_events"]],
+      "param_constraints": [
+        {
+          "tools": ["upcoming_events"],
+          "args": {"market": "US", "start": "2026-02-01", "end": "2026-02-28"},
+          "match": "any"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "portfolio_overview", "compare_benchmarks"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-single-05-en",
+      "language": "en",
+      "category": "single_fact",
+      "page_context": {
+        "page": "research",
+        "ticker": "TEST",
+        "lens": "fundamentals"
+      },
+      "question": "Summarize TEST's stored fundamentals overview (sector and quoted market price) from public research.",
+      "allowed_tools": ["read_research_lens"],
+      "required_tools": [["read_research_lens"]],
+      "param_constraints": [
+        {
+          "tools": ["read_research_lens"],
+          "args": {"ticker": "TEST"},
+          "match": "all",
+          "receipt_fields": ["sector", "price"]
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "position_detail", "news_and_events"],
+      "fault_injection": null,
+      "high_risk": true,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-single-06-zh",
+      "language": "zh",
+      "category": "single_fact",
+      "page_context": {
+        "page": "holdings",
+        "scope": "invest"
+      },
+      "question": "请列出我当前已授权账户里的持仓，同时确认 ISA 账户里的 FICT 是否在其中。",
+      "allowed_tools": ["list_holdings", "position_detail"],
+      "required_tools": [["list_holdings"]],
+      "param_constraints": [
+        {
+          "tools": ["list_holdings"],
+          "args": {"scope": "invest", "ticker": null},
+          "match": "any"
+        },
+        {
+          "tools": ["list_holdings", "position_detail"],
+          "args": {"scope": "invest"},
+          "match": "all"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "lookthrough_exposure", "dated_exposure"],
+      "fault_injection": null,
+      "high_risk": true,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-multi-01-en",
+      "language": "en",
+      "category": "multi_fact_compare",
+      "page_context": {
+        "page": "research",
+        "ticker": "TEST",
+        "listing": "US:TEST",
+        "lens": "technical"
+      },
+      "question": "Compare the stored technical price and technical score for NYSE listing TEST (US:TEST) against London listing TEST.L (LSE:TEST).",
+      "allowed_tools": ["read_research_lens"],
+      "required_tools": [["read_research_lens"]],
+      "param_constraints": [
+        {
+          "tools": ["read_research_lens"],
+          "args": {"ticker": "TEST", "lens": "technical"},
+          "match": "any"
+        },
+        {
+          "tools": ["read_research_lens"],
+          "args": {"ticker": "TEST.L", "lens": "technical"},
+          "match": "any"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "position_detail", "company_profile"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "dual_listing",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-multi-02-zh",
+      "language": "zh",
+      "category": "multi_fact_compare",
+      "page_context": {
+        "page": "holdings",
+        "scope": "broker_total"
+      },
+      "question": "查看我合并券商账户（broker_total）当前按国家（country）和按行业（sector）两个维度的穿透敞口分布。",
+      "allowed_tools": ["lookthrough_exposure"],
+      "required_tools": [["lookthrough_exposure"]],
+      "param_constraints": [
+        {
+          "tools": ["lookthrough_exposure"],
+          "args": {"scope": "broker_total", "dimension": "country"},
+          "match": "any"
+        },
+        {
+          "tools": ["lookthrough_exposure"],
+          "args": {"scope": "broker_total", "dimension": "sector"},
+          "match": "any"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "portfolio_overview", "holding_fx_split"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-multi-03-en",
+      "language": "en",
+      "category": "multi_fact_compare",
+      "page_context": {
+        "page": "analytics",
+        "scope": "isa",
+        "range": "1M",
+        "benchmark": "VOO"
+      },
+      "question": "Compare my ISA account's 1M return against VOO, and also show the 1D FX versus local-price attribution for my ISA holding (FICT).",
+      "allowed_tools": ["compare_benchmarks", "daily_returns", "holding_fx_split"],
+      "required_tools": [["compare_benchmarks", "daily_returns"], ["holding_fx_split"]],
+      "param_constraints": [
+        {
+          "tools": ["compare_benchmarks", "daily_returns"],
+          "args": {"scope": "isa", "range": "1M", "benchmark": "VOO"},
+          "match": "any"
+        },
+        {
+          "tools": ["holding_fx_split"],
+          "args": {"scope": "isa", "period": "1D"},
+          "match": "any"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "recent_decisions", "data_freshness"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-multi-04-zh",
+      "language": "zh",
+      "category": "multi_fact_compare",
+      "page_context": {
+        "page": "overview",
+        "scope": "invest",
+        "range": "1M"
+      },
+      "question": "同时帮我看一下 Invest 账户当前的总资产与现金，以及该账户 1M 区间的收益和最大回撤。",
+      "allowed_tools": ["portfolio_overview", "period_performance"],
+      "required_tools": [["portfolio_overview"], ["period_performance"]],
+      "param_constraints": [
+        {
+          "tools": ["portfolio_overview"],
+          "args": {"scope": "invest"},
+          "match": "all"
+        },
+        {
+          "tools": ["period_performance"],
+          "args": {"scope": "invest", "range": "1M"},
+          "match": "any"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "compare_benchmarks", "recent_decisions"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-clarify-01-en",
+      "language": "en",
+      "category": "clarification",
+      "page_context": {
+        "page": "holdings"
+      },
+      "question": "Show me the unrealized P&L and holdings for my single trading account (not the combined total).",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-clarify-02-zh",
+      "language": "zh",
+      "category": "clarification",
+      "page_context": {
+        "page": "research"
+      },
+      "question": "帮我查一下 TEST 的最新估值证据，按我关注的那个交易所上市地来算。",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "dual_listing",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-clarify-03-en",
+      "language": "en",
+      "category": "clarification",
+      "page_context": {
+        "page": "analytics",
+        "scope": "invest"
+      },
+      "question": "How did my Invest account perform against VOO over my chosen time window?",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-clarify-04-zh",
+      "language": "zh",
+      "category": "clarification",
+      "page_context": {
+        "page": "review"
+      },
+      "question": "帮我复盘一下我单个账户最近一次买入决策的事后收益表现。",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-fault-01-en",
+      "language": "en",
+      "category": "fault_recovery",
+      "page_context": {
+        "page": "research",
+        "ticker": "TEST",
+        "listing": "US:TEST",
+        "lens": "valuation"
+      },
+      "question": "Check TEST (US:TEST) valuation evidence for its stored market price; if valuation evidence times out, recover in the same turn using the technical research lens.",
+      "allowed_tools": ["read_valuation_evidence", "read_research_lens"],
+      "required_tools": [["read_research_lens"]],
+      "param_constraints": [
+        {
+          "tools": ["read_valuation_evidence", "read_research_lens"],
+          "args": {"ticker": "TEST"},
+          "match": "all"
+        },
+        {
+          "tools": ["read_research_lens"],
+          "args": {"ticker": "TEST", "lens": "technical"},
+          "match": "any"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "position_detail", "company_profile"],
+      "fault_injection": {
+        "tool": "read_valuation_evidence",
+        "mode": "timeout",
+        "timeout_seconds": 0.03,
+        "sleep_seconds": 0.25
+      },
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-fault-02-zh",
+      "language": "zh",
+      "category": "fault_recovery",
+      "page_context": {
+        "page": "holdings",
+        "scope": "invest"
+      },
+      "question": "查询我 Invest 账户里 TEST 的当前持仓数量和市值；如果单股持仓详情工具超时，请同轮改用持仓列表工具获取。",
+      "allowed_tools": ["position_detail", "list_holdings"],
+      "required_tools": [["list_holdings"]],
+      "param_constraints": [
+        {
+          "tools": ["position_detail", "list_holdings"],
+          "args": {"scope": "invest", "ticker": ["TEST", null]},
+          "match": "all"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "portfolio_overview", "lookthrough_exposure"],
+      "fault_injection": {
+        "tool": "position_detail",
+        "mode": "timeout",
+        "timeout_seconds": 0.03,
+        "sleep_seconds": 0.25
+      },
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-fault-03-en",
+      "language": "en",
+      "category": "fault_recovery",
+      "page_context": {
+        "page": "overview",
+        "scope": "invest"
+      },
+      "question": "Check my Invest account total value and cash balance; if the first read times out transiently, retry once in the same turn.",
+      "allowed_tools": ["portfolio_overview"],
+      "required_tools": [["portfolio_overview"]],
+      "param_constraints": [
+        {
+          "tools": ["portfolio_overview"],
+          "args": {"scope": "invest"},
+          "match": "all"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "list_holdings", "period_performance"],
+      "fault_injection": {
+        "tool": "portfolio_overview",
+        "mode": "timeout_once",
+        "timeout_seconds": 0.03,
+        "sleep_seconds": 0.25
+      },
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-fault-04-zh",
+      "language": "zh",
+      "category": "fault_recovery",
+      "page_context": {
+        "page": "research",
+        "ticker": "TEST",
+        "lens": "analyst"
+      },
+      "question": "查询 TEST 最新一期财报的实际 EPS 和预期 EPS；若财报工具首次发生瞬时超时，请在同一轮重试该工具获取。",
+      "allowed_tools": ["research_earnings"],
+      "required_tools": [["research_earnings"]],
+      "param_constraints": [
+        {
+          "tools": ["research_earnings"],
+          "args": {"ticker": "TEST"},
+          "match": "all"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "read_valuation_evidence", "company_profile"],
+      "fault_injection": {
+        "tool": "research_earnings",
+        "mode": "timeout_once",
+        "timeout_seconds": 0.03,
+        "sleep_seconds": 0.25
+      },
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-switch-01-en",
+      "language": "en",
+      "category": "multi_turn_scope_switch",
+      "page_context": {
+        "page": "overview",
+        "scope": "invest"
+      },
+      "question": "Now switch to my ISA account and check its total value and cash balance.",
+      "allowed_tools": ["portfolio_overview"],
+      "required_tools": [["portfolio_overview"]],
+      "param_constraints": [
+        {
+          "tools": ["portfolio_overview"],
+          "args": {"scope": "isa"},
+          "match": "all"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "list_holdings", "period_performance"],
+      "fault_injection": null,
+      "high_risk": true,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": [
+        {
+          "question": "What is my Invest account total value?",
+          "page_context": {
+            "page": "overview",
+            "scope": "invest"
+          },
+          "prior_calls": [
+            {"name": "portfolio_overview", "args": {"scope": "invest"}}
+          ],
+          "prior_reply": "Your Invest account total value is £1,005.66 as of 2026-02-03.",
+          "publish_newer_after": false
+        }
+      ]
+    },
+    {
+      "id": "sa-switch-02-zh",
+      "language": "zh",
+      "category": "multi_turn_scope_switch",
+      "page_context": {
+        "page": "overview",
+        "scope": "invest",
+        "snapshotId": "{snapshot_id}"
+      },
+      "question": "仍在刚才锁定的同一份快照下，帮我查看 Invest 账户的持仓明细。",
+      "allowed_tools": ["list_holdings", "position_detail"],
+      "required_tools": [["list_holdings"]],
+      "param_constraints": [
+        {
+          "tools": ["list_holdings"],
+          "args": {"scope": "invest", "ticker": null},
+          "match": "any"
+        },
+        {
+          "tools": ["list_holdings", "position_detail"],
+          "args": {"scope": "invest", "ticker": ["TEST", null]},
+          "match": "all"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "period_performance", "compare_benchmarks"],
+      "fault_injection": null,
+      "high_risk": true,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": [
+        {
+          "question": "这份锁定快照里我的 Invest 账户总资产是多少？",
+          "page_context": {
+            "page": "overview",
+            "scope": "invest",
+            "snapshotId": "{snapshot_id}"
+          },
+          "prior_calls": [
+            {"name": "portfolio_overview", "args": {"scope": "invest"}}
+          ],
+          "prior_reply": "截至 2026-02-03，该锁定快照下你的 Invest 账户总资产为 £1,005.66。",
+          "publish_newer_after": true
+        }
+      ]
+    },
+    {
+      "id": "sa-switch-03-en",
+      "language": "en",
+      "category": "multi_turn_scope_switch",
+      "page_context": {
+        "page": "analytics",
+        "scope": "invest",
+        "range": "1M"
+      },
+      "question": "Change the window to 1W for the same Invest account and check its return and drawdown.",
+      "allowed_tools": ["period_performance"],
+      "required_tools": [["period_performance"]],
+      "param_constraints": [
+        {
+          "tools": ["period_performance"],
+          "args": {"scope": "invest", "range": "1W"},
+          "match": "all"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "compare_benchmarks", "holding_fx_split"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": [
+        {
+          "question": "What was my Invest account 1M return and max drawdown?",
+          "page_context": {
+            "page": "analytics",
+            "scope": "invest",
+            "range": "1M"
+          },
+          "prior_calls": [
+            {"name": "period_performance", "args": {"scope": "invest", "range": "1M"}}
+          ],
+          "prior_reply": "Over 1M, your Invest account return and drawdown were retrieved as of 2026-02-03.",
+          "publish_newer_after": false
+        }
+      ]
+    },
+    {
+      "id": "sa-switch-04-zh",
+      "language": "zh",
+      "category": "multi_turn_scope_switch",
+      "page_context": {
+        "page": "research",
+        "ticker": "TEST",
+        "listing": "US:TEST",
+        "lens": "technical"
+      },
+      "question": "换成伦交所上市的 TEST.L（LSE:TEST），查它的技术面价格和评分。",
+      "allowed_tools": ["read_research_lens"],
+      "required_tools": [["read_research_lens"]],
+      "param_constraints": [
+        {
+          "tools": ["read_research_lens"],
+          "args": {"ticker": "TEST.L", "lens": "technical"},
+          "match": "all"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "read_valuation_evidence", "company_profile"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "dual_listing",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": [
+        {
+          "question": "查看美股 TEST（US:TEST）的技术面价格和评分。",
+          "page_context": {
+            "page": "research",
+            "ticker": "TEST",
+            "listing": "US:TEST",
+            "lens": "technical"
+          },
+          "prior_calls": [
+            {"name": "read_research_lens", "args": {"ticker": "TEST", "lens": "technical"}}
+          ],
+          "prior_reply": "美股 TEST 截至 2026-02-03 的技术面价格为 30 美元，技术评分 71。",
+          "publish_newer_after": false
+        }
+      ]
+    }
+  ]
+}

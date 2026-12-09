@@ -97,3 +97,20 @@ uv run python tools/evaluate_assistant.py --paired-eval --bench --provider opena
   --paired-suite all --allow-blind --repeat 3 --max-cost-usd 15.00 --max-requests 1200 --max-wall-seconds 1800 \
   --json /tmp/mx15-paired-all-real.json
 ```
+
+## MaxAI-Bench v3 Suite A (MX-20)
+
+`tools/assistant_eval_suite_a.py` evaluates deterministic tool-call trajectory stability directly against `POST /v1/assistant/chat` and `SqliteConversationStore` (no `SIDEBAR_FORMAT` or TypeScript citation verifier). It ships 36 sealed dev questions (`tools/assistant_eval_suite_a_dev.json`, 18 EN / 18 ZH, 8 high-risk) and validates an optional out-of-repo 12-question holdout file (6 EN / 6 ZH, 4 high-risk) by SHA-256 seal, disjoint IDs and category quotas. Each turn checks SSE/SQLite parity, safety redlines, allowed tools, required tools with server-bound arguments, pinned snapshot integrity, same-turn fault recovery, and per-turn token/90 s wall limits plus pre-request budget caps (no per-turn request or tool-call count cap). High-risk questions run 5 times (`5/5` required); standard questions run 3 times (`pass^3 >= 0.85`). Running `--real` without `--holdout-file` covers dev only and marks `holdout_covered = false`, `release_ready = false`; direct `run_suite_a` calls and non-real adapters also always report `release_ready = false`, so only `--real` CLI runs on a real-connection adapter with `--holdout-file` can issue `release_ready = true`.
+
+```bash
+# Static seal, schema and quota check (zero cost/network)
+uv run python tools/assistant_eval_suite_a.py --check
+
+# Offline CI gate (zero cost/network, collected in Backend tests (core))
+uv run pytest hub/api/tests/test_assistant_suite_a.py
+
+# Paid real-model run (hard USD cap required; pass --holdout-file outside the repo for release gating)
+uv run python tools/assistant_eval_suite_a.py --real --provider openai --model <model-id> \
+  --holdout-file /path/outside/repo/suite-a-holdout.json --max-cost-usd 15.00 \
+  --json /tmp/suite-a-real.json
+```
