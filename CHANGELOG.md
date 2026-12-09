@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.32] - 2026-12-09
+
+### Added
+
+- `python -m trading_max_api.agent.toolbench` times MaxAI's slow-path tools against a state root without calling a model. It splits each call into artifact reads, exchange calendar construction, event indexing and the rest, with cold and warm process caches, and names only tools and stages in its output.
+
 ## [1.97.31] - 2026-12-08
 
 ### Changed
