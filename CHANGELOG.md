@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.42] - 2026-12-09
+
+### Changed
+
+- MaxAI tool failures now tell the model what to do next. Each error result says whether a retry can help and whether to retry once, correct the arguments, use another tool or continue without the data, and argument mistakes come back as a short structured note so the model can fix the call in the same turn. Only a tool's own time limit counts as a tool timeout; a stopped turn or an error inside a tool is reported as itself. A tool that keeps failing no longer ends the whole answer, so facts from the other tools in the same turn are still used.
+
 ## [1.97.41] - 2026-12-09
 
 ### Changed
