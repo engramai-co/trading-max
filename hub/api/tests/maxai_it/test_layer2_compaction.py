@@ -29,6 +29,18 @@ from .openai_stub import (
 WIRE_WINDOW = 22_000
 
 
+def _wire_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def _wire_tokens(text: str) -> int:
+    if not text:
+        return 0
+    raw = text.encode("utf-8")
+    ascii_bytes = sum(1 for byte in raw if byte < 128)
+    return (2 * ascii_bytes + 3 * (len(raw) - ascii_bytes) + 5) // 6
+
+
 def _user_segments(messages: list[dict[str, Any]]) -> list[str]:
     segments: list[str] = []
     for msg in messages:
@@ -42,7 +54,7 @@ def _user_segments(messages: list[dict[str, Any]]) -> list[str]:
                 if isinstance(item, dict) and isinstance(item.get("text"), str):
                     segments.append(item["text"])
                 else:
-                    segments.append(agent_runtime._compact_json(item))
+                    segments.append(_wire_json(item))
     return segments
 
 
@@ -56,7 +68,7 @@ def _message_wire_text(msg: dict[str, Any]) -> str:
             if isinstance(item, dict) and isinstance(item.get("text"), str):
                 parts.append(item["text"])
             else:
-                parts.append(agent_runtime._compact_json(item))
+                parts.append(_wire_json(item))
     for call in msg.get("tool_calls") or ():
         fn = call.get("function") if isinstance(call, dict) else None
         if isinstance(fn, dict):
@@ -67,10 +79,8 @@ def _message_wire_text(msg: dict[str, Any]) -> str:
 def _estimate_wire_input_tokens(json_body: dict[str, Any]) -> int:
     messages = json_body.get("messages") or []
     tools = json_body.get("tools") or []
-    schema_tokens = agent_runtime._estimate_text_tokens(agent_runtime._compact_json(tools))
-    msg_tokens = sum(
-        8 + agent_runtime._estimate_text_tokens(_message_wire_text(msg)) for msg in messages
-    )
+    schema_tokens = _wire_tokens(_wire_json(tools))
+    msg_tokens = sum(8 + _wire_tokens(_message_wire_text(msg)) for msg in messages)
     return 512 + schema_tokens + msg_tokens
 
 
@@ -128,7 +138,17 @@ def _turn_specs() -> list[tuple[str, str, dict[str, Any]]]:
     specs: list[tuple[str, str, dict[str, Any]]] = []
     for turn in range(1, 33):
         scope = "invest" if turn % 2 == 1 else "isa"
-        if turn % 3 == 0 or turn == 31:
+        if turn == 31:
+            ctx = {"page": "holdings", "scope": scope, "timezone": "Europe/London"}
+            prompt = (
+                "MARKER_T31 第31轮跨快照对比：这次和上次相比有什么差异？ Turn 31 comparison check."
+            )
+        elif turn == 32:
+            ctx = {"page": "holdings", "scope": scope, "timezone": "Europe/London"}
+            prompt = (
+                "MARKER_T32 第32轮跨账户核对：请结合当前页面对比总市值与现金。 Turn 32 page check."
+            )
+        elif turn % 3 == 0:
             ctx = {
                 "page": "research",
                 "ticker": "TEST",
@@ -198,7 +218,7 @@ def _make_budgeted_handler(
             )
             counter[0] += 1
             text = f"核对结论 #{counter[0]} [{ev_ids}]: {verbose_cn} Verified turn output."
-            out_tokens = agent_runtime._estimate_text_tokens(text)
+            out_tokens = _wire_tokens(text)
             return StubTextStream(
                 chunks=(text,),
                 usage={
@@ -211,6 +231,19 @@ def _make_budgeted_handler(
         last_user = next(
             _message_wire_text(m) for m in reversed(messages) if m.get("role") == "user"
         )
+        if "MARKER_T31" in last_user:
+            counter[0] += 1
+            text = "第31轮对比说明：按当前页面口径完成对比。"
+            out_tokens = _wire_tokens(text)
+            return StubTextStream(
+                chunks=(text,),
+                usage={
+                    "prompt_tokens": tokens,
+                    "completion_tokens": out_tokens,
+                    "total_tokens": tokens + out_tokens,
+                },
+            )
+
         counter[0] += 1
         call_seq = counter[0]
         if (
@@ -231,7 +264,15 @@ def _make_budgeted_handler(
                     ),
                 )
             )
-        scope = "isa" if "(isa)" in last_user else "invest"
+        if "(isa)" in last_user:
+            scope = "isa"
+        elif "(invest)" in last_user:
+            scope = "invest"
+        else:
+            system_text = "\n".join(
+                _message_wire_text(m) for m in messages if m.get("role") in {"system", "developer"}
+            )
+            scope = "isa" if "the isa account scope" in system_text else "invest"
         return StubToolCallsStream(
             calls=(
                 StubToolCall(
@@ -339,7 +380,7 @@ def test_layer2_32_turns_mx27a_only_hits_400_while_compaction_completes_all_and_
             final_req = comp_stub.requests[-1]
             final_msgs = final_req.json_body["messages"]
             wire_tools = _assert_wire_tool_pairing(final_msgs)
-            assert len(wire_tools) == 3
+            assert len(wire_tools) == 2
             assert all(
                 agent_runtime._TRIMMED_TOOL_PREFIX not in str(msg.get("content", ""))
                 for msg in wire_tools.values()
@@ -355,16 +396,26 @@ def test_layer2_32_turns_mx27a_only_hits_400_while_compaction_completes_all_and_
             assert "scope=isa" in summary
             assert "tool=read_research_lens" in summary
             assert "tool=portfolio_overview" in summary
+            assert "核对结论 #" not in summary
             cited_snapshots = {snap for snap in snapshots if f"snapshot={snap}" in summary}
             assert len(cited_snapshots) >= 2
             assert "evidence_id=" in summary and "params=(" in summary
+
+            summary_lines = summary.splitlines()
+            t31_line = next(line for line in summary_lines if "MARKER_T31" in line)
+            t32_line = next(line for line in summary_lines if "MARKER_T32" in line)
+            assert f"snapshotId={snapshots[30 % len(snapshots)]}" in t31_line
+            assert "scope=invest" in t31_line
+            assert f"snapshotId={snapshots[31 % len(snapshots)]}" in t32_line
+            assert "scope=isa" in t32_line
 
             non_summary_users = "\n".join(
                 text for text in final_user_segments if agent_runtime._SUMMARY_PREFIX not in text
             )
             assert "MARKER_T31" in non_summary_users
             assert "MARKER_T32" in non_summary_users
-            assert "MARKER_T31" not in summary
+            assert "invest" not in non_summary_users.lower()
+            assert "isa" not in non_summary_users.lower()
             assert "MARKER_T30" not in non_summary_users
             assert "SYNTH32_SNAP_00_ITEM_" not in final_req.raw_body.decode("utf-8")
 
@@ -443,131 +494,139 @@ def test_layer2_32_turns_mx27a_only_hits_400_while_compaction_completes_all_and_
     asyncio.run(scenario())
 
 
-def test_layer2_context_window_400_retries_once_on_shrinkable_and_maps_error_when_unrecoverable(
+def test_layer2_unknown_window_completes_dual_symbol_32nd_turn_and_maps_provider_400(
     tmp_path: Path,
 ) -> None:
-    def overflow_error(msg: str = "maximum context length exceeded") -> StubHttpError:
-        return StubHttpError(
-            status_code=400,
-            body={
-                "error": {
-                    "message": msg,
-                    "type": "invalid_request_error",
-                    "code": "context_length_exceeded",
-                }
+    def _dual_fundamentals_row(ticker: str) -> dict[str, Any]:
+        return {
+            "ticker": ticker,
+            "currency": "USD",
+            "name": f"Synthetic {ticker}",
+            "sector": "Technology",
+            "metrics": {
+                "longSyntheticStatements": [
+                    {
+                        "date": f"2026-04-{i + 1:02d}",
+                        "description": f"DUAL_{ticker}_{i}_" + ("财报现金流分析" * 175),
+                    }
+                    for i in range(8)
+                ]
             },
-        )
+        }
 
     async def scenario() -> None:
-        responses: list[Any] = []
-        for idx in (1, 2):
-            responses.append(
-                StubToolCallsStream(
-                    calls=(
-                        StubToolCall(
-                            "list_holdings",
-                            {"scope": "invest"},
-                            tool_call_id=f"call_rec_{idx}",
-                        ),
-                    )
+        responses: list[Any] = [
+            StubTextStream(
+                chunks=(
+                    f"Short reply {idx}."
+                    if idx < 31
+                    else f"Turn {idx} detailed note: " + ("持仓估值与现金流对照分析；" * 120),
                 )
             )
-            responses.append(
-                StubTextStream(
-                    chunks=(f"Historical turn {idx} verbose summary " + ("分析细节" * 120),)
+            for idx in range(1, 32)
+        ]
+        responses.append(
+            StubToolCallsStream(
+                calls=(
+                    StubToolCall(
+                        "read_research_lens",
+                        {"ticker": "TEST", "lens": "fundamentals"},
+                        tool_call_id="call_dual_test",
+                    ),
+                    StubToolCall(
+                        "read_research_lens",
+                        {"ticker": "FICT", "lens": "fundamentals"},
+                        tool_call_id="call_dual_fict",
+                    ),
                 )
             )
+        )
 
-        def attempt1_reject_if_tool_kept(request: CapturedStubRequest) -> Any:
-            if any(m.get("role") == "tool" for m in request.json_body.get("messages") or []):
-                return overflow_error("strict provider window overflow on attempt 1")
-            return StubTextStream(chunks=("Unexpected direct success.",))
-
-        def attempt2_must_downgrade_prev(request: CapturedStubRequest) -> Any:
+        def verify_dual_continuation(request: CapturedStubRequest) -> StubTextStream:
             msgs = request.json_body.get("messages") or []
-            assert not any(m.get("role") == "tool" for m in msgs)
-            users_joined = "\n".join(_user_segments(msgs))
-            assert "Holdings turn 2 question" in users_joined
-            assert "turnContext:" in users_joined
-            assert "Evidence citations" in users_joined
-            assert "tool=list_holdings" in users_joined
-            assert "Holdings turn 3 question" in users_joined
-            return StubTextStream(chunks=("Recovered after minimal retry.",))
+            wire_tools = _assert_wire_tool_pairing(msgs)
+            assert set(wire_tools) == {"call_dual_test", "call_dual_fict"}
+            assert any(agent_runtime._SUMMARY_PREFIX in seg for seg in _user_segments(msgs))
+            assert (
+                _estimate_wire_input_tokens(request.json_body)
+                > agent_runtime.DEFAULT_CONTEXT_WINDOW
+            )
+            return StubTextStream(chunks=("Verified TEST and FICT fundamentals.",))
 
-        responses.extend(
-            [
-                StubDynamicResponse(attempt1_reject_if_tool_kept),
-                StubDynamicResponse(attempt2_must_downgrade_prev),
-                overflow_error("even minimal retry fails 1"),
-                overflow_error("even minimal retry fails 2"),
-                overflow_error("should not retry a third time"),
-                overflow_error("single turn overflow"),
-                overflow_error("should not retry single turn"),
-            ]
+        responses.append(StubDynamicResponse(verify_dual_continuation))
+        responses.append(
+            StubHttpError(
+                status_code=400,
+                body={
+                    "error": {
+                        "message": "maximum context length exceeded",
+                        "type": "invalid_request_error",
+                        "code": "context_length_exceeded",
+                    }
+                },
+            )
         )
 
         stub = LocalOpenAIStub(responses)
-        async with (
-            stub,
-            MaxAIHarness(
-                tmp_path / "l2-recover", local_stub=stub, model_context_window=28_000
-            ) as harness,
-        ):
-            for idx in (1, 2):
+        async with stub, MaxAIHarness(tmp_path / "l2-unknown-win", local_stub=stub) as harness:
+            snap = publication(
+                harness.workspace.store,
+                created_at=PUBLISHED_AT,
+                extra_artifacts={
+                    agent_tools.FUNDAMENTALS: {
+                        "rows": [
+                            _dual_fundamentals_row("TEST"),
+                            _dual_fundamentals_row("FICT"),
+                        ]
+                    }
+                },
+            )
+            for idx in range(1, 32):
                 t = await harness.chat(
-                    "recover-chat",
-                    f"Holdings turn {idx} question.",
-                    message_id=f"r{idx}",
-                    context={"page": "holdings", "scope": "invest", "timezone": "Europe/London"},
+                    "l2-unknown-dual",
+                    f"Turn {idx} check.",
+                    message_id=f"u{idx:02d}",
+                    context={
+                        "page": "research",
+                        "ticker": "TEST",
+                        "lens": "fundamentals",
+                        "snapshotId": snap.run_id,
+                        "timezone": "Europe/London",
+                    },
                 )
                 assert t.status_code == 200
                 assert t.errors() == []
                 assert t.done_at_end is True
 
-            before_recover = len(stub.requests)
-            recovered = await harness.chat(
-                "recover-chat",
-                "Holdings turn 3 question.",
-                message_id="r3",
+            turn32 = await harness.chat(
+                "l2-unknown-dual",
+                "Compare TEST and FICT fundamentals.",
+                message_id="u32",
+                context={
+                    "page": "research",
+                    "ticker": "TEST",
+                    "lens": "fundamentals",
+                    "snapshotId": snap.run_id,
+                    "timezone": "Europe/London",
+                },
+            )
+            assert turn32.status_code == 200
+            assert turn32.errors() == []
+            assert turn32.done_at_end is True
+            assert "Verified TEST and FICT fundamentals." in turn32.text()
+            assert len(stub.requests) == 33
+
+            before_400 = len(stub.requests)
+            mapped_400 = await harness.chat(
+                "l2-provider-400",
+                "Single turn rejected by provider.",
+                message_id="p1",
                 context={"page": "holdings", "scope": "invest", "timezone": "Europe/London"},
             )
-            assert recovered.status_code == 200
-            assert recovered.errors() == []
-            assert recovered.done_at_end is True
-            assert "Recovered after minimal retry." in recovered.text()
-            assert len(stub.requests) - before_recover == 2
-
-            saved = (await harness.get_conversation("recover-chat")).json()
-            assert any(
-                part.get("toolCallId") == "call_rec_2"
-                for msg in saved["messages"]
-                for part in msg.get("parts", [])
-            )
-
-            before_double_400 = len(stub.requests)
-            double_fail = await harness.chat(
-                "recover-chat",
-                "Holdings turn 4 question.",
-                message_id="r4",
-                context={"page": "holdings", "scope": "invest", "timezone": "Europe/London"},
-            )
-            assert double_fail.status_code == 200
-            assert [e.get("errorText") for e in double_fail.errors()] == [
+            assert mapped_400.status_code == 200
+            assert [e.get("errorText") for e in mapped_400.errors()] == [
                 "assistant_context_too_long"
             ]
-            assert len(stub.requests) - before_double_400 == 2
-
-            before_single_400 = len(stub.requests)
-            single_fail = await harness.chat(
-                "single-turn-fail",
-                "Single massive question.",
-                message_id="sf1",
-                context={"page": "holdings", "scope": "invest", "timezone": "Europe/London"},
-            )
-            assert single_fail.status_code == 200
-            assert [e.get("errorText") for e in single_fail.errors()] == [
-                "assistant_context_too_long"
-            ]
-            assert len(stub.requests) - before_single_400 == 1
+            assert len(stub.requests) - before_400 == 1
 
     asyncio.run(scenario())

@@ -31,7 +31,6 @@ from pydantic_ai.exceptions import (
     ModelRateLimitError,
     ModelRequestRejectedError,
     OutputTokenLimitExceeded,
-    RetryModelRequest,
     RunTimedOut,
     UnexpectedModelBehavior,
     UsageLimitExceeded,
@@ -146,7 +145,7 @@ def _tool_args_and_snapshot(
         pairs = [f"{_single_line(k, 24)}={_single_line(v)}" for k, v in list(params.items())[:6]]
         args_text = ", ".join(pairs) or "none"
     raw_snap = payload.get("snapshot_id") or bound_map.get("snapshotId")
-    snapshot = _single_line(raw_snap, 64) if isinstance(raw_snap, str) and raw_snap else "none"
+    snapshot = _single_line(raw_snap, 100) if isinstance(raw_snap, str) and raw_snap else "none"
     return args_text, snapshot
 
 
@@ -271,216 +270,148 @@ def _estimate_message_tokens(message: _messages.ModelMessage) -> int:
 
 def estimate_request_tokens(request_context: ModelRequestContext) -> int:
     params = request_context.model_request_parameters
-    if params.instruction_parts is not None:
-        instr_tokens = sum(_estimate_text_tokens(part.content) for part in params.instruction_parts)
-    else:
-        instr_tokens = sum(
-            _estimate_text_tokens(msg.instructions)
-            for msg in request_context.messages
-            if isinstance(msg, _messages.ModelRequest) and msg.instructions
-        )
-    schemas: list[Any] = [
-        {
-            "name": tool.name,
-            "description": tool.description,
-            "parameters": tool.parameters_json_schema,
-        }
-        for tool in (*params.declared_function_tools, *params.output_tools)
+    instr = sum(_estimate_text_tokens(p.content) for p in (params.instruction_parts or ()))
+    schemas = [
+        {"name": t.name, "description": t.description, "parameters": t.parameters_json_schema}
+        for t in params.declared_tool_defs.values()
     ]
-    if params.output_object is not None:
-        out = params.output_object
-        schemas.append(
-            {"name": out.name, "description": out.description, "schema": out.json_schema}
-        )
-    schema_tokens = _estimate_text_tokens(_compact_json(schemas)) if schemas else 0
-    if params.prompted_output_instructions:
-        schema_tokens += _estimate_text_tokens(params.prompted_output_instructions)
-    msg_tokens = sum(_estimate_message_tokens(msg) for msg in request_context.messages)
-    return 512 + instr_tokens + schema_tokens + msg_tokens
+    tools = _estimate_text_tokens(_compact_json(schemas)) if schemas else 0
+    return 512 + instr + tools + sum(_estimate_message_tokens(m) for m in request_context.messages)
 
 
-def _model_context_window(model: Model) -> int:
+def _model_context_window(model: Model) -> int | None:
     window = getattr(model, "context_window", None)
-    return window if isinstance(window, int) and window > 0 else DEFAULT_CONTEXT_WINDOW
+    return window if type(window) is int and window > 0 else None
 
 
-def _turn_context(message: _messages.ModelMessage) -> dict[str, Any]:
+def _turn_prompt(message: _messages.ModelMessage) -> tuple[str, dict[str, Any], str]:
     meta = getattr(message, "metadata", None)
     raw = meta.get("turnContext") if isinstance(meta, dict) else None
-    return raw if isinstance(raw, dict) else {}
-
-
-def _format_turn_ctx(turn_ctx: dict[str, Any], *, max_items: int | None = None) -> str:
-    items = list(turn_ctx.items())[:max_items] if max_items is not None else list(turn_ctx.items())
-    return ", ".join(
-        f"{k}={_single_line(_compact_json(v) if isinstance(v, dict) else v, 48)}"
-        for k, v in items
-        if v is not None and v != ""
+    turn_ctx = raw if isinstance(raw, dict) else {}
+    keys = [
+        "snapshotId",
+        "scope",
+        "page",
+        "ticker",
+        "listing",
+        "indexId",
+        "market",
+        "range",
+        "start",
+        "end",
+        "benchmark",
+        "lens",
+        "publishedSeriesId",
+        "horizon",
+        "habit",
+        "role",
+    ]
+    ctx = ", ".join(
+        f"{k}={_single_line(v, 100)}"
+        for k in keys
+        if (v := turn_ctx.get(k)) not in (None, "") and not isinstance(v, (dict, list))
     )
-
-
-def _extract_turn_summary(
-    turn_msgs: Sequence[_messages.ModelMessage],
-    turn_idx: int,
-    allowed_scopes: frozenset[str] | None,
-) -> tuple[str, list[tuple[str, int, int, tuple[str, ...], str]]]:
-    turn_ctx = _turn_context(turn_msgs[0])
-    question = _single_line(
+    q = _single_line(
         " ".join(
-            _part_visible_text(p)
-            for p in turn_msgs[0].parts
-            if isinstance(p, _messages.UserPromptPart)
+            _part_visible_text(p) for p in message.parts if isinstance(p, _messages.UserPromptPart)
         ),
         160,
     )
-    answer = _single_line(
-        " ".join(
-            p.content
-            for m in turn_msgs
-            if isinstance(m, _messages.ModelResponse)
-            for p in m.parts
-            if isinstance(p, _messages.TextPart)
-        ),
-        200,
+    return f"- Q: {q}" + (f" | ctx: {ctx}" if ctx else ""), turn_ctx, ctx
+
+
+def _citation_for(
+    part: _messages.ToolReturnPart,
+    call: _messages.ToolCallPart | None,
+    turn_ctx: dict[str, Any],
+    allowed_scopes: frozenset[str] | None,
+) -> str | None:
+    if part.outcome != "success" or not isinstance(payload := part.content, dict):
+        return None
+    if payload.get("status") not in {"ok", "partial"} or not payload.get("data"):
+        return None
+    if not isinstance(ev_id := payload.get("evidence_id"), str) or not ev_id:
+        return None
+    args_text, snapshot = _tool_args_and_snapshot(payload, call)
+    if snapshot == "none" and isinstance(turn_ctx.get("snapshotId"), str):
+        snapshot = _single_line(turn_ctx["snapshotId"], 100)
+    bound = payload.get("bound_arguments")
+    raw_scope = (
+        payload.get("scope")
+        or (bound.get("scope") if isinstance(bound, dict) else None)
+        or turn_ctx.get("scope")
     )
-    ctx_text = _format_turn_ctx(turn_ctx, max_items=6)
-    turn_line = (
-        f"- Q: {question}"
-        + (f" | ctx: {ctx_text}" if ctx_text else "")
-        + (f" | A: {answer}" if answer else "")
+    scope = _single_line(raw_scope, 32) if isinstance(raw_scope, str) and raw_scope else "none"
+    if allowed_scopes is not None and scope in ALL_ACCOUNT_SCOPES and scope not in allowed_scopes:
+        return None
+    return (
+        f"- tool={_single_line(part.tool_name or 'unknown', 64)} "
+        f"evidence_id={_single_line(ev_id, 100)} snapshot={snapshot} "
+        f"scope={scope} params=({args_text})"
     )
-    calls: dict[str, _messages.ToolCallPart] = {}
-    citations: list[tuple[str, int, int, tuple[str, ...], str]] = []
-    for msg in turn_msgs:
-        if isinstance(msg, _messages.ModelResponse):
-            calls.update(
-                (p.tool_call_id, p) for p in msg.parts if isinstance(p, _messages.ToolCallPart)
-            )
-            continue
-        for part in msg.parts:
-            if not isinstance(part, _messages.ToolReturnPart) or part.outcome != "success":
-                continue
-            payload = part.content if isinstance(part.content, dict) else {}
-            if payload.get("status") not in {"ok", "partial"} or not payload.get("data"):
-                continue
-            ev_id = payload.get("evidence_id")
-            if not isinstance(ev_id, str) or not ev_id:
-                continue
-            args_text, snapshot = _tool_args_and_snapshot(payload, calls.get(part.tool_call_id))
-            if snapshot == "none" and isinstance(turn_ctx.get("snapshotId"), str):
-                snapshot = _single_line(turn_ctx["snapshotId"], 64)
-            bound = payload.get("bound_arguments")
-            raw_scope = (
-                payload.get("scope")
-                or (bound.get("scope") if isinstance(bound, dict) else None)
-                or turn_ctx.get("scope")
-            )
-            scope = (
-                _single_line(raw_scope, 32) if isinstance(raw_scope, str) and raw_scope else "none"
-            )
-            if (
-                allowed_scopes is not None
-                and scope in ALL_ACCOUNT_SCOPES
-                and scope not in allowed_scopes
-            ):
-                continue
-            tool_name = _single_line(part.tool_name or "unknown", 64)
-            line = (
-                f"- tool={tool_name} evidence_id={_single_line(ev_id, 64)} "
-                f"snapshot={snapshot} scope={scope} params=({args_text})"
-            )
-            citations.append(
-                (
-                    scope,
-                    turn_idx,
-                    len(citations),
-                    (tool_name, ev_id, snapshot, scope, args_text),
-                    line,
-                )
-            )
-    return turn_line, citations
 
 
 def _build_summary_text(
     turns: Sequence[Sequence[_messages.ModelMessage]],
     *,
-    current_scope: str | None,
+    recent_turns: Sequence[Sequence[_messages.ModelMessage]] = (),
     allowed_scopes: frozenset[str] | None,
     budget: int = COMPACTION_SUMMARY_MAX_TOKENS,
-    include_text: bool = True,
 ) -> str:
     header = (
         f"{_SUMMARY_PREFIX} non-authoritative historical excerpt; re-call tools "
         "under this turn's authorization and pinned snapshot for exact figures]"
     )
-    used = _estimate_text_tokens(header) + 12
+    used = _estimate_text_tokens(header) + 1
     if used > budget:
         return ""
-    turn_lines: list[str] = []
-    all_citations: list[tuple[str, int, int, tuple[str, ...], str]] = []
-    for idx, turn_msgs in enumerate(turns):
-        turn_line, citations = _extract_turn_summary(turn_msgs, idx, allowed_scopes)
-        turn_lines.append(turn_line)
-        all_citations.extend(citations)
-    all_citations.sort(
-        key=lambda item: (
-            0 if current_scope and item[0] == current_scope else 1,
-            -item[1],
-            -item[2],
-        )
-    )
-    seen_keys: set[tuple[str, ...]] = set()
-    chosen_cits: list[tuple[int, int, str]] = []
-    for _scope, turn_idx, cit_idx, dedup, line in all_citations:
-        if dedup in seen_keys:
-            continue
-        cost = _estimate_text_tokens(line)
+
+    def _take(line: str, extra: int = 0) -> bool:
+        nonlocal used
+        cost = _estimate_text_tokens(line) + 1 + extra
         if used + cost > budget:
-            continue
-        seen_keys.add(dedup)
-        chosen_cits.append((turn_idx, cit_idx, line))
+            return False
         used += cost
-    chosen_turns: list[tuple[int, str]] = []
-    if include_text:
-        for idx in range(len(turn_lines) - 1, -1, -1):
-            cost = _estimate_text_tokens(turn_lines[idx])
-            if used + cost <= budget:
-                chosen_turns.append((idx, turn_lines[idx]))
-                used += cost
-    chosen_turns.sort(key=lambda item: item[0])
-    chosen_cits.sort(key=lambda item: (item[0], item[1]))
-    sections = [header]
-    if chosen_turns:
-        sections.extend(["[Turns]", *(line for _, line in chosen_turns)])
-    if chosen_cits:
-        sections.extend(["[Evidence citations]", *(line for _, _, line in chosen_cits)])
-    return "\n".join(sections)
+        return True
 
+    recent_hdr, earlier_hdr = "[Recent turn context]", "[Turns and Evidence citations]"
+    recent_lines: list[str] = []
+    for turn_msgs in recent_turns:
+        line, _, ctx = _turn_prompt(turn_msgs[0])
+        if ctx and _take(line, 0 if recent_lines else _estimate_text_tokens(recent_hdr) + 1):
+            recent_lines.append(line)
 
-def _summary_request(summary_text: str) -> _messages.ModelRequest:
-    return _messages.ModelRequest(parts=[_messages.UserPromptPart(content=summary_text)])
+    blocks: list[list[str]] = []
+    for turn_msgs in reversed(turns):
+        turn_line, turn_ctx, _ = _turn_prompt(turn_msgs[0])
+        calls: dict[str, _messages.ToolCallPart] = {}
+        texts, cits, has_tools = [], [], False
+        for part in (p for msg in turn_msgs for p in msg.parts):
+            if isinstance(part, _messages.TextPart):
+                texts.append(part.content)
+            elif isinstance(part, _messages.ToolCallPart):
+                has_tools = True
+                calls[part.tool_call_id] = part
+            elif isinstance(part, _messages.RetryPromptPart) and part.tool_name is not None:
+                has_tools = True
+            elif isinstance(part, _messages.ToolReturnPart):
+                has_tools = True
+                if cit := _citation_for(
+                    part, calls.get(part.tool_call_id), turn_ctx, allowed_scopes
+                ):
+                    cits.append(cit)
+        if not has_tools and texts:
+            turn_line += f" | A: {_single_line(' '.join(texts), 200)}"
+        if not _take(turn_line, 0 if blocks else _estimate_text_tokens(earlier_hdr) + 1):
+            break
+        blocks.append([turn_line, *(c for c in cits if _take(c))])
 
-
-def _minimal_turn_request(
-    turn_msgs: Sequence[_messages.ModelMessage],
-    allowed_scopes: frozenset[str] | None,
-) -> _messages.ModelRequest:
-    turn_ctx = _turn_context(turn_msgs[0])
-    raw_question = " ".join(
-        _part_visible_text(p) for p in turn_msgs[0].parts if isinstance(p, _messages.UserPromptPart)
-    ).strip()
-    _, citations = _extract_turn_summary(turn_msgs, 0, allowed_scopes)
-    lines = [raw_question]
-    if ctx_text := _format_turn_ctx(turn_ctx):
-        lines.append(f"[turnContext: {ctx_text}]")
-    if citations:
-        lines.append("[Evidence citations]")
-        lines.extend(line for *_, line in citations)
-    metadata = {"turnContext": dict(turn_ctx)} if turn_ctx else None
-    return _messages.ModelRequest(
-        parts=[_messages.UserPromptPart(content="\n".join(lines))],
-        metadata=metadata,
-    )
+    parts = [header]
+    if blocks:
+        parts.extend([earlier_hdr, *(line for b in reversed(blocks) for line in b)])
+    if recent_lines:
+        parts.extend([recent_hdr, *recent_lines])
+    return "\n".join(parts) if blocks or recent_lines else ""
 
 
 @dataclass
@@ -490,127 +421,62 @@ class CompactContext(AbstractCapability[Any]):
     keep_recent_turns: int = RECENT_HISTORY_TURNS
     _unreported_tokens: int = field(default=0, init=False, repr=False)
     _last_estimated_input: int = field(default=0, init=False, repr=False)
-    _can_shrink: bool = field(default=False, init=False, repr=False)
-    _minimal_retry_step: int | None = field(default=None, init=False, repr=False)
 
     async def for_run(self, ctx: RunContext[Any]) -> CompactContext:
         return replace(self)
-
-    def _turn_used(self, ctx: RunContext[Any]) -> int:
-        opening = getattr(ctx.usage_limits, "opening", None)
-        reported = ctx.usage.total_tokens - (opening.total_tokens if opening is not None else 0)
-        return max(0, reported) + self._unreported_tokens
-
-    def _should_compact(self, estimated: int, turn_used: int, window: int) -> bool:
-        return (estimated + MAX_OUTPUT_TOKENS) * 100 >= 85 * window or (
-            turn_used + estimated + MAX_OUTPUT_TOKENS
-        ) >= TURN_SOFT_TOKENS
 
     async def prepare_model_request(
         self, ctx: RunContext[Any], request_context: ModelRequestContext
     ) -> ModelRequestContext:
         estimated = estimate_request_tokens(request_context)
-        window = _model_context_window(request_context.model)
-        turn_used = self._turn_used(ctx)
-        window_limit = window - MAX_OUTPUT_TOKENS
-        turn_limit = TURN_HARD_TOKENS - turn_used - MAX_OUTPUT_TOKENS
-        hard_limit = min(window_limit, turn_limit)
-        force_minimal = self._minimal_retry_step == ctx.run_step
-        if force_minimal:
-            self._minimal_retry_step = None
-
+        known_window = _model_context_window(request_context.model)
+        opening = getattr(ctx.usage_limits, "opening", None)
+        reported = ctx.usage.total_tokens - (opening.total_tokens if opening is not None else 0)
+        turn_used = max(0, reported) + self._unreported_tokens
         starts = _turn_starts(request_context.messages)
-        candidate_ctx = request_context
-        can_shrink = False
-
-        if starts:
-            raw_starts = _turn_starts(ctx.messages)
-            raw_msgs = ctx.messages if len(raw_starts) == len(starts) else request_context.messages
-            raw_cuts = raw_starts if raw_msgs is ctx.messages else starts
-            current_scope = _turn_context(raw_msgs[raw_cuts[-1]]).get("scope") or (
-                getattr(ctx.deps, "page_binding_meta", None) or {}
-            ).get("scope")
-            scope_hint = current_scope if isinstance(current_scope, str) else None
-            allowed_scopes = getattr(ctx.deps, "allowed_scopes", None)
-            prefix = list(request_context.messages[: starts[0]])
-
-            def _project_summary(
-                end_idx: int, *, budget: int, include_text: bool
-            ) -> list[_messages.ModelMessage]:
-                if end_idx <= 0 or budget <= 0:
-                    return []
-                bounds = list(zip(raw_cuts, [*raw_cuts[1:], len(raw_msgs)], strict=True))[:end_idx]
-                summary = _build_summary_text(
-                    [raw_msgs[s:e] for s, e in bounds],
-                    current_scope=scope_hint,
-                    allowed_scopes=allowed_scopes,
-                    budget=budget,
-                    include_text=include_text,
-                )
-                return [_summary_request(summary)] if summary else []
-
-            def _fit_with_shrunk_summary(
-                end_idx: int, tail: Sequence[_messages.ModelMessage], *, cap: int
-            ) -> ModelRequestContext:
-                base_tokens = estimate_request_tokens(
-                    replace(request_context, messages=[*prefix, *tail])
-                )
-                avail = max(0, hard_limit - base_tokens - 12)
-                shrunk = _project_summary(end_idx, budget=min(cap, avail), include_text=False)
-                return replace(request_context, messages=[*prefix, *shrunk, *tail])
-
-            can_shrink = len(starts) >= 2
-            if (
-                not force_minimal
-                and len(starts) > self.keep_recent_turns
-                and (self._should_compact(estimated, turn_used, window) or estimated > hard_limit)
-            ):
-                cutoff = (
-                    len(request_context.messages)
-                    if self.keep_recent_turns == 0
-                    else starts[-self.keep_recent_turns]
-                )
-                fold_count = len(starts) - self.keep_recent_turns
-                recent_tail = list(request_context.messages[cutoff:])
-                summary_msgs = _project_summary(
-                    fold_count, budget=COMPACTION_SUMMARY_MAX_TOKENS, include_text=True
-                )
-                candidate_ctx = replace(
-                    request_context, messages=[*prefix, *summary_msgs, *recent_tail]
-                )
-                if estimate_request_tokens(candidate_ctx) > hard_limit:
-                    candidate_ctx = _fit_with_shrunk_summary(
-                        fold_count, recent_tail, cap=COMPACTION_SUMMARY_MAX_TOKENS
-                    )
-
-            cand_est = estimate_request_tokens(candidate_ctx)
-            if (force_minimal or cand_est > hard_limit) and len(starts) >= 2:
-                min_prev = _minimal_turn_request(
-                    raw_msgs[raw_cuts[-2] : raw_cuts[-1]], allowed_scopes
-                )
-                tail = [min_prev, *request_context.messages[starts[-1] :]]
-                cap = (
-                    512
-                    if force_minimal and cand_est <= hard_limit
-                    else COMPACTION_SUMMARY_MAX_TOKENS
-                )
-                candidate_ctx = _fit_with_shrunk_summary(len(starts) - 2, tail, cap=cap)
-                can_shrink = False
-
-        final_est = estimate_request_tokens(candidate_ctx)
-        if final_est > window_limit:
+        candidate_ctx, final_est = request_context, estimated
+        keep = self.keep_recent_turns
+        soft_window = known_window or DEFAULT_CONTEXT_WINDOW
+        if len(starts) > keep and (
+            (estimated + MAX_OUTPUT_TOKENS) * 100 >= 85 * soft_window
+            or turn_used + estimated + MAX_OUTPUT_TOKENS >= TURN_SOFT_TOKENS
+        ):
+            raw_cuts = _turn_starts(ctx.messages)
+            src = ctx.messages if len(raw_cuts) == len(starts) else request_context.messages
+            cuts = raw_cuts if src is ctx.messages else starts
+            turns = [src[s:e] for s, e in zip(cuts, [*cuts[1:], len(src)], strict=True)]
+            fold = len(starts) - keep
+            summary = _build_summary_text(
+                turns[:fold],
+                recent_turns=turns[fold:],
+                allowed_scopes=getattr(ctx.deps, "allowed_scopes", None),
+            )
+            cutoff = len(request_context.messages) if keep == 0 else starts[-keep]
+            mid = (
+                [_messages.ModelRequest(parts=[_messages.UserPromptPart(content=summary)])]
+                if summary
+                else []
+            )
+            candidate_ctx = replace(
+                request_context,
+                messages=[
+                    *request_context.messages[: starts[0]],
+                    *mid,
+                    *request_context.messages[cutoff:],
+                ],
+            )
+            final_est = estimate_request_tokens(candidate_ctx)
+        if known_window is not None and final_est + MAX_OUTPUT_TOKENS > known_window:
             model_name = getattr(request_context.model, "model_name", None) or "unknown"
             raise ModelContextWindowExceededError(
                 model_name,
-                f"Estimated request tokens ({final_est} + {MAX_OUTPUT_TOKENS}) exceed context window ({window})",
+                f"Request tokens ({final_est} + {MAX_OUTPUT_TOKENS}) exceed window ({known_window})",
             )
-        if final_est > turn_limit:
+        if turn_used + final_est + MAX_OUTPUT_TOKENS > TURN_HARD_TOKENS:
             raise UsageLimitExceeded(
-                f"Estimated turn tokens ({turn_used} + {final_est} + {MAX_OUTPUT_TOKENS}) "
-                f"exceed limit ({TURN_HARD_TOKENS})"
+                f"Turn tokens ({turn_used} + {final_est} + {MAX_OUTPUT_TOKENS}) exceed ({TURN_HARD_TOKENS})"
             )
         self._last_estimated_input = final_est
-        self._can_shrink = can_shrink
         return candidate_ctx
 
     async def after_model_request(
@@ -626,23 +492,6 @@ class CompactContext(AbstractCapability[Any]):
             missing_out = _estimate_message_tokens(response) if usage.output_tokens == 0 else 0
             self._unreported_tokens += missing_in + missing_out
         return response
-
-    async def on_model_request_error(
-        self,
-        ctx: RunContext[Any],
-        *,
-        request_context: ModelRequestContext,
-        error: Exception,
-    ) -> _messages.ModelResponse:
-        if (
-            isinstance(error, ModelContextWindowExceededError)
-            and not getattr(error, "in_stream", False)
-            and request_context.attempt == 1
-            and self._can_shrink
-        ):
-            self._minimal_retry_step = ctx.run_step
-            raise RetryModelRequest() from error
-        raise error
 
 
 def build_assistant_agent(toolsets: Sequence[AbstractToolset]) -> Agent:

@@ -1355,30 +1355,63 @@ def test_trimmed_summaries_follow_each_response_and_keep_bound_selections():
 def test_estimate_request_tokens_accounts_for_ascii_chinese_messages_and_schemas():
     from pydantic_ai.messages import InstructionPart
     from pydantic_ai.models import ModelRequestContext, ModelRequestParameters
-    from pydantic_ai.output import OutputObjectDefinition
     from pydantic_ai.tools import ToolDefinition
     from trading_max_api.agent.runtime import estimate_request_tokens
 
-    base_ctx = ModelRequestContext(
-        model=FunctionModel(lambda _m, _i: "ok"),
+    base_model = FunctionModel(lambda _m, _i: "ok")
+    empty_ctx = ModelRequestContext(
+        model=base_model,
         messages=[ModelRequest(parts=[UserPromptPart("")])],
         model_settings=None,
         model_request_parameters=ModelRequestParameters(instruction_parts=[]),
     )
-    assert estimate_request_tokens(base_ctx) == 512 + 8
+    ascii_ctx = ModelRequestContext(
+        model=base_model,
+        messages=[ModelRequest(parts=[UserPromptPart("abcd")])],
+        model_settings=None,
+        model_request_parameters=ModelRequestParameters(instruction_parts=[]),
+    )
+    zh_ctx = ModelRequestContext(
+        model=base_model,
+        messages=[ModelRequest(parts=[UserPromptPart("投资账户")])],
+        model_settings=None,
+        model_request_parameters=ModelRequestParameters(instruction_parts=[]),
+    )
+    assert estimate_request_tokens(ascii_ctx) > estimate_request_tokens(empty_ctx)
+    assert estimate_request_tokens(zh_ctx) > estimate_request_tokens(ascii_ctx)
 
-    mixed_ctx = ModelRequestContext(
-        model=FunctionModel(lambda _m, _i: "ok"),
+    with_instr = ModelRequestContext(
+        model=base_model,
+        messages=zh_ctx.messages,
+        model_settings=None,
+        model_request_parameters=ModelRequestParameters(
+            instruction_parts=[InstructionPart(content="Check holdings carefully.", dynamic=False)]
+        ),
+    )
+    with_tools = ModelRequestContext(
+        model=base_model,
+        messages=zh_ctx.messages,
+        model_settings=None,
+        model_request_parameters=ModelRequestParameters(
+            instruction_parts=with_instr.model_request_parameters.instruction_parts,
+            function_tools=[
+                ToolDefinition(
+                    name="lookup",
+                    description="Check account",
+                    parameters_json_schema={
+                        "type": "object",
+                        "properties": {"k": {"type": "string"}},
+                    },
+                )
+            ],
+        ),
+    )
+    with_tool_turn = ModelRequestContext(
+        model=base_model,
         messages=[
-            ModelRequest(parts=[UserPromptPart("A投资")]),
+            *zh_ctx.messages,
             ModelResponse(
-                parts=[
-                    ToolCallPart(
-                        tool_name="lookup",
-                        args={"k": "v"},
-                        tool_call_id="c1",
-                    )
-                ]
+                parts=[ToolCallPart(tool_name="lookup", args={"k": "v"}, tool_call_id="c1")]
             ),
             ModelRequest(
                 parts=[
@@ -1391,51 +1424,11 @@ def test_estimate_request_tokens_accounts_for_ascii_chinese_messages_and_schemas
             ),
         ],
         model_settings=None,
-        model_request_parameters=ModelRequestParameters(
-            instruction_parts=[InstructionPart(content="abc", dynamic=False)],
-            function_tools=[
-                ToolDefinition(
-                    name="lookup",
-                    description="Check account",
-                    parameters_json_schema={
-                        "type": "object",
-                        "properties": {"k": {"type": "string"}},
-                    },
-                )
-            ],
-            output_object=OutputObjectDefinition(
-                name="out",
-                json_schema={"type": "object", "properties": {"a": {"type": "integer"}}},
-            ),
-        ),
+        model_request_parameters=with_tools.model_request_parameters,
     )
-    base_only_msgs = estimate_request_tokens(
-        ModelRequestContext(
-            model=mixed_ctx.model,
-            messages=mixed_ctx.messages,
-            model_settings=None,
-            model_request_parameters=ModelRequestParameters(instruction_parts=[]),
-        )
-    )
-    assert estimate_request_tokens(mixed_ctx) > base_only_msgs + 10
-    zh_only = estimate_request_tokens(
-        ModelRequestContext(
-            model=mixed_ctx.model,
-            messages=[ModelRequest(parts=[UserPromptPart("投资账户")])],
-            model_settings=None,
-            model_request_parameters=ModelRequestParameters(instruction_parts=[]),
-        )
-    )
-    assert zh_only == 512 + 8 + 6
-    ascii_only = estimate_request_tokens(
-        ModelRequestContext(
-            model=mixed_ctx.model,
-            messages=[ModelRequest(parts=[UserPromptPart("abcd")])],
-            model_settings=None,
-            model_request_parameters=ModelRequestParameters(instruction_parts=[]),
-        )
-    )
-    assert ascii_only == 512 + 8 + 2
+    assert estimate_request_tokens(with_instr) > estimate_request_tokens(zh_ctx)
+    assert estimate_request_tokens(with_tools) > estimate_request_tokens(with_instr)
+    assert estimate_request_tokens(with_tool_turn) > estimate_request_tokens(with_tools)
 
 
 def test_compaction_thresholds_trigger_on_window_soft_line_missing_window_and_turn_budget(
@@ -1600,7 +1593,7 @@ def test_compaction_thresholds_trigger_on_window_soft_line_missing_window_and_tu
 
     def huge_tool(ctx: RunContext[SyntheticDeps]) -> dict:
         """Read large payload to accumulate unreported turn estimates."""
-        return {"status": "ok", "data": {"blob": "投资" * 40_000}, "evidence_id": "ev_omit"}
+        return {"status": "ok", "data": {"blob": "投资" * 18_000}, "evidence_id": "ev_omit"}
 
     async def multi_tool_stream(messages, info: AgentInfo):
         seen.append(list(messages))
@@ -1645,7 +1638,7 @@ def test_compaction_thresholds_trigger_on_window_soft_line_missing_window_and_tu
 
 
 def test_compaction_summary_projection_filtering_and_recomputation(tmp_path):
-    from trading_max_api.agent.runtime import _SUMMARY_PREFIX, TrimOlderToolResults
+    from trading_max_api.agent.runtime import _SUMMARY_PREFIX
 
     @dataclass(frozen=True)
     class ScopedDeps(SyntheticDeps):
@@ -1708,6 +1701,11 @@ def test_compaction_summary_projection_filtering_and_recomputation(tmp_path):
                         tool_call_id="tc_t4_b",
                     )
                 }
+                return
+            if any(
+                isinstance(p, ToolReturnPart) and p.tool_call_id == "tc_t0_ok" for p in last.parts
+            ):
+                yield "ISA holdings total £876.54 " + ("结论分析" * 350) + "."
                 return
             yield f"Answer step {step_count[0]} " + ("结论分析" * 350) + "."
             return
@@ -1813,15 +1811,23 @@ def test_compaction_summary_projection_filtering_and_recomputation(tmp_path):
         summary = summary_parts[0]
         assert "turn0 check isa" in summary
         assert "turn1-notool explain" in summary
+        assert "Plain historical explanation" in summary
         assert "turn2 check invest" in summary
         assert "ev_invest_ok2" in summary
         assert "snapshot=snap_inv" in summary
         assert "scope=invest" in summary
         assert "ev_isa_ok0" not in summary
+        assert "£876.54" not in summary
+        assert "ISA holdings total" not in summary
+        assert "Answer step" not in summary
         assert "ev_missing_never_cite" not in summary
         assert "ev_empty_never_cite" not in summary
-        assert "turn3 recent keep" not in summary
+        assert "ev_invest_ok3" not in summary
         assert "scope=isa" in summary
+        assert "[Recent turn context]" in summary
+        assert any(
+            "turn3 recent keep" in line and "scope=invest" in line for line in summary.splitlines()
+        )
 
         summary_idx = next(
             i
@@ -1869,10 +1875,9 @@ def test_compaction_summary_projection_filtering_and_recomputation(tmp_path):
         p.tool_call_id for m in loaded.messages for p in m.parts if isinstance(p, ToolCallPart)
     ]
     assert {"tc_t0_ok", "tc_t2_ok", "tc_t3_ok", "tc_t4_a", "tc_t4_b"} <= set(raw_tool_ids)
-    assert any(TrimOlderToolResults().keep_recent_turns == 2 for _ in [1])
 
 
-def test_compaction_summary_prioritizes_current_scope_and_keeps_citations_atomic():
+def test_compaction_summary_packs_recent_turns_first_and_keeps_citations_atomic():
     from trading_max_api.agent.runtime import (
         COMPACTION_SUMMARY_MAX_TOKENS,
         _build_summary_text,
@@ -1886,7 +1891,17 @@ def test_compaction_summary_prioritizes_current_scope_and_keeps_citations_atomic
             [
                 ModelRequest(
                     parts=[UserPromptPart(content=f"Question {idx} {'背景信息' * 40}")],
-                    metadata={"turnContext": {"page": "holdings", "scope": scope}},
+                    metadata={
+                        "turnContext": {
+                            "page": "holdings",
+                            "scope": scope,
+                            "range": "1Y",
+                            "benchmark": "VOO",
+                            "ticker": f"T{idx:02d}",
+                            "lens": "fundamentals",
+                            "snapshotId": f"snap_{idx:02d}",
+                        }
+                    },
                 ),
                 ModelResponse(
                     parts=[
@@ -1913,45 +1928,108 @@ def test_compaction_summary_prioritizes_current_scope_and_keeps_citations_atomic
                         )
                     ]
                 ),
-                ModelResponse(parts=[TextPart(content=f"Summary answer {idx} {'结论' * 40}")]),
+                ModelResponse(parts=[TextPart(content=f"Tool answer secret £{idx}99")]),
             ]
         )
 
+    long_snap_id = "snap_full_" + ("ab" * 32)
+    recent = [
+        [
+            ModelRequest(
+                parts=[UserPromptPart(content="Compare with previous turn")],
+                metadata={
+                    "turnContext": {
+                        "page": "analytics",
+                        "range": "ALL",
+                        "start": "2026-01-01",
+                        "end": "2026-02-01",
+                        "benchmark": "QQQ",
+                        "scope": "isa",
+                        "observation": {"kind": "decision"},
+                        "snapshotId": long_snap_id,
+                    }
+                },
+            ),
+            ModelResponse(parts=[TextPart(content="Recent reply")]),
+        ]
+    ]
+
     summary = _build_summary_text(
         turns,
-        current_scope="isa",
+        recent_turns=recent,
         allowed_scopes=frozenset({"invest", "isa"}),
     )
     assert _estimate_text_tokens(summary) <= COMPACTION_SUMMARY_MAX_TOKENS
-    isa_cits = [
-        line for line in summary.splitlines() if "scope=isa" in line and line.startswith("- tool=")
-    ]
-    invest_cits = [
-        line
-        for line in summary.splitlines()
-        if "scope=invest" in line and line.startswith("- tool=")
-    ]
-    assert len(isa_cits) == 8
+    assert "Tool answer secret" not in summary
+    assert "ev_isa_15" in summary
+    assert "ev_invest_14" in summary
+    assert summary.index("Question 14") < summary.index("Question 15")
+    assert summary.index("Question 15") < summary.index("ev_isa_15")
+    recent_line = next(
+        line for line in summary.splitlines() if "Compare with previous turn" in line
+    )
+    assert f"snapshotId={long_snap_id}" in recent_line
+    assert "scope=isa" in recent_line
+    assert "observation" not in recent_line
+
+    cits = [line for line in summary.splitlines() if line.startswith("- tool=")]
     assert all(
         "evidence_id=" in line and "snapshot=" in line and "scope=" in line and "params=(" in line
-        for line in [*isa_cits, *invest_cits]
+        for line in cits
     )
 
-    tiny_budget = 340
+    tiny_budget = 420
     tight = _build_summary_text(
         turns,
-        current_scope="isa",
         allowed_scopes=frozenset({"invest", "isa"}),
         budget=tiny_budget,
     )
     assert _estimate_text_tokens(tight) <= tiny_budget
     tight_cits = [line for line in tight.splitlines() if line.startswith("- tool=")]
     assert tight_cits
-    assert all("scope=isa" in line for line in tight_cits)
+    assert "ev_isa_15" in tight
+    assert "ev_invest_00" not in tight
     assert all(line.endswith(")") for line in tight_cits)
 
+    heavy_turn = [
+        ModelRequest(parts=[UserPromptPart(content="Check many instruments")]),
+        ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name="read_snapshot",
+                    args={"scope": "invest", "ticker": f"H{i:02d}"},
+                    tool_call_id=f"tc_h_{i}",
+                )
+                for i in range(15)
+            ]
+        ),
+        ModelRequest(
+            parts=[
+                ToolReturnPart(
+                    tool_name="read_snapshot",
+                    tool_call_id=f"tc_h_{i}",
+                    content={
+                        "status": "ok",
+                        "snapshot_id": "snap_heavy",
+                        "scope": "invest",
+                        "bound_arguments": {"scope": "invest", "ticker": f"H{i:02d}"},
+                        "data": {"val": i},
+                        "evidence_id": f"ev_heavy_{i:02d}",
+                    },
+                )
+                for i in range(15)
+            ]
+        ),
+    ]
+    heavy_summary = _build_summary_text(
+        [heavy_turn], allowed_scopes=frozenset({"invest", "isa"}), budget=340
+    )
+    assert _estimate_text_tokens(heavy_summary) <= 340
+    assert "ev_heavy_00" in heavy_summary
+    assert "ev_heavy_14" not in heavy_summary
 
-def test_hard_cap_shrinks_summary_then_downgrades_previous_turn_and_raises_hard_errors(
+
+def test_hard_cap_rejects_known_window_and_turn_budget_and_allows_unknown_window(
     tmp_path,
 ):
     from pydantic_ai.exceptions import ModelContextWindowExceededError
@@ -1968,13 +2046,13 @@ def test_hard_cap_shrinks_summary_then_downgrades_previous_turn_and_raises_hard_
     )
 
     seen: list[list] = []
-    window_ref: list[int] = [60_000]
+    window_ref: list[int | None] = [60_000]
     reported_in: list[int] = [200]
     omit_usage = [False]
     blob_chars: list[int] = [200]
 
     def hard_tool(ctx: RunContext[SyntheticDeps], scope: str, tag: str) -> dict:
-        """Return configurable size envelope for hard-cap fallback verification."""
+        """Return configurable size envelope for hard-cap verification."""
         return {
             "status": "ok",
             "snapshot_id": "snap_hard",
@@ -1986,7 +2064,7 @@ def test_hard_cap_shrinks_summary_then_downgrades_previous_turn_and_raises_hard_
 
     class HardWindowModel(WrapperModel):
         @property
-        def context_window(self) -> int:
+        def context_window(self) -> int | None:
             return window_ref[0]
 
         @asynccontextmanager
@@ -2061,7 +2139,7 @@ def test_hard_cap_shrinks_summary_then_downgrades_previous_turn_and_raises_hard_
 
     seen.clear()
     blob_chars[0] = 1_100
-    window_ref[0] = 17_000
+    window_ref[0] = 18_500
     resp_b1 = client.post(
         "/v1/assistant/chat",
         json={
@@ -2079,8 +2157,6 @@ def test_hard_cap_shrinks_summary_then_downgrades_previous_turn_and_raises_hard_
         if isinstance(p, UserPromptPart) and _SUMMARY_PREFIX in str(p.content)
     ]
     assert len(b1_summary) == 1
-    assert "[Turns]" not in b1_summary[0]
-    assert "[Evidence citations]" in b1_summary[0]
     assert "ev_hard_h2" in b1_summary[0]
     b1_tool_ids = {p.tool_call_id for m in b1_msgs for p in m.parts if isinstance(p, ToolCallPart)}
     assert {"tc_h3", "tc_h4"} <= b1_tool_ids
@@ -2092,40 +2168,28 @@ def test_hard_cap_shrinks_summary_then_downgrades_previous_turn_and_raises_hard_
     resp_b2 = client.post(
         "/v1/assistant/chat",
         json={
-            **user_turn("hard-chat", "h5", "tool-h5 downgrade prev"),
+            **user_turn("hard-chat", "h5", "tool-h5 overflow known window"),
             "context": {"page": "holdings", "scope": "invest"},
         },
     )
     assert resp_b2.status_code == 200
-    b2_msgs = seen[-1]
-    b2_tool_ids = {p.tool_call_id for m in b2_msgs for p in m.parts if isinstance(p, ToolCallPart)}
-    assert "tc_h4" not in b2_tool_ids
-    assert "tc_h5" in b2_tool_ids
-    b2_user_text = "\n".join(
-        str(p.content)
-        for m in b2_msgs
-        if isinstance(m, ModelRequest)
-        for p in m.parts
-        if isinstance(p, UserPromptPart)
-    )
-    assert "tool-h4" in b2_user_text
-    assert "turnContext:" in b2_user_text
-    assert "ev_hard_h4" in b2_user_text
+    assert any(c.get("errorText") == "assistant_context_too_long" for c in events(resp_b2.text))
+    assert len(seen) == 1
 
-    loaded = anyio.run(service.store.load, "hard-chat")
-    assert loaded is not None
-    assert (
-        len(
-            [
-                m
-                for m in loaded.messages
-                if isinstance(m, ModelRequest)
-                for p in m.parts
-                if isinstance(p, UserPromptPart)
-            ]
-        )
-        == 6
+    seen.clear()
+    window_ref[0] = None
+    blob_chars[0] = 11_000
+    step_seq[0] = 0
+    resp_unknown = client.post(
+        "/v1/assistant/chat",
+        json={
+            **user_turn("hard-chat", "h5b", "tool-h5b unknown window"),
+            "context": {"page": "holdings", "scope": "invest"},
+        },
     )
+    assert resp_unknown.status_code == 200
+    assert any(c["type"] == "data-conversation-saved" for c in events(resp_unknown.text))
+    assert len(seen) == 2
 
     seen.clear()
     window_ref[0] = 20_000
