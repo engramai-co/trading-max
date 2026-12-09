@@ -6,6 +6,7 @@ import asyncio
 import json
 import signal
 import socket
+import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -14,11 +15,13 @@ import pytest
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
+    RetryPromptPart,
     TextPart,
     ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
 )
+from trading_max_api.agent import events as agent_events
 from trading_max_api.agent import tools as agent_tools
 from trading_max_api.agent.cache import TurnSnapshotCache
 
@@ -32,6 +35,7 @@ from .scripted_model import (
     ScriptedModel,
     ToolCallSpec,
     ToolCallsStep,
+    latest_retry_prompts,
     latest_tool_returns,
     parallel_tools_then_answer,
     retry_after_tool_error,
@@ -625,5 +629,169 @@ def test_layer1_scripted_model_exhaustion_reports_sanitized_error(tmp_path: Path
             assert len(errors) == 1
             assert errors[0]["errorText"] == "assistant_failed"
             assert "ScriptedModel exhausted" not in str(errors[0])
+
+    asyncio.run(scenario())
+
+
+def test_mx2_wrong_lens_recovers_in_same_turn_preserving_call_id(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        observed_retry: list[RetryPromptPart] = []
+
+        async def handle_retry(messages: list[Any], _info: Any):
+            retries = latest_retry_prompts(messages)
+            observed_retry.extend(retries)
+            assert len(retries) == 1
+            assert retries[0].tool_call_id == "call_wrong_lens"
+            payload = json.loads(str(retries[0].content))
+            assert payload["error_code"] == "tool_invalid_arguments"
+            assert payload["retryable"] is True
+            assert payload["next_action"] == "correct_arguments"
+            assert payload["allowed"] == {"lens": ["analyst"]}
+            yield {
+                0: DeltaToolCall(
+                    name="read_research_lens",
+                    json_args=json.dumps(
+                        {"ticker": "TEST", "lens": "analyst", "field": "earningsEvents"}
+                    ),
+                    tool_call_id="call_wrong_lens",
+                )
+            }
+
+        from pydantic_ai.models.function import DeltaToolCall
+
+        async def finish_with_fact(messages: list[Any], _info: Any):
+            returns = latest_tool_returns(messages)
+            assert len(returns) == 1
+            assert returns[0].tool_call_id == "call_wrong_lens"
+            assert returns[0].content["status"] in {"ok", "partial"}
+            yield f"Confirmed analyst lens facts [{returns[0].content['evidence_id']}]."
+
+        script = ScriptedModel(
+            [
+                ToolCallsStep(
+                    [
+                        ToolCallSpec(
+                            "read_research_lens",
+                            {"ticker": "TEST", "lens": "overview", "field": "earningsEvents"},
+                            tool_call_id="call_wrong_lens",
+                        )
+                    ]
+                ),
+                DynamicStep(handle_retry),
+                DynamicStep(finish_with_fact),
+            ]
+        )
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            turn = await harness.chat(
+                "mx2-lens-recovery",
+                "Check earnings events for TEST.",
+                context={"page": "research", "ticker": "TEST", "timezone": "Europe/London"},
+            )
+            assert script.errors == [], f"Scripted model callback failed: {script.errors!r}"
+            assert turn.status_code == 200
+            assert turn.done_at_end is True
+            assert turn.errors() == []
+            assert "Confirmed analyst lens facts" in turn.text()
+            assert len(observed_retry) == 1
+            assert [item["toolCallId"] for item in turn.tool_outputs()] == ["call_wrong_lens"]
+
+    asyncio.run(scenario())
+
+
+def test_mx2_persistent_timeout_keeps_parallel_batch_facts_in_same_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pydantic_ai.models.function import DeltaToolCall
+    from trading_max_api import app as app_module
+
+    orig_build = agent_tools.build_assistant_toolset
+
+    def short_calendar_toolset():
+        ts = orig_build()
+        ts.tools["upcoming_events"].timeout = 0.03
+        return ts
+
+    def slow_events(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        time.sleep(0.25)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(app_module, "build_assistant_toolset", short_calendar_toolset)
+    monkeypatch.setattr(agent_tools, "build_assistant_toolset", short_calendar_toolset)
+    monkeypatch.setattr(agent_events, "event_data", slow_events)
+
+    async def scenario() -> None:
+        batch_state: dict[str, Any] = {}
+
+        async def handle_timeout_retry(messages: list[Any], _info: Any):
+            retries = latest_retry_prompts(messages)
+            returns = latest_tool_returns(messages)
+            assert [r.tool_call_id for r in retries] == ["call_slow_cal"]
+            assert [r.tool_call_id for r in returns] == ["call_fast_overview"]
+            batch_state["overview_id"] = returns[0].content["evidence_id"]
+            batch_state["retry_payload"] = json.loads(str(retries[0].content))
+            yield {
+                0: DeltaToolCall(
+                    name="upcoming_events",
+                    json_args=json.dumps(
+                        {"scope": "invest", "start": "2026-02-01", "end": "2026-02-10"}
+                    ),
+                    tool_call_id="call_slow_cal",
+                )
+            }
+
+        async def answer_after_exhausted(messages: list[Any], _info: Any):
+            returns = latest_tool_returns(messages)
+            assert [r.tool_call_id for r in returns] == ["call_slow_cal"]
+            cal_res = returns[0].content
+            assert cal_res["status"] == "unavailable"
+            assert cal_res["quality"]["error_category"] == "timeout"
+            assert cal_res["quality"]["error_code"] == "tool_timed_out"
+            assert cal_res["quality"]["retryable"] is False
+            assert cal_res["quality"]["next_action"] == "use_alternative"
+            batch_state["cal_id"] = cal_res["evidence_id"]
+            yield (
+                f"Invest overview confirmed [{batch_state['overview_id']}]; "
+                f"upcoming calendar timed out [{batch_state['cal_id']}]."
+            )
+
+        script = ScriptedModel(
+            [
+                ToolCallsStep(
+                    [
+                        ToolCallSpec(
+                            "portfolio_overview",
+                            {"scope": "invest"},
+                            tool_call_id="call_fast_overview",
+                        ),
+                        ToolCallSpec(
+                            "upcoming_events",
+                            {"scope": "invest", "start": "2026-02-01", "end": "2026-02-10"},
+                            tool_call_id="call_slow_cal",
+                        ),
+                    ]
+                ),
+                DynamicStep(handle_timeout_retry),
+                DynamicStep(answer_after_exhausted),
+            ]
+        )
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            turn = await harness.chat(
+                "mx2-parallel-timeout",
+                "Give me my Invest total and upcoming events.",
+                context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
+            )
+            assert script.errors == [], f"Scripted model callback failed: {script.errors!r}"
+            assert turn.status_code == 200
+            assert turn.done_at_end is True
+            assert turn.errors() == []
+            assert batch_state["retry_payload"]["error_code"] == "tool_timed_out"
+            assert batch_state["retry_payload"]["retryable"] is True
+            assert batch_state["retry_payload"]["next_action"] == "retry_once"
+            assert "Invest overview confirmed" in turn.text()
+            assert "upcoming calendar timed out" in turn.text()
+            outputs = {item["toolCallId"]: item["output"] for item in turn.tool_outputs()}
+            assert outputs["call_fast_overview"]["status"] in {"ok", "partial"}
+            assert outputs["call_fast_overview"]["data"]["total_value_gbp"] > 0
+            assert outputs["call_slow_cal"]["quality"]["next_action"] == "use_alternative"
 
     asyncio.run(scenario())
