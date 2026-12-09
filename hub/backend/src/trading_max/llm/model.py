@@ -69,6 +69,7 @@ _ERROR_CODES = frozenset(
 )
 _SAFE_PROVIDER_NAMES = REMOTE_BASE_URLS.keys() | LOCAL_PROVIDERS
 _CODEX_GRANT_URL = "https://auth.openai.com/oauth/token"
+_STRICT_CHAT_STREAM = MappingProxyType({"openai_chat_streaming_requires_finish_reason": True})
 _TOKEN_TTL: ContextVar[float | None] = ContextVar("trading_max_codex_ttl", default=None)
 
 
@@ -418,7 +419,9 @@ def _make_model(
         )
         if name == "openrouter":
             provider = _OpenRouterProvider(openai_client=sdk)
-            model = OpenRouterModel(model_name, provider=provider)
+            model = OpenRouterModel(
+                model_name, provider=provider, profile=dict(_STRICT_CHAT_STREAM)
+            )
         elif name == "openai":
             provider = OpenAIProvider(openai_client=sdk)
             model = _ResponsesModel(
@@ -440,13 +443,14 @@ def _make_model(
             )
             profile = (
                 {
+                    **_STRICT_CHAT_STREAM,
                     "openai_chat_supports_max_completion_tokens": False,
                     "openai_system_prompt_role": "system",
                     "openai_supports_strict_tool_definition": True,
                     "openai_chat_thinking_field": "reasoning_content",
                 }
                 if name in {"deepseek", "opencode"}
-                else None
+                else dict(_STRICT_CHAT_STREAM)
             )
             model_cls = _DeepSeekChatModel if name in {"deepseek", "opencode"} else OpenAIChatModel
             model = model_cls(model_name, provider=provider, profile=profile)

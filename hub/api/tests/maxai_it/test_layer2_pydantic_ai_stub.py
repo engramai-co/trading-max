@@ -289,14 +289,6 @@ def _has_completed_truncated_text(body: dict[str, Any], snippet: str) -> bool:
 _MX16_TRUNCATION_ERROR_CODES = frozenset({"provider_unavailable", "provider_invalid_output"})
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownProductionDefect,
-    reason=(
-        "MX-16: OpenAI-compatible stream ending cleanly at HTTP EOF without finish_reason or "
-        "[DONE] is fabricated as finish_reason='stop' and persisted to SQLite as a completed turn"
-    ),
-)
 def test_layer2_clean_eof_without_finish_frame_must_not_persist_as_complete_mx16(
     tmp_path: Path,
 ) -> None:
