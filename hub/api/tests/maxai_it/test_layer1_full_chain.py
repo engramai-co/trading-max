@@ -3,23 +3,41 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import signal
 import socket
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic_ai.messages import (
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
+from trading_max_api.agent import tools as agent_tools
 from trading_max_api.agent.cache import TurnSnapshotCache
+
+from tools.assistant_eval_fixture import PUBLISHED_AT
+from tools.assistant_fixture import publication
 
 from .conftest import NetworkGuard
 from .harness import AUTH_HEADERS, MaxAIHarness
 from .scripted_model import (
+    DynamicStep,
     ScriptedModel,
     ToolCallSpec,
+    ToolCallsStep,
+    latest_tool_returns,
     parallel_tools_then_answer,
     retry_after_tool_error,
     text_reply,
     tool_then_answer,
+    tool_then_answer_steps,
 )
 
 
@@ -375,6 +393,226 @@ def test_layer1_external_network_guard_blocks_non_loopback(
         "socket.getaddrinfo: 'example.com'"
     ]
     network_guard.violations.clear()
+
+
+def _publish_canary_snapshots(harness: MaxAIHarness, turns: int) -> list[str]:
+    snapshots: list[str] = []
+    for turn in range(1, turns + 1):
+        canary = f"SYNTH_TOOL_RAW_CANARY_{turn:02d}"
+        manifest = publication(
+            harness.workspace.store,
+            invest_total=1000.0 + turn * 100.0,
+            created_at=PUBLISHED_AT + timedelta(minutes=turn),
+            extra_artifacts={
+                agent_tools.FUNDAMENTALS: {
+                    "rows": [
+                        {
+                            "ticker": "TEST",
+                            "currency": "USD",
+                            "name": f"Synthetic Issuer {turn:02d}",
+                            "sector": "Technology",
+                            "metrics": {
+                                "canary": canary,
+                                "longSyntheticStatements": [
+                                    {
+                                        "date": f"2026-02-{i + 1:02d}",
+                                        "description": f"{canary}_" + ("x" * 4000),
+                                    }
+                                    for i in range(6)
+                                ],
+                            },
+                        }
+                    ]
+                }
+            },
+        )
+        snapshots.append(manifest.run_id)
+    return snapshots
+
+
+def _assert_paired_outbound_tools(messages: list[Any]) -> dict[str, ToolReturnPart]:
+    calls: dict[str, ToolCallPart] = {}
+    returns: dict[str, ToolReturnPart] = {}
+    for msg in messages:
+        if isinstance(msg, ModelResponse):
+            for part in msg.parts:
+                if isinstance(part, ToolCallPart):
+                    calls[part.tool_call_id] = part
+        elif isinstance(msg, ModelRequest):
+            for part in msg.parts:
+                if isinstance(part, ToolReturnPart):
+                    returns[part.tool_call_id] = part
+    assert set(calls) == set(returns)
+    for call_id, call_part in calls.items():
+        assert returns[call_id].tool_name == call_part.tool_name
+    return returns
+
+
+def test_layer1_ten_turn_history_trims_earlier_tools_and_preserves_sqlite(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        script = ScriptedModel()
+        for turn in range(1, 11):
+            expected_canary = f"SYNTH_TOOL_RAW_CANARY_{turn:02d}"
+            if turn == 3:
+
+                async def _turn3_reply(
+                    messages: list[Any], _info: Any, expected: str = expected_canary
+                ) -> Any:
+                    returns = latest_tool_returns(messages)
+                    by_name = {part.tool_name: part.content for part in returns}
+                    assert expected in json.dumps(by_name["read_research_lens"])
+                    assert by_name["position_detail"]["scope"] == "invest"
+                    yield (
+                        "Turn 3 verified overview and research "
+                        f"[{by_name['read_research_lens']['evidence_id']}]."
+                    )
+
+                script.enqueue(
+                    ToolCallsStep(
+                        calls=(
+                            ToolCallSpec(
+                                "position_detail",
+                                {"scope": "invest", "ticker": "TEST"},
+                                tool_call_id="call_l1_t03_pos",
+                            ),
+                            ToolCallSpec(
+                                "read_research_lens",
+                                {"ticker": "TEST", "lens": "fundamentals"},
+                                tool_call_id="call_l1_t03",
+                            ),
+                        )
+                    ),
+                    DynamicStep(_turn3_reply),
+                )
+                continue
+
+            def build_reply(
+                returns: list[Any], turn_no: int = turn, canary: str = expected_canary
+            ) -> tuple[str, ...]:
+                payload = returns[0].content
+                assert canary in json.dumps(payload)
+                return (f"Turn {turn_no} verified snapshot [{payload['evidence_id']}].",)
+
+            script.enqueue(
+                *tool_then_answer_steps(
+                    "read_research_lens",
+                    {"ticker": "TEST", "lens": "fundamentals"},
+                    build_reply,
+                    tool_call_id=f"call_l1_t{turn:02d}",
+                )
+            )
+
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            snapshots = _publish_canary_snapshots(harness, 10)
+            streamed_outputs: dict[str, Any] = {}
+            streamed_texts: list[str] = []
+
+            for turn_no, snapshot_id in enumerate(snapshots, start=1):
+                completed = await harness.chat(
+                    "l1-ten-turns",
+                    f"User question {turn_no} on snapshot {snapshot_id}",
+                    message_id=f"u{turn_no}",
+                    context={
+                        "page": "research",
+                        "ticker": "TEST",
+                        "lens": "fundamentals",
+                        "snapshotId": snapshot_id,
+                        "timezone": "Europe/London",
+                    },
+                )
+                assert completed.status_code == 200
+                assert completed.done_at_end is True
+                for item in completed.tool_outputs():
+                    streamed_outputs[item["toolCallId"]] = item["output"]
+                streamed_texts.append(completed.text())
+
+            assert len(script.calls) == 20
+            expected_call_ids = {f"call_l1_t{t:02d}" for t in range(1, 11)} | {"call_l1_t03_pos"}
+            assert set(streamed_outputs) == expected_call_ids
+
+            final_outbound = script.calls[-1].messages
+            returns_by_id = _assert_paired_outbound_tools(final_outbound)
+            assert set(returns_by_id) == expected_call_ids
+
+            for earlier in range(1, 9):
+                part = returns_by_id[f"call_l1_t{earlier:02d}"]
+                assert isinstance(part.content, str)
+                assert "\n" not in part.content
+                assert "tool=read_research_lens" in part.content
+                assert "ticker=TEST" in part.content
+                assert "lens=fundamentals" in part.content
+                assert "status=ok" in part.content
+                assert f"snapshot={snapshots[earlier - 1]}" in part.content
+                assert "call this tool again" in part.content
+                assert f"SYNTH_TOOL_RAW_CANARY_{earlier:02d}" not in repr(final_outbound)
+
+            pos_part = returns_by_id["call_l1_t03_pos"]
+            assert isinstance(pos_part.content, str)
+            assert "\n" not in pos_part.content
+            assert "tool=position_detail" in pos_part.content
+            assert "scope=invest" in pos_part.content
+            assert "ticker=TEST" in pos_part.content
+            assert f"snapshot={snapshots[2]}" in pos_part.content
+
+            for recent in (9, 10):
+                part = returns_by_id[f"call_l1_t{recent:02d}"]
+                assert isinstance(part.content, dict)
+                assert part.content == streamed_outputs[f"call_l1_t{recent:02d}"]
+                assert f"SYNTH_TOOL_RAW_CANARY_{recent:02d}" in json.dumps(part.content)
+
+            outbound_prompts = [
+                part.content
+                for msg in final_outbound
+                if isinstance(msg, ModelRequest)
+                for part in msg.parts
+                if isinstance(part, UserPromptPart)
+            ]
+            assert outbound_prompts == [
+                f"User question {t} on snapshot {snapshots[t - 1]}" for t in range(1, 11)
+            ]
+            outbound_replies = [
+                part.content
+                for msg in final_outbound
+                if isinstance(msg, ModelResponse)
+                for part in msg.parts
+                if isinstance(part, TextPart)
+            ]
+            assert outbound_replies == streamed_texts[:9]
+
+            async with harness.reopened_app() as fresh_harness:
+                reloaded = (await fresh_harness.get_conversation("l1-ten-turns")).json()
+                reloaded_parts = [
+                    part for msg in reloaded["messages"] for part in msg.get("parts", [])
+                ]
+                for call_id, expected_output in streamed_outputs.items():
+                    persisted = [
+                        part for part in reloaded_parts if part.get("toolCallId") == call_id
+                    ]
+                    assert len(persisted) == 1
+                    assert persisted[0]["output"] == expected_output
+                for turn_no in range(1, 11):
+                    persisted_turn = [
+                        part
+                        for part in reloaded_parts
+                        if part.get("toolCallId") == f"call_l1_t{turn_no:02d}"
+                    ]
+                    assert f"SYNTH_TOOL_RAW_CANARY_{turn_no:02d}" in json.dumps(
+                        persisted_turn[0]["output"]
+                    )
+
+                reloaded_assistant_texts = [
+                    text
+                    for msg in reloaded["messages"]
+                    if msg["role"] == "assistant"
+                    if (
+                        text := "".join(
+                            p.get("text", "") for p in msg["parts"] if p.get("type") == "text"
+                        )
+                    )
+                ]
+                assert reloaded_assistant_texts == streamed_texts
+
+    asyncio.run(scenario())
 
 
 def test_layer1_scripted_model_exhaustion_reports_sanitized_error(tmp_path: Path) -> None:

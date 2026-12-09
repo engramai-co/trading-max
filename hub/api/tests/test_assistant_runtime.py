@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+import warnings
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +15,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic_ai import Agent, Conversation, FunctionToolset, RunContext, Tool
 from pydantic_ai.exceptions import ModelHTTPError
-from pydantic_ai.messages import ModelRequest, ToolReturnPart
+from pydantic_ai.messages import (
+    ModelRequest,
+    ModelResponse,
+    RetryPromptPart,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.models.wrapper import WrapperModel
@@ -26,6 +35,7 @@ from trading_max_api.agent.runtime import (
     USAGE_LIMITS,
     build_assistant_agent,
     run_settings,
+    trim_older_tool_results,
 )
 from trading_max_api.agent.service import (
     AssistantService,
@@ -1195,3 +1205,148 @@ def test_dynamic_reading_card_prompt_is_conditional_and_omits_raw_object(tmp_pat
     assert "only when the question is about this card" in instructions
     assert "Continue the exposure reading" not in instructions
     assert "United States" not in instructions
+
+
+def test_trim_older_tool_results_keeps_recent_two_turns_and_summarizes_earlier_calls():
+    def turn(
+        idx: int,
+        *,
+        args: dict | str,
+        content: dict | list | str,
+        outcome: str = "success",
+        legacy_retry: bool = False,
+    ) -> list:
+        call_id = f"call_{idx}"
+        if legacy_retry:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                ret = RetryPromptPart(
+                    content=content, tool_name="read_research_lens", tool_call_id=call_id
+                )
+        else:
+            ret = ToolReturnPart(
+                tool_name="read_research_lens",
+                content=content,
+                tool_call_id=call_id,
+                outcome=outcome,
+            )
+        return [
+            ModelRequest(parts=[UserPromptPart(f"Question {idx}")]),
+            ModelResponse(
+                parts=[
+                    ToolCallPart(tool_name="read_research_lens", args=args, tool_call_id=call_id)
+                ]
+            ),
+            ModelRequest(parts=[ret]),
+            ModelResponse(parts=[TextPart(f"Answer {idx}")]),
+        ]
+
+    two_turns = [
+        *turn(1, args={"ticker": "TEST"}, content={"status": "ok", "data": {"secret": "RAW_1"}}),
+        *turn(2, args={"ticker": "FICT"}, content={"status": "ok", "data": {"secret": "RAW_2"}}),
+    ]
+    assert trim_older_tool_results(two_turns) == two_turns
+
+    history = [
+        *turn(
+            1,
+            args={"ticker": "TEST", "note": "line1\nline2 " + ("x" * 80)},
+            content={
+                "status": "partial",
+                "snapshot_id": "snap_1",
+                "bound_arguments": {"snapshotId": "snap_1", "lens": "analyst"},
+                "data": {"secret": "RAW_TURN_1"},
+            },
+        ),
+        *turn(
+            2,
+            args="{bad json",
+            content=[{"type": "missing", "msg": "Field required"}],
+            outcome="retried",
+        ),
+        *turn(
+            3,
+            args={"ticker": "OLD"},
+            content="legacy retry raw text RAW_TURN_3",
+            legacy_retry=True,
+        ),
+        *turn(4, args={"ticker": "KEEP1"}, content={"status": "ok", "data": {"secret": "RAW_4"}}),
+        *turn(5, args={"ticker": "KEEP2"}, content={"status": "ok", "data": {"secret": "RAW_5"}}),
+    ]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        trimmed = trim_older_tool_results(history)
+    assert trim_older_tool_results(trimmed) == trimmed
+    assert trimmed[-8:] == history[-8:]
+    assert history[2].parts[0].content["data"]["secret"] == "RAW_TURN_1"
+
+    summary_1 = trimmed[2].parts[0].content
+    assert isinstance(summary_1, str) and "\n" not in summary_1
+    assert "tool=read_research_lens" in summary_1
+    assert "ticker=TEST" in summary_1
+    assert "lens=analyst" in summary_1
+    assert "status=partial" in summary_1
+    assert "snapshot=snap_1" in summary_1
+    assert "call this tool again" in summary_1
+    assert "RAW_TURN_1" not in summary_1
+
+    summary_2 = trimmed[6].parts[0].content
+    assert "args=(invalid_json)" in summary_2
+    assert "status=retried" in summary_2
+    assert "Field required" not in summary_2
+
+    summary_3 = trimmed[10].parts[0].content
+    assert "status=retried" in summary_3
+    assert "RAW_TURN_3" not in summary_3
+
+    user_prompts = [
+        part.content
+        for msg in trimmed
+        if isinstance(msg, ModelRequest)
+        for part in msg.parts
+        if isinstance(part, UserPromptPart)
+    ]
+    assistant_texts = [
+        part.content
+        for msg in trimmed
+        if isinstance(msg, ModelResponse)
+        for part in msg.parts
+        if isinstance(part, TextPart)
+    ]
+    assert user_prompts == [f"Question {i}" for i in range(1, 6)]
+    assert assistant_texts == [f"Answer {i}" for i in range(1, 6)]
+
+
+def test_trimmed_summaries_follow_each_response_and_keep_bound_selections():
+    def turn(idx: int, args: dict, content: dict) -> list:
+        return [
+            ModelRequest(parts=[UserPromptPart(f"Question {idx}")]),
+            ModelResponse(
+                parts=[ToolCallPart(tool_name="recent_decisions", args=args, tool_call_id="call_0")]
+            ),
+            ModelRequest(
+                parts=[
+                    ToolReturnPart(
+                        tool_name="recent_decisions", content=content, tool_call_id="call_0"
+                    )
+                ]
+            ),
+            ModelResponse(parts=[TextPart(f"Answer {idx}")]),
+        ]
+
+    history = [
+        *turn(
+            1,
+            {"scope": "invest", "limit": 1, "cursor": 0, "a": 1, "b": 2, "c": 3, "d": 4},
+            {"status": "ok", "bound_arguments": {"ordinal": 12, "date": "2026-02-03"}},
+        ),
+        *turn(2, {"scope": "isa"}, {"status": "ok"}),
+        *turn(3, {"scope": "isa"}, {"status": "ok"}),
+        *turn(4, {"scope": "isa"}, {"status": "ok"}),
+    ]
+    trimmed = trim_older_tool_results(history)
+    first, second = trimmed[2].parts[0].content, trimmed[6].parts[0].content
+    assert "scope=invest" in first and "scope=isa" not in first
+    assert "ordinal=12" in first and "date=2026-02-03" in first
+    assert "limit=" not in first and "cursor=" not in first
+    assert "scope=isa" in second
