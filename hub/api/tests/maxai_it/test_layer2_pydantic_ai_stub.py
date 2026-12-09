@@ -702,7 +702,10 @@ def test_layer2_ten_turn_tool_history_bounds_outbound_payload_growth(tmp_path: P
             responses.append(StubDynamicResponse(answer_turn))
 
         stub = LocalOpenAIStub(responses)
-        async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
+        async with (
+            stub,
+            MaxAIHarness(tmp_path, local_stub=stub, model_context_window=128_000) as harness,
+        ):
             snapshots = _publish_large_canary_snapshots(harness, 10)
             for turn_no, snapshot_id in enumerate(snapshots, start=1):
                 turn = await harness.chat(

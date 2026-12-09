@@ -1350,3 +1350,295 @@ def test_trimmed_summaries_follow_each_response_and_keep_bound_selections():
     assert "ordinal=12" in first and "date=2026-02-03" in first
     assert "limit=" not in first and "cursor=" not in first
     assert "scope=isa" in second
+
+
+def test_estimate_request_tokens_accounts_for_ascii_chinese_messages_and_schemas():
+    from pydantic_ai.messages import InstructionPart
+    from pydantic_ai.models import ModelRequestContext, ModelRequestParameters
+    from pydantic_ai.output import OutputObjectDefinition
+    from pydantic_ai.tools import ToolDefinition
+    from trading_max_api.agent.runtime import estimate_request_tokens
+
+    base_ctx = ModelRequestContext(
+        model=FunctionModel(lambda _m, _i: "ok"),
+        messages=[ModelRequest(parts=[UserPromptPart("")])],
+        model_settings=None,
+        model_request_parameters=ModelRequestParameters(instruction_parts=[]),
+    )
+    assert estimate_request_tokens(base_ctx) == 512 + 8
+
+    mixed_ctx = ModelRequestContext(
+        model=FunctionModel(lambda _m, _i: "ok"),
+        messages=[
+            ModelRequest(parts=[UserPromptPart("A投资")]),
+            ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        tool_name="lookup",
+                        args={"k": "v"},
+                        tool_call_id="c1",
+                    )
+                ]
+            ),
+            ModelRequest(
+                parts=[
+                    ToolReturnPart(
+                        tool_name="lookup",
+                        content={"status": "ok", "data": {"x": 1}},
+                        tool_call_id="c1",
+                    )
+                ]
+            ),
+        ],
+        model_settings=None,
+        model_request_parameters=ModelRequestParameters(
+            instruction_parts=[InstructionPart(content="abc", dynamic=False)],
+            function_tools=[
+                ToolDefinition(
+                    name="lookup",
+                    description="Check account",
+                    parameters_json_schema={
+                        "type": "object",
+                        "properties": {"k": {"type": "string"}},
+                    },
+                )
+            ],
+            output_object=OutputObjectDefinition(
+                name="out",
+                json_schema={"type": "object", "properties": {"a": {"type": "integer"}}},
+            ),
+        ),
+    )
+    base_only_msgs = estimate_request_tokens(
+        ModelRequestContext(
+            model=mixed_ctx.model,
+            messages=mixed_ctx.messages,
+            model_settings=None,
+            model_request_parameters=ModelRequestParameters(instruction_parts=[]),
+        )
+    )
+    assert estimate_request_tokens(mixed_ctx) > base_only_msgs + 10
+    zh_only = estimate_request_tokens(
+        ModelRequestContext(
+            model=mixed_ctx.model,
+            messages=[ModelRequest(parts=[UserPromptPart("投资账户")])],
+            model_settings=None,
+            model_request_parameters=ModelRequestParameters(instruction_parts=[]),
+        )
+    )
+    assert zh_only == 512 + 8 + 6
+    ascii_only = estimate_request_tokens(
+        ModelRequestContext(
+            model=mixed_ctx.model,
+            messages=[ModelRequest(parts=[UserPromptPart("abcd")])],
+            model_settings=None,
+            model_request_parameters=ModelRequestParameters(instruction_parts=[]),
+        )
+    )
+    assert ascii_only == 512 + 8 + 2
+
+
+def test_compaction_thresholds_trigger_on_window_soft_line_missing_window_and_turn_budget(
+    tmp_path,
+):
+    from pydantic_ai.usage import RequestUsage
+    from trading_max_api.agent.runtime import _SUMMARY_PREFIX, DEFAULT_CONTEXT_WINDOW
+
+    assert DEFAULT_CONTEXT_WINDOW == 32_768
+    seen: list[list] = []
+    window_override: list[int | None] = [200_000]
+    reported_input: list[int] = [500]
+    omit_usage = [False]
+
+    def large_tool(ctx: RunContext[SyntheticDeps], note: str) -> dict:
+        """Read synthetic large payload for threshold checks."""
+        return {
+            "status": "ok",
+            "data": {"note": note, "blob": "投资" * 16_000},
+            "evidence_id": "ev_thresh",
+        }
+
+    class ConfigurableModel(WrapperModel):
+        @property
+        def context_window(self) -> int | None:
+            return window_override[0]
+
+        @property
+        def profile(self):
+            base = super().profile
+            return (
+                {**base, "context_window": window_override[0]}
+                if window_override[0] is not None
+                else {k: v for k, v in base.items() if k != "context_window"}
+            )
+
+        @asynccontextmanager
+        async def request_stream(
+            self, messages, model_settings, model_request_parameters, run_context=None
+        ):
+            async with self.wrapped.request_stream(
+                messages, model_settings, model_request_parameters, run_context
+            ) as response_stream:
+                response_stream._usage = (
+                    RequestUsage(unmeasured_requests=1)
+                    if omit_usage[0]
+                    else RequestUsage(input_tokens=reported_input[0], output_tokens=20)
+                )
+                yield response_stream
+
+    async def stream(messages, info: AgentInfo):
+        seen.append(list(messages))
+        last = messages[-1]
+        if isinstance(last, ModelRequest) and any(
+            isinstance(p, ToolReturnPart) for p in last.parts
+        ):
+            yield "Done."
+            return
+        if "use-tool" in str(last.parts[0].content):
+            yield {
+                0: DeltaToolCall(name="large_tool", json_args='{"note":"n"}', tool_call_id="tc_t")
+            }
+            return
+        yield "Plain reply."
+
+    async def bound(tier) -> BoundModel:
+        assert tier == "complex"
+        return BoundModel(
+            ConfigurableModel(FunctionModel(stream_function=stream)),
+            run_settings(None),
+        )
+
+    app, service = make_app(tmp_path, stream, bind=bound)
+    service.agent = build_assistant_agent([FunctionToolset([Tool(large_tool)])])
+    client = TestClient(app)
+
+    for idx in range(3):
+        resp = client.post(
+            "/v1/assistant/chat",
+            json=user_turn("thresh-chat", f"u{idx}", f"Turn {idx} use-tool"),
+        )
+        assert resp.status_code == 200
+        assert any(c["type"] == "data-conversation-saved" for c in events(resp.text))
+
+    below_msg = seen[-1]
+    loaded_below = anyio.run(service.store.load, "thresh-chat")
+    assert loaded_below is not None
+    assert below_msg == trim_older_tool_results(loaded_below.messages[:-1])
+
+    window_override[0] = 60_000
+    assert (
+        client.post(
+            "/v1/assistant/chat",
+            json=user_turn("thresh-chat", "u2b", "Turn 2b plain"),
+        ).status_code
+        == 200
+    )
+    assert any(
+        isinstance(m, ModelRequest)
+        and any(
+            isinstance(p, UserPromptPart) and _SUMMARY_PREFIX in str(p.content) for p in m.parts
+        )
+        for m in seen[-1]
+    )
+
+    window_override[0] = None
+    assert (
+        client.post(
+            "/v1/assistant/chat",
+            json=user_turn("thresh-chat", "u3", "Turn 3 use-tool"),
+        ).status_code
+        == 200
+    )
+    missing_win_cont = seen[-1]
+    assert any(
+        isinstance(m, ModelRequest)
+        and any(
+            isinstance(p, UserPromptPart) and _SUMMARY_PREFIX in str(p.content) for p in m.parts
+        )
+        for m in missing_win_cont
+    )
+
+    window_override[0] = 1_000_000
+    with service.store._database.transaction(immediate=True) as conn:
+        row = conn.execute(
+            "SELECT record_json FROM assistant_conversations WHERE conversation_id = 'thresh-chat'"
+        ).fetchone()
+        rec = json.loads(row["record_json"])
+        rec["usage"]["input_tokens"] = 350_000
+        conn.execute(
+            "UPDATE assistant_conversations SET record_json = ? WHERE conversation_id = 'thresh-chat'",
+            (json.dumps(rec),),
+        )
+
+    reported_input[0] = 335_000
+    seen.clear()
+    resp_turn = client.post(
+        "/v1/assistant/chat",
+        json=user_turn("thresh-chat", "u4", "Turn 4 use-tool"),
+    )
+    assert resp_turn.status_code == 200
+    assert len(seen) == 2
+    first_req, second_req = seen
+    assert not any(
+        isinstance(m, ModelRequest)
+        and any(
+            isinstance(p, UserPromptPart) and _SUMMARY_PREFIX in str(p.content) for p in m.parts
+        )
+        for m in first_req
+    )
+    assert any(
+        isinstance(m, ModelRequest)
+        and any(
+            isinstance(p, UserPromptPart) and _SUMMARY_PREFIX in str(p.content) for p in m.parts
+        )
+        for m in second_req
+    )
+
+    omit_usage[0] = True
+    window_override[0] = 1_000_000
+    call_seq = [0]
+
+    def huge_tool(ctx: RunContext[SyntheticDeps]) -> dict:
+        """Read large payload to accumulate unreported turn estimates."""
+        return {"status": "ok", "data": {"blob": "投资" * 40_000}, "evidence_id": "ev_omit"}
+
+    async def multi_tool_stream(messages, info: AgentInfo):
+        seen.append(list(messages))
+        call_seq[0] += 1
+        if call_seq[0] <= 7:
+            yield {
+                0: DeltaToolCall(
+                    name="huge_tool", json_args="{}", tool_call_id=f"omit_{call_seq[0]}"
+                )
+            }
+            return
+        yield "Done unreported."
+
+    async def bound_omit(tier) -> BoundModel:
+        return BoundModel(
+            ConfigurableModel(FunctionModel(stream_function=multi_tool_stream)),
+            run_settings(None),
+        )
+
+    service.bind_model = bound_omit
+    service.agent = build_assistant_agent([FunctionToolset([Tool(huge_tool)])])
+    seen.clear()
+    omit_resp = client.post(
+        "/v1/assistant/chat",
+        json=user_turn("thresh-chat", "u5", "Trigger via unreported usage"),
+    )
+    assert omit_resp.status_code == 200
+    assert not any(
+        isinstance(m, ModelRequest)
+        and any(
+            isinstance(p, UserPromptPart) and _SUMMARY_PREFIX in str(p.content) for p in m.parts
+        )
+        for m in seen[0]
+    )
+    assert any(
+        isinstance(m, ModelRequest)
+        and any(
+            isinstance(p, UserPromptPart) and _SUMMARY_PREFIX in str(p.content) for p in m.parts
+        )
+        for m in seen[-1]
+    )

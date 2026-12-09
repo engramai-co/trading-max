@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic_ai.messages import ModelMessage, ModelRequest, RetryPromptPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+from pydantic_ai.profiles import ModelProfile
 
 
 @dataclass
@@ -134,8 +135,11 @@ def latest_retry_prompts(
 class ScriptedModel:
     """Deterministic FIFO script runner backed by Pydantic AI FunctionModel."""
 
-    def __init__(self, steps: Sequence[ScriptStep] = ()) -> None:
+    def __init__(
+        self, steps: Sequence[ScriptStep] = (), *, context_window: int | None = None
+    ) -> None:
         self._steps: deque[ScriptStep] = deque(steps)
+        self.context_window = context_window
         self.calls: list[RecordedModelCall] = []
         self.errors: list[BaseException] = []
 
@@ -202,7 +206,12 @@ class ScriptedModel:
                 self.errors.append(exc)
                 raise
 
-        return FunctionModel(stream_function=_stream)
+        profile = (
+            ModelProfile(context_window=self.context_window)
+            if self.context_window is not None
+            else None
+        )
+        return FunctionModel(stream_function=_stream, profile=profile)
 
 
 def text_reply(*chunks: str, gate: Gate | None = None, gate_after_index: int = 1) -> ScriptedModel:

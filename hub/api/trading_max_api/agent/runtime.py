@@ -7,10 +7,11 @@ allowed to do and how its failures are reported.
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Sequence
 from copy import copy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -34,7 +35,7 @@ from pydantic_ai.exceptions import (
     UnexpectedModelBehavior,
     UsageLimitExceeded,
 )
-from pydantic_ai.models import ModelRequestContext
+from pydantic_ai.models import Model, ModelRequestContext
 from pydantic_ai.providers.openai_codex import (
     CredentialsPersistenceError,
     CredentialsRefreshError,
@@ -54,7 +55,12 @@ MAX_OUTPUT_TOKENS = 8_192
 USAGE_LIMITS = UsageLimits(request_limit=None, total_tokens_limit=400_000)
 TOOL_TIMEOUT_SECONDS = 20.0
 RECENT_HISTORY_TURNS = 2
+DEFAULT_CONTEXT_WINDOW = 32_768
+TURN_SOFT_TOKENS = 340_000
+TURN_HARD_TOKENS = 400_000
+COMPACTION_SUMMARY_MAX_TOKENS = 2_048
 _TRIMMED_TOOL_PREFIX = "[earlier tool result omitted:"
+_SUMMARY_PREFIX = "[Earlier conversation summary (历史摘录):"
 
 
 class FirstModelEventTimedOut(TimeoutError):
@@ -161,6 +167,15 @@ def _summarize_tool_part(
     )
 
 
+def _turn_starts(messages: Sequence[_messages.ModelMessage]) -> list[int]:
+    return [
+        idx
+        for idx, msg in enumerate(messages)
+        if isinstance(msg, _messages.ModelRequest)
+        and any(isinstance(p, _messages.UserPromptPart) for p in msg.parts)
+    ]
+
+
 def trim_older_tool_results(
     messages: Sequence[_messages.ModelMessage], *, keep_recent_turns: int = RECENT_HISTORY_TURNS
 ) -> list[_messages.ModelMessage]:
@@ -168,12 +183,7 @@ def trim_older_tool_results(
 
     if keep_recent_turns < 0:
         return list(messages)
-    starts = [
-        idx
-        for idx, msg in enumerate(messages)
-        if isinstance(msg, _messages.ModelRequest)
-        and any(isinstance(p, _messages.UserPromptPart) for p in msg.parts)
-    ]
+    starts = _turn_starts(messages)
     if len(starts) <= keep_recent_turns:
         return list(messages)
     cutoff = len(messages) if keep_recent_turns == 0 else starts[-keep_recent_turns]
@@ -218,6 +228,141 @@ class TrimOlderToolResults(AbstractCapability[Any]):
         return replace(request_context, messages=trimmed) if changed else request_context
 
 
+def _compact_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def _estimate_text_tokens(text: str) -> int:
+    if not text:
+        return 0
+    total = len(text.encode("utf-8"))
+    if total == len(text):
+        return (total + 2) // 3
+    ascii_bytes = len(text.encode("ascii", "ignore"))
+    return (2 * ascii_bytes + 3 * (total - ascii_bytes) + 5) // 6
+
+
+def _part_visible_text(part: Any) -> str:
+    if isinstance(part, _messages.UserPromptPart):
+        return part.content if isinstance(part.content, str) else _compact_json(part.content)
+    if isinstance(part, (_messages.SystemPromptPart, _messages.TextPart, _messages.ThinkingPart)):
+        return part.content
+    if isinstance(part, _messages.ToolCallPart):
+        return f"{part.tool_name}{part.args_as_json_str()}"
+    if isinstance(part, _messages.ToolReturnPart):
+        return f"{part.tool_name}{part.model_response_str()}"
+    if isinstance(part, (_messages.RetryPromptPart, _messages.RetryFeedbackPart)):
+        return part.model_response()
+    return ""
+
+
+def _estimate_message_tokens(message: _messages.ModelMessage) -> int:
+    return 8 + sum(_estimate_text_tokens(_part_visible_text(part)) for part in message.parts)
+
+
+def estimate_request_tokens(request_context: ModelRequestContext) -> int:
+    params = request_context.model_request_parameters
+    if params.instruction_parts is not None:
+        instr_tokens = sum(_estimate_text_tokens(part.content) for part in params.instruction_parts)
+    else:
+        instr_tokens = sum(
+            _estimate_text_tokens(msg.instructions)
+            for msg in request_context.messages
+            if isinstance(msg, _messages.ModelRequest) and msg.instructions
+        )
+    schemas: list[Any] = [
+        {
+            "name": tool.name,
+            "description": tool.description,
+            "parameters": tool.parameters_json_schema,
+        }
+        for tool in (*params.declared_function_tools, *params.output_tools)
+    ]
+    if params.output_object is not None:
+        out = params.output_object
+        schemas.append(
+            {"name": out.name, "description": out.description, "schema": out.json_schema}
+        )
+    schema_tokens = _estimate_text_tokens(_compact_json(schemas)) if schemas else 0
+    if params.prompted_output_instructions:
+        schema_tokens += _estimate_text_tokens(params.prompted_output_instructions)
+    msg_tokens = sum(_estimate_message_tokens(msg) for msg in request_context.messages)
+    return 512 + instr_tokens + schema_tokens + msg_tokens
+
+
+def _model_context_window(model: Model) -> int:
+    window = getattr(model, "context_window", None)
+    return window if isinstance(window, int) and window > 0 else DEFAULT_CONTEXT_WINDOW
+
+
+@dataclass
+class CompactContext(AbstractCapability[Any]):
+    """Estimate outbound context size and fold earlier turns when a threshold is reached."""
+
+    keep_recent_turns: int = RECENT_HISTORY_TURNS
+    _unreported_tokens: int = field(default=0, init=False, repr=False)
+    _last_estimated_input: int = field(default=0, init=False, repr=False)
+
+    async def for_run(self, ctx: RunContext[Any]) -> CompactContext:
+        return replace(self)
+
+    def _turn_used(self, ctx: RunContext[Any]) -> int:
+        opening = getattr(ctx.usage_limits, "opening", None)
+        reported = ctx.usage.total_tokens - (opening.total_tokens if opening is not None else 0)
+        return max(0, reported) + self._unreported_tokens
+
+    def _should_compact(self, estimated: int, turn_used: int, window: int) -> bool:
+        return (estimated + MAX_OUTPUT_TOKENS) * 100 >= 85 * window or (
+            turn_used + estimated + MAX_OUTPUT_TOKENS
+        ) >= TURN_SOFT_TOKENS
+
+    async def prepare_model_request(
+        self, ctx: RunContext[Any], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        estimated = estimate_request_tokens(request_context)
+        window = _model_context_window(request_context.model)
+        turn_used = self._turn_used(ctx)
+        if self._should_compact(estimated, turn_used, window):
+            starts = _turn_starts(request_context.messages)
+            if len(starts) > self.keep_recent_turns:
+                cutoff = (
+                    len(request_context.messages)
+                    if self.keep_recent_turns == 0
+                    else starts[-self.keep_recent_turns]
+                )
+                summary_msg = _messages.ModelRequest(
+                    parts=[
+                        _messages.UserPromptPart(
+                            content=f"{_SUMMARY_PREFIX} earlier turns folded; re-call tools for exact figures]"
+                        )
+                    ]
+                )
+                projected = [
+                    *request_context.messages[: starts[0]],
+                    summary_msg,
+                    *request_context.messages[cutoff:],
+                ]
+                next_ctx = replace(request_context, messages=projected)
+                self._last_estimated_input = estimate_request_tokens(next_ctx)
+                return next_ctx
+        self._last_estimated_input = estimated
+        return request_context
+
+    async def after_model_request(
+        self,
+        ctx: RunContext[Any],
+        *,
+        request_context: ModelRequestContext,
+        response: _messages.ModelResponse,
+    ) -> _messages.ModelResponse:
+        usage = response.usage
+        if usage.unmeasured_requests > 0 or not usage.has_values():
+            missing_in = self._last_estimated_input if usage.input_tokens == 0 else 0
+            missing_out = _estimate_message_tokens(response) if usage.output_tokens == 0 else 0
+            self._unreported_tokens += missing_in + missing_out
+        return response
+
+
 def build_assistant_agent(toolsets: Sequence[AbstractToolset]) -> Agent:
     """One agent instance serves every run; the model and data are bound per run.
 
@@ -229,7 +374,7 @@ def build_assistant_agent(toolsets: Sequence[AbstractToolset]) -> Agent:
         output_type=[str, DeferredToolRequests],
         instructions=INSTRUCTIONS,
         toolsets=[RoleToolset(toolset) for toolset in toolsets],
-        capabilities=[TrimOlderToolResults()],
+        capabilities=[TrimOlderToolResults(), CompactContext()],
         retries=1,
         tool_timeout=TOOL_TIMEOUT_SECONDS,
         defer_model_check=True,
@@ -375,14 +520,20 @@ def error_code(error: BaseException) -> str:
 
 
 __all__ = [
+    "COMPACTION_SUMMARY_MAX_TOKENS",
+    "DEFAULT_CONTEXT_WINDOW",
     "INSTRUCTIONS",
     "MAX_OUTPUT_TOKENS",
     "RECENT_HISTORY_TURNS",
+    "TURN_HARD_TOKENS",
+    "TURN_SOFT_TOKENS",
     "USAGE_LIMITS",
+    "CompactContext",
     "FirstModelEventTimedOut",
     "TrimOlderToolResults",
     "build_assistant_agent",
     "error_code",
+    "estimate_request_tokens",
     "run_context",
     "run_settings",
     "trim_older_tool_results",
