@@ -402,9 +402,12 @@ def _build_summary_text(
                     cits.append(cit)
         if not has_tools and texts:
             turn_line += f" | A: {_single_line(' '.join(texts), 200)}"
-        if not _take(turn_line, 0 if blocks else _estimate_text_tokens(earlier_hdr) + 1):
-            break
-        blocks.append([turn_line, *(c for c in cits if _take(c))])
+        block: list[str] = []
+        for line in (turn_line, *cits):
+            if _take(line, 0 if blocks or block else _estimate_text_tokens(earlier_hdr) + 1):
+                block.append(line)
+        if block:
+            blocks.append(block)
 
     parts = [header]
     if blocks:

@@ -2028,6 +2028,46 @@ def test_compaction_summary_packs_recent_turns_first_and_keeps_citations_atomic(
     assert "ev_heavy_00" in heavy_summary
     assert "ev_heavy_14" not in heavy_summary
 
+    first_turn = [
+        ModelRequest(parts=[UserPromptPart(content="Overview")]),
+        ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name="portfolio_overview",
+                    args={"scope": "invest"},
+                    tool_call_id="tc_first",
+                )
+            ]
+        ),
+        ModelRequest(
+            parts=[
+                ToolReturnPart(
+                    tool_name="portfolio_overview",
+                    tool_call_id="tc_first",
+                    content={
+                        "status": "ok",
+                        "snapshot_id": "snap_first",
+                        "scope": "invest",
+                        "bound_arguments": {"scope": "invest"},
+                        "data": {"val": 1},
+                        "evidence_id": "ev_first",
+                    },
+                )
+            ]
+        ),
+        ModelResponse(parts=[TextPart(content="Done")]),
+    ]
+    long_concept_turn = [
+        ModelRequest(parts=[UserPromptPart(content="Explain diversification " + "in depth " * 60)]),
+        ModelResponse(parts=[TextPart(content="Diversification spreads risk " * 30)]),
+    ]
+    skipped_long = _build_summary_text(
+        [first_turn, long_concept_turn], allowed_scopes=frozenset({"invest"}), budget=140
+    )
+    assert _estimate_text_tokens(skipped_long) <= 140
+    assert "Explain diversification" not in skipped_long
+    assert "ev_first" in skipped_long
+
 
 def test_hard_cap_rejects_known_window_and_turn_budget_and_allows_unknown_window(
     tmp_path,
