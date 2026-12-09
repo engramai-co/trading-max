@@ -1061,3 +1061,47 @@ def test_final_consent_check_cleans_up_a_revoked_pending_write(desk, monkeypatch
     monkeypatch.setattr(state.valuation_drafts, "put", revoke)
     assert post(client, body)[-1]["code"] == "valuation-draft-settings-changed"
     assert not list(state.valuation_drafts.root.glob("*.json"))
+
+
+def test_draft_preparation_succeeds_when_only_assistant_slice_is_corrupted(desk, tmp_path):
+    from trading_max.infrastructure import SnapshotStore
+    from trading_max.research.assistant_projection import sync_assistant_slices, ticker_slice_key
+
+    client, state, _, _ = desk
+    (tmp_path / "watchlist.json").write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "ticker": "SYNM",
+                        "name": "Synthetic Mature",
+                        "exchange": "NYSE",
+                        "bloombergTicker": "SYNM US",
+                        "figi": "BBG000000001",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    snapshots = SnapshotStore(tmp_path, artifacts=state.store.immutable_artifacts)
+    latest = snapshots.latest(verify_artifacts=False)
+    refs = {ref.key: ref for ref in latest.manifest.artifacts}
+    sync_assistant_slices(state.store.immutable_artifacts, tmp_path, refs)
+    snapshots.publish(
+        scope="research",
+        source="corrupt-slice-draft",
+        artifacts=list(refs.values()),
+        created_at=latest.manifest.created_at,
+    )
+    slice_ref = next(
+        ref
+        for ref in state.store.latest_manifest().artifacts
+        if ref.key == ticker_slice_key("SYNM")
+    )
+    state.store.immutable_artifacts.path_for(slice_ref.sha256).write_text(
+        "{corrupt-synm-slice", encoding="utf-8"
+    )
+    _, body = inputs(client)
+    events = post(client, body)
+    assert events[-1]["phase"] == "complete", events

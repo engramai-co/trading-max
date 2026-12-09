@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from typing import Any, Literal, Protocol
 
+from trading_max.research.assistant_projection import load_slice, public_valuation_row
 from trading_max.research.estimate_history import EstimateObservation, EstimatePeriod
 from trading_max.research.facts import (
     FinancialPeriod,
@@ -115,6 +116,8 @@ def _read_row(
     binding: EvidenceBinding,
     key: str,
     parse_rows: Callable[[dict], list[dict]],
+    *,
+    slice_datasets: dict[str, dict[str, Any]] | None = None,
 ) -> _Row | None:
     ref = next((ref for ref in manifest.artifacts if ref.key == key), None)
     if ref is None:
@@ -124,10 +127,15 @@ def _read_row(
     generated = _instant(ref.generated_at)
     if generated is not None and generated > manifest.created_at:
         return None
-    try:
-        raw = reader.read_json(manifest.run_id, key)
-    except FileNotFoundError:
-        return None
+    if slice_datasets is not None:
+        raw = slice_datasets.get(key)
+        if raw is None:
+            return None
+    else:
+        try:
+            raw = reader.read_json(manifest.run_id, key)
+        except FileNotFoundError:
+            return None
     technical = raw.get("technical")
     if key == CURRENT_MARKET_KEY and not isinstance(technical, dict):
         return None
@@ -154,24 +162,7 @@ def _read_row(
     if row.get("listing") is not None and row["listing"] != binding.listing:
         raise EvidenceScopeError("source listing mismatch")
     if key == "research/valuation.json":
-        stored = row.get("assumptions") or {}
-        row = {
-            "currency": row.get("currency"),
-            "assumptions": {
-                "family": stored.get("family"),
-                "isAdr": stored.get("isAdr"),
-                "listing": stored.get("listing"),
-                "shareUnitVenue": stored.get("shareUnitVenue"),
-                **({"shareUnit": stored["shareUnit"]} if "shareUnit" in stored else {}),
-                "quotedSharesOutstanding": stored.get("quotedSharesOutstanding"),
-                "sharesOutstanding": stored.get("sharesOutstanding"),
-                "fxRate": stored.get("fxRate"),
-                "financialFactsVersion": stored.get("financialFactsVersion"),
-                "discountRateInputs": {
-                    "costEquity": (stored.get("discountRateInputs") or {}).get("costEquity"),
-                },
-            },
-        }
+        row = public_valuation_row(row)
     return _Row(row, observed, fingerprint(row), clock.get("state") == "stale")
 
 
@@ -446,17 +437,23 @@ def freeze_valuation_evidence(
     snapshots: SnapshotReader,
     estimate_reader: EstimateReader | None = None,
     selected_family: Family | None = None,
+    use_slices: bool = False,
 ) -> FrozenValuationEvidence:
     """Read only public artifacts for one exact listing and snapshot. No live fallback."""
     binding = EvidenceBinding.model_validate(binding.model_dump(mode="json"))
     manifest = snapshots.load_manifest(binding.snapshot_run_id)
     if manifest.run_id != binding.snapshot_run_id or manifest.created_at > binding.cutoff:
         raise EvidenceScopeError("snapshot does not match the binding or is newer than the cutoff")
+    slice_datasets = load_slice(snapshots, manifest, binding.ticker) if use_slices else None
     capture = _Capture(binding, manifest.created_at)
-    fundamental = _read_row(
-        snapshots, manifest, binding, "research/fundamentals.json", _fundamentals_rows
-    )
-    market = _read_row(snapshots, manifest, binding, CURRENT_MARKET_KEY, _market_rows_with_claims)
+
+    def read_row(key: str, parse_rows: Callable[[dict], list[dict]]) -> _Row | None:
+        return _read_row(
+            snapshots, manifest, binding, key, parse_rows, slice_datasets=slice_datasets
+        )
+
+    fundamental = read_row("research/fundamentals.json", _fundamentals_rows)
+    market = read_row(CURRENT_MARKET_KEY, _market_rows_with_claims)
     data = fundamental.data if fundamental else {}
     metrics = data.get("metrics") or {}
     venue = resolve_venue(
@@ -479,17 +476,13 @@ def freeze_valuation_evidence(
         if quote_type == "EQUITY"
         else "unknown"
     )
-    financials = _read_row(
-        snapshots, manifest, binding, "research/financials.json", _financials_rows
-    )
+    financials = read_row("research/financials.json", _financials_rows)
     raw = (financials.data.get("financials") or {}) if financials else {}
     facts = build_financial_facts(raw, metrics, period_evidence=raw.get("periodEvidence"))
     periods = {p.id: p for p in facts.periods}
     values = {(o.period_id, o.metric): o for o in facts.observations}
     report, quoted = _currency(facts.currency), _currency(quote.currency)
-    valuation = _read_row(
-        snapshots, manifest, binding, "research/valuation.json", _fundamentals_rows
-    )
+    valuation = read_row("research/valuation.json", _fundamentals_rows)
     stored = valuation.data.get("assumptions") or {} if valuation else {}
     valuation_currency = valuation.data.get("currency") if valuation else None
     aligned = quoted is not None and valuation_currency == quoted
@@ -634,7 +627,7 @@ def freeze_valuation_evidence(
         source="currency-identity" if identity_fx else "research-valuation",
         quality="derived",
     )
-    analyst = _read_row(snapshots, manifest, binding, "research/analyst.json", _analyst_rows)
+    analyst = read_row("research/analyst.json", _analyst_rows)
     _revenue_expectations(capture, analyst)
     _eps_expectations(capture, estimate_reader, manifest.created_at)
 

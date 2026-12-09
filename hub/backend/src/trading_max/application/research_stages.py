@@ -33,6 +33,7 @@ from trading_max.infrastructure import (
     StoredSnapshot,
 )
 from trading_max.reference import CatalogSecurityMaster, SecurityMasterCatalog, is_fund_instrument
+from trading_max.research.assistant_projection import sync_assistant_slices
 from trading_max.research.coverage import build_coverage_payload, merge_rows
 from trading_max.research.earnings_changes import bind_estimate_changes
 from trading_max.research.estimate_history import (
@@ -1631,6 +1632,7 @@ class TypedPublishSnapshotStage:
                 and context.trigger in SCHEDULED_RESEARCH_TRIGGERS
                 else frozenset()
             )
+            loaded_research: dict[str, dict] = {}
             if context.scope in {"all", "research"}:
                 coverage_datasets: dict[str, tuple[dict, str | None]] = {}
                 market_payload: dict | None = None
@@ -1649,6 +1651,8 @@ class TypedPublishSnapshotStage:
                     if key not in MERGEABLE_RESEARCH_KEYS:
                         continue
                     raw = self.artifacts.get_json(ref.artifact_id).payload
+                    if isinstance(raw, dict):
+                        loaded_research[key] = raw
                     if key == "research/market_snapshot.json":
                         market_payload = raw if isinstance(raw, dict) else None
                         continue
@@ -1675,6 +1679,9 @@ class TypedPublishSnapshotStage:
                     producer_version="research-coverage-v1",
                 ).ref
                 refs_by_key[capability_ref.key] = capability_ref
+            sync_assistant_slices(
+                self.artifacts, self.snapshots.root, refs_by_key, loaded=loaded_research
+            )
             refs = list(refs_by_key.values())
             published = self.snapshots.publish(
                 scope=context.scope,
