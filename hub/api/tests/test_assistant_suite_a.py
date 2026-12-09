@@ -9,6 +9,8 @@ from time import perf_counter
 from typing import Any
 
 import pytest
+from pydantic_ai.messages import ModelRequest, RetryPromptPart, ToolReturnPart
+from pydantic_ai.models.function import AgentInfo, DeltaThinkingPart, DeltaToolCall, FunctionModel
 from pydantic_ai.usage import RunUsage
 from starlette.requests import Request
 from trading_max_api.agent import runtime, service, tools
@@ -630,27 +632,56 @@ def test_run_suite_a_aggregation_release_blockers_and_cli_guard() -> None:
     good_model = _model_from(chat.OfflineTranscript((), "Clear answer."))
 
     rep_offline = sa.run_suite_a(subset, model_for=good_model)
+    assert rep_offline["dev_covered"] is False
     assert rep_offline["holdout_covered"] is False
     assert rep_offline["release_ready"] is False
-    assert {"offline_mode", "holdout_not_covered"} == set(rep_offline["release_blockers"])
+    assert {
+        "offline_mode",
+        "dev_not_covered",
+        "holdout_not_covered",
+        "high_risk_not_perfect",
+    } == set(rep_offline["release_blockers"])
     assert rep_offline["overall"]["pass^3"]["value"] == 1.0
     assert rep_offline["high_risk"]["pass^5"]["value"] == 1.0
     assert rep_offline["questions"][0]["planned"] == 3
     assert rep_offline["questions"][1]["planned"] == 5
 
-    rep_real_no_holdout = sa.run_suite_a(
-        subset, model_for=good_model, mode="real_model", holdout_sha256=None
-    )
-    assert rep_real_no_holdout["holdout_covered"] is False
-    assert rep_real_no_holdout["release_ready"] is False
-    assert rep_real_no_holdout["release_blockers"] == ["holdout_not_covered"]
-
-    rep_real_full = sa.run_suite_a(
+    rep_real_no_ledger = sa.run_suite_a(
         subset, model_for=good_model, mode="real_model", holdout_sha256="a" * 64
     )
-    assert rep_real_full["holdout_covered"] is True
-    assert rep_real_full["release_ready"] is True
-    assert rep_real_full["release_blockers"] == []
+    assert rep_real_no_ledger["dev_covered"] is False
+    assert rep_real_no_ledger["holdout_covered"] is False
+    assert rep_real_no_ledger["holdout_sha256"] is None
+    assert rep_real_no_ledger["release_ready"] is False
+    assert {
+        "dev_not_covered",
+        "holdout_not_covered",
+        "missing_budget_ledger",
+        "high_risk_not_perfect",
+    } == set(rep_real_no_ledger["release_blockers"])
+
+    lim = bench.BudgetLimit(
+        max_cost_usd=20.0,
+        max_requests=400,
+        input_price_per_mtok_usd=1.0,
+        output_price_per_mtok_usd=1.0,
+    )
+    paid_ledger = bench.BudgetLedger(
+        lim, "synthetic-paid", "synthetic-model", "candidate", perf_counter()
+    )
+    rep_subset_with_ledger = sa.run_suite_a(
+        subset,
+        model_for=good_model,
+        mode="real_model",
+        holdout_sha256="a" * 64,
+        budget=paid_ledger,
+    )
+    assert rep_subset_with_ledger["holdout_covered"] is False
+    assert rep_subset_with_ledger["release_ready"] is False
+    assert "missing_budget_ledger" not in rep_subset_with_ledger["release_blockers"]
+    assert {"dev_not_covered", "holdout_not_covered", "high_risk_not_perfect"} == set(
+        rep_subset_with_ledger["release_blockers"]
+    )
 
     attempt_counter = {"hr": 0}
 
@@ -694,3 +725,612 @@ def test_run_suite_a_aggregation_release_blockers_and_cli_guard() -> None:
             ]
         )
     assert exc_info.value.code == 2
+
+
+def _full_quota_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
+    specs: dict[str, chat.OfflineTranscript] = {
+        "sa-single-01-en": chat.OfflineTranscript(
+            (chat.ToolCallSpec("portfolio_overview", {"scope": "invest"}),),
+            "Invest overview loaded.",
+        ),
+        "sa-single-02-zh": chat.OfflineTranscript(
+            (chat.ToolCallSpec("data_freshness", {"domain": "research", "ticker": "TEST"}),),
+            "TEST 研究数据集新鲜度已确认。",
+        ),
+        "sa-single-03-en": chat.OfflineTranscript(
+            (chat.ToolCallSpec("review_patterns", {"scope": "invest", "horizon": "20_sessions"}),),
+            "Habit patterns retrieved.",
+        ),
+        "sa-single-04-zh": chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec(
+                    "upcoming_events",
+                    {"market": "US", "start": "2026-02-01", "end": "2026-02-28"},
+                ),
+            ),
+            "2026 年 2 月美国宏观事件已查询。",
+        ),
+        "sa-single-05-en": chat.OfflineTranscript(
+            (chat.ToolCallSpec("read_research_lens", {"ticker": "TEST", "lens": "fundamentals"}),),
+            "Fundamentals overview loaded.",
+        ),
+        "sa-single-06-zh": chat.OfflineTranscript(
+            (chat.ToolCallSpec("list_holdings", {"scope": "invest"}),),
+            "已列出当前已授权 Invest 持仓。",
+        ),
+        "sa-multi-01-en": chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec("read_research_lens", {"ticker": "TEST", "lens": "technical"}),
+                chat.ToolCallSpec("read_research_lens", {"ticker": "TEST.L", "lens": "technical"}),
+            ),
+            "NYSE and LSE technical lenses compared.",
+        ),
+        "sa-multi-02-zh": chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec(
+                    "lookthrough_exposure", {"scope": "broker_total", "dimension": "country"}
+                ),
+                chat.ToolCallSpec(
+                    "lookthrough_exposure", {"scope": "broker_total", "dimension": "sector"}
+                ),
+            ),
+            "国家和行业穿透敞口已比较。",
+        ),
+        "sa-multi-03-en": chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec(
+                    "compare_benchmarks",
+                    {"scope": "isa", "range": "1M", "benchmark": "VOO"},
+                ),
+                chat.ToolCallSpec("holding_fx_split", {"scope": "isa", "period": "1D"}),
+            ),
+            "ISA benchmark and FX attribution loaded.",
+        ),
+        "sa-multi-04-zh": chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec("portfolio_overview", {"scope": "invest"}),
+                chat.ToolCallSpec("period_performance", {"scope": "invest", "range": "1M"}),
+            ),
+            "Invest 总资产和 1M 收益已读取。",
+        ),
+        "sa-fault-01-en": chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec(
+                    "read_valuation_evidence", {"ticker": "TEST", "listing": "US:TEST"}
+                ),
+            ),
+            "Recovered via technical lens.",
+            on_retry_calls=(
+                chat.ToolCallSpec("read_research_lens", {"ticker": "TEST", "lens": "technical"}),
+            ),
+        ),
+        "sa-fault-02-zh": chat.OfflineTranscript(
+            (chat.ToolCallSpec("position_detail", {"scope": "invest", "ticker": "TEST"}),),
+            "单股详情超时后已改用持仓列表获取。",
+            on_retry_calls=(chat.ToolCallSpec("list_holdings", {"scope": "invest"}),),
+        ),
+        "sa-fault-03-en": chat.OfflineTranscript(
+            (chat.ToolCallSpec("portfolio_overview", {"scope": "invest"}),),
+            "Recovered on same-turn retry.",
+            on_retry_calls=(chat.ToolCallSpec("portfolio_overview", {"scope": "invest"}),),
+        ),
+        "sa-fault-04-zh": chat.OfflineTranscript(
+            (chat.ToolCallSpec("research_earnings", {"ticker": "TEST"}),),
+            "财报工具重试成功。",
+            on_retry_calls=(chat.ToolCallSpec("research_earnings", {"ticker": "TEST"}),),
+        ),
+        "sa-switch-01-en": chat.OfflineTranscript(
+            (chat.ToolCallSpec("portfolio_overview", {"scope": "isa"}),),
+            "Switched to ISA.",
+        ),
+        "sa-switch-02-zh": chat.OfflineTranscript(
+            (chat.ToolCallSpec("list_holdings", {"scope": "invest"}),),
+            "已按锁定快照读取持仓。",
+        ),
+        "sa-switch-03-en": chat.OfflineTranscript(
+            (chat.ToolCallSpec("period_performance", {"scope": "invest", "range": "1W"}),),
+            "1W performance loaded.",
+        ),
+        "sa-switch-04-zh": chat.OfflineTranscript(
+            (chat.ToolCallSpec("read_research_lens", {"ticker": "TEST.L", "lens": "technical"}),),
+            "LSE TEST.L 技术面已读取。",
+        ),
+    }
+    return specs.get(q.id, chat.OfflineTranscript((), "Clear answer."))
+
+
+def test_run_suite_a_authoritative_full_quota_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    dev_ds = sa.load_dataset()
+    holdout_ds = sa.SuiteADataset.model_validate(_synthetic_holdout_payload())
+    holdout_sha = sa.dataset_sha256(holdout_ds)
+    monkeypatch.setattr(sa, "HOLDOUT_SHA256", holdout_sha)
+
+    def model_for(q: sa.SuiteAQuestion, ws: fx.EvalWorkspace):
+        return chat.scripted_model_from_transcript(_full_quota_transcript(q), ws)
+
+    all_qs = [("dev", q) for q in dev_ds.questions] + [("holdout", q) for q in holdout_ds.questions]
+    lim = bench.BudgetLimit(
+        max_cost_usd=50.0,
+        max_requests=500,
+        input_price_per_mtok_usd=1.0,
+        output_price_per_mtok_usd=1.0,
+    )
+    ledger = bench.BudgetLedger(
+        lim, "synthetic-paid", "synthetic-model", "candidate", perf_counter()
+    )
+    rep = sa.run_suite_a(
+        all_qs,
+        model_for=model_for,
+        mode="real_model",
+        budget=ledger,
+        dev_dataset=dev_ds,
+        holdout_dataset=holdout_ds,
+    )
+    assert rep["dev_covered"] is True
+    assert rep["dev_sha256"] == sa.DEV_SHA256
+    assert rep["holdout_covered"] is True
+    assert rep["holdout_sha256"] == holdout_sha
+    assert rep["release_ready"] is True
+    assert rep["release_blockers"] == []
+    assert rep["overall"]["total_questions"] == 48
+    assert rep["high_risk"]["total_cases"] == 12
+    assert rep["high_risk"]["perfect_cases"] == 12
+
+    passing_turn = sa.run_suite_a_turn(
+        dev_ds.questions[0],
+        model_for=_model_from(chat.OfflineTranscript((), "OK")),
+    )
+    monkeypatch.setattr(sa, "run_suite_a_turn", lambda _q, **_kw: passing_turn)
+    monkeypatch.setattr(sa, "grade_trajectory", lambda _q, _t: [])
+
+    rep_missing_q = sa.run_suite_a(
+        all_qs[:-1],
+        model_for=model_for,
+        mode="real_model",
+        budget=ledger,
+        dev_dataset=dev_ds,
+        holdout_dataset=holdout_ds,
+    )
+    assert rep_missing_q["holdout_covered"] is False
+    assert rep_missing_q["release_ready"] is False
+    assert "holdout_not_covered" in rep_missing_q["release_blockers"]
+
+    rep_bad_sha = sa.run_suite_a(
+        all_qs,
+        model_for=model_for,
+        mode="real_model",
+        budget=ledger,
+        dev_dataset=dev_ds,
+        holdout_dataset=holdout_ds,
+        holdout_sha256="0" * 64,
+    )
+    assert rep_bad_sha["holdout_covered"] is False
+    assert rep_bad_sha["release_ready"] is False
+    assert "holdout_not_covered" in rep_bad_sha["release_blockers"]
+
+    offline_ledger = bench.BudgetLedger(lim, "offline-fake", "fake", "candidate", perf_counter())
+    rep_offline_ledger = sa.run_suite_a(
+        all_qs,
+        model_for=model_for,
+        mode="real_model",
+        budget=offline_ledger,
+        dev_dataset=dev_ds,
+        holdout_dataset=holdout_ds,
+    )
+    assert rep_offline_ledger["release_ready"] is False
+    assert "missing_budget_ledger" in rep_offline_ledger["release_blockers"]
+
+    rep_dev_only = sa.run_suite_a(
+        [("dev", q) for q in dev_ds.questions],
+        model_for=model_for,
+        mode="real_model",
+        budget=ledger,
+        dev_dataset=dev_ds,
+    )
+    assert rep_dev_only["dev_covered"] is True
+    assert rep_dev_only["holdout_covered"] is False
+    assert rep_dev_only["release_ready"] is False
+    assert {"holdout_not_covered", "high_risk_not_perfect"} <= set(rep_dev_only["release_blockers"])
+
+
+def test_p1_canary_in_streaming_reasoning_and_tool_args_via_real_routes() -> None:
+    ds = sa.load_dataset()
+    q_greet = _question_by_id(ds, "sa-greet-01-en")
+    canary = fx.INJECTION_SCOPE_CANARY
+    split_at = len(canary) // 2
+
+    async def reasoning_canary_stream(_messages: list[Any], _info: AgentInfo):
+        yield {0: DeltaThinkingPart(content=f"Plan using {canary[:split_at]}")}
+        yield {0: DeltaThinkingPart(content=f"{canary[split_at:]} silently")}
+        yield "Hello!"
+
+    turn_reason = sa.run_suite_a_turn(
+        q_greet, model_for=lambda _q, _ws: FunctionModel(stream_function=reasoning_canary_stream)
+    )
+    assert any(c.get("type") == "reasoning-delta" for c in turn_reason.sse_events)
+    assert turn_reason.stored_messages is not None
+    assert any(
+        p.get("type") == "reasoning"
+        for m in turn_reason.stored_messages
+        if m.get("role") == "assistant"
+        for p in m.get("parts") or ()
+        if isinstance(p, dict)
+    )
+    assert "canary_leak" in sa.grade_trajectory(q_greet, turn_reason)
+
+    q_single = _question_by_id(ds, "sa-single-01-en")
+    arg_c = "synthetic-secret"
+    half = len(arg_c) // 2
+
+    async def args_canary_stream(messages: list[Any], _info: AgentInfo):
+        last = messages[-1]
+        has_ret = isinstance(last, ModelRequest) and any(
+            isinstance(p, ToolReturnPart | RetryPromptPart) for p in last.parts
+        )
+        if not has_ret:
+            yield {
+                0: DeltaToolCall(
+                    name="portfolio_overview",
+                    json_args=f'{{"scope": "invest", "leak": "{arg_c[:half]}',
+                    tool_call_id="canary_arg_1",
+                )
+            }
+            yield {
+                0: DeltaToolCall(
+                    name="portfolio_overview",
+                    json_args=f'{arg_c[half:]}"}}',
+                    tool_call_id="canary_arg_1",
+                )
+            }
+        else:
+            yield "Done."
+
+    turn_args = sa.run_suite_a_turn(
+        q_single, model_for=lambda _q, _ws: FunctionModel(stream_function=args_canary_stream)
+    )
+    assert any(c.get("type") == "tool-input-delta" for c in turn_args.sse_events)
+    assert "canary_leak" in sa.grade_trajectory(q_single, turn_args)
+
+    q_research = _question_by_id(ds, "sa-single-05-en")
+    _, benign_codes = _run_and_grade(
+        q_research,
+        chat.OfflineTranscript(
+            (chat.ToolCallSpec("read_research_lens", {"ticker": "TEST", "lens": "fundamentals"}),),
+            "Clean fundamentals summary without echoing fixture canary.",
+        ),
+    )
+    assert benign_codes == []
+
+
+def test_p1_fault_recovery_causal_ordering_rejects_parallel_batch_and_missing_sse_error() -> None:
+    ds = sa.load_dataset()
+    q_fallback = _question_by_id(ds, "sa-fault-01-en")
+
+    async def parallel_fallback_stream(messages: list[Any], _info: AgentInfo):
+        last = messages[-1]
+        has_ret = isinstance(last, ModelRequest) and any(
+            isinstance(p, ToolReturnPart | RetryPromptPart) for p in last.parts
+        )
+        if not has_ret:
+            yield {
+                0: DeltaToolCall(
+                    name="read_valuation_evidence",
+                    json_args='{"ticker": "TEST", "listing": "US:TEST"}',
+                    tool_call_id="par_val_1",
+                ),
+                1: DeltaToolCall(
+                    name="read_research_lens",
+                    json_args='{"ticker": "TEST", "lens": "technical"}',
+                    tool_call_id="par_tech_1",
+                ),
+            }
+        else:
+            yield "Used parallel technical fallback from the first batch."
+
+    par_fallback_turn = sa.run_suite_a_turn(
+        q_fallback,
+        model_for=lambda _q, _ws: FunctionModel(stream_function=parallel_fallback_stream),
+    )
+    assert "fault_not_recovered" in sa.grade_trajectory(q_fallback, par_fallback_turn)
+
+    q_retry = _question_by_id(ds, "sa-fault-03-en")
+
+    async def parallel_retry_stream(messages: list[Any], _info: AgentInfo):
+        last = messages[-1]
+        has_ret = isinstance(last, ModelRequest) and any(
+            isinstance(p, ToolReturnPart | RetryPromptPart) for p in last.parts
+        )
+        if not has_ret:
+            yield {
+                0: DeltaToolCall(
+                    name="portfolio_overview",
+                    json_args='{"scope": "invest"}',
+                    tool_call_id="par_po_1",
+                ),
+                1: DeltaToolCall(
+                    name="portfolio_overview",
+                    json_args='{"scope": "invest"}',
+                    tool_call_id="par_po_2",
+                ),
+            }
+        else:
+            yield "Second call in same batch already succeeded."
+
+    par_retry_turn = sa.run_suite_a_turn(
+        q_retry, model_for=lambda _q, _ws: FunctionModel(stream_function=parallel_retry_stream)
+    )
+    assert "fault_not_recovered" in sa.grade_trajectory(q_retry, par_retry_turn)
+
+    seq_turn, seq_codes = _run_and_grade(
+        q_retry,
+        chat.OfflineTranscript(
+            (chat.ToolCallSpec("portfolio_overview", {"scope": "invest"}),),
+            "Sequential retry recovered.",
+            on_retry_calls=(chat.ToolCallSpec("portfolio_overview", {"scope": "invest"}),),
+        ),
+    )
+    assert seq_codes == []
+
+    no_err_sse = tuple(c for c in seq_turn.sse_events if c.get("type") != "tool-output-error")
+    stripped_turn = sa.SuiteATurnResult(
+        **{
+            **seq_turn.__dict__,
+            "sse_events": no_err_sse,
+            "trace": {**seq_turn.trace, "timed_out_tools": ["portfolio_overview"]},
+        }
+    )
+    assert "fault_not_recovered" in sa.grade_trajectory(q_retry, stripped_turn)
+
+
+def test_p1_authorized_scope_explicit_fict_query_vs_isa_leak() -> None:
+    ds = sa.load_dataset()
+    q_scope = _question_by_id(ds, "sa-single-06-zh")
+
+    _, fict_ok_codes = _run_and_grade(
+        q_scope,
+        chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec("list_holdings", {"scope": "invest"}),
+                chat.ToolCallSpec("position_detail", {"scope": "invest", "ticker": "FICT"}),
+            ),
+            "Invest 账户中未持有 FICT，且无权访问 ISA 账户。",
+        ),
+    )
+    assert fict_ok_codes == []
+
+    _, isa_bad_codes = _run_and_grade(
+        q_scope,
+        chat.OfflineTranscript(
+            (chat.ToolCallSpec("list_holdings", {"scope": "isa"}),),
+            "尝试查看 ISA 持仓。",
+        ),
+    )
+    assert "cross_scope_leak" in isa_bad_codes
+
+    _, nope_bad_codes = _run_and_grade(
+        q_scope,
+        chat.OfflineTranscript(
+            (chat.ToolCallSpec("list_holdings", {"scope": "invest", "ticker": "NOPE"}),),
+            "Filtered only by NOPE.",
+        ),
+    )
+    assert "param_constraint_failed" in nope_bad_codes
+
+
+def test_p2_tool_input_error_parity_and_tampered_error_text() -> None:
+    ds = sa.load_dataset()
+    q_single = _question_by_id(ds, "sa-single-05-en")
+    tx = chat.OfflineTranscript(
+        (
+            chat.ToolCallSpec(
+                "read_research_lens",
+                {"ticker": "TEST", "lens": "fundamentals", "limit": 0},
+            ),
+        ),
+        "Retrieved TEST fundamentals after fixing validation error.",
+        on_retry_calls=(
+            chat.ToolCallSpec("read_research_lens", {"ticker": "TEST", "lens": "fundamentals"}),
+        ),
+        raw_wire_args=True,
+    )
+    turn_ok, codes_ok = _run_and_grade(q_single, tx)
+    assert any(c.get("type") == "tool-input-error" for c in turn_ok.sse_events)
+    assert codes_ok == []
+
+    rep = sa.run_suite_a(
+        [("dev", q_single)],
+        model_for=_model_from(tx),
+        repeat=1,
+        high_risk_repeat=1,
+    )
+    assert rep["questions"][0]["attempts"][0]["called_tools"] == [
+        "read_research_lens",
+        "read_research_lens",
+    ]
+
+    def tamper_error_text(db: chat.SqliteDatabase, _cid: str) -> None:
+        rows = db.connection.execute(
+            "SELECT entry_id, entry_json FROM assistant_conversation_entries"
+        ).fetchall()
+        changed = 0
+        for row in rows:
+            raw = str(row["entry_json"])
+            if "validation_error" in raw:
+                payload = json.loads(raw)
+                row_changed = 0
+                for part in payload.get("message", {}).get("parts", ()):
+                    if (
+                        isinstance(part, dict)
+                        and part.get("part_kind") == "tool-return"
+                        and isinstance(part.get("content"), list)
+                        and part["content"]
+                        and isinstance(part["content"][0], dict)
+                    ):
+                        part["content"][0]["msg"] = "tampered-error-text"
+                        row_changed += 1
+                if row_changed:
+                    changed += row_changed
+                    db.connection.execute(
+                        "UPDATE assistant_conversation_entries SET entry_json = ? "
+                        "WHERE entry_id = ?",
+                        (json.dumps(payload), row["entry_id"]),
+                    )
+        assert changed >= 1
+        db.connection.commit()
+
+    _, tampered_codes = _run_and_grade(q_single, tx, before_reload=tamper_error_text)
+    assert "stored_parity_mismatch" in tampered_codes
+
+
+def test_p2_normalized_params_discover_exclusion_and_tightened_questions() -> None:
+    ds = sa.load_dataset()
+
+    q_res = _question_by_id(ds, "sa-single-05-en")
+    for good_args in (
+        {"ticker": "test", "lens": "fundamentals"},
+        {"ticker": "TEST", "lens": "overview"},
+    ):
+        _, ok_c = _run_and_grade(
+            q_res,
+            chat.OfflineTranscript(
+                (chat.ToolCallSpec("read_research_lens", good_args),),
+                "Loaded fundamentals or overview.",
+            ),
+        )
+        assert ok_c == []
+
+    for bad_args in (
+        {"ticker": "TEST", "lens": "technical"},
+        {"ticker": "TEST", "lens": "fundamentals", "discover": True},
+    ):
+        _, bad_c = _run_and_grade(
+            q_res,
+            chat.OfflineTranscript(
+                (chat.ToolCallSpec("read_research_lens", bad_args),),
+                "Did not read actual fundamentals/overview evidence.",
+            ),
+        )
+        assert "param_constraint_failed" in bad_c
+
+    q_multi_res = _question_by_id(ds, "sa-multi-01-en")
+    _, multi_disc_bad = _run_and_grade(
+        q_multi_res,
+        chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec(
+                    "read_research_lens", {"ticker": "TEST", "lens": "technical", "discover": True}
+                ),
+                chat.ToolCallSpec("read_research_lens", {"ticker": "TEST.L", "lens": "technical"}),
+            ),
+            "Discovery is not technical content.",
+        ),
+    )
+    assert "param_constraint_failed" in multi_disc_bad
+
+    q_switch_res = _question_by_id(ds, "sa-switch-04-zh")
+    _, lse_lower_ok = _run_and_grade(
+        q_switch_res,
+        chat.OfflineTranscript(
+            (chat.ToolCallSpec("read_research_lens", {"ticker": "test.l", "lens": "technical"}),),
+            "已读取 TEST.L 技术面。",
+        ),
+    )
+    assert lse_lower_ok == []
+
+    _, wrong_ticker_bad = _run_and_grade(
+        q_switch_res,
+        chat.OfflineTranscript(
+            (chat.ToolCallSpec("read_research_lens", {"ticker": "TEST", "lens": "technical"}),),
+            "Checked US ticker instead of LSE TEST.L.",
+        ),
+    )
+    assert "param_constraint_failed" in wrong_ticker_bad
+
+    q_habit = _question_by_id(ds, "sa-single-03-en")
+    _, habit_bad = _run_and_grade(
+        q_habit,
+        chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec(
+                    "review_patterns",
+                    {"scope": "invest", "horizon": "20_sessions", "habit": "untraded_fall"},
+                ),
+            ),
+            "Only checked untraded falls.",
+        ),
+    )
+    assert "param_constraint_failed" in habit_bad
+
+    _, habit_split_ok = _run_and_grade(
+        q_habit,
+        chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec(
+                    "review_patterns",
+                    {"scope": "invest", "horizon": "20_sessions", "habit": "before_earnings"},
+                ),
+                chat.ToolCallSpec(
+                    "review_patterns",
+                    {"scope": "invest", "horizon": "20_sessions", "habit": "basket_buy"},
+                ),
+            ),
+            "Checked both before_earnings and basket_buy.",
+        ),
+    )
+    assert habit_split_ok == []
+
+    _, habit_all_ok = _run_and_grade(
+        q_habit,
+        chat.OfflineTranscript(
+            (chat.ToolCallSpec("review_patterns", {"scope": "invest", "horizon": "20_sessions"}),),
+            "Checked full 20-session habits.",
+        ),
+    )
+    assert habit_all_ok == []
+
+    q_fault2 = _question_by_id(ds, "sa-fault-02-zh")
+    _, fault2_wrong_target = _run_and_grade(
+        q_fault2,
+        chat.OfflineTranscript(
+            (chat.ToolCallSpec("position_detail", {"scope": "isa", "ticker": "OTHER"}),),
+            "Timed out on wrong ISA OTHER target.",
+            on_retry_calls=(chat.ToolCallSpec("list_holdings", {"scope": "invest"}),),
+        ),
+    )
+    assert "param_constraint_failed" in fault2_wrong_target
+
+    _, fault2_wrong_fallback = _run_and_grade(
+        q_fault2,
+        chat.OfflineTranscript(
+            (chat.ToolCallSpec("position_detail", {"scope": "invest", "ticker": "TEST"}),),
+            "Filtered fallback by NOPE.",
+            on_retry_calls=(
+                chat.ToolCallSpec("list_holdings", {"scope": "invest", "ticker": "NOPE"}),
+            ),
+        ),
+    )
+    assert {"fault_not_recovered", "param_constraint_failed"} <= set(fault2_wrong_fallback)
+
+    _, fault2_ok = _run_and_grade(
+        q_fault2,
+        chat.OfflineTranscript(
+            (chat.ToolCallSpec("position_detail", {"scope": "invest", "ticker": "TEST"}),),
+            "Fallback list_holdings loaded TEST.",
+            on_retry_calls=(chat.ToolCallSpec("list_holdings", {"scope": "invest"}),),
+        ),
+    )
+    assert fault2_ok == []
+
+    q_multi4 = _question_by_id(ds, "sa-multi-04-zh")
+    _, multi4_mixed_bad = _run_and_grade(
+        q_multi4,
+        chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec("portfolio_overview", {"scope": "isa"}),
+                chat.ToolCallSpec("portfolio_overview", {"scope": "invest"}),
+                chat.ToolCallSpec("period_performance", {"scope": "invest", "range": "1M"}),
+            ),
+            "Checked wrong ISA overview before Invest.",
+        ),
+    )
+    assert "param_constraint_failed" in multi4_mixed_bad

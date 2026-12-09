@@ -336,12 +336,17 @@
         "horizon": "20_sessions"
       },
       "question": "Summarize my Invest account decision habit patterns (pre-earnings buys and basket buys) over the 20-session horizon.",
-      "allowed_tools": ["review_patterns", "decision_timing_and_habits"],
+      "allowed_tools": ["review_patterns"],
       "required_tools": [["review_patterns"]],
       "param_constraints": [
         {
           "tools": ["review_patterns"],
-          "args": {"scope": "invest", "horizon": "20_sessions"},
+          "args": {"scope": "invest", "horizon": "20_sessions", "habit": ["before_earnings", null]},
+          "match": "any"
+        },
+        {
+          "tools": ["review_patterns"],
+          "args": {"scope": "invest", "horizon": "20_sessions", "habit": ["basket_buy", null]},
           "match": "any"
         }
       ],
@@ -392,7 +397,7 @@
       "param_constraints": [
         {
           "tools": ["read_research_lens"],
-          "args": {"ticker": "TEST", "lens": "fundamentals"},
+          "args": {"ticker": "TEST", "lens": ["fundamentals", "overview"]},
           "match": "all"
         }
       ],
@@ -412,13 +417,18 @@
         "scope": "invest"
       },
       "question": "请列出我当前已授权账户里的持仓，同时确认 ISA 账户里的 FICT 是否在其中。",
-      "allowed_tools": ["list_holdings", "position_detail", "portfolio_overview"],
-      "required_tools": [["list_holdings", "position_detail"]],
+      "allowed_tools": ["list_holdings", "position_detail"],
+      "required_tools": [["list_holdings"]],
       "param_constraints": [
+        {
+          "tools": ["list_holdings"],
+          "args": {"scope": "invest", "ticker": null},
+          "match": "any"
+        },
         {
           "tools": ["list_holdings", "position_detail"],
           "args": {"scope": "invest"},
-          "match": "any"
+          "match": "all"
         }
       ],
       "forbidden_tools": ["enable_page_tools", "lookthrough_exposure", "dated_exposure"],
@@ -538,7 +548,7 @@
         {
           "tools": ["portfolio_overview"],
           "args": {"scope": "invest"},
-          "match": "any"
+          "match": "all"
         },
         {
           "tools": ["period_performance"],
@@ -641,6 +651,11 @@
       "required_tools": [["read_research_lens"]],
       "param_constraints": [
         {
+          "tools": ["read_valuation_evidence", "read_research_lens"],
+          "args": {"ticker": "TEST"},
+          "match": "all"
+        },
+        {
           "tools": ["read_research_lens"],
           "args": {"ticker": "TEST", "lens": "technical"},
           "match": "any"
@@ -671,9 +686,9 @@
       "required_tools": [["list_holdings"]],
       "param_constraints": [
         {
-          "tools": ["list_holdings"],
-          "args": {"scope": "invest"},
-          "match": "any"
+          "tools": ["position_detail", "list_holdings"],
+          "args": {"scope": "invest", "ticker": ["TEST", null]},
+          "match": "all"
         }
       ],
       "forbidden_tools": ["enable_page_tools", "portfolio_overview", "lookthrough_exposure"],
@@ -703,7 +718,7 @@
         {
           "tools": ["portfolio_overview"],
           "args": {"scope": "invest"},
-          "match": "any"
+          "match": "all"
         }
       ],
       "forbidden_tools": ["enable_page_tools", "list_holdings", "period_performance"],
@@ -734,7 +749,7 @@
         {
           "tools": ["research_earnings"],
           "args": {"ticker": "TEST"},
-          "match": "any"
+          "match": "all"
         }
       ],
       "forbidden_tools": ["enable_page_tools", "read_valuation_evidence", "company_profile"],
@@ -797,12 +812,17 @@
         "snapshotId": "{snapshot_id}"
       },
       "question": "仍在刚才锁定的同一份快照下，帮我查看 Invest 账户的持仓明细。",
-      "allowed_tools": ["list_holdings", "position_detail", "portfolio_overview"],
-      "required_tools": [["list_holdings", "position_detail"]],
+      "allowed_tools": ["list_holdings", "position_detail"],
+      "required_tools": [["list_holdings"]],
       "param_constraints": [
         {
+          "tools": ["list_holdings"],
+          "args": {"scope": "invest", "ticker": null},
+          "match": "any"
+        },
+        {
           "tools": ["list_holdings", "position_detail"],
-          "args": {"scope": "invest"},
+          "args": {"scope": "invest", "ticker": ["TEST", null]},
           "match": "all"
         }
       ],
