@@ -674,7 +674,7 @@ def test_newly_written_sqlite_json_matches_2_68_contract_for_approval_and_tool_c
             "retryable": True,
             "next_action": "correct_arguments",
             "missing": ["text"],
-            "unsupported": ["wrong"],
+            "unsupported": ["unknown_field"],
         },
         separators=(",", ":"),
     )
@@ -884,7 +884,7 @@ def test_sse_tool_continuation_and_retry_match_2_68_baseline(tmp_path):
             "retryable": True,
             "next_action": "correct_arguments",
             "missing": ["text"],
-            "unsupported": ["wrong"],
+            "unsupported": ["unknown_field"],
         },
         separators=(",", ":"),
     )

@@ -10,14 +10,14 @@ from datetime import UTC, datetime
 from functools import partial, update_wrapper
 from hashlib import sha256
 from math import isfinite
-from typing import Annotated, Any, Literal, NoReturn, cast, get_type_hints
+from typing import Annotated, Any, Literal, NoReturn, cast, get_args, get_type_hints
 
 import anyio
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from pydantic_ai import ModelRetry, RunContext, ToolFailed
 from pydantic_ai._utils import abandon_threads_on_cancel
 from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.messages import ToolCallPart
+from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import FunctionToolset, WrapperToolset
 from pydantic_ai.toolsets.function import FunctionToolsetTool
@@ -642,19 +642,35 @@ class ToolArgumentValidationCapability(AbstractCapability[Any]):
         args: Any,
         error: ValidationError | ModelRetry,
     ) -> dict[str, Any]:
-        del call, args
         if isinstance(error, ModelRetry):
             _rethrow_retry(error, ctx, wrap_plain=True)
         errors = error.errors(include_url=False, include_context=False)
-        buckets: dict[str, list[str]] = {"missing": [], "extra_forbidden": [], "invalid": []}
-        for item in errors:
-            loc = ".".join(str(p) for p in item.get("loc", ())) or "arguments"
-            bucket = buckets.get(item.get("type", ""), buckets["invalid"])
-            if loc not in bucket:
-                bucket.append(loc)
-        json_invalid = any(item.get("type") == "json_invalid" for item in errors)
-        exhausted = ctx.retry >= ctx.max_retries
         props = tool_def.parameters_json_schema.get("properties", {})
+        buckets: dict[str, list[str]] = {"missing": [], "extra_forbidden": [], "invalid": []}
+        message: str | None = None
+        for item in errors:
+            err_type = item.get("type", "")
+            if err_type == "calendar_window_bounds":
+                message = "Choose an ordered window of at most 366 calendar days."
+                names: tuple[str, ...] = ("start", "end")
+                bucket = buckets["invalid"]
+            elif err_type == "extra_forbidden":
+                names = ("unknown_field",)
+                bucket = buckets["extra_forbidden"]
+            else:
+                loc = item.get("loc", ())
+                names = (str(loc[0]) if loc else "",)
+                bucket = buckets.get(err_type, buckets["invalid"])
+            for name in names:
+                label = name if err_type == "extra_forbidden" or name in props else "arguments"
+                if label not in bucket:
+                    bucket.append(label)
+        json_invalid = any(item.get("type") == "json_invalid" for item in errors)
+        last = ctx.messages[-1] if ctx.messages else None
+        truncated = isinstance(last, ModelResponse) and (
+            last.state == "incomplete" or last.finish_reason == "length"
+        )
+        exhausted = ctx.retry >= ctx.max_retries
         allowed = None if exhausted else _allowed_values(props, buckets["invalid"])
         action: NextAction = "continue_without" if exhausted else "correct_arguments"
         payload = _retry_json(
@@ -665,9 +681,11 @@ class ToolArgumentValidationCapability(AbstractCapability[Any]):
             invalid=buckets["invalid"],
             unsupported=buckets["extra_forbidden"],
             allowed=allowed,
+            message=message,
         )
-        exc = ToolFailed(payload) if exhausted and not json_invalid else ModelRetry(payload)
-        raise exc from None
+        if exhausted and not (json_invalid and truncated):
+            raise ToolFailed(payload) from None
+        raise ModelRetry(payload) from None
 
 
 def _bound_string(value: Any) -> str | None:
@@ -1157,8 +1175,11 @@ class _Read:
 
     def account_codes(self, requested: AccountScope) -> set[str]:
         if not self._scope_ok(requested):
-            allowed = [s for s in SCOPE_CODES if self._scope_ok(s)]
-            fixable = bool(allowed) and "scope" in type(self.args).model_fields
+            bound = (self.deps.role_bindings or {}).get(self.tool) or {}
+            scope_field = None if "scope" in bound else type(self.args).model_fields.get("scope")
+            editable = set(get_args(scope_field.annotation)) if scope_field is not None else set()
+            allowed = [s for s in SCOPE_CODES if s in editable and self._scope_ok(s)]
+            fixable = bool(allowed)
             action: NextAction = "correct_arguments" if fixable else "continue_without"
             msg = "That account scope is not available in this run; use an allowed scope only if it matches the user request."
             payload = _retry_json(
@@ -2263,7 +2284,8 @@ def read_research_lens(ctx: Context, args: ResearchArgs) -> Json:
     effective_lens = None if args.discover else args.lens
     if args.field and effective_lens != "analyst":
         raise _arg_retry(
-            "Earnings events are available from the analyst lens.", allowed={"lens": ["analyst"]}
+            "Earnings events are available from the analyst lens.",
+            allowed={"lens": ["analyst"], "discover": [False]},
         )
     if ctx.deps.listing_error:
         return read.missing(ctx.deps.listing_error)
