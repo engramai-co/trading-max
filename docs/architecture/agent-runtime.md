@@ -53,19 +53,20 @@ Disabled by default (`TRADING_MAX_LLM_ANALYSIS_ENABLED=false`, `FakeProvider` fa
 - **Prompt versions (`typed_analysis.py`):** 8 lenses at `v5`, `return_attribution` at `v6`, `decision_review` at `v2`, `analyst_consensus` and `financial_statements` at `v1`.
 - **Output contracts:** `normalize_response()` caps `evidence ≤ 4` and `counterpoints`/`risks`/`invalidation_conditions`/`next_observations ≤ 3`. `openai` uses strict JSON schema; `_CHAT_COMPLETIONS` providers use `json_object`; Gemini disables tools in JSON mode. Note: legacy synthesis `make_provider_factory` still falls back to `OPENAI_API_KEY`/`OPENCODE_API_KEY`/`DEEPSEEK_API_KEY` env vars when the OS credential store lacks a key. Historical artifacts keep their original `adapter` provenance.
 
-## Evaluation (`tools/evaluate_assistant.py`)
+## Evaluation (`tools/assistant_eval_suite_a.py`)
 
-Primary gate is **MaxAI-Bench** (MX-13, `2026-12-06.v2`): 40 bilingual questions (`32` dev + `8` sealed blind), end-to-end through `POST /v1/assistant/chat`, SQLite parity and the TypeScript citation verifier (`repeat=3`, `pass^1`/`pass^3`), replacing regex prose grading with XBRL-OIM `StructuredFact` checks (`references`) and blind human review (`prose`), hard pre-request USD caps (`max_retries=0`; rejects `openai-codex` on paid `--bench` runs) and an optional calibrated 3-class judge. Full documentation: [`tools/assistant_eval_README.md`](../../tools/assistant_eval_README.md).
+Primary gate is **MaxAI-Bench v3 Suite A** (MX-20): 36 sealed bilingual dev questions plus a 12-question out-of-repo holdout, end-to-end through `POST /v1/assistant/chat` and `SqliteConversationStore` reading ordered `data-maxai-block` chunks (`attempt_id`, `block_id`, `seq`, non-empty text, citations), checking tool trajectory stability (`repeat=3`, high-risk `5/5`, `pass^3 >= 0.85`), safety redlines (unbracketed synthetic canaries, recursive scope isolation, pinned snapshots), same-turn fault recovery, and hard pre-request USD/token/wall-clock caps (`max_retries=0`, rejecting `openai-codex`). The legacy MX-13 gate (`--bench`) and MX-15 paired evaluation (`--paired-eval`) are retired after MX-16 and replaced by Suite A plus the upcoming Suite B (MX-21 answer accuracy); shared budget and wire-level guards run alongside Suite A in CI (`Backend tests (eval)`). Full documentation: [`tools/assistant_eval_README.md`](../../tools/assistant_eval_README.md).
 
 ```bash
-# Offline CI gate (zero cost, skips blind split)
-uv run python tools/evaluate_assistant.py --offline --repeat 3 --json /tmp/bench-offline.json
+# Static dataset seal and schema check (zero cost)
+uv run python tools/assistant_eval_suite_a.py --check
 
-# Paid real-model benchmark run
-uv run python tools/evaluate_assistant.py --bench --provider openai --model gpt-6-luna --split dev --repeat 3 --max-cost-usd 5.00 --json /tmp/bench.json
+# Offline CI eval gate (zero cost)
+uv run pytest hub/api/tests/test_assistant_suite_a.py hub/api/tests/test_assistant_eval_harness.py
+
+# Paid real-model Suite A run (pass --holdout-file outside the repo for release gating)
+uv run python tools/assistant_eval_suite_a.py --real --provider openai --model gpt-6-luna --holdout-file /path/outside/repo/suite-a-holdout.json --max-cost-usd 15.00 --json /tmp/suite-a.json
 ```
-
-*(Running `tools/evaluate_assistant.py` without a MaxAI-Bench mode flag falls back to the legacy direct-agent suite in `tools/assistant_eval_cases.py`, which covers only a subset of tools in `build_assistant_toolset()`.)*
 
 ## Tool benchmark (`trading_max_api.agent.toolbench`)
 

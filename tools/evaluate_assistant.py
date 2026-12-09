@@ -481,7 +481,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode_group.add_argument(
         "--bench",
         action="store_true",
-        help="run MaxAI-Bench against an explicit real --provider/--model with a hard --max-cost-usd cap",
+        help="retired MX-13 real-model benchmark entry point; use tools/assistant_eval_suite_a.py",
     )
     mode_group.add_argument(
         "--apply-review",
@@ -637,7 +637,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--paired-eval",
         action="store_true",
-        help="run paired legacy vs tuned evaluation with --offline or --bench (requires --repeat >= 3)",
+        help="retired MX-15 paired legacy vs tuned entry point; use tools/assistant_eval_suite_a.py",
     )
     parser.add_argument(
         "--paired-suite",
@@ -655,6 +655,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--json", type=Path, metavar="PATH", help="new report file outside this repo"
     )
     args = parser.parse_args(argv)
+    if args.bench or args.paired_eval:
+        flag = "--paired-eval" if args.paired_eval else "--bench"
+        parser.error(
+            f"{flag} is retired after the MX-16 verified block stream migration; "
+            "use tools/assistant_eval_suite_a.py instead."
+        )
 
     output = _validate_new_outside_path(args.json, "--json", parser)
     review_out = _validate_new_outside_path(args.export_review_pack, "--export-review-pack", parser)

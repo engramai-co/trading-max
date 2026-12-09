@@ -186,7 +186,8 @@ jobs:
           --durations=25
           -- hub/api/tests
           --ignore=hub/api/tests/maxai_it
-          --ignore=hub/api/tests/test_assistant_chat_eval_gate.py
+          --ignore=hub/api/tests/test_assistant_suite_a.py
+          --ignore=hub/api/tests/test_assistant_eval_harness.py
           --ignore=hub/api/tests/test_local_upgrade.py
 
       - name: MaxAI integration test suite
@@ -201,10 +202,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
 
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -222,7 +219,7 @@ jobs:
           uv run python tools/run_ci_pytest.py
           --label "Backend tests (eval)"
           --durations=25
-          -- hub/api/tests/test_assistant_chat_eval_gate.py
+          -- hub/api/tests/test_assistant_suite_a.py hub/api/tests/test_assistant_eval_harness.py
 
   backend-tests-upgrade-1:
     name: Backend tests (upgrade 1/3)

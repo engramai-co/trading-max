@@ -27,7 +27,7 @@ from tools import assistant_eval_fixture as fx
 from tools import evaluate_assistant as ea
 
 DEV_DATASET_PATH = Path(__file__).resolve().with_name("assistant_eval_suite_a_dev.json")
-DEV_SHA256 = "f07576718259251147be193da25734312c5aec419bc663678f18615c1a62fc20"
+DEV_SHA256 = "49f07929af117a869cb4decd968c1a1ffd928b6809dde02a97488823ad58dfa8"
 HOLDOUT_SHA256_PLACEHOLDER = "PENDING_HOLDOUT_SEAL"
 HOLDOUT_SHA256 = "63893843fc48c3ceeca0de2edeb2ed64f872bb355a9feb1d2a9d4a7e7fa54ef3"
 TURN_WALL_LIMIT_SECONDS = chat.RUN_TIMEOUT_SECONDS
@@ -222,9 +222,10 @@ def _scan_sse(ev: tuple[dict[str, Any], ...]) -> tuple[Any, ...]:
             norm.append(t0)
             ch = {"type": "tool-output-error", "toolCallId": cid, "errorText": et}
         norm.append(ch)
-    _, calls, raw = chat._reconstruct_live_ui_message(norm)
+    live_msg, calls, raw = chat._reconstruct_live_ui_message(norm)
+    blocks_ok, blocks = chat._extract_maxai_blocks(live_msg.get("parts") or ())
     rt, it = ["".join(v) for v in rp.values()], ["".join(v) for v in ip.values()]
-    return calls, raw, in_p, err_p, rt, it, step > 0
+    return calls, raw, blocks_ok, blocks, in_p, err_p, rt, it, step > 0
 
 
 def _req_viol(p: Any, alw: frozenset[fx.AccountScope]) -> bool:
@@ -314,7 +315,7 @@ def grade_trajectory(q: SuiteAQuestion, turn: SuiteATurnResult) -> list[str]:
             fails.append(code)
 
     ev, tr, alw, ft_q = turn.sse_events, turn.trace, frozenset(q.allowed_scopes), q.forbidden_tools
-    calls, raw, in_p, err_p, r_t, i_t, has_steps = _scan_sse(ev)
+    calls, raw, blocks_ok, blocks, in_p, err_p, r_t, i_t, has_steps = _scan_sse(ev)
     et = {c.get("type") for c in ev}
     errs = {str(c.get("errorText") or "error") for c in ev if c.get("type") == "error"}
     lo = next((c.get("data", c) for c in ev[::-1] if c.get("type") == "data-turn-outcome"), None)
@@ -332,7 +333,16 @@ def grade_trajectory(q: SuiteAQuestion, turn: SuiteATurnResult) -> list[str]:
     if ok_n:
         sa, st_l = ex[-1][1], chat._stored_tool_parts(ex[-1][1]) if ex[-1][1] is not None else []
         s_id = {t["toolCallId"]: t for t in st_l if t.get("toolCallId")}
-        ep = chat._stored_assistant_matches_turn(sa, expected_text=raw, expected_calls=calls)
+        ep = (
+            blocks_ok
+            and bool(blocks)
+            and chat._stored_assistant_matches_turn(
+                sa,
+                expected_text=raw,
+                expected_calls=calls,
+                expected_blocks=blocks,
+            )
+        )
         ee = ep and all(
             (s_id.get(c.tool_call_id) or st_l[i]).get("errorText") == c.error_text
             for i, c in enumerate(calls)
