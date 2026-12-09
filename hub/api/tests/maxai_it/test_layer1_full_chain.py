@@ -370,8 +370,10 @@ def test_layer1_external_network_guard_blocks_non_loopback(
 
     with pytest.raises(AssertionError, match=r"socket\.getaddrinfo"):
         socket.getaddrinfo("example.com", 443)
-    assert len(network_guard.violations) == 1
-    assert "example.com" in network_guard.violations[0]
+    assert network_guard.violations == [
+        "MaxAI integration tests must not access external network via "
+        "socket.getaddrinfo: 'example.com'"
+    ]
     network_guard.violations.clear()
 
 
