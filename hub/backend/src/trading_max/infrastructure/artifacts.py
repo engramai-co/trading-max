@@ -115,6 +115,7 @@ class ContentAddressedArtifactStore:
             raise ValueError("artifact storage must be legacy, compressed or chunked")
         self._descriptors: SingleFlightCache[tuple, dict | None] = SingleFlightCache(256)
         self._verified_refs: SingleFlightCache[tuple, ArtifactRef] = SingleFlightCache(256)
+        self._verified_json: SingleFlightCache[tuple, bool] = SingleFlightCache(1024)
 
     def path_for(self, artifact_id: str) -> Path:
         if len(artifact_id) != 64 or any(
@@ -212,18 +213,13 @@ class ContentAddressedArtifactStore:
         self._verified_refs.get_or_compute(self._ref_key(digest), lambda: ref.model_copy(deep=True))
         return StoredArtifact(ref=ref, payload=dict(payload), path=path)
 
-    def get_json(self, artifact_id: str) -> StoredArtifact:
-        path = self.path_for(artifact_id)
-        if not self.exists(artifact_id):
-            raise FileNotFoundError(f"artifact not found: {artifact_id}")
+    def _try_stamp(self, artifact_id: str) -> tuple | None:
         try:
-            envelope = json.loads(self.content_bytes(artifact_id))
-            ref = ArtifactRef.model_validate(envelope["ref"])
-            payload = envelope["payload"]
-        except (OSError, KeyError, TypeError, ValueError) as exc:
-            raise ArtifactIntegrityError(f"invalid artifact envelope: {artifact_id}") from exc
-        if not isinstance(payload, dict) or ref.artifact_id != artifact_id:
-            raise ArtifactIntegrityError(f"artifact identity mismatch: {artifact_id}")
+            return self.stamp_for(artifact_id)
+        except (OSError, KeyError, TypeError, ValueError):
+            return None
+
+    def _verify_json_digest(self, artifact_id: str, ref: ArtifactRef, payload: JsonObject) -> bool:
         identity = _identity(
             schema_version=ref.schema_version,
             key=ref.key,
@@ -238,6 +234,32 @@ class ContentAddressedArtifactStore:
         digest = hashlib.sha256(_canonical_json(identity)).hexdigest()
         if digest != artifact_id or ref.sha256 != digest:
             raise ArtifactIntegrityError(f"artifact digest mismatch: {artifact_id}")
+        return True
+
+    def get_json(self, artifact_id: str) -> StoredArtifact:
+        path = self.path_for(artifact_id)
+        if not self.exists(artifact_id):
+            raise FileNotFoundError(f"artifact not found: {artifact_id}")
+        stamp_before = self._try_stamp(artifact_id)
+        try:
+            raw = self.content_bytes(artifact_id)
+            stamp_after = None if stamp_before is None else self._try_stamp(artifact_id)
+            envelope = json.loads(raw)
+            ref = ArtifactRef.model_validate(envelope["ref"])
+            payload = envelope["payload"]
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            raise ArtifactIntegrityError(f"invalid artifact envelope: {artifact_id}") from exc
+        if not isinstance(payload, dict) or ref.artifact_id != artifact_id:
+            raise ArtifactIntegrityError(f"artifact identity mismatch: {artifact_id}")
+        if ref.sha256 != artifact_id:
+            raise ArtifactIntegrityError(f"artifact digest mismatch: {artifact_id}")
+        if stamp_before is not None and stamp_after == stamp_before:
+            self._verified_json.get_or_compute(
+                stamp_before,
+                lambda: self._verify_json_digest(artifact_id, ref, payload),
+            )
+        else:
+            self._verify_json_digest(artifact_id, ref, payload)
         return StoredArtifact(ref=ref, payload=payload, path=path)
 
     def descriptor(self, artifact_id: str) -> dict | None:

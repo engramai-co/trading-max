@@ -10,6 +10,7 @@ Immutable artifacts keep stable logical SHA-256 identities independent of physic
 ## Loose artifact store (`ContentAddressedArtifactStore`)
 
 - JSON envelopes live at `artifacts/sha256/<artifact_id>`; binary artifacts store raw bytes beside `<artifact_id>.meta.json`.
+- `get_json()` verifies the canonical SHA-256 digest once per physical file stamp (`stamp_for()`) per store instance and re-verifies whenever file, chunk or pack metadata changes ([ADR-0120](../adr/0120-artifact-digest-verification-per-file-stamp.md)).
 - **`TRADING_MAX_HISTORY_STORAGE`** (`legacy` default | `shadow` | `chunked`) applies to `HISTORY_KEYS = {"account/nav/valuation_history.json", "account/nav/intraday_anchors.json"}`:
   - `shadow` writes parallel descriptors under `artifacts/history-shadow/<id>.json`.
   - `chunked` writes `trading-max-history-v1` (max 8 MiB descriptor, 256 MiB envelope, 16 MiB block): consecutive UTC-date groups, max 512 points/block, storing `values` and `sources` (`[present_bool, value]`) gzip level 3 (`mtime=0`) under `artifacts/history-chunks/<digest[:2]>/<digest>.gz`, verified byte-exact on encode.
