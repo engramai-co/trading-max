@@ -16,6 +16,7 @@ from pandas.tseries.holiday import EasterMonday, GoodFriday, Holiday
 from pydantic import Field
 
 from trading_max.domain import DomainModel, ExchangeSessionWindow
+from trading_max.stage_timing import staged
 
 from .venues import VenueResolution, provider_claim, resolve_venue, row_claims, watchlist_claim
 
@@ -98,6 +99,7 @@ class _FrankfurtEquitiesCalendar(XFRAExchangeCalendar):
 
 
 @lru_cache(maxsize=64)
+@staged("calendar")
 def market_calendar(name: str, first_year: int, last_year: int, *, buffer_years: int = 1):
     start = f"{first_year - buffer_years}-01-01"
     end = f"{last_year + buffer_years}-12-31"
@@ -160,6 +162,7 @@ def exchange_calendar_bounds(name: str) -> tuple[date | None, date | None] | Non
 
 
 @lru_cache(maxsize=256)
+@staged("calendar")
 def exchange_session_windows(
     name: str,
     start: date,

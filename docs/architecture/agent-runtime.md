@@ -61,3 +61,12 @@ uv run python tools/evaluate_assistant.py --bench --provider openai --model gpt-
 ```
 
 *(Running `tools/evaluate_assistant.py` without a MaxAI-Bench mode flag falls back to the legacy direct-agent suite in `tools/assistant_eval_cases.py`, which covers only a subset of tools in `build_assistant_toolset()`.)*
+
+## Tool benchmark (`trading_max_api.agent.toolbench`)
+
+Times the slow-path tools (calendar, news, period, research and valuation reads) against a state root without a model, split into `artifact_read`, `calendar` (exchange calendar construction), `event_index` and `other`. Stages come from `trading_max.stage_timing` markers, which do nothing outside a measurement. `cold` clears process caches and opens new stores per call; `warm` reuses the stores and starts a new turn per call. Output names tools, stages and exception classes only. It opens stores like the Hub, so run it on an APFS clone:
+
+```bash
+cp -cR "$STATE_ROOT" /tmp/tm-bench-root
+uv run python -m trading_max_api.agent.toolbench --state-root /tmp/tm-bench-root --ticker <held ticker>
+```
