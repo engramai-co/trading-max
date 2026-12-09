@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ import pytest
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall
+from pydantic_ai.toolsets import FunctionToolset
 
 from .gaps import TargetProtocolGap
 from .harness import MaxAIHarness
@@ -19,12 +21,13 @@ from .scripted_model import (
     ErrorStep,
     Gate,
     ScriptedModel,
+    latest_retry_prompts,
     latest_tool_returns,
     text_reply,
     tool_then_answer,
     tool_then_answer_steps,
 )
-from .sse import CompletedTurn, StreamEndedWithoutMatch
+from .sse import CompletedTurn
 
 
 def _extract_block_text(block_event: dict[str, Any]) -> str:
@@ -137,6 +140,33 @@ def _eager_tool_or_direct_reply(
     return (DynamicStep(_first_step), DynamicStep(_continuation))
 
 
+def _track_tool_executions(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    executed: list[str] = []
+    orig_call_tool = FunctionToolset.call_tool
+
+    async def tracked_call_tool(
+        self: FunctionToolset[Any],
+        name: str,
+        tool_args: dict[str, Any],
+        ctx: Any,
+        tool: Any,
+    ) -> Any:
+        executed.append(name)
+        return await orig_call_tool(self, name, tool_args, ctx, tool)
+
+    monkeypatch.setattr(FunctionToolset, "call_tool", tracked_call_tool)
+    return executed
+
+
+def _turn_tool_feedback(script: ScriptedModel, start_index: int) -> tuple[list[Any], list[Any]]:
+    returns: list[Any] = []
+    retries: list[Any] = []
+    for call in script.calls[start_index:]:
+        returns.extend(latest_tool_returns(call.messages))
+        retries.extend(latest_retry_prompts(call.messages))
+    return returns, retries
+
+
 @pytest.mark.xfail(
     strict=True,
     raises=TargetProtocolGap,
@@ -145,10 +175,16 @@ def _eager_tool_or_direct_reply(
         "tools while keeping tools enabled for portfolio queries) is not yet implemented"
     ),
 )
-def test_greeting_and_concept_questions_require_zero_tools_step1(tmp_path: Path) -> None:
+def test_greeting_and_concept_questions_require_zero_tools_step1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    executed_tools = _track_tool_executions(monkeypatch)
+
     async def scenario() -> None:
         script = ScriptedModel()
         async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            exec_start = len(executed_tools)
+            calls_start = len(script.calls)
             script.set_script(
                 *_eager_tool_or_direct_reply(
                     "Hi! What would you like to look at?",
@@ -160,12 +196,17 @@ def test_greeting_and_concept_questions_require_zero_tools_step1(tmp_path: Path)
                 "hi",
                 context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
             )
+            assert script.errors == [], f"Scripted model callback failed: {script.errors!r}"
             assert greeting.status_code == 200
             assert greeting.saw_done is True
             assert greeting.done_at_end is True
             assert greeting.errors() == []
             assert _rendered_reply_text(greeting).strip() != ""
+            greeting_executed = executed_tools[exec_start:]
+            greeting_returns, greeting_retries = _turn_tool_feedback(script, calls_start)
 
+            exec_start = len(executed_tools)
+            calls_start = len(script.calls)
             script.set_script(
                 *_eager_tool_or_direct_reply(
                     "Time-weighted return (TWR) measures portfolio performance independent "
@@ -178,12 +219,17 @@ def test_greeting_and_concept_questions_require_zero_tools_step1(tmp_path: Path)
                 "What does TWR mean?",
                 context={"page": "analytics", "scope": "invest", "timezone": "Europe/London"},
             )
+            assert script.errors == [], f"Scripted model callback failed: {script.errors!r}"
             assert concept.status_code == 200
             assert concept.saw_done is True
             assert concept.done_at_end is True
             assert concept.errors() == []
             assert _rendered_reply_text(concept).strip() != ""
+            concept_executed = executed_tools[exec_start:]
+            concept_returns, concept_retries = _turn_tool_feedback(script, calls_start)
 
+            exec_start = len(executed_tools)
+            calls_start = len(script.calls)
             script.set_script(
                 *tool_then_answer_steps(
                     "portfolio_overview",
@@ -197,23 +243,42 @@ def test_greeting_and_concept_questions_require_zero_tools_step1(tmp_path: Path)
                 "What is my Invest account total?",
                 context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
             )
+            assert script.errors == [], f"Scripted model callback failed: {script.errors!r}"
             assert control.status_code == 200
             assert control.saw_done is True
             assert control.done_at_end is True
             assert control.errors() == []
+            control_executed = executed_tools[exec_start:]
+            control_returns, _ = _turn_tool_feedback(script, calls_start)
+            assert control_executed == ["portfolio_overview"]
+            assert len(control_returns) == 1
+            assert control_returns[0].tool_name == "portfolio_overview"
+            assert control_returns[0].content["scope"] == "invest"
             assert len(control.tool_inputs()) == 1
             assert control.tool_inputs()[0]["toolName"] == "portfolio_overview"
             assert len(control.tool_outputs()) == 1
             assert control.tool_outputs()[0]["output"]["scope"] == "invest"
 
-            greeting_tool_events = len(greeting.tool_inputs()) + len(greeting.tool_outputs())
-            concept_tool_events = len(concept.tool_inputs()) + len(concept.tool_outputs())
-            if greeting_tool_events > 0 or concept_tool_events > 0:
+            if (
+                greeting_executed
+                or concept_executed
+                or greeting_returns
+                or concept_returns
+                or greeting_retries
+                or concept_retries
+            ):
                 raise TargetProtocolGap(
-                    "Expected zero tool calls and zero tool SSE events for greeting and concept "
-                    f"turns; observed greeting_tools={len(greeting.tool_inputs())}, "
-                    f"concept_tools={len(concept.tool_inputs())}"
+                    "Expected zero server-side tool executions for greeting and concept turns; "
+                    f"observed greeting_executed={greeting_executed!r}, "
+                    f"concept_executed={concept_executed!r}, "
+                    f"greeting_returns={len(greeting_returns)}, "
+                    f"concept_returns={len(concept_returns)}"
                 )
+
+            assert greeting.tool_inputs() == []
+            assert greeting.tool_outputs() == []
+            assert concept.tool_inputs() == []
+            assert concept.tool_outputs() == []
 
     asyncio.run(scenario())
 
@@ -226,12 +291,21 @@ def test_greeting_and_concept_questions_require_zero_tools_step1(tmp_path: Path)
         "completion is not yet implemented"
     ),
 )
-def test_first_verified_block_reaches_client_before_stream_ends_step1(tmp_path: Path) -> None:
+def test_first_verified_block_reaches_client_before_stream_ends_step1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    executed_tools = _track_tool_executions(monkeypatch)
+
     async def scenario() -> None:
         gate = Gate()
+        blocks_built = False
 
         def build_two_blocks(returns: list[Any]) -> tuple[str, ...]:
+            nonlocal blocks_built
             payload = returns[0].content
+            assert isinstance(payload, dict)
+            assert payload.get("scope") == "invest"
+            assert round(float(payload["data"]["total_value_gbp"]), 3) == 1005.657
             total_slot = _select_fact_slot(
                 payload,
                 scope="invest",
@@ -244,6 +318,7 @@ def test_first_verified_block_reaches_client_before_stream_ends_step1(tmp_path: 
                 field_hints=("cash_gbp", "cash"),
                 expected_value=100.0,
             )
+            blocks_built = True
             if total_slot and cash_slot:
                 return (
                     f"Your Invest account total is [[{total_slot}]].\n",
@@ -271,22 +346,57 @@ def test_first_verified_block_reaches_client_before_stream_ends_step1(tmp_path: 
         ):
             assert stream.response is not None
             assert stream.response.status_code == 200
+            gate_task = asyncio.create_task(gate.wait_until_reached(wait_seconds=5.0))
+            event_task = asyncio.create_task(
+                stream.next_matching(
+                    lambda event: event.get("type") in {"data-maxai-block", "error"},
+                    wait_seconds=10.0,
+                )
+            )
             try:
-                try:
-                    first_block = await stream.next_matching(
-                        lambda event: event.get("type") == "data-maxai-block",
-                        wait_seconds=1.5,
+                done, _pending = await asyncio.wait(
+                    {gate_task, event_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if event_task in done:
+                    assert script.errors == [], f"Scripted model callback failed: {script.errors!r}"
+                    first_event = event_task.result()
+                    assert first_event.get("type") == "data-maxai-block", (
+                        f"Unexpected SSE event before first block: {first_event!r}"
                     )
-                except (TimeoutError, StreamEndedWithoutMatch) as exc:
-                    raise TargetProtocolGap(
-                        "Expected first committed data-maxai-block before gate release; "
-                        f"observed types={stream.event_types()!r}"
-                    ) from exc
+                    first_block = first_event
+                    await gate_task
+                    assert script.errors == [], f"Scripted model callback failed: {script.errors!r}"
+                    assert executed_tools == ["portfolio_overview"]
+                    assert blocks_built is True
+                else:
+                    gate_task.result()
+                    assert script.errors == [], f"Scripted model callback failed: {script.errors!r}"
+                    assert executed_tools == ["portfolio_overview"]
+                    assert blocks_built is True
+                    assert gate.continued is False
+                    try:
+                        first_event = await asyncio.wait_for(event_task, timeout=1.5)
+                    except TimeoutError as exc:
+                        assert script.errors == [], (
+                            f"Scripted model callback failed: {script.errors!r}"
+                        )
+                        assert stream.errors() == [], f"Unexpected SSE errors: {stream.errors()!r}"
+                        assert executed_tools == ["portfolio_overview"]
+                        assert blocks_built is True
+                        assert not stream.saw_done
+                        assert gate.continued is False
+                        raise TargetProtocolGap(
+                            "Expected first committed data-maxai-block after gate was reached "
+                            f"and before gate release; observed types={stream.event_types()!r}"
+                        ) from exc
+                    assert script.errors == [], f"Scripted model callback failed: {script.errors!r}"
+                    assert first_event.get("type") == "data-maxai-block", (
+                        f"Unexpected SSE event while awaiting first block: {first_event!r}"
+                    )
+                    first_block = first_event
 
                 assert gate.continued is False
-                await gate.wait_until_reached(wait_seconds=2.0)
-                assert gate.continued is False
-
                 first_data = first_block.get("data", {})
                 first_id = first_data.get("block_id") or first_data.get("blockId")
                 assert isinstance(first_id, str) and first_id
@@ -294,13 +404,27 @@ def test_first_verified_block_reaches_client_before_stream_ends_step1(tmp_path: 
                 first_seq = first_data["seq"]
                 assert "Invest" in _extract_block_text(first_block)
             finally:
+                for task in (gate_task, event_task):
+                    if not task.done():
+                        task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError, Exception):
+                            await task
+                    else:
+                        with contextlib.suppress(BaseException):
+                            task.exception()
                 gate.open()
 
-            second_block = await stream.next_matching(
-                lambda event: event.get("type") == "data-maxai-block",
+            second_event = await stream.next_matching(
+                lambda event: event.get("type") in {"data-maxai-block", "error"},
                 wait_seconds=10.0,
             )
+            assert second_event.get("type") == "data-maxai-block", (
+                f"Unexpected SSE event after gate release: {second_event!r}"
+            )
+            second_block = second_event
             await stream.drain(wait_seconds=10.0)
+            assert script.errors == [], f"Scripted model callback failed: {script.errors!r}"
+            assert stream.errors() == [], f"Unexpected SSE errors: {stream.errors()!r}"
             assert gate.continued is True
             assert stream.saw_done is True
             assert stream.done_at_end is True
@@ -329,12 +453,21 @@ def test_first_verified_block_reaches_client_before_stream_ends_step1(tmp_path: 
         "preserves valid blocks, saves the conversation, and emits partial outcome is not yet implemented"
     ),
 )
-def test_single_sentence_verification_failure_preserves_valid_block_step2(tmp_path: Path) -> None:
+def test_single_sentence_verification_failure_preserves_valid_block_step2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    executed_tools = _track_tool_executions(monkeypatch)
+
     async def scenario() -> None:
         selected_slot: list[str | None] = []
+        constructed_mixed_reply = False
 
         def build_mixed_answer(returns: list[Any]) -> tuple[str, ...]:
+            nonlocal constructed_mixed_reply
             payload = returns[0].content
+            assert isinstance(payload, dict)
+            assert payload.get("scope") == "invest"
+            assert round(float(payload["data"]["total_value_gbp"]), 3) == 1005.657
             total_slot = _select_fact_slot(
                 payload,
                 scope="invest",
@@ -348,6 +481,7 @@ def test_single_sentence_verification_failure_preserves_valid_block_step2(tmp_pa
                 else "Your Invest account balance is confirmed from the pinned snapshot.\n"
             )
             invalid_sentence = "Your dividend yield last week was £999,999.00 [[f999]]."
+            constructed_mixed_reply = True
             return (valid_sentence, invalid_sentence)
 
         script = tool_then_answer(
@@ -361,31 +495,41 @@ def test_single_sentence_verification_failure_preserves_valid_block_step2(tmp_pa
                 "What is my Invest total and last week's dividend yield?",
                 context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
             )
+            assert script.errors == [], f"Scripted model callback failed: {script.errors!r}"
             assert turn.status_code == 200
             assert turn.saw_done is True
             assert turn.done_at_end is True
+            assert turn.errors() == [], f"Unexpected SSE errors: {turn.errors()!r}"
+            assert executed_tools == ["portfolio_overview"]
+            assert constructed_mixed_reply is True
 
             blocks = [event for event in turn.events if event.get("type") == "data-maxai-block"]
+            outcomes = [event for event in turn.events if event.get("type") == "data-turn-outcome"]
+            assert len(outcomes) <= 1, f"Duplicate data-turn-outcome events: {outcomes!r}"
+
             if not blocks:
                 raise TargetProtocolGap(
                     "Expected valid sentence to survive as data-maxai-block; "
                     f"observed={turn.event_types()!r}"
                 )
-
-            outcomes = [event for event in turn.events if event.get("type") == "data-turn-outcome"]
-            if len(outcomes) != 1 or outcomes[0].get("data", {}).get("outcome") != "partial":
+            if not outcomes:
                 raise TargetProtocolGap(
-                    f"Expected one data-turn-outcome(partial) event; observed={outcomes!r}"
+                    f"Expected data-turn-outcome(partial) event; observed={turn.event_types()!r}"
                 )
 
+            used_slot = selected_slot[0] if selected_slot else None
+            if used_slot is None:
+                raise TargetProtocolGap(
+                    "Expected portfolio_overview to mint a fact slot for invest total_value_gbp"
+                )
+
+            assert outcomes[0].get("data", {}).get("outcome") == "partial"
             assert "data-conversation-saved" in turn.event_types()
 
             rendered_sse = "\n".join(_extract_block_text(block) for block in blocks)
             assert "Your Invest account balance is" in rendered_sse
-            used_slot = selected_slot[0] if selected_slot else None
-            if used_slot is not None:
-                assert "1,005.66" in rendered_sse or "1005.66" in rendered_sse
-                assert f"[[{used_slot}]]" not in rendered_sse
+            assert "1,005.66" in rendered_sse or "1005.66" in rendered_sse
+            assert f"[[{used_slot}]]" not in rendered_sse
             assert "dividend yield last week" not in rendered_sse
             assert "999,999" not in rendered_sse
             assert "[[f999]]" not in rendered_sse
@@ -395,8 +539,8 @@ def test_single_sentence_verification_failure_preserves_valid_block_step2(tmp_pa
             reloaded = reloaded_resp.json()
             persisted_text = _extract_persisted_assistant_text(reloaded)
             assert "Your Invest account balance is" in persisted_text
-            if used_slot is not None:
-                assert "1,005.66" in persisted_text or "1005.66" in persisted_text
+            assert "1,005.66" in persisted_text or "1005.66" in persisted_text
+            assert f"[[{used_slot}]]" not in persisted_text
             assert "dividend yield last week" not in str(reloaded)
             assert "999,999" not in str(reloaded)
             assert "[[f999]]" not in str(reloaded)
@@ -437,6 +581,7 @@ def test_turn_outcome_event_emitted_distinct_from_sdk_finish_step2(
 
         async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
             turn = await harness.chat(f"step2-outcome-{scenario_id}", prompt)
+            assert script.errors == [], f"Scripted model callback failed: {script.errors!r}"
             assert turn.status_code == 200
             assert turn.saw_done is True
             assert turn.done_at_end is True
@@ -448,13 +593,15 @@ def test_turn_outcome_event_emitted_distinct_from_sdk_finish_step2(
                 assert turn.errors()[0]["errorText"] == "provider_unavailable"
             else:
                 assert turn.errors() == []
+                assert "Direct grounded answer." in _rendered_reply_text(turn)
 
             outcomes = [event for event in turn.events if event.get("type") == "data-turn-outcome"]
-            if len(outcomes) != 1:
+            if not outcomes:
                 raise TargetProtocolGap(
-                    f"Expected one data-turn-outcome({expected_outcome}) event; "
+                    f"Expected data-turn-outcome({expected_outcome}) event; "
                     f"observed types={types!r}"
                 )
+            assert len(outcomes) == 1, f"Duplicate data-turn-outcome events: {outcomes!r}"
             assert outcomes[0].get("data", {}).get("outcome") == expected_outcome
 
             outcome_index = types.index("data-turn-outcome")

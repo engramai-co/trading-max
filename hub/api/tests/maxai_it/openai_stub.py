@@ -151,6 +151,7 @@ class LocalOpenAIStub:
     def __init__(self, responses: Sequence[StubResponse] = ()) -> None:
         self._responses: deque[StubResponse] = deque(responses)
         self.requests: list[CapturedStubRequest] = []
+        self.sent_text_chunks: list[tuple[int, str]] = []
         self.client_disconnected = asyncio.Event()
         self.aborted_at_gate = 0
         self._server: asyncio.Server | None = None
@@ -289,6 +290,7 @@ class LocalOpenAIStub:
             )
             writer.write(frame)
             await writer.drain()
+            self.sent_text_chunks.append((request_index, chunk))
             if spec.abrupt_close_after is not None and (idx + 1) >= spec.abrupt_close_after:
                 return
 

@@ -206,6 +206,81 @@ def test_layer2_abrupt_stream_truncation_without_finish_frame_fails_safely(
     asyncio.run(scenario())
 
 
+def _persisted_outcome_values(body: dict[str, Any]) -> list[str]:
+    status_keys = ("outcome", "status", "state", "turnOutcome", "turn_outcome")
+    values: list[str] = []
+    for key in status_keys:
+        raw = body.get(key)
+        if isinstance(raw, str):
+            values.append(raw)
+    for msg in body.get("messages", []):
+        if msg.get("role") != "assistant":
+            continue
+        for key in status_keys:
+            raw = msg.get(key)
+            if isinstance(raw, str):
+                values.append(raw)
+        metadata = msg.get("metadata")
+        if isinstance(metadata, dict):
+            for key in status_keys:
+                raw = metadata.get(key)
+                if isinstance(raw, str):
+                    values.append(raw)
+            nested = metadata.get("pydantic_ai")
+            if isinstance(nested, dict):
+                for key in ("outcome", "status", "state"):
+                    raw = nested.get(key)
+                    if isinstance(raw, str):
+                        values.append(raw)
+        for part in msg.get("parts", []):
+            if part.get("type") == "data-turn-outcome":
+                raw = part.get("data", {}).get("outcome")
+                if isinstance(raw, str):
+                    values.append(raw)
+    return values
+
+
+def _has_persisted_incomplete_status(body: dict[str, Any]) -> bool:
+    if any(value in {"failed", "interrupted"} for value in _persisted_outcome_values(body)):
+        return True
+    for msg in body.get("messages", []):
+        if msg.get("role") != "assistant":
+            continue
+        for part in msg.get("parts", []):
+            if part.get("type") == "error":
+                return True
+            if part.get("state") in {"failed", "interrupted"}:
+                return True
+    return False
+
+
+def _has_completed_truncated_text(body: dict[str, Any], snippet: str) -> bool:
+    for msg in body.get("messages", []):
+        if msg.get("role") != "assistant":
+            continue
+        for part in msg.get("parts", []):
+            part_type = part.get("type")
+            if part_type == "text":
+                text = part.get("text", "")
+            elif part_type == "data-maxai-block":
+                data = part.get("data", {})
+                if isinstance(data, dict):
+                    text = str(
+                        data.get("text")
+                        or data.get("rendered")
+                        or data.get("content")
+                        or data.get("markdown")
+                        or data
+                    )
+                else:
+                    text = str(data)
+            else:
+                continue
+            if snippet in str(text) and part.get("state") not in {"failed", "interrupted"}:
+                return True
+    return False
+
+
 @pytest.mark.xfail(
     strict=True,
     raises=KnownProductionDefect,
@@ -217,11 +292,13 @@ def test_layer2_abrupt_stream_truncation_without_finish_frame_fails_safely(
 def test_layer2_clean_eof_without_finish_frame_must_not_persist_as_complete_mx16(
     tmp_path: Path,
 ) -> None:
+    truncated_text = "Truncated partial sentence without finish frame"
+
     async def scenario() -> None:
         stub = LocalOpenAIStub(
             [
                 StubTextStream(
-                    chunks=("Truncated partial sentence without finish frame",),
+                    chunks=(truncated_text,),
                     finish_reason=None,
                     send_done=False,
                 )
@@ -231,34 +308,80 @@ def test_layer2_clean_eof_without_finish_frame_must_not_persist_as_complete_mx16
             turn = await harness.chat("l2-clean-eof-mx16", "Give me a full summary.")
             assert turn.status_code == 200
             assert len(stub.requests) == 1
-            assert "Truncated partial sentence" in turn.text()
+            assert stub.sent_text_chunks == [(0, truncated_text)]
 
             errors = turn.errors()
             saved = [
                 event for event in turn.events if event.get("type") == "data-conversation-saved"
             ]
             outcomes = [event for event in turn.events if event.get("type") == "data-turn-outcome"]
-            marked_incomplete = any(
-                event.get("data", {}).get("outcome") in {"failed", "interrupted"}
-                for event in outcomes
-            )
-            reloaded = await harness.get_conversation("l2-clean-eof-mx16")
+            finish_events = [event for event in turn.events if event.get("type") == "finish"]
+            assert len(outcomes) <= 1, f"Duplicate data-turn-outcome events: {outcomes!r}"
+            assert len(finish_events) <= 1, f"Duplicate finish events: {finish_events!r}"
 
-            if saved and not errors and not marked_incomplete:
+            outcome_value = outcomes[0].get("data", {}).get("outcome") if outcomes else None
+            assert outcome_value in {None, "failed", "interrupted"}, (
+                f"Truncated stream without finish frame cannot report outcome={outcome_value!r}"
+            )
+            marked_incomplete = outcome_value in {"failed", "interrupted"}
+            finish_stop = any(
+                event.get("finishReason") in {None, "stop"} for event in finish_events
+            )
+            assert not (errors and finish_stop), (
+                f"Mutually exclusive SSE error and finish(stop): types={turn.event_types()!r}"
+            )
+            assert not (marked_incomplete and finish_stop), (
+                f"Mutually exclusive SSE outcome={outcome_value!r} and finish(stop): "
+                f"types={turn.event_types()!r}"
+            )
+
+            reloaded = await harness.get_conversation("l2-clean-eof-mx16")
+            assert reloaded.status_code in {200, 404}, (
+                f"Unexpected GET status {reloaded.status_code}: {reloaded.text}"
+            )
+            reloaded_body: dict[str, Any] | None = (
+                reloaded.json() if reloaded.status_code == 200 else None
+            )
+            persisted_outcomes = (
+                _persisted_outcome_values(reloaded_body) if reloaded_body is not None else []
+            )
+            assert not any(
+                value in {"answered", "partial", "unable"} for value in persisted_outcomes
+            ), f"Persisted conversation reported completed outcome: {reloaded_body!r}"
+            persisted_incomplete = (
+                _has_persisted_incomplete_status(reloaded_body)
+                if reloaded_body is not None
+                else False
+            )
+            persisted_completed_truncated = (
+                _has_completed_truncated_text(reloaded_body, "Truncated partial sentence")
+                if reloaded_body is not None
+                else False
+            )
+
+            if not errors and not marked_incomplete and (saved or persisted_completed_truncated):
                 raise KnownProductionDefect(
-                    "MX-16: stream ended without finish_reason or [DONE] yet Hub emitted "
-                    f"data-conversation-saved without error or incomplete outcome; "
-                    f"types={turn.event_types()!r}"
-                )
-            if reloaded.status_code == 200 and not marked_incomplete:
-                raise KnownProductionDefect(
-                    "MX-16: truncated response without finish_reason was persisted to SQLite "
-                    "as a completed conversation"
+                    "MX-16: stream ended without finish_reason or [DONE] yet Hub treated the "
+                    "truncated response as complete and persisted it to SQLite "
+                    f"(types={turn.event_types()!r}, reload_status={reloaded.status_code})"
                 )
 
             assert len(errors) >= 1 or marked_incomplete
-            if not marked_incomplete:
-                assert reloaded.status_code == 404
+            assert not finish_stop
+            if reloaded.status_code == 404:
+                assert not saved
+                listed = await harness.list_conversations()
+                assert listed.status_code == 200
+                assert all(item["id"] != "l2-clean-eof-mx16" for item in listed.json())
+            else:
+                assert persisted_incomplete, (
+                    "Expected persisted failed/interrupted status on GET 200 reload, "
+                    f"got {reloaded_body!r}"
+                )
+                assert not persisted_completed_truncated, (
+                    "Truncated partial response must not be persisted as completed assistant "
+                    f"content: {reloaded_body!r}"
+                )
 
     asyncio.run(scenario())
 

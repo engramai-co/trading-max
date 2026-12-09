@@ -8,9 +8,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from trading_max.llm import ModelConnection
+from trading_max.llm import build_model as real_build_model
+from trading_max_api import app as app_module
 
 from .gaps import KnownProductionDefect
 from .harness import MaxAIHarness
+from .openai_stub import LocalOpenAIStub, StubTextStream
 from .scripted_model import (
     Gate,
     ScriptedModel,
@@ -94,6 +98,15 @@ def test_stop_mid_stream_blocks_late_content_and_releases_conversation(tmp_path:
     asyncio.run(scenario())
 
 
+def _model_http_client(model: Any) -> Any:
+    provider = getattr(model, "provider", None)
+    client = getattr(provider, "_own_http_client", None)
+    if client is not None:
+        return client
+    sdk_client = getattr(model, "client", None)
+    return getattr(sdk_client, "_client", None)
+
+
 @pytest.mark.xfail(
     strict=True,
     raises=KnownProductionDefect,
@@ -103,14 +116,24 @@ def test_stop_mid_stream_blocks_late_content_and_releases_conversation(tmp_path:
         "client until cyclic GC or the 330s abandoned-run expiry"
     ),
 )
-def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(tmp_path: Path) -> None:
+def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built_models: list[Any] = []
+
+    def capture_build_model(connection: ModelConnection, **kwargs: Any) -> Any:
+        model = real_build_model(connection, **kwargs)
+        built_models.append(model)
+        return model
+
+    monkeypatch.setattr(app_module, "build_model", capture_build_model)
+
     async def scenario() -> None:
         send_gate = Gate()
         delta_count = 0
-        model_exits = 0
-        script = ScriptedModel(
+        stub = LocalOpenAIStub(
             [
-                TextStep(
+                StubTextStream(
                     chunks=(
                         "Chunk 1 visible. ",
                         "Chunk 2 held in downstream send. ",
@@ -119,7 +142,7 @@ def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(tmp_path:
                         "Chunk 5 queued.",
                     )
                 ),
-                TextStep(chunks=("Immediate retry succeeded after downstream disconnect.",)),
+                StubTextStream(chunks=("Immediate retry succeeded after downstream disconnect.",)),
             ]
         )
 
@@ -140,27 +163,14 @@ def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(tmp_path:
             return asgi
 
         gc_was_enabled = gc.isenabled()
-        async with MaxAIHarness(
-            tmp_path,
-            scripted_model=script,
-            asgi_wrapper=send_gate_wrapper,
-        ) as harness:
-            orig_bind = harness.app.state.assistant.bind_model
-
-            async def tracked_bind(tier: Any, *, background: bool = False) -> Any:
-                bound = await orig_bind(tier, background=background)
-                orig_aexit = bound.model.__aexit__
-
-                async def tracked_aexit(*args: Any) -> Any:
-                    nonlocal model_exits
-                    model_exits += 1
-                    return await orig_aexit(*args)
-
-                bound.model.__aexit__ = tracked_aexit
-                return bound
-
-            harness.app.state.assistant.bind_model = tracked_bind
-
+        async with (
+            stub,
+            MaxAIHarness(
+                tmp_path,
+                local_stub=stub,
+                asgi_wrapper=send_gate_wrapper,
+            ) as harness,
+        ):
             try:
                 async with harness.open_chat_stream("mx25-disconnect", "Stream chunks.") as stream:
                     assert stream.response is not None
@@ -170,6 +180,10 @@ def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(tmp_path:
                     )
                     assert first_delta["delta"] == "Chunk 1 visible. "
                     await send_gate.wait_until_reached()
+                    assert len(built_models) == 1
+                    first_client = _model_http_client(built_models[0])
+                    assert first_client is not None
+                    assert first_client.is_closed is False
                     gc.disable()
                     await stream.close()
 
@@ -178,25 +192,34 @@ def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(tmp_path:
                 await harness.wait_until_requests_drained()
 
                 leaked_slot = "mx25-disconnect" in harness.app.state.assistant._active
-                exits_after_disconnect = model_exits
+                model_client_closed = first_client.is_closed
                 follow_up = await harness.chat(
                     "mx25-disconnect",
                     "Retry immediately.",
                     message_id="u2",
                 )
+                assert follow_up.status_code in {200, 409}, (
+                    f"Unexpected retry status {follow_up.status_code}: {follow_up.body!r}"
+                )
+                if follow_up.status_code == 409:
+                    assert follow_up.json() == {"detail": {"code": "assistant_busy"}}
 
-                if leaked_slot or exits_after_disconnect < 1 or follow_up.status_code == 409:
+                if leaked_slot or not model_client_closed or follow_up.status_code == 409:
                     raise KnownProductionDefect(
                         "MX-25: downstream ASGI send disconnect did not release resources on "
                         f"request completion (leaked_slot={leaked_slot}, "
-                        f"model_exits={exits_after_disconnect}, "
+                        f"model_client_closed={model_client_closed}, "
                         f"retry_status={follow_up.status_code})"
                     )
 
                 assert follow_up.status_code == 200
                 assert follow_up.done_at_end is True
                 assert follow_up.text() == "Immediate retry succeeded after downstream disconnect."
-                assert model_exits == 2
+                assert len(built_models) == 2
+                second_client = _model_http_client(built_models[1])
+                assert second_client is not None
+                assert second_client.is_closed is True
+                assert harness.app.state.assistant._active == {}
             finally:
                 send_gate.open()
                 if gc_was_enabled:

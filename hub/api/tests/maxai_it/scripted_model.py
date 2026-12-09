@@ -137,6 +137,7 @@ class ScriptedModel:
     def __init__(self, steps: Sequence[ScriptStep] = ()) -> None:
         self._steps: deque[ScriptStep] = deque(steps)
         self.calls: list[RecordedModelCall] = []
+        self.errors: list[BaseException] = []
 
     def enqueue(self, *steps: ScriptStep) -> None:
         self._steps.extend(steps)
@@ -162,10 +163,12 @@ class ScriptedModel:
                 )
             )
             if not self._steps:
-                raise AssertionError(
+                err = AssertionError(
                     f"ScriptedModel exhausted on model call #{call_index + 1}; "
                     f"tool_names={tuple(tool.name for tool in info.function_tools)!r}"
                 )
+                self.errors.append(err)
+                raise err
             step = self._steps.popleft()
             if isinstance(step, ErrorStep):
                 raise step.error
@@ -190,8 +193,14 @@ class ScriptedModel:
                     )
                 yield payload
                 return
-            async for item in step.handler(list(messages), info):
-                yield item
+            try:
+                async for item in step.handler(list(messages), info):
+                    yield item
+            except (asyncio.CancelledError, GeneratorExit):
+                raise
+            except BaseException as exc:
+                self.errors.append(exc)
+                raise
 
         return FunctionModel(stream_function=_stream)
 
