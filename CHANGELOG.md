@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.36] - 2026-12-09
+
+### Changed
+
+- MaxAI no longer resends earlier tool output in full on every model request. The last two turns go to the model as they were; for older turns each tool result becomes a one-line summary (tool, key arguments, status, snapshot), and the model calls the tool again when it needs exact figures. Stored conversations and their replay are unchanged.
+
 ## [1.97.35] - 2026-12-09
 
 ### Changed
