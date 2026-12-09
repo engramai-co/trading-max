@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.40] - 2026-12-09
+
+### Added
+
+- A MaxAI chat can choose its model. The assistant status lists "Default (follow settings)" plus every connected model at the destination you have consented to, and a chat request may name one with `routeId` and an optional reasoning level; anything else is refused with 422 before a model request is sent. Each answer records the provider, model and reasoning it actually used, and retries and continuations keep that model. The quick and complex tiers in Settings now govern background work only. Switching to another provider's destination waits for a consent design.
+
 ## [1.97.39] - 2026-12-09
 
 ### Changed
