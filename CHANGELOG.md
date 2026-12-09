@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.39] - 2026-12-09
+
+### Changed
+
+- Long MaxAI conversations no longer fail when the history outgrows the model's context. When a request nears the model's context window or the per-turn token budget, turns older than the last two are folded into one short summary of the earlier questions, their account and snapshot, and citations of the evidence already read. The summary is built by the Hub without an extra model call and only changes what is sent to the model; stored conversations are unchanged.
+
 ## [1.97.38] - 2026-12-09
 
 ### Changed

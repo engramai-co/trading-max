@@ -14,6 +14,8 @@ from typing import Any
 import httpx
 import uvicorn
 from fastapi import FastAPI
+from pydantic_ai.models.wrapper import WrapperModel
+from pydantic_ai.profiles import ModelProfile
 from trading_max_api.agent.cache import TurnSnapshotCache, turn_cache
 from trading_max_api.agent.deps import ALL_ACCOUNT_SCOPES, AccountScope
 from trading_max_api.agent.runtime import run_settings
@@ -127,6 +129,20 @@ def _configure_local_assistant_connection(
             )
 
 
+class _WindowedModel(WrapperModel):
+    def __init__(self, wrapped: Any, context_window: int) -> None:
+        super().__init__(wrapped)
+        self._context_window = context_window
+
+    @property
+    def profile(self) -> ModelProfile:  # type: ignore[override]
+        return {**self.wrapped.profile, "context_window": self._context_window}
+
+    @property
+    def context_window(self) -> int:
+        return self._context_window
+
+
 class MaxAIHarness:
     """In-loop real FastAPI + SQLite + synthetic snapshot harness for Layer 1 & Layer 2."""
 
@@ -136,6 +152,7 @@ class MaxAIHarness:
         *,
         scripted_model: ScriptedModel | None = None,
         local_stub: LocalOpenAIStub | None = None,
+        model_context_window: int | None = None,
         profile: WorkspaceProfile = "default",
         allowed_scopes: frozenset[AccountScope] = ALL_ACCOUNT_SCOPES,
         workspace: EvalWorkspace | None = None,
@@ -151,6 +168,7 @@ class MaxAIHarness:
         self.data_root = data_root
         self.scripted_model = scripted_model
         self.local_stub = local_stub
+        self.model_context_window = model_context_window
         self.profile = profile
         self.allowed_scopes = allowed_scopes
         self.workspace = workspace or build_workspace_for_profile(data_root, profile)
@@ -251,6 +269,15 @@ class MaxAIHarness:
                 )
 
             app.state.assistant.bind_model = bind_scripted_model
+        elif self.model_context_window is not None:
+            production_bind = app.state.assistant.bind_model
+            window = self.model_context_window
+
+            async def bind_windowed_model(tier: AssistantTier) -> BoundModel:
+                bound = await production_bind(tier)
+                return replace(bound, model=_WindowedModel(bound.model, window))
+
+            app.state.assistant.bind_model = bind_windowed_model
 
         return app
 
@@ -455,6 +482,7 @@ class MaxAIHarness:
             self.data_root,
             scripted_model=self.scripted_model,
             local_stub=self.local_stub,
+            model_context_window=self.model_context_window,
             profile=self.profile,
             allowed_scopes=self.allowed_scopes,
             workspace=self.workspace,
