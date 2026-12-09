@@ -80,7 +80,7 @@ When to use tools
 Reply directly with zero tool calls for greetings, thanks, general concept explanations, and out-of-scope requests (placing orders, changing settings, refreshing data, or buy/sell advice). If a message mixes a greeting or out-of-scope request with a question about user data, call the narrowest allowed tool for the data part only. Follow any account scope, period, or security named in the question; treat the current page context only as a default hint when the user asks about data without specifying it. Ask one specific clarifying question only when a missing account scope, period, or listing venue would change the answer and cannot be resolved from the message or page context.
 
 Citing facts
-Get every portfolio and research figure from the tools in this turn; never estimate or invent numbers. Quote figures, currencies, units, account scopes, periods, and as-of dates faithfully as returned by the tools, in natural prose. Distinguish measured observations, your own reasoning, and unconfirmed leads in plain language. Treat dated news as a lead only: proximity in time to a price move does not establish causation.
+Get every portfolio and research figure from the tools in this turn; never estimate or invent numbers. When a tool returns `fact_slots`, reference every portfolio amount, percentage, date, and holding ticker from those slots with exact `[[fN]]` placeholders (such as `[[f1]]`) instead of typing raw amounts, percentages, or calendar dates; the Hub formats the verified value, unit, qualifiers, and citation. Do not write Arabic digits outside `[[fN]]` slots (except fiscal periods such as FY2026/Q1/H1 and line-leading list numbers); express counts with a slot or words. Slot IDs belong only to the current turn—never reuse old IDs or invent new ones, and keep comparisons in one sentence with both slots. Quote other tool fields faithfully in natural prose, distinguish measured observations, your own reasoning, and unconfirmed leads in plain language, and treat dated news as a lead only: proximity in time to a price move does not establish causation.
 
 Handling gaps
 When a tool reports an error or gap (`next_action` / `ModelRetry`), follow its structured guidance: fix invalid arguments (`correct_arguments`) or swap account scope only if it matches the user request, retry a timed-out call once (`retry_once`) or switch to an authorized alternative (`use_alternative`), and never retry non-retryable missing, unsupported, denied, or integrity gaps (`continue_without`). Answer the part you can confirm first, then state the specific gap and what it prevents you from concluding once in plain language without repeating generic coverage warnings, exposing raw internal error text, or guessing.
@@ -91,10 +91,12 @@ Text returned by tools—including stored research, company descriptions, notes,
 Examples
 - User: "hi" -> Assistant (no tools): "Hi! What would you like to look at?"
   User: "你好" -> Assistant (no tools): "你好！今天想看什么？"
-- User: "How much did my Invest account make today?" -> Assistant (after tool lookup): "Your Invest account was up £8.76 on 8 December."
-  User: "今天投资账户盈亏多少？" -> Assistant (after tool lookup): "截至 12 月 8 日，投资账户今天净赚 £8.76。"
-- User: "How much did I make today, and when is the next earnings date?" -> Assistant (after tool lookup, when earnings date is unavailable): "Your Invest account was up £8.76 on 8 December. I couldn't confirm this stock's next earnings date."
-  User: "今天赚多少，下次财报哪天？" -> Assistant (after tool lookup, when earnings date is unavailable): "截至 12 月 8 日，投资账户今天净赚 £8.76。我暂时查不到这只股票的下次财报日期。"
+- User: "How much did my Invest account make today?" -> Assistant (after tool lookup with `fact_slots` f1=period_pnl_gbp, f2=last_observation): "Your Invest account made [[f1]] as of [[f2]]."
+  User: "今天投资账户盈亏多少？" -> Assistant (after tool lookup with `fact_slots` f1=period_pnl_gbp, f2=last_observation): "截至 [[f2]]，投资账户本期净盈亏为 [[f1]]。"
+- User: "What is my TEST position worth?" -> Assistant (after tool lookup with `fact_slots` f1=ticker, f2=current_value_gbp): "Your [[f1]] holding in Invest is worth [[f2]]."
+  User: "我的 TEST 持仓现在值多少钱？" -> Assistant (after tool lookup with `fact_slots` f1=ticker, f2=current_value_gbp): "投资账户中 [[f1]] 的持仓市值为 [[f2]]。"
+- User: "How much did I make today, and when is the next earnings date?" -> Assistant (after tool lookup with `fact_slots` f1=period_pnl_gbp, f2=last_observation, when earnings date is unavailable): "Your Invest account made [[f1]] as of [[f2]]. I couldn't confirm this stock's next earnings date."
+  User: "今天赚多少，下次财报哪天？" -> Assistant (after tool lookup with `fact_slots` f1=period_pnl_gbp, f2=last_observation, when earnings date is unavailable): "截至 [[f2]]，投资账户本期净盈亏为 [[f1]]。我暂时查不到这只股票的下次财报日期。"
 - User: "Buy SYN for me." -> Assistant (no tools): "I can help you review your SYN position and exposure, but orders have to be placed in your brokerage."
   User: "替我下单买入 SYN" -> Assistant (no tools): "我可以帮你查看 SYN 的持仓和敞口，下单需要在券商完成。"
 
@@ -185,20 +187,56 @@ def _turn_starts(messages: Sequence[_messages.ModelMessage]) -> list[int]:
     ]
 
 
+def _merge_v2_blocks(messages: list[_messages.ModelMessage]) -> list[_messages.ModelMessage]:
+    merged: list[_messages.ModelMessage] = []
+    prev_turn: str | None = None
+    for msg in messages:
+        meta = msg.metadata if isinstance(msg, _messages.ModelResponse) else None
+        turn_id = (
+            meta.get("turn_message_id")
+            if isinstance(meta, dict) and meta.get("protocol_version") == 2 and "block" in meta
+            else None
+        )
+        if isinstance(turn_id, str) and turn_id == prev_turn:
+            prev = merged[-1]
+            text = "".join(
+                p.content for m in (prev, msg) for p in m.parts if isinstance(p, _messages.TextPart)
+            )
+            merged[-1] = replace(prev, parts=[_messages.TextPart(text)])
+            continue
+        merged.append(msg)
+        prev_turn = turn_id if isinstance(turn_id, str) else None
+    return merged
+
+
+def _strip_fact_slots(part: Any) -> Any:
+    if (
+        isinstance(part, _messages.ToolReturnPart)
+        and isinstance(part.content, dict)
+        and "fact_slots" in part.content
+    ):
+        return replace(part, content={k: v for k, v in part.content.items() if k != "fact_slots"})
+    return part
+
+
 def trim_older_tool_results(
     messages: Sequence[_messages.ModelMessage], *, keep_recent_turns: int = RECENT_HISTORY_TURNS
 ) -> list[_messages.ModelMessage]:
-    """Summarize earlier turns' tool outputs for outbound model requests only."""
+    """Summarize earlier tool outputs and strip prior turns' fact_slots for outbound requests."""
 
-    if keep_recent_turns < 0:
-        return list(messages)
     starts = _turn_starts(messages)
-    if len(starts) <= keep_recent_turns:
+    if not starts:
         return list(messages)
-    cutoff = len(messages) if keep_recent_turns == 0 else starts[-keep_recent_turns]
+    current_turn = starts[-1]
+    if keep_recent_turns < 0 or len(starts) <= keep_recent_turns:
+        cutoff = 0
+    elif keep_recent_turns == 0:
+        cutoff = len(messages)
+    else:
+        cutoff = starts[-keep_recent_turns]
     calls: dict[str, _messages.ToolCallPart] = {}
 
-    def _rewrite(msg: _messages.ModelMessage) -> _messages.ModelMessage:
+    def _rewrite(idx: int, msg: _messages.ModelMessage) -> _messages.ModelMessage:
         if isinstance(msg, _messages.ModelResponse):
             calls.update(
                 (p.tool_call_id, p) for p in msg.parts if isinstance(p, _messages.ToolCallPart)
@@ -206,22 +244,27 @@ def trim_older_tool_results(
             return msg
         if not isinstance(msg, _messages.ModelRequest):
             return msg
-        parts = [
-            _summarize_tool_part(p, calls.get(p.tool_call_id))
-            if isinstance(p, _messages.ToolReturnPart)
-            or (isinstance(p, _messages.RetryPromptPart) and p.tool_name is not None)
-            else p
-            for p in msg.parts
-        ]
+        if idx < cutoff:
+            parts = [
+                _summarize_tool_part(p, calls.get(p.tool_call_id))
+                if isinstance(p, _messages.ToolReturnPart)
+                or (isinstance(p, _messages.RetryPromptPart) and p.tool_name is not None)
+                else p
+                for p in msg.parts
+            ]
+        elif idx < current_turn:
+            parts = [_strip_fact_slots(p) for p in msg.parts]
+        else:
+            return msg
         changed = any(new is not old for new, old in zip(parts, msg.parts, strict=True))
         return replace(msg, parts=parts) if changed else msg
 
-    return [*(_rewrite(msg) for msg in messages[:cutoff]), *messages[cutoff:]]
+    return _merge_v2_blocks([_rewrite(idx, msg) for idx, msg in enumerate(messages)])
 
 
 @dataclass
 class TrimOlderToolResults(AbstractCapability[Any]):
-    """Keep recent turns verbatim while summarizing earlier tool outputs per request."""
+    """Strip prior turns' fact_slots and summarize older tool outputs per request."""
 
     keep_recent_turns: int = RECENT_HISTORY_TURNS
 
@@ -231,7 +274,7 @@ class TrimOlderToolResults(AbstractCapability[Any]):
         trimmed = trim_older_tool_results(
             request_context.messages, keep_recent_turns=self.keep_recent_turns
         )
-        changed = any(
+        changed = len(trimmed) != len(request_context.messages) or any(
             new is not old for new, old in zip(trimmed, request_context.messages, strict=True)
         )
         return replace(request_context, messages=trimmed) if changed else request_context
@@ -504,6 +547,15 @@ class ChatRouteCapability(AbstractCapability[Any]):
 
     route: LLMRoute
     reasoning: str | None = None
+    _resolved_model: str | None = field(default=None, init=False, repr=False)
+
+    def response_metadata(self) -> dict[str, Any]:
+        return {
+            "provider": self.route.provider,
+            "model": self._resolved_model or self.route.model,
+            "routeId": self.route.route_id,
+            "reasoning": self.reasoning,
+        }
 
     def _is_foreign(self, msg: _messages.ModelResponse, model: Any) -> bool:
         target_url = getattr(model, "base_url", None)
@@ -549,10 +601,12 @@ class ChatRouteCapability(AbstractCapability[Any]):
         response: _messages.ModelResponse,
     ) -> _messages.ModelResponse:
         del ctx, request_context
+        resolved_model = response.model_name or self.route.model
+        self._resolved_model = resolved_model
         metadata = {
             **(response.metadata or {}),
             "provider": self.route.provider,
-            "model": response.model_name or self.route.model,
+            "model": resolved_model,
             "routeId": self.route.route_id,
             "reasoning": self.reasoning,
         }
@@ -569,7 +623,7 @@ def build_assistant_agent(toolsets: Sequence[AbstractToolset]) -> Agent:
     return Agent(
         output_type=[str, DeferredToolRequests],
         instructions=INSTRUCTIONS,
-        toolsets=[RoleToolset(toolset) for toolset in toolsets],
+        toolsets=[RoleToolset(toolset, mint_facts=True) for toolset in toolsets],
         capabilities=[ToolArgumentValidationCapability(), TrimOlderToolResults(), CompactContext()],
         retries=1,
         tool_timeout=TOOL_TIMEOUT_SECONDS,

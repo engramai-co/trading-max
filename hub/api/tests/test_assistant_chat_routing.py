@@ -484,7 +484,7 @@ def test_retry_pins_default_and_explicit_turn_routes_and_explicit_default_follow
         async def respond(messages, info: AgentInfo):
             del messages, info
             observed.append((connection.provider, connection.model, None))
-            yield f"{connection.provider}/{connection.model}"
+            yield "Routed reply."
 
         return FunctionModel(stream_function=respond, model_name=connection.model)
 

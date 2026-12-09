@@ -13,7 +13,7 @@ from starlette.responses import StreamingResponse
 
 from ..agent.readings import ReadingEvent, ReadingService
 from ..agent.roles import role_registry
-from ..agent.service import AssistantService, ChatFormat
+from ..agent.service import AssistantService, ChatFormat, MaxAIBlockEvent
 from ..models import ApiModel
 from .dependencies import require_write_auth
 
@@ -57,11 +57,20 @@ def _service(request: Request) -> AssistantService:
     return service
 
 
+class AssistantChatStream(StreamingResponse):
+    media_type = "text/event-stream"
+
+
 @router.post(
     "/v1/assistant/chat",
     dependencies=[Depends(require_write_auth)],
-    response_class=Response,
-    responses={200: {"description": "Vercel AI SDK UI message stream (SSE)."}},
+    response_class=AssistantChatStream,
+    responses={
+        200: {
+            "model": MaxAIBlockEvent | dict[str, Any],
+            "description": "Vercel AI SDK UI message stream (SSE) including `data-maxai-block` chunks.",
+        }
+    },
 )
 async def assistant_chat(
     request: Request,

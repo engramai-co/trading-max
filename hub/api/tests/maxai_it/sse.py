@@ -254,7 +254,13 @@ class LiveSSEStream:
         if self.response is not None:
             await self.response.aclose()
 
+    def blocks(self) -> list[dict[str, Any]]:
+        return [event for event in self.events if event.get("type") == "data-maxai-block"]
+
     def text(self) -> str:
+        blocks = self.blocks()
+        if blocks:
+            return "".join(str((event.get("data") or {}).get("text", "")) for event in blocks)
         return "".join(
             str(event.get("delta", ""))
             for event in self.events
@@ -292,7 +298,13 @@ class CompletedTurn:
     def json(self) -> Any:
         return json.loads(self.body.decode("utf-8"))
 
+    def blocks(self) -> list[dict[str, Any]]:
+        return [event for event in self.events if event.get("type") == "data-maxai-block"]
+
     def text(self) -> str:
+        blocks = self.blocks()
+        if blocks:
+            return "".join(str((event.get("data") or {}).get("text", "")) for event in blocks)
         return "".join(
             str(event.get("delta", ""))
             for event in self.events

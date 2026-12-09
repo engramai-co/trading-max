@@ -12,33 +12,44 @@ import logging
 import re
 import time
 from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Sequence
+from copy import copy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, get_args
+from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import anyio
 from fastapi import HTTPException
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 from pydantic_ai import Agent, AgentRunResultEvent, CancellationToken, DeferredToolResults
+from pydantic_ai._conversation_marks import mark_stored, stored_boundary
 from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.conversation import Conversation
+from pydantic_ai.conversation_store import ConversationEntry
 from pydantic_ai.exceptions import RunCancelled, RunTimedOut
 from pydantic_ai.messages import (
     FinalResultEvent,
+    FunctionToolCallEvent,
+    FunctionToolResultEvent,
     ModelMessage,
     ModelRequest,
     ModelResponse,
     PartDeltaEvent,
     PartEndEvent,
     PartStartEvent,
+    TextPart,
+    TextPartDelta,
     ToolAvailabilityDeltaPart,
+    ToolCallPart,
     UserPromptPart,
 )
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
+from pydantic_ai.tools import DeferredToolRequests
 from pydantic_ai.ui._adapter import get_ui_message_id
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
-from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, ErrorChunk
+from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, DataChunk, ErrorChunk
 from pydantic_ai.usage import RunUsage
 from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
@@ -50,10 +61,18 @@ from ..llm_routing import AssistantTier, ChatRoute
 from ..models import AssistantReasoning
 from .cache import TurnSnapshotCache
 from .deps import AccountScope, ToolBindings, ToolProfile
+from .facts import FactTable, SentenceVerification, split_sentences, verify_sentence
 from .insights import CalendarDay
 from .research_tools import SeriesId
-from .roles import PageRole, RoleContext
-from .runtime import USAGE_LIMITS, FirstModelEventTimedOut, TurnLimits, error_code, run_context
+from .roles import PageRole, ReadingEvidence, RoleContext
+from .runtime import (
+    USAGE_LIMITS,
+    ChatRouteCapability,
+    FirstModelEventTimedOut,
+    TurnLimits,
+    error_code,
+    run_context,
+)
 from .store import SqliteConversationStore
 from .tools import Lens, Listing, PageRange, Ticker
 
@@ -80,6 +99,29 @@ DEFAULT_TIMEZONE = "Europe/London"
 LIST_LIMIT = 100
 MAX_ACTIVE_RUNS = 2
 _VALID_REASONING = frozenset(get_args(AssistantReasoning))
+MAXAI_BLOCK_DATA_TYPE = "data-maxai-block"
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+class MaxAIBlockData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    attempt_id: str
+    block_id: str
+    seq: int = Field(ge=1)
+    text: str
+    citations: list[ReadingEvidence]
+
+
+class MaxAIBlockEvent(BaseModel):
+    type: Literal["data-maxai-block"]
+    data: MaxAIBlockData
+
+
+def serialize_maxai_block(block: MaxAIBlockData | dict[str, Any]) -> dict[str, Any]:
+    return MaxAIBlockEvent.model_validate(
+        {"type": MAXAI_BLOCK_DATA_TYPE, "data": block}
+    ).model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
 class AssistantUnavailable(RuntimeError):
@@ -179,16 +221,210 @@ class ChatContext(BaseModel):
     observation: ChatObservation | None = None
 
 
+@dataclass
+class _TurnCommitter:
+    store: SqliteConversationStore
+    table: FactTable
+    turn_scope: str | None
+    timezone: ZoneInfo
+    route_capability: ChatRouteCapability | None = None
+    provider_url: str | None = None
+    turn_message_id: str = field(default_factory=lambda: f"msg_{uuid4().hex}")
+    attempt_id: str = field(default_factory=lambda: f"att_{uuid4().hex}")
+    seq: int = 0
+    rejected_reasons: list[str] = field(default_factory=list)
+    saved_entries: list[ConversationEntry] = field(default_factory=list)
+    persisted: Conversation | None = None
+    _buffer: str = ""
+    _pending_preface: list[SentenceVerification] = field(default_factory=list)
+    _pending_calls: list[ToolCallPart] = field(default_factory=list)
+    _pending_returns: list[Any] = field(default_factory=list)
+    _queued_tools: list[ModelMessage] = field(default_factory=list)
+    _queued_chunks: list[DataChunk] = field(default_factory=list)
+    _resumed_calls: set[str] = field(default_factory=set)
+    _closed: bool = False
+
+    def bind_conversation(self, conversation: Conversation, *, branching: bool) -> None:
+        persisted = replace(
+            conversation,
+            messages=list(conversation.messages),
+            usage=copy(conversation.usage),
+            new_message_index=None if branching else conversation.new_message_index,
+        )
+        if not branching and (boundary := stored_boundary(conversation)) is not None:
+            mark_stored(persisted, persisted.messages[:boundary])
+        if dtr := persisted.deferred_tool_requests:
+            self._resumed_calls = {part.tool_call_id for part in (*dtr.calls, *dtr.approvals)}
+        self.persisted = persisted
+
+    def close(self) -> None:
+        self._closed = True
+        self._buffer = ""
+        self._pending_preface.clear()
+
+    def _v2_meta(self, **extra: Any) -> dict[str, Any]:
+        route_meta = (
+            self.route_capability.response_metadata() if self.route_capability is not None else {}
+        )
+        return {
+            **route_meta,
+            "protocol_version": 2,
+            "turn_message_id": self.turn_message_id,
+            **extra,
+        }
+
+    def record_tool_result(self, part: Any) -> None:
+        self._pending_returns.append(part)
+        if self._pending_calls:
+            returned = {getattr(item, "tool_call_id", None) for item in self._pending_returns}
+            if not all(call.tool_call_id in returned for call in self._pending_calls):
+                return
+            self._queued_tools.append(
+                ModelResponse(
+                    parts=list(self._pending_calls),
+                    provider_url=self.provider_url,
+                    metadata=self._v2_meta(),
+                )
+            )
+            self._pending_calls.clear()
+        self._queued_tools.append(ModelRequest(parts=list(self._pending_returns)))
+        self._pending_returns.clear()
+
+    def _drain_sentences(self, *, final: bool) -> list[SentenceVerification]:
+        sentences, self._buffer = split_sentences(self._buffer, final=final)
+        ready: list[SentenceVerification] = []
+        for sentence in sentences:
+            ver = verify_sentence(
+                sentence,
+                self.table,
+                turn_scope=self.turn_scope,
+                locale="zh" if _CJK_RE.search(sentence) else "en",
+                timezone=self.timezone,
+            )
+            has_fact = bool(self.seq or ready)
+            if not ver.ok:
+                if ver.reason:
+                    self.rejected_reasons.append(ver.reason)
+            elif has_fact:
+                ready.append(ver)
+            elif ver.slot_ids:
+                ready.extend((*self._pending_preface, ver))
+                self._pending_preface.clear()
+            else:
+                self._pending_preface.append(ver)
+        return ready
+
+    async def _commit(
+        self, verifications: Sequence[SentenceVerification], *, result: Any = None
+    ) -> list[DataChunk]:
+        if self.persisted is None or (not verifications and result is None):
+            return []
+        self.persisted.messages.extend(self._queued_tools)
+        self._queued_tools.clear()
+        chunks: list[DataChunk] = []
+        for ver in verifications:
+            if ver.text is None:
+                continue
+            self.seq += 1
+            block = serialize_maxai_block(
+                MaxAIBlockData(
+                    attempt_id=self.attempt_id,
+                    block_id=f"blk_{uuid4().hex}",
+                    seq=self.seq,
+                    text=ver.text,
+                    citations=list(ver.citations),
+                )
+            )
+            chunks.append(DataChunk(type=block["type"], data=block["data"]))
+            self.persisted.messages.append(
+                ModelResponse(
+                    parts=[TextPart(ver.text)],
+                    provider_url=self.provider_url,
+                    metadata=self._v2_meta(block=block["data"]),
+                )
+            )
+        if result is not None:
+            self.persisted.usage = result.conversation.usage
+            self.persisted.deferred_tool_requests = result.conversation.deferred_tool_requests
+        self.saved_entries.extend(await self.store.save(self.persisted, scope=CONVERSATION_SCOPE))
+        if result is not None and self.persisted.revision is not None:
+            result._conversation_saved(self.persisted.revision)
+        return chunks
+
+    async def feed_text(self, delta: str) -> list[DataChunk]:
+        if not delta or self._closed:
+            return []
+        self._buffer += delta
+        return await self._commit(self._drain_sentences(final=False))
+
+    async def end_response_buffer(self) -> list[DataChunk]:
+        if self._closed or not self._buffer:
+            return []
+        self._buffer += " "
+        ready = self._drain_sentences(final=False)
+        self._buffer = ""
+        return await self._commit(ready)
+
+    async def finalize(self, result: Any) -> list[ConversationEntry] | None:
+        if (
+            self._closed
+            or getattr(result.response, "state", "complete") != "complete"
+            or getattr(result.response, "finish_reason", None) in {"length", "content_filter"}
+        ):
+            self.close()
+            return None
+        self._closed = True
+        ready = self._drain_sentences(final=True)
+        if not self.seq and not ready and not self.rejected_reasons:
+            ready = list(self._pending_preface)
+        self._pending_preface.clear()
+        if not ready and not self.seq:
+            return None
+        self._queued_chunks.extend(await self._commit(ready, result=result))
+        return list(self.saved_entries)
+
+
+@dataclass
 class _SanitizedEventStream(VercelAIEventStream):
+    committer: _TurnCommitter = field(kw_only=True)
+
     async def handle_tool_availability_delta(self, event: Any) -> AsyncIterator[BaseChunk]:
         if False:
             yield
+
+    async def handle_text_start(
+        self, part: TextPart, follows_text: bool = False
+    ) -> AsyncIterator[BaseChunk]:
+        for chunk in await self.committer.feed_text(part.content):
+            yield chunk
+
+    async def handle_text_delta(self, delta: TextPartDelta) -> AsyncIterator[BaseChunk]:
+        for chunk in await self.committer.feed_text(delta.content_delta):
+            yield chunk
+
+    async def handle_text_end(
+        self, part: TextPart, followed_by_text: bool = False
+    ) -> AsyncIterator[BaseChunk]:
+        if False:
+            yield
+
+    async def handle_event(self, event: Any) -> AsyncIterator[BaseChunk]:
+        if isinstance(event, FunctionToolCallEvent):
+            for chunk in await self.committer.end_response_buffer():
+                yield chunk
+            if event.part.tool_call_id not in self.committer._resumed_calls:
+                self.committer._pending_calls.append(event.part)
+        elif isinstance(event, FunctionToolResultEvent):
+            self.committer.record_tool_result(event.part)
+        async for chunk in super().handle_event(event):
+            yield chunk
 
     async def encode_stream(self, stream: AsyncIterator[BaseChunk]) -> AsyncIterator[str]:
         try:
             async for event in stream:
                 yield self.encode_event(event)
         finally:
+            self.committer.close()
             with anyio.CancelScope(shield=True):
                 await _aclose(stream)
 
@@ -200,6 +436,7 @@ class _SanitizedEventStream(VercelAIEventStream):
         )
 
     async def on_cancelled(self, cancelled: RunCancelled) -> AsyncIterator[BaseChunk]:
+        self.committer.close()
         if isinstance(cancelled, RunTimedOut):
             code = error_code(cancelled)
             LOGGER.warning(
@@ -212,6 +449,7 @@ class _SanitizedEventStream(VercelAIEventStream):
             yield chunk
 
     async def on_error(self, error: Exception) -> AsyncIterator[BaseChunk]:
+        self.committer.close()
         code = error_code(error)
         LOGGER.warning(
             "assistant run failed",
@@ -291,6 +529,7 @@ def _turn_context_metadata(context: ChatContext, snapshot_id: str | None) -> dic
 
 @dataclass
 class _Adapter(VercelAIAdapter):
+    committer: _TurnCommitter = field(kw_only=True)
     turn_context: dict[str, Any] | None = None
     first_event_timeout: float | None = None
     deadline: float | None = None
@@ -302,7 +541,37 @@ class _Adapter(VercelAIAdapter):
             sdk_version=self.sdk_version,
             server_message_id=self.server_message_id,
             manage_system_prompt=self.manage_system_prompt,
+            committer=self.committer,
         )
+
+    async def _load_conversation(
+        self, conversation_id: str | None, deferred_tool_results: DeferredToolResults | None
+    ) -> Conversation | None:
+        conversation = await super()._load_conversation(conversation_id, deferred_tool_results)
+        if conversation is not None:
+            self.committer.bind_conversation(
+                conversation, branching=self._resubmitted_turn is not None
+            )
+        return conversation
+
+    async def _save_conversation(self, result: Any) -> None:
+        if isinstance(result.output, DeferredToolRequests) and self.committer.seq == 0:
+            await super()._save_conversation(result)
+            return
+        if (entries := await self.committer.finalize(result)) is not None:
+            self._saved_run = result, entries
+
+    def _announce_saved_entries(self, on_complete: Any) -> Any:
+        base = super()._announce_saved_entries(on_complete)
+
+        async def announce(result: Any) -> AsyncIterator[BaseChunk]:
+            chunks, self.committer._queued_chunks = self.committer._queued_chunks, []
+            for chunk in chunks:
+                yield chunk
+            async for event in base(result):
+                yield event
+
+        return announce
 
     def run_stream_native(self, **kwargs: Any) -> AsyncIterator[Any]:
         if self.deadline is not None:
@@ -666,7 +935,10 @@ def _turn_metadata(messages: Sequence[ModelMessage], body: dict[str, Any]) -> di
     after_user: ModelResponse | None = None
     for msg in reversed(messages):
         if isinstance(msg, ModelResponse):
-            if isinstance(message_id, str) and get_ui_message_id(msg) == message_id:
+            if isinstance(message_id, str) and (
+                get_ui_message_id(msg) == message_id
+                or (msg.metadata or {}).get("turn_message_id") == message_id
+            ):
                 return msg.metadata
             latest = latest or msg
             after_user = msg
@@ -843,6 +1115,20 @@ class AssistantService:
 
                 snapshot_id = getattr(deps, "snapshot_id", None)
                 turn_context = _turn_context_metadata(context, snapshot_id)
+                turn_state = getattr(deps, "turn_state", None)
+                route_cap = next(
+                    (cap for cap in bound.capabilities if isinstance(cap, ChatRouteCapability)),
+                    None,
+                )
+                raw_base_url = getattr(model, "base_url", None)
+                committer = _TurnCommitter(
+                    store=self.store,
+                    table=turn_state.facts if turn_state is not None else FactTable(),
+                    turn_scope=(turn_context or {}).get("scope"),
+                    timezone=zone,
+                    route_capability=route_cap,
+                    provider_url=raw_base_url if isinstance(raw_base_url, str) else None,
+                )
                 await model.__aenter__()
                 entered = True
                 response = await _Adapter.dispatch_request(
@@ -852,6 +1138,7 @@ class AssistantService:
                     turn_context=turn_context,
                     first_event_timeout=FIRST_EVENT_TIMEOUT_SECONDS,
                     deadline=deadline,
+                    committer=committer,
                     model=model,
                     model_settings=bound.settings,
                     cancellation_token=bound.cancellation_token,
@@ -940,13 +1227,7 @@ class AssistantService:
         conversation = await self.store.load(conversation_id, scope=CONVERSATION_SCOPE)
         if conversation is None:
             raise HTTPException(status_code=404, detail={"code": "conversation_not_found"})
-        messages = _Adapter.dump_messages(
-            _strip_internal_deltas(conversation.messages), sdk_version=SDK_VERSION
-        )
-        return [
-            message.model_dump(mode="json", by_alias=True, exclude_none=True)
-            for message in messages
-        ]
+        return _dump_ui_messages(conversation.messages)
 
     async def delete_conversations(self) -> None:
         self._expire_abandoned_runs()
@@ -963,6 +1244,35 @@ class AssistantService:
             await self.store.delete(conversation_id, scope=CONVERSATION_SCOPE)
         finally:
             self.release(conversation_id)
+
+
+def _dump_ui_messages(messages: Sequence[ModelMessage]) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    by_turn: dict[str, dict[str, Any]] = {}
+    for message in _Adapter.dump_messages(
+        _strip_internal_deltas(messages), sdk_version=SDK_VERSION
+    ):
+        item = message.model_dump(mode="json", by_alias=True, exclude_none=True)
+        meta = item.get("metadata")
+        if (
+            item.get("role") != "assistant"
+            or not isinstance(meta, dict)
+            or meta.get("protocol_version") != 2
+            or not isinstance(turn_id := meta.get("turn_message_id"), str)
+        ):
+            merged.append(item)
+            continue
+        parts = [serialize_maxai_block(meta["block"])] if "block" in meta else item["parts"]
+        clean = {k: v for k, v in meta.items() if k not in {"block", "turn_message_id"}}
+        entry = by_turn.get(turn_id)
+        if entry is None:
+            entry = {"id": turn_id, "role": "assistant", "metadata": clean, "parts": []}
+            by_turn[turn_id] = entry
+            merged.append(entry)
+        else:
+            entry["metadata"].update(clean)
+        entry["parts"].extend(parts)
+    return merged
 
 
 __all__ = ["AssistantService", "AssistantUnavailable", "BoundModel", "ChatContext", "DepsForRun"]

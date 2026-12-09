@@ -283,14 +283,6 @@ def test_greeting_and_concept_questions_require_zero_tools_step1(
     asyncio.run(scenario())
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TargetProtocolGap,
-    reason=(
-        "Step 1: server-committed incremental block streaming (data-maxai-block) before stream "
-        "completion is not yet implemented"
-    ),
-)
 def test_first_verified_block_reaches_client_before_stream_ends_step1(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -403,6 +395,31 @@ def test_first_verified_block_reaches_client_before_stream_ends_step1(
                 assert isinstance(first_data.get("seq"), int)
                 first_seq = first_data["seq"]
                 assert "Invest" in _extract_block_text(first_block)
+                assert "1,005.66" in _extract_block_text(first_block)
+                assert first_data.get("citations")
+
+                stored_mid = await harness.app.state.assistant.store.load(
+                    "step1-first-block", scope="workspace"
+                )
+                assert stored_mid is not None
+                stored_blocks = [
+                    msg.metadata["block"]
+                    for msg in stored_mid.messages
+                    if getattr(msg, "metadata", None)
+                    and isinstance(msg.metadata, dict)
+                    and "block" in msg.metadata
+                ]
+                assert stored_blocks == [first_data]
+                reloaded_mid = await harness.get_conversation("step1-first-block")
+                assert reloaded_mid.status_code == 200
+                mid_blocks = [
+                    part
+                    for msg in reloaded_mid.json()["messages"]
+                    for part in msg.get("parts", [])
+                    if part.get("type") == "data-maxai-block"
+                ]
+                assert mid_blocks == [first_block]
+                assert gate.continued is False
             finally:
                 for task in (gate_task, event_task):
                     if not task.done():
@@ -440,7 +457,23 @@ def test_first_verified_block_reaches_client_before_stream_ends_step1(
             all_blocks = [
                 event for event in stream.events if event.get("type") == "data-maxai-block"
             ]
-            assert len(all_blocks) >= 2
+            assert len(all_blocks) == 2
+            assert not any(
+                event.get("type") in {"text-start", "text-delta", "text-end"}
+                for event in stream.events
+            )
+            reloaded_final = await harness.get_conversation("step1-first-block")
+            assert reloaded_final.status_code == 200
+            final_assistants = [
+                msg for msg in reloaded_final.json()["messages"] if msg["role"] == "assistant"
+            ]
+            assert len(final_assistants) == 1
+            final_blocks = [
+                part
+                for part in final_assistants[0]["parts"]
+                if part.get("type") == "data-maxai-block"
+            ]
+            assert final_blocks == all_blocks
 
     asyncio.run(scenario())
 

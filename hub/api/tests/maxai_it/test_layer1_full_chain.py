@@ -45,6 +45,13 @@ from .scripted_model import (
 )
 
 
+def _slot_id(payload: dict[str, Any], field: str, scope: str | None = None) -> str:
+    for entry in payload.get("fact_slots", ()):
+        if entry.get("field") == field and (scope is None or entry.get("scope") == scope):
+            return str(entry["id"])
+    raise AssertionError(f"Missing slot for field={field!r}, scope={scope!r} in {payload!r}")
+
+
 def _first_index(types: list[str], target: str) -> int:
     try:
         return types.index(target)
@@ -133,13 +140,15 @@ def test_layer1_plain_text_script_and_sse_ordering(tmp_path: Path) -> None:
             types = turn.event_types()
             assert types[0] == "start"
             assert _first_index(types, "start") < _first_index(types, "start-step")
-            assert _first_index(types, "start-step") < _first_index(types, "text-start")
-            assert _first_index(types, "text-start") < _first_index(types, "text-delta")
-            assert _first_index(types, "text-delta") < _first_index(types, "text-end")
-            assert _first_index(types, "text-end") < _first_index(types, "finish-step")
+            assert _first_index(types, "start-step") < _first_index(types, "data-maxai-block")
+            assert _first_index(types, "data-maxai-block") < _first_index(
+                types, "data-conversation-saved"
+            )
+            assert _first_index(types, "data-conversation-saved") < _first_index(
+                types, "finish-step"
+            )
             assert _first_index(types, "finish-step") < _first_index(types, "finish")
-            assert "data-conversation-saved" in types
-            assert _first_index(types, "text-end") < _first_index(types, "data-conversation-saved")
+            assert not any(kind in {"text-start", "text-delta", "text-end"} for kind in types)
             assert len(script.calls) == 1
 
     asyncio.run(scenario())
@@ -153,11 +162,10 @@ def test_layer1_single_real_tool_call_and_continuation(tmp_path: Path) -> None:
             payload = returns[0].content
             assert isinstance(payload, dict)
             observed_tool_payload.append(payload)
-            ev_id = payload["evidence_id"]
-            total = payload["data"]["total_value_gbp"]
+            total_slot = _slot_id(payload, "total_value_gbp", "invest")
             return (
-                f"Your Invest account total is £{total:,.2f} [{ev_id}].",
-                " Published as of 2026-02-03.",
+                f"Your Invest account total is [[{total_slot}]].",
+                " Verified from the pinned snapshot.",
             )
 
         script = tool_then_answer(
@@ -201,9 +209,15 @@ def test_layer1_single_real_tool_call_and_continuation(tmp_path: Path) -> None:
             assert _first_index(types, "tool-input-available") < _first_index(
                 types, "tool-output-available"
             )
-            assert _first_index(types, "tool-output-available") < _first_index(types, "text-delta")
-            assert _first_index(types, "text-end") < _first_index(types, "data-conversation-saved")
-            assert payload["evidence_id"] in turn.text()
+            assert _first_index(types, "tool-output-available") < _first_index(
+                types, "data-maxai-block"
+            )
+            assert _first_index(types, "data-maxai-block") < _first_index(
+                types, "data-conversation-saved"
+            )
+            assert not any(kind in {"text-start", "text-delta", "text-end"} for kind in types)
+            assert "£1,005.66" in turn.text()
+            assert turn.blocks()[0]["data"]["citations"][0]["evidenceId"] == payload["evidence_id"]
 
             assert len(harness.turn_caches) == 1
             cache = harness.turn_caches[-1]
@@ -223,11 +237,9 @@ def test_layer1_parallel_two_real_tools_and_turn_cache_reuse(tmp_path: Path) -> 
             holdings = by_name["list_holdings"]
             assert overview["status"] == "partial"
             assert holdings["status"] in {"ok", "partial"}
-            ticker = holdings["data"]["items"][0]["ticker"]
-            return (
-                f"Invest total £{overview['data']['total_value_gbp']:,.2f} [{overview['evidence_id']}]; "
-                f"top holding {ticker} [{holdings['evidence_id']}].",
-            )
+            total_slot = _slot_id(overview, "total_value_gbp", "invest")
+            ticker_slot = _slot_id(holdings, "ticker", "invest")
+            return (f"Invest total [[{total_slot}]]; top holding [[{ticker_slot}]].",)
 
         script = parallel_tools_then_answer(
             [
@@ -275,7 +287,7 @@ def test_layer1_tool_error_retries_with_fixed_arguments(tmp_path: Path) -> None:
             payload = returns[0].content
             assert payload["status"] == "ok"
             event_id = payload["data"]["items"][0]["id"]
-            return (f"Latest earnings record is {event_id} [{payload['evidence_id']}].",)
+            return (f"Latest earnings record is {event_id}.",)
 
         script = retry_after_tool_error(
             bad_call=ToolCallSpec(
@@ -327,7 +339,7 @@ def test_layer1_invalid_schema_argument_triggers_retry_and_recovers(tmp_path: Pa
                 tool_call_id="call_good_schema",
             ),
             answer=lambda returns: (
-                f"Recovered Invest overview [{returns[0].content['evidence_id']}].",
+                f"Recovered Invest overview [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]].",
             ),
         )
         async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
@@ -453,10 +465,13 @@ def _assert_paired_outbound_tools(messages: list[Any]) -> dict[str, ToolReturnPa
 
 
 def test_layer1_ten_turn_history_trims_earlier_tools_and_preserves_sqlite(tmp_path: Path) -> None:
+    turn_words = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+
     async def scenario() -> None:
         script = ScriptedModel(context_window=128_000)
         for turn in range(1, 11):
             expected_canary = f"SYNTH_TOOL_RAW_CANARY_{turn:02d}"
+            turn_word = turn_words[turn - 1]
             if turn == 3:
 
                 async def _turn3_reply(
@@ -466,10 +481,7 @@ def test_layer1_ten_turn_history_trims_earlier_tools_and_preserves_sqlite(tmp_pa
                     by_name = {part.tool_name: part.content for part in returns}
                     assert expected in json.dumps(by_name["read_research_lens"])
                     assert by_name["position_detail"]["scope"] == "invest"
-                    yield (
-                        "Turn 3 verified overview and research "
-                        f"[{by_name['read_research_lens']['evidence_id']}]."
-                    )
+                    yield "Turn three verified overview and research."
 
                 script.enqueue(
                     ToolCallsStep(
@@ -491,11 +503,11 @@ def test_layer1_ten_turn_history_trims_earlier_tools_and_preserves_sqlite(tmp_pa
                 continue
 
             def build_reply(
-                returns: list[Any], turn_no: int = turn, canary: str = expected_canary
+                returns: list[Any], label: str = turn_word, canary: str = expected_canary
             ) -> tuple[str, ...]:
                 payload = returns[0].content
                 assert canary in json.dumps(payload)
-                return (f"Turn {turn_no} verified snapshot [{payload['evidence_id']}].",)
+                return (f"Turn {label} verified snapshot.",)
 
             script.enqueue(
                 *tool_then_answer_steps(
@@ -610,7 +622,9 @@ def test_layer1_ten_turn_history_trims_earlier_tools_and_preserves_sqlite(tmp_pa
                     if msg["role"] == "assistant"
                     if (
                         text := "".join(
-                            p.get("text", "") for p in msg["parts"] if p.get("type") == "text"
+                            p["data"]["text"]
+                            for p in msg["parts"]
+                            if p.get("type") == "data-maxai-block"
                         )
                     )
                 ]
@@ -664,7 +678,8 @@ def test_mx2_wrong_lens_recovers_in_same_turn_preserving_call_id(tmp_path: Path)
             assert len(returns) == 1
             assert returns[0].tool_call_id == "call_wrong_lens"
             assert returns[0].content["status"] in {"ok", "partial"}
-            yield f"Confirmed analyst lens facts [{returns[0].content['evidence_id']}]."
+            assert returns[0].content.get("evidence_id")
+            yield "Confirmed analyst lens facts."
 
         script = ScriptedModel(
             [
@@ -728,6 +743,9 @@ def test_mx2_persistent_timeout_keeps_parallel_batch_facts_in_same_turn(
             assert [r.tool_call_id for r in retries] == ["call_slow_cal"]
             assert [r.tool_call_id for r in returns] == ["call_fast_overview"]
             batch_state["overview_id"] = returns[0].content["evidence_id"]
+            batch_state["total_slot"] = next(
+                s["id"] for s in returns[0].content["fact_slots"] if s["field"] == "total_value_gbp"
+            )
             batch_state["retry_payload"] = json.loads(str(retries[0].content))
             yield {
                 0: DeltaToolCall(
@@ -750,8 +768,8 @@ def test_mx2_persistent_timeout_keeps_parallel_batch_facts_in_same_turn(
             assert cal_res["quality"]["next_action"] == "use_alternative"
             batch_state["cal_id"] = cal_res["evidence_id"]
             yield (
-                f"Invest overview confirmed [{batch_state['overview_id']}]; "
-                f"upcoming calendar timed out [{batch_state['cal_id']}]."
+                f"Invest overview confirmed at [[{batch_state['total_slot']}]]; "
+                "upcoming calendar timed out."
             )
 
         script = ScriptedModel(
@@ -811,6 +829,9 @@ def test_mx2_complete_json_syntax_error_fails_to_tool_failed_and_keeps_batch_fac
             assert [r.tool_call_id for r in retries] == ["call_bad_json"]
             assert [r.tool_call_id for r in returns] == ["call_ok_overview"]
             state["overview_id"] = returns[0].content["evidence_id"]
+            state["total_slot"] = next(
+                s["id"] for s in returns[0].content["fact_slots"] if s["field"] == "total_value_gbp"
+            )
             state["retry_payload"] = json.loads(str(retries[0].content))
             yield {
                 0: DeltaToolCall(
@@ -825,7 +846,7 @@ def test_mx2_complete_json_syntax_error_fails_to_tool_failed_and_keeps_batch_fac
             assert [r.tool_call_id for r in returns] == ["call_bad_json"]
             assert returns[0].outcome == "failed"
             state["failed_payload"] = json.loads(str(returns[0].content))
-            yield f"Invest overview confirmed [{state['overview_id']}]; calendar arguments failed."
+            yield f"Invest overview confirmed at [[{state['total_slot']}]]; calendar arguments failed."
 
         script = ScriptedModel(
             [
@@ -901,7 +922,8 @@ def test_mx2_earnings_discover_true_suggests_discover_false_and_recovers(
             returns = latest_tool_returns(messages)
             assert len(returns) == 1
             assert returns[0].content["status"] == "ok"
-            yield f"Earnings event [{returns[0].content['evidence_id']}]."
+            assert returns[0].content.get("evidence_id")
+            yield "Earnings event confirmed."
 
         script = ScriptedModel(
             [

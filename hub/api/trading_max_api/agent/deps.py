@@ -17,6 +17,7 @@ from ..index_models import IndexHistory
 from ..models import SnapshotManifest
 from ..research_listing import PinnedListing
 from .cache import DEFAULT_TURN_CACHE_MAX_BYTES, TurnSnapshotCache
+from .facts import FactTable
 from .page_sources import PageSources
 
 ListingReader = Callable[..., PinnedListing]
@@ -42,6 +43,7 @@ class TurnState:
 
     unlocked_pages: set[str] = field(default_factory=set)
     page_sources: PageSources | None = None
+    facts: FactTable = field(default_factory=FactTable)
 
 
 def _normalize_aliases(supplied: dict[str, Any], schema: type[BaseModel] | None) -> dict[str, Any]:

@@ -20,7 +20,7 @@ from pydantic_ai.conversation_store import (
     ConversationRecord,
     ConversationStore,
 )
-from pydantic_ai.messages import ModelRequest, UserPromptPart
+from pydantic_ai.messages import ModelRequest, ModelResponse, UserPromptPart
 from trading_max.infrastructure import SqliteDatabase
 
 _RECORD = TypeAdapter(ConversationRecord)
@@ -99,6 +99,76 @@ def _title(entries: Sequence[ConversationEntry]) -> str | None:
 def _timestamp(value: datetime) -> str:
     moment = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
     return moment.astimezone(UTC).isoformat(timespec="microseconds")
+
+
+def _block_key(metadata: Any) -> tuple[str, int] | None:
+    if isinstance(metadata, dict) and metadata.get("protocol_version") == 2 and "block" in metadata:
+        block = metadata["block"]
+        if isinstance(block, dict):
+            attempt_id, seq = block.get("attempt_id"), block.get("seq")
+            if isinstance(attempt_id, str) and attempt_id and type(seq) is int and seq >= 1:
+                return attempt_id, seq
+        return ("", 0)
+    return None
+
+
+def _validate_v2_blocks(
+    connection: Any,
+    conversation_id: str,
+    stored: Any,
+    new_entries: tuple[ConversationEntry, ...],
+) -> None:
+    if not any(
+        isinstance(entry.message, ModelResponse) and _block_key(entry.message.metadata) is not None
+        for entry in new_entries
+    ):
+        return
+    max_seq: dict[str, int] = {}
+    closed: set[str] = set()
+    active: str | None = None
+
+    def record(is_user: bool, metadata: Any, *, strict: bool) -> None:
+        nonlocal active
+        if is_user:
+            if active:
+                closed.add(active)
+            active = None
+            return
+        if (key := _block_key(metadata)) is None:
+            return
+        attempt_id, seq = key
+        if strict and (
+            not attempt_id or attempt_id in closed or seq != max_seq.get(attempt_id, 0) + 1
+        ):
+            raise ConversationConflict(conversation_id)
+        if active and active != attempt_id:
+            closed.add(active)
+        if attempt_id:
+            max_seq[attempt_id] = max(max_seq.get(attempt_id, 0), seq)
+            active = attempt_id
+
+    if stored is not None:
+        if stored["head_id"] is not None:
+            for row in connection.execute(_HISTORY, (stored["head_id"], None, None)).fetchall():
+                msg = json.loads(row["entry_json"]).get("message") or {}
+                is_user = msg.get("kind") == "request" and any(
+                    part.get("part_kind") == "user-prompt" for part in msg.get("parts") or ()
+                )
+                record(is_user, msg.get("metadata"), strict=False)
+        for branch_head in json.loads(stored["branches_json"]):
+            for row in connection.execute(_HISTORY, (branch_head, None, None)).fetchall():
+                meta = (json.loads(row["entry_json"]).get("message") or {}).get("metadata")
+                if (key := _block_key(meta)) and key[0]:
+                    max_seq[key[0]] = max(max_seq.get(key[0], 0), key[1])
+                    if key[0] != active:
+                        closed.add(key[0])
+
+    for entry in new_entries:
+        is_user = isinstance(entry.message, ModelRequest) and any(
+            isinstance(part, UserPromptPart) for part in entry.message.parts
+        )
+        meta = entry.message.metadata if isinstance(entry.message, ModelResponse) else None
+        record(is_user, meta, strict=True)
 
 
 class SqliteConversationStore(ConversationStore):
@@ -190,7 +260,8 @@ class SqliteConversationStore(ConversationStore):
         now = _timestamp(datetime.now(UTC))
         with self._database.transaction(immediate=True) as connection:
             stored = connection.execute(
-                "SELECT revision, title FROM assistant_conversations WHERE conversation_id = ?",
+                "SELECT revision, title, head_id, branches_json "
+                "FROM assistant_conversations WHERE conversation_id = ?",
                 (record.conversation_id,),
             ).fetchone()
             if (stored["revision"] if stored is not None else None) != expected_revision:
@@ -203,6 +274,7 @@ class SqliteConversationStore(ConversationStore):
                 ).fetchone()
                 if exists is None:
                     raise ConversationConflict(record.conversation_id)
+            _validate_v2_blocks(connection, record.conversation_id, stored, new_entries)
             connection.executemany(
                 "INSERT OR IGNORE INTO assistant_conversation_entries "
                 "(entry_id, parent_id, entry_json, created_at) VALUES (?, ?, ?, ?)",

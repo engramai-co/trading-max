@@ -85,7 +85,7 @@ def answer_after_tool(tool: str, args: str = "{}"):
         if isinstance(last, ModelRequest) and any(
             isinstance(part, ToolReturnPart) for part in last.parts
         ):
-            yield "Your portfolio value is £1,234.50."
+            yield "Your portfolio summary is ready."
             return
         yield {0: DeltaToolCall(name=tool, json_args=args, tool_call_id=f"call_{len(seen)}")}
 
@@ -116,6 +116,12 @@ def events(body: str) -> list[dict]:
         for line in body.splitlines()
         if line.startswith("data: ") and line[6:] != "[DONE]"
     ]
+
+
+def block_text(chunks: list[dict]) -> str:
+    return "".join(
+        chunk["data"]["text"] for chunk in chunks if chunk.get("type") == "data-maxai-block"
+    )
 
 
 def user_turn(chat: str, message_id: str, text: str) -> dict:
@@ -177,6 +183,152 @@ def test_stale_revision_is_a_conflict(tmp_path):
     asyncio.run(scenario())
 
 
+def test_store_rejects_duplicate_late_and_superseded_v2_block_writes(tmp_path):
+    import asyncio
+    from dataclasses import replace
+
+    from pydantic_ai.conversation_store import (
+        ConversationConflict,
+        ConversationEntry,
+        ConversationRecord,
+    )
+
+    def block_entry(
+        parent_id: str | None, attempt_id: object, seq: object, text: str = "Verified."
+    ) -> ConversationEntry:
+        return ConversationEntry(
+            parent_id=parent_id,
+            message=ModelResponse(
+                parts=[TextPart(text)],
+                metadata={
+                    "protocol_version": 2,
+                    "turn_message_id": f"msg_{attempt_id}",
+                    "block": {
+                        "attempt_id": attempt_id,
+                        "block_id": f"blk_{attempt_id}_{seq}",
+                        "seq": seq,
+                        "text": text,
+                        "citations": [],
+                    },
+                },
+            ),
+        )
+
+    def user_entry(parent_id: str | None, prompt: str) -> ConversationEntry:
+        return ConversationEntry(
+            parent_id=parent_id,
+            message=ModelRequest(parts=[UserPromptPart(prompt)]),
+        )
+
+    async def scenario():
+        db = database(tmp_path)
+        store = SqliteConversationStore(db)
+        u_skip = user_entry(None, "First block skip?")
+        b_skip = block_entry(u_skip.id, "a_skip", 2, "Skipped seq 1.")
+        with pytest.raises(ConversationConflict):
+            await store.write_record(
+                ConversationRecord(conversation_id="v2-skip", head_id=b_skip.id, scope="workspace"),
+                new_entries=(u_skip, b_skip),
+                expected_revision=None,
+            )
+        assert await store.read_record("v2-skip") is None
+
+        u1 = user_entry(None, "What is my Invest total?")
+        b1 = block_entry(u1.id, "a1", 1, "First sentence.")
+        rec1 = ConversationRecord(conversation_id="v2-guard", head_id=b1.id, scope="workspace")
+        await store.write_record(rec1, new_entries=(u1, b1), expected_revision=None)
+
+        b2 = block_entry(b1.id, "a1", 2, " Second sentence.")
+        rec2 = replace(rec1, head_id=b2.id, revision="rev-2")
+        await store.write_record(rec2, new_entries=(b2,), expected_revision=rec1.revision)
+
+        def entry_count() -> int:
+            with db.read() as connection:
+                return connection.execute(
+                    "SELECT COUNT(*) FROM assistant_conversation_entries"
+                ).fetchone()[0]
+
+        before_conflicts = entry_count()
+        for bad_entries in (
+            (block_entry(b2.id, "a1", 2, "Duplicate seq 2."),),
+            (block_entry(b2.id, "a1", 1, "Late seq 1."),),
+            (block_entry(b2.id, "a1", 4, "Middle gap seq 4."),),
+            (block_entry(b2.id, "a1", 0, "Zero seq."),),
+            (block_entry(b2.id, "a1", True, "Bool seq."),),
+            (block_entry(b2.id, "", 3, "Empty attempt."),),
+            (block_entry(b2.id, "a9", 2, "New attempt skip."),),
+            (
+                block_entry(b2.id, "a9", 1, "Batch dup 1."),
+                block_entry(b2.id, "a9", 1, "Batch dup 2."),
+            ),
+            (
+                block_entry(b2.id, "a9", 1, "Batch gap 1."),
+                block_entry(b2.id, "a9", 3, "Batch gap 3."),
+            ),
+            (
+                block_entry(b2.id, "a9", 2, "Batch ooo 2."),
+                block_entry(b2.id, "a9", 1, "Batch ooo 1."),
+            ),
+        ):
+            bad_rec = replace(rec2, head_id=bad_entries[-1].id, revision="rev-bad")
+            with pytest.raises(ConversationConflict):
+                await store.write_record(
+                    bad_rec, new_entries=bad_entries, expected_revision=rec2.revision
+                )
+        assert entry_count() == before_conflicts
+        assert (await store.read_record("v2-guard")).head_id == b2.id
+
+        tool_call = ConversationEntry(
+            parent_id=b2.id,
+            message=ModelResponse(
+                parts=[ToolCallPart(tool_name="portfolio_overview", args={}, tool_call_id="c1")]
+            ),
+        )
+        tool_return = ConversationEntry(
+            parent_id=tool_call.id,
+            message=ModelRequest(
+                parts=[
+                    ToolReturnPart(
+                        tool_name="portfolio_overview", content={"status": "ok"}, tool_call_id="c1"
+                    )
+                ]
+            ),
+        )
+        b3 = block_entry(tool_return.id, "a1", 3, " Third sentence.")
+        rec3 = replace(rec2, head_id=b3.id, revision="rev-3")
+        await store.write_record(
+            rec3, new_entries=(tool_call, tool_return, b3), expected_revision=rec2.revision
+        )
+
+        u2 = user_entry(b3.id, "And my ISA?")
+        b2_1 = block_entry(u2.id, "a2", 1, "ISA sentence.")
+        rec4 = replace(rec3, head_id=b2_1.id, revision="rev-4")
+        await store.write_record(rec4, new_entries=(u2, b2_1), expected_revision=rec3.revision)
+
+        late_turn1 = block_entry(b2_1.id, "a1", 4, "Late from turn 1.")
+        with pytest.raises(ConversationConflict):
+            await store.write_record(
+                replace(rec4, head_id=late_turn1.id, revision="rev-late-1"),
+                new_entries=(late_turn1,),
+                expected_revision=rec4.revision,
+            )
+
+        regen = block_entry(u2.id, "a3", 1, "Regenerated ISA sentence.")
+        rec5 = replace(rec4, head_id=regen.id, branches=[b2_1.id], revision="rev-5")
+        await store.write_record(rec5, new_entries=(regen,), expected_revision=rec4.revision)
+
+        late_branch = block_entry(regen.id, "a2", 2, "Late from abandoned branch.")
+        with pytest.raises(ConversationConflict):
+            await store.write_record(
+                replace(rec5, head_id=late_branch.id, revision="rev-late-branch"),
+                new_entries=(late_branch,),
+                expected_revision=rec5.revision,
+            )
+        assert (await store.read_record("v2-guard")).head_id == regen.id
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("suffix", ["", "&format=prose", "&format=references"])
 def test_chat_always_uses_natural_prose_prompt_without_legacy_sidebar_constraints(tmp_path, suffix):
     stream, seen = answer_after_tool("lookup_total")
@@ -186,10 +338,9 @@ def test_chat_always_uses_natural_prose_prompt_without_legacy_sidebar_constraint
         json=user_turn("ordinary", "u1", "What is my total?"),
     )
     assert response.status_code == 200
-    text = "".join(
-        event["delta"] for event in events(response.text) if event["type"] == "text-delta"
-    )
-    assert text == "Your portfolio value is £1,234.50."
+    chunks = events(response.text)
+    assert not any(c["type"] in {"text-start", "text-delta", "text-end"} for c in chunks)
+    assert block_text(chunks) == "Your portfolio summary is ready."
     instructions = seen[0][0].instructions or ""
     assert "analytics page" in instructions and "Europe/London" in instructions
     assert not hasattr(runtime_module, "SIDEBAR_FORMAT")
@@ -228,8 +379,8 @@ def test_chat_streams_a_tool_grounded_answer_and_keeps_history_on_the_server(tmp
     chunks = events(first.text)
     kinds = [chunk["type"] for chunk in chunks]
     assert "tool-input-available" in kinds and "tool-output-available" in kinds
-    text = "".join(chunk.get("delta", "") for chunk in chunks if chunk["type"] == "text-delta")
-    assert text == "Your portfolio value is £1,234.50."
+    assert not any(kind in {"text-start", "text-delta", "text-end"} for kind in kinds)
+    assert block_text(chunks) == "Your portfolio summary is ready."
     output = next(chunk for chunk in chunks if chunk["type"] == "tool-output-available")["output"]
     assert output == {"status": "ok", "data": {"total_value_gbp": 1234.5}, "evidence_id": "ev_test"}
     assert any(chunk.get("type") == "data-conversation-saved" for chunk in chunks)
@@ -442,9 +593,7 @@ def test_closing_the_connection_cancels_the_run(tmp_path):
             ) as response,
         ):
             assert response.status_code == 200
-            for _ in response.iter_raw():
-                if started.is_set():
-                    break
+            assert started.wait(5)
         deadline = time.monotonic() + 5
         while model.exited == 0 and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -459,13 +608,17 @@ def test_downstream_send_disconnect_closes_generator_model_and_slot(tmp_path):
     import asyncio
     import gc
 
+    from trading_max_api.agent.deps import TurnState
+    from trading_max_api.agent.facts import FactSlot
+    from trading_max_api.agent.roles import ReadingEvidence
+
     generator_closed = False
 
     async def slow(messages, info: AgentInfo):
         nonlocal generator_closed
         try:
-            yield "first "
-            yield "second "
+            yield "First [[f1]]. "
+            yield "Second [[f1]]. "
             await anyio.sleep(5)
             yield "never"
         finally:
@@ -479,12 +632,36 @@ def test_downstream_send_disconnect_closes_generator_model_and_slot(tmp_path):
 
     app, service = make_app(tmp_path, slow, bind=bound)
 
+    def deps_with_slot(page, tz):
+        state = TurnState()
+        state.facts.commit(
+            [
+                FactSlot(
+                    id="f1",
+                    tool="portfolio_overview",
+                    field="total_value_gbp",
+                    value=1234.5,
+                    unit="GBP",
+                    scope="invest",
+                    evidence=ReadingEvidence(
+                        source="account",
+                        tool="portfolio_overview",
+                        evidence_id="ev_synth",
+                        arguments={"scope": "invest"},
+                    ),
+                )
+            ]
+        )
+        return type("DepsWithSlot", (), {"page": page, "timezone": tz, "turn_state": state})()
+
+    service.deps_for_run = deps_with_slot
+
     async def scenario():
         payload = json.dumps(user_turn("chat6b", "u1", "go")).encode("utf-8")
         request_sent = False
         send_paused = asyncio.Event()
         release_send = asyncio.Event()
-        delta_count = 0
+        block_count = 0
 
         async def receive():
             nonlocal request_sent
@@ -495,12 +672,12 @@ def test_downstream_send_disconnect_closes_generator_model_and_slot(tmp_path):
             return {"type": "http.disconnect"}
 
         async def send(message):
-            nonlocal delta_count
-            if message["type"] == "http.response.body" and b'"text-delta"' in message.get(
+            nonlocal block_count
+            if message["type"] == "http.response.body" and b'"data-maxai-block"' in message.get(
                 "body", b""
             ):
-                delta_count += 1
-                if delta_count == 2:
+                block_count += 1
+                if block_count == 2:
                     send_paused.set()
                     await release_send.wait()
 
@@ -522,6 +699,7 @@ def test_downstream_send_disconnect_closes_generator_model_and_slot(tmp_path):
         gc.disable()
         try:
             await app(scope, receive, send)
+            assert block_count == 2
             assert generator_closed is True
             assert (model.entered, model.exited) == (1, 1)
             assert service._active == {}  # noqa: SLF001
@@ -696,9 +874,8 @@ def test_invalid_tool_arguments_are_retried(tmp_path):
     app, service = make_app(tmp_path, stream, bind=bound)
     service.agent = build_assistant_agent([FunctionToolset([Tool(lookup_note)])])
     response = TestClient(app).post("/v1/assistant/chat", json=user_turn("chat12", "u1", "x"))
-    text = "".join(c.get("delta", "") for c in events(response.text) if c["type"] == "text-delta")
     assert attempts == ['{"wrong": 1}', '{"text": "hi"}']
-    assert text == "Saved."
+    assert block_text(events(response.text)) == "Saved."
 
 
 def test_a_run_that_outlasts_its_timeout_ends_with_timeout_error_and_is_not_saved(
@@ -772,9 +949,7 @@ def test_first_model_event_timeout_ends_with_explicit_error_and_allows_slow_tail
     )
     ok_chunks = events(ok_response.text)
     assert [chunk for chunk in ok_chunks if chunk["type"] == "error"] == []
-    assert "".join(
-        chunk.get("delta", "") for chunk in ok_chunks if chunk["type"] == "text-delta"
-    ) == ("Hello world.")
+    assert block_text(ok_chunks) == "Hello world."
     assert any(chunk["type"] == "data-conversation-saved" for chunk in ok_chunks)
 
 
@@ -808,9 +983,7 @@ def test_turn_allows_many_requests_and_tool_calls_but_stops_on_token_limit(tmp_p
     many_chunks = events(many_resp.text)
     assert request_count == 9
     assert [chunk for chunk in many_chunks if chunk["type"] == "error"] == []
-    assert "".join(
-        chunk.get("delta", "") for chunk in many_chunks if chunk["type"] == "text-delta"
-    ) == ("Done after many calls.")
+    assert block_text(many_chunks) == "Done after many calls."
     assert any(chunk["type"] == "data-conversation-saved" for chunk in many_chunks)
     saved = anyio.run(service_many.store.read_record, "many-ok")
     assert saved is not None
@@ -1518,7 +1691,15 @@ def test_compaction_thresholds_trigger_on_window_soft_line_missing_window_and_tu
     below_msg = seen[-1]
     loaded_below = anyio.run(service.store.load, "thresh-chat")
     assert loaded_below is not None
-    assert below_msg == trim_older_tool_results(loaded_below.messages[:-1])
+    expected_below = trim_older_tool_results(loaded_below.messages[:-1])
+    assert [m.parts for m in below_msg] == [m.parts for m in expected_below]
+    assert not any(
+        isinstance(m, ModelRequest)
+        and any(
+            isinstance(p, UserPromptPart) and _SUMMARY_PREFIX in str(p.content) for p in m.parts
+        )
+        for m in below_msg
+    )
 
     window_override[0] = 35_000
     assert (
@@ -1707,9 +1888,9 @@ def test_compaction_summary_projection_filtering_and_recomputation(tmp_path):
             if any(
                 isinstance(p, ToolReturnPart) and p.tool_call_id == "tc_t0_ok" for p in last.parts
             ):
-                yield "ISA holdings total £876.54 " + ("结论分析" * 350) + "."
+                yield "ISA holdings total canary " + ("结论分析" * 350) + "."
                 return
-            yield f"Answer step {step_count[0]} " + ("结论分析" * 350) + "."
+            yield "Answer step prose " + ("结论分析" * 350) + "."
             return
         text = str(last.parts[0].content)
         if "turn0" in text:
@@ -2271,3 +2452,495 @@ def test_hard_cap_rejects_known_window_and_turn_budget_and_allows_unknown_window
         c.get("errorText") == "assistant_limit_reached" for c in events(unreported_limit.text)
     )
     assert MAX_OUTPUT_TOKENS == 8_192
+
+
+def test_trim_older_tool_results_strips_prior_turn_fact_slots_and_keeps_current_turn():
+    def turn(idx: int, slot_id: str) -> list:
+        call_id = f"call_{idx}"
+        return [
+            ModelRequest(parts=[UserPromptPart(f"Question {idx}")]),
+            ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        tool_name="portfolio_overview",
+                        args={"scope": "invest"},
+                        tool_call_id=call_id,
+                    )
+                ]
+            ),
+            ModelRequest(
+                parts=[
+                    ToolReturnPart(
+                        tool_name="portfolio_overview",
+                        content={
+                            "status": "ok",
+                            "data": {"total_value_gbp": 100.0 * idx},
+                            "fact_slots": [
+                                {"id": slot_id, "field": "total_value_gbp", "value": 100.0 * idx}
+                            ],
+                        },
+                        tool_call_id=call_id,
+                    )
+                ]
+            ),
+            ModelResponse(parts=[TextPart(f"Answer {idx}")]),
+        ]
+
+    single = turn(1, "f3")
+    assert trim_older_tool_results(single) == single
+
+    two_turns = [*turn(1, "f3"), *turn(2, "f1")]
+    trimmed_two = trim_older_tool_results(two_turns)
+    assert trim_older_tool_results(trimmed_two) == trimmed_two
+    assert "fact_slots" not in trimmed_two[2].parts[0].content
+    assert trimmed_two[2].parts[0].content["data"] == {"total_value_gbp": 100.0}
+    assert trimmed_two[6].parts[0].content["fact_slots"] == [
+        {"id": "f1", "field": "total_value_gbp", "value": 200.0}
+    ]
+    assert two_turns[2].parts[0].content["fact_slots"] == [
+        {"id": "f3", "field": "total_value_gbp", "value": 100.0}
+    ]
+
+    three_turns = [*turn(1, "f9"), *turn(2, "f3"), *turn(3, "f1")]
+    trimmed_three = trim_older_tool_results(three_turns)
+    assert isinstance(trimmed_three[2].parts[0].content, str)
+    assert "fact_slots" not in trimmed_three[6].parts[0].content
+    assert trimmed_three[6].parts[0].content["data"] == {"total_value_gbp": 200.0}
+    assert trimmed_three[10].parts[0].content["fact_slots"] == [
+        {"id": "f1", "field": "total_value_gbp", "value": 300.0}
+    ]
+    assert three_turns[6].parts[0].content["fact_slots"] == [
+        {"id": "f3", "field": "total_value_gbp", "value": 200.0}
+    ]
+
+
+def test_followup_agent_request_strips_prior_fact_slots_only_on_outbound_copy(tmp_path):
+    import asyncio
+
+    seen_requests: list[list[ModelRequest | ModelResponse]] = []
+
+    def lookup_with_slots(ctx: RunContext[SyntheticDeps], label: str) -> dict:
+        slot_id = "f3" if label == "turn1" else "f1"
+        return {
+            "status": "ok",
+            "data": {"label": label, "total_value_gbp": ctx.deps.total},
+            "evidence_id": "ev_synth",
+            "fact_slots": [{"id": slot_id, "field": "total_value_gbp", "value": ctx.deps.total}],
+        }
+
+    def model_fn(messages: list[ModelRequest | ModelResponse], info: AgentInfo) -> ModelResponse:
+        seen_requests.append(list(messages))
+        last = messages[-1]
+        if isinstance(last, ModelRequest) and any(
+            isinstance(part, ToolReturnPart) for part in last.parts
+        ):
+            return ModelResponse(parts=[TextPart("Done.")])
+        prompt = next(part.content for part in last.parts if isinstance(part, UserPromptPart))
+        label = "turn1" if prompt == "First" else "turn2"
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name="lookup_with_slots",
+                    args={"label": label},
+                    tool_call_id=f"call_{label}",
+                )
+            ]
+        )
+
+    async def scenario():
+        store = SqliteConversationStore(database(tmp_path))
+        agent = build_assistant_agent([FunctionToolset([Tool(lookup_with_slots)])])
+        model = FunctionModel(model_fn)
+        deps = SyntheticDeps(page="overview", timezone="Europe/London")
+
+        conv = Conversation(conversation_id="strip-slots")
+        first = await agent.run("First", deps=deps, model=model, conversation=conv)
+        await store.save(first, scope="workspace")
+
+        loaded = await store.load("strip-slots", scope="workspace")
+        assert loaded is not None
+        second = await agent.run("Second", deps=deps, model=model, conversation=loaded)
+        await store.save(second, scope="workspace")
+
+        turn2_final_request = seen_requests[-1]
+        tool_returns = [
+            part
+            for msg in turn2_final_request
+            if isinstance(msg, ModelRequest)
+            for part in msg.parts
+            if isinstance(part, ToolReturnPart)
+        ]
+        assert len(tool_returns) == 2
+        assert tool_returns[0].content["data"]["label"] == "turn1"
+        assert "fact_slots" not in tool_returns[0].content
+        assert tool_returns[1].content["data"]["label"] == "turn2"
+        assert tool_returns[1].content["fact_slots"][0]["id"] == "f1"
+
+        reloaded = await store.load("strip-slots", scope="workspace")
+        assert reloaded is not None
+        stored_returns = [
+            part
+            for msg in reloaded.messages
+            if isinstance(msg, ModelRequest)
+            for part in msg.parts
+            if isinstance(part, ToolReturnPart)
+        ]
+        assert stored_returns[0].content["fact_slots"][0]["id"] == "f3"
+        assert stored_returns[1].content["fact_slots"][0]["id"] == "f1"
+
+    asyncio.run(scenario())
+
+
+def test_trim_older_tool_results_merges_consecutive_v2_blocks_by_turn_id():
+    def v2_block(turn_id: str, seq: int, text: str) -> ModelResponse:
+        return ModelResponse(
+            parts=[TextPart(text)],
+            metadata={
+                "protocol_version": 2,
+                "turn_message_id": turn_id,
+                "block": {
+                    "attempt_id": f"att_{turn_id}",
+                    "block_id": f"blk_{turn_id}_{seq}",
+                    "seq": seq,
+                    "text": text,
+                    "citations": [],
+                },
+            },
+        )
+
+    history = [
+        ModelRequest(parts=[UserPromptPart("Q1")]),
+        v2_block("msg_1", 1, "First sentence."),
+        v2_block("msg_1", 2, " Second sentence."),
+        ModelRequest(parts=[UserPromptPart("Q2")]),
+        v2_block("msg_2", 1, "Next turn."),
+    ]
+    merged = trim_older_tool_results(history)
+    assert len(merged) == 4
+    assert isinstance(merged[1], ModelResponse)
+    assert [part.content for part in merged[1].parts] == ["First sentence. Second sentence."]
+    assert [part.content for part in merged[3].parts] == ["Next turn."]
+    assert len(history) == 5
+
+
+def test_thinking_and_tool_arguments_never_enter_v2_sentence_buffer(tmp_path):
+    from pydantic_ai.models.function import DeltaThinkingPart
+
+    def check_date(ctx: RunContext[SyntheticDeps], date: str) -> dict:
+        """Read synthetic date check."""
+        return {"status": "ok", "data": {"date": date}, "evidence_id": "ev_date"}
+
+    async def stream(messages, info: AgentInfo):
+        last = messages[-1]
+        if isinstance(last, ModelRequest) and any(
+            isinstance(part, ToolReturnPart) for part in last.parts
+        ):
+            yield {0: DeltaThinkingPart(content="Internal draft £999,999.00 on 2026-02-03.")}
+            yield "Verified prose answer."
+            return
+        yield {
+            0: DeltaToolCall(
+                name="check_date",
+                json_args='{"date":"2026-02-03"}',
+                tool_call_id="call_date_1",
+            )
+        }
+
+    app, service = make_app(tmp_path, stream)
+    service.agent = build_assistant_agent([FunctionToolset([Tool(check_date)])])
+    response = TestClient(app).post(
+        "/v1/assistant/chat", json=user_turn("think-chat", "u1", "Check.")
+    )
+    assert response.status_code == 200
+    chunks = events(response.text)
+    assert block_text(chunks) == "Verified prose answer."
+    assert not any(c["type"] in {"text-start", "text-delta", "text-end"} for c in chunks)
+    stored = TestClient(app).get("/v1/assistant/conversations/think-chat").json()
+    assert "999,999" not in str(stored)
+    assert "Internal draft" not in str(stored)
+    reloaded_blocks = [
+        p["data"]["text"]
+        for m in stored["messages"]
+        for p in m["parts"]
+        if p.get("type") == "data-maxai-block"
+    ]
+    assert reloaded_blocks == ["Verified prose answer."]
+
+
+def test_outbound_pipeline_stacks_v2_trim_foreign_strip_and_compaction():
+    import asyncio
+    from typing import Any
+
+    from pydantic_ai.messages import ThinkingPart
+    from pydantic_ai.models import Model, ModelRequestContext, ModelRequestParameters
+    from pydantic_ai.usage import RunUsage
+    from trading_max_api.agent.runtime import (
+        _SUMMARY_PREFIX,
+        _TRIMMED_TOOL_PREFIX,
+        ChatRouteCapability,
+        CompactContext,
+        TrimOlderToolResults,
+    )
+    from trading_max_api.agent.service import _turn_metadata
+    from trading_max_api.llm_routing import LLMRoute
+
+    def v2_meta(turn_id: str, provider: str, route_id: str, **extra: Any) -> dict[str, Any]:
+        return {
+            "provider": provider,
+            "model": route_id.split("/", 1)[1],
+            "routeId": route_id,
+            "reasoning": "high",
+            "protocol_version": 2,
+            "turn_message_id": turn_id,
+            **extra,
+        }
+
+    def v2_block(turn_id: str, seq: int, text: str, provider: str, route_id: str) -> ModelResponse:
+        return ModelResponse(
+            parts=[TextPart(text)],
+            metadata=v2_meta(
+                turn_id,
+                provider,
+                route_id,
+                block={
+                    "attempt_id": f"att_{turn_id}",
+                    "block_id": f"blk_{turn_id}_{seq}",
+                    "seq": seq,
+                    "text": text,
+                    "citations": [],
+                },
+            ),
+        )
+
+    history: list[ModelRequest | ModelResponse] = [
+        ModelRequest(
+            parts=[UserPromptPart("Q1 overview")],
+            metadata={"turnContext": {"page": "overview", "scope": "invest", "snapshotId": "s1"}},
+        ),
+        ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name="portfolio_overview",
+                    args={"scope": "invest"},
+                    tool_call_id="c1",
+                    id="tc_foreign_1",
+                    provider_name="anthropic",
+                    provider_details={"sig": "opaque_1"},
+                )
+            ],
+            metadata=v2_meta("msg_1", "anthropic", "anthropic/claude-sonnet-5"),
+        ),
+        ModelRequest(
+            parts=[
+                ToolReturnPart(
+                    tool_name="portfolio_overview",
+                    tool_call_id="c1",
+                    content={
+                        "status": "ok",
+                        "snapshot_id": "s1",
+                        "scope": "invest",
+                        "bound_arguments": {"scope": "invest"},
+                        "data": {"total_value_gbp": 100.0},
+                        "evidence_id": "ev_t1",
+                        "fact_slots": [{"id": "f1", "field": "total_value_gbp", "value": 100.0}],
+                    },
+                )
+            ]
+        ),
+        v2_block("msg_1", 1, "First part.", "anthropic", "anthropic/claude-sonnet-5"),
+        v2_block("msg_1", 2, " Second part.", "anthropic", "anthropic/claude-sonnet-5"),
+        ModelRequest(parts=[UserPromptPart("Q2 explain concept")]),
+        ModelResponse(
+            parts=[
+                ThinkingPart(content="FOREIGN_SECRET_THOUGHT", provider_name="anthropic"),
+                TextPart("Diversification spreads risk. " + ("分散投资分析" * 1_200)),
+            ],
+            provider_name="anthropic",
+            metadata={"provider": "anthropic", "routeId": "anthropic/claude-sonnet-5"},
+        ),
+        ModelRequest(
+            parts=[UserPromptPart("Q3 recent")],
+            metadata={"turnContext": {"page": "holdings", "scope": "invest", "snapshotId": "s3"}},
+        ),
+        ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name="list_holdings",
+                    args={"scope": "invest"},
+                    tool_call_id="c3",
+                    id="tc_foreign_3",
+                    provider_name="anthropic",
+                    provider_details={"sig": "opaque_3"},
+                )
+            ],
+            metadata=v2_meta("msg_3", "anthropic", "anthropic/claude-sonnet-5"),
+        ),
+        ModelRequest(
+            parts=[
+                ToolReturnPart(
+                    tool_name="list_holdings",
+                    tool_call_id="c3",
+                    content={
+                        "status": "ok",
+                        "snapshot_id": "s3",
+                        "scope": "invest",
+                        "bound_arguments": {"scope": "invest"},
+                        "data": {"blob": "持仓" * 4_500},
+                        "evidence_id": "ev_t3",
+                        "fact_slots": [{"id": "f9", "field": "ticker", "value": "TEST"}],
+                    },
+                )
+            ]
+        ),
+        v2_block("msg_3", 1, "Third A.", "anthropic", "anthropic/claude-sonnet-5"),
+        v2_block("msg_3", 2, " Third B.", "anthropic", "anthropic/claude-sonnet-5"),
+        ModelRequest(
+            parts=[UserPromptPart("Q4 current")],
+            metadata={"turnContext": {"page": "holdings", "scope": "invest", "snapshotId": "s4"}},
+        ),
+        ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name="portfolio_overview",
+                    args={"scope": "invest"},
+                    tool_call_id="c4",
+                    provider_name="openai",
+                    provider_details={"keep": True},
+                )
+            ],
+            metadata=v2_meta("msg_4", "openai", "openai/gpt-6-luna"),
+        ),
+        ModelRequest(
+            parts=[
+                ToolReturnPart(
+                    tool_name="portfolio_overview",
+                    tool_call_id="c4",
+                    content={
+                        "status": "ok",
+                        "snapshot_id": "s4",
+                        "scope": "invest",
+                        "bound_arguments": {"scope": "invest"},
+                        "data": {"total_value_gbp": 400.0},
+                        "evidence_id": "ev_t4",
+                        "fact_slots": [{"id": "f1", "field": "total_value_gbp", "value": 400.0}],
+                    },
+                )
+            ]
+        ),
+    ]
+
+    assert (
+        _turn_metadata(
+            history,
+            {
+                "trigger": "regenerate-message",
+                "messageId": "msg_1",
+                "messages": [{"id": "u4", "role": "user", "parts": []}],
+            },
+        )["routeId"]
+        == "anthropic/claude-sonnet-5"
+    )
+    assert (
+        _turn_metadata(
+            history,
+            {
+                "trigger": "submit-message",
+                "messages": [{"id": "u5", "role": "user", "parts": []}],
+            },
+        )["routeId"]
+        == "openai/gpt-6-luna"
+    )
+
+    class WindowedModel(WrapperModel):
+        def __init__(self, wrapped: Model, window: int) -> None:
+            super().__init__(wrapped)
+            self._window = window
+
+        @property
+        def context_window(self) -> int:
+            return self._window
+
+    async def run_pipeline() -> None:
+        base_model = FunctionModel(lambda _m, _i: "ok")
+        large_model = WindowedModel(base_model, 200_000)
+        tight_model = WindowedModel(base_model, 24_000)
+        trim_cap = TrimOlderToolResults()
+        route_cap = ChatRouteCapability(LLMRoute("openai", "gpt-6-luna"), "low")
+        compact_cap = CompactContext()
+
+        req_large = ModelRequestContext(
+            model=large_model,
+            messages=list(history),
+            model_settings=None,
+            model_request_parameters=ModelRequestParameters(instruction_parts=[]),
+        )
+        ctx_large = RunContext(deps=None, model=large_model, usage=RunUsage(), messages=history)
+        step1 = await trim_cap.before_model_request(ctx_large, req_large)
+        step2 = await route_cap.before_model_request(ctx_large, step1)
+        step3 = await compact_cap.prepare_model_request(ctx_large, step2)
+        assert not any(isinstance(p, ThinkingPart) for m in step3.messages for p in m.parts)
+        assert "FOREIGN_SECRET_THOUGHT" not in str(step3.messages)
+        tool_returns_large = [
+            p
+            for m in step3.messages
+            if isinstance(m, ModelRequest)
+            for p in m.parts
+            if isinstance(p, ToolReturnPart)
+        ]
+        assert str(tool_returns_large[0].content).startswith(_TRIMMED_TOOL_PREFIX)
+        assert "fact_slots" not in tool_returns_large[1].content
+        assert tool_returns_large[2].content["fact_slots"][0]["id"] == "f1"
+        merged_texts = [
+            p.content
+            for m in step3.messages
+            if isinstance(m, ModelResponse)
+            for p in m.parts
+            if isinstance(p, TextPart)
+        ]
+        assert "First part. Second part." in merged_texts
+        assert "Third A. Third B." in merged_texts
+
+        req_tight = ModelRequestContext(
+            model=tight_model,
+            messages=list(history),
+            model_settings=None,
+            model_request_parameters=ModelRequestParameters(instruction_parts=[]),
+        )
+        ctx_tight = RunContext(deps=None, model=tight_model, usage=RunUsage(), messages=history)
+        c1 = await trim_cap.before_model_request(ctx_tight, req_tight)
+        c2 = await route_cap.before_model_request(ctx_tight, c1)
+        c3 = await compact_cap.prepare_model_request(ctx_tight, c2)
+        summary = next(
+            str(p.content)
+            for m in c3.messages
+            if isinstance(m, ModelRequest)
+            for p in m.parts
+            if isinstance(p, UserPromptPart) and _SUMMARY_PREFIX in str(p.content)
+        )
+        assert "ev_t1" in summary
+        assert "Diversification spreads risk." in summary
+        assert "FOREIGN_SECRET_THOUGHT" not in summary
+        assert "First part." not in summary
+        kept_calls = [
+            p
+            for m in c3.messages
+            if isinstance(m, ModelResponse)
+            for p in m.parts
+            if isinstance(p, ToolCallPart)
+        ]
+        assert [c.tool_call_id for c in kept_calls] == ["c3", "c4"]
+        assert kept_calls[0].provider_details is None
+        assert kept_calls[0].id is None
+        assert kept_calls[1].provider_details == {"keep": True}
+        kept_returns = [
+            p
+            for m in c3.messages
+            if isinstance(m, ModelRequest)
+            for p in m.parts
+            if isinstance(p, ToolReturnPart)
+        ]
+        assert "fact_slots" not in kept_returns[0].content
+        assert kept_returns[1].content["fact_slots"][0]["id"] == "f1"
+        assert history[9].parts[0].content["fact_slots"][0]["id"] == "f9"
+
+    asyncio.run(run_pipeline())

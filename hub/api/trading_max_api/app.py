@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from functools import partial
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import FastAPI
@@ -774,6 +775,25 @@ def create_app(
         version=trading_max_version,
         lifespan=lifespan,
     )
+    base_openapi = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        schema = base_openapi()
+        stream_schema = (
+            schema.get("paths", {})
+            .get("/v1/assistant/chat", {})
+            .get("post", {})
+            .get("responses", {})
+            .get("200", {})
+            .get("content", {})
+            .get("text/event-stream", {})
+            .get("schema")
+        )
+        if isinstance(stream_schema, dict) and "anyOf" in stream_schema:
+            stream_schema.pop("type", None)
+        return schema
+
+    app.openapi = openapi
 
     @app.exception_handler(RequestValidationError)
     async def private_validation_error(request: Request, exc: RequestValidationError):

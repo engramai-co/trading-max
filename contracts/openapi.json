@@ -17222,6 +17222,62 @@
         "title": "LookthroughSource",
         "type": "object"
       },
+      "MaxAIBlockData": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt_id": {
+            "title": "Attempt Id",
+            "type": "string"
+          },
+          "block_id": {
+            "title": "Block Id",
+            "type": "string"
+          },
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/ReadingEvidence"
+            },
+            "title": "Citations",
+            "type": "array"
+          },
+          "seq": {
+            "minimum": 1.0,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "attempt_id",
+          "block_id",
+          "seq",
+          "text",
+          "citations"
+        ],
+        "title": "MaxAIBlockData",
+        "type": "object"
+      },
+      "MaxAIBlockEvent": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MaxAIBlockData"
+          },
+          "type": {
+            "const": "data-maxai-block",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "data"
+        ],
+        "title": "MaxAIBlockEvent",
+        "type": "object"
+      },
       "Metric": {
         "enum": [
           "cash",
@@ -32804,7 +32860,23 @@
         ],
         "responses": {
           "200": {
-            "description": "Vercel AI SDK UI message stream (SSE)."
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MaxAIBlockEvent"
+                    },
+                    {
+                      "additionalProperties": true,
+                      "type": "object"
+                    }
+                  ],
+                  "title": "Response 200 Assistant Chat V1 Assistant Chat Post"
+                }
+              }
+            },
+            "description": "Vercel AI SDK UI message stream (SSE) including `data-maxai-block` chunks."
           },
           "422": {
             "content": {

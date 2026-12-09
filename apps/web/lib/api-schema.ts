@@ -7327,6 +7327,28 @@ export interface components {
             /** Weighttotalpct */
             weightTotalPct: number;
         };
+        /** MaxAIBlockData */
+        MaxAIBlockData: {
+            /** Attempt Id */
+            attempt_id: string;
+            /** Block Id */
+            block_id: string;
+            /** Citations */
+            citations: components["schemas"]["ReadingEvidence"][];
+            /** Seq */
+            seq: number;
+            /** Text */
+            text: string;
+        };
+        /** MaxAIBlockEvent */
+        MaxAIBlockEvent: {
+            data: components["schemas"]["MaxAIBlockData"];
+            /**
+             * Type
+             * @constant
+             */
+            type: "data-maxai-block";
+        };
         /**
          * Metric
          * @enum {string}
@@ -12678,12 +12700,16 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Vercel AI SDK UI message stream (SSE). */
+            /** @description Vercel AI SDK UI message stream (SSE) including `data-maxai-block` chunks. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/event-stream": components["schemas"]["MaxAIBlockEvent"] | {
+                        [key: string]: unknown;
+                    };
+                };
             };
             /** @description Validation Error */
             422: {
