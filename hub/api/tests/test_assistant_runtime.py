@@ -1315,3 +1315,38 @@ def test_trim_older_tool_results_keeps_recent_two_turns_and_summarizes_earlier_c
     ]
     assert user_prompts == [f"Question {i}" for i in range(1, 6)]
     assert assistant_texts == [f"Answer {i}" for i in range(1, 6)]
+
+
+def test_trimmed_summaries_follow_each_response_and_keep_bound_selections():
+    def turn(idx: int, args: dict, content: dict) -> list:
+        return [
+            ModelRequest(parts=[UserPromptPart(f"Question {idx}")]),
+            ModelResponse(
+                parts=[ToolCallPart(tool_name="recent_decisions", args=args, tool_call_id="call_0")]
+            ),
+            ModelRequest(
+                parts=[
+                    ToolReturnPart(
+                        tool_name="recent_decisions", content=content, tool_call_id="call_0"
+                    )
+                ]
+            ),
+            ModelResponse(parts=[TextPart(f"Answer {idx}")]),
+        ]
+
+    history = [
+        *turn(
+            1,
+            {"scope": "invest", "limit": 1, "cursor": 0, "a": 1, "b": 2, "c": 3, "d": 4},
+            {"status": "ok", "bound_arguments": {"ordinal": 12, "date": "2026-02-03"}},
+        ),
+        *turn(2, {"scope": "isa"}, {"status": "ok"}),
+        *turn(3, {"scope": "isa"}, {"status": "ok"}),
+        *turn(4, {"scope": "isa"}, {"status": "ok"}),
+    ]
+    trimmed = trim_older_tool_results(history)
+    first, second = trimmed[2].parts[0].content, trimmed[6].parts[0].content
+    assert "scope=invest" in first and "scope=isa" not in first
+    assert "ordinal=12" in first and "date=2026-02-03" in first
+    assert "limit=" not in first and "cursor=" not in first
+    assert "scope=isa" in second

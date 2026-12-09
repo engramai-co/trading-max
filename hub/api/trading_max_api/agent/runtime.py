@@ -136,9 +136,9 @@ def _summarize_tool_part(
     if "INVALID_JSON" in raw:
         args_text = "invalid_json"
     else:
-        params = {k: v for k, v in raw.items() if v is not None}
-        for k, v in bound_map.items():
-            if k != "snapshotId" and k not in params and v is not None:
+        params = {k: v for k, v in bound_map.items() if k != "snapshotId" and v is not None}
+        for k, v in raw.items():
+            if v is not None and k not in params and k not in {"limit", "cursor"}:
                 params[k] = v
         pairs = [f"{_single_line(k, 24)}={_single_line(v)}" for k, v in list(params.items())[:6]]
         args_text = ", ".join(pairs) or "none"
@@ -177,15 +177,14 @@ def trim_older_tool_results(
     if len(starts) <= keep_recent_turns:
         return list(messages)
     cutoff = len(messages) if keep_recent_turns == 0 else starts[-keep_recent_turns]
-    calls = {
-        p.tool_call_id: p
-        for msg in messages[:cutoff]
-        if isinstance(msg, _messages.ModelResponse)
-        for p in msg.parts
-        if isinstance(p, _messages.ToolCallPart)
-    }
+    calls: dict[str, _messages.ToolCallPart] = {}
 
     def _rewrite(msg: _messages.ModelMessage) -> _messages.ModelMessage:
+        if isinstance(msg, _messages.ModelResponse):
+            calls.update(
+                (p.tool_call_id, p) for p in msg.parts if isinstance(p, _messages.ToolCallPart)
+            )
+            return msg
         if not isinstance(msg, _messages.ModelRequest):
             return msg
         parts = [
