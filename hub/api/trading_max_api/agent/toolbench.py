@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from datetime import date, timedelta
 from pathlib import Path
 from time import perf_counter
-from typing import Any
+from typing import Any, NoReturn
 
 import exchange_calendars as xcals
 from pydantic_ai import ModelRetry, RunContext
@@ -206,8 +206,13 @@ def render(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+class _QuietParser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        self.exit(2, f"{self.prog}: invalid arguments, see --help\n")
+
+
 def parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="python -m trading_max_api.agent.toolbench")
+    parser = _QuietParser(prog="python -m trading_max_api.agent.toolbench")
     parser.add_argument("--state-root", required=True)
     parser.add_argument("--tool", action="append", choices=TOOLS)
     parser.add_argument("--repeat", type=int, default=5)

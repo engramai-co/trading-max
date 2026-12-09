@@ -91,6 +91,13 @@ def test_setup_errors_name_only_the_error_class(
     assert captured.err == "toolbench: ValidationError\n"
 
 
+def test_argument_errors_do_not_echo_the_arguments(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        toolbench.main(["--state-root", "/nowhere", "--tickre", "SECRETCO"])
+    assert exit_info.value.code == 2
+    assert "SECRETCO" not in capsys.readouterr().err
+
+
 def test_the_legacy_profile_runs_the_pre_1_97_28_paths(
     state_root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
