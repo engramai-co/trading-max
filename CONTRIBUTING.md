@@ -123,6 +123,19 @@ uv run python tools/check_release_readiness.py --public
 uv run python tools/check_public_history.py
 ```
 
+### MaxAI integration tests
+
+`hub/api/tests/maxai_it` runs zero-external-network end-to-end integration tests against the real FastAPI app (reusing `create_app`'s production `AssistantDepsFactory` and single-layer `TurnSnapshotCache`), synthetic snapshots (`tools/assistant_eval_fixture.py`), real write auth and consent, real tools, real SQLite persistence, and blank-line-delimited incremental SSE parsing. In CI, it runs as a separately timed step inside the `backend-tests-core` job (`--label "Backend tests (MaxAI integration)"`).
+
+```bash
+uv run pytest hub/api/tests/maxai_it -v --durations=0
+```
+
+- **Layer 1 (`FunctionModel` scripts):** build scripts with `ScriptedModel` or helpers (`text_reply`, `tool_then_answer`, `parallel_tools_then_answer`, `retry_after_tool_error`) in [`hub/api/tests/maxai_it/scripted_model.py`](hub/api/tests/maxai_it/scripted_model.py) and run them against `MaxAIHarness(..., scripted_model=script)`. Pass a `Gate` (`asyncio.Event` barrier) into a `TextStep` or continuation helper and wait with `stream.next_matching(...)` to confirm segment 1 reaches the live SSE client before segment 2 is generated.
+- **Layer 2 (Pydantic AI local HTTP/SSE stub):** queue `StubTextStream`, `StubToolCallsStream`, `StubHttpError`, or `StubDynamicResponse` on `LocalOpenAIStub` in [`hub/api/tests/maxai_it/openai_stub.py`](hub/api/tests/maxai_it/openai_stub.py) and pass `MaxAIHarness(..., local_stub=stub)`. The Hub routes through `trading_max.llm.model.build_model` (`lmstudio` loopback connection) without bypassing Pydantic AI, capturing every outbound HTTP request on `stub.requests`.
+- **Zero-external-network guard boundaries:** the autouse `network_guard` fixture in [`hub/api/tests/maxai_it/conftest.py`](hub/api/tests/maxai_it/conftest.py) blocks and records non-loopback Python calls through `socket` (`getaddrinfo`, `gethostbyname`, `gethostbyname_ex`, `gethostbyaddr`, `create_connection`, `socket.connect`, `socket.connect_ex`, `socket.sendto`, `socket.sendmsg`) and `asyncio.BaseEventLoop` (`getaddrinfo`, `create_connection`, `create_datagram_endpoint`), failing the test at teardown even if application code catches the raised `AssertionError`. This in-process guard cannot intercept native C/libcurl sockets (such as `curl_cffi` / `yfinance` live fetches) or external subprocesses; offline isolation for those paths relies on synthetic fixtures and, when OS-level enforcement is desired on Linux, running the suite in a loopback-only network namespace.
+- **Strict `xfail` targets and tracked defects:** upcoming Step 1 / Step 2 protocol contracts live in [`hub/api/tests/maxai_it/test_target_protocol_xfail.py`](hub/api/tests/maxai_it/test_target_protocol_xfail.py) (`raises=TargetProtocolGap`), and confirmed production defects live as `@pytest.mark.xfail(strict=True, raises=KnownProductionDefect)` specs (`MX-25` in [`hub/api/tests/maxai_it/test_invariants.py`](hub/api/tests/maxai_it/test_invariants.py), `MX-16` in [`hub/api/tests/maxai_it/test_layer2_pydantic_ai_stub.py`](hub/api/tests/maxai_it/test_layer2_pydantic_ai_stub.py)) until their respective fixes flip them.
+
 ### Admin checks
 
 `admin/` maintains its own `pyproject.toml` and `uv.lock` outside the root workspace:

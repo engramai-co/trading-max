@@ -185,8 +185,16 @@ jobs:
           --label "Backend tests (core)"
           --durations=25
           -- hub/api/tests
+          --ignore=hub/api/tests/maxai_it
           --ignore=hub/api/tests/test_assistant_chat_eval_gate.py
           --ignore=hub/api/tests/test_local_upgrade.py
+
+      - name: MaxAI integration test suite
+        run: >-
+          uv run python tools/run_ci_pytest.py
+          --label "Backend tests (MaxAI integration)"
+          --durations=0
+          -- hub/api/tests/maxai_it
 
   backend-tests-eval:
     name: Backend tests (eval)

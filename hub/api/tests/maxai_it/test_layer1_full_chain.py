@@ -1,0 +1,391 @@
+"""Layer 1 zero-external-network full-chain integration tests using FunctionModel."""
+
+from __future__ import annotations
+
+import asyncio
+import signal
+import socket
+from pathlib import Path
+from typing import Any
+
+import pytest
+from trading_max_api.agent.cache import TurnSnapshotCache
+
+from .conftest import NetworkGuard
+from .harness import AUTH_HEADERS, MaxAIHarness
+from .scripted_model import (
+    ScriptedModel,
+    ToolCallSpec,
+    parallel_tools_then_answer,
+    retry_after_tool_error,
+    text_reply,
+    tool_then_answer,
+)
+
+
+def _first_index(types: list[str], target: str) -> int:
+    try:
+        return types.index(target)
+    except ValueError as exc:
+        raise AssertionError(f"Expected SSE event {target!r} in {types!r}") from exc
+
+
+def test_real_auth_and_consent_enforcement(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        script = text_reply("Auth verified.")
+        sigint_before = signal.getsignal(signal.SIGINT)
+        sigterm_before = signal.getsignal(signal.SIGTERM)
+        async with MaxAIHarness(tmp_path / "enabled", scripted_model=script) as harness:
+            assert signal.getsignal(signal.SIGINT) is sigint_before
+            assert signal.getsignal(signal.SIGTERM) is sigterm_before
+
+            status_resp = await harness.status()
+            assert status_resp.status_code == 200
+            status_body = status_resp.json()
+            assert status_body["ready"] is True
+            assert status_body["provider"] == "lmstudio"
+
+            unauthenticated = await harness.chat("auth-1", "hi", headers={})
+            assert unauthenticated.status_code == 401
+            assert script.calls == []
+
+            wrong_token = await harness.chat(
+                "auth-2",
+                "hi",
+                headers={"Authorization": "Bearer wrong-token"},
+            )
+            assert wrong_token.status_code == 401
+            assert script.calls == []
+
+            authorized = await harness.chat("auth-3", "hi", headers=AUTH_HEADERS)
+            assert authorized.status_code == 200
+            assert authorized.done_at_end is True
+            assert authorized.text() == "Auth verified."
+            assert len(script.calls) == 1
+
+        assert signal.getsignal(signal.SIGINT) is sigint_before
+        assert signal.getsignal(signal.SIGTERM) is sigterm_before
+
+        disabled_script = text_reply("Should never run.")
+        async with MaxAIHarness(
+            tmp_path / "disabled",
+            scripted_model=disabled_script,
+            enabled=False,
+        ) as disabled_harness:
+            refused = await disabled_harness.chat("auth-4", "hi")
+            assert refused.status_code == 403
+            assert refused.json()["detail"]["code"] == "assistant_disabled"
+            assert disabled_script.calls == []
+
+        stale_consent_script = text_reply("Should never run.")
+        async with MaxAIHarness(
+            tmp_path / "stale-consent",
+            scripted_model=stale_consent_script,
+            consent_revision=999,
+        ) as stale_consent_harness:
+            refused = await stale_consent_harness.chat("auth-5", "hi")
+            assert refused.status_code == 403
+            assert refused.json()["detail"]["code"] == "assistant_consent_required"
+            assert stale_consent_script.calls == []
+
+    asyncio.run(scenario())
+
+
+def test_layer1_plain_text_script_and_sse_ordering(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        script = text_reply("Hello ", "from MaxAI.")
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            turn = await harness.chat(
+                "plain-text-1",
+                "Explain TWR briefly.",
+                context={"page": "overview", "timezone": "Europe/London"},
+            )
+            assert turn.status_code == 200
+            assert turn.saw_done is True
+            assert turn.done_at_end is True
+            assert turn.text() == "Hello from MaxAI."
+            assert turn.tool_inputs() == []
+            assert turn.tool_outputs() == []
+            assert turn.errors() == []
+
+            types = turn.event_types()
+            assert types[0] == "start"
+            assert _first_index(types, "start") < _first_index(types, "start-step")
+            assert _first_index(types, "start-step") < _first_index(types, "text-start")
+            assert _first_index(types, "text-start") < _first_index(types, "text-delta")
+            assert _first_index(types, "text-delta") < _first_index(types, "text-end")
+            assert _first_index(types, "text-end") < _first_index(types, "finish-step")
+            assert _first_index(types, "finish-step") < _first_index(types, "finish")
+            assert "data-conversation-saved" in types
+            assert _first_index(types, "text-end") < _first_index(types, "data-conversation-saved")
+            assert len(script.calls) == 1
+
+    asyncio.run(scenario())
+
+
+def test_layer1_single_real_tool_call_and_continuation(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        observed_tool_payload: list[dict[str, Any]] = []
+
+        def build_answer(returns: list[Any]) -> tuple[str, ...]:
+            payload = returns[0].content
+            assert isinstance(payload, dict)
+            observed_tool_payload.append(payload)
+            ev_id = payload["evidence_id"]
+            total = payload["data"]["total_value_gbp"]
+            return (
+                f"Your Invest account total is £{total:,.2f} [{ev_id}].",
+                " Published as of 2026-02-03.",
+            )
+
+        script = tool_then_answer(
+            "portfolio_overview",
+            {"scope": "invest"},
+            build_answer,
+            tool_call_id="call_overview_1",
+        )
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            turn = await harness.chat(
+                "single-tool-1",
+                "What is my Invest account total?",
+                context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
+            )
+            assert turn.status_code == 200
+            assert turn.saw_done is True
+            assert turn.done_at_end is True
+            assert (
+                turn.headers.get("x-assistant-snapshot-id") == harness.workspace.primary_snapshot_id
+            )
+            assert len(script.calls) == 2
+            assert len(observed_tool_payload) == 1
+
+            payload = observed_tool_payload[0]
+            assert payload["status"] == "partial"
+            assert payload["scope"] == "invest"
+            assert payload["snapshot_id"] == harness.workspace.primary_snapshot_id
+            assert round(payload["data"]["total_value_gbp"], 3) == 1005.657
+            assert payload["evidence_id"].startswith("ev_")
+
+            inputs = turn.tool_inputs()
+            outputs = turn.tool_outputs()
+            assert len(inputs) == 1
+            assert len(outputs) == 1
+            assert inputs[0]["toolCallId"] == "call_overview_1"
+            assert inputs[0]["toolName"] == "portfolio_overview"
+            assert outputs[0]["toolCallId"] == "call_overview_1"
+            assert outputs[0]["output"] == payload
+
+            types = turn.event_types()
+            assert _first_index(types, "tool-input-available") < _first_index(
+                types, "tool-output-available"
+            )
+            assert _first_index(types, "tool-output-available") < _first_index(types, "text-delta")
+            assert _first_index(types, "text-end") < _first_index(types, "data-conversation-saved")
+            assert payload["evidence_id"] in turn.text()
+
+            assert len(harness.turn_caches) == 1
+            cache = harness.turn_caches[-1]
+            assert isinstance(cache, TurnSnapshotCache)
+            assert not isinstance(cache.unwrap(), TurnSnapshotCache)
+            assert cache.enabled is True
+            assert cache.stats().physical_reads >= 1
+
+    asyncio.run(scenario())
+
+
+def test_layer1_parallel_two_real_tools_and_turn_cache_reuse(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        def build_answer(returns: list[Any]) -> tuple[str, ...]:
+            by_name = {part.tool_name: part.content for part in returns}
+            overview = by_name["portfolio_overview"]
+            holdings = by_name["list_holdings"]
+            assert overview["status"] == "partial"
+            assert holdings["status"] in {"ok", "partial"}
+            ticker = holdings["data"]["items"][0]["ticker"]
+            return (
+                f"Invest total £{overview['data']['total_value_gbp']:,.2f} [{overview['evidence_id']}]; "
+                f"top holding {ticker} [{holdings['evidence_id']}].",
+            )
+
+        script = parallel_tools_then_answer(
+            [
+                ToolCallSpec("portfolio_overview", {"scope": "invest"}, tool_call_id="call_par_1"),
+                ToolCallSpec(
+                    "list_holdings", {"scope": "invest", "limit": 5}, tool_call_id="call_par_2"
+                ),
+            ],
+            build_answer,
+        )
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            turn = await harness.chat(
+                "parallel-tools-1",
+                "Show my Invest total and top holdings.",
+                context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
+            )
+            assert turn.status_code == 200
+            assert turn.saw_done is True
+            assert turn.done_at_end is True
+            assert len(script.calls) == 2
+
+            inputs = {item["toolCallId"]: item for item in turn.tool_inputs()}
+            outputs = {item["toolCallId"]: item for item in turn.tool_outputs()}
+            assert set(inputs) == {"call_par_1", "call_par_2"}
+            assert set(outputs) == {"call_par_1", "call_par_2"}
+            assert inputs["call_par_1"]["toolName"] == "portfolio_overview"
+            assert inputs["call_par_2"]["toolName"] == "list_holdings"
+            assert outputs["call_par_1"]["output"]["status"] == "partial"
+            assert outputs["call_par_2"]["output"]["status"] in {"ok", "partial"}
+            assert outputs["call_par_2"]["output"]["data"]["items"][0]["ticker"] == "TEST"
+            assert "TEST" in turn.text()
+
+            assert len(harness.turn_caches) == 1
+            cache = harness.turn_caches[-1]
+            assert not isinstance(cache.unwrap(), TurnSnapshotCache)
+            assert cache.enabled is True
+            assert cache.stats().hits >= 1
+
+    asyncio.run(scenario())
+
+
+def test_layer1_tool_error_retries_with_fixed_arguments(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        def build_answer(returns: list[Any]) -> tuple[str, ...]:
+            payload = returns[0].content
+            assert payload["status"] == "ok"
+            event_id = payload["data"]["items"][0]["id"]
+            return (f"Latest earnings record is {event_id} [{payload['evidence_id']}].",)
+
+        script = retry_after_tool_error(
+            bad_call=ToolCallSpec(
+                "read_research_lens",
+                {"ticker": "TEST", "lens": "fundamentals", "field": "earningsEvents"},
+                tool_call_id="call_wrong_lens",
+            ),
+            fixed_call=ToolCallSpec(
+                "read_research_lens",
+                {"ticker": "TEST", "lens": "analyst", "field": "earningsEvents"},
+                tool_call_id="call_fixed_lens",
+            ),
+            answer=build_answer,
+            expected_error_substring="analyst lens",
+        )
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            turn = await harness.chat(
+                "retry-tool-1",
+                "Check TEST earnings events.",
+                context={"page": "research", "ticker": "TEST", "timezone": "Europe/London"},
+            )
+            assert turn.status_code == 200
+            assert turn.saw_done is True
+            assert turn.done_at_end is True
+            assert len(script.calls) == 3
+
+            inputs = [item["toolCallId"] for item in turn.tool_inputs()]
+            assert inputs == ["call_wrong_lens", "call_fixed_lens"]
+            outputs = {item["toolCallId"]: item["output"] for item in turn.tool_outputs()}
+            assert "call_fixed_lens" in outputs
+            assert outputs["call_fixed_lens"]["status"] == "ok"
+            assert outputs["call_fixed_lens"]["data"]["items"][0]["id"] == "synthetic-report"
+            assert "synthetic-report" in turn.text()
+
+    asyncio.run(scenario())
+
+
+def test_layer1_invalid_schema_argument_triggers_retry_and_recovers(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        script = retry_after_tool_error(
+            bad_call=ToolCallSpec(
+                "portfolio_overview",
+                {"scope": "invalid_scope"},
+                tool_call_id="call_bad_schema",
+            ),
+            fixed_call=ToolCallSpec(
+                "portfolio_overview",
+                {"scope": "invest"},
+                tool_call_id="call_good_schema",
+            ),
+            answer=lambda returns: (
+                f"Recovered Invest overview [{returns[0].content['evidence_id']}].",
+            ),
+        )
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            turn = await harness.chat(
+                "retry-schema-1",
+                "Overview please.",
+                context={"page": "overview", "timezone": "Europe/London"},
+            )
+            assert turn.status_code == 200
+            assert turn.done_at_end is True
+            assert len(script.calls) == 3
+            outputs = {item["toolCallId"]: item["output"] for item in turn.tool_outputs()}
+            assert outputs["call_good_schema"]["status"] == "partial"
+            assert outputs["call_good_schema"]["scope"] == "invest"
+            assert "Recovered Invest overview" in turn.text()
+
+    asyncio.run(scenario())
+
+
+def test_layer1_external_network_guard_blocks_non_loopback(
+    network_guard: NetworkGuard,
+) -> None:
+    with network_guard.expect_block():
+        with pytest.raises(AssertionError, match=r"socket\.getaddrinfo"):
+            socket.getaddrinfo("example.com", 443)
+        with pytest.raises(AssertionError, match=r"socket\.gethostbyname"):
+            socket.gethostbyname("example.com")
+        with pytest.raises(AssertionError, match=r"socket\.gethostbyname_ex"):
+            socket.gethostbyname_ex("example.com")
+        with pytest.raises(AssertionError, match=r"socket\.gethostbyaddr"):
+            socket.gethostbyaddr("93.184.216.34")
+        with pytest.raises(AssertionError, match=r"socket\.create_connection"):
+            socket.create_connection(("93.184.216.34", 443), timeout=1.0)
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp_sock:
+            with pytest.raises(AssertionError, match=r"socket\.socket\.connect"):
+                tcp_sock.connect(("93.184.216.34", 443))
+            with pytest.raises(AssertionError, match=r"socket\.socket\.connect_ex"):
+                tcp_sock.connect_ex(("93.184.216.34", 443))
+
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp_sock:
+            with pytest.raises(AssertionError, match=r"socket\.socket\.sendto"):
+                udp_sock.sendto(b"ping", ("93.184.216.34", 53))
+            if hasattr(udp_sock, "sendmsg"):
+                with pytest.raises(AssertionError, match=r"socket\.socket\.sendmsg"):
+                    udp_sock.sendmsg([b"ping"], (), 0, ("93.184.216.34", 53))
+
+        async def check_asyncio_hooks() -> None:
+            loop = asyncio.get_running_loop()
+            with pytest.raises(AssertionError, match=r"BaseEventLoop\.getaddrinfo"):
+                await loop.getaddrinfo("example.com", 443)
+            with pytest.raises(AssertionError, match=r"BaseEventLoop\.create_connection"):
+                await loop.create_connection(asyncio.Protocol, "93.184.216.34", 443)
+            with pytest.raises(AssertionError, match=r"BaseEventLoop\.create_datagram_endpoint"):
+                await loop.create_datagram_endpoint(
+                    asyncio.DatagramProtocol, remote_addr=("93.184.216.34", 53)
+                )
+
+        asyncio.run(check_asyncio_hooks())
+
+    assert network_guard.violations == []
+
+    with pytest.raises(AssertionError, match=r"socket\.getaddrinfo"):
+        socket.getaddrinfo("example.com", 443)
+    assert network_guard.violations == [
+        "MaxAI integration tests must not access external network via "
+        "socket.getaddrinfo: 'example.com'"
+    ]
+    network_guard.violations.clear()
+
+
+def test_layer1_scripted_model_exhaustion_reports_sanitized_error(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        script = ScriptedModel([])
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            turn = await harness.chat("exhausted-1", "hi")
+            assert turn.status_code == 200
+            errors = turn.errors()
+            assert len(errors) == 1
+            assert errors[0]["errorText"] == "assistant_failed"
+            assert "ScriptedModel exhausted" not in str(errors[0])
+
+    asyncio.run(scenario())
