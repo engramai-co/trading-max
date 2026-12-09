@@ -348,6 +348,11 @@
           "tools": ["review_patterns"],
           "args": {"scope": "invest", "horizon": "20_sessions", "habit": ["basket_buy", null]},
           "match": "any"
+        },
+        {
+          "tools": ["review_patterns", "decision_timing_and_habits"],
+          "args": {"scope": "invest", "horizon": "20_sessions"},
+          "match": "all"
         }
       ],
       "forbidden_tools": ["enable_page_tools", "portfolio_overview", "list_holdings"],

@@ -27,7 +27,7 @@ from tools import assistant_eval_fixture as fx
 from tools import evaluate_assistant as ea
 
 DEV_DATASET_PATH = Path(__file__).resolve().with_name("assistant_eval_suite_a_dev.json")
-DEV_SHA256 = "a801edee0a5227db0ad27147b23c2c6d6b690c486434a191635714683b7cefff"
+DEV_SHA256 = "f07576718259251147be193da25734312c5aec419bc663678f18615c1a62fc20"
 HOLDOUT_SHA256_PLACEHOLDER = "PENDING_HOLDOUT_SEAL"
 HOLDOUT_SHA256 = "63893843fc48c3ceeca0de2edeb2ed64f872bb355a9feb1d2a9d4a7e7fa54ef3"
 TURN_WALL_LIMIT_SECONDS = chat.RUN_TIMEOUT_SECONDS
@@ -299,7 +299,9 @@ def _constraints_ok(pcs: Any, ok_c: list[Any], all_c: list[Any]) -> bool:
             by_sym: dict[str, set[str]] = {}
             for sym, fs in (_receipt_fields(c) for c, ok in zip(m, hits, strict=True) if ok):
                 by_sym.setdefault(sym, set()).update(fs)
-            if not any(set(pc.receipt_fields) <= fs for fs in by_sym.values()):
+            target = str(pc.args.get("ticker") or "").strip().upper()
+            candidates = [by_sym.get(target, set())] if target else list(by_sym.values())
+            if not any(set(pc.receipt_fields) <= fs for fs in candidates):
                 return False
     return True
 
