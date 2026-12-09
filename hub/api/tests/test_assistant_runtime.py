@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -249,28 +250,47 @@ def test_chat_streams_a_tool_grounded_answer_and_keeps_history_on_the_server(tmp
     assert client.get("/v1/assistant/conversations/chat1").status_code == 404
 
 
-def test_follow_ups_have_independent_request_tool_and_token_budgets(tmp_path, monkeypatch):
-    from pydantic_ai import UsageLimits
+def test_follow_ups_have_independent_token_budgets(tmp_path):
+    from pydantic_ai.usage import RequestUsage
 
-    monkeypatch.setattr(
-        service_module,
-        "USAGE_LIMITS",
-        UsageLimits(request_limit=2, tool_calls_limit=1, total_tokens_limit=10000),
-    )
+    per_request_input = [150_000]
+
+    class FixedUsageModel(WrapperModel):
+        @asynccontextmanager
+        async def request_stream(
+            self, messages, model_settings, model_request_parameters, run_context=None
+        ):
+            async with self.wrapped.request_stream(
+                messages, model_settings, model_request_parameters, run_context
+            ) as response_stream:
+                response_stream._usage = RequestUsage(input_tokens=per_request_input[0])
+                yield response_stream
+
     stream, seen = answer_after_tool("lookup_total")
-    app, service = make_app(tmp_path, stream)
+
+    async def bound(tier) -> BoundModel:
+        assert tier == "complex"
+        return BoundModel(
+            FixedUsageModel(FunctionModel(stream_function=stream)),
+            run_settings(None),
+        )
+
+    app, service = make_app(tmp_path, stream, bind=bound)
     with TestClient(app) as client:
-        for index in range(6):
+        for index in range(3):
             response = client.post(
                 "/v1/assistant/chat", json=user_turn("long", f"u{index}", f"Turn {index}")
             )
             assert any(c["type"] == "data-conversation-saved" for c in events(response.text))
-        assert len(seen) == 12
+        assert len(seen) == 6
         record = anyio.run(service.store.read_record, "long")
-        assert (record.usage.requests, record.usage.tool_calls) == (12, 6)
-        monkeypatch.setattr(service_module, "USAGE_LIMITS", UsageLimits(request_limit=1))
+        assert record.usage.total_tokens > USAGE_LIMITS.total_tokens_limit
+        per_request_input[0] = 400_001
         response = client.post("/v1/assistant/chat", json=user_turn("long", "too-long", "Again"))
-        assert any(c.get("errorText") == "assistant_limit_reached" for c in events(response.text))
+        assert [c["errorText"] for c in events(response.text) if c["type"] == "error"] == [
+            "assistant_limit_reached"
+        ]
+        assert anyio.run(service.store.read_record, "long").revision == record.revision
 
 
 def test_unavailable_assistant_and_invalid_ids_are_rejected_before_any_run(tmp_path):
@@ -614,7 +634,15 @@ def test_one_run_per_conversation_and_a_global_cap(tmp_path):
     assert service._active == {}  # noqa: SLF001 - released when the stream ended
 
 
-def test_a_looping_model_stops_at_the_run_limit(tmp_path, caplog):
+def test_a_looping_model_stops_at_the_run_limit(tmp_path, monkeypatch, caplog):
+    from pydantic_ai import UsageLimits
+
+    monkeypatch.setattr(
+        service_module,
+        "USAGE_LIMITS",
+        UsageLimits(request_limit=None, total_tokens_limit=1_500),
+    )
+
     async def loop(messages, info: AgentInfo):
         yield {
             0: DeltaToolCall(name="lookup_total", json_args="{}", tool_call_id=f"c{len(messages)}")
@@ -739,57 +767,125 @@ def test_first_model_event_timeout_ends_with_explicit_error_and_allows_slow_tail
     assert any(chunk["type"] == "data-conversation-saved" for chunk in ok_chunks)
 
 
-def test_default_request_and_tool_call_budgets_stop_with_explicit_error_code(tmp_path):
-    assert USAGE_LIMITS.request_limit == 8
-    assert USAGE_LIMITS.tool_calls_limit == 12
+def test_turn_allows_many_requests_and_tool_calls_but_stops_on_token_limit(tmp_path):
+    from pydantic_ai.usage import RequestUsage
+
+    assert USAGE_LIMITS.request_limit is None
+    assert USAGE_LIMITS.tool_calls_limit is None
+    assert USAGE_LIMITS.total_tokens_limit == 400_000
 
     request_count = 0
 
-    async def nine_requests(messages, info: AgentInfo):
+    async def nine_requests_fourteen_tools(messages, info: AgentInfo):
         nonlocal request_count
         request_count += 1
-        yield {
-            0: DeltaToolCall(
-                name="lookup_total", json_args="{}", tool_call_id=f"req_{request_count}"
-            )
-        }
+        if request_count <= 8:
+            batch = 2 if request_count <= 6 else 1
+            yield {
+                i: DeltaToolCall(
+                    name="lookup_total", json_args="{}", tool_call_id=f"req_{request_count}_{i}"
+                )
+                for i in range(batch)
+            }
+            return
+        yield "Done after many calls."
 
-    app_req, service_req = make_app(tmp_path / "req-cap", nine_requests)
-    req_resp = TestClient(app_req).post(
-        "/v1/assistant/chat", json=user_turn("req-over", "u1", "loop")
+    app_many, service_many = make_app(tmp_path / "many-calls", nine_requests_fourteen_tools)
+    many_resp = TestClient(app_many).post(
+        "/v1/assistant/chat", json=user_turn("many-ok", "u1", "run many tools")
     )
-    req_chunks = events(req_resp.text)
-    assert request_count == 8
-    assert [chunk["errorText"] for chunk in req_chunks if chunk["type"] == "error"] == [
+    many_chunks = events(many_resp.text)
+    assert request_count == 9
+    assert [chunk for chunk in many_chunks if chunk["type"] == "error"] == []
+    assert "".join(
+        chunk.get("delta", "") for chunk in many_chunks if chunk["type"] == "text-delta"
+    ) == ("Done after many calls.")
+    assert any(chunk["type"] == "data-conversation-saved" for chunk in many_chunks)
+    saved = anyio.run(service_many.store.read_record, "many-ok")
+    assert saved is not None
+    assert (saved.usage.requests, saved.usage.tool_calls) == (9, 14)
+
+    class OverTokenBudgetModel(WrapperModel):
+        @asynccontextmanager
+        async def request_stream(
+            self, messages, model_settings, model_request_parameters, run_context=None
+        ):
+            async with self.wrapped.request_stream(
+                messages, model_settings, model_request_parameters, run_context
+            ) as response_stream:
+                response_stream._usage = RequestUsage(input_tokens=350_000, output_tokens=50_001)
+                yield response_stream
+
+    async def one_reply(messages, info: AgentInfo):
+        yield "Too many tokens."
+
+    async def bound_over(tier) -> BoundModel:
+        assert tier == "complex"
+        return BoundModel(
+            OverTokenBudgetModel(FunctionModel(stream_function=one_reply)),
+            run_settings(None),
+        )
+
+    app_tok, service_tok = make_app(tmp_path / "token-cap", one_reply, bind=bound_over)
+    tok_resp = TestClient(app_tok).post(
+        "/v1/assistant/chat", json=user_turn("token-over", "u1", "heavy")
+    )
+    tok_chunks = events(tok_resp.text)
+    assert [chunk["errorText"] for chunk in tok_chunks if chunk["type"] == "error"] == [
         "assistant_limit_reached"
     ]
-    assert not any(chunk["type"] == "data-conversation-saved" for chunk in req_chunks)
-    assert anyio.run(service_req.store.read_record, "req-over") is None
+    assert not any(chunk["type"] == "data-conversation-saved" for chunk in tok_chunks)
+    assert anyio.run(service_tok.store.read_record, "token-over") is None
 
-    tool_turns = 0
 
-    async def thirteen_tool_calls(messages, info: AgentInfo):
-        nonlocal tool_turns
-        tool_turns += 1
-        batch = 7 if tool_turns == 1 else 6
-        yield {
-            i: DeltaToolCall(
-                name="lookup_total", json_args="{}", tool_call_id=f"tc_{tool_turns}_{i}"
-            )
-            for i in range(batch)
-        }
+def test_run_timeout_includes_model_binding_delay(tmp_path, monkeypatch):
+    monkeypatch.setattr(service_module, "RUN_TIMEOUT_SECONDS", 0.25)
 
-    app_tools, service_tools = make_app(tmp_path / "tool-cap", thirteen_tool_calls)
-    tool_resp = TestClient(app_tools).post(
-        "/v1/assistant/chat", json=user_turn("tool-over", "u1", "many tools")
+    async def stalled_bind(tier) -> BoundModel:
+        assert tier == "complex"
+        await anyio.sleep(0.5)
+        return BoundModel(FunctionModel(stream_function=answer_after_tool("lookup_total")[0]), {})
+
+    app_bind, service_bind = make_app(
+        tmp_path / "bind-timeout", answer_after_tool("lookup_total")[0], bind=stalled_bind
     )
-    tool_chunks = events(tool_resp.text)
-    assert tool_turns == 2
-    assert [chunk["errorText"] for chunk in tool_chunks if chunk["type"] == "error"] == [
-        "assistant_limit_reached"
+    t0 = time.monotonic()
+    bind_resp = TestClient(app_bind).post(
+        "/v1/assistant/chat", json=user_turn("bind-over", "u1", "hi")
+    )
+    elapsed = time.monotonic() - t0
+    assert bind_resp.status_code == 504
+    assert bind_resp.json() == {"detail": {"code": "assistant_timeout"}}
+    assert elapsed < 0.42
+    assert service_bind._active == {}
+    assert anyio.run(service_bind.store.read_record, "bind-over") is None
+
+    async def slow_tail(messages, info: AgentInfo):
+        yield "starting "
+        await anyio.sleep(0.35)
+        yield "never"
+
+    model = CountingModel(FunctionModel(stream_function=slow_tail))
+
+    async def slow_bind_then_stream(tier) -> BoundModel:
+        assert tier == "complex"
+        await anyio.sleep(0.15)
+        return BoundModel(model, run_settings(None))
+
+    app_split, service_split = make_app(
+        tmp_path / "split-timeout", slow_tail, bind=slow_bind_then_stream
+    )
+    split_resp = TestClient(app_split).post(
+        "/v1/assistant/chat", json=user_turn("split-over", "u1", "hi")
+    )
+    split_chunks = events(split_resp.text)
+    assert [chunk["errorText"] for chunk in split_chunks if chunk["type"] == "error"] == [
+        "assistant_timeout"
     ]
-    assert not any(chunk["type"] == "data-conversation-saved" for chunk in tool_chunks)
-    assert anyio.run(service_tools.store.read_record, "tool-over") is None
+    assert not any(chunk["type"] == "data-conversation-saved" for chunk in split_chunks)
+    assert (model.entered, model.exited) == (1, 1)
+    assert service_split._active == {}
+    assert anyio.run(service_split.store.read_record, "split-over") is None
 
 
 def test_completed_runs_log_usage_metadata_only(tmp_path, caplog):
@@ -825,27 +921,15 @@ def test_the_wired_app_reports_why_the_assistant_cannot_start(tmp_path):
         assert client.get("/v1/assistant/conversations").json() == []
 
 
-@pytest.mark.parametrize("budget", ["requests", "parallel_tools", "tokens"])
-def test_single_turn_rejects_excess_usage_before_saving(tmp_path, monkeypatch, budget):
+def test_single_turn_rejects_excess_usage_before_saving(tmp_path, monkeypatch):
     from pydantic_ai import UsageLimits
 
-    limits = {
-        "requests": UsageLimits(request_limit=1),
-        "parallel_tools": UsageLimits(tool_calls_limit=1),
-        "tokens": UsageLimits(total_tokens_limit=1),
-    }
-    monkeypatch.setattr(service_module, "USAGE_LIMITS", limits[budget])
+    monkeypatch.setattr(
+        service_module, "USAGE_LIMITS", UsageLimits(request_limit=None, total_tokens_limit=1)
+    )
 
     async def stream(messages, info):
-        if any(isinstance(part, ToolReturnPart) for part in messages[-1].parts):
-            yield "Complete"
-        elif budget == "tokens":
-            yield "A complete answer exceeding a single token"
-        else:
-            yield {
-                i: DeltaToolCall(name="lookup_total", json_args="{}", tool_call_id=f"call_{i}")
-                for i in range(2 if budget == "parallel_tools" else 1)
-            }
+        yield "A complete answer exceeding a single token"
 
     app, service = make_app(tmp_path, stream)
     response = TestClient(app).post("/v1/assistant/chat", json=user_turn("over", "u", "Question"))
@@ -1064,7 +1148,50 @@ def test_ordinary_retry_pins_the_original_workspace_publication(tmp_path):
     response = client.post("/v1/assistant/chat", json=focused)
     assert response.headers["x-assistant-snapshot-id"] == first
     assert "ordinal 1" in seen[-2][-1].instructions
+    assert "When the question is about this trade" in seen[-2][-1].instructions
+    assert "for this trade." not in seen[-2][-1].instructions
     stored = client.get("/v1/assistant/conversations/pinned-review-trade").json()["messages"][0]
     assert stored["metadata"]["turnContext"]["observation"]["ordinal"] == 1
     del focused["context"]["observation"]["ordinal"]
     assert client.post("/v1/assistant/chat", json=focused).status_code == 422
+
+
+def test_dynamic_reading_card_prompt_is_conditional_and_omits_raw_object(tmp_path):
+    stream, seen = answer_after_tool("lookup_total")
+    app, service = make_app(tmp_path, stream)
+    store = ArtifactStore(tmp_path / "workspace")
+    from trading_max_api.agent.deps import AssistantDepsFactory
+    from trading_max_api.agent.tools import LOOKTHROUGH
+
+    from tools.assistant_fixture import publication
+
+    manifest = publication(
+        store,
+        extra_artifacts={
+            LOOKTHROUGH: {
+                "available": True,
+                "brokerAsOf": "2026-02-03T17:00:00Z",
+                "countryAllocation": [
+                    {"country": "United States", "allocationPct": 1.0, "valueGbp": 1000}
+                ],
+                "investedValueGbp": 1000,
+                "positions": [],
+            }
+        },
+    )
+    service.deps_for_run = AssistantDepsFactory(store).for_run
+    body = user_turn("reading-card", "u1", "Thanks!")
+    body["context"] = {
+        "page": "holdings",
+        "scope": "broker_total",
+        "role": "exposure",
+        "snapshotId": manifest.run_id,
+        "object": {"dimension": "country", "category": "United States"},
+    }
+    response = TestClient(app).post("/v1/assistant/chat", json=body)
+    assert response.status_code == 200
+    instructions = seen[0][0].instructions or ""
+    assert "opened this from the exposure reading card" in instructions
+    assert "only when the question is about this card" in instructions
+    assert "Continue the exposure reading" not in instructions
+    assert "United States" not in instructions

@@ -473,6 +473,80 @@ async def _collect_events(service, role, context, deps):
 
 
 @pytest.mark.parametrize(
+    "status_code",
+    ["assistant_disabled", "assistant_consent_required", "assistant_unavailable"],
+)
+def test_diagnosis_keeps_enablement_and_consent_checks_on_miss_and_cache_hit(tmp_path, status_code):
+    from datetime import timedelta
+
+    from fastapi.testclient import TestClient
+    from trading_max_api.app import create_app
+    from trading_max_api.config import Settings
+    from trading_max_api.credentials import InMemoryCredentialStore
+
+    service, deps, _, _ = sample(tmp_path)
+    role = role_registry()["diagnosis"]
+    stale_deps = replace(deps, captured_at=deps.manifest.created_at + timedelta(days=2))
+    stale_context = role.context_schema(issue="stale")
+    enabled = [False]
+
+    async def check_status():
+        if enabled[0]:
+            return {"ready": True, "quick_ready": True, "code": None}
+        return {"ready": False, "quick_ready": False, "code": status_code}
+
+    async def forbid_bind(_tier):
+        raise AssertionError("diagnosis must not call a model")
+
+    service.assistant.bind_model = forbid_bind
+    service.assistant.check_ready = check_status
+
+    missed = asyncio.run(_collect_events(service, role, stale_context, stale_deps))
+    assert [(e.type, e.code) for e in missed] == [("error", status_code)]
+    assert service.cached(role, stale_context, stale_deps.snapshot_id) is None
+
+    cached_miss = asyncio.run(_collect_events_cached(service, role, stale_context, stale_deps))
+    assert [(e.type, e.code) for e in cached_miss] == [("error", status_code)]
+
+    enabled[0] = True
+    generated = asyncio.run(_collect_events(service, role, stale_context, stale_deps))
+    assert generated[-1].type == "result"
+    assert service.cached(role, stale_context, stale_deps.snapshot_id) is not None
+
+    enabled[0] = False
+    for cached_only in (False, True):
+        blocked = asyncio.run(
+            _collect_events_cached(
+                service, role, stale_context, stale_deps, cached_only=cached_only
+            )
+        )
+        assert [(e.type, e.code) for e in blocked] == [("error", status_code)]
+
+    if status_code == "assistant_disabled":
+        app = create_app(
+            Settings(data_root=tmp_path / "wired", api_token="synthetic"),
+            credential_store=InMemoryCredentialStore(),
+        )
+        try:
+            with TestClient(app) as client:
+                resp = client.post(
+                    "/v1/assistant/roles/diagnosis/reading",
+                    headers={"Authorization": "Bearer synthetic"},
+                    json={"context": {"issue": "stale"}},
+                )
+                assert resp.status_code == 200
+                assert [json.loads(line) for line in resp.text.splitlines()] == [
+                    {"type": "error", "code": "assistant_disabled"}
+                ]
+        finally:
+            app.state.jobs.close()
+
+
+async def _collect_events_cached(service, role, context, deps, *, cached_only=True):
+    return [event async for event in service.events(role, context, deps, cached_only=cached_only)]
+
+
+@pytest.mark.parametrize(
     ("basis", "en", "zh"),
     [
         ("adjusted_price_gbp", "adjusted prices", "复权价格"),

@@ -289,13 +289,14 @@ def test_checks_require_the_right_scope_and_current_citation():
 @pytest.mark.parametrize(
     "usage",
     [
-        RunUsage(requests=9),
-        RunUsage(tool_calls=13),
         RunUsage(input_tokens=400001),
         RunUsage(unmeasured_requests=1),
     ],
 )
 def test_run_limits(usage):
+    assert HealthyRun().evaluate(
+        _context(Turn(answer="Good.", usage=RunUsage(requests=9, tool_calls=13)))
+    )
     assert not HealthyRun().evaluate(_context(Turn(answer="Good.", usage=usage)))
     assert not HealthyRun().evaluate(_context(Turn(answer="Good.", error="assistant_failed")))
 

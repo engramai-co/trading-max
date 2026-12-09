@@ -12,7 +12,7 @@ import logging
 import re
 import time
 from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Sequence
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -293,6 +293,7 @@ def _turn_context_metadata(context: ChatContext, snapshot_id: str | None) -> dic
 class _Adapter(VercelAIAdapter):
     turn_context: dict[str, Any] | None = None
     first_event_timeout: float | None = None
+    deadline: float | None = None
 
     def build_event_stream(self) -> _SanitizedEventStream:
         return _SanitizedEventStream(
@@ -304,6 +305,8 @@ class _Adapter(VercelAIAdapter):
         )
 
     def run_stream_native(self, **kwargs: Any) -> AsyncIterator[Any]:
+        if self.deadline is not None:
+            kwargs["timeout"] = max(0.0, self.deadline - time.monotonic())
         stream = super().run_stream_native(**kwargs)
         if self.first_event_timeout is None:
             return stream
@@ -711,125 +714,153 @@ class AssistantService:
         conversation_id: str,
         context: ChatContext,
     ) -> Response:
-        try:
-            bound = await self.bind_model("complex")
-        except AssistantUnavailable as exc:
-            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from None
-        zone = _timezone(context.timezone)
-        deps = self.deps_for_run(context.page, zone.key)
-        effective_profile = self.tool_profile or getattr(deps, "tool_profile", "tuned")
-        if hasattr(deps, "tool_profile") and deps.tool_profile != effective_profile:
-            raw_store = (
-                deps.store.unwrap() if isinstance(deps.store, TurnSnapshotCache) else deps.store
-            )
-            deps = replace(
-                deps,
-                tool_profile=effective_profile,
-                store=TurnSnapshotCache(
-                    raw_store,
-                    manifest=deps.manifest,
-                    enabled=effective_profile == "tuned",
-                ),
-            )
-        elif hasattr(deps, "store") and not isinstance(deps.store, TurnSnapshotCache):
-            deps = replace(
-                deps,
-                store=TurnSnapshotCache(
-                    deps.store,
-                    manifest=getattr(deps, "manifest", None),
-                    enabled=effective_profile == "tuned",
-                ),
-            )
-        if context.snapshot_id:
-            try:
-                deps = replace(
-                    deps,
-                    manifest=deps.store.load_manifest(context.snapshot_id, require_retained=True),
-                )
-            except FileNotFoundError:
-                raise HTTPException(404, detail={"code": "assistant_snapshot_missing"}) from None
-            except (ArtifactIntegrityError, SnapshotIntegrityError):
-                raise HTTPException(500, detail={"code": "tool_data_integrity_error"}) from None
-        if context._reading:
-            role, selected = context._reading
-            if role.id == "diagnosis" and not context.snapshot_id:
-                deps = replace(deps, manifest=None)
-            deps = role.bind(deps, selected)
-        elif effective_profile == "tuned" and hasattr(deps, "page_bindings"):
-            page_bindings, page_meta = _page_context_bindings(context)
-            if page_bindings:
-                deps = replace(deps, page_bindings=page_bindings, page_binding_meta=page_meta)
-        model = bound.model
         started = time.monotonic()
-
-        limits = TurnLimits(**asdict(USAGE_LIMITS))
-
-        def completed(result) -> None:
-            _log_run("completed", started, model, result.usage - (limits.opening or RunUsage()))
-
-        def cancelled(exc: RunCancelled) -> None:
-            _log_run("timed_out" if isinstance(exc, RunTimedOut) else "cancelled", started, model)
-
-        snapshot_id = getattr(deps, "snapshot_id", None)
-        turn_context = _turn_context_metadata(context, snapshot_id)
-        await model.__aenter__()
+        deadline = started + RUN_TIMEOUT_SECONDS
+        model: Model | None = None
+        entered = False
         try:
-            response = await _Adapter.dispatch_request(
-                request,
-                agent=self.agent,
-                sdk_version=SDK_VERSION,
-                turn_context=turn_context,
-                first_event_timeout=FIRST_EVENT_TIMEOUT_SECONDS,
-                model=model,
-                model_settings=bound.settings,
-                cancellation_token=bound.cancellation_token,
-                deps=deps,
-                instructions=run_context(
-                    now=self.clock(),
-                    timezone=zone,
-                    page=context.page,
-                    scope=context.scope,
-                    period=context.range,
-                    ticker=context.ticker,
-                    listing=None if effective_profile == "legacy" else context.listing,
-                    lens=context.lens,
-                    benchmark=context.benchmark,
-                    window=(
-                        (context.start, context.end)
-                        if context.start
-                        and context.end
-                        and (effective_profile != "legacy" or context.page == "analytics")
-                        else None
+            with anyio.move_on_after(RUN_TIMEOUT_SECONDS) as prep_scope:
+                try:
+                    bound = await self.bind_model("complex")
+                except AssistantUnavailable as exc:
+                    raise HTTPException(
+                        status_code=exc.status_code, detail={"code": exc.code}
+                    ) from None
+                zone = _timezone(context.timezone)
+                deps = self.deps_for_run(context.page, zone.key)
+                effective_profile = self.tool_profile or getattr(deps, "tool_profile", "tuned")
+                if hasattr(deps, "tool_profile") and deps.tool_profile != effective_profile:
+                    raw_store = (
+                        deps.store.unwrap()
+                        if isinstance(deps.store, TurnSnapshotCache)
+                        else deps.store
+                    )
+                    deps = replace(
+                        deps,
+                        tool_profile=effective_profile,
+                        store=TurnSnapshotCache(
+                            raw_store,
+                            manifest=deps.manifest,
+                            enabled=effective_profile == "tuned",
+                        ),
+                    )
+                elif hasattr(deps, "store") and not isinstance(deps.store, TurnSnapshotCache):
+                    deps = replace(
+                        deps,
+                        store=TurnSnapshotCache(
+                            deps.store,
+                            manifest=getattr(deps, "manifest", None),
+                            enabled=effective_profile == "tuned",
+                        ),
+                    )
+                if context.snapshot_id:
+                    try:
+                        deps = replace(
+                            deps,
+                            manifest=deps.store.load_manifest(
+                                context.snapshot_id, require_retained=True
+                            ),
+                        )
+                    except FileNotFoundError:
+                        raise HTTPException(
+                            404, detail={"code": "assistant_snapshot_missing"}
+                        ) from None
+                    except (ArtifactIntegrityError, SnapshotIntegrityError):
+                        raise HTTPException(
+                            500, detail={"code": "tool_data_integrity_error"}
+                        ) from None
+                if context._reading:
+                    role, selected = context._reading
+                    if role.id == "diagnosis" and not context.snapshot_id:
+                        deps = replace(deps, manifest=None)
+                    deps = role.bind(deps, selected)
+                elif effective_profile == "tuned" and hasattr(deps, "page_bindings"):
+                    page_bindings, page_meta = _page_context_bindings(context)
+                    if page_bindings:
+                        deps = replace(
+                            deps, page_bindings=page_bindings, page_binding_meta=page_meta
+                        )
+                model = bound.model
+
+                limits = TurnLimits(total_tokens_limit=USAGE_LIMITS.total_tokens_limit)
+
+                def completed(result) -> None:
+                    _log_run(
+                        "completed", started, model, result.usage - (limits.opening or RunUsage())
+                    )
+
+                def cancelled(exc: RunCancelled) -> None:
+                    _log_run(
+                        "timed_out" if isinstance(exc, RunTimedOut) else "cancelled", started, model
+                    )
+
+                snapshot_id = getattr(deps, "snapshot_id", None)
+                turn_context = _turn_context_metadata(context, snapshot_id)
+                await model.__aenter__()
+                entered = True
+                response = await _Adapter.dispatch_request(
+                    request,
+                    agent=self.agent,
+                    sdk_version=SDK_VERSION,
+                    turn_context=turn_context,
+                    first_event_timeout=FIRST_EVENT_TIMEOUT_SECONDS,
+                    deadline=deadline,
+                    model=model,
+                    model_settings=bound.settings,
+                    cancellation_token=bound.cancellation_token,
+                    deps=deps,
+                    instructions=run_context(
+                        now=self.clock(),
+                        timezone=zone,
+                        page=context.page,
+                        scope=context.scope,
+                        period=context.range,
+                        ticker=context.ticker,
+                        listing=None if effective_profile == "legacy" else context.listing,
+                        lens=context.lens,
+                        benchmark=context.benchmark,
+                        window=(
+                            (context.start, context.end)
+                            if context.start
+                            and context.end
+                            and (effective_profile != "legacy" or context.page == "analytics")
+                            else None
+                        ),
+                        index_id=context.index_id,
+                        market=context.market,
+                        horizon=context.horizon,
+                        habit=context.habit,
+                        observation=context.observation.describe() if context.observation else None,
+                    )
+                    + (
+                        "\nWhen the question is about this trade, use the exact account, ticker, "
+                        "decision_date, side, and ordinal with decision_timing_and_habits."
+                        if context.observation and context.observation.kind == "decision"
+                        else ""
+                    )
+                    + (
+                        f"\nThe user opened this from the {context.role} reading card; "
+                        "use its scoped tools only when the question is about this card."
+                        if context.role
+                        else ""
                     ),
-                    index_id=context.index_id,
-                    market=context.market,
-                    horizon=context.horizon,
-                    habit=context.habit,
-                    observation=context.observation.describe() if context.observation else None,
+                    usage_limits=limits,
+                    timeout=max(0.0, deadline - time.monotonic()),
+                    conversation_store=self.store,
+                    conversation_scope=CONVERSATION_SCOPE,
+                    allowed_file_url_schemes=frozenset(),
+                    allow_uploaded_files=False,
+                    on_complete=completed,
+                    on_cancel=cancelled,
                 )
-                + (
-                    "\nUse the exact account, ticker, decision_date, side and ordinal with "
-                    "decision_timing_and_habits for this trade."
-                    if context.observation and context.observation.kind == "decision"
-                    else ""
-                )
-                + (
-                    f"\nContinue the {context.role} reading for this object: {context.object}."
-                    if context.role
-                    else ""
-                ),
-                usage_limits=limits,
-                timeout=RUN_TIMEOUT_SECONDS,
-                conversation_store=self.store,
-                conversation_scope=CONVERSATION_SCOPE,
-                allowed_file_url_schemes=frozenset(),
-                allow_uploaded_files=False,
-                on_complete=completed,
-                on_cancel=cancelled,
-            )
+            if prep_scope.cancelled_caught:
+                if model is not None:
+                    _log_run("timed_out", started, model)
+                raise HTTPException(status_code=504, detail={"code": "assistant_timeout"})
         except BaseException:
-            with anyio.CancelScope(shield=True):
-                await model.__aexit__(None, None, None)
+            if entered and model is not None:
+                with anyio.CancelScope(shield=True):
+                    await model.__aexit__(None, None, None)
             raise
         if isinstance(response, StreamingResponse):
             if snapshot_id:

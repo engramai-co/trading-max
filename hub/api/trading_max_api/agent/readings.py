@@ -4,19 +4,27 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
+import anyio
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, ModelRetry, UsageLimits
 from trading_max.infrastructure import SqliteDatabase
 
+from . import service as _service
 from .deps import AssistantDeps
 from .roles import PageRole, ReadingLine, RoleContext, RoleReading
 from .runtime import error_code
-from .service import RUN_TIMEOUT_SECONDS, AssistantService, AssistantUnavailable
+from .service import (
+    _MODEL_STREAM_EVENTS,
+    AssistantService,
+    AssistantUnavailable,
+    _with_first_event_timeout,
+)
 
 DAILY_BRIEF_LIMIT = 12
 
@@ -160,11 +168,12 @@ class ReadingService:
             status = await self.assistant.status()
             if status.get(readiness_key, status["ready"]):
                 return None
-            return status.get("code") or (
+            code = status.get("code") or (
                 "provider_not_configured" if status["ready"] else "assistant_unavailable"
             )
+            return None if role.deterministic and code == "provider_not_configured" else code
 
-        if not role.deterministic and (code := await unavailable_code()):
+        if code := await unavailable_code():
             yield ReadingEvent(type="error", code=code)
             return
         try:
@@ -232,7 +241,12 @@ class ReadingService:
             return
         try:
             yield ReadingEvent(type="reading")
-            facts = await asyncio.to_thread(role.facts, tools, context)
+            deadline = time.monotonic() + _service.RUN_TIMEOUT_SECONDS
+            with anyio.move_on_after(max(0.0, deadline - time.monotonic())) as prep_scope:
+                facts = await asyncio.to_thread(role.facts, tools, context)
+            if prep_scope.cancelled_caught:
+                yield ReadingEvent(type="error", code="assistant_timeout")
+                return
             tools.attach_evidence(facts)
             single = len(facts) == 1 and role.allow_single_observation
             if len(facts) < 2 and not single:
@@ -247,14 +261,19 @@ class ReadingService:
                     return
                 lines = facts
             else:
-                if scheduled:
-                    bind = self.assistant.bind_background_model
-                    if bind is None:
-                        yield ReadingEvent(type="error", code="assistant_disabled")
-                        return
+                bind = (
+                    self.assistant.bind_background_model
+                    if scheduled
+                    else lambda: self.assistant.bind_model(role.tier)
+                )
+                if bind is None:
+                    yield ReadingEvent(type="error", code="assistant_disabled")
+                    return
+                with anyio.move_on_after(max(0.0, deadline - time.monotonic())) as bind_scope:
                     bound = await bind()
-                else:
-                    bound = await self.assistant.bind_model(role.tier)
+                if bind_scope.cancelled_caught:
+                    yield ReadingEvent(type="error", code="assistant_timeout")
+                    return
                 if not permitted() or not reserve():
                     yield ReadingEvent(type="error", code="assistant_disabled")
                     return
@@ -273,6 +292,17 @@ class ReadingService:
                     retries=1,
                 )
                 prompt = json.dumps(items, ensure_ascii=False)
+                saw_model_event = False
+                first_event_timeout = _service.FIRST_EVENT_TIMEOUT_SECONDS
+
+                async def on_model_events(_ctx, stream: AsyncIterator[Any]) -> None:
+                    nonlocal saw_model_event
+                    if saw_model_event:
+                        return
+                    async for event in _with_first_event_timeout(stream, first_event_timeout):
+                        if isinstance(event, _MODEL_STREAM_EVENTS):
+                            saw_model_event = True
+
                 async with (
                     bound.model,
                     agent.run_stream(
@@ -281,7 +311,8 @@ class ReadingService:
                         model_settings=bound.settings,
                         cancellation_token=bound.cancellation_token,
                         usage_limits=UsageLimits(request_limit=2),
-                        timeout=RUN_TIMEOUT_SECONDS,
+                        timeout=max(0.0, deadline - time.monotonic()),
+                        event_stream_handler=on_model_events,
                     ) as stream,
                 ):
                     emitted: list[ReadingLine] = []
@@ -308,7 +339,7 @@ class ReadingService:
                 as_of=as_of,
                 lines=lines,
             )
-            if not permitted() or (not role.deterministic and await unavailable_code()):
+            if not permitted() or await unavailable_code():
                 yield ReadingEvent(type="error", code="assistant_unavailable")
                 return
             with self.database.transaction(immediate=True) as db:

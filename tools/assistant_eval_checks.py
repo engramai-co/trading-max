@@ -344,18 +344,15 @@ class ReplyLanguage(Evaluator[Scenario, Turn, None]):
 class HealthyRun(Evaluator[Scenario, Turn, None]):
     def evaluate(self, ctx: Context) -> bool:
         turn = ctx.output
-        limit = USAGE_LIMITS.request_limit
         if (
             turn.error
             or turn.tool_errors
             or not turn.answer.strip()
             or turn.usage.unmeasured_requests
-            or (limit is not None and turn.usage.requests > limit)
         ):
             return False
         try:
             USAGE_LIMITS.check_tokens(turn.usage)
-            USAGE_LIMITS.check_before_tool_call(turn.usage)
         except UsageLimitExceeded:
             return False
         return True

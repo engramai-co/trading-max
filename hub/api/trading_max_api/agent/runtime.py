@@ -46,7 +46,7 @@ from .tools import RoleToolset
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
 MAX_OUTPUT_TOKENS = 8_192
-USAGE_LIMITS = UsageLimits(request_limit=8, tool_calls_limit=12, total_tokens_limit=400_000)
+USAGE_LIMITS = UsageLimits(request_limit=None, total_tokens_limit=400_000)
 TOOL_TIMEOUT_SECONDS = 20.0
 
 
@@ -97,17 +97,14 @@ Chinese terminology (use these Simplified Chinese terms when replying in Chinese
 
 @dataclass(kw_only=True)
 class TurnLimits(UsageLimits):
-    """Keep the framework's stored lifetime counters and apply budgets to this turn."""
+    """Keep the framework's stored lifetime counters and apply the token limit to this turn."""
 
+    request_limit: int | None = None
     opening: RunUsage | None = None
 
     def check_before_request(self, usage: RunUsage) -> None:
         if self.opening is None:
             self.opening = copy(usage)
-            if self.request_limit is not None:
-                self.request_limit += usage.requests
-            if self.tool_calls_limit is not None:
-                self.tool_calls_limit += usage.tool_calls
             if self.total_tokens_limit is not None:
                 self.total_tokens_limit += usage.total_tokens
         super().check_before_request(usage)
