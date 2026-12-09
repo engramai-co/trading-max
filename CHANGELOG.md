@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.43] - 2026-12-09
+
+### Changed
+
+- MaxAI chat answers use the verified block format. The Hub numbers each figure it reads from a tool, the model writes those numbers only through the Hub's slots, and every sentence is checked before it is saved and shown; a sentence with an unverified number, date or amount is dropped on its own. Saved answers replay the same blocks. MaxAI stays hidden until the web client can show the new format.
+- The assistant evaluation gate moves to MaxAI-Bench Suite A. The old reference-format gate and the paired tool-menu evaluation are retired, the budget and wire-level checks they carried stay as their own tests, and `evaluate_assistant.py --bench` and `--paired-eval` now point to `assistant_eval_suite_a.py`.
+
 ## [1.97.42] - 2026-12-09
 
 ### Changed
