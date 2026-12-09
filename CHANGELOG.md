@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.33] - 2026-12-09
+
+### Fixed
+
+- Stopping a MaxAI answer while the server was still sending it no longer keeps that conversation busy for five and a half minutes. The stream, the model connection and the conversation slot now close as soon as the browser disconnects.
+
 ## [1.97.32] - 2026-12-09
 
 ### Added

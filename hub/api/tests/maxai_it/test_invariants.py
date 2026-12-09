@@ -12,7 +12,6 @@ from trading_max.llm import ModelConnection
 from trading_max.llm import build_model as real_build_model
 from trading_max_api import app as app_module
 
-from .gaps import KnownProductionDefect
 from .harness import MaxAIHarness
 from .openai_stub import LocalOpenAIStub, StubTextStream
 from .scripted_model import (
@@ -107,15 +106,6 @@ def _model_http_client(model: Any) -> Any:
     return getattr(sdk_client, "_client", None)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownProductionDefect,
-    reason=(
-        "MX-25: client disconnect while StreamingResponse is suspended in downstream ASGI send "
-        "exits async-for without closing _closing, retaining the conversation slot and model "
-        "client until cyclic GC or the 330s abandoned-run expiry"
-    ),
-)
 def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -193,25 +183,13 @@ def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(
 
                 leaked_slot = "mx25-disconnect" in harness.app.state.assistant._active
                 model_client_closed = first_client.is_closed
+                assert not leaked_slot
+                assert model_client_closed
                 follow_up = await harness.chat(
                     "mx25-disconnect",
                     "Retry immediately.",
                     message_id="u2",
                 )
-                assert follow_up.status_code in {200, 409}, (
-                    f"Unexpected retry status {follow_up.status_code}: {follow_up.body!r}"
-                )
-                if follow_up.status_code == 409:
-                    assert follow_up.json() == {"detail": {"code": "assistant_busy"}}
-
-                if leaked_slot or not model_client_closed or follow_up.status_code == 409:
-                    raise KnownProductionDefect(
-                        "MX-25: downstream ASGI send disconnect did not release resources on "
-                        f"request completion (leaked_slot={leaked_slot}, "
-                        f"model_client_closed={model_client_closed}, "
-                        f"retry_status={follow_up.status_code})"
-                    )
-
                 assert follow_up.status_code == 200
                 assert follow_up.done_at_end is True
                 assert follow_up.text() == "Immediate retry succeeded after downstream disconnect."

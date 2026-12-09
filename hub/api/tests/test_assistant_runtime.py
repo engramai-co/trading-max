@@ -401,6 +401,148 @@ def test_closing_the_connection_cancels_the_run(tmp_path):
         thread.join(timeout=10)
 
 
+def test_downstream_send_disconnect_closes_generator_model_and_slot(tmp_path):
+    import asyncio
+    import gc
+
+    generator_closed = False
+
+    async def slow(messages, info: AgentInfo):
+        nonlocal generator_closed
+        try:
+            yield "first "
+            yield "second "
+            await anyio.sleep(5)
+            yield "never"
+        finally:
+            generator_closed = True
+
+    model = CountingModel(FunctionModel(stream_function=slow))
+
+    async def bound(tier) -> BoundModel:
+        assert tier == "complex"
+        return BoundModel(model, run_settings(None))
+
+    app, service = make_app(tmp_path, slow, bind=bound)
+
+    async def scenario():
+        payload = json.dumps(user_turn("chat6b", "u1", "go")).encode("utf-8")
+        request_sent = False
+        send_paused = asyncio.Event()
+        release_send = asyncio.Event()
+        delta_count = 0
+
+        async def receive():
+            nonlocal request_sent
+            if not request_sent:
+                request_sent = True
+                return {"type": "http.request", "body": payload, "more_body": False}
+            await send_paused.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            nonlocal delta_count
+            if message["type"] == "http.response.body" and b'"text-delta"' in message.get(
+                "body", b""
+            ):
+                delta_count += 1
+                if delta_count == 2:
+                    send_paused.set()
+                    await release_send.wait()
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/v1/assistant/chat",
+            "raw_path": b"/v1/assistant/chat",
+            "query_string": b"",
+            "headers": [(b"content-type", b"application/json")],
+            "client": ("127.0.0.1", 12345),
+            "server": ("127.0.0.1", 8000),
+        }
+
+        gc_was_enabled = gc.isenabled()
+        gc.disable()
+        try:
+            await app(scope, receive, send)
+            assert generator_closed is True
+            assert (model.entered, model.exited) == (1, 1)
+            assert service._active == {}  # noqa: SLF001
+        finally:
+            release_send.set()
+            if gc_was_enabled:
+                gc.enable()
+                gc.collect()
+
+    asyncio.run(scenario())
+
+
+def test_disconnect_before_stream_starts_releases_model_and_slot(tmp_path):
+    import asyncio
+    import gc
+
+    async def stream(messages, info: AgentInfo):
+        yield "never"
+
+    model = CountingModel(FunctionModel(stream_function=stream))
+
+    async def bound(tier) -> BoundModel:
+        assert tier == "complex"
+        return BoundModel(model, run_settings(None))
+
+    app, service = make_app(tmp_path, stream, bind=bound)
+
+    async def scenario():
+        payload = json.dumps(user_turn("chat6c", "u1", "go")).encode("utf-8")
+        request_sent = False
+        start_entered = asyncio.Event()
+        release_start = asyncio.Event()
+
+        async def receive():
+            nonlocal request_sent
+            if not request_sent:
+                request_sent = True
+                return {"type": "http.request", "body": payload, "more_body": False}
+            await start_entered.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                start_entered.set()
+                await release_start.wait()
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/v1/assistant/chat",
+            "raw_path": b"/v1/assistant/chat",
+            "query_string": b"",
+            "headers": [(b"content-type", b"application/json")],
+            "client": ("127.0.0.1", 12345),
+            "server": ("127.0.0.1", 8000),
+        }
+
+        gc_was_enabled = gc.isenabled()
+        gc.disable()
+        try:
+            await app(scope, receive, send)
+            assert (model.entered, model.exited) == (1, 1)
+            assert service._active == {}  # noqa: SLF001
+        finally:
+            release_start.set()
+            if gc_was_enabled:
+                gc.enable()
+                gc.collect()
+
+    asyncio.run(scenario())
+
+
 def test_page_context_reaches_the_run_and_bad_context_is_refused(tmp_path):
     stream, seen = answer_after_tool("lookup_total")
     app, _ = make_app(tmp_path, stream)
