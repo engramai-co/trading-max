@@ -19,6 +19,7 @@ Content-addressed artifacts under `artifacts/sha256/<artifact_id>` are written a
 - Sample `stamp_before` before `content_bytes()` and `stamp_after` immediately after `content_bytes()`. Every `get_json()` call still decodes storage representations, parses JSON, validates `ArtifactRef`, and checks `isinstance(payload, dict)`, `ref.artifact_id == artifact_id`, and `ref.sha256 == artifact_id`.
 - Only when `stamp_before is not None and stamp_after == stamp_before` does `get_json()` consult `self._verified_json` to skip `_canonical_json` and SHA-256 on repeat reads (and coalesce concurrent first-read verifications for the same stamp). When a stamp cannot be obtained or changes mid-read, `get_json()` runs full digest verification unconditionally without caching.
 - Failed verifications (`ArtifactIntegrityError`) are never cached. Write paths (`put_json`), snapshot formats, and tool code remain unchanged.
+- Chunked artifacts (those with a storage descriptor) keep full digest verification on every read: stamping them walks every chunk, which costs more than the check it would skip.
 
 ## Consequences
 
