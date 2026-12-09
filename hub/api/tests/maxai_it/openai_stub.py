@@ -53,6 +53,7 @@ class StubTextStream:
     finish_reason: str | None = "stop"
     send_done: bool = True
     abrupt_close_after: int | None = None
+    usage: dict[str, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,6 +272,20 @@ class LocalOpenAIStub:
     ) -> None:
         await self._write_sse_headers(writer)
         completion_id = f"chatcmpl-synth-{request_index + 1}"
+        usage_payload = (
+            dict(spec.usage)
+            if spec.usage is not None
+            else {
+                "prompt_tokens": 16,
+                "completion_tokens": max(1, len(spec.chunks)),
+                "total_tokens": 16 + max(1, len(spec.chunks)),
+            }
+        )
+        last_sent_index = (
+            min(len(spec.chunks), spec.abrupt_close_after) - 1
+            if spec.abrupt_close_after is not None
+            else len(spec.chunks) - 1
+        )
         for idx, chunk in enumerate(spec.chunks):
             if spec.gate is not None and idx == spec.gate_after_index:
                 resumed = await self._pause_with_disconnect_watch(spec.gate, reader)
@@ -279,15 +294,16 @@ class LocalOpenAIStub:
             delta: dict[str, Any] = {"content": chunk}
             if idx == 0:
                 delta["role"] = "assistant"
-            frame = _sse_json_frame(
-                {
-                    "id": completion_id,
-                    "object": "chat.completion.chunk",
-                    "created": 1770138000,
-                    "model": spec.model,
-                    "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
-                }
-            )
+            payload: dict[str, Any] = {
+                "id": completion_id,
+                "object": "chat.completion.chunk",
+                "created": 1770138000,
+                "model": spec.model,
+                "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
+            }
+            if spec.usage is not None and spec.finish_reason is None and idx == last_sent_index:
+                payload["usage"] = usage_payload
+            frame = _sse_json_frame(payload)
             writer.write(frame)
             await writer.drain()
             self.sent_text_chunks.append((request_index, chunk))
@@ -308,11 +324,7 @@ class LocalOpenAIStub:
                         "created": 1770138000,
                         "model": spec.model,
                         "choices": [{"index": 0, "delta": {}, "finish_reason": spec.finish_reason}],
-                        "usage": {
-                            "prompt_tokens": 16,
-                            "completion_tokens": max(1, len(spec.chunks)),
-                            "total_tokens": 16 + max(1, len(spec.chunks)),
-                        },
+                        "usage": usage_payload,
                     }
                 )
             )

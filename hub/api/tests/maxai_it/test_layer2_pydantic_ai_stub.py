@@ -281,6 +281,9 @@ def _has_completed_truncated_text(body: dict[str, Any], snippet: str) -> bool:
     return False
 
 
+_MX16_TRUNCATION_ERROR_CODES = frozenset({"provider_unavailable", "provider_invalid_output"})
+
+
 @pytest.mark.xfail(
     strict=True,
     raises=KnownProductionDefect,
@@ -301,6 +304,11 @@ def test_layer2_clean_eof_without_finish_frame_must_not_persist_as_complete_mx16
                     chunks=(truncated_text,),
                     finish_reason=None,
                     send_done=False,
+                    usage={
+                        "prompt_tokens": 16,
+                        "completion_tokens": 7,
+                        "total_tokens": 23,
+                    },
                 )
             ]
         )
@@ -311,6 +319,7 @@ def test_layer2_clean_eof_without_finish_frame_must_not_persist_as_complete_mx16
             assert stub.sent_text_chunks == [(0, truncated_text)]
 
             errors = turn.errors()
+            error_codes = [str(event.get("errorText", "")) for event in errors]
             saved = [
                 event for event in turn.events if event.get("type") == "data-conversation-saved"
             ]
@@ -318,15 +327,17 @@ def test_layer2_clean_eof_without_finish_frame_must_not_persist_as_complete_mx16
             finish_events = [event for event in turn.events if event.get("type") == "finish"]
             assert len(outcomes) <= 1, f"Duplicate data-turn-outcome events: {outcomes!r}"
             assert len(finish_events) <= 1, f"Duplicate finish events: {finish_events!r}"
+            assert all(code in _MX16_TRUNCATION_ERROR_CODES for code in error_codes), (
+                "Expected upstream truncation error in "
+                f"{sorted(_MX16_TRUNCATION_ERROR_CODES)!r}, got {error_codes!r}"
+            )
 
             outcome_value = outcomes[0].get("data", {}).get("outcome") if outcomes else None
             assert outcome_value in {None, "failed", "interrupted"}, (
                 f"Truncated stream without finish frame cannot report outcome={outcome_value!r}"
             )
             marked_incomplete = outcome_value in {"failed", "interrupted"}
-            finish_stop = any(
-                event.get("finishReason") in {None, "stop"} for event in finish_events
-            )
+            finish_stop = any(event.get("finishReason") == "stop" for event in finish_events)
             assert not (errors and finish_stop), (
                 f"Mutually exclusive SSE error and finish(stop): types={turn.event_types()!r}"
             )
@@ -366,7 +377,12 @@ def test_layer2_clean_eof_without_finish_frame_must_not_persist_as_complete_mx16
                     f"(types={turn.event_types()!r}, reload_status={reloaded.status_code})"
                 )
 
-            assert len(errors) >= 1 or marked_incomplete
+            has_truncation_signal = bool(error_codes) or outcome_value == "interrupted"
+            assert has_truncation_signal, (
+                "Expected explicit truncation/interruption signal "
+                f"(error in {sorted(_MX16_TRUNCATION_ERROR_CODES)!r} or outcome='interrupted'), "
+                f"got errors={error_codes!r} outcome={outcome_value!r}"
+            )
             assert not finish_stop
             if reloaded.status_code == 404:
                 assert not saved
