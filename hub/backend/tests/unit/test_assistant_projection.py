@@ -13,7 +13,6 @@ from trading_max.infrastructure import (
     SnapshotStore,
 )
 from trading_max.research.assistant_projection import (
-    EVENTS_SLICE_KEY,
     SLICE_INDEX_KEY,
     load_slice,
     sync_assistant_slices,
@@ -268,7 +267,7 @@ def test_publish_generates_slices_only_for_held_and_watchlist_tickers(tmp_path: 
     manifest = snapshots.latest().manifest
     keys = {ref.key for ref in manifest.artifacts}
     assert SLICE_INDEX_KEY in keys
-    assert EVENTS_SLICE_KEY in keys
+    assert "assistant/research/events.json" not in keys
     assert ticker_slice_key("HELD") in keys
     assert ticker_slice_key("UKCO.L") in keys
     assert ticker_slice_key("WATCH") in keys
@@ -287,20 +286,7 @@ def test_publish_generates_slices_only_for_held_and_watchlist_tickers(tmp_path: 
     assert valuation_assumptions["shareUnit"] == "ordinary"
 
     assert load_slice(reader, manifest, "OTHER") is None
-
-    events_slice = load_slice(reader, manifest)
-    assert events_slice is not None
-    assert "HELD" in events_slice["covered"]
-    assert "WATCH" in events_slice["covered"]
-    assert "OTHER" not in events_slice["covered"]
-    fin_row = events_slice["datasets"]["research/financials.json"]["rows"][0]
-    assert "incomeStatement" not in fin_row["financials"]
-    assert "evidence" in fin_row["financials"]
-    assert "points" not in events_slice["datasets"][FUND_PRICES_KEY]["rows"][0]
-    assert (
-        events_slice["article_references"]["https://news.invalid/shared-story"]
-        == "a-other-canonical"
-    )
+    assert "events" not in reader.read_json(manifest.run_id, SLICE_INDEX_KEY)
 
 
 def test_partial_refresh_skips_when_unchanged_and_updates_only_changed_ticker_slice(
@@ -332,7 +318,6 @@ def test_partial_refresh_skips_when_unchanged_and_updates_only_changed_ticker_sl
     assert written_keys == []
     second_refs = {ref.key: ref.artifact_id for ref in snapshots.latest().manifest.artifacts}
     assert second_refs[SLICE_INDEX_KEY] == first_refs[SLICE_INDEX_KEY]
-    assert second_refs[EVENTS_SLICE_KEY] == first_refs[EVENTS_SLICE_KEY]
     assert second_refs[ticker_slice_key("HELD")] == first_refs[ticker_slice_key("HELD")]
     assert second_refs[ticker_slice_key("WATCH")] == first_refs[ticker_slice_key("WATCH")]
 
@@ -418,10 +403,6 @@ def test_holdings_and_watchlist_changes_update_slice_set_and_remove_stale_refs(
     assert ticker_slice_key("HELD") not in updated_keys
     assert ticker_slice_key("WATCH") not in updated_keys
 
-    events_slice = load_slice(_SnapshotReader(snapshots, artifacts), updated_manifest)
-    assert "LIVE" in events_slice["covered"]
-    assert "NEWW" in events_slice["covered"]
-
     refs_by_key = {
         ref.key: ref
         for ref in updated_manifest.artifacts
@@ -443,7 +424,6 @@ def test_load_slice_rejects_corrupt_or_mismatched_and_handles_legacy(tmp_path: P
     )
     reader = _SnapshotReader(snapshots, artifacts)
     assert load_slice(reader, legacy.manifest, "HELD") is None
-    assert load_slice(reader, legacy.manifest) is None
 
     _write_watchlist(tmp_path, ["EMPTY"])
     refs_by_key = {fund.key: fund}
@@ -469,11 +449,22 @@ def test_load_slice_rejects_corrupt_or_mismatched_and_handles_legacy(tmp_path: P
     )
     with pytest.raises(ArtifactIntegrityError, match="source mismatch"):
         load_slice(reader, mismatched.manifest, "EMPTY")
-    with pytest.raises(ArtifactIntegrityError, match="source mismatch"):
-        load_slice(reader, mismatched.manifest)
 
-    events_ref = refs_by_key[EVENTS_SLICE_KEY]
-    events_path = artifacts.path_for(events_ref.artifact_id)
-    events_path.write_text("{corrupt", encoding="utf-8")
-    with pytest.raises(ArtifactIntegrityError):
-        load_slice(reader, published.manifest)
+    legacy_events_ref = _put(artifacts, "assistant/research/events.json", {"version": 1})
+    old_index = {
+        **reader.read_json(published.manifest.run_id, SLICE_INDEX_KEY),
+        "events": legacy_events_ref.artifact_id,
+    }
+    old_index_ref = _put(artifacts, SLICE_INDEX_KEY, old_index, kind="assistant-research-index")
+    legacy_refs = {
+        **refs_by_key,
+        SLICE_INDEX_KEY: old_index_ref,
+        "assistant/research/events.json": legacy_events_ref,
+    }
+    legacy_events_snap = snapshots.publish(
+        scope="research",
+        source="legacy-events-index-test",
+        artifacts=list(legacy_refs.values()),
+        created_at=datetime(2026, 2, 12, 18, 3, tzinfo=UTC),
+    )
+    assert load_slice(reader, legacy_events_snap.manifest, "EMPTY") == {}

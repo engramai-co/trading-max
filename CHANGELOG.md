@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.41] - 2026-12-09
+
+### Changed
+
+- Snapshots no longer publish the combined MaxAI event slice added in 1.97.38. Measured on real data it was larger than the files it replaced and made the event tools slower, so event and news reads go back to the previous path. The per-security research slices stay.
+
 ## [1.97.40] - 2026-12-09
 
 ### Added

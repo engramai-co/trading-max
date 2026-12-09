@@ -1,4 +1,4 @@
-"""Per-security assistant research slices and compact event projections."""
+"""Per-security assistant research slices."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import Any
 from trading_max.domain import ArtifactRef
 from trading_max.infrastructure import ArtifactIntegrityError, ContentAddressedArtifactStore
 
-from .coverage import _dataset_rows, compact_venue_stub
+from .coverage import _dataset_rows
 from .held_funds import BROKER_SNAPSHOT_KEY, FUND_PRICES_KEY
 from .listing import LONDON, broker_listing
 from .news import NEWS_KEY, NEWS_STATUS_KEY
@@ -21,7 +21,6 @@ from .news import NEWS_KEY, NEWS_STATUS_KEY
 Json = dict[str, Any]
 SLICE_VERSION = 1
 SLICE_INDEX_KEY = "assistant/research/index.json"
-EVENTS_SLICE_KEY = "assistant/research/events.json"
 _SLICE_PREFIX = "assistant/research/"
 _SAFE_TICKER_RE = re.compile(r"^[A-Za-z0-9^=._-]{1,32}$")
 _TICKER_DATASET_KEYS = (
@@ -34,14 +33,6 @@ _TICKER_DATASET_KEYS = (
     "research/options.json",
     "research/earnings.json",
 )
-_EVENT_DATASET_KEYS = (
-    "research/analyst.json",
-    "research/earnings.json",
-    "research/fundamentals.json",
-    "research/financials.json",
-    "research/technical.json",
-    FUND_PRICES_KEY,
-)
 SLICE_SOURCE_KEYS = (*_TICKER_DATASET_KEYS, NEWS_KEY, NEWS_STATUS_KEY, FUND_PRICES_KEY)
 _PUBLIC_VALUATION_ASSUMPTION_KEYS = (
     "family",
@@ -53,7 +44,6 @@ _PUBLIC_VALUATION_ASSUMPTION_KEYS = (
     "fxRate",
     "financialFactsVersion",
 )
-_EVENT_DROPPED_FIELDS = {"research/technical.json": "price_series", FUND_PRICES_KEY: "points"}
 
 
 def _as_dict(value: Any) -> Json:
@@ -188,78 +178,15 @@ def _ticker_dataset_slice(key: str, payload: Json, symbol: str, rows: list[Json]
     return {**_timestamps(payload), "technical": sliced} if is_market else sliced
 
 
-def _trim_event_row(key: str, row: Json) -> Json:
-    if key == "research/financials.json" and isinstance(row.get("financials"), dict):
-        financials = row["financials"]
-        trimmed_financials = compact_venue_stub(financials, include_nested=False)
-        evidence = financials.get("evidence")
-        if isinstance(evidence, dict):
-            trimmed_financials["evidence"] = evidence
-        trimmed_row = compact_venue_stub(row, include_nested=False)
-        if "ticker" in row:
-            trimmed_row["ticker"] = row["ticker"]
-        return {**trimmed_row, "financials": trimmed_financials}
-    dropped = _EVENT_DROPPED_FIELDS.get(key, "business_summary")
-    return {field: value for field, value in row.items() if field != dropped}
-
-
-def _events_slice(
-    targets: set[str], payloads: Mapping[str, Json], grouped: Mapping[str, dict[str, list[Json]]]
-) -> Json:
-    raw_news = payloads.get(NEWS_KEY)
-    raw_news_status = payloads.get(NEWS_STATUS_KEY)
-    news_rows = _as_dict(_as_dict(raw_news).get("securities"))
-    status_rows = _as_dict(_as_dict(raw_news_status).get("securities"))
-    research_symbols = raw_news.get("research_symbols") if isinstance(raw_news, dict) else None
-    universe = research_symbols if isinstance(research_symbols, list) else news_rows
-    universe_tickers = {str(symbol).strip().upper() for symbol in universe if str(symbol).strip()}
-    covered = sorted(targets | universe_tickers)
-    datasets: Json = {}
-    for key in _EVENT_DATASET_KEYS:
-        if key in payloads:
-            by_ticker = grouped.get(key, {})
-            rows = [
-                _trim_event_row(key, by_ticker[symbol][-1])
-                for symbol in covered
-                if symbol in by_ticker
-            ]
-            datasets[key] = {"rows": rows}
-    if isinstance(raw_news, dict):
-        sliced_news = {symbol: news_rows[symbol] for symbol in covered if symbol in news_rows}
-        datasets[NEWS_KEY] = {"securities": sliced_news}
-        if isinstance(research_symbols, list):
-            datasets[NEWS_KEY]["research_symbols"] = research_symbols
-    if isinstance(raw_news_status, dict) and raw_news_status:
-        sliced_status = {symbol: status_rows[symbol] for symbol in covered if symbol in status_rows}
-        datasets[NEWS_STATUS_KEY] = {"securities": sliced_status}
-    financials_by_ticker = grouped.get("research/financials.json", {})
-    headlines: list[Json] = []
-    for symbol in sorted(news_rows.keys() | financials_by_ticker.keys()):
-        news_items = _as_dict(news_rows.get(symbol)).get("items") or ()
-        headlines.extend(row for row in news_items if isinstance(row, dict))
-        financial_row = financials_by_ticker[symbol][-1] if symbol in financials_by_ticker else {}
-        evidence = _as_dict(_as_dict(financial_row.get("financials")).get("evidence"))
-        headlines.extend(row for row in (evidence.get("news") or ()) if isinstance(row, dict))
-    return {
-        "version": SLICE_VERSION,
-        "covered": covered,
-        "article_references": canonical_article_references(headlines),
-        "datasets": datasets,
-    }
-
-
 def _slices_current(
     index: Json, source_ids: dict[str, str], targets: set[str], refs: Mapping[str, ArtifactRef]
 ) -> bool:
-    events_ref = refs.get(EVENTS_SLICE_KEY)
     tickers = index.get("tickers")
     if (
         index.get("version") != SLICE_VERSION
         or index.get("sources") != source_ids
         or not isinstance(tickers, dict)
         or set(tickers) != targets
-        or events_ref is None
-        or events_ref.artifact_id != index.get("events")
     ):
         return False
     for symbol, artifact_id in tickers.items():
@@ -272,7 +199,7 @@ def _slices_current(
 
 def _group_dataset_rows(payloads: Mapping[str, Json]) -> dict[str, dict[str, list[Json]]]:
     grouped: dict[str, dict[str, list[Json]]] = {}
-    for key in (*_TICKER_DATASET_KEYS, FUND_PRICES_KEY):
+    for key in _TICKER_DATASET_KEYS:
         payload = payloads.get(key)
         is_market = key == "research/market_snapshot.json"
         box = payload.get("technical") if is_market and isinstance(payload, dict) else payload
@@ -303,10 +230,13 @@ def sync_assistant_slices(
         return
     preloaded = loaded or {}
     payloads: dict[str, Json] = {}
-    for key, artifact_id in source_ids.items():
-        payload = preloaded[key] if key in preloaded else artifacts.get_json(artifact_id).payload
-        if isinstance(payload, dict):
-            payloads[key] = payload
+    for key in _TICKER_DATASET_KEYS:
+        if key in source_ids:
+            payload = (
+                preloaded[key] if key in preloaded else artifacts.get_json(source_ids[key]).payload
+            )
+            if isinstance(payload, dict):
+                payloads[key] = payload
     grouped = _group_dataset_rows(payloads)
 
     def write_slice(key: str, data: Json, kind: str) -> ArtifactRef:
@@ -332,14 +262,10 @@ def sync_assistant_slices(
         ref = write_slice(slice_key, ticker_payload, "assistant-research-slice")
         ticker_ids[symbol] = ref.artifact_id
         new_refs[slice_key] = ref
-    events_payload = _events_slice(targets, payloads, grouped)
-    events_ref = write_slice(EVENTS_SLICE_KEY, events_payload, "assistant-research-events")
-    new_refs[EVENTS_SLICE_KEY] = events_ref
     index = {
         "version": SLICE_VERSION,
         "sources": source_ids,
         "tickers": ticker_ids,
-        "events": events_ref.artifact_id,
     }
     new_refs[SLICE_INDEX_KEY] = write_slice(SLICE_INDEX_KEY, index, "assistant-research-index")
     for existing_key in [key for key in refs if key.startswith(_SLICE_PREFIX)]:
@@ -347,7 +273,7 @@ def sync_assistant_slices(
     refs.update(new_refs)
 
 
-def load_slice(store: Any, manifest: Any, ticker: str | None = None) -> Json | None:
+def load_slice(store: Any, manifest: Any, ticker: str) -> Json | None:
     if manifest is None:
         return None
     refs = {item.key: item for item in manifest.artifacts}
@@ -376,18 +302,6 @@ def load_slice(store: Any, manifest: Any, ticker: str | None = None) -> Json | N
     expected_sources = {key: refs[key].sha256 for key in SLICE_SOURCE_KEYS if key in refs}
     if sources != expected_sources:
         raise ArtifactIntegrityError("assistant slice source mismatch")
-    if ticker is None:
-        events_id = slice_index.get("events")
-        if not isinstance(events_id, str) or not events_id:
-            raise ArtifactIntegrityError("missing assistant events slice")
-        events_slice = read_verified(EVENTS_SLICE_KEY, events_id)
-        if (
-            not isinstance(events_slice.get("covered"), list)
-            or not isinstance(events_slice.get("datasets"), dict)
-            or not isinstance(events_slice.get("article_references"), dict)
-        ):
-            raise ArtifactIntegrityError("invalid assistant events slice")
-        return events_slice
     symbol = ticker.strip().upper()
     if symbol not in tickers:
         return None
