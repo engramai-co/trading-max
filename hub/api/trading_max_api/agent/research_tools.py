@@ -10,6 +10,7 @@ from pydantic import StringConstraints, model_validator
 from trading_max.infrastructure import ArtifactIntegrityError, SnapshotIntegrityError
 from trading_max.reference.msci_world_sectors import WORLD_INDUSTRY_INDICES
 from trading_max.reference.taxonomy import classification_for_profile
+from trading_max.research.assistant_projection import load_slice
 from trading_max.research.earnings_changes import consensus_estimates
 from trading_max.research.held_funds import FUND_PRICES_KEY
 
@@ -345,17 +346,23 @@ def research_earnings(ctx: Context, args: SecurityArgs) -> dict:
     """Read the latest reported earnings and consensus EPS or sales for dated fiscal periods."""
     read = _Read(ctx.deps, "research_earnings", args, "public_research")
     try:
-        pinned = ctx.deps.selected_listing(args.ticker)
+        pinned = ctx.deps.selected_listing(args.ticker, light=True)
+        if pinned.venue().conflict:
+            return read.missing("listing_calendar_unavailable")
+        ticker = pinned.ticker
+        slices = (
+            load_slice(read.deps.store, read.deps.manifest, ticker)
+            if ctx.deps.tool_profile != "legacy"
+            else None
+        )
     except (ArtifactIntegrityError, SnapshotIntegrityError):
         return read.integrity("artifact_integrity_error")
-    if pinned.venue().conflict:
-        return read.missing("listing_calendar_unavailable")
-    ticker = pinned.ticker
-    fund, _ = pinned.event_row(_ticker_row(read.read(FUNDAMENTALS), ticker))
+    fundamentals = slices.get(FUNDAMENTALS) if slices is not None else read.read(FUNDAMENTALS)
+    fund, _ = pinned.event_row(_ticker_row(fundamentals, ticker))
     kind = str(_mapped(fund.get("metrics")).get("quoteType") or "").upper()
     if kind in {"ETF", "ETP", "MUTUALFUND", "INDEX"}:
         return read.result("not_applicable")
-    batch = read.read(ANALYST) or {}
+    batch = (slices.get(ANALYST) if slices is not None else read.read(ANALYST)) or {}
     clock = _mapped(_mapped(batch.get("rowClocks")).get(ticker))
     if clock and clock.get("state") != "available":
         return read.missing("fresh_estimates_unavailable", keys=[ANALYST])

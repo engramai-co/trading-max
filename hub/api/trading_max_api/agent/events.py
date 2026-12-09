@@ -12,6 +12,7 @@ from exchange_calendars.errors import CalendarError
 from pydantic import AfterValidator, Field, StringConstraints, model_validator
 from trading_max.infrastructure.artifacts import ArtifactIntegrityError
 from trading_max.infrastructure.snapshots import SnapshotIntegrityError
+from trading_max.research.assistant_projection import canonical_article_references, load_slice
 from trading_max.research.calendar import market_calendar
 from trading_max.research.calendars.events import window_bounds
 from trading_max.research.calendars.refresh import MACRO_KEY
@@ -328,36 +329,8 @@ def _headline_rows(data, ticker):
     return chain(headlines, _rows(evidence.get("news")))
 
 
-def _article_references(raw_rows):
-    """Give each article one reference across all scopes in this publication."""
-    by_url = {}
-    aliases = defaultdict(set)
-    for row in raw_rows:
-        url, article_id = row.get("url"), row.get("id")
-        if not url or not article_id or article_id == url:
-            continue
-        other = by_url.setdefault(url, article_id)
-        if article_id != other:
-            aliases[article_id].add(other)
-            aliases[other].add(article_id)
-
-    canonical = {}
-    for article_id in aliases:
-        if article_id in canonical:
-            continue
-        group = set()
-        pending = [article_id]
-        while pending:
-            item = pending.pop()
-            if item not in group:
-                group.add(item)
-                pending.extend(aliases[item] - group)
-        canonical.update(dict.fromkeys(group, min(group)))
-    return {url: canonical.get(article_id, article_id) for url, article_id in by_url.items()}
-
-
 def headline_stories(articles, raw_rows):
-    references = _article_references(raw_rows) if articles else {}
+    references = canonical_article_references(raw_rows) if articles else {}
     headlines = {}
     for row in articles:
         identity = references.get(row["source_url"], row["source_url"])
@@ -1061,6 +1034,30 @@ def _headline_stories_with_refs(articles: list[dict], references: dict[str, str]
     return list(headlines.values())
 
 
+def _slice_event_datasets(
+    events_slice: dict | None, deps: Any, symbols: set[str], args: Any, *, upcoming: bool
+) -> dict | None:
+    if events_slice is None:
+        return None
+    covered = set(events_slice["covered"])
+    datasets = events_slice["datasets"]
+    candidates = set(symbols)
+    if upcoming and args.scope == "household" and not args.ticker:
+        sliced_news = datasets.get(NEWS_KEY) or {}
+        candidates.update(sliced_news.get("research_symbols", sliced_news.get("securities", ())))
+    for requested in sorted(candidates):
+        if deps.pin_listing:
+            pinned = deps.selected_listing(requested, light=True)
+            required = {pinned.symbol}
+            if pinned.ticker in (*pinned.aliases, pinned.requested):
+                required.add(pinned.ticker)
+            if not required <= covered:
+                return None
+        elif requested not in covered:
+            return None
+    return datasets
+
+
 @staged("event_index")
 def _build_event_index(
     deps,
@@ -1093,16 +1090,25 @@ def _build_event_index(
             symbols.update(_listing(r) for r in positions)
         if "C" in codes:
             issues.append("cfd_open_positions_not_published")
+    events_slice = load_slice(read.deps.store, read.deps.manifest)
+    sliced = _slice_event_datasets(events_slice, deps, symbols, args, upcoming=upcoming)
+
+    def read_indexed_dataset(dataset_key: str) -> tuple[dict | None, Any]:
+        if sliced is not None:
+            payload = sliced.get(dataset_key)
+            return payload, _indexed(payload)
+        return _cached_indexed(read, dataset_key, cache)
+
     data: dict[str, Any] = {}
     for key in [ANALYST, EARNINGS, FUNDAMENTALS, *([] if upcoming else [FINANCIALS])]:
-        raw, indexed = _cached_indexed(read, key, cache)
+        raw, indexed = read_indexed_dataset(key)
         keys.append(key)
         if raw is None:
             issues.append(key.split("/")[-1].removesuffix(".json") + "_unavailable")
         data[key] = indexed
-    raw_news = read.read(NEWS_KEY)
+    raw_news = sliced.get(NEWS_KEY) if sliced is not None else read.read(NEWS_KEY)
     keys.append(NEWS_KEY)
-    diagnostics = read.read(NEWS_STATUS_KEY)
+    diagnostics = sliced.get(NEWS_STATUS_KEY) if sliced is not None else read.read(NEWS_STATUS_KEY)
     if diagnostics:
         keys.append(NEWS_STATUS_KEY)
     news_rows = (raw_news or {}).get("securities", {})
@@ -1117,8 +1123,8 @@ def _build_event_index(
         if raw_news is None:
             issues.append("research_universe_unavailable")
     if deps.pin_listing is None and symbols:
-        _, technical = _cached_indexed(read, TECHNICAL, cache)
-        _, funds = _cached_indexed(read, FUND_PRICES, cache)
+        _, technical = read_indexed_dataset(TECHNICAL)
+        _, funds = read_indexed_dataset(FUND_PRICES)
     else:
         technical = _IndexedRows([], {})
         funds = _IndexedRows([], {})
@@ -1240,7 +1246,9 @@ def _build_event_index(
         )
     articles = [row for row in entries if row["kind"] == "news"]
     if articles:
-        if cache is not None and cache.enabled and deps.snapshot_id:
+        if sliced is not None and events_slice is not None:
+            references = events_slice["article_references"]
+        elif cache is not None and cache.enabled and deps.snapshot_id:
             ref_deps = tuple(
                 ("json", deps.snapshot_id, k)
                 for k in (NEWS_KEY, FINANCIALS)
@@ -1248,7 +1256,7 @@ def _build_event_index(
             )
             references = cache.derived(
                 ("events_article_refs", deps.snapshot_id),
-                lambda: _article_references(
+                lambda: canonical_article_references(
                     chain.from_iterable(
                         _headline_rows(data, t)
                         for t in sorted(data[NEWS_KEY].keys() | data.get(FINANCIALS, {}).keys())
@@ -1257,7 +1265,7 @@ def _build_event_index(
                 depends_on=ref_deps,
             )
         else:
-            references = _article_references(
+            references = canonical_article_references(
                 chain.from_iterable(
                     _headline_rows(data, t)
                     for t in sorted(data[NEWS_KEY].keys() | data.get(FINANCIALS, {}).keys())

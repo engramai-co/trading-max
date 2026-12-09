@@ -162,3 +162,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0118](0118-macos-release-directory-cleanup.md) | Bounded macOS release directory cleanup and single-target recovery | Accepted |
 | [ADR-0119](0119-maxai-interface-switch.md) | MaxAI interface switch, hidden by default | Accepted |
 | [ADR-0120](0120-artifact-digest-verification-per-file-stamp.md) | Verify JSON artifact digests once per file stamp per store | Accepted |
+| [ADR-0121](0121-assistant-research-slices.md) | Publish source-bound assistant research slices for held and watchlist securities | Accepted |

@@ -31,6 +31,7 @@ from trading_max.portfolio_math import (
 from trading_max.portfolio_math import (
     NavPoint as WireNavPoint,
 )
+from trading_max.research.assistant_projection import load_slice
 from trading_max.research.valuation_evidence import (
     EvidenceBinding,
     EvidenceLimitError,
@@ -1907,6 +1908,20 @@ def _lens_has_published_fields(row: Json, allowed: tuple[str, ...]) -> bool:
     return any(row.get(field) not in (None, {}, []) for field in allowed)
 
 
+def _pinned_research_row(read: _Read, pinned: Any, key: str) -> Json | None:
+    def lookup(symbol: str) -> Json | None:
+        slice_datasets = load_slice(read.deps.store, read.deps.manifest, symbol)
+        if slice_datasets is not None:
+            return _ticker_row(slice_datasets.get(key), symbol)
+        indexed_lookup = _indexed_ticker_lookup(read, key)
+        return indexed_lookup(symbol) if indexed_lookup is not None else None
+
+    raw = pinned.feed_row(lookup)
+    if raw is None and key in read._integrity_keys:
+        return None
+    return pinned.event_row(raw)[0]
+
+
 def _discover_research_lenses(
     read: _Read,
     pinned: Any,
@@ -1955,9 +1970,8 @@ def _discover_research_lenses(
         if ref is None:
             continue
         if cov.partial_conflict or ref.size_bytes <= _SMALL_UNINDEXED_RESEARCH_BYTES:
-            lookup = _indexed_ticker_lookup(read, key)
-            if lookup is not None:
-                row, _ = pinned.event_row(pinned.feed_row(lookup))
+            row = _pinned_research_row(read, pinned, key)
+            if row is not None:
                 if row:
                     probed_rows[key] = row
                     keys_used.append(key)
@@ -2122,74 +2136,72 @@ def read_research_lens(ctx: Context, args: ResearchArgs) -> Json:
         return read.missing(ctx.deps.listing_error)
     try:
         pinned = ctx.deps.selected_listing(args.ticker, light=True)
+        if pinned.venue().conflict:
+            return read.missing("listing_calendar_unavailable")
+        ticker = pinned.symbol
+        load_slice(read.deps.store, read.deps.manifest, ticker)
+        coverage_lookup = _indexed_ticker_lookup(read, COVERAGE)
+        if effective_lens is None:
+            if args.cursor:
+                raise ModelRetry("Choose a lens before supplying a cursor.")
+            return _discover_research_lenses(read, pinned, ticker, coverage_lookup)
+        rows: list[Json] = []
+        keys = []
+        issues = []
+        stored = {}
+        saw_clock = False
+        unsupported_only = True
+        saw_unavailable_clock = False
+        for key, fields in _LENS_FIELDS[effective_lens].items():
+            dataset = _dataset_name(key)
+            cov = _resolve_dataset_coverage(coverage_lookup, pinned, dataset)
+            clock = cov.clock
+            if clock:
+                saw_clock = True
+            if cov.whole_row_rejected:
+                unsupported_only = False
+                continue
+            clock_state = clock.get("state")
+            if clock_state in _UNAVAILABLE_CLOCK_STATES:
+                issues.append("dataset_not_available")
+                saw_unavailable_clock = True
+                if clock_state not in {"unsupported", "not_applicable"}:
+                    unsupported_only = False
+                continue
+            unsupported_only = False
+            row = _pinned_research_row(read, pinned, key)
+            if not row:
+                continue
+            stored[key] = row
+            if args.field == "earningsEvents":
+                events = _rows(_mapped(row.get("analyst")).get("earningsEvents"))
+                return read.page(
+                    [{k: event.get(k) for k in ("id", "date", "status")} for event in events],
+                    args,
+                    {"ticker": args.ticker},
+                    keys=[key],
+                    issues=issues,
+                )
+            dataset_rows = [
+                part
+                for field in fields
+                if (value := row.get(field)) not in (None, {}, [])
+                for part in _field_parts(dataset, "/" + field, value)
+            ]
+            if not dataset_rows:
+                continue
+            keys.append(key)
+            if clock_state == "stale":
+                issues.append("retained_research_row")
+            as_of = _iso(
+                clock.get("asOf") or clock.get("lastSuccessfulAt") or clock.get("fetchedAt")
+            )
+            if as_of:
+                for part in dataset_rows:
+                    part["as_of"] = as_of
+            rows.extend(dataset_rows)
     except (ArtifactIntegrityError, SnapshotIntegrityError):
         return read.integrity("artifact_integrity_error")
-    if pinned.venue().conflict:
-        return read.missing("listing_calendar_unavailable")
-    ticker = pinned.symbol
-    coverage_lookup = _indexed_ticker_lookup(read, COVERAGE)
-
-    if effective_lens is None:
-        if args.cursor:
-            raise ModelRetry("Choose a lens before supplying a cursor.")
-        return _discover_research_lenses(read, pinned, ticker, coverage_lookup)
-
-    rows: list[Json] = []
-    keys = []
-    issues = []
-    stored = {}
-    saw_clock = False
-    unsupported_only = True
-    saw_unavailable_clock = False
-    for key, fields in _LENS_FIELDS[effective_lens].items():
-        dataset = _dataset_name(key)
-        cov = _resolve_dataset_coverage(coverage_lookup, pinned, dataset)
-        clock = cov.clock
-        if clock:
-            saw_clock = True
-        if cov.whole_row_rejected:
-            unsupported_only = False
-            continue
-        clock_state = clock.get("state")
-        if clock_state in _UNAVAILABLE_CLOCK_STATES:
-            issues.append("dataset_not_available")
-            saw_unavailable_clock = True
-            if clock_state not in {"unsupported", "not_applicable"}:
-                unsupported_only = False
-            continue
-        unsupported_only = False
-        lookup = _indexed_ticker_lookup(read, key)
-        if lookup is None:
-            continue
-        row, _ = pinned.event_row(pinned.feed_row(lookup))
-        if not row:
-            continue
-        stored[key] = row
-        if args.field == "earningsEvents":
-            events = _rows(_mapped(row.get("analyst")).get("earningsEvents"))
-            return read.page(
-                [{k: event.get(k) for k in ("id", "date", "status")} for event in events],
-                args,
-                {"ticker": args.ticker},
-                keys=[key],
-                issues=issues,
-            )
-        dataset_rows = [
-            part
-            for field in fields
-            if (value := row.get(field)) not in (None, {}, [])
-            for part in _field_parts(dataset, "/" + field, value)
-        ]
-        if not dataset_rows:
-            continue
-        keys.append(key)
-        if clock_state == "stale":
-            issues.append("retained_research_row")
-        as_of = _iso(clock.get("asOf") or clock.get("lastSuccessfulAt") or clock.get("fetchedAt"))
-        if as_of:
-            for part in dataset_rows:
-                part["as_of"] = as_of
-        rows.extend(dataset_rows)
     if not rows:
         if saw_unavailable_clock and unsupported_only and not read.has_integrity_error:
             return read.result(
@@ -2235,7 +2247,9 @@ def read_valuation_evidence(ctx: Context, args: ValuationArgs) -> Json:
     if ctx.deps.listing_error:
         return read.missing(ctx.deps.listing_error)
     try:
-        pinned = ctx.deps.pin_listing(args.ticker, manifest) if ctx.deps.pin_listing else None
+        pinned = (
+            ctx.deps.selected_listing(args.ticker, light=True) if ctx.deps.pin_listing else None
+        )
     except (ArtifactIntegrityError, SnapshotIntegrityError):
         return read.integrity("artifact_integrity_error")
     if pinned and pinned.venue().conflict:
@@ -2249,7 +2263,9 @@ def read_valuation_evidence(ctx: Context, args: ValuationArgs) -> Json:
         permitted_fields=frozenset(Metric),
     )
     try:
-        frozen = freeze_valuation_evidence(binding, snapshots=read.deps.store)
+        frozen = freeze_valuation_evidence(
+            binding, snapshots=read.deps.store, use_slices=ctx.deps.tool_profile != "legacy"
+        )
     except EvidenceScopeError:
         raise ModelRetry("The ticker and listing must match the same exact stored quote.") from None
     except EvidenceLimitError:
