@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.38] - 2026-12-09
+
+### Changed
+
+- MaxAI research tools read a small per-security slice instead of decoding the whole research snapshot. Each snapshot now also publishes slices for held and watchlist securities plus a compact event set; other securities and older snapshots use the previous full read. Answers are unchanged.
+
 ## [1.97.37] - 2026-12-09
 
 ### Fixed
