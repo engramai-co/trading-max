@@ -13,7 +13,11 @@ from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.usage import RunUsage
 from trading_max.application import StageContext
 from trading_max.application.research_stages import TypedPublishSnapshotStage
-from trading_max.infrastructure import ContentAddressedArtifactStore, SnapshotStore
+from trading_max.infrastructure import (
+    ArtifactIntegrityError,
+    ContentAddressedArtifactStore,
+    SnapshotStore,
+)
 from trading_max.research.assistant_projection import (
     EVENTS_SLICE_KEY,
     SLICE_INDEX_KEY,
@@ -21,11 +25,13 @@ from trading_max.research.assistant_projection import (
 )
 from trading_max.research.held_funds import BROKER_SNAPSHOT_KEY, FUND_PRICES_KEY
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
+from trading_max.research.valuation_evidence import EvidenceBinding, Metric
 from trading_max_api.agent import events, research_tools, tools
 from trading_max_api.agent.deps import AssistantDepsFactory
 from trading_max_api.alert_monitor import LiveAlertStore
 from trading_max_api.artifacts import ArtifactStore
 from trading_max_api.research import ResearchLedger
+from trading_max_api.valuation_evidence import freeze_valuation_evidence
 from trading_max_api.watchlist import WatchlistStore
 
 AS_OF = datetime(2026, 2, 12, 18, tzinfo=UTC)
@@ -68,7 +74,12 @@ def _open_deps_factory(root: Path) -> tuple[ArtifactStore, AssistantDepsFactory]
     return store, factory
 
 
-def _build_synthetic_workspace(root: Path) -> str:
+def _build_synthetic_workspace(
+    root: Path,
+    *,
+    duplicate_technical_xlon: bool = False,
+    duplicate_fundamentals_xlon: bool = False,
+) -> str:
     root.mkdir(parents=True, exist_ok=True)
     (root / "watchlist.json").write_text(
         json.dumps(
@@ -319,6 +330,30 @@ def _build_synthetic_workspace(root: Path) -> str:
             }
         )
 
+    market_rows = list(technical_rows)
+    if duplicate_technical_xlon:
+        technical_rows = [
+            {
+                **technical_rows[0],
+                "exchange": "XLON",
+                "mic": "XLON",
+            },
+            *technical_rows,
+        ]
+    if duplicate_fundamentals_xlon:
+        fundamentals_rows = [
+            {
+                **fundamentals_rows[0],
+                "mic": "XLON",
+                "metrics": {
+                    **fundamentals_rows[0]["metrics"],
+                    "fullExchangeName": "LSE",
+                    "mic": "XLON",
+                },
+            },
+            *fundamentals_rows,
+        ]
+
     upstream = [
         put("research/fundamentals.json", {"generated_at": as_of_iso, "rows": fundamentals_rows}),
         put("research/technical.json", {"generated_at": as_of_iso, "rows": technical_rows}),
@@ -326,7 +361,7 @@ def _build_synthetic_workspace(root: Path) -> str:
             "research/market_snapshot.json",
             {
                 "generated_at": as_of_iso,
-                "technical": {"generated_at": as_of_iso, "rows": technical_rows},
+                "technical": {"generated_at": as_of_iso, "rows": market_rows},
             },
         ),
         put("research/financials.json", {"generated_at": as_of_iso, "rows": financials_rows}),
@@ -732,3 +767,130 @@ def test_legacy_snapshot_without_slices_uses_original_read_path(tmp_path: Path) 
     assert events.upcoming_events(
         ctx, events.EventArgs(scope="household", start="2026-02-12", end="2026-03-01")
     )["status"] in {"ok", "partial"}
+
+
+@pytest.mark.parametrize(
+    "flag",
+    ["duplicate_technical_xlon", "duplicate_fundamentals_xlon"],
+)
+def test_duplicate_venue_rows_fall_back_to_full_listing_resolution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str
+) -> None:
+    sliced_root = tmp_path / f"sliced-{flag}"
+    unsliced_root = tmp_path / f"unsliced-{flag}"
+    run_id = _build_synthetic_workspace(sliced_root, **{flag: True})
+    _clone_without_slices(sliced_root, unsliced_root, run_id)
+
+    for variant_root in (sliced_root, unsliced_root):
+        _, factory = _open_deps_factory(variant_root)
+        tuned_ctx = _ctx(factory.for_run("research", tool_profile="tuned"))
+        legacy_ctx = _ctx(factory.for_run("research", tool_profile="legacy"))
+
+        earnings_args = research_tools.SecurityArgs(ticker="HELD")
+        tuned_earnings = research_tools.research_earnings(tuned_ctx, earnings_args)
+        legacy_earnings = research_tools.research_earnings(legacy_ctx, earnings_args)
+        assert tuned_earnings["status"] == "unavailable"
+        assert tuned_earnings["quality"]["reason_code"] == "listing_calendar_unavailable"
+        assert tuned_earnings["status"] == legacy_earnings["status"]
+        assert tuned_earnings["quality"]["reason_code"] == legacy_earnings["quality"]["reason_code"]
+
+        val_args = tools.ValuationArgs(ticker="HELD", listing="US:HELD")
+        tuned_val = tools.read_valuation_evidence(tuned_ctx, val_args)
+        legacy_val = tools.read_valuation_evidence(legacy_ctx, val_args)
+        assert tuned_val["status"] == "unavailable"
+        assert tuned_val["quality"]["reason_code"] == "listing_calendar_unavailable"
+        assert tuned_val["status"] == legacy_val["status"]
+        assert tuned_val["quality"]["reason_code"] == legacy_val["quality"]["reason_code"]
+
+    sliced_store, sliced_factory = _open_deps_factory(sliced_root)
+    read_log: list[str] = []
+    original_read_json = sliced_store.read_json
+
+    def spy_read_json(run_key: str, artifact_key: str):
+        read_log.append(artifact_key)
+        return original_read_json(run_key, artifact_key)
+
+    monkeypatch.setattr(sliced_store, "read_json", spy_read_json)
+    watch_ctx = _ctx(sliced_factory.for_run("research", tool_profile="tuned"))
+    assert (
+        research_tools.research_earnings(watch_ctx, research_tools.SecurityArgs(ticker="WATCH"))[
+            "status"
+        ]
+        == "ok"
+    )
+    assert tools.read_valuation_evidence(
+        watch_ctx, tools.ValuationArgs(ticker="WATCH", listing="US:WATCH")
+    )["status"] in {"ok", "partial"}
+    assert ticker_slice_key("WATCH") in read_log
+    assert not (set(read_log) & LARGE_SOURCE_KEYS)
+
+
+def test_valuation_draft_evidence_preparation_ignores_corrupted_slice(tmp_path: Path) -> None:
+    root = tmp_path / "draft-corrupt-slice"
+    run_id = _build_synthetic_workspace(root)
+    store, factory = _open_deps_factory(root)
+    manifest = store.latest_manifest()
+    binding = EvidenceBinding(
+        workspace_id="valuation-workspace",
+        ticker="HELD",
+        listing="US:HELD",
+        cutoff=manifest.created_at,
+        snapshot_run_id=run_id,
+        permitted_fields=frozenset(Metric),
+    )
+    clean_frozen = freeze_valuation_evidence(binding, snapshots=store)
+    assert clean_frozen.rows
+
+    held_ref = next(ref for ref in manifest.artifacts if ref.key == ticker_slice_key("HELD"))
+    store.immutable_artifacts.path_for(held_ref.sha256).write_text(
+        "{corrupt-held-slice", encoding="utf-8"
+    )
+
+    draft_frozen = freeze_valuation_evidence(binding, snapshots=store)
+    assert draft_frozen == clean_frozen
+
+    with pytest.raises(ArtifactIntegrityError):
+        freeze_valuation_evidence(binding, snapshots=store, use_slices=True)
+
+    ctx = _ctx(factory.for_run("research", tool_profile="tuned"))
+    _assert_integrity_error(
+        tools.read_valuation_evidence(ctx, tools.ValuationArgs(ticker="HELD", listing="US:HELD"))
+    )
+
+
+def test_event_index_reuses_resolved_listings_within_single_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "event-listing-reuse"
+    _build_synthetic_workspace(root)
+    _, factory = _open_deps_factory(root)
+
+    deps = factory.for_run("overview")
+    calls: list[str] = []
+    original_selected_listing = type(deps).selected_listing
+
+    def spy_selected_listing(self, ticker: str, *, light: bool = False):
+        calls.append(ticker)
+        return original_selected_listing(self, ticker, light=light)
+
+    monkeypatch.setattr(type(deps), "selected_listing", spy_selected_listing)
+    upcoming = events.upcoming_events(
+        _ctx(deps), events.EventArgs(scope="household", start="2026-02-12", end="2026-03-01")
+    )
+    assert upcoming["status"] in {"ok", "partial"}
+    assert sorted(calls) == ["HELD", "WATCH"]
+
+    calls.clear()
+    broker_news = events.news_and_events(
+        _ctx(deps), events.EventArgs(scope="broker_total", start="2026-02-01", end="2026-02-28")
+    )
+    assert broker_news["status"] in {"ok", "partial"}
+    assert calls == ["HELD"]
+
+    calls.clear()
+    uncovered = events.upcoming_events(
+        _ctx(deps),
+        events.EventArgs(scope="household", ticker="OTHER", start="2026-02-12", end="2026-03-01"),
+    )
+    assert uncovered["status"] in {"ok", "partial"}
+    assert calls == ["OTHER"]

@@ -1036,9 +1036,10 @@ def _headline_stories_with_refs(articles: list[dict], references: dict[str, str]
 
 def _slice_event_datasets(
     events_slice: dict | None, deps: Any, symbols: set[str], args: Any, *, upcoming: bool
-) -> dict | None:
+) -> tuple[dict | None, dict[str, PinnedListing]]:
+    pinned_listings: dict[str, PinnedListing] = {}
     if events_slice is None:
-        return None
+        return None, pinned_listings
     covered = set(events_slice["covered"])
     datasets = events_slice["datasets"]
     candidates = set(symbols)
@@ -1048,14 +1049,15 @@ def _slice_event_datasets(
     for requested in sorted(candidates):
         if deps.pin_listing:
             pinned = deps.selected_listing(requested, light=True)
+            pinned_listings[requested] = pinned
             required = {pinned.symbol}
             if pinned.ticker in (*pinned.aliases, pinned.requested):
                 required.add(pinned.ticker)
             if not required <= covered:
-                return None
+                return None, pinned_listings
         elif requested not in covered:
-            return None
-    return datasets
+            return None, pinned_listings
+    return datasets, pinned_listings
 
 
 @staged("event_index")
@@ -1091,7 +1093,9 @@ def _build_event_index(
         if "C" in codes:
             issues.append("cfd_open_positions_not_published")
     events_slice = load_slice(read.deps.store, read.deps.manifest)
-    sliced = _slice_event_datasets(events_slice, deps, symbols, args, upcoming=upcoming)
+    sliced, pinned_listings = _slice_event_datasets(
+        events_slice, deps, symbols, args, upcoming=upcoming
+    )
 
     def read_indexed_dataset(dataset_key: str) -> tuple[dict | None, Any]:
         if sliced is not None:
@@ -1135,7 +1139,7 @@ def _build_event_index(
     trade_args = args
     for requested in sorted(symbols):
         if deps.pin_listing:
-            pinned = deps.selected_listing(requested, light=True)
+            pinned = pinned_listings.get(requested) or deps.selected_listing(requested, light=True)
         else:
             pinned = PinnedListing(requested, requested, requested, ()).with_event_claims(
                 technical.get(requested),

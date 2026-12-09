@@ -2685,7 +2685,7 @@ class ResearchLedger:
         raise FileNotFoundError("cited chart unavailable")
 
     def _light_listing_sources(
-        self, manifest: SnapshotManifest, *, store: Any = None
+        self, manifest: SnapshotManifest, *, store: Any = None, symbols: tuple[str, ...] = ()
     ) -> (
         tuple[
             list[JsonObject], list[JsonObject], list[JsonObject], list[JsonObject], list[JsonObject]
@@ -2713,18 +2713,30 @@ class ResearchLedger:
             if isinstance(tech_order, list)
             else list(by_ticker)
         )
+        bases = {_canonical_ticker(sym) for sym in symbols}
+        candidates = {*(sym.upper() for sym in symbols), *bases, *(f"{base}.L" for base in bases)}
         tech_rows: list[JsonObject] = []
         for sym in ordered_tech_symbols:
             venues = (by_ticker.get(sym) or {}).get("datasetVenues")
             stub = venues.get("technical") if isinstance(venues, dict) else None
             if isinstance(stub, dict):
                 tech_rows.append(stub)
+            elif isinstance(tech_order, list) and sym in candidates:
+                return None
         fundamentals: list[JsonObject] = []
-        for row in by_ticker.values():
+        for sym, row in by_ticker.items():
             venues = row.get("datasetVenues")
-            stub = venues.get("fundamentals") if isinstance(venues, dict) else None
-            if isinstance(stub, dict):
-                fundamentals.append(stub)
+            venue_map = venues if isinstance(venues, dict) else {}
+            if isinstance(venue_map.get("fundamentals"), dict):
+                fundamentals.append(venue_map["fundamentals"])
+            datasets = row.get("datasets") if sym in candidates else None
+            if isinstance(datasets, dict) and any(
+                isinstance(datasets.get(name), dict)
+                and datasets[name].get("state") in {"available", "stale"}
+                and not isinstance(venue_map.get(name), dict)
+                for name in ("technical", "fundamentals")
+            ):
+                return None
         raw_markets = listing_sources.get("market")
         markets: list[JsonObject] = [
             {**stub, "_venue_claims": row_claims(stub.get("ticker"), stub)}
@@ -2760,7 +2772,11 @@ class ResearchLedger:
             exchanges = self.watchlist.listing_exchanges()
         listing = self.held_fund(requested, manifest, exchanges)
         route = listing.ticker if listing else self._route_ticker(requested, exchanges)
-        light_sources = self._light_listing_sources(manifest, store=store) if light else None
+        light_sources = (
+            self._light_listing_sources(manifest, store=store, symbols=(requested, route))
+            if light
+            else None
+        )
         used_light = light_sources is not None
         if light_sources is not None:
             tech_rows, fundamentals, markets, fund_rows, light_fund_prices = light_sources

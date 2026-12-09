@@ -437,7 +437,7 @@ def freeze_valuation_evidence(
     snapshots: SnapshotReader,
     estimate_reader: EstimateReader | None = None,
     selected_family: Family | None = None,
-    use_slices: bool = True,
+    use_slices: bool = False,
 ) -> FrozenValuationEvidence:
     """Read only public artifacts for one exact listing and snapshot. No live fallback."""
     binding = EvidenceBinding.model_validate(binding.model_dump(mode="json"))
