@@ -123,6 +123,18 @@ uv run python tools/check_release_readiness.py --public
 uv run python tools/check_public_history.py
 ```
 
+### MaxAI integration tests
+
+`hub/api/tests/maxai_it` runs zero-external-network end-to-end integration tests against the real FastAPI app, synthetic snapshots (`tools/assistant_eval_fixture.py`), real write auth and consent, real tools and turn cache, real SQLite persistence, and incremental SSE parsing. In CI, it runs as a separately timed step inside the `backend-tests-core` job (`--label "Backend tests (MaxAI integration)"`).
+
+```bash
+uv run pytest hub/api/tests/maxai_it -v --durations=0
+```
+
+- **Layer 1 (`FunctionModel` scripts):** build scripts with `ScriptedModel` or helpers (`text_reply`, `tool_then_answer`, `parallel_tools_then_answer`, `retry_after_tool_error`) in [`hub/api/tests/maxai_it/scripted_model.py`](hub/api/tests/maxai_it/scripted_model.py) and run them against `MaxAIHarness(..., scripted_model=script)`. Pass a `Gate` (`asyncio.Event` barrier) into a `TextStep` or continuation helper to hold segment 2 until assertions confirm segment 1 has reached the live SSE client.
+- **Layer 2 (Pydantic AI local HTTP/SSE stub):** queue `StubTextStream`, `StubToolCallsStream`, `StubHttpError`, or `StubDynamicResponse` on `LocalOpenAIStub` in [`hub/api/tests/maxai_it/openai_stub.py`](hub/api/tests/maxai_it/openai_stub.py) and pass `MaxAIHarness(..., local_stub=stub)`. The Hub routes through `trading_max.llm.model.build_model` (`lmstudio` loopback connection) without bypassing Pydantic AI, capturing every outbound HTTP request on `stub.requests`.
+- **Upcoming protocol targets:** new protocol expectations live in [`hub/api/tests/maxai_it/test_target_protocol_xfail.py`](hub/api/tests/maxai_it/test_target_protocol_xfail.py) as `@pytest.mark.xfail(strict=True)` until the named implementation step flips them.
+
 ### Admin checks
 
 `admin/` maintains its own `pyproject.toml` and `uv.lock` outside the root workspace:
