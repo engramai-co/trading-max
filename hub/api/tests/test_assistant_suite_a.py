@@ -173,6 +173,13 @@ def test_holdout_validation_path_seal_disjoint_and_quota(tmp_path: Path) -> None
     valid_sha = sa.dataset_sha256(ds_model)
 
     with pytest.raises(ValueError, match="holdout_sha256_unsealed"):
+        sa.load_dataset(
+            holdout_file,
+            split="holdout",
+            disallow_ids=dev_ids,
+            expected_sha256=sa.HOLDOUT_SHA256_PLACEHOLDER,
+        )
+    with pytest.raises(ValueError, match="sha256_mismatch"):
         sa.load_dataset(holdout_file, split="holdout", disallow_ids=dev_ids)
 
     loaded = sa.load_dataset(
