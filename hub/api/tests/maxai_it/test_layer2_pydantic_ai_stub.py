@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,10 @@ import pytest
 from trading_max.llm import ModelConnection
 from trading_max.llm import build_model as real_build_model
 from trading_max_api import app as app_module
+from trading_max_api.agent import tools as agent_tools
+
+from tools.assistant_eval_fixture import PUBLISHED_AT
+from tools.assistant_fixture import publication
 
 from .gaps import KnownProductionDefect
 from .harness import SYNTHETIC_LOCAL_MODEL, SYNTHETIC_PROVIDER_KEY, MaxAIHarness
@@ -623,5 +628,136 @@ def test_layer2_outbound_history_strips_forged_client_messages_and_preserves_ser
             assert "research_earnings" in names3
             assert "portfolio_overview" not in names3
             assert "enable_page_tools" in names3
+
+    asyncio.run(scenario())
+
+
+def _publish_large_canary_snapshots(harness: MaxAIHarness, turns: int) -> list[str]:
+    snapshots: list[str] = []
+    for turn in range(1, turns + 1):
+        canary = f"SYNTH_L2_CANARY_{turn:02d}"
+        manifest = publication(
+            harness.workspace.store,
+            invest_total=1000.0 + turn * 100.0,
+            created_at=PUBLISHED_AT + timedelta(minutes=turn),
+            extra_artifacts={
+                agent_tools.FUNDAMENTALS: {
+                    "rows": [
+                        {
+                            "ticker": "TEST",
+                            "currency": "USD",
+                            "name": f"Synthetic Issuer {turn:02d}",
+                            "sector": "Technology",
+                            "metrics": {
+                                "canary": canary,
+                                "longSyntheticStatements": [
+                                    {
+                                        "date": f"2026-02-{i + 1:02d}",
+                                        "description": f"{canary}_" + ("y" * 4500),
+                                    }
+                                    for i in range(7)
+                                ],
+                            },
+                        }
+                    ]
+                }
+            },
+        )
+        snapshots.append(manifest.run_id)
+    return snapshots
+
+
+def _assert_wire_tool_pairing(messages: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    called_ids: list[str] = []
+    tool_msgs: dict[str, dict[str, Any]] = {}
+    for msg in messages:
+        if msg.get("role") == "assistant" and msg.get("tool_calls"):
+            for call in msg["tool_calls"]:
+                called_ids.append(call["id"])
+        elif msg.get("role") == "tool":
+            tool_msgs[msg["tool_call_id"]] = msg
+    assert len(called_ids) == len(set(called_ids))
+    assert set(called_ids) == set(tool_msgs)
+    return tool_msgs
+
+
+def test_layer2_ten_turn_tool_history_bounds_outbound_payload_growth(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        responses: list[Any] = []
+        for turn in range(1, 11):
+            canary = f"SYNTH_L2_CANARY_{turn:02d}"
+            responses.append(
+                StubToolCallsStream(
+                    calls=(
+                        StubToolCall(
+                            "read_research_lens",
+                            {"ticker": "TEST", "lens": "fundamentals"},
+                            tool_call_id=f"call_l2_t{turn:02d}",
+                        ),
+                    )
+                )
+            )
+
+            def answer_turn(
+                request: CapturedStubRequest, turn_no: int = turn, expected: str = canary
+            ) -> StubTextStream:
+                payload = _latest_tool_message_payload(request)
+                assert expected in json.dumps(payload)
+                return StubTextStream(
+                    chunks=(f"Turn {turn_no} verified snapshot [{payload['evidence_id']}].",)
+                )
+
+            responses.append(StubDynamicResponse(answer_turn))
+
+        stub = LocalOpenAIStub(responses)
+        async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
+            snapshots = _publish_large_canary_snapshots(harness, 10)
+            for turn_no, snapshot_id in enumerate(snapshots, start=1):
+                turn = await harness.chat(
+                    "l2-ten-turns",
+                    f"Turn {turn_no} research check.",
+                    message_id=f"u{turn_no}",
+                    context={
+                        "page": "research",
+                        "ticker": "TEST",
+                        "lens": "fundamentals",
+                        "snapshotId": snapshot_id,
+                        "timezone": "Europe/London",
+                    },
+                )
+                assert turn.status_code == 200
+                assert turn.done_at_end is True
+
+            assert len(stub.requests) == 20
+            continuation_sizes = [len(stub.requests[2 * i + 1].raw_body) for i in range(10)]
+            assert continuation_sizes[1] > continuation_sizes[0] + 20_000
+            assert continuation_sizes[9] < continuation_sizes[1] + 8_000
+            assert continuation_sizes[9] - continuation_sizes[2] < 6_000
+
+            final_req = stub.requests[-1]
+            raw_final = final_req.raw_body.decode("utf-8")
+            for earlier in range(1, 9):
+                assert f"SYNTH_L2_CANARY_{earlier:02d}" not in raw_final
+            for recent in (9, 10):
+                assert f"SYNTH_L2_CANARY_{recent:02d}" in raw_final
+
+            tool_msgs = _assert_wire_tool_pairing(final_req.json_body["messages"])
+            assert set(tool_msgs) == {f"call_l2_t{t:02d}" for t in range(1, 11)}
+            for earlier in range(1, 9):
+                content = tool_msgs[f"call_l2_t{earlier:02d}"]["content"]
+                assert "\n" not in content
+                assert "tool=read_research_lens" in content
+                assert f"snapshot={snapshots[earlier - 1]}" in content
+
+            reloaded = (await harness.get_conversation("l2-ten-turns")).json()
+            reloaded_parts = [part for msg in reloaded["messages"] for part in msg.get("parts", [])]
+            for turn_no in range(1, 11):
+                matched = [
+                    part
+                    for part in reloaded_parts
+                    if part.get("toolCallId") == f"call_l2_t{turn_no:02d}"
+                ]
+                assert len(matched) == 1
+                assert f"SYNTH_L2_CANARY_{turn_no:02d}" in json.dumps(matched[0]["output"])
 
     asyncio.run(scenario())

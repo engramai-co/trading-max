@@ -10,11 +10,14 @@ from __future__ import annotations
 import os
 from collections.abc import Sequence
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from pydantic_ai import Agent, DeferredToolRequests, UsageLimits
+from pydantic_ai import messages as _messages
+from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import (
     ContentFilterError,
     IncompleteToolCall,
@@ -31,11 +34,13 @@ from pydantic_ai.exceptions import (
     UnexpectedModelBehavior,
     UsageLimitExceeded,
 )
+from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.providers.openai_codex import (
     CredentialsPersistenceError,
     CredentialsRefreshError,
 )
 from pydantic_ai.settings import ModelSettings
+from pydantic_ai.tools import RunContext
 from pydantic_ai.toolsets import AbstractToolset
 from pydantic_ai.usage import RunUsage
 from trading_max.llm import ProviderError
@@ -48,6 +53,8 @@ os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 MAX_OUTPUT_TOKENS = 8_192
 USAGE_LIMITS = UsageLimits(request_limit=None, total_tokens_limit=400_000)
 TOOL_TIMEOUT_SECONDS = 20.0
+RECENT_HISTORY_TURNS = 2
+_TRIMMED_TOOL_PREFIX = "[earlier tool result omitted:"
 
 
 class FirstModelEventTimedOut(TimeoutError):
@@ -110,6 +117,108 @@ class TurnLimits(UsageLimits):
         super().check_before_request(usage)
 
 
+def _single_line(text: Any, limit: int = 48) -> str:
+    collapsed = " ".join(str(text).split())
+    return collapsed if len(collapsed) <= limit else f"{collapsed[: limit - 3]}..."
+
+
+def _summarize_tool_part(
+    part: _messages.ToolReturnPart | _messages.RetryPromptPart,
+    call: _messages.ToolCallPart | None,
+) -> _messages.ToolReturnPart | _messages.RetryPromptPart:
+    content = part.content
+    if isinstance(content, str) and content.startswith(_TRIMMED_TOOL_PREFIX):
+        return part
+    payload = content if isinstance(content, dict) else {}
+    bound = payload.get("bound_arguments")
+    bound_map = bound if isinstance(bound, dict) else {}
+    raw = call.args_as_dict() if call is not None else {}
+    if "INVALID_JSON" in raw:
+        args_text = "invalid_json"
+    else:
+        params = {k: v for k, v in raw.items() if v is not None}
+        for k, v in bound_map.items():
+            if k != "snapshotId" and k not in params and v is not None:
+                params[k] = v
+        pairs = [f"{_single_line(k, 24)}={_single_line(v)}" for k, v in list(params.items())[:6]]
+        args_text = ", ".join(pairs) or "none"
+    outcome = "retried" if isinstance(part, _messages.RetryPromptPart) else part.outcome
+    raw_status = payload.get("status")
+    status = (
+        raw_status
+        if outcome == "success" and isinstance(raw_status, str) and raw_status
+        else outcome
+    )
+    raw_snap = payload.get("snapshot_id") or bound_map.get("snapshotId")
+    snapshot = _single_line(raw_snap, 64) if isinstance(raw_snap, str) and raw_snap else "none"
+    return replace(
+        part,
+        content=(
+            f"{_TRIMMED_TOOL_PREFIX} tool={_single_line(part.tool_name or 'unknown', 64)} "
+            f"args=({args_text}) status={_single_line(status, 32)} snapshot={snapshot}; "
+            "call this tool again if exact figures are needed]"
+        ),
+    )
+
+
+def trim_older_tool_results(
+    messages: Sequence[_messages.ModelMessage], *, keep_recent_turns: int = RECENT_HISTORY_TURNS
+) -> list[_messages.ModelMessage]:
+    """Summarize earlier turns' tool outputs for outbound model requests only."""
+
+    if keep_recent_turns < 0:
+        return list(messages)
+    starts = [
+        idx
+        for idx, msg in enumerate(messages)
+        if isinstance(msg, _messages.ModelRequest)
+        and any(isinstance(p, _messages.UserPromptPart) for p in msg.parts)
+    ]
+    if len(starts) <= keep_recent_turns:
+        return list(messages)
+    cutoff = len(messages) if keep_recent_turns == 0 else starts[-keep_recent_turns]
+    calls = {
+        p.tool_call_id: p
+        for msg in messages[:cutoff]
+        if isinstance(msg, _messages.ModelResponse)
+        for p in msg.parts
+        if isinstance(p, _messages.ToolCallPart)
+    }
+
+    def _rewrite(msg: _messages.ModelMessage) -> _messages.ModelMessage:
+        if not isinstance(msg, _messages.ModelRequest):
+            return msg
+        parts = [
+            _summarize_tool_part(p, calls.get(p.tool_call_id))
+            if isinstance(p, _messages.ToolReturnPart)
+            or (isinstance(p, _messages.RetryPromptPart) and p.tool_name is not None)
+            else p
+            for p in msg.parts
+        ]
+        changed = any(new is not old for new, old in zip(parts, msg.parts, strict=True))
+        return replace(msg, parts=parts) if changed else msg
+
+    return [*(_rewrite(msg) for msg in messages[:cutoff]), *messages[cutoff:]]
+
+
+@dataclass
+class TrimOlderToolResults(AbstractCapability[Any]):
+    """Keep recent turns verbatim while summarizing earlier tool outputs per request."""
+
+    keep_recent_turns: int = RECENT_HISTORY_TURNS
+
+    async def before_model_request(
+        self, ctx: RunContext[Any], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        trimmed = trim_older_tool_results(
+            request_context.messages, keep_recent_turns=self.keep_recent_turns
+        )
+        changed = any(
+            new is not old for new, old in zip(trimmed, request_context.messages, strict=True)
+        )
+        return replace(request_context, messages=trimmed) if changed else request_context
+
+
 def build_assistant_agent(toolsets: Sequence[AbstractToolset]) -> Agent:
     """One agent instance serves every run; the model and data are bound per run.
 
@@ -121,6 +230,7 @@ def build_assistant_agent(toolsets: Sequence[AbstractToolset]) -> Agent:
         output_type=[str, DeferredToolRequests],
         instructions=INSTRUCTIONS,
         toolsets=[RoleToolset(toolset) for toolset in toolsets],
+        capabilities=[TrimOlderToolResults()],
         retries=1,
         tool_timeout=TOOL_TIMEOUT_SECONDS,
         defer_model_check=True,
@@ -268,10 +378,13 @@ def error_code(error: BaseException) -> str:
 __all__ = [
     "INSTRUCTIONS",
     "MAX_OUTPUT_TOKENS",
+    "RECENT_HISTORY_TURNS",
     "USAGE_LIMITS",
     "FirstModelEventTimedOut",
+    "TrimOlderToolResults",
     "build_assistant_agent",
     "error_code",
     "run_context",
     "run_settings",
+    "trim_older_tool_results",
 ]
