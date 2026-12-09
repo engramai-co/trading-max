@@ -491,7 +491,7 @@ def test_each_reading_binds_its_tier_and_scheduled_readings_use_the_background_b
         "earnings-brief": "complex",
         "exposure": "quick",
         "attribution": "quick",
-        "diagnosis": "quick",
+        "diagnosis": None,
         "market-sector": "quick",
         "market-map": "quick",
         "key-moment": "quick",
@@ -526,6 +526,12 @@ def test_each_reading_binds_its_tier_and_scheduled_readings_use_the_background_b
                 record_anchor=None,
                 facts=lambda *_: [fact, fact],
             )
+            if tier is None:
+                assert role.deterministic is True
+                events = [e async for e in service.events(role, RoleContext(), deps)]
+                assert events[-1].type == "result"
+                assert calls == []
+                continue
             for scheduled in (False, True) if role.is_digest else (False,):
                 events = [
                     e async for e in service.events(role, RoleContext(), deps, scheduled=scheduled)
@@ -567,3 +573,85 @@ def test_quick_reading_completes_when_chat_is_unavailable(tmp_path):
 
     asyncio.run(exercise())
     assert calls == ["quick"]
+
+
+@pytest.mark.parametrize("scheduled", [False, True])
+def test_reading_enforces_first_model_event_timeout_and_allows_partial_args(
+    tmp_path, monkeypatch, scheduled
+):
+    import anyio
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+    from trading_max_api.agent import service as service_module
+
+    from .test_assistant_runtime import CountingModel
+
+    service, deps, _, _ = sample(tmp_path)
+    role = role_registry()["weekly"]
+    context = OverviewContext()
+
+    monkeypatch.setattr(service_module, "FIRST_EVENT_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(service_module, "RUN_TIMEOUT_SECONDS", 1.0)
+
+    async def stalled(messages, info):
+        await anyio.sleep(0.35)
+        yield {0: DeltaToolCall(name="final_result", json_args='{"indices": [0, 1]}')}
+
+    stalled_model = CountingModel(FunctionModel(stream_function=stalled))
+
+    async def bind_stalled(_tier="complex"):
+        return BoundModel(stalled_model, {})
+
+    service.assistant.bind_model = bind_stalled
+    service.assistant.bind_background_model = bind_stalled
+
+    async def collect():
+        return [e async for e in service.events(role, context, deps, scheduled=scheduled)]
+
+    timed_out = asyncio.run(collect())
+    assert [(e.type, e.code) for e in timed_out] == [
+        ("reading", None),
+        ("error", "assistant_first_event_timeout"),
+    ]
+    assert (stalled_model.entered, stalled_model.exited) == (1, 1)
+    assert service.assistant._active == {}
+    assert service.cached(role, context, deps.snapshot_id, scheduled=scheduled) is None
+
+    async def fast_start_slow_args(messages, info):
+        yield {0: DeltaToolCall(name="final_result", json_args='{"indices": [0', tool_call_id="c1")}
+        await anyio.sleep(0.25)
+        yield {0: DeltaToolCall(json_args=", 1, 2, 3]}", tool_call_id="c1")}
+
+    async def bind_partial(_tier="complex"):
+        return BoundModel(FunctionModel(stream_function=fast_start_slow_args), {})
+
+    service.assistant.bind_model = bind_partial
+    service.assistant.bind_background_model = bind_partial
+    succeeded = asyncio.run(collect())
+    assert succeeded[0].type == "reading"
+    assert succeeded[-1].type == "result", succeeded
+    assert service.assistant._active == {}
+    assert service.cached(role, context, deps.snapshot_id, scheduled=scheduled) is not None
+
+
+def test_reading_timeout_covers_model_binding_delay(tmp_path, monkeypatch):
+    import anyio
+    from trading_max_api.agent import service as service_module
+
+    service, deps, _, _ = sample(tmp_path)
+    role = role_registry()["weekly"]
+    context = OverviewContext()
+    monkeypatch.setattr(service_module, "RUN_TIMEOUT_SECONDS", 0.15)
+
+    async def slow_bind(_tier="complex"):
+        await anyio.sleep(0.35)
+        return BoundModel(TestModel(custom_output_args={"indices": [0, 1]}), {})
+
+    service.assistant.bind_model = slow_bind
+
+    async def collect():
+        return [e async for e in service.events(role, context, deps)]
+
+    out = asyncio.run(collect())
+    assert [(e.type, e.code) for e in out] == [("reading", None), ("error", "assistant_timeout")]
+    assert service.assistant._active == {}
+    assert service.cached(role, context, deps.snapshot_id) is None

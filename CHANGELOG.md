@@ -4,6 +4,14 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.35] - 2026-12-09
+
+### Changed
+
+- MaxAI has a rewritten system prompt. Answers are short natural prose in the user's language instead of two to four reference lines; greetings, thanks, concept questions and out-of-scope requests are answered without reading data; the page in view is only a default hint when a question asks about data. A Chinese review copy sits in `docs/architecture/maxai-prompt-zh.md`.
+- A MaxAI turn ends after 90 seconds, including model binding, or after 20 seconds without a first model event, with a clear error and nothing saved. There is no longer a cap on model requests or tool calls per turn; the per-turn token limit stays.
+- The data status explanation is built without a model call.
+
 ## [1.97.34] - 2026-12-09
 
 ### Changed

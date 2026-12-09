@@ -30,7 +30,7 @@ from trading_max.llm import REMOTE_BASE_URLS, ModelConnection, ProviderError, bu
 from trading_max.llm import model as llm_model_module
 from trading_max.llm.completion import request_completion
 from trading_max_api.agent import service as service_module
-from trading_max_api.agent.runtime import build_assistant_agent, run_settings
+from trading_max_api.agent.runtime import INSTRUCTIONS, build_assistant_agent, run_settings
 from trading_max_api.agent.service import AssistantService, BoundModel
 from trading_max_api.agent.store import SqliteConversationStore
 from trading_max_api.llm_routing import DEFAULT_ROUTE, PROVIDER_REGISTRY
@@ -185,6 +185,8 @@ def _normalize_persisted_sqlite(snapshot: dict[str, list[dict[str, Any]]]) -> di
         entry["id"] = norm_id("entry", entry["id"])
         entry["parent_id"] = norm_id("entry", entry["parent_id"])
         message = entry["message"]
+        if message.get("instructions") is not None:
+            message["instructions"] = "<instructions>"
         if message.get("run_id") is not None:
             message["run_id"] = norm_id("run", message["run_id"])
         if message.get("timestamp") is not None:
@@ -686,6 +688,36 @@ def test_2_68_persisted_rich_parts_history_stays_readable(tmp_path):
     assert ui["messages"] == fixture["ui_messages"]
 
 
+def _normalize_wire_instructions(
+    body: dict[str, Any], *, expected_prompt: str | None = None
+) -> None:
+    local_time = "The user's local time is 2026-11-20 12:00 (Europe/London)."
+    if isinstance(body.get("instructions"), str):
+        if expected_prompt is not None:
+            assert body["instructions"] == f"{expected_prompt}\n\n{local_time}"
+        body["instructions"] = "<instructions>"
+    elif isinstance(body.get("system"), list) and body["system"]:
+        if expected_prompt is not None:
+            assert body["system"][0]["text"] == expected_prompt
+            assert body["system"][1]["text"] == local_time
+        body["system"][0]["text"] = "<instructions>"
+    elif isinstance(body.get("systemInstruction"), dict):
+        parts = body["systemInstruction"].get("parts", [])
+        if expected_prompt is not None:
+            assert parts[0]["text"] == expected_prompt
+            assert parts[1]["text"] == local_time
+        parts[0]["text"] = "<instructions>"
+    elif (
+        isinstance(body.get("messages"), list)
+        and body["messages"]
+        and body["messages"][0].get("role") == "system"
+    ):
+        if expected_prompt is not None:
+            assert body["messages"][0]["content"] == expected_prompt
+            assert body["messages"][1]["content"] == local_time
+        body["messages"][0]["content"] = "<instructions>"
+
+
 @pytest.mark.parametrize("case", _REQUESTS_FIXTURE["cases"], ids=lambda row: row["id"])
 def test_provider_request_payloads_match_2_68_baseline(monkeypatch, case):
     remaining = list(case["streams"])
@@ -750,6 +782,8 @@ def test_provider_request_payloads_match_2_68_baseline(monkeypatch, case):
             assert actual_copy["body"].pop("max_tokens") == expected_copy["body"].pop(
                 "max_completion_tokens"
             )
+        _normalize_wire_instructions(actual_copy["body"], expected_prompt=INSTRUCTIONS)
+        _normalize_wire_instructions(expected_copy["body"])
         assert actual_copy == expected_copy
 
 
@@ -929,8 +963,17 @@ def test_sse_approval_stop_and_timeout_match_2_68_baseline(tmp_path, monkeypatch
         )
     chunks5 = _parse_sse(res5.text)
     exp5 = _SSE_FIXTURE["cases"]["timeout"]
-    assert [c["type"] for c in chunks5] == exp5["chunk_types"]
-    assert _normalize_sse(chunks5) == exp5["normalized_chunks"]
+    expected_types = [
+        "error" if chunk_type == "abort" else chunk_type for chunk_type in exp5["chunk_types"]
+    ]
+    expected_chunks = [
+        {"type": "error", "errorText": "assistant_timeout"}
+        if chunk.get("type") == "abort"
+        else chunk
+        for chunk in exp5["normalized_chunks"]
+    ]
+    assert [c["type"] for c in chunks5] == expected_types
+    assert _normalize_sse(chunks5) == expected_chunks
     assert (len(TestClient(app5).get("/v1/assistant/conversations").json()) == 1) is exp5["saved"]
     assert any(getattr(rec, "status", None) == "timed_out" for rec in caplog.records)
 

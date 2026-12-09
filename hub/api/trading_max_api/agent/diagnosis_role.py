@@ -212,9 +212,10 @@ DIAGNOSIS = PageRole(
     "health",
     frozenset({"update_issue"}),
     DiagnosisContext,
-    "Select every section once. A possible cause is an inference, never a diagnosis of an order or a promise about the next update.",
+    "",
     diagnosis_facts,
     tier="quick",
     record_anchor=diagnosis_anchor,
     tool_bindings=bind_selection("update_issue"),
+    deterministic=True,
 )

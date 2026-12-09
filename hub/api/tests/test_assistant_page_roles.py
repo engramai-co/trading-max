@@ -165,7 +165,7 @@ def test_verified_selections_are_cached_in_both_languages(
     if name == "exposure":
         assert "No comparable weight" in result.reading.lines[1].en
     assert asyncio.run(run()) == [result]
-    assert len(calls) == 1
+    assert len(calls) == (0 if name == "diagnosis" else 1)
 
 
 def test_sector_version_scope_and_map_freshness(tmp_path):
@@ -406,10 +406,10 @@ def test_failed_refresh_is_diagnosed_from_its_terminal_record(tmp_path, with_pub
         page_sources=replace(inputs(), job=lambda job_id: job),
     )
 
-    async def bind(_tier):
-        return BoundModel(TestModel(custom_output_args={"indices": [0, 1]}), {})
+    async def forbid_bind(_tier):
+        raise AssertionError("diagnosis must not bind or call a model")
 
-    service.assistant.bind_model = bind
+    service.assistant.bind_model = forbid_bind
     role = role_registry()["diagnosis"]
     context = role.context_schema(issue="job", job="example")
 
@@ -426,6 +426,124 @@ def test_failed_refresh_is_diagnosed_from_its_terminal_record(tmp_path, with_pub
     assert "基本面" in event.reading.model_dump_json()
     assert "2 attempts" in event.reading.model_dump_json()
     assert event.reading.version != deps.snapshot_id
+
+
+def test_diagnosis_role_is_deterministic_without_model_or_provider(tmp_path):
+    from datetime import timedelta
+
+    service, deps, _, _ = sample(tmp_path)
+
+    async def forbid_bind(_tier):
+        raise AssertionError("diagnosis must not call a model")
+
+    async def unconfigured():
+        return {"ready": False, "quick_ready": False, "code": "provider_not_configured"}
+
+    service.assistant.bind_model = forbid_bind
+    service.assistant.check_ready = unconfigured
+    role = role_registry()["diagnosis"]
+    assert role.deterministic is True
+
+    job_deps = replace(deps, page_sources=inputs())
+    job_context = role.context_schema(issue="job", job="example")
+    job_events = asyncio.run(_collect_events(service, role, job_context, job_deps))
+    assert job_events[0].type == "reading"
+    assert job_events[-1].type == "result"
+    job_lines = job_events[-1].reading.lines
+    assert [row.section for row in job_lines] == ["status", "stages", "broker", "cause"]
+    assert "Possible explanations" in job_lines[-1].en
+    assert "通常是挂单" in job_lines[-1].zh
+    assert job_lines[-1].evidence.source == "inference"
+    assert "PRIVATE-MESSAGE" not in job_events[-1].model_dump_json()
+    assert asyncio.run(_collect_events(service, role, job_context, job_deps)) == [job_events[-1]]
+
+    stale_deps = replace(deps, captured_at=deps.manifest.created_at + timedelta(days=2))
+    stale_context = role.context_schema(issue="stale")
+    stale_events = asyncio.run(_collect_events(service, role, stale_context, stale_deps))
+    assert stale_events[0].type == "reading"
+    assert stale_events[-1].type == "result"
+    stale_lines = stale_events[-1].reading.lines
+    assert [row.section for row in stale_lines] == ["publication", "effect"]
+    assert "last complete snapshot" in stale_lines[0].en
+    assert "最近一次完整快照" in stale_lines[0].zh
+
+
+async def _collect_events(service, role, context, deps):
+    return [event async for event in service.events(role, context, deps)]
+
+
+@pytest.mark.parametrize(
+    "status_code",
+    ["assistant_disabled", "assistant_consent_required", "assistant_unavailable"],
+)
+def test_diagnosis_keeps_enablement_and_consent_checks_on_miss_and_cache_hit(tmp_path, status_code):
+    from datetime import timedelta
+
+    from fastapi.testclient import TestClient
+    from trading_max_api.app import create_app
+    from trading_max_api.config import Settings
+    from trading_max_api.credentials import InMemoryCredentialStore
+
+    service, deps, _, _ = sample(tmp_path)
+    role = role_registry()["diagnosis"]
+    stale_deps = replace(deps, captured_at=deps.manifest.created_at + timedelta(days=2))
+    stale_context = role.context_schema(issue="stale")
+    enabled = [False]
+
+    async def check_status():
+        if enabled[0]:
+            return {"ready": True, "quick_ready": True, "code": None}
+        return {"ready": False, "quick_ready": False, "code": status_code}
+
+    async def forbid_bind(_tier):
+        raise AssertionError("diagnosis must not call a model")
+
+    service.assistant.bind_model = forbid_bind
+    service.assistant.check_ready = check_status
+
+    missed = asyncio.run(_collect_events(service, role, stale_context, stale_deps))
+    assert [(e.type, e.code) for e in missed] == [("error", status_code)]
+    assert service.cached(role, stale_context, stale_deps.snapshot_id) is None
+
+    cached_miss = asyncio.run(_collect_events_cached(service, role, stale_context, stale_deps))
+    assert [(e.type, e.code) for e in cached_miss] == [("error", status_code)]
+
+    enabled[0] = True
+    generated = asyncio.run(_collect_events(service, role, stale_context, stale_deps))
+    assert generated[-1].type == "result"
+    assert service.cached(role, stale_context, stale_deps.snapshot_id) is not None
+
+    enabled[0] = False
+    for cached_only in (False, True):
+        blocked = asyncio.run(
+            _collect_events_cached(
+                service, role, stale_context, stale_deps, cached_only=cached_only
+            )
+        )
+        assert [(e.type, e.code) for e in blocked] == [("error", status_code)]
+
+    if status_code == "assistant_disabled":
+        app = create_app(
+            Settings(data_root=tmp_path / "wired", api_token="synthetic"),
+            credential_store=InMemoryCredentialStore(),
+        )
+        try:
+            with TestClient(app) as client:
+                resp = client.post(
+                    "/v1/assistant/roles/diagnosis/reading",
+                    headers={"Authorization": "Bearer synthetic"},
+                    json={"context": {"issue": "stale"}},
+                )
+                assert resp.status_code == 200
+                assert [json.loads(line) for line in resp.text.splitlines()] == [
+                    {"type": "error", "code": "assistant_disabled"}
+                ]
+        finally:
+            app.state.jobs.close()
+
+
+async def _collect_events_cached(service, role, context, deps, *, cached_only=True):
+    return [event async for event in service.events(role, context, deps, cached_only=cached_only)]
 
 
 @pytest.mark.parametrize(
@@ -737,7 +855,7 @@ def test_first_failed_refresh_reading_survives_publication_and_filters_private_j
         assert first["type"] == "result" and "snapshotId" not in first["reading"]
         assert "Fundamentals" in str(first) and "PRIVATE" not in str(first)
         publication(ArtifactStore(tmp_path))
-        assert diagnose(failed.job_id) == first and len(attempts) == 1
+        assert diagnose(failed.job_id) == first and len(attempts) == 0
         private = queue.enqueue("research", trigger="system")
         assert diagnose(private.job_id)["type"] == "empty"
     finally:
