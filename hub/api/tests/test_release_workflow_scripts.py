@@ -510,13 +510,29 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
 
     core_job = jobs["backend-tests-core"]
     assert core_job["name"] == "Backend tests (core)"
-    core_text = "\n".join(step.get("run", "") for step in core_job["steps"])
-    assert "tools/run_ci_pytest.py" in core_text
-    assert "--durations=25" in core_text
-    assert "hub/api/tests" in core_text
-    assert "--ignore=hub/api/tests/test_assistant_chat_eval_gate.py" in core_text
-    assert "--ignore=hub/api/tests/test_local_upgrade.py" in core_text
-    assert " -n " not in f" {core_text} "
+    core_steps = {step.get("name"): step for step in core_job["steps"]}
+    core_suite_step = core_steps["Core API test suite"]
+    maxai_suite_step = core_steps["MaxAI integration test suite"]
+    assert core_suite_step.get("continue-on-error") is not True
+    assert maxai_suite_step.get("continue-on-error") is not True
+
+    core_suite_run = core_suite_step.get("run", "")
+    assert "tools/run_ci_pytest.py" in core_suite_run
+    assert '--label "Backend tests (core)"' in core_suite_run
+    assert "--durations=25" in core_suite_run
+    assert "-- hub/api/tests" in core_suite_run
+    assert "--ignore=hub/api/tests/maxai_it" in core_suite_run
+    assert "--ignore=hub/api/tests/test_assistant_chat_eval_gate.py" in core_suite_run
+    assert "--ignore=hub/api/tests/test_local_upgrade.py" in core_suite_run
+    assert " -n " not in f" {core_suite_run} "
+
+    maxai_suite_run = maxai_suite_step.get("run", "")
+    assert "tools/run_ci_pytest.py" in maxai_suite_run
+    assert '--label "Backend tests (MaxAI integration)"' in maxai_suite_run
+    assert "--durations=0" in maxai_suite_run
+    assert "-- hub/api/tests/maxai_it" in maxai_suite_run
+    assert "--ignore=" not in maxai_suite_run
+    assert " -n " not in f" {maxai_suite_run} "
 
     eval_job = jobs["backend-tests-eval"]
     assert eval_job["name"] == "Backend tests (eval)"
