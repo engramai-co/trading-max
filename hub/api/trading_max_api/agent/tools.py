@@ -31,7 +31,7 @@ from trading_max.portfolio_math import (
 from trading_max.portfolio_math import (
     NavPoint as WireNavPoint,
 )
-from trading_max.research.assistant_projection import load_slice
+from trading_max.research.assistant_projection import has_ticker_slice, load_slice
 from trading_max.research.valuation_evidence import (
     EvidenceBinding,
     EvidenceLimitError,
@@ -2247,8 +2247,9 @@ def read_valuation_evidence(ctx: Context, args: ValuationArgs) -> Json:
     if ctx.deps.listing_error:
         return read.missing(ctx.deps.listing_error)
     try:
+        light = ctx.deps.tool_profile != "legacy" and has_ticker_slice(manifest, args.ticker)
         pinned = (
-            ctx.deps.selected_listing(args.ticker, light=True) if ctx.deps.pin_listing else None
+            ctx.deps.selected_listing(args.ticker, light=light) if ctx.deps.pin_listing else None
         )
     except (ArtifactIntegrityError, SnapshotIntegrityError):
         return read.integrity("artifact_integrity_error")

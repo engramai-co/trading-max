@@ -71,6 +71,11 @@ def ticker_slice_key(ticker: str) -> str | None:
     return f"{_SLICE_PREFIX}tickers/{symbol}.json"
 
 
+def has_ticker_slice(manifest: Any, ticker: str) -> bool:
+    key = ticker_slice_key(ticker)
+    return manifest is not None and any(item.key == key for item in manifest.artifacts)
+
+
 def public_valuation_row(row: Mapping[str, Any]) -> Json:
     stored = row.get("assumptions") or {}
     assumptions = {field: stored.get(field) for field in _PUBLIC_VALUATION_ASSUMPTION_KEYS}

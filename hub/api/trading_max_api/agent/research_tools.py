@@ -10,7 +10,7 @@ from pydantic import StringConstraints, model_validator
 from trading_max.infrastructure import ArtifactIntegrityError, SnapshotIntegrityError
 from trading_max.reference.msci_world_sectors import WORLD_INDUSTRY_INDICES
 from trading_max.reference.taxonomy import classification_for_profile
-from trading_max.research.assistant_projection import load_slice
+from trading_max.research.assistant_projection import has_ticker_slice, load_slice
 from trading_max.research.earnings_changes import consensus_estimates
 from trading_max.research.held_funds import FUND_PRICES_KEY
 
@@ -346,7 +346,10 @@ def research_earnings(ctx: Context, args: SecurityArgs) -> dict:
     """Read the latest reported earnings and consensus EPS or sales for dated fiscal periods."""
     read = _Read(ctx.deps, "research_earnings", args, "public_research")
     try:
-        pinned = ctx.deps.selected_listing(args.ticker, light=True)
+        light = ctx.deps.tool_profile != "legacy" and has_ticker_slice(
+            ctx.deps.manifest, args.ticker
+        )
+        pinned = ctx.deps.selected_listing(args.ticker, light=light)
         if pinned.venue().conflict:
             return read.missing("listing_calendar_unavailable")
         ticker = pinned.ticker
