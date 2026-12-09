@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.34] - 2026-12-09
+
+### Changed
+
+- Reading a large JSON snapshot artifact no longer re-encodes and re-hashes it every time. The digest is verified on the first read of each physical file revision in a process and again whenever the file changes, which cuts repeat reads of the largest research snapshots by about two thirds. Chunked artifacts are still verified on every read.
+
 ## [1.97.33] - 2026-12-09
 
 ### Fixed
