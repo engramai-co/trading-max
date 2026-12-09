@@ -97,6 +97,24 @@ codebase-wide modernization.
   seeded preview. Match the browser, viewport, locale and appearance before
   interpreting pixel differences.
 
+## Scope and review
+
+Review must not grow a change. In December 2026 a diagnostic step (MX-5a)
+went from 4,800 to 8,200 lines over two review rounds, mostly defensive code
+for a run log nobody had asked for; a 440-line rewrite answered the same
+question. AUD-3.9 showed the same pattern.
+
+- Size the change to the question it answers. Name the smallest deliverable
+  in the task. A diagnostic ships a diagnostic, not infrastructure.
+- Calibrate findings to this product: a single-user, self-hosted Hub. Data
+  loss, leaks, changed results, added request latency and broken recovery
+  block a merge. Edge cases that need several failures at once, or that a
+  reload fixes, are follow-ups.
+- Answer a finding by narrowing or deleting before adding a guard. Out-of-scope
+  findings go to the TODO, not into the change.
+- If a review round makes the diff larger rather than smaller, stop, cut the
+  scope and restart from `main` with a smaller design.
+
 ## Web release pitfalls
 
 - CI does not run Playwright. Run the end-to-end suite before a release pull
