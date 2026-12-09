@@ -450,7 +450,7 @@ def _assert_paired_outbound_tools(messages: list[Any]) -> dict[str, ToolReturnPa
 
 def test_layer1_ten_turn_history_trims_earlier_tools_and_preserves_sqlite(tmp_path: Path) -> None:
     async def scenario() -> None:
-        script = ScriptedModel()
+        script = ScriptedModel(context_window=128_000)
         for turn in range(1, 11):
             expected_canary = f"SYNTH_TOOL_RAW_CANARY_{turn:02d}"
             if turn == 3:

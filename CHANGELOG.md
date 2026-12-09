@@ -4,6 +4,24 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.41] - 2026-12-09
+
+### Changed
+
+- Snapshots no longer publish the combined MaxAI event slice added in 1.97.38. Measured on real data it was larger than the files it replaced and made the event tools slower, so event and news reads go back to the previous path. The per-security research slices stay.
+
+## [1.97.40] - 2026-12-09
+
+### Added
+
+- A MaxAI chat can choose its model. The assistant status lists "Default (follow settings)" plus every connected model at the destination you have consented to, and a chat request may name one with `routeId` and an optional reasoning level; anything else is refused with 422 before a model request is sent. Each answer records the provider, model and reasoning it actually used, and retries and continuations keep that model. The quick and complex tiers in Settings now govern background work only. Switching to another provider's destination waits for a consent design.
+
+## [1.97.39] - 2026-12-09
+
+### Changed
+
+- Long MaxAI conversations no longer fail when the history outgrows the model's context. When a request nears the model's context window or the per-turn token budget, turns older than the last two are folded into one short summary of the earlier questions, their account and snapshot, and citations of the evidence already read. The summary is built by the Hub without an extra model call and only changes what is sent to the model; stored conversations are unchanged.
+
 ## [1.97.38] - 2026-12-09
 
 ### Changed

@@ -12,7 +12,7 @@ from exchange_calendars.errors import CalendarError
 from pydantic import AfterValidator, Field, StringConstraints, model_validator
 from trading_max.infrastructure.artifacts import ArtifactIntegrityError
 from trading_max.infrastructure.snapshots import SnapshotIntegrityError
-from trading_max.research.assistant_projection import canonical_article_references, load_slice
+from trading_max.research.assistant_projection import canonical_article_references
 from trading_max.research.calendar import market_calendar
 from trading_max.research.calendars.events import window_bounds
 from trading_max.research.calendars.refresh import MACRO_KEY
@@ -1034,32 +1034,6 @@ def _headline_stories_with_refs(articles: list[dict], references: dict[str, str]
     return list(headlines.values())
 
 
-def _slice_event_datasets(
-    events_slice: dict | None, deps: Any, symbols: set[str], args: Any, *, upcoming: bool
-) -> tuple[dict | None, dict[str, PinnedListing]]:
-    pinned_listings: dict[str, PinnedListing] = {}
-    if events_slice is None:
-        return None, pinned_listings
-    covered = set(events_slice["covered"])
-    datasets = events_slice["datasets"]
-    candidates = set(symbols)
-    if upcoming and args.scope == "household" and not args.ticker:
-        sliced_news = datasets.get(NEWS_KEY) or {}
-        candidates.update(sliced_news.get("research_symbols", sliced_news.get("securities", ())))
-    for requested in sorted(candidates):
-        if deps.pin_listing:
-            pinned = deps.selected_listing(requested, light=True)
-            pinned_listings[requested] = pinned
-            required = {pinned.symbol}
-            if pinned.ticker in (*pinned.aliases, pinned.requested):
-                required.add(pinned.ticker)
-            if not required <= covered:
-                return None, pinned_listings
-        elif requested not in covered:
-            return None, pinned_listings
-    return datasets, pinned_listings
-
-
 @staged("event_index")
 def _build_event_index(
     deps,
@@ -1092,27 +1066,16 @@ def _build_event_index(
             symbols.update(_listing(r) for r in positions)
         if "C" in codes:
             issues.append("cfd_open_positions_not_published")
-    events_slice = load_slice(read.deps.store, read.deps.manifest)
-    sliced, pinned_listings = _slice_event_datasets(
-        events_slice, deps, symbols, args, upcoming=upcoming
-    )
-
-    def read_indexed_dataset(dataset_key: str) -> tuple[dict | None, Any]:
-        if sliced is not None:
-            payload = sliced.get(dataset_key)
-            return payload, _indexed(payload)
-        return _cached_indexed(read, dataset_key, cache)
-
     data: dict[str, Any] = {}
     for key in [ANALYST, EARNINGS, FUNDAMENTALS, *([] if upcoming else [FINANCIALS])]:
-        raw, indexed = read_indexed_dataset(key)
+        raw, indexed = _cached_indexed(read, key, cache)
         keys.append(key)
         if raw is None:
             issues.append(key.split("/")[-1].removesuffix(".json") + "_unavailable")
         data[key] = indexed
-    raw_news = sliced.get(NEWS_KEY) if sliced is not None else read.read(NEWS_KEY)
+    raw_news = read.read(NEWS_KEY)
     keys.append(NEWS_KEY)
-    diagnostics = sliced.get(NEWS_STATUS_KEY) if sliced is not None else read.read(NEWS_STATUS_KEY)
+    diagnostics = read.read(NEWS_STATUS_KEY)
     if diagnostics:
         keys.append(NEWS_STATUS_KEY)
     news_rows = (raw_news or {}).get("securities", {})
@@ -1127,8 +1090,8 @@ def _build_event_index(
         if raw_news is None:
             issues.append("research_universe_unavailable")
     if deps.pin_listing is None and symbols:
-        _, technical = read_indexed_dataset(TECHNICAL)
-        _, funds = read_indexed_dataset(FUND_PRICES)
+        _, technical = _cached_indexed(read, TECHNICAL, cache)
+        _, funds = _cached_indexed(read, FUND_PRICES, cache)
     else:
         technical = _IndexedRows([], {})
         funds = _IndexedRows([], {})
@@ -1139,7 +1102,7 @@ def _build_event_index(
     trade_args = args
     for requested in sorted(symbols):
         if deps.pin_listing:
-            pinned = pinned_listings.get(requested) or deps.selected_listing(requested, light=True)
+            pinned = deps.selected_listing(requested, light=True)
         else:
             pinned = PinnedListing(requested, requested, requested, ()).with_event_claims(
                 technical.get(requested),
@@ -1250,9 +1213,7 @@ def _build_event_index(
         )
     articles = [row for row in entries if row["kind"] == "news"]
     if articles:
-        if sliced is not None and events_slice is not None:
-            references = events_slice["article_references"]
-        elif cache is not None and cache.enabled and deps.snapshot_id:
+        if cache is not None and cache.enabled and deps.snapshot_id:
             ref_deps = tuple(
                 ("json", deps.snapshot_id, k)
                 for k in (NEWS_KEY, FINANCIALS)

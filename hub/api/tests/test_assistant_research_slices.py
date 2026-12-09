@@ -19,14 +19,13 @@ from trading_max.infrastructure import (
     SnapshotStore,
 )
 from trading_max.research.assistant_projection import (
-    EVENTS_SLICE_KEY,
     SLICE_INDEX_KEY,
     ticker_slice_key,
 )
 from trading_max.research.held_funds import BROKER_SNAPSHOT_KEY, FUND_PRICES_KEY
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
 from trading_max.research.valuation_evidence import EvidenceBinding, Metric
-from trading_max_api.agent import events, research_tools, tools
+from trading_max_api.agent import research_tools, tools
 from trading_max_api.agent.deps import AssistantDepsFactory
 from trading_max_api.alert_monitor import LiveAlertStore
 from trading_max_api.artifacts import ArtifactStore
@@ -574,49 +573,11 @@ def test_sliced_and_whole_artifact_paths_match_for_all_affected_tools(
             assert sliced_val["status"] in {"ok", "partial"}
             assert "synthetic-never-expose" not in json.dumps(sliced_val)
 
-        news_args = events.EventArgs(
-            scope="household", ticker=ticker, start="2026-02-01", end="2026-02-28"
-        )
-        sliced_news = events.news_and_events(sliced_ctx, news_args)
-        unsliced_news = events.news_and_events(unsliced_ctx, news_args)
-        assert sliced_news == unsliced_news
-        assert sliced_news["status"] in {"ok", "partial"}
-        if ticker == "HELD":
-            assert "a-other-canonical" in json.dumps(sliced_news)
-
-        upcoming_args = events.EventArgs(
-            scope="household", ticker=ticker, start="2026-02-12", end="2026-03-01"
-        )
-        sliced_upcoming = events.upcoming_events(sliced_ctx, upcoming_args)
-        unsliced_upcoming = events.upcoming_events(unsliced_ctx, upcoming_args)
-        assert sliced_upcoming == unsliced_upcoming
-        assert sliced_upcoming["status"] in {"ok", "partial"}
-
         if ticker in {"HELD", "WATCH"}:
             assert ticker_slice_key(ticker) in read_log
-            assert EVENTS_SLICE_KEY in read_log
             assert not (set(read_log) & LARGE_SOURCE_KEYS)
         else:
             assert set(read_log) & LARGE_SOURCE_KEYS
-
-    for scope in ("broker_total", "household"):
-        read_log.clear()
-        sliced_ctx = _ctx(sliced_factory.for_run("overview"))
-        unsliced_ctx = _ctx(unsliced_factory.for_run("overview"))
-
-        news_args = events.EventArgs(scope=scope, start="2026-02-01", end="2026-02-28")
-        sliced_news = events.news_and_events(sliced_ctx, news_args)
-        unsliced_news = events.news_and_events(unsliced_ctx, news_args)
-        assert sliced_news == unsliced_news
-        assert sliced_news["status"] in {"ok", "partial"}
-
-        upcoming_args = events.EventArgs(scope=scope, start="2026-02-12", end="2026-03-01")
-        sliced_upcoming = events.upcoming_events(sliced_ctx, upcoming_args)
-        unsliced_upcoming = events.upcoming_events(unsliced_ctx, upcoming_args)
-        assert sliced_upcoming == unsliced_upcoming
-        assert sliced_upcoming["status"] in {"ok", "partial"}
-        assert EVENTS_SLICE_KEY in read_log
-        assert not (set(read_log) & LARGE_SOURCE_KEYS)
 
 
 def test_corrupted_slices_return_artifact_integrity_error(tmp_path: Path) -> None:
@@ -646,27 +607,6 @@ def test_corrupted_slices_return_artifact_integrity_error(tmp_path: Path) -> Non
         tools.read_valuation_evidence(ctx, tools.ValuationArgs(ticker="HELD", listing="US:HELD"))
     )
 
-    events_corrupt = tmp_path / "events-corrupt"
-    shutil.copytree(base_root, events_corrupt)
-    store, factory = _open_deps_factory(events_corrupt)
-    events_ref = next(
-        ref for ref in store.latest_manifest().artifacts if ref.key == EVENTS_SLICE_KEY
-    )
-    store.immutable_artifacts.path_for(events_ref.sha256).write_text(
-        "{corrupt-events-slice", encoding="utf-8"
-    )
-    ctx = _ctx(factory.for_run("overview"))
-    _assert_integrity_error(
-        events.news_and_events(
-            ctx, events.EventArgs(scope="broker_total", start="2026-02-01", end="2026-02-28")
-        )
-    )
-    _assert_integrity_error(
-        events.upcoming_events(
-            ctx, events.EventArgs(scope="household", start="2026-02-12", end="2026-03-01")
-        )
-    )
-
     index_corrupt = tmp_path / "index-corrupt"
     shutil.copytree(base_root, index_corrupt)
     store, factory = _open_deps_factory(index_corrupt)
@@ -683,11 +623,6 @@ def test_corrupted_slices_return_artifact_integrity_error(tmp_path: Path) -> Non
     )
     _assert_integrity_error(
         tools.read_valuation_evidence(ctx, tools.ValuationArgs(ticker="HELD", listing="US:HELD"))
-    )
-    _assert_integrity_error(
-        events.news_and_events(
-            ctx, events.EventArgs(scope="broker_total", start="2026-02-01", end="2026-02-28")
-        )
     )
 
 
@@ -725,16 +660,6 @@ def test_index_source_mismatch_returns_artifact_integrity_error(tmp_path: Path) 
     _assert_integrity_error(
         tools.read_valuation_evidence(ctx, tools.ValuationArgs(ticker="HELD", listing="US:HELD"))
     )
-    _assert_integrity_error(
-        events.news_and_events(
-            ctx, events.EventArgs(scope="broker_total", start="2026-02-01", end="2026-02-28")
-        )
-    )
-    _assert_integrity_error(
-        events.upcoming_events(
-            ctx, events.EventArgs(scope="household", start="2026-02-12", end="2026-03-01")
-        )
-    )
 
 
 def test_legacy_snapshot_without_slices_uses_original_read_path(tmp_path: Path) -> None:
@@ -760,12 +685,6 @@ def test_legacy_snapshot_without_slices_uses_original_read_path(tmp_path: Path) 
     )
     assert tools.read_valuation_evidence(
         ctx, tools.ValuationArgs(ticker="HELD", listing="US:HELD")
-    )["status"] in {"ok", "partial"}
-    assert events.news_and_events(
-        ctx, events.EventArgs(scope="broker_total", start="2026-02-01", end="2026-02-28")
-    )["status"] in {"ok", "partial"}
-    assert events.upcoming_events(
-        ctx, events.EventArgs(scope="household", start="2026-02-12", end="2026-03-01")
     )["status"] in {"ok", "partial"}
 
 
@@ -856,41 +775,3 @@ def test_valuation_draft_evidence_preparation_ignores_corrupted_slice(tmp_path: 
     _assert_integrity_error(
         tools.read_valuation_evidence(ctx, tools.ValuationArgs(ticker="HELD", listing="US:HELD"))
     )
-
-
-def test_event_index_reuses_resolved_listings_within_single_call(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "event-listing-reuse"
-    _build_synthetic_workspace(root)
-    _, factory = _open_deps_factory(root)
-
-    deps = factory.for_run("overview")
-    calls: list[str] = []
-    original_selected_listing = type(deps).selected_listing
-
-    def spy_selected_listing(self, ticker: str, *, light: bool = False):
-        calls.append(ticker)
-        return original_selected_listing(self, ticker, light=light)
-
-    monkeypatch.setattr(type(deps), "selected_listing", spy_selected_listing)
-    upcoming = events.upcoming_events(
-        _ctx(deps), events.EventArgs(scope="household", start="2026-02-12", end="2026-03-01")
-    )
-    assert upcoming["status"] in {"ok", "partial"}
-    assert sorted(calls) == ["HELD", "WATCH"]
-
-    calls.clear()
-    broker_news = events.news_and_events(
-        _ctx(deps), events.EventArgs(scope="broker_total", start="2026-02-01", end="2026-02-28")
-    )
-    assert broker_news["status"] in {"ok", "partial"}
-    assert calls == ["HELD"]
-
-    calls.clear()
-    uncovered = events.upcoming_events(
-        _ctx(deps),
-        events.EventArgs(scope="household", ticker="OTHER", start="2026-02-12", end="2026-03-01"),
-    )
-    assert uncovered["status"] in {"ok", "partial"}
-    assert calls == ["OTHER"]

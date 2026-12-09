@@ -163,3 +163,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0119](0119-maxai-interface-switch.md) | MaxAI interface switch, hidden by default | Accepted |
 | [ADR-0120](0120-artifact-digest-verification-per-file-stamp.md) | Verify JSON artifact digests once per file stamp per store | Accepted |
 | [ADR-0121](0121-assistant-research-slices.md) | Publish source-bound assistant research slices for held and watchlist securities | Accepted |
+| [ADR-0122](0122-maxai-token-triggered-context-compaction.md) | Token-triggered outbound context compaction for MaxAI | Accepted |

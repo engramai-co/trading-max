@@ -14,6 +14,8 @@ from trading_max.llm import ModelConnection
 from trading_max.llm import build_model as real_build_model
 from trading_max_api import app as app_module
 from trading_max_api.agent import tools as agent_tools
+from trading_max_api.credentials import secret_fingerprint
+from trading_max_api.models import AssistantPreferencesUpdate
 
 from tools.assistant_eval_fixture import PUBLISHED_AT
 from tools.assistant_fixture import publication
@@ -702,7 +704,10 @@ def test_layer2_ten_turn_tool_history_bounds_outbound_payload_growth(tmp_path: P
             responses.append(StubDynamicResponse(answer_turn))
 
         stub = LocalOpenAIStub(responses)
-        async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
+        async with (
+            stub,
+            MaxAIHarness(tmp_path, local_stub=stub, model_context_window=128_000) as harness,
+        ):
             snapshots = _publish_large_canary_snapshots(harness, 10)
             for turn_no, snapshot_id in enumerate(snapshots, start=1):
                 turn = await harness.chat(
@@ -751,5 +756,223 @@ def test_layer2_ten_turn_tool_history_bounds_outbound_payload_growth(tmp_path: P
                 ]
                 assert len(matched) == 1
                 assert f"SYNTH_L2_CANARY_{turn_no:02d}" in json.dumps(matched[0]["output"])
+
+    asyncio.run(scenario())
+
+
+def test_layer2_dual_stubs_consent_and_same_destination_switching(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        stub_a = LocalOpenAIStub(
+            [
+                StubToolCallsStream(
+                    calls=(
+                        StubToolCall(
+                            "portfolio_overview",
+                            {},
+                            tool_call_id="call_a_overview",
+                        ),
+                    ),
+                    model="actual-build-b",
+                ),
+                StubTextStream(
+                    chunks=("Reply from deepseek-r1 after tool.",),
+                    model="actual-build-b",
+                    reasoning_content="REASONING_FROM_DEEPSEEK_R1",
+                ),
+                StubTextStream(chunks=("Follow-up on deepseek-r1.",), model="actual-build-b"),
+                StubTextStream(chunks=("Reply from qwen3:8b.",), model="actual-build-a"),
+                StubTextStream(chunks=("Retry from qwen3:8b.",), model="actual-build-a"),
+                StubTextStream(chunks=("Default first.",), model="deepseek-r1:14b"),
+                StubTextStream(chunks=("Default retried.",), model="deepseek-r1:14b"),
+            ]
+        )
+        stub_b = LocalOpenAIStub([])
+        async with stub_a, stub_b, MaxAIHarness(tmp_path, local_stub=stub_a) as harness:
+            repo = harness.app.state.settings_repository
+            for local_model in ("qwen3:8b", "deepseek-r1:8b"):
+                repo.save_integration(
+                    provider="ollama",
+                    profile=None,
+                    enabled=True,
+                    model=local_model,
+                    base_url=stub_a.base_url,
+                    credential_fingerprint=None,
+                    test_status="succeeded",
+                )
+            repo.save_assistant_preferences(
+                AssistantPreferencesUpdate(
+                    enabled=True,
+                    visible=True,
+                    route="ollama/qwen3:8b",
+                    complex_route="ollama/qwen3:8b",
+                    reasoning="low",
+                    accepted_consent_revision=2,
+                    expected_consent_destination=stub_a.base_url,
+                )
+            )
+            harness.credentials.put("lmstudio:default", SYNTHETIC_PROVIDER_KEY)
+            repo.save_integration(
+                provider="lmstudio",
+                profile=None,
+                enabled=True,
+                model="model-b",
+                base_url=stub_b.base_url,
+                credential_fingerprint=secret_fingerprint(SYNTHETIC_PROVIDER_KEY),
+                test_status="succeeded",
+            )
+            status = (await harness.status()).json()
+            assert status["models"][0] == {
+                "routeId": "default",
+                "label": "Default (follow settings)",
+                "provider": "ollama",
+                "model": "qwen3:8b",
+            }
+            assert {item["routeId"] for item in status["models"][1:]} == {
+                "ollama/qwen3:8b",
+                "ollama/deepseek-r1:8b",
+            }
+            rejected_b = await harness.chat(
+                "l2-unconsented-b",
+                "Try unconsented provider B.",
+                message_id="u1",
+                route_id="lmstudio/model-b",
+            )
+            assert rejected_b.status_code == 422
+            assert rejected_b.json()["detail"]["code"] == "assistant_consent_required"
+            assert len(stub_b.requests) == 0
+            assert len(stub_a.requests) == 0
+
+            turn1 = await harness.chat(
+                "l2-same-dest",
+                "Check portfolio overview on deepseek-r1.",
+                message_id="u1",
+                route_id="ollama/deepseek-r1:8b",
+                reasoning="high",
+            )
+            assert turn1.status_code == 200
+            assert "Reply from deepseek-r1 after tool." in turn1.text()
+            assert len(stub_b.requests) == 0
+            assert len(stub_a.requests) == 2
+            assert stub_a.requests[0].json_body["model"] == "deepseek-r1:8b"
+            assert stub_a.requests[0].json_body["reasoning_effort"] == "high"
+            meta_events_1 = [
+                e["messageMetadata"] for e in turn1.events if e.get("type") == "message-metadata"
+            ]
+            assert meta_events_1 and meta_events_1[-1]["provider"] == "ollama"
+            assert meta_events_1[-1]["model"] == "actual-build-b"
+            assert meta_events_1[-1]["routeId"] == "ollama/deepseek-r1:8b"
+            assert meta_events_1[-1]["reasoning"] == "high"
+
+            repo.save_integration(
+                provider="ollama",
+                profile=None,
+                enabled=True,
+                model="deepseek-r1:14b",
+                base_url=stub_a.base_url,
+                credential_fingerprint=None,
+                test_status="succeeded",
+            )
+            repo.save_assistant_preferences(
+                AssistantPreferencesUpdate(
+                    complex_route="ollama/deepseek-r1:14b",
+                    reasoning="minimal",
+                )
+            )
+
+            turn2 = await harness.chat("l2-same-dest", "Continue on same route.", message_id="u2")
+            assert turn2.status_code == 200
+            assert "Follow-up on deepseek-r1." in turn2.text()
+            assert len(stub_a.requests) == 3
+            assert stub_a.requests[2].json_body["model"] == "deepseek-r1:8b"
+            assert stub_a.requests[2].json_body["reasoning_effort"] == "high"
+
+            turn3 = await harness.chat(
+                "l2-same-dest",
+                "Switch to qwen3:8b on same address.",
+                message_id="u3",
+                route_id="ollama/qwen3:8b",
+            )
+            assert turn3.status_code == 200
+            assert "Reply from qwen3:8b." in turn3.text()
+            assert len(stub_a.requests) == 4
+            outbound_a = stub_a.requests[3]
+            assert outbound_a.json_body["model"] == "qwen3:8b"
+            assert "Reply from deepseek-r1 after tool." in outbound_a.raw_body.decode("utf-8")
+            tool_msgs = _assert_wire_tool_pairing(outbound_a.json_body["messages"])
+            assert "call_a_overview" in tool_msgs
+
+            saved = (await harness.get_conversation("l2-same-dest")).json()["messages"]
+            assistants = [m for m in saved if m["role"] == "assistant"]
+            assert [m["metadata"]["routeId"] for m in assistants] == [
+                "ollama/deepseek-r1:8b",
+                "ollama/deepseek-r1:8b",
+                "ollama/deepseek-r1:8b",
+                "ollama/qwen3:8b",
+            ]
+            assert [m["metadata"]["model"] for m in assistants] == [
+                "actual-build-b",
+                "actual-build-b",
+                "actual-build-b",
+                "actual-build-a",
+            ]
+            assert assistants[1]["metadata"]["reasoning"] == "high"
+            assert any(
+                part.get("type") == "reasoning"
+                and "REASONING_FROM_DEEPSEEK_R1" in part.get("text", "")
+                for part in assistants[1]["parts"]
+            )
+
+            retry3 = await harness.chat(
+                "l2-same-dest",
+                "Switch to qwen3:8b on same address.",
+                message_id="u3",
+                trigger="regenerate-message",
+                target_message_id=assistants[-1]["id"],
+            )
+            assert retry3.status_code == 200
+            assert "Retry from qwen3:8b." in retry3.text()
+            assert len(stub_a.requests) == 5
+            assert stub_a.requests[4].json_body["model"] == "qwen3:8b"
+
+            def_turn = await harness.chat(
+                "l2-default-retry",
+                "Default turn with override reasoning.",
+                message_id="u1",
+                reasoning="high",
+            )
+            assert def_turn.status_code == 200
+            assert len(stub_a.requests) == 6
+            assert stub_a.requests[5].json_body["model"] == "deepseek-r1:14b"
+            assert stub_a.requests[5].json_body["reasoning_effort"] == "high"
+            def_saved = (await harness.get_conversation("l2-default-retry")).json()["messages"]
+            def_assistant = next(m for m in def_saved if m["role"] == "assistant")
+            assert def_assistant["metadata"]["routeId"] == "ollama/deepseek-r1:14b"
+            assert def_assistant["metadata"]["reasoning"] == "high"
+            repo.save_assistant_preferences(
+                AssistantPreferencesUpdate(
+                    complex_route="ollama/qwen3:8b",
+                    reasoning="low",
+                )
+            )
+            def_retry = await harness.chat(
+                "l2-default-retry",
+                "Default turn with override reasoning.",
+                message_id="u1",
+                trigger="regenerate-message",
+                target_message_id=def_assistant["id"],
+            )
+            assert def_retry.status_code == 200
+            assert len(stub_a.requests) == 7
+            assert stub_a.requests[6].json_body["model"] == "deepseek-r1:14b"
+            assert stub_a.requests[6].json_body["reasoning_effort"] == "high"
+            def_retry_saved = (await harness.get_conversation("l2-default-retry")).json()[
+                "messages"
+            ]
+            retried_assistant = next(m for m in def_retry_saved if m["role"] == "assistant")
+            assert retried_assistant["metadata"]["routeId"] == "ollama/deepseek-r1:14b"
+            assert retried_assistant["metadata"]["reasoning"] == "high"
+            assert len(stub_b.requests) == 0
 
     asyncio.run(scenario())

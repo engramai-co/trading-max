@@ -1955,9 +1955,9 @@ def run_chat_case(
             current_model: list[Model] = []
             current_settings: list[ModelSettings] = [run_settings(None)]
 
-            async def bind_model(tier: str) -> BoundModel:
-                if tier != "complex":
-                    raise RuntimeError(f"Expected complex chat tier, received {tier!r}")
+            async def bind_model(target: object) -> BoundModel:
+                if target != "complex" and getattr(target, "route_id", "") is not None:
+                    raise RuntimeError(f"Expected default complex chat route, received {target!r}")
                 return BoundModel(current_model[0], current_settings[0])
 
             base_toolset = build_assistant_toolset()

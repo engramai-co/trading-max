@@ -7,10 +7,11 @@ allowed to do and how its failures are reported.
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Sequence
 from copy import copy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -34,7 +35,7 @@ from pydantic_ai.exceptions import (
     UnexpectedModelBehavior,
     UsageLimitExceeded,
 )
-from pydantic_ai.models import ModelRequestContext
+from pydantic_ai.models import Model, ModelRequestContext
 from pydantic_ai.providers.openai_codex import (
     CredentialsPersistenceError,
     CredentialsRefreshError,
@@ -45,7 +46,9 @@ from pydantic_ai.toolsets import AbstractToolset
 from pydantic_ai.usage import RunUsage
 from trading_max.llm import ProviderError
 
+from ..llm_routing import LLMRoute
 from ..provider_runtime import ProviderRuntimeError
+from .deps import ALL_ACCOUNT_SCOPES
 from .tools import RoleToolset
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
@@ -54,7 +57,12 @@ MAX_OUTPUT_TOKENS = 8_192
 USAGE_LIMITS = UsageLimits(request_limit=None, total_tokens_limit=400_000)
 TOOL_TIMEOUT_SECONDS = 20.0
 RECENT_HISTORY_TURNS = 2
+DEFAULT_CONTEXT_WINDOW = 32_768
+TURN_SOFT_TOKENS = 340_000
+TURN_HARD_TOKENS = 400_000
+COMPACTION_SUMMARY_MAX_TOKENS = 2_048
 _TRIMMED_TOOL_PREFIX = "[earlier tool result omitted:"
+_SUMMARY_PREFIX = "[Earlier conversation summary (历史摘录):"
 
 
 class FirstModelEventTimedOut(TimeoutError):
@@ -122,14 +130,9 @@ def _single_line(text: Any, limit: int = 48) -> str:
     return collapsed if len(collapsed) <= limit else f"{collapsed[: limit - 3]}..."
 
 
-def _summarize_tool_part(
-    part: _messages.ToolReturnPart | _messages.RetryPromptPart,
-    call: _messages.ToolCallPart | None,
-) -> _messages.ToolReturnPart | _messages.RetryPromptPart:
-    content = part.content
-    if isinstance(content, str) and content.startswith(_TRIMMED_TOOL_PREFIX):
-        return part
-    payload = content if isinstance(content, dict) else {}
+def _tool_args_and_snapshot(
+    payload: dict[str, Any], call: _messages.ToolCallPart | None
+) -> tuple[str, str]:
     bound = payload.get("bound_arguments")
     bound_map = bound if isinstance(bound, dict) else {}
     raw = call.args_as_dict() if call is not None else {}
@@ -142,6 +145,20 @@ def _summarize_tool_part(
                 params[k] = v
         pairs = [f"{_single_line(k, 24)}={_single_line(v)}" for k, v in list(params.items())[:6]]
         args_text = ", ".join(pairs) or "none"
+    raw_snap = payload.get("snapshot_id") or bound_map.get("snapshotId")
+    snapshot = _single_line(raw_snap, 100) if isinstance(raw_snap, str) and raw_snap else "none"
+    return args_text, snapshot
+
+
+def _summarize_tool_part(
+    part: _messages.ToolReturnPart | _messages.RetryPromptPart,
+    call: _messages.ToolCallPart | None,
+) -> _messages.ToolReturnPart | _messages.RetryPromptPart:
+    content = part.content
+    if isinstance(content, str) and content.startswith(_TRIMMED_TOOL_PREFIX):
+        return part
+    payload = content if isinstance(content, dict) else {}
+    args_text, snapshot = _tool_args_and_snapshot(payload, call)
     outcome = "retried" if isinstance(part, _messages.RetryPromptPart) else part.outcome
     raw_status = payload.get("status")
     status = (
@@ -149,8 +166,6 @@ def _summarize_tool_part(
         if outcome == "success" and isinstance(raw_status, str) and raw_status
         else outcome
     )
-    raw_snap = payload.get("snapshot_id") or bound_map.get("snapshotId")
-    snapshot = _single_line(raw_snap, 64) if isinstance(raw_snap, str) and raw_snap else "none"
     return replace(
         part,
         content=(
@@ -161,6 +176,15 @@ def _summarize_tool_part(
     )
 
 
+def _turn_starts(messages: Sequence[_messages.ModelMessage]) -> list[int]:
+    return [
+        idx
+        for idx, msg in enumerate(messages)
+        if isinstance(msg, _messages.ModelRequest)
+        and any(isinstance(p, _messages.UserPromptPart) for p in msg.parts)
+    ]
+
+
 def trim_older_tool_results(
     messages: Sequence[_messages.ModelMessage], *, keep_recent_turns: int = RECENT_HISTORY_TURNS
 ) -> list[_messages.ModelMessage]:
@@ -168,12 +192,7 @@ def trim_older_tool_results(
 
     if keep_recent_turns < 0:
         return list(messages)
-    starts = [
-        idx
-        for idx, msg in enumerate(messages)
-        if isinstance(msg, _messages.ModelRequest)
-        and any(isinstance(p, _messages.UserPromptPart) for p in msg.parts)
-    ]
+    starts = _turn_starts(messages)
     if len(starts) <= keep_recent_turns:
         return list(messages)
     cutoff = len(messages) if keep_recent_turns == 0 else starts[-keep_recent_turns]
@@ -218,6 +237,328 @@ class TrimOlderToolResults(AbstractCapability[Any]):
         return replace(request_context, messages=trimmed) if changed else request_context
 
 
+def _compact_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def _estimate_text_tokens(text: str) -> int:
+    if not text:
+        return 0
+    total = len(text.encode("utf-8"))
+    if total == len(text):
+        return (total + 2) // 3
+    ascii_bytes = len(text.encode("ascii", "ignore"))
+    return (2 * ascii_bytes + 3 * (total - ascii_bytes) + 5) // 6
+
+
+def _part_visible_text(part: Any) -> str:
+    if isinstance(part, _messages.UserPromptPart):
+        return part.content if isinstance(part.content, str) else _compact_json(part.content)
+    if isinstance(part, (_messages.SystemPromptPart, _messages.TextPart, _messages.ThinkingPart)):
+        return part.content
+    if isinstance(part, _messages.ToolCallPart):
+        return f"{part.tool_name}{part.args_as_json_str()}"
+    if isinstance(part, _messages.ToolReturnPart):
+        return f"{part.tool_name}{part.model_response_str()}"
+    if isinstance(part, (_messages.RetryPromptPart, _messages.RetryFeedbackPart)):
+        return part.model_response()
+    return ""
+
+
+def _estimate_message_tokens(message: _messages.ModelMessage) -> int:
+    return 8 + sum(_estimate_text_tokens(_part_visible_text(part)) for part in message.parts)
+
+
+def estimate_request_tokens(request_context: ModelRequestContext) -> int:
+    params = request_context.model_request_parameters
+    instr = sum(_estimate_text_tokens(p.content) for p in (params.instruction_parts or ()))
+    schemas = [
+        {"name": t.name, "description": t.description, "parameters": t.parameters_json_schema}
+        for t in params.declared_tool_defs.values()
+    ]
+    tools = _estimate_text_tokens(_compact_json(schemas)) if schemas else 0
+    return 512 + instr + tools + sum(_estimate_message_tokens(m) for m in request_context.messages)
+
+
+def _model_context_window(model: Model) -> int | None:
+    window = getattr(model, "context_window", None)
+    return window if type(window) is int and window > 0 else None
+
+
+def _turn_prompt(message: _messages.ModelMessage) -> tuple[str, dict[str, Any], str]:
+    meta = getattr(message, "metadata", None)
+    raw = meta.get("turnContext") if isinstance(meta, dict) else None
+    turn_ctx = raw if isinstance(raw, dict) else {}
+    keys = [
+        "snapshotId",
+        "scope",
+        "page",
+        "ticker",
+        "listing",
+        "indexId",
+        "market",
+        "range",
+        "start",
+        "end",
+        "benchmark",
+        "lens",
+        "publishedSeriesId",
+        "horizon",
+        "habit",
+        "role",
+    ]
+    ctx = ", ".join(
+        f"{k}={_single_line(v, 100)}"
+        for k in keys
+        if (v := turn_ctx.get(k)) not in (None, "") and not isinstance(v, (dict, list))
+    )
+    q = _single_line(
+        " ".join(
+            _part_visible_text(p) for p in message.parts if isinstance(p, _messages.UserPromptPart)
+        ),
+        160,
+    )
+    return f"- Q: {q}" + (f" | ctx: {ctx}" if ctx else ""), turn_ctx, ctx
+
+
+def _citation_for(
+    part: _messages.ToolReturnPart,
+    call: _messages.ToolCallPart | None,
+    turn_ctx: dict[str, Any],
+    allowed_scopes: frozenset[str] | None,
+) -> str | None:
+    if part.outcome != "success" or not isinstance(payload := part.content, dict):
+        return None
+    if payload.get("status") not in {"ok", "partial"} or not payload.get("data"):
+        return None
+    if not isinstance(ev_id := payload.get("evidence_id"), str) or not ev_id:
+        return None
+    args_text, snapshot = _tool_args_and_snapshot(payload, call)
+    if snapshot == "none" and isinstance(turn_ctx.get("snapshotId"), str):
+        snapshot = _single_line(turn_ctx["snapshotId"], 100)
+    bound = payload.get("bound_arguments")
+    raw_scope = (
+        payload.get("scope")
+        or (bound.get("scope") if isinstance(bound, dict) else None)
+        or turn_ctx.get("scope")
+    )
+    scope = _single_line(raw_scope, 32) if isinstance(raw_scope, str) and raw_scope else "none"
+    if allowed_scopes is not None and scope in ALL_ACCOUNT_SCOPES and scope not in allowed_scopes:
+        return None
+    return (
+        f"- tool={_single_line(part.tool_name or 'unknown', 64)} "
+        f"evidence_id={_single_line(ev_id, 100)} snapshot={snapshot} "
+        f"scope={scope} params=({args_text})"
+    )
+
+
+def _build_summary_text(
+    turns: Sequence[Sequence[_messages.ModelMessage]],
+    *,
+    recent_turns: Sequence[Sequence[_messages.ModelMessage]] = (),
+    allowed_scopes: frozenset[str] | None,
+    budget: int = COMPACTION_SUMMARY_MAX_TOKENS,
+) -> str:
+    header = (
+        f"{_SUMMARY_PREFIX} non-authoritative historical excerpt; re-call tools "
+        "under this turn's authorization and pinned snapshot for exact figures]"
+    )
+    used = _estimate_text_tokens(header) + 1
+    if used > budget:
+        return ""
+
+    def _take(line: str, extra: int = 0) -> bool:
+        nonlocal used
+        cost = _estimate_text_tokens(line) + 1 + extra
+        if used + cost > budget:
+            return False
+        used += cost
+        return True
+
+    recent_hdr, earlier_hdr = "[Recent turn context]", "[Turns and Evidence citations]"
+    recent_lines: list[str] = []
+    for turn_msgs in recent_turns:
+        line, _, ctx = _turn_prompt(turn_msgs[0])
+        if ctx and _take(line, 0 if recent_lines else _estimate_text_tokens(recent_hdr) + 1):
+            recent_lines.append(line)
+
+    blocks: list[list[str]] = []
+    for turn_msgs in reversed(turns):
+        turn_line, turn_ctx, _ = _turn_prompt(turn_msgs[0])
+        calls: dict[str, _messages.ToolCallPart] = {}
+        texts, cits, has_tools = [], [], False
+        for part in (p for msg in turn_msgs for p in msg.parts):
+            if isinstance(part, _messages.TextPart):
+                texts.append(part.content)
+            elif isinstance(part, _messages.ToolCallPart):
+                has_tools = True
+                calls[part.tool_call_id] = part
+            elif isinstance(part, _messages.RetryPromptPart) and part.tool_name is not None:
+                has_tools = True
+            elif isinstance(part, _messages.ToolReturnPart):
+                has_tools = True
+                if cit := _citation_for(
+                    part, calls.get(part.tool_call_id), turn_ctx, allowed_scopes
+                ):
+                    cits.append(cit)
+        if not has_tools and texts:
+            turn_line += f" | A: {_single_line(' '.join(texts), 200)}"
+        block: list[str] = []
+        for line in (turn_line, *cits):
+            if _take(line, 0 if blocks or block else _estimate_text_tokens(earlier_hdr) + 1):
+                block.append(line)
+        if block:
+            blocks.append(block)
+
+    parts = [header]
+    if blocks:
+        parts.extend([earlier_hdr, *(line for b in reversed(blocks) for line in b)])
+    if recent_lines:
+        parts.extend([recent_hdr, *recent_lines])
+    return "\n".join(parts) if blocks or recent_lines else ""
+
+
+@dataclass
+class CompactContext(AbstractCapability[Any]):
+    """Estimate outbound context size and fold earlier turns when a threshold is reached."""
+
+    keep_recent_turns: int = RECENT_HISTORY_TURNS
+    _unreported_tokens: int = field(default=0, init=False, repr=False)
+    _last_estimated_input: int = field(default=0, init=False, repr=False)
+
+    async def for_run(self, ctx: RunContext[Any]) -> CompactContext:
+        return replace(self)
+
+    async def prepare_model_request(
+        self, ctx: RunContext[Any], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        estimated = estimate_request_tokens(request_context)
+        known_window = _model_context_window(request_context.model)
+        opening = getattr(ctx.usage_limits, "opening", None)
+        reported = ctx.usage.total_tokens - (opening.total_tokens if opening is not None else 0)
+        turn_used = max(0, reported) + self._unreported_tokens
+        starts = _turn_starts(request_context.messages)
+        candidate_ctx, final_est = request_context, estimated
+        keep = self.keep_recent_turns
+        soft_window = known_window or DEFAULT_CONTEXT_WINDOW
+        if len(starts) > keep and (
+            (estimated + MAX_OUTPUT_TOKENS) * 100 >= 85 * soft_window
+            or turn_used + estimated + MAX_OUTPUT_TOKENS >= TURN_SOFT_TOKENS
+        ):
+            raw_cuts = _turn_starts(ctx.messages)
+            src = ctx.messages if len(raw_cuts) == len(starts) else request_context.messages
+            cuts = raw_cuts if src is ctx.messages else starts
+            turns = [src[s:e] for s, e in zip(cuts, [*cuts[1:], len(src)], strict=True)]
+            fold = len(starts) - keep
+            summary = _build_summary_text(
+                turns[:fold],
+                recent_turns=turns[fold:],
+                allowed_scopes=getattr(ctx.deps, "allowed_scopes", None),
+            )
+            cutoff = len(request_context.messages) if keep == 0 else starts[-keep]
+            mid = (
+                [_messages.ModelRequest(parts=[_messages.UserPromptPart(content=summary)])]
+                if summary
+                else []
+            )
+            candidate_ctx = replace(
+                request_context,
+                messages=[
+                    *request_context.messages[: starts[0]],
+                    *mid,
+                    *request_context.messages[cutoff:],
+                ],
+            )
+            final_est = estimate_request_tokens(candidate_ctx)
+        if known_window is not None and final_est + MAX_OUTPUT_TOKENS > known_window:
+            model_name = getattr(request_context.model, "model_name", None) or "unknown"
+            raise ModelContextWindowExceededError(
+                model_name,
+                f"Request tokens ({final_est} + {MAX_OUTPUT_TOKENS}) exceed window ({known_window})",
+            )
+        if turn_used + final_est + MAX_OUTPUT_TOKENS > TURN_HARD_TOKENS:
+            raise UsageLimitExceeded(
+                f"Turn tokens ({turn_used} + {final_est} + {MAX_OUTPUT_TOKENS}) exceed ({TURN_HARD_TOKENS})"
+            )
+        self._last_estimated_input = final_est
+        return candidate_ctx
+
+    async def after_model_request(
+        self,
+        ctx: RunContext[Any],
+        *,
+        request_context: ModelRequestContext,
+        response: _messages.ModelResponse,
+    ) -> _messages.ModelResponse:
+        usage = response.usage
+        if usage.unmeasured_requests > 0 or not usage.has_values():
+            missing_in = self._last_estimated_input if usage.input_tokens == 0 else 0
+            missing_out = _estimate_message_tokens(response) if usage.output_tokens == 0 else 0
+            self._unreported_tokens += missing_in + missing_out
+        return response
+
+
+@dataclass
+class ChatRouteCapability(AbstractCapability[Any]):
+    """Strip foreign reasoning outbound and record resolved route metadata per response."""
+
+    route: LLMRoute
+    reasoning: str | None = None
+
+    def _is_foreign(self, msg: _messages.ModelResponse, model: Any) -> bool:
+        target_url = getattr(model, "base_url", None)
+        if (
+            msg.provider_url
+            and isinstance(target_url, str)
+            and msg.provider_url.rstrip("/") != target_url.rstrip("/")
+        ):
+            return True
+        if isinstance(recorded := (msg.metadata or {}).get("provider"), str):
+            return recorded != self.route.provider
+        model_system = getattr(model, "system", None)
+        return bool(model_system and msg.provider_name and msg.provider_name != model_system)
+
+    async def before_model_request(
+        self, ctx: RunContext[Any], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        outbound: list[_messages.ModelMessage] = []
+        changed = False
+        for msg in request_context.messages:
+            if not isinstance(msg, _messages.ModelResponse) or not self._is_foreign(msg, ctx.model):
+                outbound.append(msg)
+                continue
+            changed = True
+            parts = [
+                _messages.TextPart(part.content)
+                if isinstance(part, _messages.TextPart)
+                else _messages.ToolCallPart(
+                    part.tool_name, part.args, tool_call_id=part.tool_call_id
+                )
+                for part in msg.parts
+                if isinstance(part, (_messages.TextPart, _messages.ToolCallPart))
+            ]
+            if parts:
+                outbound.append(_messages.ModelResponse(parts=parts))
+        return replace(request_context, messages=outbound) if changed else request_context
+
+    async def after_model_request(
+        self,
+        ctx: RunContext[Any],
+        *,
+        request_context: ModelRequestContext,
+        response: _messages.ModelResponse,
+    ) -> _messages.ModelResponse:
+        del ctx, request_context
+        metadata = {
+            **(response.metadata or {}),
+            "provider": self.route.provider,
+            "model": response.model_name or self.route.model,
+            "routeId": self.route.route_id,
+            "reasoning": self.reasoning,
+        }
+        return replace(response, metadata=metadata)
+
+
 def build_assistant_agent(toolsets: Sequence[AbstractToolset]) -> Agent:
     """One agent instance serves every run; the model and data are bound per run.
 
@@ -229,7 +570,7 @@ def build_assistant_agent(toolsets: Sequence[AbstractToolset]) -> Agent:
         output_type=[str, DeferredToolRequests],
         instructions=INSTRUCTIONS,
         toolsets=[RoleToolset(toolset) for toolset in toolsets],
-        capabilities=[TrimOlderToolResults()],
+        capabilities=[TrimOlderToolResults(), CompactContext()],
         retries=1,
         tool_timeout=TOOL_TIMEOUT_SECONDS,
         defer_model_check=True,
@@ -334,10 +675,10 @@ def _direct_code(error: BaseException) -> str | None:
         return "provider_auth_failed"
     if isinstance(error, ModelRateLimitError | ModelQuotaExceededError):
         return "provider_rate_limited"
-    if isinstance(error, ModelNotFoundError | ModelRequestRejectedError):
-        return "provider_model_rejected"
     if isinstance(error, ModelContextWindowExceededError):
         return "assistant_context_too_long"
+    if isinstance(error, ModelNotFoundError | ModelRequestRejectedError):
+        return "provider_model_rejected"
     if isinstance(error, ContentFilterError):
         return "provider_content_filtered"
     if isinstance(error, OutputTokenLimitExceeded | IncompleteToolCall | UnexpectedModelBehavior):
@@ -375,14 +716,21 @@ def error_code(error: BaseException) -> str:
 
 
 __all__ = [
+    "COMPACTION_SUMMARY_MAX_TOKENS",
+    "DEFAULT_CONTEXT_WINDOW",
     "INSTRUCTIONS",
     "MAX_OUTPUT_TOKENS",
     "RECENT_HISTORY_TURNS",
+    "TURN_HARD_TOKENS",
+    "TURN_SOFT_TOKENS",
     "USAGE_LIMITS",
+    "ChatRouteCapability",
+    "CompactContext",
     "FirstModelEventTimedOut",
     "TrimOlderToolResults",
     "build_assistant_agent",
     "error_code",
+    "estimate_request_tokens",
     "run_context",
     "run_settings",
     "trim_older_tool_results",

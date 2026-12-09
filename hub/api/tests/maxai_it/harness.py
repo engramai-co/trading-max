@@ -14,15 +14,17 @@ from typing import Any
 import httpx
 import uvicorn
 from fastapi import FastAPI
+from pydantic_ai.models.wrapper import WrapperModel
+from pydantic_ai.profiles import ModelProfile
 from trading_max_api.agent.cache import TurnSnapshotCache, turn_cache
 from trading_max_api.agent.deps import ALL_ACCOUNT_SCOPES, AccountScope
-from trading_max_api.agent.runtime import run_settings
+from trading_max_api.agent.runtime import ChatRouteCapability, run_settings
 from trading_max_api.agent.service import AssistantUnavailable, BoundModel, ChatFormat
 from trading_max_api.app import _ASSISTANT_REFUSAL_STATUS, create_app
 from trading_max_api.assistant_settings import ASSISTANT_CONSENT_REVISION
 from trading_max_api.config import Settings
 from trading_max_api.credentials import InMemoryCredentialStore, secret_fingerprint
-from trading_max_api.llm_routing import AssistantTier
+from trading_max_api.llm_routing import AssistantTier, ChatRoute, LLMRoute
 from trading_max_api.models import AssistantPreferencesUpdate
 from trading_max_api.provider_runtime import ProviderRuntimeError, resolve_assistant_connection
 from trading_max_api.settings import SettingsRepository
@@ -66,6 +68,10 @@ def user_turn_payload(
     message_id: str = "u1",
     context: dict[str, Any] | None = None,
     extra_messages: list[dict[str, Any]] | None = None,
+    route_id: str | None = None,
+    reasoning: str | None = None,
+    trigger: str = "submit-message",
+    target_message_id: str | None = None,
 ) -> dict[str, Any]:
     """Build a Vercel AI SDK v7 submit-message payload."""
     messages = list(extra_messages or [])
@@ -77,12 +83,18 @@ def user_turn_payload(
         }
     )
     payload: dict[str, Any] = {
-        "trigger": "submit-message",
+        "trigger": trigger,
         "id": conversation_id,
         "messages": messages,
     }
     if context is not None:
         payload["context"] = context
+    if route_id is not None:
+        payload["routeId"] = route_id
+    if reasoning is not None:
+        payload["reasoning"] = reasoning
+    if target_message_id is not None:
+        payload["messageId"] = target_message_id
     return payload
 
 
@@ -127,6 +139,20 @@ def _configure_local_assistant_connection(
             )
 
 
+class _WindowedModel(WrapperModel):
+    def __init__(self, wrapped: Any, context_window: int) -> None:
+        super().__init__(wrapped)
+        self._context_window = context_window
+
+    @property
+    def profile(self) -> ModelProfile:  # type: ignore[override]
+        return {**self.wrapped.profile, "context_window": self._context_window}
+
+    @property
+    def context_window(self) -> int:
+        return self._context_window
+
+
 class MaxAIHarness:
     """In-loop real FastAPI + SQLite + synthetic snapshot harness for Layer 1 & Layer 2."""
 
@@ -136,6 +162,7 @@ class MaxAIHarness:
         *,
         scripted_model: ScriptedModel | None = None,
         local_stub: LocalOpenAIStub | None = None,
+        model_context_window: int | None = None,
         profile: WorkspaceProfile = "default",
         allowed_scopes: frozenset[AccountScope] = ALL_ACCOUNT_SCOPES,
         workspace: EvalWorkspace | None = None,
@@ -151,6 +178,7 @@ class MaxAIHarness:
         self.data_root = data_root
         self.scripted_model = scripted_model
         self.local_stub = local_stub
+        self.model_context_window = model_context_window
         self.profile = profile
         self.allowed_scopes = allowed_scopes
         self.workspace = workspace or build_workspace_for_profile(data_root, profile)
@@ -229,28 +257,55 @@ class MaxAIHarness:
             shutdown_event = app.state.shutdown_event
 
             async def bind_scripted_model(
-                tier: AssistantTier, *, background: bool = False
+                target: AssistantTier | ChatRoute, *, background: bool = False
             ) -> BoundModel:
+                chat_route = target if isinstance(target, ChatRoute) else None
+                explicit = chat_route is not None and chat_route.route_id is not None
+                tier: AssistantTier = "complex" if chat_route is not None else target
                 try:
                     connection = await asyncio.to_thread(
                         resolve_assistant_connection,
                         settings,
                         repo,
                         self.credentials,
+                        chat_route=chat_route,
                         tier=tier,
                         background=background,
                         stop=shutdown_event,
                     )
                 except ProviderRuntimeError as exc:
-                    status = _ASSISTANT_REFUSAL_STATUS.get(exc.code, 409)
+                    status = (
+                        503
+                        if exc.code == "credential_store_unavailable"
+                        else 422
+                        if explicit
+                        else _ASSISTANT_REFUSAL_STATUS.get(exc.code, 409)
+                    )
                     raise AssistantUnavailable(exc.code, status) from None
                 return BoundModel(
                     scripted.as_function_model(),
                     run_settings(connection.reasoning),
                     connection.cancellation_token,
+                    capabilities=()
+                    if background
+                    else (
+                        ChatRouteCapability(
+                            LLMRoute(connection.provider, connection.model),
+                            connection.reasoning,
+                        ),
+                    ),
                 )
 
             app.state.assistant.bind_model = bind_scripted_model
+        elif self.model_context_window is not None:
+            production_bind = app.state.assistant.bind_model
+            window = self.model_context_window
+
+            async def bind_windowed_model(tier: AssistantTier) -> BoundModel:
+                bound = await production_bind(tier)
+                return replace(bound, model=_WindowedModel(bound.model, window))
+
+            app.state.assistant.bind_model = bind_windowed_model
 
         return app
 
@@ -343,6 +398,10 @@ class MaxAIHarness:
         response_format: ChatFormat | None = None,
         headers: dict[str, str] | None = AUTH_HEADERS,
         extra_messages: list[dict[str, Any]] | None = None,
+        route_id: str | None = None,
+        reasoning: str | None = None,
+        trigger: str = "submit-message",
+        target_message_id: str | None = None,
     ) -> AsyncIterator[LiveSSEStream]:
         if self._client is None:
             raise RuntimeError("MaxAIHarness has not been started")
@@ -353,6 +412,10 @@ class MaxAIHarness:
             message_id=message_id,
             context=context,
             extra_messages=extra_messages,
+            route_id=route_id,
+            reasoning=reasoning,
+            trigger=trigger,
+            target_message_id=target_message_id,
         )
         async with self._client.stream(
             "POST",
@@ -378,6 +441,10 @@ class MaxAIHarness:
         headers: dict[str, str] | None = AUTH_HEADERS,
         extra_messages: list[dict[str, Any]] | None = None,
         wait_seconds: float = 10.0,
+        route_id: str | None = None,
+        reasoning: str | None = None,
+        trigger: str = "submit-message",
+        target_message_id: str | None = None,
     ) -> CompletedTurn:
         async with self.open_chat_stream(
             conversation_id,
@@ -387,6 +454,10 @@ class MaxAIHarness:
             response_format=response_format,
             headers=headers,
             extra_messages=extra_messages,
+            route_id=route_id,
+            reasoning=reasoning,
+            trigger=trigger,
+            target_message_id=target_message_id,
         ) as stream:
             raw_body = b""
             assert stream.response is not None
@@ -455,6 +526,7 @@ class MaxAIHarness:
             self.data_root,
             scripted_model=self.scripted_model,
             local_stub=self.local_stub,
+            model_context_window=self.model_context_window,
             profile=self.profile,
             allowed_scopes=self.allowed_scopes,
             workspace=self.workspace,
