@@ -101,8 +101,8 @@ codebase-wide modernization.
 
 Review must not grow a change. In December 2026 a diagnostic step (MX-5a)
 went from 4,800 to 8,200 lines over two review rounds, mostly defensive code
-for a run log nobody had asked for; a 440-line rewrite answered the same
-question. AUD-3.9 showed the same pattern.
+for a run log the step did not need; a 440-line rewrite replaced it. AUD-3.9
+showed the same pattern.
 
 - Size the change to the question it answers. Name the smallest deliverable
   in the task. A diagnostic ships a diagnostic, not infrastructure.

@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import json
 import math
+import re
 import statistics
 import sys
 from collections import Counter
@@ -46,6 +47,7 @@ TOOLS = (
 )
 NEEDS_TICKER = frozenset({"read_research_lens", "research_earnings", "read_valuation_evidence"})
 STAGES = ("artifact_read", "calendar", "event_index", "other")
+_LABEL = re.compile(r"[a-z_]{1,40}")
 _MODEL = FunctionModel(lambda _messages, _info: ModelResponse(parts=[TextPart("")]))
 
 
@@ -61,7 +63,7 @@ def clear_process_caches() -> None:
     dispatcher._factory_output_cache.clear()
 
 
-def open_hub(root: Path) -> AssistantDepsFactory:
+def open_hub(root: Path, profile: str) -> AssistantDepsFactory:
     store = ArtifactStore(root)
     research = ResearchLedger(store, WatchlistStore(root), LiveAlertStore(root))
     return AssistantDepsFactory(
@@ -69,6 +71,7 @@ def open_hub(root: Path) -> AssistantDepsFactory:
         bind_price_series=research.bind_price_series,
         observed_prices=research.observed_prices,
         listing_markers=research.trade_markers,
+        tool_profile=profile,
     )
 
 
@@ -96,6 +99,17 @@ def tool_arguments(name: str, anchor: date, options: argparse.Namespace, listing
     return ValuationArgs(ticker=options.ticker, listing=listing)
 
 
+def outcome_of(result: Any) -> str:
+    if not isinstance(result, dict):
+        return "ok"
+    status = result.get("status")
+    category = (result.get("quality") or {}).get("error_category")
+    labels = [value for value in (status, category) if isinstance(value, str)]
+    if not labels:
+        return "ok"
+    return ":".join(value if _LABEL.fullmatch(value) else "other" for value in labels)
+
+
 def call_once(
     function: Any, deps: AssistantDeps, arguments: Any
 ) -> tuple[float, dict[str, float], str]:
@@ -105,8 +119,8 @@ def call_once(
         try:
             result = function(context, arguments)
             if asyncio.iscoroutine(result):
-                asyncio.run(result)
-            outcome = "ok"
+                result = asyncio.run(result)
+            outcome = outcome_of(result)
         except ModelRetry:
             outcome = "retry"
         except Exception as error:
@@ -140,7 +154,7 @@ def summarise(runs: list[tuple[float, dict[str, float], str]]) -> dict[str, Any]
 
 def benchmark(options: argparse.Namespace) -> dict[str, Any]:
     root = Path(options.state_root).expanduser()
-    probe = open_hub(root).for_run()
+    probe = open_hub(root, options.profile).for_run()
     if probe.manifest is None:
         raise SystemExit("toolbench: the state root has no published snapshot")
     anchor = probe.manifest.created_at.date()
@@ -162,10 +176,12 @@ def benchmark(options: argparse.Namespace) -> dict[str, Any]:
             cold = []
             for _ in range(options.repeat):
                 clear_process_caches()
-                cold.append(call_once(functions[name], open_hub(root).for_run(), arguments))
+                cold.append(
+                    call_once(functions[name], open_hub(root, options.profile).for_run(), arguments)
+                )
             modes["cold"] = summarise(cold)
         if options.mode in ("warm", "both"):
-            hub = open_hub(root)
+            hub = open_hub(root, options.profile)
             call_once(functions[name], hub.for_run(), arguments)
             modes["warm"] = summarise(
                 [
@@ -202,13 +218,18 @@ def parser() -> argparse.ArgumentParser:
     parser.add_argument("--ticker")
     parser.add_argument("--listing")
     parser.add_argument("--lens", default="overview")
+    parser.add_argument("--profile", choices=("tuned", "legacy"), default="tuned")
     parser.add_argument("--json", action="store_true")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     options = parser().parse_args(argv)
-    report = benchmark(options)
+    try:
+        report = benchmark(options)
+    except Exception as error:
+        sys.stderr.write(f"toolbench: {type(error).__name__}\n")
+        return 1
     sys.stdout.write((json.dumps(report, indent=1) if options.json else render(report)) + "\n")
     return 0
 

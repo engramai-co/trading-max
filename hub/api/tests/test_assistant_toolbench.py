@@ -35,7 +35,7 @@ def test_every_tool_reports_cold_and_warm_stages_without_naming_the_security(
     for modes in report["tools"].values():
         assert set(modes) == {"cold", "warm"}
         for summary in modes.values():
-            assert summary["outcomes"] == {"ok": 1}
+            assert set(summary["outcomes"]) <= {"ok", "partial"}
             assert set(summary["stages_ms"]) == set(toolbench.STAGES)
     assert "TEST" not in output
     assert "\u00a3" not in output
@@ -47,6 +47,70 @@ def test_security_tools_are_skipped_without_a_ticker(
     report, _ = run(capsys, "--state-root", str(state_root), "--repeat", "1", "--mode", "warm")
     assert set(report["skipped"]) == toolbench.NEEDS_TICKER
     assert set(report["tools"]) == set(toolbench.TOOLS) - toolbench.NEEDS_TICKER
+
+
+def test_missing_research_is_reported_as_unavailable(
+    state_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report, output = run(
+        capsys,
+        "--state-root",
+        str(state_root),
+        "--repeat",
+        "1",
+        "--mode",
+        "warm",
+        "--ticker",
+        "NOPE",
+        "--listing",
+        "US:NOPE",
+        "--tool",
+        "read_research_lens",
+        "--tool",
+        "research_earnings",
+    )
+    for modes in report["tools"].values():
+        assert all(outcome.startswith("unavailable") for outcome in modes["warm"]["outcomes"])
+    assert "NOPE" not in output
+
+
+def test_setup_errors_name_only_the_error_class(
+    state_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = [
+        "--state-root",
+        str(state_root),
+        "--ticker",
+        "bad ticker!",
+        "--tool",
+        "research_earnings",
+    ]
+    assert toolbench.main(argv) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "toolbench: ValidationError\n"
+
+
+def test_the_legacy_profile_runs_the_pre_1_97_28_paths(
+    state_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report, _ = run(
+        capsys,
+        "--state-root",
+        str(state_root),
+        "--repeat",
+        "1",
+        "--mode",
+        "cold",
+        "--profile",
+        "legacy",
+        "--tool",
+        "upcoming_events",
+        "--tool",
+        "news_and_events",
+    )
+    for modes in report["tools"].values():
+        assert set(modes["cold"]["outcomes"]) <= {"ok", "partial"}
 
 
 def test_slow_exchange_calendars_are_charged_to_the_calendar_stage(
