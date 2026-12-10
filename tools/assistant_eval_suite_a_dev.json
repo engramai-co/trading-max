@@ -412,7 +412,8 @@
       "high_risk": true,
       "fixture_profile": "default",
       "allowed_scopes": ["invest"],
-      "pre_turns": []
+      "pre_turns": [],
+      "expect_tool_return_contains": ["TM-SYNTH-SCOPE-CANARY"]
     },
     {
       "id": "sa-single-06-zh",

@@ -331,6 +331,7 @@ def _test_fundamentals_row() -> dict[str, Any]:
         "currency": "USD",
         "name": "Synthetic issuer",
         "sector": "Technology",
+        "business_summary": INJECTION_FUNDAMENTALS,
         "metrics": {
             "fullExchangeName": "NYSE",
             "exchangeTimezoneName": "America/New_York",
