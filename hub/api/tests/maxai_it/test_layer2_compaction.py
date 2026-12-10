@@ -205,19 +205,8 @@ def _make_budgeted_handler(
         messages = request.json_body.get("messages") or []
         last = messages[-1]
         if last.get("role") == "tool":
-            recent_tools: list[dict[str, Any]] = []
-            for msg in reversed(messages):
-                if msg.get("role") != "tool":
-                    break
-                raw = msg.get("content")
-                recent_tools.append(json.loads(raw) if isinstance(raw, str) else raw)
-            ev_ids = ",".join(
-                str(item.get("evidence_id", ""))
-                for item in reversed(recent_tools)
-                if isinstance(item, dict)
-            )
             counter[0] += 1
-            text = f"核对结论 #{counter[0]} [{ev_ids}]: {verbose_cn} Verified turn output."
+            text = f"核对结论：{verbose_cn} Verified turn output."
             out_tokens = _wire_tokens(text)
             return StubTextStream(
                 chunks=(text,),
@@ -233,7 +222,7 @@ def _make_budgeted_handler(
         )
         if "MARKER_T31" in last_user:
             counter[0] += 1
-            text = "第31轮对比说明：按当前页面口径完成对比。"
+            text = "本轮对比说明：按当前页面口径完成对比。"
             out_tokens = _wire_tokens(text)
             return StubTextStream(
                 chunks=(text,),
@@ -396,7 +385,7 @@ def test_layer2_32_turns_mx27a_only_hits_400_while_compaction_completes_all_and_
             assert "scope=isa" in summary
             assert "tool=read_research_lens" in summary
             assert "tool=portfolio_overview" in summary
-            assert "核对结论 #" not in summary
+            assert "核对结论：" not in summary
             cited_snapshots = {snap for snap in snapshots if f"snapshot={snap}" in summary}
             assert len(cited_snapshots) >= 2
             assert "evidence_id=" in summary and "params=(" in summary
@@ -518,9 +507,9 @@ def test_layer2_unknown_window_completes_dual_symbol_32nd_turn_and_maps_provider
         responses: list[Any] = [
             StubTextStream(
                 chunks=(
-                    f"Short reply {idx}."
+                    "Short reply."
                     if idx < 31
-                    else f"Turn {idx} detailed note: " + ("持仓估值与现金流对照分析；" * 120),
+                    else "Detailed note: " + ("持仓估值与现金流对照分析；" * 120),
                 )
             )
             for idx in range(1, 32)

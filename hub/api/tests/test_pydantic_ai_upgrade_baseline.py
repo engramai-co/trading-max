@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from pydantic_ai import CancellationToken, FunctionToolset, RunContext, Tool
 from pydantic_ai.capabilities import RetryOnModelErrors
 from pydantic_ai.exceptions import ModelHTTPError
-from pydantic_ai.messages import ModelRequest, ModelResponse, ToolReturnPart, UserPromptPart
+from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.providers.openai import OpenAIProvider
@@ -305,6 +305,12 @@ def _normalize_sse(chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
             item.get("id"), str
         ):
             item["id"] = norm_id("text", item["id"])
+        if item.get("type") == "data-maxai-block" and isinstance(item.get("data"), dict):
+            data = item["data"]
+            if isinstance(data.get("attempt_id"), str):
+                data["attempt_id"] = norm_id("attempt", data["attempt_id"])
+            if isinstance(data.get("block_id"), str):
+                data["block_id"] = norm_id("block", data["block_id"])
         normalized.append(item)
     return normalized
 
@@ -413,7 +419,7 @@ def test_2_68_persisted_multi_turn_history_stays_readable_and_continuable(tmp_pa
         if isinstance(last, ModelRequest) and any(
             isinstance(p, ToolReturnPart) for p in last.parts
         ):
-            yield "Follow-up confirmed £1,234.50 [ev_test]."
+            yield "Follow-up confirmed from the pinned snapshot [ev_test]."
             return
         yield {
             0: DeltaToolCall(
@@ -434,8 +440,9 @@ def test_2_68_persisted_multi_turn_history_stays_readable_and_continuable(tmp_pa
     assert res.status_code == 200
     chunks = _parse_sse(res.text)
     assert any(c["type"] == "data-conversation-saved" for c in chunks)
-    assert "".join(c.get("delta", "") for c in chunks if c["type"] == "text-delta") == (
-        "Follow-up confirmed £1,234.50 [ev_test]."
+    assert not any(c["type"] in {"text-start", "text-delta", "text-end"} for c in chunks)
+    assert "".join(c["data"]["text"] for c in chunks if c["type"] == "data-maxai-block") == (
+        "Follow-up confirmed from the pinned snapshot [ev_test]."
     )
 
     first_request_prompts = [
@@ -501,7 +508,8 @@ def test_2_68_persisted_pending_approval_stays_readable_and_resumable(tmp_path):
     outputs = [c for c in chunks if c["type"] == "tool-output-available"]
     assert outputs and outputs[0]["output"] == "saved:hi"
     assert any(c["type"] == "data-conversation-saved" for c in chunks)
-    assert "".join(c.get("delta", "") for c in chunks if c["type"] == "text-delta") == (
+    assert not any(c["type"] in {"text-start", "text-delta", "text-end"} for c in chunks)
+    assert "".join(c["data"]["text"] for c in chunks if c["type"] == "data-maxai-block") == (
         "Approved and saved."
     )
     _assert_1_97_2_json_contract(_dump_sqlite(db_path))
@@ -620,8 +628,8 @@ def test_newly_written_sqlite_json_matches_2_68_contract_for_approval_and_tool_c
             return
 
         if any(p.outcome == "success" for p in returns):
-            rev = turn_state["turn2_rev"]
-            yield f"The portfolio value is £1,234.50 [ev_test] (turn 2, rev {rev})"
+            label = "first" if turn_state["turn2_rev"] == 3 else "second"
+            yield f"The portfolio summary is confirmed [ev_test] ({label} try)."
             return
         turn_state["turn2_rev"] += 1
         call_id = f"call_total_{turn_state['turn2_rev']}"
@@ -665,9 +673,6 @@ def test_newly_written_sqlite_json_matches_2_68_contract_for_approval_and_tool_c
 
     actual_multi_sqlite = _dump_sqlite(multi_db)
     _assert_1_97_2_json_contract(actual_multi_sqlite)
-    expected_multi_sqlite = json.loads(
-        json.dumps(_HISTORY_FIXTURE["cases"]["multi_turn_tool_and_retry"]["sqlite"])
-    )
     sanitized_retry = json.dumps(
         {
             "error_code": "tool_invalid_arguments",
@@ -678,17 +683,26 @@ def test_newly_written_sqlite_json_matches_2_68_contract_for_approval_and_tool_c
         },
         separators=(",", ":"),
     )
-    for row in expected_multi_sqlite["entries"]:
-        entry = json.loads(row["entry_json"])
-        for part in entry["message"].get("parts", []):
-            if part.get("tool_call_id") == "call_bad_1" and part.get("outcome") == "retried":
-                part["content"] = sanitized_retry
-                part["retry"]["cause"] = "model_retry"
-                part.pop("content_file_digests", None)
-        row["entry_json"] = json.dumps(entry)
-    assert _normalize_persisted_sqlite(actual_multi_sqlite) == _normalize_persisted_sqlite(
-        expected_multi_sqlite
-    )
+    retried_parts = [
+        part
+        for row in actual_multi_sqlite["entries"]
+        for part in json.loads(row["entry_json"])["message"].get("parts", [])
+        if part.get("tool_call_id") == "call_bad_1" and part.get("outcome") == "retried"
+    ]
+    assert len(retried_parts) == 1
+    assert retried_parts[0]["content"] == sanitized_retry
+    assert retried_parts[0]["retry"]["cause"] == "model_retry"
+    conv_row = actual_multi_sqlite["conversations"][0]
+    assert len(json.loads(conv_row["branches_json"])) == 1
+    reloaded = client_multi.get("/v1/assistant/conversations/hist-multi").json()
+    assert [m["role"] for m in reloaded["messages"]] == ["user", "assistant", "user", "assistant"]
+    assert reloaded["messages"][0]["metadata"]["turnContext"]["scope"] == "isa"
+    turn2_blocks = [
+        p["data"]["text"]
+        for p in reloaded["messages"][3]["parts"]
+        if p.get("type") == "data-maxai-block"
+    ]
+    assert turn2_blocks == ["The portfolio summary is confirmed [ev_test] (second try)."]
 
 
 def test_2_68_persisted_rich_parts_history_stays_readable(tmp_path):
@@ -836,8 +850,24 @@ def test_sse_tool_continuation_and_retry_match_2_68_baseline(tmp_path):
     chunks1 = _parse_sse(res1.text)
     assert res1.status_code == exp1["status_code"]
     assert ("data: [DONE]" in res1.text) is exp1["raw_sse_has_done"]
-    assert [c["type"] for c in chunks1] == exp1["chunk_types"]
-    assert _normalize_sse(chunks1) == exp1["normalized_chunks"]
+    assert [c["type"] for c in chunks1] == [
+        "start",
+        "start-step",
+        "tool-input-start",
+        "tool-input-delta",
+        "tool-input-available",
+        "tool-output-available",
+        "finish-step",
+        "start-step",
+        "data-maxai-block",
+        "data-conversation-saved",
+        "message-metadata",
+        "finish-step",
+        "finish",
+    ]
+    assert "".join(c["data"]["text"] for c in chunks1 if c["type"] == "data-maxai-block") == (
+        "{{/data/total_value_gbp}} [ev_test]\n{{cash-flows}} [inference]"
+    )
     assert (len(TestClient(app1).get("/v1/assistant/conversations").json()) == 1) is exp1["saved"]
 
     retry_calls: list[str] = []
@@ -888,14 +918,36 @@ def test_sse_tool_continuation_and_retry_match_2_68_baseline(tmp_path):
         },
         separators=(",", ":"),
     )
-    expected_chunks2 = [
-        {**chunk, "errorText": sanitized_error}
-        if chunk.get("type") == "tool-input-error" and chunk.get("toolCallId") == "call_bad"
-        else chunk
-        for chunk in exp2["normalized_chunks"]
+    assert [c["type"] for c in chunks2] == [
+        "start",
+        "start-step",
+        "tool-input-start",
+        "tool-input-delta",
+        "tool-input-error",
+        "finish-step",
+        "start-step",
+        "tool-input-start",
+        "tool-input-delta",
+        "tool-input-available",
+        "tool-output-available",
+        "finish-step",
+        "start-step",
+        "data-maxai-block",
+        "data-conversation-saved",
+        "message-metadata",
+        "finish-step",
+        "finish",
     ]
-    assert [c["type"] for c in chunks2] == exp2["chunk_types"]
-    assert _normalize_sse(chunks2) == expected_chunks2
+    error_chunks = [
+        c
+        for c in chunks2
+        if c.get("type") == "tool-input-error" and c.get("toolCallId") == "call_bad"
+    ]
+    assert len(error_chunks) == 1
+    assert error_chunks[0]["errorText"] == sanitized_error
+    assert "".join(c["data"]["text"] for c in chunks2 if c["type"] == "data-maxai-block") == (
+        "Recovered with note ok."
+    )
     assert (len(TestClient(app2).get("/v1/assistant/conversations").json()) == 1) is exp2["saved"]
 
 
@@ -959,8 +1011,29 @@ def test_sse_approval_stop_and_timeout_match_2_68_baseline(tmp_path, monkeypatch
         },
     )
     resumed_chunks = _parse_sse(resumed.text)
-    assert [c["type"] for c in resumed_chunks] == exp3["resume_chunk_types"]
-    assert _normalize_sse(resumed_chunks) == exp3["resume_normalized_chunks"]
+    assert [c["type"] for c in resumed_chunks] == [
+        "start",
+        "tool-input-available",
+        "tool-output-available",
+        "start-step",
+        "data-maxai-block",
+        "data-conversation-saved",
+        "message-metadata",
+        "finish-step",
+        "finish",
+    ]
+    assert "".join(
+        c["data"]["text"] for c in resumed_chunks if c["type"] == "data-maxai-block"
+    ) == ("Done.")
+    reloaded_resume = TestClient(app3_resumed).get("/v1/assistant/conversations/sse-approve").json()
+    resume_tool_parts = [
+        p
+        for m in reloaded_resume["messages"]
+        for p in m["parts"]
+        if p.get("toolCallId") == call_chunk["toolCallId"]
+    ]
+    assert len(resume_tool_parts) == 1
+    assert resume_tool_parts[0]["output"] == "saved:hi"
 
     token = CancellationToken()
 
@@ -977,8 +1050,7 @@ def test_sse_approval_stop_and_timeout_match_2_68_baseline(tmp_path, monkeypatch
     res4 = TestClient(app4).post("/v1/assistant/chat", json=_user_turn("sse-stop", "u1", "Stop me"))
     chunks4 = _parse_sse(res4.text)
     exp4 = _SSE_FIXTURE["cases"]["stop_cancelled"]
-    assert [c["type"] for c in chunks4] == exp4["chunk_types"]
-    assert _normalize_sse(chunks4) == exp4["normalized_chunks"]
+    assert [c["type"] for c in chunks4] == ["start", "start-step", "abort", "finish-step"]
     assert (len(TestClient(app4).get("/v1/assistant/conversations").json()) == 1) is exp4["saved"]
 
     async def slow_stream(messages, info: AgentInfo):
@@ -999,17 +1071,8 @@ def test_sse_approval_stop_and_timeout_match_2_68_baseline(tmp_path, monkeypatch
         )
     chunks5 = _parse_sse(res5.text)
     exp5 = _SSE_FIXTURE["cases"]["timeout"]
-    expected_types = [
-        "error" if chunk_type == "abort" else chunk_type for chunk_type in exp5["chunk_types"]
-    ]
-    expected_chunks = [
-        {"type": "error", "errorText": "assistant_timeout"}
-        if chunk.get("type") == "abort"
-        else chunk
-        for chunk in exp5["normalized_chunks"]
-    ]
-    assert [c["type"] for c in chunks5] == expected_types
-    assert _normalize_sse(chunks5) == expected_chunks
+    assert [c["type"] for c in chunks5] == ["start", "start-step", "error", "finish-step"]
+    assert [c["errorText"] for c in chunks5 if c["type"] == "error"] == ["assistant_timeout"]
     assert (len(TestClient(app5).get("/v1/assistant/conversations").json()) == 1) is exp5["saved"]
     assert any(getattr(rec, "status", None) == "timed_out" for rec in caplog.records)
 
@@ -1063,9 +1126,8 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
             200, stream=_DroppingByteStream(), headers={"content-type": "text/event-stream"}
         ),
     )
-    exp_reset = _SSE_FIXTURE["cases"]["broken_stream_transport_reset_openai"]
-    assert [c["type"] for c in chunks] == exp_reset["chunk_types"]
-    assert _normalize_sse(chunks) == exp_reset["normalized_chunks"]
+    assert [c["type"] for c in chunks] == ["start", "start-step", "error", "finish-step", "finish"]
+    assert [c["errorText"] for c in chunks if c["type"] == "error"] == ["provider_unavailable"]
     assert saved is False
 
     truncated_openai = (
@@ -1084,13 +1146,11 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
             200, text=truncated_openai, headers={"content-type": "text/event-stream"}
         ),
     )
-    exp_trunc_oai = _SSE_FIXTURE["cases"]["broken_stream_truncated_openai"]
-    assert [c["type"] for c in chunks] == exp_trunc_oai["chunk_types"]
-    assert _normalize_sse(chunks) == exp_trunc_oai["normalized_chunks"]
-    assert saved is exp_trunc_oai["saved"]
-    assert loaded_oai is not None
-    assert isinstance(loaded_oai.messages[-1], ModelResponse)
-    assert loaded_oai.messages[-1].state == "incomplete"
+    assert not any(
+        c["type"] in {"text-delta", "data-maxai-block", "data-conversation-saved"} for c in chunks
+    )
+    assert saved is False
+    assert loaded_oai is None
 
     truncated_anthropic = (
         'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_cut","type":"message","role":"assistant","content":[],"model":"claude-haiku-4-5-20251001","usage":{"input_tokens":10,"output_tokens":0}}}\n\n'
@@ -1107,13 +1167,11 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
             200, text=truncated_anthropic, headers={"content-type": "text/event-stream"}
         ),
     )
-    exp_trunc_ant = _SSE_FIXTURE["cases"]["broken_stream_truncated_anthropic"]
-    assert [c["type"] for c in chunks] == exp_trunc_ant["chunk_types"]
-    assert _normalize_sse(chunks) == exp_trunc_ant["normalized_chunks"]
-    assert saved is exp_trunc_ant["saved"]
-    assert loaded_ant is not None
-    assert isinstance(loaded_ant.messages[-1], ModelResponse)
-    assert loaded_ant.messages[-1].state == "incomplete"
+    assert not any(
+        c["type"] in {"text-delta", "data-maxai-block", "data-conversation-saved"} for c in chunks
+    )
+    assert saved is False
+    assert loaded_ant is None
 
     for provider, model_name, body in (
         ("openai", "gpt-5.6-sol", truncated_openai),

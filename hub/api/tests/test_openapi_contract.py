@@ -291,3 +291,65 @@ def test_openapi_models_read_only_admin_diagnostics_contract() -> None:
         "cursor_expired",
         "diagnostics_unavailable",
     }
+
+
+def test_openapi_registers_maxai_block_sse_frame() -> None:
+    from jsonschema import Draft202012Validator
+    from trading_max_api.agent.roles import ReadingEvidence
+    from trading_max_api.agent.service import MaxAIBlockData, serialize_maxai_block
+
+    contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
+    chat_200 = contract["paths"]["/v1/assistant/chat"]["post"]["responses"]["200"]
+    stream_schema = chat_200["content"]["text/event-stream"]["schema"]
+    assert "type" not in stream_schema
+    assert {"$ref": "#/components/schemas/MaxAIBlockEvent"} in stream_schema["anyOf"]
+    schemas = contract["components"]["schemas"]
+    event = schemas["MaxAIBlockEvent"]
+    assert event["properties"]["type"]["const"] == "data-maxai-block"
+    assert set(event["required"]) == {"type", "data"}
+    data = schemas["MaxAIBlockData"]
+    assert set(data["properties"]) == {"attempt_id", "block_id", "seq", "text", "citations"}
+    assert set(data["required"]) == {"attempt_id", "block_id", "seq", "text", "citations"}
+    assert data["additionalProperties"] is False
+
+    real_block = serialize_maxai_block(
+        MaxAIBlockData(
+            attempt_id="att_synth",
+            block_id="blk_synth",
+            seq=1,
+            text="Your Invest total is £1,005.66.",
+            citations=[
+                ReadingEvidence(
+                    source="account",
+                    tool="portfolio_overview",
+                    evidence_id="ev_synth",
+                    arguments={
+                        "snapshotId": "snap_synth",
+                        "scope": "invest",
+                        "field": "/data/total_value_gbp",
+                    },
+                )
+            ],
+        )
+    )
+    stream_validator = Draft202012Validator({**stream_schema, "components": contract["components"]})
+    stream_validator.validate(real_block)
+    stream_validator.validate({"type": "finish", "finishReason": "stop"})
+    assert not stream_validator.is_valid("data: {}\n\n")
+
+    block_validator = Draft202012Validator(
+        {"$ref": "#/components/schemas/MaxAIBlockEvent", "components": contract["components"]}
+    )
+    block_validator.validate(real_block)
+    assert not block_validator.is_valid(
+        {
+            "type": "data-maxai-block",
+            "data": {
+                "attempt_id": "att_synth",
+                "block_id": "blk_synth",
+                "seq": 0,
+                "text": "Invalid seq.",
+                "citations": [],
+            },
+        }
+    )

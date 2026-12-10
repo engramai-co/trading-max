@@ -47,6 +47,28 @@ def _latest_tool_message_payload(request: CapturedStubRequest) -> dict[str, Any]
     return json.loads(content) if isinstance(content, str) else content
 
 
+def _slot_id(payload: dict[str, Any], field: str, scope: str | None = None) -> str:
+    for entry in payload.get("fact_slots", ()):
+        if entry.get("field") == field and (scope is None or entry.get("scope") == scope):
+            return str(entry["id"])
+    raise AssertionError(f"Missing slot for field={field!r}, scope={scope!r} in {payload!r}")
+
+
+def _assistant_block_texts(reloaded_body: dict[str, Any]) -> list[str]:
+    return [
+        text
+        for msg in reloaded_body["messages"]
+        if msg["role"] == "assistant"
+        if (
+            text := "".join(
+                part["data"]["text"]
+                for part in msg["parts"]
+                if part.get("type") == "data-maxai-block"
+            )
+        )
+    ]
+
+
 def test_layer2_normal_streaming_and_gate_through_llm_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -60,12 +82,30 @@ def test_layer2_normal_streaming_and_gate_through_llm_model(
 
     async def scenario() -> None:
         gate = Gate()
+
+        def stream_bilingual_blocks(request: CapturedStubRequest) -> StubTextStream:
+            payload = _latest_tool_message_payload(request)
+            total_slot = _slot_id(payload, "total_value_gbp", "invest")
+            return StubTextStream(
+                chunks=(
+                    f"投资账户（Invest）总资产为 [[{total_slot}]]。",
+                    "运行正常 ✅。",
+                ),
+                gate=gate,
+            )
+
         stub = LocalOpenAIStub(
             [
-                StubTextStream(
-                    chunks=("截至 2 月 3 日，", "投资账户（Invest）运行正常 ✅。"),
-                    gate=gate,
-                )
+                StubToolCallsStream(
+                    calls=(
+                        StubToolCall(
+                            "portfolio_overview",
+                            {"scope": "invest"},
+                            tool_call_id="call_l2_gate",
+                        ),
+                    )
+                ),
+                StubDynamicResponse(stream_bilingual_blocks),
             ]
         )
         async with MaxAIHarness(tmp_path, local_stub=stub) as harness:
@@ -76,10 +116,10 @@ def test_layer2_normal_streaming_and_gate_through_llm_model(
             ) as stream:
                 assert stream.response is not None
                 assert stream.response.status_code == 200
-                first_delta = await stream.next_matching(
-                    lambda event: event.get("type") == "text-delta"
+                first_block = await stream.next_matching(
+                    lambda event: event.get("type") == "data-maxai-block"
                 )
-                assert first_delta["delta"] == "截至 2 月 3 日，"
+                assert first_block["data"]["text"] == "投资账户（Invest）总资产为 £1,005.66。"
                 await gate.wait_until_reached()
                 assert gate.continued is False
                 assert "运行正常" not in stream.text()
@@ -89,7 +129,7 @@ def test_layer2_normal_streaming_and_gate_through_llm_model(
                 assert gate.continued is True
                 assert stream.saw_done is True
                 assert stream.done_at_end is True
-                assert stream.text() == "截至 2 月 3 日，投资账户（Invest）运行正常 ✅。"
+                assert stream.text() == "投资账户（Invest）总资产为 £1,005.66。运行正常 ✅。"
                 assert any(e.get("type") == "data-conversation-saved" for e in stream.events)
 
             assert len(built_connections) == 1
@@ -97,7 +137,7 @@ def test_layer2_normal_streaming_and_gate_through_llm_model(
             assert built_connections[0].model == SYNTHETIC_LOCAL_MODEL
             assert built_connections[0].base_url == stub.base_url
 
-            assert len(stub.requests) == 1
+            assert len(stub.requests) == 2
             req = stub.requests[0]
             assert req.method == "POST"
             assert req.path == "/v1/chat/completions"
@@ -109,9 +149,9 @@ def test_layer2_normal_streaming_and_gate_through_llm_model(
             assert "openai-project" not in req.headers
 
             reloaded = (await harness.get_conversation("l2-stream-1")).json()
-            assert reloaded["messages"][1]["parts"][0]["text"] == (
-                "截至 2 月 3 日，投资账户（Invest）运行正常 ✅。"
-            )
+            assert _assistant_block_texts(reloaded) == [
+                "投资账户（Invest）总资产为 £1,005.66。运行正常 ✅。"
+            ]
 
         assert stub._server is None
 
@@ -124,10 +164,9 @@ def test_layer2_tool_call_and_continuation_with_outbound_structure_checks(tmp_pa
             tool_payload = _latest_tool_message_payload(request)
             assert tool_payload["status"] == "partial"
             assert tool_payload["scope"] == "invest"
-            ev_id = tool_payload["evidence_id"]
-            total = tool_payload["data"]["total_value_gbp"]
+            total_slot = _slot_id(tool_payload, "total_value_gbp", "invest")
             return StubTextStream(
-                chunks=(f"Your Invest account stands at £{total:,.2f} ", f"[{ev_id}]."),
+                chunks=(f"Your Invest account stands at [[{total_slot}]] ", "today."),
             )
 
         stub = LocalOpenAIStub(
@@ -182,7 +221,10 @@ def test_layer2_tool_call_and_continuation_with_outbound_structure_checks(tmp_pa
             assert tool_msg["tool_call_id"] == "call_l2_overview"
             tool_payload = _latest_tool_message_payload(req2)
             assert tool_payload["snapshot_id"] == harness.workspace.primary_snapshot_id
-            assert tool_payload["evidence_id"] in turn.text()
+            assert (
+                turn.blocks()[0]["data"]["citations"][0]["evidenceId"]
+                == tool_payload["evidence_id"]
+            )
             assert "1,005.66" in turn.text()
 
     asyncio.run(scenario())
@@ -410,7 +452,7 @@ def test_layer2_429_with_short_retry_after_retries_and_succeeds(tmp_path: Path) 
                     body={"error": {"message": "synthetic rate limit transient"}},
                     headers={"Retry-After": "0"},
                 ),
-                StubTextStream(chunks=("Recovered after 429 retry.",)),
+                StubTextStream(chunks=("Recovered after rate-limit retry.",)),
             ]
         )
         async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
@@ -418,7 +460,7 @@ def test_layer2_429_with_short_retry_after_retries_and_succeeds(tmp_path: Path) 
             assert turn.status_code == 200
             assert turn.done_at_end is True
             assert len(stub.requests) == 2
-            assert turn.text() == "Recovered after 429 retry."
+            assert turn.text() == "Recovered after rate-limit retry."
             assert turn.errors() == []
             assert any(e.get("type") == "data-conversation-saved" for e in turn.events)
 
@@ -495,23 +537,42 @@ def test_layer2_user_stop_mid_stream_aborts_upstream_and_blocks_late_chunks(
 ) -> None:
     async def scenario() -> None:
         gate = Gate()
+
+        def answer_with_gate(request: CapturedStubRequest) -> StubTextStream:
+            payload = _latest_tool_message_payload(request)
+            total_slot = _slot_id(payload, "total_value_gbp", "invest")
+            return StubTextStream(
+                chunks=(f"First verified part [[{total_slot}]]. ", "LATE_STUB_CHUNK_AFTER_STOP"),
+                gate=gate,
+            )
+
         stub = LocalOpenAIStub(
             [
-                StubTextStream(
-                    chunks=("First streamed part. ", "LATE_STUB_CHUNK_AFTER_STOP"),
-                    gate=gate,
+                StubToolCallsStream(
+                    calls=(
+                        StubToolCall(
+                            "portfolio_overview",
+                            {"scope": "invest"},
+                            tool_call_id="call_l2_stop",
+                        ),
+                    )
                 ),
+                StubDynamicResponse(answer_with_gate),
                 StubTextStream(chunks=("Clean reply after stop.",)),
             ]
         )
         async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
-            async with harness.open_chat_stream("l2-stop-1", "Start long reply.") as stream:
+            async with harness.open_chat_stream(
+                "l2-stop-1",
+                "Start long reply.",
+                context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
+            ) as stream:
                 assert stream.response is not None
                 assert stream.response.status_code == 200
-                first_delta = await stream.next_matching(
-                    lambda event: event.get("type") == "text-delta"
+                first_block = await stream.next_matching(
+                    lambda event: event.get("type") == "data-maxai-block"
                 )
-                assert first_delta["delta"] == "First streamed part. "
+                assert first_block["data"]["text"] == "First verified part £1,005.66."
                 await gate.wait_until_reached()
                 assert gate.continued is False
 
@@ -520,14 +581,17 @@ def test_layer2_user_stop_mid_stream_aborts_upstream_and_blocks_late_chunks(
 
             await asyncio.wait_for(stub.client_disconnected.wait(), timeout=5.0)
             await harness.wait_until_idle()
-            assert len(stub.requests) == 1
+            assert len(stub.requests) == 2
             assert stub.aborted_at_gate == 1
-            assert (await harness.get_conversation("l2-stop-1")).status_code == 404
+            partial = await harness.get_conversation("l2-stop-1")
+            assert partial.status_code == 200
+            assert _assistant_block_texts(partial.json()) == ["First verified part £1,005.66."]
+            assert "LATE_STUB_CHUNK_AFTER_STOP" not in str(partial.json())
 
             follow_up = await harness.chat("l2-stop-1", "Continue cleanly.", message_id="u2")
             assert follow_up.status_code == 200
             assert follow_up.done_at_end is True
-            assert len(stub.requests) == 2
+            assert len(stub.requests) == 3
             assert follow_up.text() == "Clean reply after stop."
 
     asyncio.run(scenario())
@@ -676,10 +740,13 @@ def _assert_wire_tool_pairing(messages: list[dict[str, Any]]) -> dict[str, dict[
 
 
 def test_layer2_ten_turn_tool_history_bounds_outbound_payload_growth(tmp_path: Path) -> None:
+    turn_words = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+
     async def scenario() -> None:
         responses: list[Any] = []
         for turn in range(1, 11):
             canary = f"SYNTH_L2_CANARY_{turn:02d}"
+            turn_word = turn_words[turn - 1]
             responses.append(
                 StubToolCallsStream(
                     calls=(
@@ -693,13 +760,11 @@ def test_layer2_ten_turn_tool_history_bounds_outbound_payload_growth(tmp_path: P
             )
 
             def answer_turn(
-                request: CapturedStubRequest, turn_no: int = turn, expected: str = canary
+                request: CapturedStubRequest, label: str = turn_word, expected: str = canary
             ) -> StubTextStream:
                 payload = _latest_tool_message_payload(request)
                 assert expected in json.dumps(payload)
-                return StubTextStream(
-                    chunks=(f"Turn {turn_no} verified snapshot [{payload['evidence_id']}].",)
-                )
+                return StubTextStream(chunks=(f"Turn {label} verified snapshot.",))
 
             responses.append(StubDynamicResponse(answer_turn))
 
@@ -777,13 +842,13 @@ def test_layer2_dual_stubs_consent_and_same_destination_switching(
                     model="actual-build-b",
                 ),
                 StubTextStream(
-                    chunks=("Reply from deepseek-r1 after tool.",),
+                    chunks=("Reply from deepseek after tool.",),
                     model="actual-build-b",
                     reasoning_content="REASONING_FROM_DEEPSEEK_R1",
                 ),
-                StubTextStream(chunks=("Follow-up on deepseek-r1.",), model="actual-build-b"),
-                StubTextStream(chunks=("Reply from qwen3:8b.",), model="actual-build-a"),
-                StubTextStream(chunks=("Retry from qwen3:8b.",), model="actual-build-a"),
+                StubTextStream(chunks=("Follow-up on deepseek.",), model="actual-build-b"),
+                StubTextStream(chunks=("Reply from qwen.",), model="actual-build-a"),
+                StubTextStream(chunks=("Retry from qwen.",), model="actual-build-a"),
                 StubTextStream(chunks=("Default first.",), model="deepseek-r1:14b"),
                 StubTextStream(chunks=("Default retried.",), model="deepseek-r1:14b"),
             ]
@@ -852,7 +917,12 @@ def test_layer2_dual_stubs_consent_and_same_destination_switching(
                 reasoning="high",
             )
             assert turn1.status_code == 200
-            assert "Reply from deepseek-r1 after tool." in turn1.text()
+            assert "Reply from deepseek after tool." in turn1.text()
+            assert any(
+                e.get("type") == "reasoning-delta"
+                and "REASONING_FROM_DEEPSEEK_R1" in e.get("delta", "")
+                for e in turn1.events
+            )
             assert len(stub_b.requests) == 0
             assert len(stub_a.requests) == 2
             assert stub_a.requests[0].json_body["model"] == "deepseek-r1:8b"
@@ -883,7 +953,7 @@ def test_layer2_dual_stubs_consent_and_same_destination_switching(
 
             turn2 = await harness.chat("l2-same-dest", "Continue on same route.", message_id="u2")
             assert turn2.status_code == 200
-            assert "Follow-up on deepseek-r1." in turn2.text()
+            assert "Follow-up on deepseek." in turn2.text()
             assert len(stub_a.requests) == 3
             assert stub_a.requests[2].json_body["model"] == "deepseek-r1:8b"
             assert stub_a.requests[2].json_body["reasoning_effort"] == "high"
@@ -895,11 +965,11 @@ def test_layer2_dual_stubs_consent_and_same_destination_switching(
                 route_id="ollama/qwen3:8b",
             )
             assert turn3.status_code == 200
-            assert "Reply from qwen3:8b." in turn3.text()
+            assert "Reply from qwen." in turn3.text()
             assert len(stub_a.requests) == 4
             outbound_a = stub_a.requests[3]
             assert outbound_a.json_body["model"] == "qwen3:8b"
-            assert "Reply from deepseek-r1 after tool." in outbound_a.raw_body.decode("utf-8")
+            assert "Reply from deepseek after tool." in outbound_a.raw_body.decode("utf-8")
             tool_msgs = _assert_wire_tool_pairing(outbound_a.json_body["messages"])
             assert "call_a_overview" in tool_msgs
 
@@ -908,21 +978,15 @@ def test_layer2_dual_stubs_consent_and_same_destination_switching(
             assert [m["metadata"]["routeId"] for m in assistants] == [
                 "ollama/deepseek-r1:8b",
                 "ollama/deepseek-r1:8b",
-                "ollama/deepseek-r1:8b",
                 "ollama/qwen3:8b",
             ]
             assert [m["metadata"]["model"] for m in assistants] == [
                 "actual-build-b",
                 "actual-build-b",
-                "actual-build-b",
                 "actual-build-a",
             ]
-            assert assistants[1]["metadata"]["reasoning"] == "high"
-            assert any(
-                part.get("type") == "reasoning"
-                and "REASONING_FROM_DEEPSEEK_R1" in part.get("text", "")
-                for part in assistants[1]["parts"]
-            )
+            assert assistants[0]["metadata"]["reasoning"] == "high"
+            assert "REASONING_FROM_DEEPSEEK_R1" not in str(saved)
 
             retry3 = await harness.chat(
                 "l2-same-dest",
@@ -932,7 +996,7 @@ def test_layer2_dual_stubs_consent_and_same_destination_switching(
                 target_message_id=assistants[-1]["id"],
             )
             assert retry3.status_code == 200
-            assert "Retry from qwen3:8b." in retry3.text()
+            assert "Retry from qwen." in retry3.text()
             assert len(stub_a.requests) == 5
             assert stub_a.requests[4].json_body["model"] == "qwen3:8b"
 

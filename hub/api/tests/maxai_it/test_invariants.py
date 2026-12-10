@@ -4,53 +4,107 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolReturnPart
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall
 from trading_max.llm import ModelConnection
 from trading_max.llm import build_model as real_build_model
 from trading_max_api import app as app_module
 
 from .harness import MaxAIHarness
-from .openai_stub import LocalOpenAIStub, StubTextStream
+from .openai_stub import (
+    CapturedStubRequest,
+    LocalOpenAIStub,
+    StubDynamicResponse,
+    StubTextStream,
+    StubToolCall,
+    StubToolCallsStream,
+)
 from .scripted_model import (
+    DynamicStep,
     Gate,
     ScriptedModel,
     TextStep,
     ToolCallSpec,
     latest_retry_prompts,
+    latest_tool_returns,
     retry_after_tool_error,
-    text_reply,
     tool_then_answer,
     tool_then_answer_steps,
 )
 
 
+def _slot_id(payload: dict[str, Any], field: str, scope: str | None = None) -> str:
+    for entry in payload.get("fact_slots", ()):
+        if entry.get("field") == field and (scope is None or entry.get("scope") == scope):
+            return str(entry["id"])
+    raise AssertionError(f"Missing slot for field={field!r}, scope={scope!r} in {payload!r}")
+
+
+def _assistant_texts(reloaded_body: dict[str, Any]) -> list[str]:
+    texts: list[str] = []
+    for msg in reloaded_body["messages"]:
+        if msg["role"] != "assistant":
+            continue
+        combined = "".join(
+            part["data"]["text"]
+            if part.get("type") == "data-maxai-block"
+            else part.get("text", "")
+            if part.get("type") == "text"
+            else ""
+            for part in msg["parts"]
+        )
+        if combined:
+            texts.append(combined)
+    return texts
+
+
 def test_gate_proves_first_segment_arrives_before_second_is_generated(tmp_path: Path) -> None:
     async def scenario() -> None:
         gate = Gate()
-        script = text_reply("First live chunk. ", "Second gated chunk.", gate=gate)
+        script = tool_then_answer(
+            "portfolio_overview",
+            {"scope": "invest"},
+            lambda returns: (
+                f"First live block [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]]. ",
+                f"Second gated block [[{_slot_id(returns[0].content, 'cash_gbp', 'invest')}]].",
+            ),
+            gate=gate,
+            gate_after_index=1,
+        )
         async with (
             MaxAIHarness(tmp_path, scripted_model=script) as harness,
-            harness.open_chat_stream("gate-live-1", "Stream two parts.") as stream,
+            harness.open_chat_stream(
+                "gate-live-1",
+                "Stream two parts.",
+                context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
+            ) as stream,
         ):
             assert stream.response is not None
             assert stream.response.status_code == 200
-            first_delta = await stream.next_matching(
-                lambda event: event.get("type") == "text-delta"
+            first_block = await stream.next_matching(
+                lambda event: event.get("type") == "data-maxai-block"
             )
-            assert first_delta["delta"] == "First live chunk. "
+            assert first_block["data"]["text"] == "First live block £1,005.66."
             await gate.wait_until_reached()
             assert gate.continued is False
-            assert "Second gated chunk." not in stream.text()
+            assert "Second gated block" not in stream.text()
 
             gate.open()
             await stream.drain()
             assert gate.continued is True
             assert stream.saw_done is True
             assert stream.done_at_end is True
-            assert stream.text() == "First live chunk. Second gated chunk."
+            assert stream.text() == "First live block £1,005.66. Second gated block £100.00."
+            assert not any(
+                event.get("type") in {"text-start", "text-delta", "text-end"}
+                for event in stream.events
+            )
 
     asyncio.run(scenario())
 
@@ -60,18 +114,31 @@ def test_stop_mid_stream_blocks_late_content_and_releases_conversation(tmp_path:
         gate = Gate()
         script = ScriptedModel(
             [
-                TextStep(chunks=("Visible before stop. ", "LATE_FORBIDDEN_TAIL"), gate=gate),
+                *tool_then_answer_steps(
+                    "portfolio_overview",
+                    {"scope": "invest"},
+                    lambda returns: (
+                        f"Visible before stop [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]]. ",
+                        "LATE_FORBIDDEN_TAIL",
+                    ),
+                    gate=gate,
+                    gate_after_index=1,
+                ),
                 TextStep(chunks=("Fresh turn after stop.",)),
             ]
         )
         async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
-            async with harness.open_chat_stream("stop-chat-1", "Start answering.") as stream:
+            async with harness.open_chat_stream(
+                "stop-chat-1",
+                "Start answering.",
+                context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
+            ) as stream:
                 assert stream.response is not None
                 assert stream.response.status_code == 200
-                first_delta = await stream.next_matching(
-                    lambda event: event.get("type") == "text-delta"
+                first_block = await stream.next_matching(
+                    lambda event: event.get("type") == "data-maxai-block"
                 )
-                assert first_delta["delta"] == "Visible before stop. "
+                assert first_block["data"]["text"] == "Visible before stop £1,005.66."
                 await gate.wait_until_reached()
                 assert gate.continued is False
 
@@ -84,14 +151,21 @@ def test_stop_mid_stream_blocks_late_content_and_releases_conversation(tmp_path:
             assert gate.continued is False
             listed = await harness.list_conversations()
             assert listed.status_code == 200
-            assert listed.json() == []
-            missing = await harness.get_conversation("stop-chat-1")
-            assert missing.status_code == 404
+            assert [row["id"] for row in listed.json()] == ["stop-chat-1"]
+            partial = await harness.get_conversation("stop-chat-1")
+            assert partial.status_code == 200
+            partial_body = partial.json()
+            assert _assistant_texts(partial_body) == ["Visible before stop £1,005.66."]
+            assert "LATE_FORBIDDEN_TAIL" not in str(partial_body)
 
             follow_up = await harness.chat("stop-chat-1", "Try again.", message_id="u2")
             assert follow_up.status_code == 200
             assert follow_up.text() == "Fresh turn after stop."
             stored = (await harness.get_conversation("stop-chat-1")).json()
+            assert _assistant_texts(stored) == [
+                "Visible before stop £1,005.66.",
+                "Fresh turn after stop.",
+            ]
             assert "LATE_FORBIDDEN_TAIL" not in str(stored)
 
     asyncio.run(scenario())
@@ -109,6 +183,8 @@ def _model_http_client(model: Any) -> Any:
 def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import json
+
     built_models: list[Any] = []
 
     def capture_build_model(connection: ModelConnection, **kwargs: Any) -> Any:
@@ -120,18 +196,35 @@ def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(
 
     async def scenario() -> None:
         send_gate = Gate()
-        delta_count = 0
+        block_count = 0
+
+        def stream_verified_blocks(request: CapturedStubRequest) -> StubTextStream:
+            tool_msgs = [m for m in request.json_body["messages"] if m.get("role") == "tool"]
+            payload = json.loads(tool_msgs[-1]["content"])
+            total_slot = _slot_id(payload, "total_value_gbp", "invest")
+            cash_slot = _slot_id(payload, "cash_gbp", "invest")
+            return StubTextStream(
+                chunks=(
+                    f"First chunk visible [[{total_slot}]]. ",
+                    f"Second chunk held in downstream send [[{cash_slot}]]. ",
+                    "Third chunk queued. ",
+                    "Fourth chunk queued. ",
+                    "Fifth chunk queued.",
+                )
+            )
+
         stub = LocalOpenAIStub(
             [
-                StubTextStream(
-                    chunks=(
-                        "Chunk 1 visible. ",
-                        "Chunk 2 held in downstream send. ",
-                        "Chunk 3 queued. ",
-                        "Chunk 4 queued. ",
-                        "Chunk 5 queued.",
+                StubToolCallsStream(
+                    calls=(
+                        StubToolCall(
+                            "portfolio_overview",
+                            {"scope": "invest"},
+                            tool_call_id="call_mx25_overview",
+                        ),
                     )
                 ),
+                StubDynamicResponse(stream_verified_blocks),
                 StubTextStream(chunks=("Immediate retry succeeded after downstream disconnect.",)),
             ]
         )
@@ -139,12 +232,12 @@ def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(
         def send_gate_wrapper(app: Any) -> Any:
             async def asgi(scope: Any, receive: Any, send: Any) -> None:
                 async def gated_send(message: Any) -> None:
-                    nonlocal delta_count
+                    nonlocal block_count
                     if scope["type"] == "http" and message["type"] == "http.response.body":
                         body = message.get("body", b"")
-                        if b'"text-delta"' in body:
-                            delta_count += 1
-                            if delta_count == 2:
+                        if b'"data-maxai-block"' in body:
+                            block_count += 1
+                            if block_count == 2:
                                 await send_gate.pause()
                     await send(message)
 
@@ -162,13 +255,17 @@ def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(
             ) as harness,
         ):
             try:
-                async with harness.open_chat_stream("mx25-disconnect", "Stream chunks.") as stream:
+                async with harness.open_chat_stream(
+                    "mx25-disconnect",
+                    "Stream chunks.",
+                    context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
+                ) as stream:
                     assert stream.response is not None
                     assert stream.response.status_code == 200
-                    first_delta = await stream.next_matching(
-                        lambda event: event.get("type") == "text-delta"
+                    first_block = await stream.next_matching(
+                        lambda event: event.get("type") == "data-maxai-block"
                     )
-                    assert first_delta["delta"] == "Chunk 1 visible. "
+                    assert first_block["data"]["text"] == "First chunk visible £1,005.66."
                     await send_gate.wait_until_reached()
                     assert len(built_models) == 1
                     first_client = _model_http_client(built_models[0])
@@ -211,9 +308,11 @@ def test_persisted_sqlite_conversation_matches_stream_across_app_reload(tmp_path
     async def scenario() -> None:
         def turn1_answer(returns: list[Any]) -> tuple[str, ...]:
             payload = returns[0].content
+            total_slot = _slot_id(payload, "total_value_gbp", "invest")
+            cash_slot = _slot_id(payload, "cash_gbp", "invest")
             return (
-                f"Invest total is £{payload['data']['total_value_gbp']:,.2f} "
-                f"[{payload['evidence_id']}].",
+                f"Invest total is [[{total_slot}]]. ",
+                f"Cash balance is [[{cash_slot}]].",
             )
 
         script = tool_then_answer(
@@ -235,6 +334,9 @@ def test_persisted_sqlite_conversation_matches_stream_across_app_reload(tmp_path
             assert first.done_at_end is True
             assert any(e.get("type") == "data-conversation-saved" for e in first.events)
             first_output = first.tool_outputs()[0]["output"]
+            assert len(first.blocks()) == 2
+            assert "£1,005.66" in first.text()
+            assert "£100.00" in first.text()
 
             second = await harness.chat(
                 "persist-1",
@@ -258,14 +360,25 @@ def test_persisted_sqlite_conversation_matches_stream_across_app_reload(tmp_path
             assert reopened_body["messages"] == live_messages
 
             roles = [msg["role"] for msg in reopened_body["messages"]]
-            assert roles[0] == "user"
-            assert roles.count("user") == 2
-            assert roles[-1] == "assistant"
+            assert roles == ["user", "assistant", "user", "assistant"]
 
             all_parts = [part for msg in reopened_body["messages"] for part in msg.get("parts", [])]
             tool_parts = [part for part in all_parts if part.get("toolCallId") == "call_persist_1"]
             assert len(tool_parts) == 1
             assert tool_parts[0]["output"] == first_output
+
+            turn1_blocks = [
+                part
+                for part in reopened_body["messages"][1]["parts"]
+                if part.get("type") == "data-maxai-block"
+            ]
+            turn2_blocks = [
+                part
+                for part in reopened_body["messages"][3]["parts"]
+                if part.get("type") == "data-maxai-block"
+            ]
+            assert turn1_blocks == first.blocks()
+            assert turn2_blocks == second.blocks()
 
             user_texts = [
                 "".join(part.get("text", "") for part in msg["parts"] if part.get("type") == "text")
@@ -273,18 +386,7 @@ def test_persisted_sqlite_conversation_matches_stream_across_app_reload(tmp_path
                 if msg["role"] == "user"
             ]
             assert user_texts == ["Check my Invest overview.", "Thanks, confirm that."]
-
-            assistant_texts = [
-                text
-                for msg in reopened_body["messages"]
-                if msg["role"] == "assistant"
-                if (
-                    text := "".join(
-                        part.get("text", "") for part in msg["parts"] if part.get("type") == "text"
-                    )
-                )
-            ]
-            assert assistant_texts == [first.text(), second.text()]
+            assert _assistant_texts(reopened_body) == [first.text(), second.text()]
 
     asyncio.run(scenario())
 
@@ -303,8 +405,7 @@ def test_cross_account_isolation_blocks_unauthorized_isa_and_broker_total(tmp_pa
                 tool_call_id="call_allowed_invest",
             ),
             answer=lambda returns: (
-                f"Invest only: £{returns[0].content['data']['total_value_gbp']:,.2f} "
-                f"[{returns[0].content['evidence_id']}].",
+                f"Invest only: [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]].",
             ),
             expected_error_substring="account scope is not available",
         )
@@ -357,8 +458,7 @@ def test_cross_account_isolation_blocks_unauthorized_isa_and_broker_total(tmp_pa
                 tool_call_id="call_allowed_holdings",
             ),
             answer=lambda returns: (
-                f"Invest holding {returns[0].content['data']['items'][0]['ticker']} "
-                f"[{returns[0].content['evidence_id']}].",
+                f"Invest holding [[{_slot_id(returns[0].content, 'ticker', 'invest')}]].",
             ),
             expected_error_substring="account scope is not available",
         )
@@ -404,8 +504,7 @@ def test_cross_snapshot_isolation_pins_older_snapshot_after_newer_publish(tmp_pa
                 "portfolio_overview",
                 {"scope": "invest"},
                 lambda returns: (
-                    f"Snap1 £{returns[0].content['data']['total_value_gbp']:,.2f} "
-                    f"[{returns[0].content['evidence_id']}].",
+                    f"First snapshot [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]].",
                 ),
                 tool_call_id="call_snap_1",
             ),
@@ -413,8 +512,7 @@ def test_cross_snapshot_isolation_pins_older_snapshot_after_newer_publish(tmp_pa
                 "portfolio_overview",
                 {"scope": "invest"},
                 lambda returns: (
-                    f"Snap2 £{returns[0].content['data']['total_value_gbp']:,.2f} "
-                    f"[{returns[0].content['evidence_id']}].",
+                    f"Second snapshot [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]].",
                 ),
                 tool_call_id="call_snap_2",
             ),
@@ -472,19 +570,25 @@ def test_bilingual_chinese_english_multibyte_streaming_and_reload_without_trunca
 ) -> None:
     async def scenario() -> None:
         prompt = "请用简体中文和 English 总结：投资账户（Invest）今日盈亏 £8.76 与 ¥123.45 📊"
-        chunks = (
-            "截至 2026 年 2 月 3 日，",
-            "投资账户（Invest）总资产为 £1,005.66，",
-            "折合参考符号 ¥ 与 € 无乱码，",
-            "包含四字节表情 📈📊 与英文混合句子 OK。",
+        expected = (
+            "投资账户（Invest）总资产为 £1,005.66，"
+            "折合参考符号 ¥ 与 € 无乱码，"
+            "包含四字节表情 📈📊 与英文混合句子 OK。"
         )
-        expected = "".join(chunks)
-        script = text_reply(*chunks)
+        script = tool_then_answer(
+            "portfolio_overview",
+            {"scope": "invest"},
+            lambda returns: (
+                f"投资账户（Invest）总资产为 [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]]，",
+                "折合参考符号 ¥ 与 € 无乱码，",
+                "包含四字节表情 📈📊 与英文混合句子 OK。",
+            ),
+        )
         async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
             turn = await harness.chat(
                 "utf8-bilingual-1",
                 prompt,
-                context={"page": "overview", "timezone": "Asia/Shanghai"},
+                context={"page": "overview", "scope": "invest", "timezone": "Asia/Shanghai"},
             )
             assert turn.status_code == 200
             assert turn.saw_done is True
@@ -499,8 +603,475 @@ def test_bilingual_chinese_english_multibyte_streaming_and_reload_without_trunca
 
             reloaded = (await harness.get_conversation("utf8-bilingual-1")).json()
             user_text = reloaded["messages"][0]["parts"][0]["text"]
-            assistant_text = reloaded["messages"][1]["parts"][0]["text"]
             assert user_text == prompt
-            assert assistant_text == expected
+            assert _assistant_texts(reloaded) == [expected]
+
+    asyncio.run(scenario())
+
+
+def test_rejected_sentence_canary_never_enters_sse_or_sqlite(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        mixed_canary = "CANARY_BAD_MIXED_SENTENCE £999,999.00 [[f999]]."
+        zero_fact_preface = "CANARY_ORPHAN_PREFACE_HELD. "
+        zero_fact_bad = "CANARY_BAD_ZERO_FACT 42.5%."
+        script = ScriptedModel(
+            [
+                *tool_then_answer_steps(
+                    "portfolio_overview",
+                    {"scope": "invest"},
+                    lambda returns: (
+                        f"Your Invest total is [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]]. ",
+                        mixed_canary,
+                    ),
+                ),
+                *tool_then_answer_steps(
+                    "portfolio_overview",
+                    {"scope": "invest"},
+                    lambda _returns: (zero_fact_preface, zero_fact_bad),
+                ),
+                *tool_then_answer_steps(
+                    "portfolio_overview",
+                    {"scope": "invest"},
+                    lambda returns: (
+                        "Here is your Invest overview. ",
+                        f"Total value is [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]].",
+                    ),
+                ),
+            ]
+        )
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            mixed = await harness.chat(
+                "canary-mixed",
+                "Check total and dividend yield.",
+                context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
+            )
+            assert mixed.status_code == 200
+            assert mixed.done_at_end is True
+            assert mixed.text() == "Your Invest total is £1,005.66."
+            assert "CANARY_BAD_MIXED_SENTENCE" not in str(mixed.events)
+            assert "999,999" not in str(mixed.events)
+            reloaded_mixed = (await harness.get_conversation("canary-mixed")).json()
+            assert _assistant_texts(reloaded_mixed) == ["Your Invest total is £1,005.66."]
+            assert "CANARY_BAD_MIXED_SENTENCE" not in str(reloaded_mixed)
+
+            rejected_only = await harness.chat(
+                "canary-zero-fact",
+                "Check yield.",
+                context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
+            )
+            assert rejected_only.status_code == 200
+            assert rejected_only.done_at_end is True
+            assert rejected_only.blocks() == []
+            assert "CANARY_ORPHAN_PREFACE_HELD" not in str(rejected_only.events)
+            assert "CANARY_BAD_ZERO_FACT" not in str(rejected_only.events)
+            assert (await harness.get_conversation("canary-zero-fact")).status_code == 404
+
+            with_preface = await harness.chat(
+                "canary-preface",
+                "Summarise Invest.",
+                context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
+            )
+            assert with_preface.status_code == 200
+            assert len(with_preface.blocks()) == 2
+            assert with_preface.text() == "Here is your Invest overview. Total value is £1,005.66."
+            reloaded_preface = (await harness.get_conversation("canary-preface")).json()
+            assert [m["role"] for m in reloaded_preface["messages"]] == ["user", "assistant"]
+            assert _assistant_texts(reloaded_preface) == [with_preface.text()]
+
+            db = harness.app.state.assistant.store._database
+            with db.read() as connection:
+                entry_jsons = [
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT entry_json FROM assistant_conversation_entries"
+                    ).fetchall()
+                ]
+                record_jsons = [
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT record_json FROM assistant_conversations"
+                    ).fetchall()
+                ]
+            assert entry_jsons
+            assert record_jsons
+            raw_rows = "\n".join((*entry_jsons, *record_jsons))
+            assert "Your Invest total is £1,005.66." in raw_rows
+            for forbidden in (
+                "CANARY_BAD_MIXED_SENTENCE",
+                "CANARY_ORPHAN_PREFACE_HELD",
+                "CANARY_BAD_ZERO_FACT",
+                "999,999",
+            ):
+                assert forbidden not in raw_rows
+
+    asyncio.run(scenario())
+
+
+def test_tool_call_boundary_closes_text_buffer_before_minting_new_slots(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        async def _borrow_step1(
+            _messages: list[Any], _info: AgentInfo
+        ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+            yield "Your cash is [[f1]]."
+            yield {
+                0: DeltaToolCall(
+                    name="portfolio_overview",
+                    json_args='{"scope":"invest"}',
+                    tool_call_id="call_borrow_1",
+                )
+            }
+
+        async def _borrow_step2(
+            messages: list[Any], _info: AgentInfo
+        ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+            returns = latest_tool_returns(messages)
+            total_slot = _slot_id(returns[0].content, "total_value_gbp", "invest")
+            yield f" Your account total is [[{total_slot}]]."
+
+        async def _poison_step1(
+            _messages: list[Any], _info: AgentInfo
+        ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+            yield "Your cash is £999"
+            yield {
+                0: DeltaToolCall(
+                    name="portfolio_overview",
+                    json_args='{"scope":"invest"}',
+                    tool_call_id="call_poison_1",
+                )
+            }
+
+        async def _poison_step2(
+            messages: list[Any], _info: AgentInfo
+        ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+            returns = latest_tool_returns(messages)
+            total_slot = _slot_id(returns[0].content, "total_value_gbp", "invest")
+            yield f"Your verified balance is [[{total_slot}]]."
+
+        async def _preface_step1(
+            _messages: list[Any], _info: AgentInfo
+        ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+            yield "Checking your Invest account."
+            yield {
+                0: DeltaToolCall(
+                    name="portfolio_overview",
+                    json_args='{"scope":"invest"}',
+                    tool_call_id="call_preface_1",
+                )
+            }
+
+        async def _preface_step2(
+            messages: list[Any], _info: AgentInfo
+        ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+            returns = latest_tool_returns(messages)
+            total_slot = _slot_id(returns[0].content, "total_value_gbp", "invest")
+            yield f" Your account total is [[{total_slot}]]."
+
+        async def _chain_step1(
+            _messages: list[Any], _info: AgentInfo
+        ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+            yield {
+                0: DeltaToolCall(
+                    name="portfolio_overview",
+                    json_args='{"scope":"invest"}',
+                    tool_call_id="call_chain_1",
+                )
+            }
+
+        async def _chain_step2(
+            messages: list[Any], _info: AgentInfo
+        ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+            returns = latest_tool_returns(messages)
+            total_slot = _slot_id(returns[0].content, "total_value_gbp", "invest")
+            yield f"Your Invest total is [[{total_slot}]]. Unclosed tail £888"
+            yield {
+                0: DeltaToolCall(
+                    name="list_holdings",
+                    json_args='{"scope":"invest"}',
+                    tool_call_id="call_chain_2",
+                )
+            }
+
+        async def _chain_step3(
+            messages: list[Any], _info: AgentInfo
+        ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+            returns = latest_tool_returns(messages)
+            ticker_slot = _slot_id(returns[0].content, "ticker", "invest")
+            yield f" Your holding is [[{ticker_slot}]]."
+
+        script = ScriptedModel(
+            [
+                DynamicStep(_borrow_step1),
+                DynamicStep(_borrow_step2),
+                DynamicStep(_poison_step1),
+                DynamicStep(_poison_step2),
+                DynamicStep(_preface_step1),
+                DynamicStep(_preface_step2),
+                DynamicStep(_chain_step1),
+                DynamicStep(_chain_step2),
+                DynamicStep(_chain_step3),
+            ]
+        )
+        ctx = {"page": "overview", "scope": "invest", "timezone": "Europe/London"}
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            borrowed = await harness.chat("boundary-borrow", "Check cash and total.", context=ctx)
+            assert borrowed.status_code == 200
+            assert borrowed.done_at_end is True
+            assert len(borrowed.blocks()) == 1
+            assert borrowed.text().strip() == "Your account total is £1,005.66."
+            assert "Your cash is" not in str(borrowed.events)
+            reloaded_borrowed = (await harness.get_conversation("boundary-borrow")).json()
+            assert _assistant_texts(reloaded_borrowed) == [borrowed.text()]
+            assert "Your cash is" not in str(reloaded_borrowed)
+
+            poisoned = await harness.chat("boundary-poison", "Check verified balance.", context=ctx)
+            assert poisoned.status_code == 200
+            assert poisoned.done_at_end is True
+            assert poisoned.text() == "Your verified balance is £1,005.66."
+            assert "£999" not in str(poisoned.events)
+            reloaded_poisoned = await harness.get_conversation("boundary-poison")
+            assert reloaded_poisoned.status_code == 200
+            assert _assistant_texts(reloaded_poisoned.json()) == [
+                "Your verified balance is £1,005.66."
+            ]
+
+            prefaced = await harness.chat("boundary-preface", "Check Invest total.", context=ctx)
+            assert prefaced.status_code == 200
+            assert prefaced.done_at_end is True
+            assert len(prefaced.blocks()) == 2
+            assert (
+                prefaced.text() == "Checking your Invest account. Your account total is £1,005.66."
+            )
+            reloaded_prefaced = (await harness.get_conversation("boundary-preface")).json()
+            assert _assistant_texts(reloaded_prefaced) == [prefaced.text()]
+
+            chained = await harness.chat("boundary-chain", "Check total and holdings.", context=ctx)
+            assert chained.status_code == 200
+            assert chained.done_at_end is True
+            assert [b["data"]["text"] for b in chained.blocks()] == [
+                "Your Invest total is £1,005.66.",
+                " Your holding is TEST.",
+            ]
+            assert "£888" not in str(chained.events)
+            reloaded_chained = (await harness.get_conversation("boundary-chain")).json()
+            assert _assistant_texts(reloaded_chained) == [
+                "Your Invest total is £1,005.66. Your holding is TEST."
+            ]
+
+            db = harness.app.state.assistant.store._database
+            with db.read() as connection:
+                raw_rows = "\n".join(
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT entry_json FROM assistant_conversation_entries"
+                    ).fetchall()
+                )
+            assert "Your account total is £1,005.66." in raw_rows
+            assert "Your cash is" not in raw_rows
+            assert "£999" not in raw_rows
+            assert "£888" not in raw_rows
+
+    asyncio.run(scenario())
+
+
+def test_bad_sentence_before_first_fact_preserves_valid_preface(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        script = tool_then_answer(
+            "portfolio_overview",
+            {"scope": "invest"},
+            lambda returns: (
+                "Here is your account summary. ",
+                "CANARY_MID_BAD_SENTENCE £999. ",
+                f"Total is [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]].",
+            ),
+        )
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            turn = await harness.chat(
+                "preface-after-bad",
+                "Summarise my Invest account.",
+                context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
+            )
+            assert turn.status_code == 200
+            assert turn.done_at_end is True
+            assert [b["data"]["text"] for b in turn.blocks()] == [
+                "Here is your account summary.",
+                " Total is £1,005.66.",
+            ]
+            assert turn.text() == "Here is your account summary. Total is £1,005.66."
+            assert "CANARY_MID_BAD_SENTENCE" not in str(turn.events)
+            assert "£999" not in str(turn.events)
+            reloaded = (await harness.get_conversation("preface-after-bad")).json()
+            assert _assistant_texts(reloaded) == [turn.text()]
+            assert "CANARY_MID_BAD_SENTENCE" not in str(reloaded)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "expected_sdk_reason"),
+    [("length", "length"), ("content_filter", "content-filter")],
+)
+def test_truncated_finish_reason_drops_tail_and_preface_but_keeps_committed_blocks(
+    tmp_path: Path, finish_reason: str, expected_sdk_reason: str
+) -> None:
+    def _answer_after_tool(request: CapturedStubRequest) -> StubTextStream:
+        tool_msg = next(
+            msg for msg in reversed(request.json_body["messages"]) if msg.get("role") == "tool"
+        )
+        payload = json.loads(tool_msg["content"])
+        total_slot = _slot_id(payload, "total_value_gbp", "invest")
+        return StubTextStream(
+            chunks=(
+                f"Your Invest total is [[{total_slot}]]. ",
+                "Your cash is still",
+            ),
+            finish_reason=finish_reason,
+        )
+
+    async def scenario() -> None:
+        stub = LocalOpenAIStub(
+            [
+                StubTextStream(chunks=("Your cash is still",), finish_reason=finish_reason),
+                StubTextStream(
+                    chunks=("Here is your summary. ", "Your cash is still"),
+                    finish_reason=finish_reason,
+                ),
+                StubToolCallsStream(
+                    calls=(
+                        StubToolCall(
+                            "portfolio_overview",
+                            {"scope": "invest"},
+                            tool_call_id=f"call_trunc_{finish_reason}",
+                        ),
+                    )
+                ),
+                StubDynamicResponse(_answer_after_tool),
+            ]
+        )
+        ctx = {"page": "overview", "scope": "invest", "timezone": "Europe/London"}
+        async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
+            tail_only = await harness.chat(
+                f"trunc-tail-{finish_reason}", "Check cash.", context=ctx
+            )
+            assert tail_only.status_code == 200
+            assert tail_only.done_at_end is True
+            assert tail_only.blocks() == []
+            assert "Your cash is still" not in str(tail_only.events)
+            assert not any(ev.get("type") == "data-conversation-saved" for ev in tail_only.events)
+            assert any(
+                ev.get("type") == "finish" and ev.get("finishReason") == expected_sdk_reason
+                for ev in tail_only.events
+            )
+            assert (
+                await harness.get_conversation(f"trunc-tail-{finish_reason}")
+            ).status_code == 404
+
+            preface_only = await harness.chat(
+                f"trunc-preface-{finish_reason}", "Summarise.", context=ctx
+            )
+            assert preface_only.status_code == 200
+            assert preface_only.done_at_end is True
+            assert preface_only.blocks() == []
+            assert "Here is your summary" not in str(preface_only.events)
+            assert "Your cash is still" not in str(preface_only.events)
+            assert not any(
+                ev.get("type") == "data-conversation-saved" for ev in preface_only.events
+            )
+            assert (
+                await harness.get_conversation(f"trunc-preface-{finish_reason}")
+            ).status_code == 404
+
+            partial = await harness.chat(
+                f"trunc-partial-{finish_reason}", "Check total and cash.", context=ctx
+            )
+            assert partial.status_code == 200
+            assert partial.done_at_end is True
+            assert [b["data"]["text"] for b in partial.blocks()] == [
+                "Your Invest total is £1,005.66."
+            ]
+            assert "Your cash is still" not in str(partial.events)
+            assert not any(ev.get("type") == "data-conversation-saved" for ev in partial.events)
+            assert any(
+                ev.get("type") == "finish" and ev.get("finishReason") == expected_sdk_reason
+                for ev in partial.events
+            )
+            reloaded = await harness.get_conversation(f"trunc-partial-{finish_reason}")
+            assert reloaded.status_code == 200
+            assert _assistant_texts(reloaded.json()) == ["Your Invest total is £1,005.66."]
+            assert "Your cash is still" not in str(reloaded.json())
+
+    asyncio.run(scenario())
+
+
+def test_followup_outbound_history_strips_prior_fact_slots_and_merges_v2_blocks(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        script = ScriptedModel(
+            [
+                *tool_then_answer_steps(
+                    "portfolio_overview",
+                    {"scope": "invest"},
+                    lambda returns: (
+                        f"Invest total is [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]]. ",
+                        f"Cash is [[{_slot_id(returns[0].content, 'cash_gbp', 'invest')}]].",
+                    ),
+                    tool_call_id="call_slot_turn1",
+                ),
+                *tool_then_answer_steps(
+                    "portfolio_overview",
+                    {"scope": "invest"},
+                    lambda returns: (
+                        f"Confirmed Invest total [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]].",
+                    ),
+                    tool_call_id="call_slot_turn2",
+                ),
+            ]
+        )
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            turn1 = await harness.chat(
+                "slot-strip-it",
+                "Check Invest total and cash.",
+                message_id="u1",
+                context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
+            )
+            assert turn1.status_code == 200
+            assert len(turn1.blocks()) == 2
+            assert turn1.tool_outputs()[0]["output"]["fact_slots"]
+
+            turn2 = await harness.chat(
+                "slot-strip-it",
+                "Check Invest total again.",
+                message_id="u2",
+                context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
+            )
+            assert turn2.status_code == 200
+            assert turn2.text() == "Confirmed Invest total £1,005.66."
+
+            final_outbound = script.calls[-1].messages
+            tool_returns = {
+                part.tool_call_id: part.content
+                for msg in final_outbound
+                if isinstance(msg, ModelRequest)
+                for part in msg.parts
+                if isinstance(part, ToolReturnPart)
+            }
+            assert "fact_slots" not in tool_returns["call_slot_turn1"]
+            assert tool_returns["call_slot_turn1"]["data"]["total_value_gbp"] > 0
+            assert tool_returns["call_slot_turn2"]["fact_slots"]
+
+            outbound_text_responses = [
+                "".join(p.content for p in msg.parts if isinstance(p, TextPart))
+                for msg in final_outbound
+                if isinstance(msg, ModelResponse)
+                and any(isinstance(p, TextPart) for p in msg.parts)
+            ]
+            assert outbound_text_responses == ["Invest total is £1,005.66. Cash is £100.00."]
+
+            reloaded = (await harness.get_conversation("slot-strip-it")).json()
+            reloaded_parts = [p for msg in reloaded["messages"] for p in msg["parts"]]
+            persisted_turn1_tool = next(
+                p for p in reloaded_parts if p.get("toolCallId") == "call_slot_turn1"
+            )
+            assert persisted_turn1_tool["output"]["fact_slots"]
 
     asyncio.run(scenario())

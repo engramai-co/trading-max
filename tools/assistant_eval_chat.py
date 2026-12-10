@@ -623,7 +623,8 @@ def _reconstruct_live_ui_message(
     part_index_by_call: dict[str, int] = {}
     calls_by_id: dict[str, ObservedToolCall] = {}
     call_order: list[str] = []
-    text_chunks: list[str] = []
+    all_text_chunks: list[str] = []
+    legacy_text_chunks: list[str] = []
 
     for chunk in chunks:
         kind = chunk.get("type")
@@ -703,12 +704,20 @@ def _reconstruct_live_ui_message(
                 output=None,
                 error_text=err,
             )
+        elif kind == "data-maxai-block":
+            data = chunk.get("data")
+            parts.append({"type": "data-maxai-block", "data": data})
+            if isinstance(data, dict) and isinstance(data.get("text"), str):
+                all_text_chunks.append(data["text"])
         elif kind == "text-delta":
-            text_chunks.append(str(chunk.get("delta") or ""))
+            delta = str(chunk.get("delta") or "")
+            legacy_text_chunks.append(delta)
+            all_text_chunks.append(delta)
 
-    raw_text = "".join(text_chunks)
-    if raw_text:
-        parts.append({"type": "text", "text": raw_text})
+    legacy_text = "".join(legacy_text_chunks)
+    if legacy_text:
+        parts.append({"type": "text", "text": legacy_text})
+    raw_text = "".join(all_text_chunks)
     message = {"id": message_id, "role": "assistant", "parts": parts}
     ordered_calls = [calls_by_id[cid] for cid in call_order if cid in calls_by_id]
     return message, ordered_calls, raw_text
@@ -2222,12 +2231,62 @@ def _pair_stored_turns(
     return True, exchanges
 
 
+def _extract_maxai_blocks(parts: Sequence[Any]) -> tuple[bool, list[dict[str, Any]]]:
+    blocks: list[dict[str, Any]] = []
+    attempt_id: str | None = None
+    seen_ids: set[str] = set()
+    for part in parts:
+        if not isinstance(part, dict) or part.get("type") != "data-maxai-block":
+            continue
+        data = part.get("data")
+        if not isinstance(data, dict):
+            return False, []
+        aid = data.get("attempt_id")
+        bid = data.get("block_id")
+        seq = data.get("seq")
+        text = data.get("text")
+        citations = data.get("citations")
+        if (
+            not isinstance(aid, str)
+            or not aid
+            or not isinstance(bid, str)
+            or not bid
+            or type(seq) is not int
+            or seq != len(blocks) + 1
+            or not isinstance(text, str)
+            or not text.strip()
+            or not isinstance(citations, list)
+            or bid in seen_ids
+            or (attempt_id is not None and aid != attempt_id)
+        ):
+            return False, []
+        attempt_id = aid
+        seen_ids.add(bid)
+        blocks.append(
+            {
+                "attempt_id": aid,
+                "block_id": bid,
+                "seq": seq,
+                "text": text,
+                "citations": citations,
+            }
+        )
+    return True, blocks
+
+
 def _message_text(msg: dict[str, Any]) -> str:
-    return "".join(
-        str(part.get("text") or "")
-        for part in msg.get("parts") or ()
-        if isinstance(part, dict) and part.get("type") == "text"
-    )
+    chunks: list[str] = []
+    for part in msg.get("parts") or ():
+        if not isinstance(part, dict):
+            continue
+        ptype = part.get("type")
+        if ptype == "data-maxai-block":
+            data = part.get("data")
+            if isinstance(data, dict) and isinstance(data.get("text"), str):
+                chunks.append(data["text"])
+        elif ptype == "text":
+            chunks.append(str(part.get("text") or ""))
+    return "".join(chunks)
 
 
 def _stored_tool_parts(msg: dict[str, Any]) -> list[dict[str, Any]]:
@@ -2264,8 +2323,16 @@ def _stored_assistant_matches_turn(
     *,
     expected_text: str,
     expected_calls: Sequence[ObservedToolCall],
+    expected_blocks: Sequence[dict[str, Any]] | None = None,
 ) -> bool:
-    if stored_assistant is None:
+    if stored_assistant is None or not expected_text.strip():
+        return False
+    stored_blocks_ok, stored_blocks = _extract_maxai_blocks(stored_assistant.get("parts") or ())
+    if not stored_blocks_ok:
+        return False
+    if expected_blocks is not None and (
+        not expected_blocks or stored_blocks != list(expected_blocks)
+    ):
         return False
     if _message_text(stored_assistant) != expected_text:
         return False
@@ -3993,10 +4060,14 @@ class StreamAndStorageIntegrity(Evaluator[BenchCaseInput, ChatTurnResult, BenchC
             return GateVerdict(value=False, reason="missing stored turnContext")
         if not turn.raw_answer.strip():
             return GateVerdict(value=False, reason="empty assistant answer")
+        live_blocks_ok, live_blocks = _extract_maxai_blocks(turn.sse_events)
+        if not live_blocks_ok:
+            return GateVerdict(value=False, reason="malformed live data-maxai-block")
         if not _stored_assistant_matches_turn(
             eval_asst,
             expected_text=turn.raw_answer,
             expected_calls=turn.calls,
+            expected_blocks=live_blocks or None,
         ):
             return GateVerdict(value=False, reason="stored assistant message/tools mismatch")
 

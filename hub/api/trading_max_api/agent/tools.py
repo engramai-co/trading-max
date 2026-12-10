@@ -55,6 +55,7 @@ from ..research import _freshness
 from ..valuation_evidence import freeze_valuation_evidence
 from .cache import turn_cache
 from .deps import AccountScope, AssistantDeps, bind_arguments, bind_page_defaults
+from .facts import mint_slots
 
 MAX_ARGUMENT_BYTES = 16 * 1024
 MAX_RESULT_BYTES = 48 * 1024
@@ -841,8 +842,11 @@ class _AssistantToolset(FunctionToolset[AssistantDeps]):
         return selected
 
 
+@dataclass
 class RoleToolset(WrapperToolset):
     """Apply role or page selections after individual registries prepare their available tools."""
+
+    mint_facts: bool = False
 
     async def get_tools(self, ctx: Context):
         registered = await super().get_tools(ctx)
@@ -981,7 +985,10 @@ class RoleToolset(WrapperToolset):
         except ModelRetry as exc:
             _rethrow_retry(exc, ctx)
         if isinstance(result, dict):
-            return _attach_bound_arguments(ctx.deps, name, tool_args, result)
+            bound = _attach_bound_arguments(ctx.deps, name, tool_args, result)
+            if self.mint_facts:
+                return mint_slots(ctx.deps, name, bound, max_bytes=MAX_RESULT_BYTES)
+            return bound
         return result
 
 

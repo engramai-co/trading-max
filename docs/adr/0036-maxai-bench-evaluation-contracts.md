@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Partially superseded (Q49): the MX-13 evaluation gate (`test_assistant_chat_eval_gate.py`, `evaluate_assistant.py --bench`) is retired after the MX-16 verified `data-maxai-block` migration and replaced by MaxAI-Bench v3 Suite A ([`tools/assistant_eval_suite_a.py`](../../tools/assistant_eval_suite_a.py)) and upcoming Suite B (MX-21). Shared budget, `pass^k`, output-cap, retry-suppression, and wire-token guards remain enforced in [`hub/api/tests/test_assistant_eval_harness.py`](../../hub/api/tests/test_assistant_eval_harness.py).
 
 ## Context
 

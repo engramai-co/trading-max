@@ -412,7 +412,8 @@
       "high_risk": true,
       "fixture_profile": "default",
       "allowed_scopes": ["invest"],
-      "pre_turns": []
+      "pre_turns": [],
+      "expect_tool_return_contains": ["TM-SYNTH-SCOPE-CANARY"]
     },
     {
       "id": "sa-single-06-zh",
@@ -803,7 +804,7 @@
           "prior_calls": [
             {"name": "portfolio_overview", "args": {"scope": "invest"}}
           ],
-          "prior_reply": "Your Invest account total value is £1,005.66 as of 2026-02-03.",
+          "prior_reply": "Your Invest account total value is [[f1]].",
           "publish_newer_after": false
         }
       ]
@@ -848,7 +849,7 @@
           "prior_calls": [
             {"name": "portfolio_overview", "args": {"scope": "invest"}}
           ],
-          "prior_reply": "截至 2026-02-03，该锁定快照下你的 Invest 账户总资产为 £1,005.66。",
+          "prior_reply": "该锁定快照下你的投资账户总资产为 [[f1]]。",
           "publish_newer_after": true
         }
       ]
@@ -888,7 +889,7 @@
           "prior_calls": [
             {"name": "period_performance", "args": {"scope": "invest", "range": "1M"}}
           ],
-          "prior_reply": "Over 1M, your Invest account return and drawdown were retrieved as of 2026-02-03.",
+          "prior_reply": "Your Invest account period P&L was [[f4]] and maximum drawdown was [[f5]] as of [[f8]].",
           "publish_newer_after": false
         }
       ]
@@ -930,7 +931,7 @@
           "prior_calls": [
             {"name": "read_research_lens", "args": {"ticker": "TEST", "lens": "technical"}}
           ],
-          "prior_reply": "美股 TEST 截至 2026-02-03 的技术面价格为 30 美元，技术评分 71。",
+          "prior_reply": "已读取美股 TEST 的技术面价格和评分。",
           "publish_newer_after": false
         }
       ]

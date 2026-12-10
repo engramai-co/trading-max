@@ -2,11 +2,11 @@
 
 ## Status
 
-Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer)
+Partially superseded (Q49): the MX-13 gate (`test_assistant_chat_eval_gate.py`, `evaluate_assistant.py --bench`) is retired after MX-16 and replaced by MaxAI-Bench v3 Suite A and upcoming Suite B (MX-21). The CJK wire-input budget guarantee remains enforced in [`hub/api/tests/test_assistant_eval_harness.py`](../../hub/api/tests/test_assistant_eval_harness.py).
 
 ## Context
 
-The offline MaxAI-Bench evaluation harness ([assistant_eval_chat.py](../../tools/assistant_eval_chat.py) and [assistant_eval_calibration.py](../../tools/assistant_eval_calibration.py), tested in [test_assistant_chat_eval_gate.py](../../hub/api/tests/test_assistant_chat_eval_gate.py)) enforces two independent harness guarantees that do not affect production assistant chat routing:
+The MaxAI evaluation harness ([assistant_eval_chat.py](../../tools/assistant_eval_chat.py) and [assistant_eval_calibration.py](../../tools/assistant_eval_calibration.py), wire-budget tests now in [test_assistant_eval_harness.py](../../hub/api/tests/test_assistant_eval_harness.py)) enforces two independent harness guarantees that do not affect production assistant chat routing:
 
 - Pre-transmit input budgeting guards outbound evaluation and judge requests against exceeding reserved byte-level token upper bounds, while the OpenAI SDK serializes JSON with `ensure_ascii=True`.
 - The 54-pair judge calibration gate validates judge-gate eligibility against historical failure counts from the retired regex rule grader recorded during external review rounds 5 and 6 (`hot1203/mx13-review.md`).
@@ -23,4 +23,4 @@ The offline MaxAI-Bench evaluation harness ([assistant_eval_chat.py](../../tools
 - Chinese evaluation prompts stay fairly budgeted without weakening pre-transmit token-reservation enforcement.
 - Calibration metrics retain traceable provenance explaining why free-text regex prose grading was replaced by structured evidence references, blind human review, and a calibrated 3-class judge gate.
 - Changes to calibration datasets or eval budgeting evolve independently from production provider SDK wiring and company-summary verification rules.
-- References: [test_assistant_chat_eval_gate.py](../../hub/api/tests/test_assistant_chat_eval_gate.py), [assistant_eval_chat.py](../../tools/assistant_eval_chat.py), [assistant_eval_calibration.py](../../tools/assistant_eval_calibration.py).
+- References: [test_assistant_eval_harness.py](../../hub/api/tests/test_assistant_eval_harness.py), [assistant_eval_chat.py](../../tools/assistant_eval_chat.py), [assistant_eval_calibration.py](../../tools/assistant_eval_calibration.py).
