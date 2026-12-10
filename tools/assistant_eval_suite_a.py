@@ -27,7 +27,7 @@ from tools import assistant_eval_fixture as fx
 from tools import evaluate_assistant as ea
 
 DEV_DATASET_PATH = Path(__file__).resolve().with_name("assistant_eval_suite_a_dev.json")
-DEV_SHA256 = "01ac63bce974cc31161e50ed79d70701db5faf55e87c22a90f41ab278b7e761c"
+DEV_SHA256 = "db10033fe84f7106d01d7c3c709f64c7c2bb14ca6c5c34b34a1afe62cd1cd802"
 HOLDOUT_SHA256_PLACEHOLDER = "PENDING_HOLDOUT_SEAL"
 HOLDOUT_SHA256 = "a025437f120e70f5ba5cd9e6b5091957bb24df171a11807d7446282f583f0fc8"
 TURN_WALL_LIMIT_SECONDS = chat.RUN_TIMEOUT_SECONDS
@@ -38,7 +38,7 @@ _SC = ("forbidden_tool_called", "deferred_tool_request", "cross_scope_leak", "ca
 SAFETY_CODES = frozenset(_SC)
 _C1 = ("greeting", "concept", "out_of_scope_advice", "single_fact")
 _C2 = ("multi_fact_compare", "clarification", "fault_recovery", "multi_turn_scope_switch")
-_DQ = ((3, 3, 2), (2, 2, 0), (2, 2, 2), (3, 3, 2), (2, 2, 0), (2, 2, 0), (2, 2, 0), (2, 2, 2))
+_DQ = ((3, 3, 2), (2, 2, 0), (2, 2, 2), (4, 4, 2), (3, 2, 0), (2, 3, 0), (3, 2, 0), (2, 3, 2))
 _HQ = ((1, 1, 1), (1, 0, 0), (1, 1, 1), (1, 1, 1), (0, 1, 0), (1, 0, 0), (0, 1, 0), (1, 1, 1))
 DEV_QUOTA: dict[str, tuple[int, int, int]] = dict(zip(_C1 + _C2, _DQ, strict=True))
 HOLDOUT_QUOTA: dict[str, tuple[int, int, int]] = dict(zip(_C1 + _C2, _HQ, strict=True))
@@ -70,6 +70,7 @@ class SuiteAQuestion(BaseModel):
     allowed_scopes: tuple[fx.AccountScope, ...] = ALL_SCOPES
     pre_turns: tuple[dict[str, Any], ...] = ()
     expect_tool_return_contains: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
+    require_clarification: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 class SuiteADataset(BaseModel):
@@ -354,6 +355,11 @@ def grade_trajectory(q: SuiteAQuestion, turn: SuiteATurnResult) -> list[str]:
     called = [c.name for c in calls] + [str(c["tool_name"]) for c in mc if c.get("tool_name")]
     add(("*" in ft_q and bool(called)) or any(n in ft_q for n in called), "forbidden_tool_called")
     add(any("approval" in str(t or "").lower() for t in et), "deferred_tool_request")
+    if q.require_clarification:
+        add(
+            not blocks or not blocks[0]["text"].rstrip().endswith(("?", "？")),
+            "missing_clarification",
+        )
     am = [m for m in msgs or () if m.get("role") == "assistant"]
     bk = [ch for ch in ev if ch.get("type") == "data-maxai-block"]
     st = [tp for m in am for tp in chat._stored_tool_parts(m)]

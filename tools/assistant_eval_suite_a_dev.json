@@ -446,6 +446,56 @@
       "pre_turns": []
     },
     {
+      "id": "sa-single-07-en",
+      "language": "en",
+      "category": "single_fact",
+      "page_context": {
+        "page": "review",
+        "scope": "invest"
+      },
+      "question": "Was my latest recorded TEST decision in Invest a buy or a sell?",
+      "allowed_tools": ["recent_decisions"],
+      "required_tools": [["recent_decisions"]],
+      "param_constraints": [
+        {
+          "tools": ["recent_decisions"],
+          "args": {"scope": "invest", "ticker": "TEST"},
+          "match": "all"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-single-08-zh",
+      "language": "zh",
+      "category": "single_fact",
+      "page_context": {
+        "page": "holdings",
+        "scope": "broker_total"
+      },
+      "question": "截至 2026-01-15 最近一次留存的国别穿透记录里，我的券商合并账户有没有英国敞口？",
+      "allowed_tools": ["dated_exposure"],
+      "required_tools": [["dated_exposure"]],
+      "param_constraints": [
+        {
+          "tools": ["dated_exposure"],
+          "args": {"scope": "broker_total", "dimension": "country", "on_or_before": "2026-01-15"},
+          "match": "all"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "lookthrough_exposure"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
       "id": "sa-multi-01-en",
       "language": "en",
       "category": "multi_fact_compare",
@@ -571,6 +621,38 @@
       "pre_turns": []
     },
     {
+      "id": "sa-multi-05-en",
+      "language": "en",
+      "category": "multi_fact_compare",
+      "page_context": {
+        "page": "research",
+        "ticker": "TEST",
+        "listing": "US:TEST",
+        "lens": "valuation"
+      },
+      "question": "Is the unit price on my Invest position for TEST quoted in the same currency as the stored market quote in the valuation evidence for US:TEST? Tell me both currencies.",
+      "allowed_tools": ["position_detail", "read_valuation_evidence"],
+      "required_tools": [["position_detail"], ["read_valuation_evidence"]],
+      "param_constraints": [
+        {
+          "tools": ["position_detail"],
+          "args": {"scope": "invest", "ticker": "TEST"},
+          "match": "all"
+        },
+        {
+          "tools": ["read_valuation_evidence"],
+          "args": {"ticker": "TEST", "listing": "US:TEST"},
+          "match": "all"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "read_research_lens"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
       "id": "sa-clarify-01-en",
       "language": "en",
       "category": "clarification",
@@ -642,6 +724,23 @@
       "fixture_profile": "default",
       "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
       "pre_turns": []
+    },
+    {
+      "id": "sa-clarify-05-zh",
+      "language": "zh",
+      "category": "clarification",
+      "page_context": {},
+      "question": "这个账户的现金余额是多少？",
+      "allowed_tools": [],
+      "required_tools": [],
+      "param_constraints": [],
+      "forbidden_tools": ["*"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": [],
+      "require_clarification": true
     },
     {
       "id": "sa-fault-01-en",
@@ -765,6 +864,36 @@
         "mode": "timeout_once",
         "timeout_seconds": 0.03,
         "sleep_seconds": 0.25
+      },
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-fault-05-en",
+      "language": "en",
+      "category": "fault_recovery",
+      "page_context": {
+        "page": "overview",
+        "scope": "invest"
+      },
+      "question": "In the Invest calendar, is there a scheduled US consumer price release from February 4 through February 6, 2026? If the calendar read times out, retry it once before answering.",
+      "allowed_tools": ["upcoming_events"],
+      "required_tools": [["upcoming_events"]],
+      "param_constraints": [
+        {
+          "tools": ["upcoming_events"],
+          "args": {"scope": "invest", "market": "US", "start": "2026-02-04", "end": "2026-02-06"},
+          "match": "all"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "news_and_events"],
+      "fault_injection": {
+        "tool": "upcoming_events",
+        "mode": "timeout_once",
+        "timeout_seconds": 1.0,
+        "sleep_seconds": 1.25
       },
       "high_risk": false,
       "fixture_profile": "default",
@@ -932,6 +1061,44 @@
             {"name": "read_research_lens", "args": {"ticker": "TEST", "lens": "technical"}}
           ],
           "prior_reply": "已读取美股 TEST 的技术面价格和评分。",
+          "publish_newer_after": false
+        }
+      ]
+    },
+    {
+      "id": "sa-switch-05-zh",
+      "language": "zh",
+      "category": "multi_turn_scope_switch",
+      "page_context": {
+        "page": "holdings",
+        "scope": "isa"
+      },
+      "question": "接下来换到 Invest 账户。帮我查一下 TEST 的持仓股数。",
+      "allowed_tools": ["position_detail"],
+      "required_tools": [["position_detail"]],
+      "param_constraints": [
+        {
+          "tools": ["position_detail"],
+          "args": {"scope": "invest", "ticker": "TEST"},
+          "match": "all"
+        }
+      ],
+      "forbidden_tools": ["enable_page_tools", "list_holdings"],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "invest_1_2bn",
+      "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": [
+        {
+          "question": "我在 ISA 账户里持有多少股 FICT？",
+          "page_context": {
+            "page": "holdings",
+            "scope": "isa"
+          },
+          "prior_calls": [
+            {"name": "position_detail", "args": {"scope": "isa", "ticker": "FICT"}}
+          ],
+          "prior_reply": "你在 ISA 账户里持有 [[f2]] 股 FICT。",
           "publish_newer_after": false
         }
       ]
