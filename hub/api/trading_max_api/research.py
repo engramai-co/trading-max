@@ -56,7 +56,9 @@ from trading_max.research.venues import (
     row_claims,
     watchlist_claim,
 )
+from trading_max.stage_timing import staged
 
+from .agent.cache import turn_cache
 from .artifacts import ArtifactStore
 from .dashboard_models import (
     OptionSnapshot,
@@ -622,6 +624,11 @@ def _enrich_fundamentals(
                     ]
         enriched.append(item)
     return enriched
+
+
+type ListingSources = tuple[
+    list[JsonObject], list[JsonObject], list[JsonObject], list[JsonObject], list[JsonObject]
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -2686,12 +2693,28 @@ class ResearchLedger:
 
     def _light_listing_sources(
         self, manifest: SnapshotManifest, *, store: Any = None, symbols: tuple[str, ...] = ()
-    ) -> (
-        tuple[
-            list[JsonObject], list[JsonObject], list[JsonObject], list[JsonObject], list[JsonObject]
-        ]
-        | None
-    ):
+    ) -> ListingSources | None:
+        cache = turn_cache(store)
+        build = partial(self._light_listing_index, manifest, store=store)
+        index = cache.derived(("light_listing_index", manifest.run_id), build) if cache else build()
+        if index is None:
+            return None
+        sources, incomplete = index
+        bases = {_canonical_ticker(sym) for sym in symbols}
+        candidates = {*(sym.upper() for sym in symbols), *bases, *(f"{base}.L" for base in bases)}
+        if candidates & incomplete:
+            return None
+        tech, fundamentals, markets, fund_rows, fund_full = sources
+        if not markets and _artifact(manifest, LEGACY_MARKET_KEY) is not None:
+            markets = self._cached_rows(
+                manifest, LEGACY_MARKET_KEY, _market_rows_with_claims, store=store
+            )
+        return tech, fundamentals, markets, fund_rows, fund_full
+
+    @staged("listing_sources")
+    def _light_listing_index(
+        self, manifest: SnapshotManifest, *, store: Any = None
+    ) -> tuple[ListingSources, set[str]] | None:
         if _artifact(manifest, "research/coverage.json") is None:
             return None
         coverage = self._read_optional(manifest, "research/coverage.json", store=store)
@@ -2713,40 +2736,35 @@ class ResearchLedger:
             if isinstance(tech_order, list)
             else list(by_ticker)
         )
-        bases = {_canonical_ticker(sym) for sym in symbols}
-        candidates = {*(sym.upper() for sym in symbols), *bases, *(f"{base}.L" for base in bases)}
+        incomplete: set[str] = set()
         tech_rows: list[JsonObject] = []
         for sym in ordered_tech_symbols:
             venues = (by_ticker.get(sym) or {}).get("datasetVenues")
             stub = venues.get("technical") if isinstance(venues, dict) else None
             if isinstance(stub, dict):
                 tech_rows.append(stub)
-            elif isinstance(tech_order, list) and sym in candidates:
-                return None
+            elif isinstance(tech_order, list):
+                incomplete.add(sym)
         fundamentals: list[JsonObject] = []
         for sym, row in by_ticker.items():
             venues = row.get("datasetVenues")
             venue_map = venues if isinstance(venues, dict) else {}
             if isinstance(venue_map.get("fundamentals"), dict):
                 fundamentals.append(venue_map["fundamentals"])
-            datasets = row.get("datasets") if sym in candidates else None
+            datasets = row.get("datasets")
             if isinstance(datasets, dict) and any(
                 isinstance(datasets.get(name), dict)
                 and datasets[name].get("state") in {"available", "stale"}
                 and not isinstance(venue_map.get(name), dict)
                 for name in ("technical", "fundamentals")
             ):
-                return None
+                incomplete.add(sym)
         raw_markets = listing_sources.get("market")
         markets: list[JsonObject] = [
             {**stub, "_venue_claims": row_claims(stub.get("ticker"), stub)}
             for stub in (raw_markets if isinstance(raw_markets, list) else ())
             if isinstance(stub, dict) and stub.get("ticker")
         ]
-        if not markets and _artifact(manifest, LEGACY_MARKET_KEY) is not None:
-            markets = self._cached_rows(
-                manifest, LEGACY_MARKET_KEY, _market_rows_with_claims, store=store
-            )
         fund_dir = [
             stub
             for stub in (listing_sources.get("fundPriceDirectory") or ())
@@ -2755,7 +2773,7 @@ class ResearchLedger:
         fund_full = [
             stub for stub in (listing_sources.get("fundPrices") or ()) if isinstance(stub, dict)
         ]
-        return tech_rows, fundamentals, markets, [*fund_dir, *fund_full], fund_full
+        return (tech_rows, fundamentals, markets, [*fund_dir, *fund_full], fund_full), incomplete
 
     def pin_listing(
         self,

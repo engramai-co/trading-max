@@ -245,9 +245,12 @@ def _build_synthetic_workspace(
                             "id": f"rep-{ticker}",
                             "date": "2026-02-05",
                             "status": "reported",
-                            "epsEstimate": 0.6,
-                            "epsActual": 0.65,
+                            "estimatedEps": 0.6,
+                            "actualEps": 0.65,
                             "surprisePct": 8.33,
+                            "fiscalPeriod": "2025Q4",
+                            "currency": "USD",
+                            "source": "synthetic-provider",
                         },
                         {
                             "id": f"sched-{ticker}",
@@ -552,18 +555,32 @@ def test_sliced_and_whole_artifact_paths_match_for_all_affected_tools(
             assert sliced_res == unsliced_res
             assert sliced_res["status"] in {"ok", "partial"}
 
-        events_field_args = tools.ResearchArgs(
-            ticker=ticker, lens="analyst", field="earningsEvents"
-        )
-        assert tools.read_research_lens(sliced_ctx, events_field_args) == tools.read_research_lens(
-            unsliced_ctx, events_field_args
-        )
+        direct = tools.ResearchArgs(ticker=ticker, field="earningsEvents")
+        explicit = direct.model_copy(update={"lens": "analyst"})
+        conflicting = direct.model_copy(update={"lens": "overview", "discover": True})
+        expected = tools.read_research_lens(unsliced_ctx, explicit)
+        assert [row["status"] for row in expected["data"]["items"]] == ["reported", "scheduled"]
+        assert tools.read_research_lens(sliced_ctx, direct) == expected
+        assert tools.read_research_lens(sliced_ctx, conflicting) == expected
 
         earnings_args = research_tools.SecurityArgs(ticker=ticker)
         sliced_earnings = research_tools.research_earnings(sliced_ctx, earnings_args)
         unsliced_earnings = research_tools.research_earnings(unsliced_ctx, earnings_args)
         assert sliced_earnings == unsliced_earnings
         assert sliced_earnings["status"] == "ok"
+        brief = sliced_earnings["data"]
+        assert brief["report"] == {
+            "date": "2026-02-05",
+            "id": f"rep-{ticker}",
+            "fiscalPeriod": "2025Q4",
+            "currency": "USD",
+            "actual": 0.65,
+            "estimate": 0.6,
+            "surprise": 8.33,
+        }
+        assert {estimate["metric"] for estimate in brief["estimates"]} == {"eps", "revenue"}
+        assert brief["changes"][0]["current"] == 2.5
+        assert sliced_earnings["sources"][0]["source_id"].startswith("src_")
 
         for group in VALUATION_GROUPS:
             val_args = tools.ValuationArgs(ticker=ticker, listing=f"US:{ticker}", group=group)

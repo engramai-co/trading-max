@@ -1395,6 +1395,38 @@ def test_light_listing_falls_back_to_legacy_market_when_current_market_has_zero_
     )
 
 
+def test_light_listing_index_is_reused_with_candidate_specific_fallback(tmp_path, monkeypatch):
+    store = ArtifactStore(tmp_path)
+    technical = {"rows": [{"ticker": t, "mic": "XNYS"} for t in ("TEST", "OTHER", "ALIAS.L")]}
+    coverage = build_coverage_payload({"technical": (technical, AS_OF)})
+    for row in coverage["rows"]:
+        if row["ticker"] != "TEST":
+            row["datasetVenues"].pop("technical")
+    publish_fixture(store, extra_artifacts={tools.COVERAGE: coverage, tools.TECHNICAL: technical})
+    ledger = ResearchLedger(store, WatchlistStore(tmp_path))
+    factory = AssistantDepsFactory(store, bind_price_series=ledger.bind_price_series)
+    deps = factory.for_run()
+    with_build = ledger._light_listing_index
+    builds = []
+
+    def build(*args, **kwargs):
+        builds.append(1)
+        return with_build(*args, **kwargs)
+
+    monkeypatch.setattr(ledger, "_light_listing_index", build)
+    assert (
+        ledger._light_listing_sources(deps.manifest, store=deps.store, symbols=("OTHER",)) is None
+    )
+    assert (
+        ledger._light_listing_sources(deps.manifest, store=deps.store, symbols=("ALIAS",)) is None
+    )
+    light = deps.selected_listing("TEST", light=True)
+    assert light.same_listing(deps.selected_listing("TEST"))
+    assert builds == [1]
+    assert factory.for_run().selected_listing("TEST", light=True).same_listing(light)
+    assert builds == [1, 1]
+
+
 def test_partial_nested_venue_conflict_keeps_retained_financials_in_discovery_and_read(tmp_path):
     store = ArtifactStore(tmp_path / "partial_retained")
     technical = {
@@ -2401,14 +2433,6 @@ def test_mx2_review_fixes_cover_complete_json_unknown_keys_legacy_and_scope_inte
         "next_action": "correct_arguments",
         "unsupported": ["unknown_field"],
     }
-
-    legacy_deps = AssistantDepsFactory(store, tool_profile="legacy").for_run("research")
-    with pytest.raises(ModelRetry) as legacy_err:
-        tools.read_research_lens(
-            _ctx(legacy_deps),
-            tools.ResearchArgs(ticker="TEST", field="earningsEvents", lens="overview"),
-        )
-    assert json.loads(str(legacy_err.value.message))["allowed"] == {"lens": ["analyst"]}
 
     toolset = tools.RoleToolset(tools.build_assistant_toolset())
 

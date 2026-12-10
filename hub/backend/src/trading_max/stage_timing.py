@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
+from threading import Event
 from time import perf_counter
 
 
@@ -15,6 +16,23 @@ class StageClock:
     def __init__(self) -> None:
         self.seconds: dict[str, float] = {}
         self._open: list[list] = []
+        self.worker_started = False
+        self.worker_finished = Event()
+        self.worker_finished_at = 0.0
+
+    def in_worker[**P, R](self, function: Callable[P, R]) -> Callable[P, R]:
+        queued_at = perf_counter()
+
+        def timed(*args: P.args, **kwargs: P.kwargs) -> R:
+            self.seconds["thread_queue"] = perf_counter() - queued_at
+            self.worker_started = True
+            try:
+                return function(*args, **kwargs)
+            finally:
+                self.worker_finished_at = perf_counter()
+                self.worker_finished.set()
+
+        return timed
 
     def enter(self, name: str) -> None:
         now = perf_counter()
@@ -35,6 +53,11 @@ class StageClock:
 
 
 _active: ContextVar[StageClock | None] = ContextVar("trading_max_stage_clock", default=None)
+
+
+def measured_worker[**P, R](function: Callable[P, R]) -> Callable[P, R]:
+    clock = _active.get()
+    return clock.in_worker(function) if clock is not None else function
 
 
 @contextmanager

@@ -4,12 +4,12 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import chain
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from exchange_calendars.errors import CalendarError
-from pydantic import AfterValidator, Field, StringConstraints, model_validator
+from pydantic import Field, model_validator
 from pydantic_core import PydanticCustomError
 from trading_max.infrastructure.artifacts import ArtifactIntegrityError
 from trading_max.infrastructure.snapshots import SnapshotIntegrityError
@@ -19,7 +19,7 @@ from trading_max.research.calendars.events import window_bounds
 from trading_max.research.calendars.refresh import MACRO_KEY
 from trading_max.research.listing import LONDON, broker_listing
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY, web_url
-from trading_max.stage_timing import staged
+from trading_max.stage_timing import stage, staged
 
 from ..research_listing import PinnedListing
 from .cache import TurnSnapshotCache, turn_cache
@@ -31,6 +31,7 @@ from .tools import (
     FINANCIALS,
     FUNDAMENTALS,
     TECHNICAL,
+    CalendarDay,
     Context,
     Json,
     Paged,
@@ -48,13 +49,6 @@ FUND_PRICES = "research/fund_prices.json"
 YAHOO = "Yahoo Finance"
 
 
-def _day(value):
-    return date.fromisoformat(value).isoformat()
-
-
-Day = Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}$"), AfterValidator(_day)]
-
-
 MARKET_ZONES = {
     "US": "America/New_York",
     "GB": "Europe/London",
@@ -70,8 +64,8 @@ ReleaseMarket = Literal["US", "GB", "EA", "JP", "HK", "KR"]
 
 class EventArgs(Scoped, Paged):
     market: ReleaseMarket | None = Field(default=None, exclude_if=lambda value: value is None)
-    start: Day
-    end: Day
+    start: CalendarDay
+    end: CalendarDay
     ticker: Ticker | None = None
 
     @model_validator(mode="after")
@@ -84,6 +78,24 @@ class EventArgs(Scoped, Paged):
                 "calendar_window_bounds", "Choose an ordered window of at most 366 calendar days."
             )
         return self
+
+
+EventKind = Literal["macro", "earnings", "dividend", "exchange"]
+_EVENT_KIND_GROUPS = {
+    "ex_dividend": "dividend",
+    "dividend_pay": "dividend",
+    "holiday": "exchange",
+    "half_day": "exchange",
+}
+
+
+class UpcomingEventArgs(EventArgs):
+    kinds: list[EventKind] | None = Field(
+        default=None,
+        min_length=1,
+        exclude_if=lambda value: value is None,
+        description="Only return these calendar categories. Use macro for economic releases.",
+    )
 
 
 def _stamp(raw):
@@ -1037,6 +1049,30 @@ def _headline_stories_with_refs(articles: list[dict], references: dict[str, str]
     return list(headlines.values())
 
 
+def _macro_entries(read, args, start, end, cache, keys, issues):
+    macro = read.read(MACRO_KEY)
+    keys.append(MACRO_KEY)
+    if not macro:
+        issues.append("macro_calendar_unavailable")
+    elif args.start < macro.get("window_start", args.start) or args.end > macro.get(
+        "window_end", args.end
+    ):
+        issues.append("outside_published_macro_window")
+    if macro:
+        macro_records, macro_issues = _cached_macro_table(read, macro, cache)
+        issues.extend(macro_issues)
+        return list(
+            _macros_windowed(
+                macro,
+                macro_records,
+                _clamp_date_offset(start, -1).isoformat(),
+                _clamp_date_offset(end, 1).isoformat(),
+                args.market,
+            )
+        )
+    return []
+
+
 @staged("event_index")
 def _build_event_index(
     deps,
@@ -1044,20 +1080,24 @@ def _build_event_index(
     codes: set[str],
     *,
     upcoming: bool,
+    kinds: frozenset[EventKind],
     session_zone=None,
     cache: TurnSnapshotCache | None,
 ) -> _EventBucketIndex:
     name = "upcoming_events" if upcoming else "news_and_events"
     read = _Read(deps, name, args, args.scope)
     start, end = date.fromisoformat(args.start), date.fromisoformat(args.end)
+    issues: list[str] = []
+    keys: list[str] = []
+    if kinds == {"macro"}:
+        entries = _macro_entries(read, args, start, end, cache, keys, issues)
+        return _bucket_events(read, entries, keys, issues, upcoming, kinds, session_zone)
     pad_start_date = _clamp_date_offset(start, -2)
     pad_end_date = _clamp_date_offset(end, 2)
     pad_start = pad_start_date.isoformat()
     pad_end = pad_end_date.isoformat()
     pad_start_ts = datetime.combine(pad_start_date, time.min, UTC).timestamp()
     pad_end_ts = datetime.combine(pad_end_date, time.max, UTC).timestamp()
-    issues: list[str] = []
-    keys: list[str] = []
     symbols: set[str] = set()
     if args.ticker:
         symbols.add(args.ticker)
@@ -1168,36 +1208,20 @@ def _build_event_index(
             if entry:
                 entries.append(entry)
     if upcoming:
-        macro = read.read(MACRO_KEY)
-        keys.append(MACRO_KEY)
-        if not macro:
-            issues.append("macro_calendar_unavailable")
-        elif args.start < macro.get("window_start", args.start) or args.end > macro.get(
-            "window_end", args.end
-        ):
-            issues.append("outside_published_macro_window")
-        if macro:
-            macro_records, macro_issues = _cached_macro_table(read, macro, cache)
-            issues.extend(macro_issues)
-            entries.extend(
-                _macros_windowed(
-                    macro,
-                    macro_records,
-                    _clamp_date_offset(start, -1).isoformat(),
-                    _clamp_date_offset(end, 1).isoformat(),
-                    args.market,
+        if not kinds or "macro" in kinds:
+            entries.extend(_macro_entries(read, args, start, end, cache, keys, issues))
+        if not kinds or "exchange" in kinds:
+            with stage("calendar_lookup"):
+                entries.extend(
+                    entry
+                    for entry in _market_days_fast(
+                        names,
+                        _clamp_date_offset(start, -1),
+                        _clamp_date_offset(end, 1),
+                        issues,
+                    )
+                    if entry
                 )
-            )
-        entries.extend(
-            entry
-            for entry in _market_days_fast(
-                names,
-                _clamp_date_offset(start, -1),
-                _clamp_date_offset(end, 1),
-                issues,
-            )
-            if entry
-        )
     else:
         entries.extend(
             entry
@@ -1241,10 +1265,18 @@ def _build_event_index(
             )
         headlines = _headline_stories_with_refs(articles, references)
         entries = [r for r in entries if r["kind"] != "news"] + headlines
+    return _bucket_events(read, entries, keys, issues, upcoming, kinds, session_zone)
+
+
+def _bucket_events(read, entries, keys, issues, upcoming, kinds, session_zone):
+    deps, args = read.deps, read.args
     zone = ZoneInfo(MARKET_ZONES[args.market]) if args.market else session_zone
     tz = deps.timezone
     raw_buckets: dict[tuple[str, str, str], list[tuple[dict, datetime | None]]] = defaultdict(list)
     for row in entries:
+        kind = row["kind"]
+        if kinds and _EVENT_KIND_GROUPS.get(kind, kind) not in kinds:
+            continue
         if args.market and row["kind"] == "macro" and row.get("market") != args.market:
             continue
         instant_raw = row.get("instant")
@@ -1342,13 +1374,13 @@ def _slice_buckets(
     return selected
 
 
-def _event_data_tuned(deps, args: EventArgs, *, upcoming: bool, session_zone=None):
+def _event_data_tuned(deps, args: EventArgs, *, upcoming: bool, kinds, session_zone=None):
     name = "upcoming_events" if upcoming else "news_and_events"
     read = _Read(deps, name, args, args.scope)
     codes = read.account_codes(args.scope)
     if not deps.manifest:
         return read.missing()
-    if deps.listing_error:
+    if deps.listing_error and kinds != {"macro"}:
         return read.missing(deps.listing_error)
     cache = turn_cache(deps.store)
     zone_key = session_zone.key if session_zone is not None else None
@@ -1359,28 +1391,32 @@ def _event_data_tuned(deps, args: EventArgs, *, upcoming: bool, session_zone=Non
         args.scope,
         args.ticker,
         args.market,
+        kinds,
         args.start,
         args.end,
         deps.timezone.key,
         zone_key,
     )
-    if cache is not None and cache.enabled and deps.snapshot_id:
-        try:
-            index = cache.derived(
-                index_key,
-                lambda: _build_event_index(
-                    deps, args, codes, upcoming=upcoming, session_zone=session_zone, cache=cache
-                ),
-            )
-        except (ArtifactIntegrityError, SnapshotIntegrityError):
-            return read.integrity("artifact_integrity_error")
-    else:
-        try:
-            index = _build_event_index(
-                deps, args, codes, upcoming=upcoming, session_zone=session_zone, cache=cache
-            )
-        except (ArtifactIntegrityError, SnapshotIntegrityError):
-            return read.integrity("artifact_integrity_error")
+
+    def build():
+        return _build_event_index(
+            deps,
+            args,
+            codes,
+            upcoming=upcoming,
+            kinds=kinds,
+            session_zone=session_zone,
+            cache=cache,
+        )
+
+    try:
+        index = (
+            cache.derived(index_key, build)
+            if cache is not None and cache.enabled and deps.snapshot_id
+            else build()
+        )
+    except (ArtifactIntegrityError, SnapshotIntegrityError):
+        return read.integrity("artifact_integrity_error")
     for corrupted_key in index.integrity_keys:
         read.record_integrity(corrupted_key)
     present_keys = [key for key in dict.fromkeys(index.keys) if read.ref(key) is not None]
@@ -1391,22 +1427,23 @@ def _event_data_tuned(deps, args: EventArgs, *, upcoming: bool, session_zone=Non
     metadata = {"timezone": deps.timezone.key, "start": args.start, "end": args.end}
     if not upcoming:
         metadata["news_basis"] = "Headlines are dated leads. A price move's cause is unverified."
-    slice_rows = _slice_buckets(
-        deps.snapshot_id,
-        index,
-        cursor=args.cursor,
-        limit=args.limit,
-        upcoming=upcoming,
-    )
-    page = read.page_slice(
-        slice_rows,
-        total_items=index.total_items,
-        args=args,
-        data=metadata,
-        keys=index.keys,
-        issues=index.issues,
-    )
-    page["evidence_id"] = _short_id("ev_", [page["evidence_id"], deps.timezone.key])
+    with stage("event_page"):
+        slice_rows = _slice_buckets(
+            deps.snapshot_id,
+            index,
+            cursor=args.cursor,
+            limit=args.limit,
+            upcoming=upcoming,
+        )
+        page = read.page_slice(
+            slice_rows,
+            total_items=index.total_items,
+            args=args,
+            data=metadata,
+            keys=index.keys,
+            issues=index.issues,
+        )
+        page["evidence_id"] = _short_id("ev_", [page["evidence_id"], deps.timezone.key])
     return page
 
 
@@ -1587,9 +1624,14 @@ def _event_data_legacy(deps, args, *, upcoming, session_zone=None):
 
 
 def event_data(deps, args, *, upcoming, session_zone=None):
-    if getattr(deps, "tool_profile", "tuned") == "legacy":
+    kinds = (
+        frozenset(args.kinds or ())
+        if upcoming and isinstance(args, UpcomingEventArgs)
+        else frozenset()
+    )
+    if getattr(deps, "tool_profile", "tuned") == "legacy" and not kinds:
         return _event_data_legacy(deps, args, upcoming=upcoming, session_zone=session_zone)
-    return _event_data_tuned(deps, args, upcoming=upcoming, session_zone=session_zone)
+    return _event_data_tuned(deps, args, upcoming=upcoming, kinds=kinds, session_zone=session_zone)
 
 
 def news_and_events(ctx: Context, args: EventArgs) -> Json:
@@ -1597,6 +1639,6 @@ def news_and_events(ctx: Context, args: EventArgs) -> Json:
     return event_data(ctx.deps, args, upcoming=False)
 
 
-def upcoming_events(ctx: Context, args: EventArgs) -> Json:
+def upcoming_events(ctx: Context, args: UpcomingEventArgs) -> Json:
     """Read scheduled macro releases, earnings, dividends, exchange holidays and early closes in the user's timezone."""
     return event_data(ctx.deps, args, upcoming=True)

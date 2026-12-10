@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from pydantic_ai import ModelRetry
 from trading_max.research.calendars.refresh import MACRO_KEY
 from trading_max.research.news import NEWS_KEY
@@ -280,6 +281,81 @@ def test_pinned_api_calendar_dates_and_early_close(tmp_path):
         assert {"news", "macro"} == {
             r["kind"] for r in client.get("/health").json()["eventRefreshes"]
         }
+
+
+@pytest.mark.parametrize(
+    ("market", "day", "expected"),
+    [("US", "2026-11-25", 1), (None, "2026-11-26", 1), ("GB", "2026-11-25", 0)],
+)
+def test_macro_calendar_matches_full_rows_and_reads_only_macro(
+    tmp_path, monkeypatch, market, day, expected
+):
+    store = ArtifactStore(tmp_path)
+    manifest = publish(store)
+    macro = store.read_json(manifest.run_id, MACRO_KEY)
+    release = macro["sources"]["hk"]["events"][0]
+    release.update(
+        market="US",
+        date="2026-11-25",
+        instant="2026-11-26T02:00:00+00:00",
+        timezone="America/New_York",
+    )
+    macro.update(window_start="2026-11-26", window_end="2026-11-30")
+    store.publish_typed(
+        scope="research",
+        source="synthetic",
+        artifacts=[
+            store.immutable_artifacts.put_json(key=ref.key, payload=macro)
+            if ref.key == MACRO_KEY
+            else store.immutable_artifacts.put_json(
+                key=ref.key, payload=store.read_json(manifest.run_id, ref.key)
+            )
+            for ref in manifest.artifacts
+        ],
+    )
+    query = {"scope": "invest", "market": market, "start": day, "end": day, "limit": 20}
+    factory = AssistantDepsFactory(store)
+    full = events.event_data(factory.for_run(), events.EventArgs(**query), upcoming=True)
+    reads = []
+    original = store.read_json
+
+    def read(run_id, key):
+        reads.append(key)
+        return original(run_id, key)
+
+    monkeypatch.setattr(store, "read_json", read)
+    narrow = events.UpcomingEventArgs(**query, kinds=["macro"])
+    result = events.event_data(factory.for_run(), narrow, upcoming=True)
+    filtered = [row for row in full["data"]["items"] if row["kind"] == "macro"]
+    assert result["data"]["items"] == filtered
+    assert result["data"]["total_items"] == len(filtered) == expected
+    assert reads == [MACRO_KEY]
+    if market == "US":
+        assert result["status"] == "partial"
+        assert result["quality"]["issues"] == ["outside_published_macro_window"]
+        assert filtered[0]["local_date"] == "2026-11-26"
+        assert filtered[0]["status"] == "provisional"
+
+
+def test_calendar_filters_dividends_and_exchange_before_pagination(tmp_path):
+    store = ArtifactStore(tmp_path)
+    publish(store)
+    deps = AssistantDepsFactory(store).for_run()
+    query = args().model_dump()
+    with pytest.raises(ValidationError):
+        events.UpcomingEventArgs(**query, kinds=["news"])
+    full = events.event_data(deps, events.EventArgs(**query), upcoming=True)
+    filtered = [
+        row
+        for row in full["data"]["items"]
+        if row["kind"] in {"dividend", "ex_dividend", "dividend_pay", "holiday", "half_day"}
+    ]
+    selected = events.UpcomingEventArgs(**{**query, "limit": 1}, kinds=["dividend", "exchange"])
+    page = events.event_data(deps, selected, upcoming=True)["data"]
+    assert page["items"] == filtered[:1]
+    assert page["total_items"] == len(filtered) > 1
+    second = selected.model_copy(update={"cursor": page["next_cursor"]})
+    assert events.event_data(deps, second, upcoming=True)["data"]["items"] == filtered[1:2]
 
 
 def test_conflicting_fill_instrument_does_not_match_exact_listing(tmp_path):

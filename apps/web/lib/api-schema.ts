@@ -15862,8 +15862,8 @@ export interface operations {
                 /** @description invest, isa, Trading 212 investment accounts combined (broker_total), imported CFD (cfd), or household including the CFD cash-equity proxy. */
                 scope: "invest" | "isa" | "broker_total" | "household" | "cfd";
                 market?: ("US" | "GB" | "EA" | "JP" | "HK" | "KR") | null;
-                start: string;
-                end: string;
+                start: components["schemas"]["CalendarDay"];
+                end: components["schemas"]["CalendarDay"];
                 ticker?: components["schemas"]["Ticker"] | null;
                 timezone?: string;
             };
