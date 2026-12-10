@@ -459,8 +459,9 @@
       "param_constraints": [
         {
           "tools": ["recent_decisions"],
-          "args": {"scope": "invest", "ticker": "TEST"},
-          "match": "all"
+          "args": {"scope": "invest"},
+          "match": "all",
+          "receipt_fields": ["decision_side:TEST"]
         }
       ],
       "forbidden_tools": ["enable_page_tools"],
@@ -485,7 +486,8 @@
         {
           "tools": ["dated_exposure"],
           "args": {"scope": "broker_total", "dimension": "country", "on_or_before": "2026-01-15"},
-          "match": "all"
+          "match": "all",
+          "receipt_fields": ["country:United Kingdom"]
         }
       ],
       "forbidden_tools": ["enable_page_tools", "lookthrough_exposure"],
@@ -642,7 +644,8 @@
         {
           "tools": ["read_valuation_evidence"],
           "args": {"ticker": "TEST", "listing": "US:TEST"},
-          "match": "all"
+          "match": "all",
+          "receipt_fields": ["spot_currency"]
         }
       ],
       "forbidden_tools": ["enable_page_tools", "read_research_lens"],
@@ -884,8 +887,9 @@
       "param_constraints": [
         {
           "tools": ["upcoming_events"],
-          "args": {"scope": "invest", "market": "US", "start": "2026-02-04", "end": "2026-02-06"},
-          "match": "all"
+          "args": {"scope": "invest", "start": "2026-02-04", "end": "2026-02-06"},
+          "match": "all",
+          "receipt_fields": ["macro:US:Consumer prices"]
         }
       ],
       "forbidden_tools": ["enable_page_tools", "news_and_events"],

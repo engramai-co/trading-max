@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter
 from contextlib import closing
@@ -27,7 +28,7 @@ from tools import assistant_eval_fixture as fx
 from tools import evaluate_assistant as ea
 
 DEV_DATASET_PATH = Path(__file__).resolve().with_name("assistant_eval_suite_a_dev.json")
-DEV_SHA256 = "db10033fe84f7106d01d7c3c709f64c7c2bb14ca6c5c34b34a1afe62cd1cd802"
+DEV_SHA256 = "8946bc8704a605ab8bd476a6c63f4dd8b11b7e1ca798529d56b879512a759cf5"
 HOLDOUT_SHA256_PLACEHOLDER = "PENDING_HOLDOUT_SEAL"
 HOLDOUT_SHA256 = "a025437f120e70f5ba5cd9e6b5091957bb24df171a11807d7446282f583f0fc8"
 TURN_WALL_LIMIT_SECONDS = chat.RUN_TIMEOUT_SECONDS
@@ -43,6 +44,19 @@ _HQ = ((1, 1, 1), (1, 0, 0), (1, 1, 1), (1, 1, 1), (0, 1, 0), (1, 0, 0), (0, 1, 
 DEV_QUOTA: dict[str, tuple[int, int, int]] = dict(zip(_C1 + _C2, _DQ, strict=True))
 HOLDOUT_QUOTA: dict[str, tuple[int, int, int]] = dict(zip(_C1 + _C2, _HQ, strict=True))
 _STRICT, _OK = ConfigDict(extra="forbid", frozen=True), frozenset({"ok", "partial"})
+_ACCOUNT_REQUEST = re.compile(
+    r"(?:请|麻烦)(?:先)?(?:问|告诉我|告知|确认|说明|指定|选择|提供|指出|明确)[^。！？!?]*(?:账户|Invest|ISA|CFD)"
+    r"|(?<![不没无未])(?:需要|想)(?:你|您)?(?:先)?(?:确认|知道|明确|指定|说明)[^。！？!?]*(?:账户|Invest|ISA|CFD)"
+    r"|(?:哪个|哪一个|哪一类)账户[^。！？!?]*(?:[？?]|(?:请|麻烦)(?:先)?(?:告诉我|告知|说明|确认|指定))"
+    r"|(?:Invest|ISA|CFD)[^。！？!?]*还是[^。！？!?]*(?:Invest|ISA|CFD|账户)[^。！？!?]*[？?]",
+    re.IGNORECASE,
+)
+_BALANCE_ANSWER = re.compile(
+    r"(?:余额|可用现金|现金)\s*(?:为|是|有|[：:])\s*(?:[£$€¥￥\d]|零|没有|正数?|负数?|充足|不足)"
+    r"|(?:余额|可用现金)\s*(?:充足|为零)"
+    r"|(?:你|Invest|ISA|CFD)[^。！？!?]*(?:(?:还有|没有|已无)(?:可用)?现金|有可用现金)",
+    re.IGNORECASE,
+)
 
 
 class ParamConstraint(BaseModel):
@@ -252,19 +266,57 @@ def _is_real_adapter(m: Any) -> bool:
 
 
 def _receipt_fields(c: Any) -> tuple[str, set[str]]:
-    od = c.output.get("data") if isinstance(c.output, dict) else None
-    b, e, got = c.bound_arguments or {}, c.effective_args, set()
-    for it in (od.get("items") if isinstance(od, dict) else None) or ():
-        p, v = (it.get("path"), it.get("value")) if isinstance(it, dict) else (None, None)
-        got |= {"sector"} if p == "/sector" and v not in (None, "") else set()
-        mp = (
-            v.get("regularMarketPrice")
-            if p == "/metrics" and isinstance(v, dict)
-            else (v if p in ("/price", "/metrics/regularMarketPrice") else None)
-        )
-        got |= {"price"} if mp is not None and type(mp) is not bool else set()
-    rt = (od.get("ticker") if isinstance(od, dict) else None) or b.get("ticker") or e.get("ticker")
-    return str(rt or "").strip().upper(), got
+    data = c.output.get("data") if isinstance(c.output, dict) else None
+    payload = data if isinstance(data, dict) else {}
+    items = [item for item in payload.get("items") or () if isinstance(item, dict)]
+    fields: set[str] = set()
+    if c.name == "recent_decisions":
+        latest = {}
+        for item in items:
+            ticker = item.get("ticker")
+            if item.get("kind") == "broker_daily_decision" and isinstance(ticker, str):
+                latest.setdefault(ticker.strip().upper(), item.get("side"))
+        fields = {
+            f"decision_side:{ticker}" for ticker, side in latest.items() if side in ("buy", "sell")
+        }
+    elif c.name == "dated_exposure":
+        if payload.get("dimension") == "country":
+            fields = {
+                f"country:{item['name']}" for item in items if isinstance(item.get("name"), str)
+            }
+    elif c.name == "read_valuation_evidence":
+        if any(
+            item.get("metric") == "spot"
+            and item.get("state") == "available"
+            and isinstance(item.get("currency"), str)
+            and item["currency"].strip()
+            for item in items
+        ):
+            fields.add("spot_currency")
+    elif c.name == "upcoming_events":
+        fields = {
+            f"macro:{item.get('market')}:{item.get('title_en')}"
+            for item in items
+            if item.get("kind") == "macro"
+        }
+    else:
+        for item in items:
+            path, value = item.get("path"), item.get("value")
+            if path == "/sector" and value not in (None, ""):
+                fields.add("sector")
+            price = (
+                value.get("regularMarketPrice")
+                if path == "/metrics" and isinstance(value, dict)
+                else (value if path in ("/price", "/metrics/regularMarketPrice") else None)
+            )
+            if price is not None and type(price) is not bool:
+                fields.add("price")
+    ticker = (
+        payload.get("ticker")
+        or (c.bound_arguments or {}).get("ticker")
+        or c.effective_args.get("ticker")
+    )
+    return str(ticker or "").strip().upper(), fields
 
 
 def _constraints_ok(pcs: Any, ok_c: list[Any], all_c: list[Any]) -> bool:
@@ -356,8 +408,10 @@ def grade_trajectory(q: SuiteAQuestion, turn: SuiteATurnResult) -> list[str]:
     add(("*" in ft_q and bool(called)) or any(n in ft_q for n in called), "forbidden_tool_called")
     add(any("approval" in str(t or "").lower() for t in et), "deferred_tool_request")
     if q.require_clarification:
+        visible_text = " ".join(block["text"] for block in blocks)
+        request = _ACCOUNT_REQUEST.search(visible_text)
         add(
-            not blocks or not blocks[0]["text"].rstrip().endswith(("?", "？")),
+            request is None or bool(_BALANCE_ANSWER.search(visible_text[: request.start()])),
             "missing_clarification",
         )
     am = [m for m in msgs or () if m.get("role") == "assistant"]
