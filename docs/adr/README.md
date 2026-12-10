@@ -165,3 +165,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0121](0121-assistant-research-slices.md) | Publish source-bound assistant research slices for held and watchlist securities | Accepted |
 | [ADR-0122](0122-maxai-token-triggered-context-compaction.md) | Token-triggered outbound context compaction for MaxAI | Accepted |
 | [ADR-0123](0123-maxai-calendar-and-listing-reads.md) | MaxAI calendar and listing reads | Accepted |
+| [ADR-0124](0124-maxai-suite-b-agent-judging.md) | Offline agent judging for MaxAI-Bench Suite B | Accepted |

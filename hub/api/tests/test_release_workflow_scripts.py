@@ -523,6 +523,7 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
     assert "-- hub/api/tests" in core_suite_run
     assert "--ignore=hub/api/tests/maxai_it" in core_suite_run
     assert "--ignore=hub/api/tests/test_assistant_suite_a.py" in core_suite_run
+    assert "--ignore=hub/api/tests/test_assistant_suite_b.py" in core_suite_run
     assert "--ignore=hub/api/tests/test_assistant_eval_harness.py" in core_suite_run
     assert "--ignore=hub/api/tests/test_local_upgrade.py" in core_suite_run
     assert " -n " not in f" {core_suite_run} "
@@ -541,6 +542,7 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
     assert "tools/run_ci_pytest.py" in eval_text
     assert "--durations=25" in eval_text
     assert "hub/api/tests/test_assistant_suite_a.py" in eval_text
+    assert "hub/api/tests/test_assistant_suite_b.py" in eval_text
     assert "hub/api/tests/test_assistant_eval_harness.py" in eval_text
 
     expected_upgrade_setup = jobs["backend-tests-upgrade-1"]["steps"][:-1]

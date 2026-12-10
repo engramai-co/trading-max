@@ -187,6 +187,7 @@ jobs:
           -- hub/api/tests
           --ignore=hub/api/tests/maxai_it
           --ignore=hub/api/tests/test_assistant_suite_a.py
+          --ignore=hub/api/tests/test_assistant_suite_b.py
           --ignore=hub/api/tests/test_assistant_eval_harness.py
           --ignore=hub/api/tests/test_local_upgrade.py
 
@@ -219,7 +220,9 @@ jobs:
           uv run python tools/run_ci_pytest.py
           --label "Backend tests (eval)"
           --durations=25
-          -- hub/api/tests/test_assistant_suite_a.py hub/api/tests/test_assistant_eval_harness.py
+          -- hub/api/tests/test_assistant_suite_a.py
+          hub/api/tests/test_assistant_suite_b.py
+          hub/api/tests/test_assistant_eval_harness.py
 
   backend-tests-upgrade-1:
     name: Backend tests (upgrade 1/3)
