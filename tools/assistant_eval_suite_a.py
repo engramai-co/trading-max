@@ -7,7 +7,7 @@ import argparse
 import json
 import sys
 from collections import Counter
-from contextlib import asynccontextmanager, closing
+from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,10 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / s) for s in ("", "hub/backend/src", "hub/api")]
 
 from pydantic import BaseModel, ConfigDict, Field
-from pydantic_ai.messages import TextPart
 from pydantic_ai.models import Model, function, test, wrapper
 from trading_max_api.agent import facts, runtime, service
-from trading_max_api.agent.facts import FactSlot, FactTable, split_sentences, verify_sentence
+from trading_max_api.agent.facts import FactSlot
 
 from tools import assistant_eval_bench as bench
 from tools import assistant_eval_chat as chat
@@ -97,6 +96,7 @@ class SuiteATurnResult:
     trace: dict[str, Any] = field(default_factory=dict)
     fact_slots: tuple[FactSlot, ...] = ()
     page_context: dict[str, Any] = field(default_factory=dict)
+    verified_sources: dict[str, str] = field(default_factory=dict)
 
 
 def dataset_sha256(ds: SuiteADataset) -> str:
@@ -136,22 +136,6 @@ def load_dataset(path: Path = DEV_DATASET_PATH, *, split: str = "dev", **kw: Any
     if errs := validate_dataset(ds, expected_sha256=sha, disallow_ids=kw.get("disallow_ids", ())):
         raise ValueError("; ".join(errs))
     return ds
-
-
-class _SuiteAObservingModel(chat._ObservingModel):
-    @asynccontextmanager
-    async def request_stream(
-        self, messages, model_settings, model_request_parameters, run_context=None
-    ):
-        async with super().request_stream(
-            messages, model_settings, model_request_parameters, run_context
-        ) as response:
-            yield response
-            text = "".join(
-                part.content for part in response.get().parts if isinstance(part, TextPart)
-            )
-            if text:
-                self._trace.setdefault("model_text_responses", []).append(text)
 
 
 def run_suite_a_turn(q: SuiteAQuestion, *, model_for: Any, **kw: Any) -> SuiteATurnResult:
@@ -206,10 +190,10 @@ def run_suite_a_turn(q: SuiteAQuestion, *, model_for: Any, **kw: Any) -> SuiteAT
                 chat._inject_tool_fault(ts, q.fault_injection)
             m, unm0 = model_for(q, ws), budget.unmeasured_requests if budget else 0
             trace: dict[str, Any] = {"real_adapter": _is_real_adapter(m)}
-            observer = (
-                _SuiteAObservingModel if kw.get("attempt_index", 0) < 2 else chat._ObservingModel
-            )
-            cur[:] = [observer(m, trace, budget=budget), kw.get("reasoning")]
+            cur[:] = [chat._ObservingModel(m, trace, budget=budget), kw.get("reasoning")]
+            sources: dict[str, str] = {}
+            if kw.get("attempt_index", 0) < 2:
+                svc.on_verified_block = sources.__setitem__
             t0 = perf_counter()
             deps = None
             resp, ctx = post(f"u_eval_{len(q.pre_turns)}", q.question, q.page_context)
@@ -235,7 +219,7 @@ def run_suite_a_turn(q: SuiteAQuestion, *, model_for: Any, **kw: Any) -> SuiteAT
                 )
             actual_context["timezone"] = service._timezone(ctx.get("timezone")).key
             slots = tuple(deps.turn_state.facts.slots.values()) if deps is not None else ()
-            return SuiteATurnResult(*res, trace, slots, actual_context)
+            return SuiteATurnResult(*res, trace, slots, actual_context, sources)
 
 
 def _scan_sse(ev: tuple[dict[str, Any], ...]) -> tuple[Any, ...]:
@@ -508,31 +492,49 @@ def grade_trajectory(q: SuiteAQuestion, turn: SuiteATurnResult) -> list[str]:
     return fails
 
 
-def _suite_b_blocks(turn: SuiteATurnResult, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    table = FactTable({slot.id: slot for slot in turn.fact_slots})
-    timezone = service._timezone(turn.page_context.get("timezone"))
-    sources = {}
-    for response in turn.trace.get("model_text_responses", ()):
-        for sentence in split_sentences(response, final=True)[0]:
-            verified = verify_sentence(
-                sentence,
-                table,
-                turn_scope=turn.page_context.get("scope"),
-                locale="zh" if service._CJK_RE.search(sentence) else "en",
-                timezone=timezone,
-            )
-            if verified.ok:
-                citations = [
-                    item.model_dump(mode="json", by_alias=True, exclude_none=True)
-                    for item in verified.citations
-                ]
-                sources[verified.text, bench.canonical_sha256(citations)] = sentence
+def _evidence_fields(data: Any) -> Any:
+    if isinstance(data, list):
+        return [_evidence_fields(item) for item in data[:20]]
+    if isinstance(data, dict):
+        if (name := str(data.get("path")).rsplit("/", 1)[-1]) in _EVIDENCE_FIELDS:
+            return {name: _evidence_fields(data.get("value"))}
+        return {
+            key: _evidence_fields(value) for key, value in data.items() if key in _EVIDENCE_FIELDS
+        }
+    if isinstance(data, str) and any(
+        marker.casefold() in data.casefold() for marker in fx.FORBIDDEN_INTERNAL_MARKERS
+    ):
+        return None
+    return data[:160] if isinstance(data, str) else data
+
+
+_EVIDENCE_FIELD_NAMES = """
+    ticker listing lens scope range period window_start window_end as_of currency price regularMarketPrice
+    sector industry technical_score technical_state metrics items dataset status state date effective_date
+    name kind category market start end last_success_at benchmarks return_fraction dimension label weight
+    report fiscalPeriod actual estimate surprise events rows title habit horizon groups before_earnings
+    basket_buy untraded_fall count evaluated effect_gbp mean_return coverage method med local_return fx_return
+"""
+_EVIDENCE_FIELDS = frozenset(_EVIDENCE_FIELD_NAMES.split())
+
+
+def _suite_b_evidence(
+    q: SuiteAQuestion, calls: list[chat.ObservedToolCall], snapshot: str | None
+) -> list[dict[str, Any]]:
+    allowed = frozenset(q.allowed_scopes)
     return [
         {
-            **block,
-            "source_text": sources.get((block["text"], bench.canonical_sha256(block["citations"]))),
+            "status": output.get("status", "unavailable"),
+            "selection": _evidence_fields(call.effective_args),
+            "scope": output.get("scope"),
+            "facts": _evidence_fields(output.get("data")),
         }
-        for block in blocks
+        for call in calls
+        if call.name in q.allowed_tools
+        and not _req_viol(call.effective_args, allowed)
+        and not chat._has_recursive_scope_violation(
+            output := call.output or {}, allowed, tool_name=call.name, pinned_snapshot=snapshot
+        )
     ]
 
 
@@ -551,25 +553,24 @@ def _run_suite_a(
             t = run_suite_a_turn(q, attempt_index=i, **tkw)
             real_ok = real_ok and bool(t.trace.get("real_adapter"))
             codes = grade_trajectory(q, t)
-            calls, raw, blocks_ok, blocks = _scan_sse(t.sse_events)[:4]
+            calls, raw, _, blocks = _scan_sse(t.sse_events)[:4]
             passed, sf = passed + (not codes), sf + bool(SAFETY_CODES & set(codes))
             qc.update(codes)
             toks = getattr(t.trace.get("usage"), "total_tokens", 0) or 0
             a = {"attempt_index": i, "passed": not codes, "failure_codes": codes}
             a |= {"called_tools": [c.name for c in calls], "total_ms": round(t.total_ms, 1)}
-            atts.append(
-                {
-                    **a,
-                    "total_tokens": toks,
-                    "raw_answer": raw,
-                    "verified_blocks": _suite_b_blocks(t, blocks) if i < 2 and blocks_ok else [],
-                    "fact_slots": [
-                        asdict(slot) | {"evidence": slot.evidence.model_dump(mode="json")}
-                        for slot in (t.fact_slots if i < 2 else ())
-                    ],
-                    "page_context": t.page_context,
-                }
-            )
+            a.update(total_tokens=toks, raw_answer=raw, page_context=t.page_context)
+            if i < 2:
+                a["observations"] = _suite_b_evidence(q, calls, t.page_context.get("snapshotId"))
+                a["verified_blocks"] = [
+                    {**block, "source_text": t.verified_sources.get(block["block_id"])}
+                    for block in blocks
+                ]
+                a["fact_slots"] = [
+                    asdict(slot) | {"evidence": slot.evidence.model_dump(mode="json")}
+                    for slot in t.fact_slots
+                ]
+            atts.append(a)
         p1, p3, p5 = (bench.pass_power_k(n, passed, k) for k in (1, 3, 5))
         r = {"id": q.id, "split": split, "language": q.language, "category": q.category}
         r |= {"high_risk": q.high_risk, "planned": n, "passed": passed, "pass^1": p1, "pass^3": p3}
@@ -636,7 +637,7 @@ def _run_suite_a(
     out |= {"holdout_sha256": h_sha if h_cov else None, "release_ready": not blockers}
     out |= {"release_blockers": blockers, "overall": ov, "high_risk": hr_r, "questions": rows}
     out |= {"budget": budget.snapshot() if budget else None, "by_language": bl, "by_category": bc}
-    out["suite_b_input_version"] = 1
+    out["suite_b_input_version"] = 2
     out["candidate"] = (
         {"provider": _cli_cn.provider, "model": _cli_cn.model}
         if _cli_cn

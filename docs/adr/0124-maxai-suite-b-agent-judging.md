@@ -10,8 +10,8 @@ Suite A grades tool-call trajectories. Suite B needs to judge the reliability of
 
 ## Decision
 
-- Use the first two Suite A attempts per question. Export the visible blocks with their citations, their matching model-written slot sentences, and the issued fact table. Replay the Hub's verifier to check each rendered block, its citations and authorized scopes. Keep the trajectory score independent.
-- Send only questions, relevant page context, final answers and evidence summaries to the judge. Shuffle the entries, assign random IDs, and keep question IDs, candidate routes, source blocks and calibration labels in a separate local mapping. Record the rubric version and SHA-256 digest. The operator records the exact judge model snapshot and family on import.
+- Use the first two Suite A attempts per question. Export the visible blocks with their citations, the exact source sentences verified during streaming, and the issued facts and authorized observations. Replay the Hub's verifier to check each rendered block, its citations and authorized scopes. Keep the trajectory score independent.
+- Send only questions, relevant page context, final answers and evidence summaries to the judge. Mask model self-identification in the judge copy. Shuffle the entries, assign random IDs, and keep question IDs, candidate routes and calibration labels in a local mapping. Answer evidence stays in the source report for review. Record the rubric version and SHA-256 digest. Import checks the declared family against the operator’s judge snapshot.
 - Import each structured verdict against the expected ID set. Reject same-family judging and leave missing or invalid verdicts ungraded. Passing requires all three binary grades, with naturalness reported separately. Review every failure and ungraded answer plus a reproducible 10% sample of passing answers.
 - Calibrate with validation cases and opposite-family human labels or constructed labels. Include deliberately wrong answers so the metrics measure the judge's ability to catch them. Require both supported languages to meet the calibration thresholds.
 

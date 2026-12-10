@@ -397,6 +397,7 @@ class SentenceVerification:
     reason: str | None = None
     unknown_slot: str | None = field(default=None, repr=False)
     affected_slot: str | None = None
+    source_text: str = ""
 
     def retry_feedback(self) -> str:
         if self.unknown_slot:
@@ -503,4 +504,5 @@ def verify_sentence(
         text="".join(rendered),
         citations=tuple(citations.values()),
         slot_ids=tuple(dict.fromkeys(raw_ids)),
+        source_text=sentence,
     )

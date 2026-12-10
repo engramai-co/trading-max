@@ -277,6 +277,7 @@ class _TurnCommitter:
     route_capability: ChatRouteCapability | None = None
     provider_url: str | None = None
     tool_read_keys: dict[str, ToolReadKey] = field(default_factory=dict)
+    on_verified_block: Callable[[str, str], None] | None = None
     turn_message_id: str = field(default_factory=lambda: f"msg_{uuid4().hex}")
     attempt_id: str = field(default_factory=lambda: f"att_{uuid4().hex}")
     seq: int = 0
@@ -481,6 +482,8 @@ class _TurnCommitter:
                     citations=list(ver.citations),
                 )
             )
+            if self.on_verified_block is not None:
+                self.on_verified_block(block["data"]["block_id"], ver.source_text or ver.text)
             chunks.append(DataChunk(type=block["type"], data=block["data"]))
             messages.append(
                 ModelResponse(
@@ -1198,6 +1201,7 @@ class AssistantService:
     check_ready: Callable[[], Awaitable[dict[str, Any]]] | None = None
     bind_background_model: Callable[[], Awaitable[BoundModel]] | None = None
     tool_profile: ToolProfile | None = None
+    on_verified_block: Callable[[str, str], None] | None = None
     _active: dict[str, float] = field(default_factory=dict, init=False, repr=False)
 
     def release(self, conversation_id: str) -> None:
@@ -1365,6 +1369,7 @@ class AssistantService:
                     route_capability=route_cap,
                     provider_url=raw_base_url if isinstance(raw_base_url, str) else None,
                     tool_read_keys=turn_state.tool_read_keys if turn_state is not None else {},
+                    on_verified_block=self.on_verified_block,
                 )
                 if turn_state is not None:
                     turn_state.retry_feedback = committer.retry_feedback

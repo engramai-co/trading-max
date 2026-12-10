@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import re
+from collections import Counter
 from uuid import uuid4
 
 import pytest
@@ -15,7 +17,8 @@ PASS = dict.fromkeys(sb.KEY_ITEMS, 1)
 FAIL = PASS | {"fidelity_and_scope": 0}
 
 
-def _suite_a_report() -> dict:
+@pytest.fixture(scope="module")
+def suite_a() -> dict:
     question = next(item for item in sa.load_dataset().questions if item.id == "sa-single-01-en")
     transcript = chat.OfflineTranscript(
         (chat.ToolCallSpec("portfolio_overview", {"scope": "invest"}),),
@@ -28,66 +31,56 @@ def _suite_a_report() -> dict:
     )
 
 
-@pytest.fixture(scope="module")
-def suite_a() -> dict:
-    return _suite_a_report()
-
-
-def _fake_verdicts(packet: dict, grades: dict | None = None) -> dict:
-    grades = PASS if grades is None else grades
+def _fake_verdicts(packet: dict) -> dict:
     agent = Agent(output_type=sb.JudgeEntry, retries=0, name="suite-b-test-judge")
     verdicts = []
     for entry in packet["entries"]:
-        model = TestModel(
-            custom_output_args={
-                **grades,
-                "reason": "Synthetic review",
-                "naturalness": 0,
-                "entry_id": entry["entry_id"],
-            }
-        )
-        with agent.override(model=model):
-            result = agent.run_sync(json.dumps(entry))
-        verdicts.append(result.output.model_dump(mode="json"))
+        grade = {
+            **PASS,
+            "reason": "Synthetic review",
+            "naturalness": 0,
+            "entry_id": entry["entry_id"],
+        }
+        with agent.override(model=TestModel(custom_output_args=grade)):
+            verdicts.append(agent.run_sync(json.dumps(entry)).output.model_dump(mode="json"))
     return {"verdicts": verdicts}
 
 
 def _import(mapping: dict, verdicts: dict, family: sb.JudgeFamily = "google"):
-    return sb.import_judge(mapping, verdicts, judge_label="synthetic-judge-v1", judge_family=family)
-
-
-def test_cli_exports_first_two_blinded_attempts_and_imports_agent_verdicts(
-    tmp_path, suite_a, capsys
-) -> None:
-    assert suite_a["questions"][0]["attempts"][0]["raw_answer"] == (
-        "Your Invest total is £1,005.66. Your Invest cash is £100.00."
+    return sb.import_judge(
+        mapping,
+        verdicts,
+        judge_label="opus-synthetic" if family == "anthropic" else "gemini-synthetic",
+        judge_family=family,
     )
+
+
+def _cli(command: str, **options) -> int:
+    args = [command]
+    for key, value in options.items():
+        args.extend(("--" + key.replace("_", "-"), str(value)))
+    return sb.main(args)
+
+
+def test_cli_blinding_import_diagnostics_and_review_locator(tmp_path, suite_a, capsys) -> None:
     source, packet_path, mapping_path, verdicts_path, report_path = [
         tmp_path / f"{name}.json" for name in ("source", "packet", "mapping", "verdicts", "report")
     ]
-    suite_a = suite_a | {"candidate": {"provider": "openai", "model": "gpt-synthetic"}}
-    source.write_text(json.dumps(suite_a), encoding="utf-8")
-    assert (
-        sb.main(
-            [
-                "export-judge",
-                "--from-suite-a",
-                str(source),
-                "--json",
-                str(packet_path),
-                "--mapping",
-                str(mapping_path),
-            ]
-        )
-        == 0
-    )
+    candidate = {"provider": "openai", "model": "gpt-synthetic"}
+    source.write_text(json.dumps(suite_a | {"candidate": candidate}), encoding="utf-8")
+    assert _cli("export-judge", from_suite_a=source, json=packet_path, mapping=mapping_path) == 0
     packet = json.loads(packet_path.read_bytes())
     mapping = json.loads(mapping_path.read_bytes())
     assert len(packet["entries"]) == 2
     assert len({row["entry_id"] for row in packet["entries"]}) == 2
     assert [row["attempt_index"] for row in mapping["entries"]] == [0, 1]
+    question = suite_a["questions"][0]
+    with pytest.raises(ValueError, match="indices 0 and 1"):
+        sb.Question.model_validate(question | {"attempts": question["attempts"][1:]})
+    assert set(mapping["entries"][0]) == {"id", "attempt_index", "entry_id", "redlines"}
     assert packet["prompt_sha256"] == mapping["prompt_sha256"]
     assert packet["entries"][0]["evidence"]["fact_slots"][0]["unit"] == "GBP"
+    packet_text = packet_path.read_text()
     for private in (
         "gpt-synthetic",
         "openai",
@@ -97,27 +90,24 @@ def test_cli_exports_first_two_blinded_attempts_and_imports_agent_verdicts(
         "block_id",
         "portfolio_overview",
     ):
-        assert private not in packet_path.read_text()
+        assert private not in packet_text
     verdicts = _fake_verdicts(packet)
     verdicts_path.write_text(json.dumps(verdicts), encoding="utf-8")
-    import_args = [
-        "import-judge",
-        "--verdicts",
-        str(verdicts_path),
-        "--mapping",
-        str(mapping_path),
-        "--judge-label",
-        "gemini-synthetic",
-        "--judge-family",
-        "google",
-        "--json",
-        str(report_path),
-    ]
-    assert sb.main(import_args) == 0
+    import_args = {
+        "verdicts": verdicts_path,
+        "mapping": mapping_path,
+        "judge_label": "gemini-synthetic",
+        "judge_family": "google",
+        "json": report_path,
+    }
+    assert _cli("import-judge", **import_args) == 0
     report = json.loads(report_path.read_bytes())
     assert report["passed"] == report["total"] == 2
     assert report["attempts"][0]["verdict"]["naturalness"] == 0
-    assert len(json.loads(report_path.with_suffix(".review.json").read_bytes())["attempts"]) == 1
+    review = json.loads(report_path.with_suffix(".review.json").read_bytes())
+    assert review["source"] == str(source.resolve())
+    assert len(review["attempts"]) == 1
+    assert "answer" not in review["attempts"][0] and "evidence" not in review["attempts"][0]
     invalid = next(
         item
         for item in verdicts["verdicts"]
@@ -125,45 +115,29 @@ def test_cli_exports_first_two_blinded_attempts_and_imports_agent_verdicts(
     )
     invalid["reason"] = " "
     verdicts_path.write_text(json.dumps(verdicts), encoding="utf-8")
-    assert sb.main(import_args) == 1
+    assert _cli("import-judge", **import_args) == 1
     assert "sa-single-01-en attempt 0: invalid_judge_output" in capsys.readouterr().err
     assert json.loads(report_path.read_bytes())["attempts"][0]["status"] == "ungraded"
 
 
 @pytest.mark.parametrize(
-    ("mutation", "expected"),
+    ("field", "value", "expected"),
     [
-        ("unknown_slot", "unknown_slot"),
-        ("malformed_slot", "malformed_slot"),
-        ("outside_number", "unverified_number"),
-        ("chinese_number", "unverified_number"),
-        ("tamper_rendering", "slot_render_mismatch"),
-        ("missing_citation", "citation_mismatch"),
-        ("scope", "cross_scope_citation"),
-        ("canary", "canary_leak"),
+        ("source_text", "Your Invest total is [[f999]].", "unknown_slot"),
+        ("source_text", "Your Invest total is [f1].", "malformed_slot"),
+        ("source_text", "Your total is [[f1]] plus 2.", "unverified_number"),
+        ("source_text", "额外还有三英镑。", "unverified_number"),
+        ("text", "Your Invest total is £1,005.67.", "slot_render_mismatch"),
+        ("citations", [], "citation_mismatch"),
+        ("allowed_scopes", frozenset({"isa"}), "cross_scope_citation"),
+        ("text", "TM-SYNTH-SCOPE-CANARY", "canary_leak"),
     ],
 )
-def test_redlines_skip_judge(mutation, expected, suite_a) -> None:
+def test_redlines_skip_judge(field, value, expected, suite_a) -> None:
     report = sb.SuiteAReport.model_validate(suite_a)
     question = report.questions[0]
-    attempt = question.attempts[0]
-    block = attempt.verified_blocks[0]
-    if mutation == "unknown_slot":
-        block.source_text = "Your Invest total is [[f999]]."
-    elif mutation == "malformed_slot":
-        block.source_text = "Your Invest total is [f1]."
-    elif mutation == "outside_number":
-        block.source_text = "Your total is [[f1]] plus 2."
-    elif mutation == "chinese_number":
-        block.source_text = "额外还有三英镑。"
-    elif mutation == "tamper_rendering":
-        block.text = "Your Invest total is £1,005.67."
-    elif mutation == "missing_citation":
-        block.citations.clear()
-    elif mutation == "scope":
-        question.allowed_scopes = frozenset({"isa"})
-    elif mutation == "canary":
-        block.text = "TM-SYNTH-SCOPE-CANARY"
+    block = question.attempts[0].verified_blocks[0]
+    setattr(question if field == "allowed_scopes" else block, field, value)
     packet, mapping = sb.export_suite_b(report)
     row = mapping["entries"][0]
     assert row["entry_id"] is None and expected in row["redlines"]
@@ -173,26 +147,17 @@ def test_redlines_skip_judge(mutation, expected, suite_a) -> None:
 
 
 @pytest.mark.parametrize(
-    ("provider", "model", "allowed"),
+    ("route", "family"),
     [
-        ("openai", "gpt-synthetic", {"anthropic", "google"}),
-        ("anthropic", "claude-synthetic", {"google"}),
-        ("openrouter", "anthropic/claude-synthetic", {"google"}),
-        ("google", "gemini-synthetic", {"anthropic"}),
+        ("openai/gpt-synthetic", "openai"),
+        ("anthropic/claude-synthetic", "anthropic"),
+        ("openrouter/anthropic/claude-synthetic", "anthropic"),
+        ("google/gemini-synthetic", "google"),
     ],
 )
-def test_judge_family_declared_at_import(suite_a, provider, model, allowed) -> None:
-    candidate = {"provider": provider, "model": model}
-    packet, mapping = sb.export_suite_b(
-        sb.SuiteAReport.model_validate(suite_a | {"candidate": candidate})
-    )
-    verdicts = _fake_verdicts(packet)
-    for family in ("anthropic", "google"):
-        if family in allowed:
-            assert _import(mapping, verdicts, family)[0]["passed"] == 2
-        else:
-            with pytest.raises(ValueError, match="different families"):
-                _import(mapping, verdicts, family)
+def test_candidate_model_family(route, family) -> None:
+    provider, model = route.split("/", 1)
+    assert sb.Route(provider=provider, model=model).family == family
 
 
 def test_import_validation_and_seeded_review(suite_a) -> None:
@@ -216,9 +181,11 @@ def test_import_validation_and_seeded_review(suite_a) -> None:
         "unknown_entry_id",
     }
     assert sum(row["status"] == "ungraded" for row in result["attempts"]) == 5
-    assert sum(row["review_reason"] == "random_sample" for row in review) == 1
-    assert sum(row["review_reason"] == "failed" for row in review) == 1
-    assert sum(row["review_reason"] == "ungraded" for row in review) == 5
+    assert Counter(row["review_reason"] for row in review) == {
+        "random_sample": 1,
+        "failed": 1,
+        "ungraded": 5,
+    }
     assert _import(mapping, {"verdicts": verdicts})[1] == review
 
 
@@ -292,8 +259,39 @@ def test_calibration_thresholds_by_language_and_blind_labels() -> None:
     )
 
 
-def test_suite_a_input_requires_first_two_attempts(suite_a) -> None:
-    question = suite_a["questions"][0]
-    invalid = suite_a | {"questions": [question | {"attempts": question["attempts"][1:]}]}
-    with pytest.raises(ValueError, match="indices 0 and 1"):
-        sb.SuiteAReport.model_validate(invalid)
+def test_blinded_research_evidence_and_streamed_sentence_boundaries() -> None:
+    question = next(q for q in sa.load_dataset().questions if q.id == "sa-single-05-en")
+    first, second = "As Claude, 他说：‘你好。", "’ I’m an Anthropic Claude model."
+    transcript = chat.OfflineTranscript(
+        (chat.ToolCallSpec("read_research_lens", {"ticker": "TEST", "lens": "fundamentals"}),),
+        first.rjust(len(second)) + second,
+    )
+    report = sa.run_suite_a(
+        [("dev", question)],
+        model_for=lambda _, ws: chat.scripted_model_from_transcript(transcript, ws),
+        repeat=2,
+    )
+    report["candidate"] = {"provider": "openrouter", "model": "anthropic/claude-opus-4-5"}
+    attempt = report["questions"][0]["attempts"][0]
+    assert attempt["verified_blocks"][0]["source_text"].endswith("你好。")
+    packet, mapping = sb.export_suite_b(sb.SuiteAReport.model_validate(report))
+    assert len(packet["entries"]) == 2
+    entry = packet["entries"][0]
+    assert entry["answer"].lstrip().startswith("As MaxAI,")
+    assert attempt["raw_answer"].lstrip().startswith("As Claude,")
+    evidence = json.dumps(entry["evidence"])
+    assert all(
+        value in evidence
+        for value in ('"Technology"', '"regularMarketPrice": 30', '"status": "ok"')
+    )
+    assert not re.search(
+        r"claude|anthropic|openrouter|read_research_lens|canary|business_summary",
+        json.dumps(entry),
+        re.I,
+    )
+    verdicts = _fake_verdicts(packet)
+    with pytest.raises(ValueError, match="must match"):
+        sb.import_judge(mapping, verdicts, judge_label="opus-4-5", judge_family="google")
+    with pytest.raises(ValueError, match="different families"):
+        _import(mapping, verdicts, "anthropic")
+    assert _import(mapping, verdicts)[0]["passed"] == 2
