@@ -395,6 +395,19 @@ class SentenceVerification:
     citations: tuple[ReadingEvidence, ...] = ()
     slot_ids: tuple[str, ...] = ()
     reason: str | None = None
+    unknown_slot: str | None = field(default=None, repr=False)
+    affected_slot: str | None = None
+
+    def retry_feedback(self) -> str:
+        if self.unknown_slot:
+            return f"Unknown fact slot {self.unknown_slot}."
+        return {
+            "unknown_slot": "Use only fact slots from this turn.",
+            "malformed_slot": "Use the exact [[fN]] syntax for fact slots.",
+            "slot_boundary": "Write each fact slot without adjacent signs, digits, or units.",
+            "unverified_number": "Use fact slots for figures and percentages.",
+            "scope_mismatch": "Use fact slots for the account named in the sentence.",
+        }.get(self.reason, "Use only verified facts.")
 
 
 def split_sentences(buffer: str, *, final: bool = False) -> tuple[list[str], str]:
@@ -464,10 +477,15 @@ def verify_sentence(
     for slot_id in raw_ids:
         slot = table.get(slot_id)
         if slot is None:
-            return SentenceVerification(ok=False, reason="unknown_slot")
+            return SentenceVerification(
+                ok=False,
+                reason="unknown_slot",
+                unknown_slot=slot_id if len(slot_id) <= 12 else None,
+            )
         slots.append(slot)
+    affected = raw_ids[0] if raw_ids and len(set(raw_ids)) == 1 else None
     if _has_bad_slot_boundary(segments):
-        return SentenceVerification(ok=False, reason="slot_boundary")
+        return SentenceVerification(ok=False, reason="slot_boundary", affected_slot=affected)
     if _CHINESE_NUMERAL_UNIT_RE.search(outside) or _DIGIT_RE.search(
         _ALLOWED_OUTSIDE_DIGIT_RE.sub("", outside)
     ):

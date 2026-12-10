@@ -112,6 +112,14 @@ def _block_key(metadata: Any) -> tuple[str, int] | None:
     return None
 
 
+def _terminal_attempt(metadata: Any) -> str | None:
+    if isinstance(metadata, dict) and metadata.get("protocol_version") == 2:
+        outcome = metadata.get("outcome")
+        if isinstance(outcome, dict) and isinstance(attempt := outcome.get("attempt_id"), str):
+            return attempt
+    return None
+
+
 def _validate_v2_blocks(
     connection: Any,
     conversation_id: str,
@@ -119,7 +127,11 @@ def _validate_v2_blocks(
     new_entries: tuple[ConversationEntry, ...],
 ) -> None:
     if not any(
-        isinstance(entry.message, ModelResponse) and _block_key(entry.message.metadata) is not None
+        isinstance(entry.message, ModelResponse)
+        and (
+            _block_key(entry.message.metadata) is not None
+            or _terminal_attempt(entry.message.metadata) is not None
+        )
         for entry in new_entries
     ):
         return
@@ -132,6 +144,12 @@ def _validate_v2_blocks(
         if is_user:
             if active:
                 closed.add(active)
+            active = None
+            return
+        if (attempt := _terminal_attempt(metadata)) is not None:
+            if strict and (attempt in closed or (active is not None and attempt != active)):
+                raise ConversationConflict(conversation_id)
+            closed.add(attempt)
             active = None
             return
         if (key := _block_key(metadata)) is None:

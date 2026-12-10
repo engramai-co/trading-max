@@ -10,7 +10,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolReturnPart
+from pydantic_ai import ModelRetry
+from pydantic_ai.messages import (
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall
 from trading_max.llm import ModelConnection
 from trading_max.llm import build_model as real_build_model
@@ -31,6 +38,7 @@ from .scripted_model import (
     ScriptedModel,
     TextStep,
     ToolCallSpec,
+    ToolCallsStep,
     latest_retry_prompts,
     latest_tool_returns,
     retry_after_tool_error,
@@ -156,6 +164,12 @@ def test_stop_mid_stream_blocks_late_content_and_releases_conversation(tmp_path:
             assert partial.status_code == 200
             partial_body = partial.json()
             assert _assistant_texts(partial_body) == ["Visible before stop £1,005.66."]
+            assert [
+                part["data"]
+                for message in partial_body["messages"]
+                for part in message["parts"]
+                if part["type"] == "data-turn-outcome"
+            ] == [{"attempt_id": first_block["data"]["attempt_id"], "outcome": "interrupted"}]
             assert "LATE_FORBIDDEN_TAIL" not in str(partial_body)
 
             follow_up = await harness.chat("stop-chat-1", "Try again.", message_id="u2")
@@ -629,6 +643,7 @@ def test_rejected_sentence_canary_never_enters_sse_or_sqlite(tmp_path: Path) -> 
                     {"scope": "invest"},
                     lambda _returns: (zero_fact_preface, zero_fact_bad),
                 ),
+                TextStep(chunks=("CANARY_BAD_RETRY 68%.",)),
                 *tool_then_answer_steps(
                     "portfolio_overview",
                     {"scope": "invest"},
@@ -647,24 +662,36 @@ def test_rejected_sentence_canary_never_enters_sse_or_sqlite(tmp_path: Path) -> 
             )
             assert mixed.status_code == 200
             assert mixed.done_at_end is True
-            assert mixed.text() == "Your Invest total is £1,005.66."
+            assert [block["data"]["text"] for block in mixed.blocks()] == [
+                "Your Invest total is £1,005.66.",
+                "\n\nCould not verify the remaining requested data.",
+            ]
             assert "CANARY_BAD_MIXED_SENTENCE" not in str(mixed.events)
             assert "999,999" not in str(mixed.events)
             reloaded_mixed = (await harness.get_conversation("canary-mixed")).json()
-            assert _assistant_texts(reloaded_mixed) == ["Your Invest total is £1,005.66."]
+            assert _assistant_texts(reloaded_mixed) == [mixed.text()]
             assert "CANARY_BAD_MIXED_SENTENCE" not in str(reloaded_mixed)
 
             rejected_only = await harness.chat(
                 "canary-zero-fact",
-                "Check yield.",
+                "请核实股息率。",
                 context={"page": "overview", "scope": "invest", "timezone": "Europe/London"},
             )
             assert rejected_only.status_code == 200
             assert rejected_only.done_at_end is True
-            assert rejected_only.blocks() == []
+            assert rejected_only.text() == "未能核实请求的数据。"
+            assert [
+                event["data"]["outcome"]
+                for event in rejected_only.events
+                if event["type"] == "data-turn-outcome"
+            ] == ["unable"]
+            assert len(script.calls) == 5
+            assert not script.errors
             assert "CANARY_ORPHAN_PREFACE_HELD" not in str(rejected_only.events)
             assert "CANARY_BAD_ZERO_FACT" not in str(rejected_only.events)
-            assert (await harness.get_conversation("canary-zero-fact")).status_code == 404
+            rejected_reload = (await harness.get_conversation("canary-zero-fact")).json()
+            assert _assistant_texts(rejected_reload) == [rejected_only.text()]
+            assert "CANARY_BAD_RETRY" not in str(rejected_reload)
 
             with_preface = await harness.chat(
                 "canary-preface",
@@ -816,8 +843,10 @@ def test_tool_call_boundary_closes_text_buffer_before_minting_new_slots(tmp_path
             borrowed = await harness.chat("boundary-borrow", "Check cash and total.", context=ctx)
             assert borrowed.status_code == 200
             assert borrowed.done_at_end is True
-            assert len(borrowed.blocks()) == 1
-            assert borrowed.text().strip() == "Your account total is £1,005.66."
+            assert [block["data"]["text"] for block in borrowed.blocks()] == [
+                " Your account total is £1,005.66.",
+                "\n\nCould not verify the remaining requested data.",
+            ]
             assert "Your cash is" not in str(borrowed.events)
             reloaded_borrowed = (await harness.get_conversation("boundary-borrow")).json()
             assert _assistant_texts(reloaded_borrowed) == [borrowed.text()]
@@ -853,9 +882,7 @@ def test_tool_call_boundary_closes_text_buffer_before_minting_new_slots(tmp_path
             ]
             assert "£888" not in str(chained.events)
             reloaded_chained = (await harness.get_conversation("boundary-chain")).json()
-            assert _assistant_texts(reloaded_chained) == [
-                "Your Invest total is £1,005.66. Your holding is TEST."
-            ]
+            assert _assistant_texts(reloaded_chained) == [chained.text()]
 
             db = harness.app.state.assistant.store._database
             with db.read() as connection:
@@ -895,8 +922,8 @@ def test_bad_sentence_before_first_fact_preserves_valid_preface(tmp_path: Path) 
             assert [b["data"]["text"] for b in turn.blocks()] == [
                 "Here is your account summary.",
                 " Total is £1,005.66.",
+                "\n\nCould not verify the remaining requested data.",
             ]
-            assert turn.text() == "Here is your account summary. Total is £1,005.66."
             assert "CANARY_MID_BAD_SENTENCE" not in str(turn.events)
             assert "£999" not in str(turn.events)
             reloaded = (await harness.get_conversation("preface-after-bad")).json()
@@ -1073,5 +1100,137 @@ def test_followup_outbound_history_strips_prior_fact_slots_and_merges_v2_blocks(
                 p for p in reloaded_parts if p.get("toolCallId") == "call_slot_turn1"
             )
             assert persisted_turn1_tool["output"]["fact_slots"]
+
+    asyncio.run(scenario())
+
+
+def test_zero_fact_retry_reuses_slots_and_keeps_draft_out_of_followup(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        slot: list[str] = []
+
+        def draft(returns: list[ToolReturnPart]) -> tuple[str, ...]:
+            slot.append(_slot_id(returns[0].content, "total_value_gbp", "invest"))
+            return ("CANARY_RETRY_PREFACE. ", "CANARY_RETRY_DRAFT [[f999]]. 31%.")
+
+        async def repair(messages: list[Any], _info: AgentInfo) -> AsyncIterator[str]:
+            assert "CANARY_RETRY_DRAFT" not in str(messages)
+            feedback = [
+                part.content
+                for message in messages
+                if isinstance(message, ModelRequest)
+                for part in message.parts
+                if isinstance(part, UserPromptPart)
+                and "Rewrite the answer using verified facts" in str(part.content)
+            ]
+            assert len(feedback) == 1
+            assert "Unknown fact slot f999." in feedback[0]
+            assert "Use fact slots for figures and percentages." in feedback[0]
+            assert any(
+                part.content.get("fact_slots")
+                for message in messages
+                if isinstance(message, ModelRequest)
+                for part in message.parts
+                if isinstance(part, ToolReturnPart)
+            )
+            yield f"Verified total [[{slot[0]}]]."
+
+        script = ScriptedModel(
+            [
+                *tool_then_answer_steps("portfolio_overview", {"scope": "invest"}, draft),
+                DynamicStep(repair),
+                TextStep(chunks=("Done.",)),
+            ]
+        )
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            repaired = await harness.chat(
+                "grounding-retry", "Check total.", context={"scope": "invest"}
+            )
+            assert repaired.errors() == [], script.errors
+            assert repaired.text() == "Verified total £1,005.66."
+            assert len(repaired.tool_outputs()) == 1
+            assert [
+                event["data"]["outcome"]
+                for event in repaired.events
+                if event["type"] == "data-turn-outcome"
+            ] == ["answered"]
+            assert "CANARY_RETRY" not in str(repaired.events)
+            loaded = (await harness.get_conversation("grounding-retry")).json()
+            assert _assistant_texts(loaded) == [repaired.text()]
+            assert "CANARY_RETRY" not in str(loaded)
+
+            followup = await harness.chat("grounding-retry", "Thanks.", message_id="u2")
+            assert followup.errors() == []
+            assert followup.text() == "Done."
+            assert len(script.calls) == 4
+            assert not script.errors
+            history = str([part for message in script.calls[-1].messages for part in message.parts])
+            assert "Verified total £1,005.66." in history
+            for excluded in (
+                "CANARY_RETRY",
+                "Rewrite the answer using verified facts",
+                "fact_slots",
+            ):
+                assert excluded not in history
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("recover", [False, True])
+def test_tool_gap_clears_after_the_same_read_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recover: bool
+) -> None:
+    from trading_max_api.agent import tools as agent_tools
+
+    read_overview = agent_tools.read_portfolio_overview
+    reads = 0
+
+    def read_with_initial_gap(deps, args):
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            if not recover:
+                raise ModelRetry(
+                    '{"error_code":"tool_timed_out","retryable":true,"next_action":"retry_once"}'
+                )
+            return {
+                "status": "unavailable",
+                "scope": args.scope,
+                "data": None,
+                "quality": {"error_category": "timeout"},
+            }
+        return read_overview(deps, args)
+
+    monkeypatch.setattr(agent_tools, "read_portfolio_overview", read_with_initial_gap)
+
+    async def scenario() -> None:
+        scope = {"scope": "invest"}
+        script = ScriptedModel([ToolCallsStep((ToolCallSpec("portfolio_overview", scope),))])
+        if recover:
+            script.enqueue(
+                *tool_then_answer_steps(
+                    "portfolio_overview",
+                    scope,
+                    lambda results: (
+                        f"Total [[{_slot_id(results[0].content, 'total_value_gbp', 'invest')}]].",
+                    ),
+                )
+            )
+        else:
+            script.enqueue(TextStep(chunks=("I'll check the account.",)))
+
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            turn = await harness.chat(
+                "tool-gap", "What is my Invest total?", context={"scope": "invest"}
+            )
+            assert not turn.errors()
+            assert turn.text() == (
+                "Total £1,005.66." if recover else "Could not verify account overview."
+            )
+            assert [
+                event["data"]["outcome"]
+                for event in turn.events
+                if event["type"] == "data-turn-outcome"
+            ] == ["answered" if recover else "unable"]
+            assert reads == (2 if recover else 1)
 
     asyncio.run(scenario())

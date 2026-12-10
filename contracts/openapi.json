@@ -29325,6 +29325,52 @@
         "title": "TrailingPePoint",
         "type": "object"
       },
+      "TurnOutcome": {
+        "enum": [
+          "answered",
+          "partial",
+          "unable",
+          "interrupted",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "TurnOutcomeData": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt_id": {
+            "title": "Attempt Id",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/TurnOutcome"
+          }
+        },
+        "required": [
+          "attempt_id",
+          "outcome"
+        ],
+        "title": "TurnOutcomeData",
+        "type": "object"
+      },
+      "TurnOutcomeEvent": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TurnOutcomeData"
+          },
+          "type": {
+            "const": "data-turn-outcome",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "data"
+        ],
+        "title": "TurnOutcomeEvent",
+        "type": "object"
+      },
       "UKReportingFund": {
         "additionalProperties": false,
         "properties": {
@@ -32868,6 +32914,9 @@
                       "$ref": "#/components/schemas/MaxAIBlockEvent"
                     },
                     {
+                      "$ref": "#/components/schemas/TurnOutcomeEvent"
+                    },
+                    {
                       "additionalProperties": true,
                       "type": "object"
                     }
@@ -32876,7 +32925,7 @@
                 }
               }
             },
-            "description": "Vercel AI SDK UI message stream (SSE) including `data-maxai-block` chunks."
+            "description": "Vercel AI SDK UI message stream (SSE) including `data-maxai-block` and `data-turn-outcome` chunks."
           },
           "422": {
             "content": {

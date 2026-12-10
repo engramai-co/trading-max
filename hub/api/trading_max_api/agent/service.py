@@ -8,6 +8,7 @@ stream.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
@@ -27,7 +28,16 @@ from pydantic_ai._conversation_marks import mark_stored, stored_boundary
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.conversation import Conversation
 from pydantic_ai.conversation_store import ConversationEntry
-from pydantic_ai.exceptions import RunCancelled, RunTimedOut
+from pydantic_ai.exceptions import (
+    ContentFilterError,
+    ModelAPIError,
+    ModelConnectionError,
+    ModelRequestTimeout,
+    ModelTimeoutError,
+    OutputTokenLimitExceeded,
+    RunCancelled,
+    RunTimedOut,
+)
 from pydantic_ai.messages import (
     FinalResultEvent,
     FunctionToolCallEvent,
@@ -42,6 +52,7 @@ from pydantic_ai.messages import (
     TextPartDelta,
     ToolAvailabilityDeltaPart,
     ToolCallPart,
+    ToolReturnPart,
     UserPromptPart,
 )
 from pydantic_ai.models import Model
@@ -49,7 +60,7 @@ from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import DeferredToolRequests
 from pydantic_ai.ui._adapter import get_ui_message_id
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
-from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, DataChunk, ErrorChunk
+from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, DataChunk, ErrorChunk, FinishChunk
 from pydantic_ai.usage import RunUsage
 from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
@@ -100,6 +111,23 @@ LIST_LIMIT = 100
 MAX_ACTIVE_RUNS = 2
 _VALID_REASONING = frozenset(get_args(AssistantReasoning))
 MAXAI_BLOCK_DATA_TYPE = "data-maxai-block"
+TURN_OUTCOME_DATA_TYPE = "data-turn-outcome"
+type TurnOutcome = Literal["answered", "partial", "unable", "interrupted", "failed"]
+_TOOL_GAP_LABELS = {
+    "portfolio_overview": ("account overview", "账户总览"),
+    "list_holdings": ("holdings", "持仓"),
+    "position_detail": ("position details", "持仓明细"),
+    "period_performance": ("period performance", "期间收益"),
+    "news_and_events": ("news and events", "新闻和事件"),
+    "upcoming_events": ("upcoming events", "未来事件"),
+    "read_research_lens": ("research data", "研究数据"),
+}
+_FIELD_GAP_LABELS = {
+    "total_value_gbp": ("account value", "账户总值"),
+    "cash_gbp": ("cash balance", "现金余额"),
+    "current_price": ("current price", "当前价格"),
+    "fraction": ("time-weighted return", "时间加权收益率"),
+}
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
@@ -122,6 +150,24 @@ def serialize_maxai_block(block: MaxAIBlockData | dict[str, Any]) -> dict[str, A
     return MaxAIBlockEvent.model_validate(
         {"type": MAXAI_BLOCK_DATA_TYPE, "data": block}
     ).model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
+class TurnOutcomeData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    attempt_id: str
+    outcome: TurnOutcome
+
+
+class TurnOutcomeEvent(BaseModel):
+    type: Literal["data-turn-outcome"]
+    data: TurnOutcomeData
+
+
+def _serialize_turn_outcome(data: TurnOutcomeData | dict[str, Any]) -> dict[str, Any]:
+    return TurnOutcomeEvent.model_validate(
+        {"type": TURN_OUTCOME_DATA_TYPE, "data": data}
+    ).model_dump(mode="json")
 
 
 class AssistantUnavailable(RuntimeError):
@@ -232,7 +278,11 @@ class _TurnCommitter:
     turn_message_id: str = field(default_factory=lambda: f"msg_{uuid4().hex}")
     attempt_id: str = field(default_factory=lambda: f"att_{uuid4().hex}")
     seq: int = 0
-    rejected_reasons: list[str] = field(default_factory=list)
+    _rejected: dict[tuple[Any, ...] | None, SentenceVerification] = field(default_factory=dict)
+    _tool_gaps: set[tuple[str, str]] = field(default_factory=set)
+    _has_tool_data: bool = False
+    _retried: bool = False
+    _locale: Literal["en", "zh"] = "en"
     saved_entries: list[ConversationEntry] = field(default_factory=list)
     persisted: Conversation | None = None
     _buffer: str = ""
@@ -243,6 +293,8 @@ class _TurnCommitter:
     _queued_chunks: list[DataChunk] = field(default_factory=list)
     _resumed_calls: set[str] = field(default_factory=set)
     _closed: bool = False
+    _save_failed: bool = False
+    outcome: TurnOutcome | None = None
 
     def bind_conversation(self, conversation: Conversation, *, branching: bool) -> None:
         persisted = replace(
@@ -256,11 +308,17 @@ class _TurnCommitter:
         if dtr := persisted.deferred_tool_requests:
             self._resumed_calls = {part.tool_call_id for part in (*dtr.calls, *dtr.approvals)}
         self.persisted = persisted
-
-    def close(self) -> None:
-        self._closed = True
-        self._buffer = ""
-        self._pending_preface.clear()
+        body = next(
+            (
+                part.content
+                for message in reversed(conversation.messages)
+                if isinstance(message, ModelRequest)
+                for part in message.parts
+                if isinstance(part, UserPromptPart) and isinstance(part.content, str)
+            ),
+            "",
+        )
+        self._locale = "zh" if _CJK_RE.search(body) else "en"
 
     def _v2_meta(self, **extra: Any) -> dict[str, Any]:
         route_meta = (
@@ -274,6 +332,8 @@ class _TurnCommitter:
         }
 
     def record_tool_result(self, part: Any) -> None:
+        if isinstance(part, ToolReturnPart):
+            self._track_tool_gap(part)
         self._pending_returns.append(part)
         if self._pending_calls:
             returned = {getattr(item, "tool_call_id", None) for item in self._pending_returns}
@@ -290,22 +350,83 @@ class _TurnCommitter:
         self._queued_tools.append(ModelRequest(parts=list(self._pending_returns)))
         self._pending_returns.clear()
 
+    def _track_tool_gap(self, part: ToolReturnPart) -> None:
+        content = part.content
+        if part.outcome == "retried" and isinstance(content, str):
+            try:
+                content = json.loads(content)
+            except ValueError:
+                return
+        payload = content if isinstance(content, dict) else {}
+        call = next(
+            (call for call in self._pending_calls if call.tool_call_id == part.tool_call_id), None
+        )
+        args = call.args_as_dict() if call else {}
+        bound = payload.get("bound_arguments")
+        params = {**args, **(bound if isinstance(bound, dict) else {})}
+        if "scope" not in params and payload.get("scope"):
+            params["scope"] = payload["scope"]
+        excluded = {"limit", "snapshotId"}
+        if params.get("field"):
+            excluded.update(("lens", "discover"))
+        key = (
+            part.tool_name,
+            json.dumps(
+                {k: v for k, v in params.items() if k not in excluded and v is not None},
+                sort_keys=True,
+            ),
+        )
+        status = payload.get("status")
+        quality = payload.get("quality")
+        partial_failure = (
+            status == "partial"
+            and isinstance(quality, dict)
+            and (quality.get("failed_sources") or quality.get("error_category"))
+        )
+        if (
+            part.outcome in {"failed", "denied"}
+            or status in ("unavailable", "not_applicable")
+            or partial_failure
+            or (part.outcome == "retried" and payload.get("next_action") == "retry_once")
+        ):
+            self._tool_gaps.add(key)
+        elif part.outcome == "success":
+            self._tool_gaps.discard(key)
+        if (
+            part.outcome == "success"
+            and payload.get("data", part.content) is not None
+            and payload.get("status", "ok") in ("ok", "partial")
+        ):
+            self._has_tool_data = True
+
+    def _verify(self, sentence: str) -> SentenceVerification:
+        return verify_sentence(
+            sentence,
+            self.table,
+            turn_scope=self.turn_scope,
+            locale="zh" if _CJK_RE.search(sentence) else "en",
+            timezone=self.timezone,
+        )
+
+    def _metric(self, slot_id: str | None) -> tuple[Any, ...] | None:
+        slot = self.table.get(slot_id) if slot_id else None
+        return (
+            (slot.tool, slot.field, slot.scope, slot.ticker, slot.range, slot.period)
+            if slot
+            else None
+        )
+
     def _drain_sentences(self, *, final: bool) -> list[SentenceVerification]:
         sentences, self._buffer = split_sentences(self._buffer, final=final)
         ready: list[SentenceVerification] = []
         for sentence in sentences:
-            ver = verify_sentence(
-                sentence,
-                self.table,
-                turn_scope=self.turn_scope,
-                locale="zh" if _CJK_RE.search(sentence) else "en",
-                timezone=self.timezone,
-            )
-            has_fact = bool(self.seq or ready)
+            ver = self._verify(sentence)
             if not ver.ok:
-                if ver.reason:
-                    self.rejected_reasons.append(ver.reason)
-            elif has_fact:
+                self._rejected[self._metric(ver.affected_slot)] = ver
+                continue
+            for slot_id in ver.slot_ids:
+                self._rejected.pop(self._metric(slot_id), None)
+            if self.seq or ready:
                 ready.append(ver)
             elif ver.slot_ids:
                 ready.extend((*self._pending_preface, ver))
@@ -314,41 +435,94 @@ class _TurnCommitter:
                 self._pending_preface.append(ver)
         return ready
 
+    def retry_feedback(self) -> str | None:
+        if self._closed or self.seq or self._retried:
+            return None
+        tail = [self._verify(sentence) for sentence in split_sentences(self._buffer, final=True)[0]]
+        if any(ver.slot_ids for ver in tail):
+            return None
+        rejected = [*self._rejected.values(), *(ver for ver in tail if not ver.ok)]
+        if not rejected:
+            return None
+        self._retried = True
+        self.attempt_id = f"att_{uuid4().hex}"
+        self._buffer = ""
+        self._pending_preface.clear()
+        self._rejected.pop(None, None)
+        return " ".join(dict.fromkeys(ver.retry_feedback() for ver in rejected))
+
+    def _gap_notice(self, *, after_answer: bool) -> SentenceVerification:
+        language = int(self._locale == "zh")
+        gaps = [
+            *(_TOOL_GAP_LABELS.get(tool) for tool, _ in self._tool_gaps),
+            *(_FIELD_GAP_LABELS.get(key[1]) if key else None for key in self._rejected),
+        ]
+        labels = {label[language] for label in gaps if label is not None}
+        unknown = not labels or None in gaps
+        targets = sorted(labels)
+        if self._locale == "zh":
+            if unknown:
+                targets.append("其余请求的数据" if after_answer or labels else "请求的数据")
+            text = f"未能核实{'、'.join(targets)}。"
+        else:
+            if unknown:
+                targets.append(
+                    "the remaining requested data"
+                    if after_answer or labels
+                    else "the requested data"
+                )
+            text = f"Could not verify {', '.join(targets)}."
+        return SentenceVerification(ok=True, text=("\n\n" if after_answer else "") + text)
+
     async def _commit(
-        self, verifications: Sequence[SentenceVerification], *, result: Any = None
+        self,
+        verifications: Sequence[SentenceVerification],
+        *,
+        terminal: TurnOutcomeData | None = None,
+        usage: RunUsage | None = None,
     ) -> list[DataChunk]:
-        if self.persisted is None or (not verifications and result is None):
+        if self.persisted is None or (not verifications and terminal is None):
             return []
-        self.persisted.messages.extend(self._queued_tools)
-        self._queued_tools.clear()
+        has_blocks = bool(self.seq or verifications)
+        messages = list(self._queued_tools) if has_blocks else []
         chunks: list[DataChunk] = []
         for ver in verifications:
             if ver.text is None:
                 continue
-            self.seq += 1
             block = serialize_maxai_block(
                 MaxAIBlockData(
                     attempt_id=self.attempt_id,
                     block_id=f"blk_{uuid4().hex}",
-                    seq=self.seq,
+                    seq=self.seq + len(chunks) + 1,
                     text=ver.text,
                     citations=list(ver.citations),
                 )
             )
             chunks.append(DataChunk(type=block["type"], data=block["data"]))
-            self.persisted.messages.append(
+            messages.append(
                 ModelResponse(
                     parts=[TextPart(ver.text)],
                     provider_url=self.provider_url,
                     metadata=self._v2_meta(block=block["data"]),
                 )
             )
-        if result is not None:
-            self.persisted.usage = result.conversation.usage
-            self.persisted.deferred_tool_requests = result.conversation.deferred_tool_requests
-        self.saved_entries.extend(await self.store.save(self.persisted, scope=CONVERSATION_SCOPE))
-        if result is not None and self.persisted.revision is not None:
-            result._conversation_saved(self.persisted.revision)
+        if terminal is not None:
+            messages.append(
+                ModelResponse(parts=[], metadata=self._v2_meta(outcome=terminal.model_dump()))
+            )
+        boundary = len(self.persisted.messages)
+        self.persisted.messages.extend(messages)
+        if usage is not None:
+            self.persisted.usage = usage
+        try:
+            entries = await self.store.save(self.persisted, scope=CONVERSATION_SCOPE)
+        except Exception:
+            del self.persisted.messages[boundary:]
+            self._save_failed = True
+            raise
+        self.saved_entries.extend(entries)
+        self._queued_tools.clear()
+        self.seq += len(chunks)
         return chunks
 
     async def feed_text(self, delta: str) -> list[DataChunk]:
@@ -365,23 +539,47 @@ class _TurnCommitter:
         self._buffer = ""
         return await self._commit(ready)
 
-    async def finalize(self, result: Any) -> list[ConversationEntry] | None:
-        if (
-            self._closed
-            or getattr(result.response, "state", "complete") != "complete"
-            or getattr(result.response, "finish_reason", None) in {"length", "content_filter"}
-        ):
-            self.close()
-            return None
+    async def finish(
+        self, outcome: TurnOutcome | None = None, *, usage: RunUsage | None = None
+    ) -> None:
+        if self._closed:
+            return
         self._closed = True
-        ready = self._drain_sentences(final=True)
-        if not self.seq and not ready and not self.rejected_reasons:
-            ready = list(self._pending_preface)
+        completed = outcome is None
+        ready: list[SentenceVerification] = []
+        if outcome is None:
+            ready = self._drain_sentences(final=True)
+            lacks_facts = not (self.seq or ready) and bool(self._rejected or self._retried)
+            if not lacks_facts and (not self._tool_gaps or self._has_tool_data):
+                ready.extend(self._pending_preface)
+            has_answer = bool(self.seq or ready)
+            outcome = "answered"
+            if self._tool_gaps or self._rejected or not has_answer:
+                outcome = "partial" if has_answer else "unable"
+                ready.append(self._gap_notice(after_answer=has_answer))
+        self._buffer = ""
         self._pending_preface.clear()
-        if not ready and not self.seq:
-            return None
-        self._queued_chunks.extend(await self._commit(ready, result=result))
-        return list(self.saved_entries)
+        terminal = TurnOutcomeData(attempt_id=self.attempt_id, outcome=outcome)
+        existing = self.persisted is not None and self.persisted.revision is not None
+        if not self._save_failed and (self.seq or ready or existing):
+            try:
+                self._queued_chunks.extend(
+                    await self._commit(ready, terminal=terminal, usage=usage)
+                )
+            except Exception as error:
+                if completed:
+                    self._closed = False
+                    raise
+                LOGGER.warning(
+                    "assistant outcome save failed", extra={"error_type": type(error).__name__}
+                )
+        self.outcome = outcome
+        event = _serialize_turn_outcome(terminal)
+        self._queued_chunks.append(DataChunk(type=event["type"], data=event["data"]))
+
+    def take_terminal_chunks(self) -> list[DataChunk]:
+        chunks, self._queued_chunks = self._queued_chunks, []
+        return chunks
 
 
 @dataclass
@@ -422,9 +620,14 @@ class _SanitizedEventStream(VercelAIEventStream):
     async def encode_stream(self, stream: AsyncIterator[BaseChunk]) -> AsyncIterator[str]:
         try:
             async for event in stream:
+                if isinstance(event, FinishChunk):
+                    await self.committer.finish("interrupted")
+                    if self.committer.outcome == "interrupted" and event.finish_reason == "stop":
+                        event.finish_reason = "other"
+                for chunk in self.committer.take_terminal_chunks():
+                    yield self.encode_event(chunk)
                 yield self.encode_event(event)
         finally:
-            self.committer.close()
             with anyio.CancelScope(shield=True):
                 await _aclose(stream)
 
@@ -436,7 +639,7 @@ class _SanitizedEventStream(VercelAIEventStream):
         )
 
     async def on_cancelled(self, cancelled: RunCancelled) -> AsyncIterator[BaseChunk]:
-        self.committer.close()
+        await self.committer.finish("interrupted", usage=cancelled.usage)
         if isinstance(cancelled, RunTimedOut):
             code = error_code(cancelled)
             LOGGER.warning(
@@ -449,8 +652,25 @@ class _SanitizedEventStream(VercelAIEventStream):
             yield chunk
 
     async def on_error(self, error: Exception) -> AsyncIterator[BaseChunk]:
-        self.committer.close()
         code = error_code(error)
+        interrupted = (
+            isinstance(
+                error,
+                (
+                    FirstModelEventTimedOut,
+                    ModelRequestTimeout,
+                    ModelTimeoutError,
+                    OutputTokenLimitExceeded,
+                    ContentFilterError,
+                ),
+            )
+            or (
+                type(error) is ModelAPIError
+                and error.message == "Streamed response ended without a `finish_reason`"
+            )
+            or (isinstance(error, ModelConnectionError) and error.phase == "read")
+        )
+        await self.committer.finish("interrupted" if interrupted else "failed")
         LOGGER.warning(
             "assistant run failed",
             extra={"error_code": code, "error_type": type(error).__name__},
@@ -557,21 +777,27 @@ class _Adapter(VercelAIAdapter):
     async def _save_conversation(self, result: Any) -> None:
         if isinstance(result.output, DeferredToolRequests) and self.committer.seq == 0:
             await super()._save_conversation(result)
+            self.committer._closed = True
             return
-        if (entries := await self.committer.finalize(result)) is not None:
-            self._saved_run = result, entries
-
-    def _announce_saved_entries(self, on_complete: Any) -> Any:
-        base = super()._announce_saved_entries(on_complete)
-
-        async def announce(result: Any) -> AsyncIterator[BaseChunk]:
-            chunks, self.committer._queued_chunks = self.committer._queued_chunks, []
-            for chunk in chunks:
-                yield chunk
-            async for event in base(result):
-                yield event
-
-        return announce
+        truncated = result.response.state != "complete" or result.response.finish_reason in {
+            "length",
+            "content_filter",
+        }
+        if not truncated and self.committer.persisted is not None:
+            self.committer.persisted.deferred_tool_requests = (
+                result.conversation.deferred_tool_requests
+            )
+        await self.committer.finish(
+            "interrupted" if truncated else None, usage=result.conversation.usage
+        )
+        if (
+            not truncated
+            and self.committer.saved_entries
+            and self.committer.persisted is not None
+            and self.committer.persisted.revision is not None
+        ):
+            result._conversation_saved(self.committer.persisted.revision)
+            self._saved_run = result, list(self.committer.saved_entries)
 
     def run_stream_native(self, **kwargs: Any) -> AsyncIterator[Any]:
         if self.deadline is not None:
@@ -760,7 +986,9 @@ class _ClosingStream:
         stream: AsyncIterable[Any],
         model: Model,
         release: Callable[[], None],
+        committer: _TurnCommitter,
     ) -> None:
+        self._committer = committer
         self._iterator = aiter(stream)
         self._model = model
         self._release = release
@@ -785,7 +1013,10 @@ class _ClosingStream:
                 try:
                     await _aclose(self._iterator)
                 finally:
-                    await self._model.__aexit__(None, None, None)
+                    try:
+                        await self._committer.finish("interrupted")
+                    finally:
+                        await self._model.__aexit__(None, None, None)
         finally:
             self._release()
 
@@ -1129,6 +1360,8 @@ class AssistantService:
                     route_capability=route_cap,
                     provider_url=raw_base_url if isinstance(raw_base_url, str) else None,
                 )
+                if turn_state is not None:
+                    turn_state.retry_feedback = committer.retry_feedback
                 await model.__aenter__()
                 entered = True
                 response = await _Adapter.dispatch_request(
@@ -1204,6 +1437,7 @@ class AssistantService:
                 response.body_iterator,
                 model,
                 lambda: self.release(conversation_id),
+                committer,
             )
         else:
             await model.__aexit__(None, None, None)
@@ -1249,9 +1483,15 @@ class AssistantService:
 def _dump_ui_messages(messages: Sequence[ModelMessage]) -> list[dict[str, Any]]:
     merged: list[dict[str, Any]] = []
     by_turn: dict[str, dict[str, Any]] = {}
-    for message in _Adapter.dump_messages(
-        _strip_internal_deltas(messages), sdk_version=SDK_VERSION
-    ):
+    projected = [
+        replace(message, parts=[TextPart("")])
+        if isinstance(message, ModelResponse)
+        and (message.metadata or {}).get("protocol_version") == 2
+        and "outcome" in (message.metadata or {})
+        else message
+        for message in _strip_internal_deltas(messages)
+    ]
+    for message in _Adapter.dump_messages(projected, sdk_version=SDK_VERSION):
         item = message.model_dump(mode="json", by_alias=True, exclude_none=True)
         meta = item.get("metadata")
         if (
@@ -1262,8 +1502,17 @@ def _dump_ui_messages(messages: Sequence[ModelMessage]) -> list[dict[str, Any]]:
         ):
             merged.append(item)
             continue
-        parts = [serialize_maxai_block(meta["block"])] if "block" in meta else item["parts"]
-        clean = {k: v for k, v in meta.items() if k not in {"block", "turn_message_id"}}
+        if "block" in meta:
+            parts = [serialize_maxai_block(meta["block"])]
+        elif "outcome" in meta:
+            parts = [_serialize_turn_outcome(meta["outcome"])]
+        else:
+            parts = item["parts"]
+        clean = {
+            k: v
+            for k, v in meta.items()
+            if k not in {"block", "outcome", "aborted_without_blocks", "turn_message_id"}
+        }
         entry = by_turn.get(turn_id)
         if entry is None:
             entry = {"id": turn_id, "role": "assistant", "metadata": clean, "parts": []}

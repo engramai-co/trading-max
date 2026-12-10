@@ -45,6 +45,7 @@ class TurnState:
     unlocked_pages: set[str] = field(default_factory=set)
     page_sources: PageSources | None = None
     facts: FactTable = field(default_factory=FactTable)
+    retry_feedback: Callable[[], str | None] | None = None
 
 
 def _normalize_aliases(supplied: dict[str, Any], schema: type[BaseModel] | None) -> dict[str, Any]:
