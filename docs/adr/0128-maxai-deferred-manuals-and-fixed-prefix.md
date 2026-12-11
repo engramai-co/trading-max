@@ -20,3 +20,5 @@ verified streaming commit path previously omitted.
 - Save capability loads and instruction deltas beside the verified answer in
   SQLite. Replay loaded manuals after reload or context folding and include
   their model-visible text in the request budget.
+- Omit saved manuals and their load records from outbound history in other
+  profiles. Keep the stored records available when returning to `intent`.

@@ -142,6 +142,7 @@ def test_store_preserves_loaded_capability_instruction(tmp_path, monkeypatch, lo
     manual = skill.read_text(encoding="utf-8").split("---\n", 2)[2].strip()
     marker = "# 财报比较"
     seen: list[str] = []
+    calls: list[set[str]] = []
 
     async def stream(messages, info):
         seen.append(
@@ -152,6 +153,14 @@ def test_store_preserves_loaded_capability_instruction(tmp_path, monkeypatch, lo
                 if isinstance(part, (SystemPromptPart, UserPromptPart))
                 and isinstance(part.content, str)
             )
+        )
+        calls.append(
+            {
+                part.tool_name
+                for message in messages
+                for part in message.parts
+                if isinstance(part, (ToolCallPart, ToolReturnPart))
+            }
         )
         if not load_from_code and len(seen) == 1:
             yield {
@@ -201,17 +210,22 @@ def test_store_preserves_loaded_capability_instruction(tmp_path, monkeypatch, lo
     assert any(isinstance(part, CapabilityLoadDeltaPart) for part in parts) == load_from_code
 
     fresh_app, fresh_service = make_app(tmp_path, stream, bind=bind)
-    fresh_service.tool_profile = "intent"
     with TestClient(fresh_app) as client:
-        for turn in range(2, 6):
-            if turn == 4:
+        for turn, profile in enumerate(("tuned", "legacy", "intent", "intent", "intent"), 2):
+            fresh_service.tool_profile = profile
+            if turn == 5:
                 monkeypatch.setattr(runtime_module, "TURN_SOFT_TOKENS", 1)
             response = client.post(
                 "/v1/assistant/chat",
                 json=user_turn("manual", f"u{turn}", "And how should I read the comparison?"),
             )
             assert not [e for e in events(response.text) if e["type"] == "error"]
-            assert seen[-1].count(manual) == 1
+            assert seen[-1].count(manual) == int(profile == "intent")
+            if profile != "intent":
+                assert skill_id not in seen[-1]
+                assert "load_capability" not in calls[-1]
+
+    assert parts == anyio.run(reload)[: len(parts)]
 
 
 def test_store_survives_a_fresh_process_and_prunes_on_delete(tmp_path):

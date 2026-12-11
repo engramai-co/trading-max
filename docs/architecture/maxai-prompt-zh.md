@@ -62,4 +62,4 @@
 
 每轮附带用户本地时间与已校验的页面选中项，但明确要求：页面选中项只在用户问到相关数据且未指定账户、期间或证券时当作默认线索，选中交易或从解读卡进入也只在问题涉及这笔交易或这张卡时使用，不因页面有选中项就调用工具。
 
-开发档 `intent` 将时间与页面摘要放在当轮模型请求尾部。需要统一比较口径时，可按需加载[财报比较](../../hub/api/trading_max_api/agent/skills/earnings-comparison/SKILL.md)、[收益归因](../../hub/api/trading_max_api/agent/skills/return-attribution/SKILL.md)或[决策复盘](../../hub/api/trading_max_api/agent/skills/decision-review/SKILL.md)。同一对话已加载的手册可随历史重用。
+开发档 `intent` 将时间与页面摘要放在当轮模型请求尾部。需要统一比较口径时，可按需加载[财报比较](../../hub/api/trading_max_api/agent/skills/earnings-comparison/SKILL.md)、[收益归因](../../hub/api/trading_max_api/agent/skills/return-attribution/SKILL.md)或[决策复盘](../../hub/api/trading_max_api/agent/skills/decision-review/SKILL.md)。同一对话回到 `intent` 时可重用已加载的手册。

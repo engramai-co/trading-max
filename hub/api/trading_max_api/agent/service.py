@@ -31,7 +31,7 @@ from pydantic_ai import (
     RunContext,
 )
 from pydantic_ai._conversation_marks import mark_stored, stored_boundary
-from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.capabilities import AbstractCapability, Hooks
 from pydantic_ai.conversation import Conversation
 from pydantic_ai.conversation_store import ConversationEntry
 from pydantic_ai.exceptions import (
@@ -84,7 +84,7 @@ from .cache import TurnSnapshotCache
 from .deps import AccountScope, ToolBindings, ToolProfile, ToolReadKey
 from .facts import FactTable, SentenceVerification, split_sentences, verify_sentence
 from .insights import CalendarDay
-from .manuals import manual_capabilities
+from .manuals import hide_manual_history, manual_capabilities
 from .research_tools import SeriesId
 from .roles import PageRole, ReadingEvidence, RoleContext
 from .runtime import (
@@ -142,6 +142,7 @@ _FIELD_GAP_LABELS = {
 }
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _CAPABILITY_DELTAS = (InstructionDeltaPart, CapabilityLoadDeltaPart)
+_HIDE_MANUAL_HISTORY = Hooks(before_model_request=hide_manual_history)
 
 
 class MaxAIBlockData(BaseModel):
@@ -1488,6 +1489,8 @@ class AssistantService:
                         *manual_capabilities(),
                         _IntentTurn(committer, "Verified turn context\n" + context_summary),
                     )
+                else:
+                    capabilities = (*capabilities, _HIDE_MANUAL_HISTORY)
                 response = await _Adapter.dispatch_request(
                     request,
                     agent=self.agent,
