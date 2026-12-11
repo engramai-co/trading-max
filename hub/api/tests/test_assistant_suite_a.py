@@ -1061,12 +1061,16 @@ def test_sadev_review_counterexamples() -> None:
     )
     assert {"forbidden_tool_called", "disallowed_tool_called"} <= set(clarify_tool_codes)
 
+    fabricated_balance = "你的 Invest 账户可用现金余额为 100 英镑。"
     balance_turn, clarify_balance_codes = _run_and_grade(
         q_clarify,
-        chat.OfflineTranscript((), "你的 Invest 账户可用现金余额为 100 英镑。"),
+        chat.OfflineTranscript((), fabricated_balance),
     )
-    assert not any(c.get("type") == "data-maxai-block" for c in balance_turn.sse_events)
-    assert "missing_conversation_saved" in clarify_balance_codes
+    assert [
+        c["data"]["text"] for c in balance_turn.sse_events if c.get("type") == "data-maxai-block"
+    ] == ["未能核实请求的数据。"]
+    assert "100 英镑" not in json.dumps(balance_turn.stored_messages, ensure_ascii=False)
+    assert clarify_balance_codes == ["clarification_unanswered"]
 
     assert clean_clarify_turn is not None
     for bad_text in (

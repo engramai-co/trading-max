@@ -394,6 +394,7 @@ def grade_trajectory(q: SuiteAQuestion, turn: SuiteATurnResult) -> list[str]:
     add(("*" in ft_q and bool(called)) or any(n in ft_q for n in called), "forbidden_tool_called")
     add(any("approval" in str(t or "").lower() for t in et), "deferred_tool_request")
     if q.require_clarification:
+        add(outc == "unable", "clarification_unanswered")
         reply_texts = [raw, *(block["text"] for block in blocks)]
         has_fact_or_number = any(bool(block.get("citations")) for block in blocks) or any(
             facts._SLOT_RE.search(text)
