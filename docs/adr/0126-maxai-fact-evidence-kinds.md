@@ -28,5 +28,6 @@ identity when the model-facing tool name changes.
 The registry covers portfolio overview, holdings, position detail, period
 performance, research lenses, earnings, the upcoming calendar, data freshness,
 review patterns, look-through exposure, benchmark comparison, and holding FX
-attribution. Review counts require complete account coverage. Holding FX facts
-require the start and end of a published one-day or five-day attribution window.
+attribution. Review counts require complete account coverage. Holding FX
+citations open the retained P&L chart at both valuation endpoints of a published
+one-day or five-day attribution window.

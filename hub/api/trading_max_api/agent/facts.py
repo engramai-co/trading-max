@@ -440,6 +440,7 @@ def _fx(row: _Row, *, account: bool = False) -> _Details | None:
         as_of=end,
         period=period,
         route={
+            "view": "money",
             "range": name,
             "ticker": ticker,
             "start": start,

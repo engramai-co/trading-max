@@ -13,6 +13,7 @@ import pytest
 from pydantic_ai import RunContext
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
+from trading_max.portfolio_math import prepare_history
 from trading_max_api.agent import events, insights, research_tools, review_patterns, tools
 from trading_max_api.agent.deps import AssistantDepsFactory, TurnState
 from trading_max_api.agent.facts import (
@@ -26,6 +27,7 @@ from trading_max_api.agent.facts import (
 from trading_max_api.agent.roles import RoleTools
 from trading_max_api.agent.runtime import INSTRUCTIONS
 from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.history_reader import HistoryReader
 
 from tools.assistant_eval_fixture import build_eval_workspace
 from tools.assistant_fixture import publication
@@ -501,7 +503,8 @@ def test_failed_sources_integrity_unavailable_and_mismatched_snapshot_do_not_min
 
 
 def test_registered_facts_render_and_cite_the_exact_result_field(tmp_path: Path) -> None:
-    base = build_eval_workspace(tmp_path).deps_for_run()
+    workspace = build_eval_workspace(tmp_path)
+    base = workspace.deps_for_run()
     calendar = events.UpcomingEventArgs(
         scope="invest", market="US", start="2026-02-04", end="2026-02-06", kinds=["macro"]
     )
@@ -604,11 +607,19 @@ def test_registered_facts_render_and_cite_the_exact_result_field(tmp_path: Path)
             restricted = replace(deps, allowed_scopes=frozenset())
             assert mint_slots(restricted, kind, result) is result
         if kind == "holding_fx_split":
+            assert deps.manifest is not None
+            history = HistoryReader(workspace.store).read(deps.manifest, "1D", "isa")
+            chart = prepare_history(
+                history.model_dump(mode="json", exclude_defaults=True, exclude_none=True),
+                {"range": "1D", "scope": "isa"},
+            )["history"]
+            assert chart["source"] == "intraday"
+            dates = {point["date"] for point in chart["points"]}
             for slot in table.slots.values():
-                assert (
-                    slot.evidence.arguments["start"],
-                    slot.evidence.arguments["end"],
-                ) == slot.period
+                link = slot.evidence.arguments
+                assert link["view"] == "money" and link["range"] == "1D"
+                assert (link["start"], link["end"]) == slot.period
+                assert {link["start"], link["end"]} <= dates
             open_position = read(ctx, args.model_copy(update={"period": "open_position"}))
             assert mint_slots(deps, kind, open_position) is open_position
         if kind == "review_patterns":
