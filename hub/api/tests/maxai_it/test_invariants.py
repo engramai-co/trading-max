@@ -1243,6 +1243,55 @@ def test_tool_gap_clears_after_the_same_read_succeeds(
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("retry_args", [{}, {"limit": 10}])
+def test_holdings_timeout_recovery_uses_validated_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, retry_args: dict[str, int]
+) -> None:
+    from trading_max_api.agent import tools as agent_tools
+
+    position_rows = agent_tools._position_rows
+    reads = []
+
+    def timeout_before_read(read, scope):
+        reads.append(read.args)
+        if len(reads) == 1:
+            raise ModelRetry(
+                '{"error_code":"tool_timed_out","retryable":true,"next_action":"retry_once"}'
+            )
+        return position_rows(read, scope)
+
+    monkeypatch.setattr(agent_tools, "_position_rows", timeout_before_read)
+
+    async def scenario() -> None:
+        script = ScriptedModel(
+            [
+                ToolCallsStep((ToolCallSpec("list_holdings", {}),)),
+                *tool_then_answer_steps(
+                    "list_holdings",
+                    retry_args,
+                    lambda _: ("Holdings are available.",),
+                ),
+            ]
+        )
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            turn = await harness.chat(
+                "holdings-timeout",
+                "List my holdings.",
+                context={"page": "holdings", "scope": "invest"},
+            )
+            expected = agent_tools.HoldingsArgs(scope="invest")
+            assert reads == [expected, expected]
+            assert not turn.errors()
+            assert [
+                event["data"]["outcome"]
+                for event in turn.events
+                if event["type"] == "data-turn-outcome"
+            ] == ["answered"]
+            assert turn.text() == "Holdings are available."
+
+    asyncio.run(scenario())
+
+
 def test_tool_success_does_not_clear_a_different_exposure_dimension(tmp_path: Path) -> None:
     from trading_max_api.agent.tools import LOOKTHROUGH
 

@@ -9,7 +9,6 @@ stream.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 import time
@@ -52,6 +51,7 @@ from pydantic_ai.messages import (
     TextPart,
     TextPartDelta,
     ToolAvailabilityDeltaPart,
+    ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
 )
@@ -71,7 +71,7 @@ from trading_max.reference.indices import IndexScope
 from ..llm_routing import AssistantTier, ChatRoute
 from ..models import AssistantReasoning
 from .cache import TurnSnapshotCache
-from .deps import AccountScope, ToolBindings, ToolProfile, bind_page_defaults
+from .deps import AccountScope, ToolBindings, ToolProfile
 from .facts import FactTable, SentenceVerification, split_sentences, verify_sentence
 from .insights import CalendarDay
 from .research_tools import SeriesId
@@ -276,8 +276,7 @@ class _TurnCommitter:
     timezone: ZoneInfo
     route_capability: ChatRouteCapability | None = None
     provider_url: str | None = None
-    page_bindings: ToolBindings = field(default_factory=dict)
-    page_binding_meta: dict[str, Any] = field(default_factory=dict)
+    validated_tool_keys: dict[str, str] = field(default_factory=dict)
     turn_message_id: str = field(default_factory=lambda: f"msg_{uuid4().hex}")
     attempt_id: str = field(default_factory=lambda: f"att_{uuid4().hex}")
     seq: int = 0
@@ -290,7 +289,7 @@ class _TurnCommitter:
     persisted: Conversation | None = None
     _buffer: str = ""
     _pending_preface: list[SentenceVerification] = field(default_factory=list)
-    _pending_calls: list[FunctionToolCallEvent] = field(default_factory=list)
+    _pending_calls: list[ToolCallPart] = field(default_factory=list)
     _pending_returns: list[Any] = field(default_factory=list)
     _queued_tools: list[ModelMessage] = field(default_factory=list)
     _queued_chunks: list[DataChunk] = field(default_factory=list)
@@ -343,7 +342,7 @@ class _TurnCommitter:
                 return
             self._queued_tools.append(
                 ModelResponse(
-                    parts=[call.part for call in self._pending_calls],
+                    parts=list(self._pending_calls),
                     provider_url=self.provider_url,
                     metadata=self._v2_meta(),
                 )
@@ -354,26 +353,7 @@ class _TurnCommitter:
 
     def _track_tool_gap(self, part: ToolReturnPart) -> None:
         payload = part.content if isinstance(part.content, dict) else {}
-        call = next(
-            (call for call in self._pending_calls if call.tool_call_id == part.tool_call_id), None
-        )
-        key = (part.tool_name, None)
-        if call is not None and call.args_valid is not False:
-            args = call.part.args_as_dict()
-            if set(args) == {"args"} and isinstance(args["args"], dict):
-                args = args["args"]
-            params, _ = bind_page_defaults(
-                args, self.page_bindings.get(part.tool_name, {}), page_meta=self.page_binding_meta
-            )
-            if part.tool_name == "read_research_lens" and params.get("field"):
-                params.pop("lens", None)
-            key = (
-                part.tool_name,
-                json.dumps(
-                    {name: value for name, value in params.items() if value is not None},
-                    sort_keys=True,
-                ),
-            )
+        key = (part.tool_name, self.validated_tool_keys.pop(part.tool_call_id, None))
         status = payload.get("status")
         quality = payload.get("quality")
         partial_failure = (
@@ -618,7 +598,7 @@ class _SanitizedEventStream(VercelAIEventStream):
             for chunk in await self.committer.end_response_buffer():
                 yield chunk
             if event.part.tool_call_id not in self.committer._resumed_calls:
-                self.committer._pending_calls.append(event)
+                self.committer._pending_calls.append(event.part)
         elif isinstance(event, FunctionToolResultEvent):
             self.committer.record_tool_result(event.part)
         async for chunk in super().handle_event(event):
@@ -1378,8 +1358,9 @@ class AssistantService:
                     timezone=zone,
                     route_capability=route_cap,
                     provider_url=raw_base_url if isinstance(raw_base_url, str) else None,
-                    page_bindings=getattr(deps, "page_bindings", None) or {},
-                    page_binding_meta=getattr(deps, "page_binding_meta", None) or {},
+                    validated_tool_keys=turn_state.validated_tool_keys
+                    if turn_state is not None
+                    else {},
                 )
                 if turn_state is not None:
                     turn_state.retry_feedback = committer.retry_feedback

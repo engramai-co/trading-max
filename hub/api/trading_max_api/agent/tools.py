@@ -28,6 +28,7 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import FunctionToolset, WrapperToolset
 from pydantic_ai.toolsets.function import FunctionToolsetTool
+from pydantic_core import to_jsonable_python
 from trading_max.analytics.exposure_history import DIMENSIONS, TOP_COMPANIES, exposure_rows
 from trading_max.infrastructure import ArtifactIntegrityError, SnapshotIntegrityError
 from trading_max.portfolio_math import (
@@ -653,6 +654,21 @@ def _allowed_values(props: Json, fields: list[str]) -> dict[str, list[Any]]:
 @dataclass
 class ToolArgumentValidationCapability(AbstractCapability[Any]):
     """Normalize argument validation failures into safe JSON retries or terminal ToolFailed."""
+
+    async def after_tool_validate(
+        self,
+        ctx: RunContext[Any],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: dict[str, Any],
+    ) -> dict[str, Any]:
+        if (state := getattr(ctx.deps, "turn_state", None)) is not None:
+            params = to_jsonable_python(_effective_tool_args(args))
+            if call.tool_name == "read_research_lens" and params.get("field"):
+                params.pop("lens", None)
+            state.validated_tool_keys[call.tool_call_id] = json.dumps(params, sort_keys=True)
+        return args
 
     async def on_tool_validate_error(
         self,
