@@ -545,14 +545,18 @@ def test_assistant_off_writes_no_summary(tmp_path):
 def test_follow_up_reads_only_the_selected_company_description(tmp_path, lens, ticker, valid):
     publish, _, _ = workspace(tmp_path)
     deps = publish()
-    stream, seen = answer_after_tool("company_profile", json.dumps({}))
+    stream, seen = answer_after_tool("read_selected_card")
 
     async def reply(messages, info):
-        free = {
-            tool.name: set(tool.parameters_json_schema["properties"])
+        schema = next(
+            tool.parameters_json_schema
             for tool in info.function_tools
+            if tool.name == "read_selected_card"
+        )
+        assert schema["properties"] == {
+            "view": {"anyOf": [{"type": "string", "enum": ["company_profile"]}, {"type": "null"}]}
         }
-        assert free == {"company_profile": set()}
+        assert schema["required"] == []
         async for chunk in stream(messages, info):
             yield chunk
 
@@ -569,14 +573,28 @@ def test_follow_up_reads_only_the_selected_company_description(tmp_path, lens, t
         "snapshotId": deps.snapshot_id,
         "object": {"ticker": "TEST"},
     }
-    response = TestClient(app).post("/v1/assistant/chat?format=references", json=body)
+    client = TestClient(app)
+    route = "/v1/assistant/chat?format=references"
+    response = client.post(route, json=body)
     if not valid:
         assert response.status_code == 422 and not seen
         return
     assert seen and response.status_code == 200
-    outputs = [e["output"] for e in events(response.text) if e["type"] == "tool-output-available"]
-    assert outputs[0]["data"]["sentences"] == SENTENCES
-    assert outputs[0]["bound_arguments"] == {"ticker": "TEST", "snapshotId": deps.snapshot_id}
+    (output,) = [e["output"] for e in events(response.text) if e["type"] == "tool-output-available"]
+    assert output["data"]["sentences"] == SENTENCES
+    assert output["evidence_kind"] == "company_profile"
+    assert output["bound_arguments"] == {"ticker": "TEST", "snapshotId": deps.snapshot_id}
+
+    for name, args in (
+        ("read_selected_card", {"ticker": "OTHER"}),
+        ("read_security_research", {"section": "fundamentals", "ticker": "TEST"}),
+    ):
+        stream, attempted = answer_after_tool(name, json.dumps(args))
+        denied = client.post(route, json=body | {"id": name})
+        assert attempted and denied.status_code == 200
+        event_types = {event["type"] for event in events(denied.text)}
+        assert "tool-input-error" in event_types
+        assert "tool-output-available" not in event_types
 
 
 def test_browser_finds_cited_sentences_as_the_tool_splits_them():
