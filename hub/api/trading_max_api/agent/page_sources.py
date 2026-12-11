@@ -20,6 +20,7 @@ class PageSources:
     world: Callable[[], GlobalSectorBoard | None]
     regions: Callable[[], GlobalMarketContribution | None]
     job: Callable[[str], JobRecord]
+    recent_jobs: Callable[[int], list[JobRecord]] | None = None
 
 
 def published_page_sources(indices, jobs) -> PageSources:
@@ -45,4 +46,5 @@ def published_page_sources(indices, jobs) -> PageSources:
         lru_cache(maxsize=1)(indices.observed_world_sectors),
         lru_cache(maxsize=1)(indices.observed_contribution),
         published_job,
+        recent_jobs=jobs.list,
     )

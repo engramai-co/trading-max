@@ -70,6 +70,7 @@ from trading_max.reference.indices import IndexScope
 
 from ..llm_routing import AssistantTier, ChatRoute
 from ..models import AssistantReasoning
+from ..sector_models import SectorMarketCode
 from .cache import TurnSnapshotCache
 from .deps import AccountScope, ToolBindings, ToolProfile, ToolReadKey
 from .facts import FactTable, SentenceVerification, split_sentences, verify_sentence
@@ -1076,7 +1077,9 @@ _TICKER_TOOLS = (
 )
 
 
-def _page_context_bindings(context: ChatContext) -> tuple[ToolBindings, dict[str, Any]]:
+def _page_context_bindings(
+    context: ChatContext, *, intent: bool = False
+) -> tuple[ToolBindings, dict[str, Any]]:
     bindings: ToolBindings = {}
 
     def bind(tool: str, **values: str | int | bool | None) -> None:
@@ -1084,6 +1087,13 @@ def _page_context_bindings(context: ChatContext) -> tuple[ToolBindings, dict[str
         if cleaned:
             bindings.setdefault(tool, {}).update(cleaned)
 
+    if intent:
+        bind("data_freshness", ticker=context.ticker)
+        if context.market != "global":
+            bind("global_map", market=context.market)
+        if context.market in (*get_args(SectorMarketCode), "global"):
+            for tool in ("market_sector", "sector_headline"):
+                bind(tool, market=context.market)
     if context.scope:
         for tool in _SCOPED_TOOLS:
             bind(tool, scope=context.scope)
@@ -1300,7 +1310,7 @@ class AssistantService:
                         store=TurnSnapshotCache(
                             raw_store,
                             manifest=deps.manifest,
-                            enabled=effective_profile == "tuned",
+                            enabled=effective_profile != "legacy",
                         ),
                     )
                 elif hasattr(deps, "store") and not isinstance(deps.store, TurnSnapshotCache):
@@ -1309,7 +1319,7 @@ class AssistantService:
                         store=TurnSnapshotCache(
                             deps.store,
                             manifest=getattr(deps, "manifest", None),
-                            enabled=effective_profile == "tuned",
+                            enabled=effective_profile != "legacy",
                         ),
                     )
                 if context.snapshot_id:
@@ -1333,8 +1343,13 @@ class AssistantService:
                     if role.id == "diagnosis" and not context.snapshot_id:
                         deps = replace(deps, manifest=None)
                     deps = role.bind(deps, selected)
-                elif effective_profile == "tuned" and hasattr(deps, "page_bindings"):
-                    page_bindings, page_meta = _page_context_bindings(context)
+                if (
+                    effective_profile == "intent"
+                    or (effective_profile == "tuned" and not context._reading)
+                ) and hasattr(deps, "page_bindings"):
+                    page_bindings, page_meta = _page_context_bindings(
+                        context, intent=effective_profile == "intent"
+                    )
                     if page_bindings:
                         deps = replace(
                             deps, page_bindings=page_bindings, page_binding_meta=page_meta

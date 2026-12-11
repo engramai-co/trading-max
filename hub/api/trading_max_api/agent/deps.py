@@ -35,7 +35,7 @@ type MarkerReader = Callable[
 ]
 
 type ToolBindings = dict[str, dict[str, str | int | bool | None]]
-ToolProfile = Literal["tuned", "legacy"]
+ToolProfile = Literal["tuned", "legacy", "intent"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,7 +339,7 @@ class AssistantDepsFactory:
             self.store,
             manifest=copied_manifest,
             max_bytes=self.turn_cache_bytes,
-            enabled=effective_profile == "tuned",
+            enabled=effective_profile != "legacy",
         )
         return AssistantDeps(
             index_history=self.index_history,

@@ -27,6 +27,7 @@ from .tools import (
     ANALYST,
     CFD_LEDGER,
     CODE_SCOPE,
+    COVERAGE,
     EARNINGS,
     FINANCIALS,
     FUNDAMENTALS,
@@ -81,6 +82,7 @@ class EventArgs(Scoped, Paged):
 
 
 EventKind = Literal["macro", "earnings", "dividend", "exchange"]
+TimelineKind = Literal["news", "filing", "own_trade", "earnings", "dividend", "rating_change"]
 _EVENT_KIND_GROUPS = {
     "ex_dividend": "dividend",
     "dividend_pay": "dividend",
@@ -95,6 +97,12 @@ class UpcomingEventArgs(EventArgs):
         min_length=1,
         exclude_if=lambda value: value is None,
         description="Only return these calendar categories. Use macro for economic releases.",
+    )
+
+
+class TimelineEventArgs(EventArgs):
+    kinds: list[TimelineKind] | None = Field(
+        default=None, min_length=1, exclude_if=lambda value: value is None
     )
 
 
@@ -340,7 +348,7 @@ def prior_decision_events(read: _Read, listing: str | None, day: str, first_fill
 
 def _headline_rows(data, ticker):
     headlines = data[NEWS_KEY].get(ticker, {}).get("items", [])
-    evidence = data[FINANCIALS].get(ticker, {}).get("financials", {}).get("evidence", {})
+    evidence = data.get(FINANCIALS, {}).get(ticker, {}).get("financials", {}).get("evidence", {})
     return chain(headlines, _rows(evidence.get("news")))
 
 
@@ -805,7 +813,7 @@ def _public_windowed(
     def add(kind, title, zh, raw, **kw):
         return _security_entry(ticker, kind, title, zh, raw, **kw)
 
-    analyst = data[ANALYST].get(ticker, {}).get("analyst", {})
+    analyst = data.get(ANALYST, {}).get(ticker, {}).get("analyst", {})
     recorded = set()
     for e in _rows(analyst.get("earningsEvents")):
         recorded.add(e.get("date"))
@@ -839,7 +847,7 @@ def _public_windowed(
         if entry and entry.pop("currency_missing", False):
             issues.append("earnings_currency_unavailable")
         yield entry
-    cal = data[EARNINGS].get(ticker, {}).get("calendar", {})
+    cal = data.get(EARNINGS, {}).get(ticker, {}).get("calendar", {})
     raw_days = cal.get("Earnings Date")
     values = raw_days if isinstance(raw_days, list) else [raw_days]
     days = sorted({v[:10] for v in values if isinstance(v, str) and _stamp(v)})
@@ -852,7 +860,7 @@ def _public_windowed(
             end=days[-1] if len(days) > 1 else None,
             status="provider-estimate",
         )
-    fundamental = data[FUNDAMENTALS].get(ticker, {})
+    fundamental = data.get(FUNDAMENTALS, {}).get(ticker, {})
     metrics = fundamental.get("metrics") or fundamental.get("info") or {}
     evidence = data.get(FINANCIALS, {}).get(ticker, {}).get("financials", {}).get("evidence", {})
     for key, metric, kind, en, zh in [
@@ -1080,7 +1088,7 @@ def _build_event_index(
     codes: set[str],
     *,
     upcoming: bool,
-    kinds: frozenset[EventKind],
+    kinds: frozenset[EventKind | TimelineKind],
     session_zone=None,
     cache: TurnSnapshotCache | None,
 ) -> _EventBucketIndex:
@@ -1098,10 +1106,13 @@ def _build_event_index(
     pad_end = pad_end_date.isoformat()
     pad_start_ts = datetime.combine(pad_start_date, time.min, UTC).timestamp()
     pad_end_ts = datetime.combine(pad_end_date, time.max, UTC).timestamp()
+    narrow = getattr(deps, "tool_profile", "tuned") == "intent" and bool(kinds)
+    security_kinds = kinds - {"macro", "own_trade"}
+    needs_listings = not narrow or bool(security_kinds)
     symbols: set[str] = set()
-    if args.ticker:
+    if needs_listings and args.ticker:
         symbols.add(args.ticker)
-    else:
+    elif needs_listings:
         for code in sorted(codes & {"A", "B"}):
             positions, used, missing = _position_rows(read, CODE_SCOPE[code])
             keys.extend(used)
@@ -1110,25 +1121,36 @@ def _build_event_index(
         if "C" in codes:
             issues.append("cfd_open_positions_not_published")
     data: dict[str, Any] = {}
-    for key in [ANALYST, EARNINGS, FUNDAMENTALS, *([] if upcoming else [FINANCIALS])]:
+    indexed_keys = {
+        ANALYST: {"earnings", "rating_change"},
+        EARNINGS: {"earnings", "dividend"},
+        FUNDAMENTALS: {"dividend"},
+        **({FINANCIALS: {"filing", "dividend", "news"}} if not upcoming else {}),
+    }
+    for key, supported in indexed_keys.items():
+        if narrow and not kinds.intersection(supported):
+            continue
         raw, indexed = _cached_indexed(read, key, cache)
         keys.append(key)
         if raw is None:
             issues.append(key.split("/")[-1].removesuffix(".json") + "_unavailable")
         data[key] = indexed
-    raw_news = read.read(NEWS_KEY)
-    keys.append(NEWS_KEY)
-    diagnostics = read.read(NEWS_STATUS_KEY)
-    if diagnostics:
-        keys.append(NEWS_STATUS_KEY)
+    universe = upcoming and args.scope == "household" and not args.ticker and needs_listings
+    use_news = not narrow or "news" in kinds or universe
+    raw_news = read.read(NEWS_KEY) if use_news else None
+    diagnostics = read.read(NEWS_STATUS_KEY) if use_news else None
+    if use_news:
+        keys.append(NEWS_KEY)
+        if diagnostics:
+            keys.append(NEWS_STATUS_KEY)
+        if raw_news is None and not upcoming:
+            issues.append("security_news_unavailable")
     news_rows = (raw_news or {}).get("securities", {})
     status_rows = (diagnostics or {}).get("securities", {})
     data[NEWS_KEY] = {
         ticker: {**row, **status_rows.get(ticker, {})} for ticker, row in news_rows.items()
     }
-    if raw_news is None and not upcoming:
-        issues.append("security_news_unavailable")
-    if upcoming and args.scope == "household" and not args.ticker:
+    if universe:
         symbols.update((raw_news or {}).get("research_symbols", data[NEWS_KEY]))
         if raw_news is None:
             issues.append("research_universe_unavailable")
@@ -1138,11 +1160,18 @@ def _build_event_index(
     else:
         technical = _IndexedRows([], {})
         funds = _IndexedRows([], {})
-    keys.extend([TECHNICAL, FUND_PRICES])
+    if not narrow or (deps.pin_listing is None and symbols):
+        keys.extend([TECHNICAL, FUND_PRICES])
+    elif "exchange" in kinds:
+        keys.extend([COVERAGE, TECHNICAL, FUND_PRICES])
     names: set[str] = set()
     entries: list[dict] = []
     selected_tickers: set[str] = set()
     trade_args = args
+    if not needs_listings and args.ticker and deps.pin_listing:
+        trade_args = args.model_copy(
+            update={"ticker": deps.selected_listing(args.ticker, light=True).symbol}
+        )
     for requested in sorted(symbols):
         if deps.pin_listing:
             pinned = deps.selected_listing(requested, light=True)
@@ -1174,7 +1203,7 @@ def _build_event_index(
             continue
         if venue.calendar:
             names.add(venue.calendar)
-        elif upcoming:
+        elif upcoming and (not narrow or "exchange" in kinds):
             issues.append("listing_calendar_unavailable")
         selected = {}
         for key, row in raw_rows.items():
@@ -1187,13 +1216,13 @@ def _build_event_index(
         if rejected:
             issues.append("listing_calendar_unavailable")
         selected[NEWS_KEY] = {ticker: feed}
-        if not upcoming and not feed.get("as_of"):
+        if not upcoming and use_news and not feed.get("as_of"):
             issues.append("security_news_unavailable")
-        if not upcoming and feed.get("error"):
+        if not upcoming and use_news and feed.get("error"):
             issues.append("security_news_refresh_failed")
-        if not selected[ANALYST][ticker]:
+        if ANALYST in selected and not selected[ANALYST][ticker]:
             issues.append("analyst_events_unavailable")
-        if not selected[EARNINGS][ticker].get("calendar"):
+        if EARNINGS in selected and not selected[EARNINGS][ticker].get("calendar"):
             issues.append("security_calendar_unavailable")
         for entry in _public_windowed(
             ticker,
@@ -1222,7 +1251,7 @@ def _build_event_index(
                     )
                     if entry
                 )
-    else:
+    elif not narrow or "own_trade" in kinds:
         entries.extend(
             entry
             for entry in _trades_windowed(
@@ -1420,7 +1449,11 @@ def _event_data_tuned(deps, args: EventArgs, *, upcoming: bool, kinds, session_z
     for corrupted_key in index.integrity_keys:
         read.record_integrity(corrupted_key)
     present_keys = [key for key in dict.fromkeys(index.keys) if read.ref(key) is not None]
-    if not present_keys:
+    if not present_keys and not (
+        getattr(deps, "tool_profile", "tuned") == "intent"
+        and "exchange" in kinds
+        and index.total_items
+    ):
         return read.missing("event_sources_unavailable")
     if read.has_integrity_error and index.total_items == 0:
         return read.integrity("artifact_integrity_error", keys=index.keys)
@@ -1626,7 +1659,7 @@ def _event_data_legacy(deps, args, *, upcoming, session_zone=None):
 def event_data(deps, args, *, upcoming, session_zone=None):
     kinds = (
         frozenset(args.kinds or ())
-        if upcoming and isinstance(args, UpcomingEventArgs)
+        if isinstance(args, (UpcomingEventArgs, TimelineEventArgs))
         else frozenset()
     )
     if getattr(deps, "tool_profile", "tuned") == "legacy" and not kinds:
