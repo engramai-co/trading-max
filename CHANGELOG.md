@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.48] - 2026-12-11
+
+### Changed
+
+- MaxAI can cite figures from eight more tools: research views, earnings (actual and expected EPS kept apart), the event calendar, data freshness, review habits, look-through exposure, benchmark comparison and the currency split of holdings. Each citable figure is registered with its unit, date or period, source row and evidence page. Public research figures are checked against public research only and account figures against the accounts you allowed, so one can never stand in for the other. Missing or failed data is never shown as zero, and a currency-split citation opens the P&L view at the same valuation points. The four earlier tools cite exactly as before. MaxAI stays hidden.
+
 ## [1.97.47] - 2026-12-11
 
 ### Changed

@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import pytest
 from pydantic_ai import RunContext
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
-from trading_max_api.agent import tools
+from trading_max.portfolio_math import prepare_history
+from trading_max_api.agent import events, insights, research_tools, review_patterns, tools
 from trading_max_api.agent.deps import AssistantDepsFactory, TurnState
 from trading_max_api.agent.facts import (
     FactTable,
@@ -25,7 +27,9 @@ from trading_max_api.agent.facts import (
 from trading_max_api.agent.roles import RoleTools
 from trading_max_api.agent.runtime import INSTRUCTIONS
 from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.history_reader import HistoryReader
 
+from tools.assistant_eval_fixture import build_eval_workspace
 from tools.assistant_fixture import publication
 
 LONDON = ZoneInfo("Europe/London")
@@ -72,6 +76,7 @@ def test_overview_precision_zero_null_and_scope_qualifiers() -> None:
             "realized_pnl_gbp": -12.345,
             "unrealized_pnl_gbp": -0.001,
             "components": [
+                {"scope": None, "invested_gbp": 999},
                 {
                     "scope": "invest",
                     "values_as_of": "2026-02-03T12:00:00+00:00",
@@ -119,7 +124,7 @@ def test_overview_precision_zero_null_and_scope_qualifiers() -> None:
     assert invest_slot.evidence.arguments == {
         "snapshotId": "snap_synth_01",
         "scope": "invest",
-        "field": "/data/components/0/total_value_gbp",
+        "field": "/data/components/1/total_value_gbp",
     }
 
     assert (
@@ -138,13 +143,15 @@ def test_overview_precision_zero_null_and_scope_qualifiers() -> None:
     assert "as_of" not in minted["fact_slots"][0]
 
 
-def test_holdings_gbp_vs_gbx_and_missing_metadata() -> None:
+@pytest.mark.parametrize("kind", ["list_holdings", "position_detail"])
+def test_holdings_gbp_vs_gbx_and_missing_metadata(kind: str) -> None:
     deps = _StubDeps()
     holdings = _envelope(
         scope="broker_total",
         data={
             "value_currency": "GBP",
             "items": [
+                {"ticker": "NO_SCOPE", "scope": None, "quantity": 6},
                 {
                     "ticker": "LSE1.L",
                     "scope": "invest",
@@ -200,7 +207,7 @@ def test_holdings_gbp_vs_gbx_and_missing_metadata() -> None:
         },
     )
 
-    minted = mint_slots(deps, "list_holdings", holdings)
+    minted = mint_slots(deps, kind, holdings)
     slots = {
         (slot.ticker, slot.scope, slot.field): slot for slot in deps.turn_state.facts.slots.values()
     }
@@ -222,7 +229,7 @@ def test_holdings_gbp_vs_gbx_and_missing_metadata() -> None:
     assert format_slot_value(slots[("ZERO.L", "invest", "quantity")], timezone=LONDON) == "0"
     assert ("NOUNIT", "invest", "current_price") not in slots
     assert ("NOUNIT", "invest", "current_value_gbp") in slots
-    assert all(slot.ticker != "" for slot in deps.turn_state.facts.slots.values())
+    assert all(key[0] not in ("", "NO_SCOPE") for key in slots)
 
     assert render_slot(gbp_major, turn_scope="isa", locale="en", timezone=LONDON) == "£90.0000"
     assert (
@@ -240,7 +247,7 @@ def test_holdings_gbp_vs_gbx_and_missing_metadata() -> None:
         "snapshotId": "snap_synth_01",
         "scope": "invest",
         "ticker": "LSE1.L",
-        "field": "/data/items/0/current_price",
+        "field": "/data/items/1/current_price",
     }
 
 
@@ -493,6 +500,185 @@ def test_failed_sources_integrity_unavailable_and_mismatched_snapshot_do_not_min
         result = mint_slots(deps, tool_name, payload)
         assert "fact_slots" not in result
         assert deps.turn_state.facts.slots == {}
+
+
+def test_registered_facts_render_and_cite_the_exact_result_field(tmp_path: Path) -> None:
+    workspace = build_eval_workspace(tmp_path)
+    base = workspace.deps_for_run()
+    calendar = events.UpcomingEventArgs(
+        scope="invest", market="US", start="2026-02-04", end="2026-02-06", kinds=["macro"]
+    )
+    cases = [
+        (
+            tools.read_research_lens,
+            tools.ResearchArgs(ticker="TEST", lens="technical"),
+            {"price", "technical_score"},
+        ),
+        (
+            tools.read_research_lens,
+            tools.ResearchArgs(ticker="TEST", lens="fundamentals"),
+            {"regularMarketPrice"},
+        ),
+        (
+            research_tools.research_earnings,
+            research_tools.SecurityArgs(ticker="TEST"),
+            {"actual", "estimate", "date", "surprise", "mean"},
+        ),
+        (events.upcoming_events, calendar, {"local_date", "local_time", "end_date"}),
+        (
+            tools.data_freshness,
+            tools.FreshnessArgs(scope="invest", domain="portfolio"),
+            {"assessed_at", "as_of"},
+        ),
+        (
+            review_patterns.review_patterns,
+            review_patterns.HabitArgs(scope="invest", compare_horizons=True),
+            {"count", "evaluated", "effect_gbp", "mean_return"},
+        ),
+        (
+            tools.lookthrough_exposure,
+            tools.ExposureArgs(scope="broker_total", dimension="country"),
+            {"lookthrough_coverage_fraction", "weight_fraction", "value_gbp"},
+        ),
+        (
+            tools.compare_benchmarks,
+            tools.BenchmarkArgs(scope="isa", range="1M", benchmark="VOO"),
+            {"portfolio_twr_fraction", "start", "end", "return_fraction"},
+        ),
+        (
+            insights.holding_fx_split,
+            insights.FXArgs(scope="isa", period="1D"),
+            {"fx_effect_gbp", "local_price_effect_gbp", "contribution_gbp"},
+        ),
+    ]
+
+    for read, args, fields in cases:
+        kind = read.__name__
+        public = kind in {"read_research_lens", "research_earnings"}
+        deps = replace(
+            base,
+            turn_state=TurnState(),
+            allowed_scopes=frozenset() if public else base.allowed_scopes,
+        )
+        ctx = RunContext(deps=deps, model=TestModel(), usage=RunUsage())
+        result = read(ctx, args)
+        data = result["data"]
+        if kind == "upcoming_events":
+            data["items"][0]["end_date"] = "2026-02-06"
+        if kind == "read_research_lens" and args.lens == "fundamentals":
+            data["items"].append(
+                {"dataset": "fundamentals", "path": "/metrics/regularMarketPrice", "value": 31}
+            )
+
+        minted = mint_slots(deps, kind, result, tool_args=args.model_dump(mode="json"))
+        table = deps.turn_state.facts
+        assert {item["field"] for item in minted["fact_slots"]} == fields
+        for slot in table.slots.values():
+            evidence = slot.evidence
+            scope = None if public else result["scope"]
+            value = result
+            for segment in evidence.arguments["field"][1:].split("/"):
+                value = value[int(segment)] if isinstance(value, list) else value[segment]
+            assert slot.value == (value if slot.unit == "date" else float(value))
+            verified = verify_sentence(
+                f"Recorded [[{slot.id}]].", table, turn_scope=scope, locale="en", timezone=LONDON
+            )
+            assert (
+                verified.ok
+                and verified.text == f"Recorded {format_slot_value(slot, timezone=LONDON)}."
+            )
+            assert verified.citations == (evidence,)
+            assert evidence.tool == kind and evidence.evidence_id == result["evidence_id"]
+            assert evidence.arguments["snapshotId"] == result["snapshot_id"]
+            assert evidence.arguments.get("scope") == scope
+
+        if kind == "research_earnings":
+            by_field = {slot.field: slot for slot in table.slots.values()}
+            assert by_field["actual"].basis == "reported"
+            assert by_field["estimate"].basis == "expected"
+            assert by_field["mean"].period_end == data["estimates"][0]["end"]
+            token = f"[[{by_field['actual'].id}]]"
+            for attack in (f"My ISA cash balance is {token}.", f"{token} is my ISA cash balance."):
+                rejected = verify_sentence(
+                    attack, table, turn_scope="isa", locale="en", timezone=LONDON
+                )
+                assert rejected.reason == "scope_mismatch"
+        if kind == "data_freshness":
+            restricted = replace(deps, allowed_scopes=frozenset())
+            assert mint_slots(restricted, kind, result) is result
+        if kind == "holding_fx_split":
+            assert deps.manifest is not None
+            history = HistoryReader(workspace.store).read(deps.manifest, "1D", "isa")
+            chart = prepare_history(
+                history.model_dump(mode="json", exclude_defaults=True, exclude_none=True),
+                {"range": "1D", "scope": "isa"},
+            )["history"]
+            assert chart["source"] == "intraday"
+            dates = {point["date"] for point in chart["points"]}
+            for slot in table.slots.values():
+                link = slot.evidence.arguments
+                assert link["view"] == "money" and link["range"] == "1D"
+                assert (link["start"], link["end"]) == slot.period
+                assert {link["start"], link["end"]} <= dates
+            open_position = read(ctx, args.model_copy(update={"period": "open_position"}))
+            assert mint_slots(deps, kind, open_position) is open_position
+        if kind == "review_patterns":
+            partial = read(ctx, args.model_copy(update={"scope": "broker_total"}))
+            assert "isa_decisions_unavailable" in partial["quality"]["issues"]
+            partial["data"]["groups"]["before_earnings"].update(count=0, evaluated=0)
+            assert mint_slots(deps, kind, partial) is partial
+            data["groups"]["before_earnings"].update(count=0, evaluated=0)
+            complete = mint_slots(deps, kind, result)
+            counts = [
+                item["value"]
+                for item in complete["fact_slots"]
+                if item.get("subject") == "before_earnings" and item["field"] == "count"
+            ]
+            assert 0 in counts
+
+
+def test_tool_page_budgets_page_binding_before_selecting_rows(tmp_path: Path) -> None:
+    deps = AssistantDepsFactory(ArtifactStore(tmp_path)).for_run()
+    args = tools.ResearchArgs(ticker="TEST", field="earningsEvents", limit=2)
+    name = "read_research_lens"
+    read = tools._Read(deps, name, args, "public_research")
+    rows = [{"value": ""}, {"value": "x" * 100}]
+    size = tools._bytes(read.page(rows, args, {}, keys=()))
+    rows[0]["value"] = "x" * (tools.MAX_RESULT_BYTES - size)
+    assert tools._bytes(read.page(rows, args, {}, keys=())) == tools.MAX_RESULT_BYTES
+
+    bound = replace(deps, page_bindings={name: {"ticker": "TEST"}})
+    result = tools._Read(bound, name, args, "public_research").page(rows, args, {}, keys=())
+    assert result["bound_arguments"] == {"ticker": "TEST", "lens": "analyst", "discover": "false"}
+    assert result["data"]["items"] == rows[:1]
+    assert result["data"]["next_cursor"] == 1
+    assert tools._bytes(result) <= tools.MAX_RESULT_BYTES
+
+
+def test_parallel_tool_reads_mint_in_submission_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def scenario() -> None:
+        submitted = asyncio.Event()
+        fast_read_done = asyncio.Event()
+        deps = _StubDeps()
+        ctx = RunContext(deps=deps, model=TestModel(), usage=RunUsage())
+        toolset = tools.RoleToolset(tools.build_assistant_toolset(), mint_facts=True)
+
+        async def read(name, args, ctx, tool):
+            if args == "slow":
+                submitted.set()
+                await fast_read_done.wait()
+            else:
+                fast_read_done.set()
+            return _envelope(scope="invest", data={"assessed_at": "2026-02-04"})
+
+        monkeypatch.setattr(toolset, "_call_read", read)
+        slow = asyncio.create_task(toolset.call_tool("data_freshness", "slow", ctx, None))
+        await submitted.wait()
+        fast = asyncio.create_task(toolset.call_tool("data_freshness", "fast", ctx, None))
+        first, second = await asyncio.wait_for(asyncio.gather(slow, fast), timeout=1)
+        assert [item["fact_slots"][0]["id"] for item in (first, second)] == ["f1", "f2"]
+
+    asyncio.run(scenario())
 
 
 def test_chat_only_minting_via_role_toolset_and_real_fixture_tools(tmp_path: Path) -> None:

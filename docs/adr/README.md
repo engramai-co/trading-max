@@ -167,3 +167,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0123](0123-maxai-calendar-and-listing-reads.md) | MaxAI calendar and listing reads | Accepted |
 | [ADR-0124](0124-maxai-suite-b-agent-judging.md) | Offline agent judging for MaxAI-Bench Suite B | Accepted |
 | [ADR-0125](0125-suite-a-subscription-budget.md) | Suite A subscription budgets and read-only Codex credentials | Accepted |
+| [ADR-0126](0126-maxai-fact-evidence-kinds.md) | MaxAI fact registration by evidence kind | Accepted |

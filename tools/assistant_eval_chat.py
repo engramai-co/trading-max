@@ -1854,6 +1854,19 @@ def scripted_model_from_transcript(
             if isinstance(payload, dict) and isinstance(payload.get("evidence_id"), str):
                 subs[f"ev{idx}"] = payload["evidence_id"]
                 subs[f"cite{idx}"] = f"[{payload['evidence_id']}]"
+        usable = (
+            part.content
+            for part in successful_returns
+            if part.content.get("status") in {"ok", "partial"}
+        )
+        for idx, payload in enumerate(usable):
+            for slot in payload.get("fact_slots", ()):
+                key = f"{idx}:{slot['field']}"
+                token = f"[[{slot['id']}]]"
+                subs.setdefault(key, token)
+                for subject in (slot.get("ticker"), slot.get("subject")):
+                    if subject:
+                        subs.setdefault(f"{key}:{subject}", token)
         if "ev0" in subs:
             subs["ev"] = subs["ev0"]
             subs["cite"] = subs["cite0"]
