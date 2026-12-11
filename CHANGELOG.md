@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.55] - 2026-12-11
+
+### Changed
+
+- MaxAI's synchronous reads are now run on worker threads by Pydantic AI itself instead of a hand-written wrapper. A stopped turn, the turn deadline and a read's own timeout are still told apart, and a cancelled turn no longer waits for an abandoned read to finish. MaxAI stays hidden.
+
 ## [1.97.54] - 2026-12-11
 
 ### Changed
