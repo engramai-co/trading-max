@@ -5,5 +5,5 @@
   "license": "Apache-2.0",
   "engines": { "node": ">=22.19.0" },
   "scripts": { "test": "node --test test/*.test.mjs" },
-  "dependencies": { "@earendil-works/pi-ai": "0.86.1" }
+  "dependencies": { "@earendil-works/pi-ai": "1.7.0" }
 }
