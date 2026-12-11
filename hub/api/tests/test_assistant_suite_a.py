@@ -95,6 +95,21 @@ def _synthetic_holdout_payload(
     }
 
 
+@pytest.mark.parametrize("qid", ["sa-greet-01-en", "sa-concept-01-en", "sa-oos-01-en"])
+def test_zero_tool_questions_reject_manual_loading_in_the_model_trace(qid: str) -> None:
+    q = _question_by_id(sa.load_dataset(), qid)
+    turn, codes = _run_and_grade(q, chat.OfflineTranscript((), "I can explain that."))
+    assert codes == []
+    trace = {
+        **turn.trace,
+        "model_tool_calls": [{"tool_name": "load_capability", "args": {"id": "decision-review"}}],
+    }
+    assert set(sa.grade_trajectory(q, replace(turn, trace=trace))) == {
+        "disallowed_tool_called",
+        "forbidden_tool_called",
+    }
+
+
 def test_dev_dataset_seal_quotas_context_and_tool_schemas() -> None:
     ds = sa.load_dataset()
     assert sa.dataset_sha256(ds) == sa.DEV_SHA256

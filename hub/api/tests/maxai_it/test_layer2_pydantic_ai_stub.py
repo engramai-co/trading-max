@@ -69,6 +69,55 @@ def _assistant_block_texts(reloaded_body: dict[str, Any]) -> list[str]:
     ]
 
 
+@pytest.mark.parametrize("profile", ["intent", "tuned"])
+def test_layer2_verified_context_keeps_intent_wire_prefix_fixed(tmp_path: Path, profile) -> None:
+    async def scenario() -> None:
+        stub = LocalOpenAIStub([StubTextStream(chunks=("Okay.",))] * 2)
+        async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
+            service = harness.app.state.assistant
+            service.tool_profile = profile
+            if profile == "intent":
+                deps_for_run = service.deps_for_run
+                service.deps_for_run = lambda _page, tz: deps_for_run(None, tz)
+
+            pages = [{"page": "overview", "scope": "invest"}, {"page": "research", "ticker": "SYN"}]
+            for i, page in enumerate(pages):
+                service.clock = lambda i=i: PUBLISHED_AT + timedelta(minutes=i)
+                turn = await harness.chat(
+                    "prefix-stability",
+                    "Hello.",
+                    message_id=f"u{i + 1}",
+                    context={**page, "timezone": "UTC"},
+                )
+                assert turn.saw_done and not turn.errors()
+
+            bodies = [request.json_body for request in stub.requests]
+            prefixes = []
+            for i, (body, page) in enumerate(zip(bodies, pages, strict=True)):
+                messages = body["messages"]
+                first_user = next(j for j, item in enumerate(messages) if item["role"] == "user")
+                instructions = messages[:first_user]
+                prefixes.append(
+                    json.dumps([instructions, body["tools"]], ensure_ascii=False).encode()
+                )
+                time = (PUBLISHED_AT + timedelta(minutes=i)).strftime("%Y-%m-%d %H:%M")
+                assert sum(item["role"] == "user" for item in messages) == i + 1
+                if profile == "intent":
+                    assert "load_capability" in _tool_names(stub.requests[i])
+                    assert time not in str(instructions)
+                    assert messages[-1]["role"] in {"system", "developer"}
+                    assert time in messages[-1]["content"]
+                    assert f"the {page['page']} page" in messages[-1]["content"]
+                else:
+                    assert "load_capability" not in _tool_names(stub.requests[i])
+                    assert time in str(instructions)
+                    assert f"the {page['page']} page" in str(instructions)
+
+            assert (prefixes[0] == prefixes[1]) == (profile == "intent")
+
+    asyncio.run(scenario())
+
+
 def test_layer2_normal_streaming_and_gate_through_llm_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

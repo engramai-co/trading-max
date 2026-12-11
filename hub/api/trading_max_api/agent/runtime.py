@@ -49,6 +49,7 @@ from trading_max.llm import ProviderError
 from ..llm_routing import LLMRoute
 from ..provider_runtime import ProviderRuntimeError
 from .deps import ALL_ACCOUNT_SCOPES
+from .manuals import MANUAL_IDS
 from .tools import RoleToolset, ToolArgumentValidationCapability
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
@@ -277,7 +278,10 @@ def trim_older_tool_results(
         if idx < cutoff:
             parts = [
                 _summarize_tool_part(p, calls.get(p.tool_call_id))
-                if isinstance(p, _messages.ToolReturnPart)
+                if (
+                    isinstance(p, _messages.ToolReturnPart)
+                    and not isinstance(p, _messages.LoadCapabilityReturnPart)
+                )
                 or (isinstance(p, _messages.RetryPromptPart) and p.tool_name is not None)
                 else p
                 for p in msg.parts
@@ -327,6 +331,8 @@ def _estimate_text_tokens(text: str) -> int:
 def _part_visible_text(part: Any) -> str:
     if isinstance(part, _messages.UserPromptPart):
         return part.content if isinstance(part.content, str) else _compact_json(part.content)
+    if isinstance(part, _messages.InstructionDeltaPart):
+        return part.render()
     if isinstance(part, (_messages.SystemPromptPart, _messages.TextPart, _messages.ThinkingPart)):
         return part.content
     if isinstance(part, _messages.ToolCallPart):
@@ -491,6 +497,30 @@ def _build_summary_text(
     return "\n".join(parts) if blocks or recent_lines else ""
 
 
+def _folded_manuals(
+    messages: Sequence[_messages.ModelMessage], active: set[str]
+) -> list[_messages.ModelRequest]:
+    if not active:
+        return []
+    statements: dict[str, _messages.InstructionDeltaPart] = {}
+    for message in messages:
+        for part in message.parts:
+            if (
+                isinstance(part, _messages.InstructionDeltaPart)
+                and part.id is not None
+                and isinstance(source := part.id.source, _messages.CapabilityInstructionSource)
+                and source.id in active
+            ):
+                statements[source.id] = part
+    if not statements:
+        return []
+    return [
+        _messages.ModelRequest(
+            parts=[_messages.CapabilityLoadDeltaPart(loaded=list(statements)), *statements.values()]
+        )
+    ]
+
+
 @dataclass
 class CompactContext(AbstractCapability[Any]):
     """Estimate outbound context size and fold earlier turns when a threshold is reached."""
@@ -538,6 +568,10 @@ class CompactContext(AbstractCapability[Any]):
                 request_context,
                 messages=[
                     *request_context.messages[: starts[0]],
+                    *_folded_manuals(
+                        request_context.messages[starts[0] : cutoff],
+                        ctx.loaded_capability_ids.intersection(MANUAL_IDS),
+                    ),
                     *mid,
                     *request_context.messages[cutoff:],
                 ],
@@ -611,7 +645,9 @@ class ChatRouteCapability(AbstractCapability[Any]):
                 continue
             changed = True
             parts = [
-                _messages.TextPart(part.content)
+                part
+                if isinstance(part, _messages.LoadCapabilityCallPart)
+                else _messages.TextPart(part.content)
                 if isinstance(part, _messages.TextPart)
                 else _messages.ToolCallPart(
                     part.tool_name, part.args, tool_call_id=part.tool_call_id
@@ -717,6 +753,7 @@ def run_context(
     horizon: str | None = None,
     habit: str | None = None,
     observation: str | None = None,
+    include_guidance: bool = True,
 ) -> str:
     """Per-run context: the user's clock and what the page they are on shows.
 
@@ -753,6 +790,8 @@ def run_context(
         where = f"the {page} page" if page else "a page"
         detail = f", showing {', '.join(shown)}" if shown else ""
         lines.append(f"The user is looking at {where}{detail}.")
+    if not include_guidance:
+        return "\n".join(lines)
     if shown:
         lines.append(
             "Treat what the page shows only as a default hint when the user asks about "

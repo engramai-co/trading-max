@@ -23,7 +23,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import anyio
 from fastapi import HTTPException
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
-from pydantic_ai import Agent, AgentRunResultEvent, CancellationToken, DeferredToolResults
+from pydantic_ai import (
+    Agent,
+    AgentRunResultEvent,
+    CancellationToken,
+    DeferredToolResults,
+    RunContext,
+)
 from pydantic_ai._conversation_marks import mark_stored, stored_boundary
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.conversation import Conversation
@@ -39,15 +45,18 @@ from pydantic_ai.exceptions import (
     RunTimedOut,
 )
 from pydantic_ai.messages import (
+    CapabilityLoadDeltaPart,
     FinalResultEvent,
     FunctionToolCallEvent,
     FunctionToolResultEvent,
+    InstructionDeltaPart,
     ModelMessage,
     ModelRequest,
     ModelResponse,
     PartDeltaEvent,
     PartEndEvent,
     PartStartEvent,
+    SystemPromptPart,
     TextPart,
     TextPartDelta,
     ToolAvailabilityDeltaPart,
@@ -55,7 +64,7 @@ from pydantic_ai.messages import (
     ToolReturnPart,
     UserPromptPart,
 )
-from pydantic_ai.models import Model
+from pydantic_ai.models import Model, ModelRequestContext
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import DeferredToolRequests
 from pydantic_ai.ui._adapter import get_ui_message_id
@@ -75,6 +84,7 @@ from .cache import TurnSnapshotCache
 from .deps import AccountScope, ToolBindings, ToolProfile, ToolReadKey
 from .facts import FactTable, SentenceVerification, split_sentences, verify_sentence
 from .insights import CalendarDay
+from .manuals import manual_capabilities
 from .research_tools import SeriesId
 from .roles import PageRole, ReadingEvidence, RoleContext
 from .runtime import (
@@ -131,6 +141,7 @@ _FIELD_GAP_LABELS = {
     "fraction": ("time-weighted return", "时间加权收益率"),
 }
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_CAPABILITY_DELTAS = (InstructionDeltaPart, CapabilityLoadDeltaPart)
 
 
 class MaxAIBlockData(BaseModel):
@@ -335,7 +346,10 @@ class _TurnCommitter:
         }
 
     def record_tool_result(self, part: Any) -> None:
-        if isinstance(part, ToolReturnPart) and part.tool_name != CROSS_PAGE_TOOL:
+        if isinstance(part, ToolReturnPart) and part.tool_name not in {
+            CROSS_PAGE_TOOL,
+            "load_capability",
+        }:
             self._track_tool_gap(part)
         self._pending_returns.append(part)
         if self._pending_calls:
@@ -352,6 +366,11 @@ class _TurnCommitter:
             self._pending_calls.clear()
         self._queued_tools.append(ModelRequest(parts=list(self._pending_returns)))
         self._pending_returns.clear()
+
+    def record_capability_deltas(self, request: ModelRequest) -> None:
+        parts = [part for part in request.parts if isinstance(part, _CAPABILITY_DELTAS)]
+        if parts:
+            self._queued_tools.append(ModelRequest(parts=parts))
 
     def _track_tool_gap(self, part: ToolReturnPart) -> None:
         payload = part.content if isinstance(part.content, dict) else {}
@@ -580,10 +599,43 @@ class _TurnCommitter:
 
 
 @dataclass
+class _IntentTurn(AbstractCapability[Any]):
+    committer: _TurnCommitter
+    summary: str
+    _recorded_step: int = field(default=0, init=False)
+
+    async def before_model_request(
+        self, ctx: RunContext[Any], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        tail = request_context.messages[-1]
+        if not isinstance(tail, ModelRequest):
+            return request_context
+        summary = SystemPromptPart(self.summary, scope="request")
+        return replace(
+            request_context,
+            messages=[*request_context.messages[:-1], replace(tail, parts=[*tail.parts, summary])],
+        )
+
+    async def prepare_model_request(
+        self, ctx: RunContext[Any], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        if ctx.run_step != self._recorded_step and isinstance(
+            tail := request_context.messages[-1], ModelRequest
+        ):
+            self.committer.record_capability_deltas(tail)
+            self._recorded_step = ctx.run_step
+        return request_context
+
+
+@dataclass
 class _SanitizedEventStream(VercelAIEventStream):
     committer: _TurnCommitter = field(kw_only=True)
 
     async def handle_tool_availability_delta(self, event: Any) -> AsyncIterator[BaseChunk]:
+        if False:
+            yield
+
+    async def handle_capability_load_delta(self, event: Any) -> AsyncIterator[BaseChunk]:
         if False:
             yield
 
@@ -722,7 +774,9 @@ def _strip_internal_deltas(messages: Sequence[ModelMessage]) -> list[ModelMessag
     for message in messages:
         if isinstance(message, ModelRequest):
             kept = [
-                part for part in message.parts if not isinstance(part, ToolAvailabilityDeltaPart)
+                part
+                for part in message.parts
+                if not isinstance(part, (ToolAvailabilityDeltaPart, *_CAPABILITY_DELTAS))
             ]
             if kept:
                 projected.append(
@@ -1390,6 +1444,50 @@ class AssistantService:
                     turn_state.retry_feedback = committer.retry_feedback
                 await model.__aenter__()
                 entered = True
+                intent = effective_profile == "intent"
+                context_summary = run_context(
+                    now=self.clock(),
+                    include_guidance=not intent,
+                    timezone=zone,
+                    page=context.page,
+                    scope=context.scope,
+                    period=context.range,
+                    ticker=context.ticker,
+                    listing=None if effective_profile == "legacy" else context.listing,
+                    lens=context.lens,
+                    benchmark=context.benchmark,
+                    window=(
+                        (context.start, context.end)
+                        if context.start
+                        and context.end
+                        and (effective_profile != "legacy" or context.page == "analytics")
+                        else None
+                    ),
+                    index_id=context.index_id,
+                    market=context.market,
+                    horizon=context.horizon,
+                    habit=context.habit,
+                    observation=context.observation.describe() if context.observation else None,
+                )
+                if not intent and context.observation and context.observation.kind == "decision":
+                    context_summary += (
+                        "\nWhen the question is about this trade, use the exact account, ticker, "
+                        "decision_date, side, and ordinal with decision_timing_and_habits."
+                    )
+                if context.role:
+                    context_summary += (
+                        f"\nThe user opened the {context.role} reading card."
+                        if intent
+                        else f"\nThe user opened this from the {context.role} reading card; "
+                        "use its scoped tools only when the question is about this card."
+                    )
+                capabilities = bound.capabilities
+                if intent:
+                    capabilities = (
+                        *capabilities,
+                        *manual_capabilities(),
+                        _IntentTurn(committer, "Verified turn context\n" + context_summary),
+                    )
                 response = await _Adapter.dispatch_request(
                     request,
                     agent=self.agent,
@@ -1399,45 +1497,15 @@ class AssistantService:
                     deadline=deadline,
                     committer=committer,
                     model=model,
-                    model_settings=bound.settings,
-                    cancellation_token=bound.cancellation_token,
-                    capabilities=bound.capabilities or None,
-                    deps=deps,
-                    instructions=run_context(
-                        now=self.clock(),
-                        timezone=zone,
-                        page=context.page,
-                        scope=context.scope,
-                        period=context.range,
-                        ticker=context.ticker,
-                        listing=None if effective_profile == "legacy" else context.listing,
-                        lens=context.lens,
-                        benchmark=context.benchmark,
-                        window=(
-                            (context.start, context.end)
-                            if context.start
-                            and context.end
-                            and (effective_profile != "legacy" or context.page == "analytics")
-                            else None
-                        ),
-                        index_id=context.index_id,
-                        market=context.market,
-                        horizon=context.horizon,
-                        habit=context.habit,
-                        observation=context.observation.describe() if context.observation else None,
-                    )
-                    + (
-                        "\nWhen the question is about this trade, use the exact account, ticker, "
-                        "decision_date, side, and ordinal with decision_timing_and_habits."
-                        if context.observation and context.observation.kind == "decision"
-                        else ""
-                    )
-                    + (
-                        f"\nThe user opened this from the {context.role} reading card; "
-                        "use its scoped tools only when the question is about this card."
-                        if context.role
-                        else ""
+                    model_settings=(
+                        {**bound.settings, "framing_announcement": "always"}
+                        if intent
+                        else bound.settings
                     ),
+                    cancellation_token=bound.cancellation_token,
+                    capabilities=capabilities or None,
+                    deps=deps,
+                    instructions=None if intent else context_summary,
                     usage_limits=limits,
                     timeout=max(0.0, deadline - time.monotonic()),
                     conversation_store=self.store,
