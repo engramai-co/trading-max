@@ -7,7 +7,6 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
-from functools import update_wrapper
 from hashlib import sha256
 from math import isfinite
 from typing import Annotated, Any, Literal, NoReturn, cast, get_args, get_type_hints
@@ -652,6 +651,10 @@ class _AssistantToolset(FunctionToolset[AssistantDeps]):
 
         if isinstance(tool, IntentTool):
             return await RoleToolset(self).call_tool(name, tool_args, ctx, tool)
+        if not tool.is_async:
+            schema = self.tools[tool.original_name or name].function_schema
+            if (timed := measured_worker(schema.function)) is not schema.function:
+                tool = replace(tool, call_func=replace(schema, function=timed).call)
         return await super().call_tool(name, tool_args, ctx, tool)
 
     async def get_tools(self, ctx: Context):
@@ -744,7 +747,7 @@ class RoleToolset(WrapperToolset):
         timeout = toolset_timeout if def_timeout is None else def_timeout
         is_func = isinstance(tool, FunctionToolsetTool)
         try:
-            with anyio.move_on_after(timeout) as scope:
+            with anyio.move_on_after(timeout) as scope, abandon_threads_on_cancel():
                 if name in {
                     "market_sector",
                     "sector_headline",
@@ -756,8 +759,7 @@ class RoleToolset(WrapperToolset):
                         ctx.deps.ensure_page_sources, abandon_on_cancel=True
                     )
                 if is_func and toolset_timeout is not None:
-                    with abandon_threads_on_cancel():
-                        result = await tool.call_func(tool_args, ctx)
+                    result = await tool.call_func(tool_args, ctx)
                 else:
                     inner = (
                         replace(tool, tool_def=replace(tool.tool_def, timeout=None))
@@ -2424,17 +2426,6 @@ def recent_decisions(ctx: Context, args: DecisionsArgs) -> Json:
     )
 
 
-def _async_tool(function: Callable[..., Any]) -> Callable[..., Any]:
-    async def run(ctx: Context, args: Any) -> Any:
-        return await anyio.to_thread.run_sync(
-            measured_worker(function), ctx, args, abandon_on_cancel=True
-        )
-
-    update_wrapper(run, function)
-    run.__annotations__ = get_type_hints(function, include_extras=True)
-    return run
-
-
 def build_assistant_toolset() -> FunctionToolset[AssistantDeps]:
     """Construct the fixed Trading Max tool registry for Pydantic AI."""
     from .attribution_role import selected_daily, selected_fx, selected_money
@@ -2491,5 +2482,5 @@ def build_assistant_toolset() -> FunctionToolset[AssistantDeps]:
         (exposure_benchmark, 5),
         (update_issue, 5),
     ):
-        toolset.add_function(_async_tool(function), takes_ctx=True, timeout=timeout, strict=True)
+        toolset.add_function(function, takes_ctx=True, timeout=timeout, strict=True)
     return toolset
