@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.51] - 2026-12-11
+
+### Added
+
+- In the "intent" development profile MaxAI can load one of three short guides when a question needs it: comparing earnings, attributing returns, and reviewing past decisions. Simple questions skip them. A loaded guide stays with the chat after a reload and is left out when the chat runs on the current tools. The fixed part of each request no longer changes with the page or the minute, so repeated requests can reuse the model's prompt cache. Production chat is unchanged and MaxAI stays hidden.
+
 ## [1.97.50] - 2026-12-11
 
 ### Added
