@@ -8,12 +8,21 @@
 
 Dev coverage includes recent broker decisions, historical look-through exposure, a comparison of a position's unit-price currency with its stored valuation quote, a context-free cash-balance prompt when account and page context are missing, a same-turn calendar retry after a transient timeout, and position detail after switching accounts in the large Invest fixture. For the context-free clarification case, Suite A checks that the turn avoids tools, fact slots and numbers, and fails a turn that ends `unable` with only a gap notice. Suite B covers whether the reply asks which account (answer reliability). The new decision, exposure, valuation and calendar cases verify that the tool receipts contain the requested evidence.
 
+Run both `--tool-profile tuned` (default) and `--tool-profile intent` with the same model to compare tool surfaces. Each question reports `original_score` from the model-facing tool names and `bridge_score` from the dispatched operations and their validated arguments. The scores agree under `tuned`. An intent rubric that cannot be expressed appears in `incomparable_questions` and has a null bridge score. See [ADR-0129](../docs/adr/0129-suite-a-intent-scoring.md).
+
+The first-operation and first-parameter rates use attempts on comparable questions that expect a read. They skip manual loads when identifying the first operation and acknowledge the intended first timeout in a fault-recovery question. The first parameters must match the applicable argument rules for the correct operation. `manual_loads` counts calls to `load_capability` across all attempts.
+
+Use `--script /path/to/transcripts.json` for an offline run with either profile. The JSON maps each question ID to `calls`, `reply_template` and optional `on_retry_calls`. Calls use the selected profile's tool names and parameter names. For example, a scripted greeting can use `{"calls": [], "reply_template": "Hello!"}`.
+
 ```bash
 # Static seal, schema and quota check (zero cost/network)
 uv run python tools/assistant_eval_suite_a.py --check
 
 # Offline CI gate (zero cost/network, runs in Backend tests (eval))
 uv run pytest hub/api/tests/test_assistant_suite_a.py hub/api/tests/test_assistant_suite_b.py hub/api/tests/test_assistant_eval_harness.py
+
+uv run python tools/assistant_eval_suite_a.py --script /path/to/transcripts.json \
+  --tool-profile intent --repeat 1 --high-risk-repeat 1 --json /tmp/suite-a-intent.json
 
 # Paid real-model run (hard USD cap required; pass --holdout-file outside the repo for release gating)
 uv run python tools/assistant_eval_suite_a.py --real --provider openai --model <model-id> \

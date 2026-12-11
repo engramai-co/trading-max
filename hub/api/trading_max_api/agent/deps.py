@@ -58,6 +58,7 @@ class TurnState:
     facts: FactTable = field(default_factory=FactTable)
     retry_feedback: Callable[[], str | None] | None = None
     tool_read_keys: dict[str, ToolReadKey] = field(default_factory=dict)
+    observe_tool_dispatch: Callable[[str, dict[str, str], dict[str, Any]], None] | None = None
 
 
 def _normalize_aliases(supplied: dict[str, Any], schema: type[BaseModel] | None) -> dict[str, Any]:

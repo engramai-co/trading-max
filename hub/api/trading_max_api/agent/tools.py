@@ -1071,6 +1071,9 @@ class RoleToolset(WrapperToolset):
                     else view,
                 }
                 name = operation
+                observe = ctx.deps.turn_state.observe_tool_dispatch
+                if observe is not None and ctx.tool_call_id is not None:
+                    observe(ctx.tool_call_id, receipt, _mapped(_effective_tool_args(tool_args)))
         if not self.mint_facts or name not in FACT_EVIDENCE:
             result = await self._call_read(name, tool_args, ctx, tool)
             return {**result, **receipt} if receipt else result
