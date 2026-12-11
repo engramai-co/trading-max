@@ -72,17 +72,19 @@ def _assistant_block_texts(reloaded_body: dict[str, Any]) -> list[str]:
 @pytest.mark.parametrize("profile", ["intent", "tuned"])
 def test_layer2_verified_context_keeps_intent_wire_prefix_fixed(tmp_path: Path, profile) -> None:
     async def scenario() -> None:
-        stub = LocalOpenAIStub([StubTextStream(chunks=("Okay.",))] * 2)
+        overview = {"page": "overview", "scope": "invest"}
+        research = {"page": "research", "ticker": "TEST"}
+        turns = (
+            (overview, PUBLISHED_AT),
+            (research, PUBLISHED_AT),
+            (research, PUBLISHED_AT + timedelta(minutes=1)),
+        )
+        stub = LocalOpenAIStub([StubTextStream(chunks=("Okay.",))] * len(turns))
         async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
             service = harness.app.state.assistant
             service.tool_profile = profile
-            if profile == "intent":
-                deps_for_run = service.deps_for_run
-                service.deps_for_run = lambda _page, tz: deps_for_run(None, tz)
-
-            pages = [{"page": "overview", "scope": "invest"}, {"page": "research", "ticker": "SYN"}]
-            for i, page in enumerate(pages):
-                service.clock = lambda i=i: PUBLISHED_AT + timedelta(minutes=i)
+            for i, (page, moment) in enumerate(turns):
+                service.clock = lambda moment=moment: moment
                 turn = await harness.chat(
                     "prefix-stability",
                     "Hello.",
@@ -93,27 +95,42 @@ def test_layer2_verified_context_keeps_intent_wire_prefix_fixed(tmp_path: Path, 
 
             bodies = [request.json_body for request in stub.requests]
             prefixes = []
-            for i, (body, page) in enumerate(zip(bodies, pages, strict=True)):
+            manuals = ("earnings-comparison", "return-attribution", "decision-review")
+            for i, (body, (page, moment)) in enumerate(zip(bodies, turns, strict=True)):
                 messages = body["messages"]
                 first_user = next(j for j, item in enumerate(messages) if item["role"] == "user")
                 instructions = messages[:first_user]
                 prefixes.append(
                     json.dumps([instructions, body["tools"]], ensure_ascii=False).encode()
                 )
-                time = (PUBLISHED_AT + timedelta(minutes=i)).strftime("%Y-%m-%d %H:%M")
+                local_minute = moment.strftime("%Y-%m-%d %H:%M")
                 assert sum(item["role"] == "user" for item in messages) == i + 1
                 if profile == "intent":
-                    assert "load_capability" in _tool_names(stub.requests[i])
-                    assert time not in str(instructions)
+                    assert sorted(_tool_names(stub.requests[i])) == [
+                        "load_capability",
+                        "read_data_status",
+                        "read_decisions",
+                        "read_earnings",
+                        "read_events",
+                        "read_exposure",
+                        "read_market_board",
+                        "read_performance",
+                        "read_portfolio",
+                        "read_price_moments",
+                        "read_security_research",
+                    ]
+                    assert all(manual in str(instructions) for manual in manuals)
+                    assert local_minute not in str(instructions)
                     assert messages[-1]["role"] in {"system", "developer"}
-                    assert time in messages[-1]["content"]
+                    assert local_minute in messages[-1]["content"]
                     assert f"the {page['page']} page" in messages[-1]["content"]
                 else:
                     assert "load_capability" not in _tool_names(stub.requests[i])
-                    assert time in str(instructions)
+                    assert all(manual not in str(instructions) for manual in manuals)
+                    assert local_minute in str(instructions)
                     assert f"the {page['page']} page" in str(instructions)
 
-            assert (prefixes[0] == prefixes[1]) == (profile == "intent")
+            assert len(set(prefixes)) == (1 if profile == "intent" else len(turns))
 
     asyncio.run(scenario())
 
