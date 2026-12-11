@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -83,8 +84,14 @@ def test_layer2_verified_context_keeps_intent_wire_prefix_fixed(tmp_path: Path, 
         async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
             service = harness.app.state.assistant
             service.tool_profile = profile
+            make_deps = service.deps_for_run
+
+            def restricted_deps(page, timezone):
+                return replace(make_deps(page, timezone), allowed_scopes=frozenset({"invest"}))
+
             for i, (page, moment) in enumerate(turns):
                 service.clock = lambda moment=moment: moment
+                service.deps_for_run = restricted_deps if i == 1 else make_deps
                 turn = await harness.chat(
                     "prefix-stability",
                     "Hello.",
@@ -103,6 +110,9 @@ def test_layer2_verified_context_keeps_intent_wire_prefix_fixed(tmp_path: Path, 
                 prefixes.append(
                     json.dumps([instructions, body["tools"]], ensure_ascii=False).encode()
                 )
+                restricted = "Account scopes authorized for this turn: invest."
+                assert (restricted in str(messages)) == (profile == "intent" and i == 1)
+                assert restricted not in str(instructions)
                 local_minute = moment.strftime("%Y-%m-%d %H:%M")
                 assert sum(item["role"] == "user" for item in messages) == i + 1
                 if profile == "intent":
@@ -120,6 +130,8 @@ def test_layer2_verified_context_keeps_intent_wire_prefix_fixed(tmp_path: Path, 
                         "read_security_research",
                     ]
                     assert all(manual in str(instructions) for manual in manuals)
+                    assert "Before any tool call, including load_capability" in str(instructions)
+                    assert "A page name alone supplies none of these" in str(instructions)
                     assert local_minute not in str(instructions)
                     assert messages[-1]["role"] in {"system", "developer"}
                     assert local_minute in messages[-1]["content"]
@@ -127,6 +139,9 @@ def test_layer2_verified_context_keeps_intent_wire_prefix_fixed(tmp_path: Path, 
                 else:
                     assert "load_capability" not in _tool_names(stub.requests[i])
                     assert all(manual not in str(instructions) for manual in manuals)
+                    assert "Before any tool call, including load_capability" not in str(
+                        instructions
+                    )
                     assert local_minute in str(instructions)
                     assert f"the {page['page']} page" in str(instructions)
 

@@ -1,6 +1,6 @@
 ---
 name: earnings-comparison
-description: "TRIGGER when the user asks to reconcile earnings across periods, actuals and consensus, or changes in expectations. SKIP a simple lookup of one reported figure, estimate, or date. Use the relevant read tool directly."
+description: "TRIGGER for reconciling multiple fiscal periods, metric bases, or revisions to expectations. SKIP for the latest reported EPS and its consensus, a single estimate, or a date. Use the relevant direct read."
 ---
 
 # 财报比较

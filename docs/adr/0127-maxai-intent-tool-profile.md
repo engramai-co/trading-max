@@ -17,6 +17,10 @@ Accepted
 - Apply validated page defaults after selecting the operation. A page change
   can change defaults without changing the ten tool definitions.
 
+- Treat a latest-earnings call with `limit=1` as the same single-report read.
+  Pagination applies to earnings history. Keep research dataset freshness on the
+  research domain when correcting job-only fields.
+
 ## Consequences
 
 The Hub and Suite A default to `tuned`. Suite A accepts
