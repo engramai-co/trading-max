@@ -51,6 +51,7 @@ async def hide_manual_history(
                 continue
             if (
                 isinstance(part, (messages.ToolReturnPart, messages.RetryPromptPart))
+                and part.tool_name == "load_capability"
                 and part.tool_call_id in calls
             ):
                 continue

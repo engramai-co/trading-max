@@ -141,6 +141,8 @@ def test_store_preserves_loaded_capability_instruction(tmp_path, monkeypatch, lo
     skill = Path(runtime_module.__file__).parent / "skills" / skill_id / "SKILL.md"
     manual = skill.read_text(encoding="utf-8").split("---\n", 2)[2].strip()
     marker = "# 财报比较"
+    tool_call_id = "call_0"
+    lookup_prompt = "What is the portfolio total?"
     seen: list[str] = []
     calls: list[set[str]] = []
 
@@ -167,9 +169,21 @@ def test_store_preserves_loaded_capability_instruction(tmp_path, monkeypatch, lo
                 0: DeltaToolCall(
                     name="load_capability",
                     json_args=json.dumps({"id": skill_id}),
-                    tool_call_id="call_manual",
+                    tool_call_id=tool_call_id,
                 )
             }
+        elif any(
+            isinstance(part, UserPromptPart) and part.content == lookup_prompt
+            for part in messages[-1].parts
+        ):
+            yield {0: DeltaToolCall(name="lookup_total", json_args="{}", tool_call_id=tool_call_id)}
+        elif any(
+            isinstance(part, ToolReturnPart)
+            and part.tool_name == "lookup_total"
+            and part.tool_call_id == tool_call_id
+            for part in messages[-1].parts
+        ):
+            yield "Your portfolio summary is ready."
         else:
             yield "Compare the reported figure with the contemporaneous consensus."
 
@@ -215,11 +229,17 @@ def test_store_preserves_loaded_capability_instruction(tmp_path, monkeypatch, lo
             fresh_service.tool_profile = profile
             if turn == 5:
                 monkeypatch.setattr(runtime_module, "TURN_SOFT_TOKENS", 1)
+            prompt = (
+                lookup_prompt if profile == "tuned" else "And how should I read the comparison?"
+            )
             response = client.post(
                 "/v1/assistant/chat",
-                json=user_turn("manual", f"u{turn}", "And how should I read the comparison?"),
+                json=user_turn("manual", f"u{turn}", prompt),
             )
-            assert not [e for e in events(response.text) if e["type"] == "error"]
+            chunks = events(response.text)
+            assert not [e for e in chunks if e["type"] == "error"]
+            if profile == "tuned":
+                assert block_text(chunks) == "Your portfolio summary is ready."
             assert seen[-1].count(manual) == int(profile == "intent")
             if profile != "intent":
                 assert skill_id not in seen[-1]
