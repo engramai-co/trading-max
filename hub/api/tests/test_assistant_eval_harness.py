@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import sqlite3
 import time
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx2
 import pytest
@@ -26,8 +28,10 @@ from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.providers.openai_codex import OpenAICodexCredentials
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RequestUsage, RunUsage
+from trading_max.llm import ProviderError
 from trading_max.llm import model as llm_model_mod
-from trading_max.llm.model import ModelConnection, _make_model, build_model
+from trading_max.llm.model import ModelConnection, TimedCodexCredentials, _make_model, build_model
+from trading_max_api.credentials import InMemoryCredentialStore
 
 from tools import assistant_eval_bench as bench
 from tools import assistant_eval_chat as chat
@@ -326,7 +330,7 @@ def test_streaming_usage_metered_blocked_and_unmetered_retained() -> None:
     assert {"budget_exceeded", "unmetered_request"} <= set(codes_unm)
 
 
-def test_codex_output_cap_rejected_and_http_bodies_carry_cap(
+def test_paid_output_cap_required_and_codex_subscription_allowed(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     ok_codex, codex_reason = bench.validate_adapter_output_cap(
@@ -378,7 +382,7 @@ def test_codex_output_cap_rejected_and_http_bodies_carry_cap(
 
     class _FakeCodexSource:
         async def load(self) -> OpenAICodexCredentials:
-            return OpenAICodexCredentials(
+            return TimedCodexCredentials(
                 access_token="synthetic-secret",
                 refresh_token="synthetic-secret",
                 account_id="acct-synth",
@@ -388,7 +392,9 @@ def test_codex_output_cap_rejected_and_http_bodies_carry_cap(
         async def save(self, _creds: OpenAICodexCredentials) -> None:
             return None
 
-    async def _probe_http_body(provider: str, model_id: str, base_url: str) -> tuple[int, dict]:
+    async def _probe_http_body(
+        provider: str, model_id: str, base_url: str, *, subscription: bool = False
+    ) -> tuple[int, dict]:
         seen_bodies: list[dict] = []
 
         def handler(req: httpx2.Request) -> httpx2.Response:
@@ -407,7 +413,9 @@ def test_codex_output_cap_rejected_and_http_bodies_carry_cap(
         )
         raw_model = _make_model(conn, base_url, make_client, timeout_s=5.0)
         ledger = bench.BudgetLedger(
-            limit=bench.BudgetLimit(
+            limit=bench.BudgetLimit(billing="subscription", max_requests=2)
+            if subscription
+            else bench.BudgetLimit(
                 max_cost_usd=10.0,
                 max_requests=2,
                 max_output_tokens_per_request=128,
@@ -422,12 +430,16 @@ def test_codex_output_cap_rejected_and_http_bodies_carry_cap(
         msgs = [ModelRequest(parts=[UserPromptPart(content="hello")])]
         params = ModelRequestParameters()
         async with wrapped:
-            if provider == "openai-codex":
+            if provider == "openai-codex" and not subscription:
                 with pytest.raises(bench.BudgetExceededError) as bexc:
                     async with wrapped.request_stream(msgs, ModelSettings(max_tokens=512), params):
                         pass
                 assert bexc.value.reason == "candidate_output_token_cap_unsupported"
                 assert ledger.snapshot()["within_budget"] is False
+            elif subscription:
+                with pytest.raises(ModelHTTPError):
+                    async with wrapped.request_stream(msgs, ModelSettings(max_tokens=512), params):
+                        pass
             else:
                 with pytest.raises((ModelHTTPError, RuntimeError)):
                     await wrapped.request(msgs, ModelSettings(max_tokens=512), params)
@@ -437,6 +449,13 @@ def test_codex_output_cap_rejected_and_http_bodies_carry_cap(
         _probe_http_body("openai-codex", "gpt-6-luna", "https://chatgpt.com/backend-api")
     )
     assert n_codex == 0 and body_codex == {}
+
+    n_sub, body_sub = asyncio.run(
+        _probe_http_body(
+            "openai-codex", "gpt-6-luna", "https://chatgpt.com/backend-api", subscription=True
+        )
+    )
+    assert n_sub == 1 and "max_output_tokens" not in body_sub
 
     n_openai, body_openai = asyncio.run(
         _probe_http_body("openai", "gpt-6-luna", "https://api.openai.com/v1")
@@ -459,6 +478,121 @@ def test_codex_output_cap_rejected_and_http_bodies_carry_cap(
         )
     )
     assert n_goog == 1 and body_goog.get("generationConfig", {}).get("maxOutputTokens") == 128
+
+
+@pytest.mark.parametrize("max_requests", [1, 2])
+def test_subscription_cli_request_cap_and_usage_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, max_requests: int
+) -> None:
+    dev = sa.load_dataset()
+    question = next(q for q in dev.questions if q.id == "sa-single-01-en")
+    monkeypatch.setattr(
+        sa, "load_dataset", lambda: dev.model_copy(update={"questions": (question,)})
+    )
+    monkeypatch.setattr(ea, "default_data_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        ea,
+        "default_credential_store",
+        lambda: InMemoryCredentialStore({"openai-codex:default": "synthetic-secret"}),
+    )
+    model = _StreamingUsageFakeModel()
+
+    def fake_model(conn: ModelConnection, *, max_retries: int) -> Model:
+        assert conn.codex_credentials is not None
+        assert max_retries == 0
+        return model
+
+    def unexpected_pricing(*args, **kwargs):
+        pytest.fail("subscription usage must not be priced")
+
+    monkeypatch.setattr(ea, "build_model", fake_model)
+    monkeypatch.setattr(bench, "estimate_usage_cost_usd", unexpected_pricing)
+    report_path = tmp_path / "suite-a.json"
+    assert (
+        sa.main(
+            [
+                "--real",
+                "--provider",
+                "openai-codex",
+                "--model",
+                "gpt-6-luna",
+                "--billing",
+                "subscription",
+                "--max-requests",
+                str(max_requests),
+                "--repeat",
+                "1",
+                "--json",
+                str(report_path),
+            ]
+        )
+        == 1
+    )
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["provider"] == "openai-codex"
+    assert report["billing"] == "subscription"
+    budget = report["budget"]
+    assert model.calls == budget["requests"] == max_requests
+    assert (
+        budget["request_usage"]
+        == [
+            {"input_tokens": 120, "output_tokens": 30},
+            {"input_tokens": 180, "output_tokens": 70},
+        ][:max_requests]
+    )
+    assert budget["input_tokens"] == (120 if max_requests == 1 else 300)
+    assert budget["output_tokens"] == (30 if max_requests == 1 else 100)
+    assert budget["cost_usd"] is None
+    assert budget["cost_source"] == "not_applicable"
+    assert budget["within_budget"] is (max_requests == 2)
+    reason = "budget_exceeded:candidate_request_budget_exceeded"
+    assert (reason in report["release_blockers"]) is (max_requests == 1)
+
+
+def test_subscription_reads_selected_oauth_reference_without_refreshing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ea, "default_data_root", lambda: tmp_path)
+    with closing(sqlite3.connect(tmp_path / "trading_max.db")) as db, db:
+        db.execute("CREATE TABLE integration_settings (integration_id TEXT, credential_ref TEXT)")
+        db.execute(
+            "INSERT INTO integration_settings VALUES (?, ?)",
+            ("openai-codex:default", "openai-codex:alternate"),
+        )
+    stored = {
+        "type": "oauth",
+        "access": "synthetic-secret",
+        "refresh": "synthetic-secret",
+        "accountId": "acct-synth",
+        "expires": 0,
+    }
+    credentials = InMemoryCredentialStore({"openai-codex:alternate": json.dumps(stored)})
+    connection = ea._connection(
+        "openai-codex", "gpt-6-luna", None, credentials, allow_oauth_refresh=False
+    )
+
+    def outbound(_request: httpx2.Request) -> httpx2.Response:
+        pytest.fail("a stale read-only OAuth credential must never reach the transport")
+
+    async def probe() -> None:
+        adapter = _make_model(
+            connection,
+            connection.base_url,
+            lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(outbound)),
+            timeout_s=5.0,
+        )
+        async with adapter:
+            with pytest.raises(ProviderError, match="provider_auth_failed"):
+                async with adapter.request_stream(
+                    [ModelRequest(parts=[UserPromptPart(content="hello")])],
+                    None,
+                    ModelRequestParameters(),
+                ):
+                    pass
+
+    asyncio.run(probe())
+    assert len(credentials.values) == 1
 
 
 def test_no_hidden_http_retries_under_budget_cap(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -282,7 +282,12 @@ class EvalConfigurationError(ValueError):
 
 
 def _connection(
-    provider: str, model: str, base_url: str | None, credentials: CredentialStore
+    provider: str,
+    model: str,
+    base_url: str | None,
+    credentials: CredentialStore,
+    *,
+    allow_oauth_refresh: bool = True,
 ) -> ModelConnection:
     spec = provider_spec(provider)
     model = validate_model(spec, model)
@@ -317,7 +322,9 @@ def _connection(
             spec.provider,
             model,
             url,
-            codex_credentials=vault.credential_source(read_oauth_reference),
+            codex_credentials=vault.credential_source(
+                read_oauth_reference, allow_refresh=allow_oauth_refresh
+            ),
         )
     return ModelConnection(spec.provider, model, url, api_key=key)
 

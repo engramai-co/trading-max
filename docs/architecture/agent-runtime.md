@@ -69,6 +69,8 @@ uv run pytest hub/api/tests/test_assistant_suite_a.py hub/api/tests/test_assista
 uv run python tools/assistant_eval_suite_a.py --real --provider openai --model gpt-6-luna --holdout-file /path/outside/repo/suite-a-holdout.json --max-cost-usd 15.00 --json /tmp/suite-a.json
 ```
 
+For Codex subscription runs, follow the [Suite A Mac mini command](../../tools/assistant_eval_README.md#codex-subscription-on-the-mac-mini).
+
 ## Tool benchmark (`trading_max_api.agent.toolbench`)
 
 Time the calendar, timeline, period, research and valuation tools without a model. Add
