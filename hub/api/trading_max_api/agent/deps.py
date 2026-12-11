@@ -38,6 +38,17 @@ type ToolBindings = dict[str, dict[str, str | int | bool | None]]
 ToolProfile = Literal["tuned", "legacy"]
 
 
+@dataclass(frozen=True, slots=True)
+class ToolReadKey:
+    arguments: frozenset[tuple[str, str]]
+    needs_correction: bool = False
+
+    def matches(self, completed: ToolReadKey) -> bool:
+        if self.needs_correction:
+            return self.arguments <= completed.arguments
+        return self.arguments == completed.arguments
+
+
 @dataclass(slots=True)
 class TurnState:
     """Mutable per-turn routing state shared across steps of one agent run."""
@@ -46,7 +57,7 @@ class TurnState:
     page_sources: PageSources | None = None
     facts: FactTable = field(default_factory=FactTable)
     retry_feedback: Callable[[], str | None] | None = None
-    validated_tool_keys: dict[str, str] = field(default_factory=dict)
+    tool_read_keys: dict[str, ToolReadKey] = field(default_factory=dict)
 
 
 def _normalize_aliases(supplied: dict[str, Any], schema: type[BaseModel] | None) -> dict[str, Any]:

@@ -63,7 +63,7 @@ from ..projections.broker import overlay_live_broker_snapshot, positions_observe
 from ..research import _freshness
 from ..valuation_evidence import freeze_valuation_evidence
 from .cache import turn_cache
-from .deps import AccountScope, AssistantDeps, bind_arguments, bind_page_defaults
+from .deps import AccountScope, AssistantDeps, ToolReadKey, bind_arguments, bind_page_defaults
 from .facts import mint_slots
 
 MAX_ARGUMENT_BYTES = 16 * 1024
@@ -613,7 +613,34 @@ def _arg_retry(message: str, **extra: Any) -> ModelRetry:
     )
 
 
-def _rethrow_retry(exc: ModelRetry, ctx: RunContext[Any], *, wrap_plain: bool = False) -> NoReturn:
+def _tool_read_key(name: str | None, args: Any) -> ToolReadKey:
+    params = to_jsonable_python(_effective_tool_args(args))
+    if not isinstance(params, dict):
+        return ToolReadKey(frozenset())
+    if name == "read_research_lens" and params.get("field"):
+        params.pop("lens", None)
+    return ToolReadKey(
+        frozenset(
+            (key, json.dumps(value, sort_keys=True))
+            for key, value in params.items()
+            if value is not None and key != "INVALID_JSON"
+        )
+    )
+
+
+def _record_argument_gap(ctx: RunContext[Any], args: Any, invalid_fields: set[str]) -> None:
+    state = getattr(ctx.deps, "turn_state", None)
+    if state is not None and ctx.tool_call_id is not None:
+        key = state.tool_read_keys.get(ctx.tool_call_id) or _tool_read_key(ctx.tool_name, args)
+        state.tool_read_keys[ctx.tool_call_id] = ToolReadKey(
+            frozenset(pair for pair in key.arguments if pair[0] not in invalid_fields),
+            needs_correction=True,
+        )
+
+
+def _rethrow_retry(
+    exc: ModelRetry, ctx: RunContext[Any], *, wrap_plain: bool = False, args: Any = None
+) -> NoReturn:
     message = exc.message if isinstance(exc.message, str) else str(exc.message)
     parsed: Json | None = None
     if message.startswith("{"):
@@ -624,9 +651,14 @@ def _rethrow_retry(exc: ModelRetry, ctx: RunContext[Any], *, wrap_plain: bool = 
         if isinstance(candidate, dict) and isinstance(candidate.get("error_code"), str):
             parsed = candidate
     if parsed is not None and parsed["error_code"] == "tool_invalid_arguments":
-        state = getattr(ctx.deps, "turn_state", None)
-        if state is not None and ctx.tool_call_id is not None:
-            state.validated_tool_keys.pop(ctx.tool_call_id, None)
+        invalid_fields = {
+            name
+            for category in ("invalid", "missing", "unsupported", "allowed")
+            for name in parsed.get(category, ())
+        }
+        _record_argument_gap(ctx, args, invalid_fields)
+    elif parsed is None and wrap_plain:
+        _record_argument_gap(ctx, args, set())
     if ctx.retry >= ctx.max_retries or (parsed is not None and parsed.get("retryable") is False):
         default_code = "tool_invalid_arguments" if wrap_plain else "tool_execution_failed"
         base = parsed or {"error_code": default_code, "message": message}
@@ -668,10 +700,7 @@ class ToolArgumentValidationCapability(AbstractCapability[Any]):
         args: dict[str, Any],
     ) -> dict[str, Any]:
         if (state := getattr(ctx.deps, "turn_state", None)) is not None:
-            params = to_jsonable_python(_effective_tool_args(args))
-            if call.tool_name == "read_research_lens" and params.get("field"):
-                params.pop("lens", None)
-            state.validated_tool_keys[call.tool_call_id] = json.dumps(params, sort_keys=True)
+            state.tool_read_keys[call.tool_call_id] = _tool_read_key(call.tool_name, args)
         return args
 
     async def on_tool_validate_error(
@@ -684,28 +713,33 @@ class ToolArgumentValidationCapability(AbstractCapability[Any]):
         error: ValidationError | ModelRetry,
     ) -> dict[str, Any]:
         if isinstance(error, ModelRetry):
-            _rethrow_retry(error, ctx, wrap_plain=True)
+            _rethrow_retry(error, ctx, wrap_plain=True, args=call.args_as_dict())
         errors = error.errors(include_url=False, include_context=False)
         props = tool_def.parameters_json_schema.get("properties", {})
         buckets: dict[str, list[str]] = {"missing": [], "extra_forbidden": [], "invalid": []}
         message: str | None = None
+        invalid_fields: set[str] = set()
         for item in errors:
+            loc = item.get("loc", ())
+            if loc:
+                invalid_fields.add(str(loc[0]))
             err_type = item.get("type", "")
             if err_type == "calendar_window_bounds":
                 message = "Choose an ordered window of at most 366 calendar days."
                 names: tuple[str, ...] = ("start", "end")
+                invalid_fields.update(names)
                 bucket = buckets["invalid"]
             elif err_type == "extra_forbidden":
                 names = ("unknown_field",)
                 bucket = buckets["extra_forbidden"]
             else:
-                loc = item.get("loc", ())
                 names = (str(loc[0]) if loc else "",)
                 bucket = buckets.get(err_type, buckets["invalid"])
             for name in names:
                 label = name if err_type == "extra_forbidden" or name in props else "arguments"
                 if label not in bucket:
                     bucket.append(label)
+        _record_argument_gap(ctx, call.args_as_dict(), invalid_fields)
         json_invalid = any(item.get("type") == "json_invalid" for item in errors)
         last = ctx.messages[-1] if ctx.messages else None
         truncated = isinstance(last, ModelResponse) and (
@@ -2347,7 +2381,10 @@ def read_research_lens(ctx: Context, args: ResearchArgs) -> Json:
         coverage_lookup = _indexed_ticker_lookup(read, COVERAGE)
         if effective_lens is None:
             if args.cursor:
-                raise _arg_retry("Choose a lens before supplying a cursor.", invalid=["cursor"])
+                raise _arg_retry(
+                    "Choose a lens before supplying a cursor.",
+                    invalid=["cursor", "discover"] if args.discover else ["cursor"],
+                )
             return _discover_research_lenses(read, pinned, ticker, coverage_lookup)
         rows: list[Json] = []
         keys = []

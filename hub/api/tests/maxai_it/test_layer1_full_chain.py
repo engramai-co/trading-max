@@ -281,12 +281,22 @@ def test_layer1_parallel_two_real_tools_and_turn_cache_reuse(tmp_path: Path) -> 
     asyncio.run(scenario())
 
 
-def test_layer1_tool_error_retries_with_fixed_arguments(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("bad_target", "expected_outcome"),
+    [
+        ({"ticker": "TEST"}, "answered"),
+        ({"ticker": "OTHER"}, "partial"),
+        ({"ticker": "TEST", "lens": "fundamentals"}, "partial"),
+    ],
+)
+def test_layer1_tool_error_retries_with_fixed_arguments(
+    tmp_path: Path, bad_target: dict[str, str], expected_outcome: str
+) -> None:
     async def scenario() -> None:
         script = retry_after_tool_error(
             bad_call=ToolCallSpec(
                 "read_research_lens",
-                {"ticker": "TEST", "discover": True, "cursor": 1},
+                {**bad_target, "discover": True, "cursor": 1},
                 tool_call_id="call_discovery_with_cursor",
             ),
             fixed_call=ToolCallSpec(
@@ -315,12 +325,15 @@ def test_layer1_tool_error_retries_with_fixed_arguments(tmp_path: Path) -> None:
             assert outputs["call_selected_lens"]["status"] == "ok"
             assert outputs["call_selected_lens"]["data"]["lens"] == "analyst"
             assert outputs["call_selected_lens"]["data"]["items"]
-            assert turn.text() == "Analyst view confirmed."
+            expected_text = "Analyst view confirmed."
+            if expected_outcome == "partial":
+                expected_text += "\n\nCould not verify research data."
+            assert turn.text() == expected_text
             assert [
                 event["data"]["outcome"]
                 for event in turn.events
                 if event["type"] == "data-turn-outcome"
-            ] == ["answered"]
+            ] == [expected_outcome]
 
     asyncio.run(scenario())
 

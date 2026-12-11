@@ -71,7 +71,7 @@ from trading_max.reference.indices import IndexScope
 from ..llm_routing import AssistantTier, ChatRoute
 from ..models import AssistantReasoning
 from .cache import TurnSnapshotCache
-from .deps import AccountScope, ToolBindings, ToolProfile
+from .deps import AccountScope, ToolBindings, ToolProfile, ToolReadKey
 from .facts import FactTable, SentenceVerification, split_sentences, verify_sentence
 from .insights import CalendarDay
 from .research_tools import SeriesId
@@ -276,12 +276,12 @@ class _TurnCommitter:
     timezone: ZoneInfo
     route_capability: ChatRouteCapability | None = None
     provider_url: str | None = None
-    validated_tool_keys: dict[str, str] = field(default_factory=dict)
+    tool_read_keys: dict[str, ToolReadKey] = field(default_factory=dict)
     turn_message_id: str = field(default_factory=lambda: f"msg_{uuid4().hex}")
     attempt_id: str = field(default_factory=lambda: f"att_{uuid4().hex}")
     seq: int = 0
     _rejected: dict[tuple[Any, ...] | None, SentenceVerification] = field(default_factory=dict)
-    _tool_gaps: set[tuple[str, str | None]] = field(default_factory=set)
+    _tool_gaps: set[tuple[str, ToolReadKey | None]] = field(default_factory=set)
     _has_tool_data: bool = False
     _retried: bool = False
     _locale: Literal["en", "zh"] = "en"
@@ -353,7 +353,8 @@ class _TurnCommitter:
 
     def _track_tool_gap(self, part: ToolReturnPart) -> None:
         payload = part.content if isinstance(part.content, dict) else {}
-        key = (part.tool_name, self.validated_tool_keys.pop(part.tool_call_id, None))
+        completed = self.tool_read_keys.pop(part.tool_call_id, None)
+        key = (part.tool_name, completed)
         status = payload.get("status")
         quality = payload.get("quality")
         partial_failure = (
@@ -373,7 +374,12 @@ class _TurnCommitter:
         ):
             self._tool_gaps.add(key)
         elif has_data:
-            self._tool_gaps.difference_update((key, (part.tool_name, None)))
+            self._tool_gaps = {
+                (name, gap)
+                for name, gap in self._tool_gaps
+                if name != part.tool_name
+                or (gap is not None and (completed is None or not gap.matches(completed)))
+            }
         self._has_tool_data |= has_data
 
     def _verify(self, sentence: str) -> SentenceVerification:
@@ -1358,9 +1364,7 @@ class AssistantService:
                     timezone=zone,
                     route_capability=route_cap,
                     provider_url=raw_base_url if isinstance(raw_base_url, str) else None,
-                    validated_tool_keys=turn_state.validated_tool_keys
-                    if turn_state is not None
-                    else {},
+                    tool_read_keys=turn_state.tool_read_keys if turn_state is not None else {},
                 )
                 if turn_state is not None:
                     turn_state.retry_feedback = committer.retry_feedback
