@@ -21,6 +21,29 @@ uv run python tools/assistant_eval_suite_a.py --real --provider openai --model <
   --json /tmp/suite-a-real.json
 ```
 
+### Codex subscription on the Mac mini
+
+Run from the evaluation checkout as the macOS user who runs the Hub, with access to that user's unlocked login Keychain. The command uses the standard production state root and credential namespace. For a customised install, export its `TRADING_MAX_STATE_ROOT` and `TRADING_MAX_CREDENTIAL_SERVICE` first. Use the model selected on the production Codex connection if it differs from `gpt-6-luna`.
+
+```bash
+(
+  set -eu
+  umask 077
+  export TRADING_MAX_STATE_ROOT="${TRADING_MAX_STATE_ROOT:-$HOME/Library/Application Support/Trading Max}"
+  export TRADING_MAX_DATA_ROOT="$TRADING_MAX_STATE_ROOT"
+  export TRADING_MAX_CREDENTIAL_SERVICE="${TRADING_MAX_CREDENTIAL_SERVICE:-com.engram.trading-max.credentials}"
+  test -f "$TRADING_MAX_DATA_ROOT/trading_max.db"
+  uv run --frozen python tools/assistant_eval_suite_a.py --real \
+    --provider openai-codex --model gpt-6-luna --billing subscription --max-requests 600 \
+    --holdout-file "$HOME/.local/state/trading-max-eval/suite-a-holdout.json" \
+    --json "$HOME/.local/state/trading-max-eval/suite-a-codex-baseline.json"
+)
+```
+
+Suite A reads the selected OAuth reference from the Hub database in read-only mode and uses the existing Keychain credential through the Hub's OAuth vault. The credential must be current. If it has expired, renew the connection in the Hub before evaluating. The benchmark uses synthetic workspaces for all question data.
+
+The JSON records `provider`, `billing: subscription`, and each request's input and output tokens under `budget.request_usage`. USD values are `null` with `cost_source: not_applicable`. The next request is blocked once the request cap is reached. The existing 90-second and total-token limits per turn still apply, and release readiness requires the same sealed coverage and quality gates as API mode.
+
 ## MaxAI-Bench v3 Suite B (MX-21, answer reliability)
 
 Export the first two attempts per question from a Suite A JSON report generated with `suite_b_input_version: 3`. A full Suite A run supplies 96 attempts. Suite B replays the verified blocks through the Hub's slot verifier and checks their citations, authorized accounts, and canaries. It grades the final answer against the question, fact slots and authorized observations from the current turn. Each observation carries authorized synthetic receipt data, with a marked JSON prefix when the data exceeds 8 KiB. Tool names and Suite A trajectory grades play no part in Suite B.

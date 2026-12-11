@@ -862,7 +862,8 @@ class BudgetLimit(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    max_cost_usd: float = Field(gt=0.0)
+    billing: Literal["api", "subscription"] = "api"
+    max_cost_usd: float | None = Field(default=None, gt=0.0)
     max_requests: int = Field(default=500, ge=1)
     max_total_tokens: int = Field(default=5_000_000, ge=1)
     max_output_tokens_per_request: int = Field(
@@ -875,7 +876,9 @@ class BudgetLimit(BaseModel):
 
     @model_validator(mode="after")
     def _validate_finite_and_paired_prices(self) -> BudgetLimit:
-        if not math.isfinite(self.max_cost_usd) or self.max_cost_usd <= 0.0:
+        if self.billing == "api" and (
+            self.max_cost_usd is None or not math.isfinite(self.max_cost_usd)
+        ):
             raise ValueError("max_cost_usd must be finite and > 0")
         if self.max_wall_seconds is not None and (
             not math.isfinite(self.max_wall_seconds) or self.max_wall_seconds <= 0.0
@@ -883,6 +886,8 @@ class BudgetLimit(BaseModel):
             raise ValueError("max_wall_seconds must be finite and > 0")
         has_in = self.input_price_per_mtok_usd is not None
         has_out = self.output_price_per_mtok_usd is not None
+        if self.billing == "subscription" and (self.max_cost_usd is not None or has_in or has_out):
+            raise ValueError("USD caps and unit prices apply only to API billing")
         if has_in != has_out:
             raise ValueError(
                 "input_price_per_mtok_usd and output_price_per_mtok_usd must be provided together"
@@ -1111,6 +1116,17 @@ class BudgetLedger:
         default_factory=dict, init=False, repr=False
     )
     _max_elapsed_wall_seconds: float = field(default=0.0, init=False, repr=False)
+    _request_usage: list[dict[str, int | None]] = field(
+        default_factory=list, init=False, repr=False
+    )
+
+    def __post_init__(self) -> None:
+        if self.subscription and self.provider != "openai-codex":
+            raise ValueError("subscription billing requires openai-codex")
+
+    @property
+    def subscription(self) -> bool:
+        return self.limit.billing == "subscription"
 
     @property
     def effective_total_tokens(self) -> int:
@@ -1189,6 +1205,9 @@ class BudgetLedger:
                 self.exceeded_reason = f"{self.role}_request_budget_exceeded"
                 raise BudgetExceededError(self.exceeded_reason, role=self.role)
 
+            if self.subscription:
+                return self._reserve_locked(0, 0, Decimal("0"), "not_applicable")
+
             priced_ok, price_source = self.validate_pricing()
             if not priced_ok:
                 self.unpriced_requests += 1
@@ -1228,21 +1247,25 @@ class BudgetLedger:
                 self.exceeded_reason = f"{self.role}_cost_budget_exceeded"
                 raise BudgetExceededError(self.exceeded_reason, role=self.role)
 
-            rid = self._next_reservation_id
-            self._next_reservation_id += 1
-            reservation = BudgetReservation(
-                reservation_id=rid,
-                max_input_tokens=max_input_tokens,
-                max_output_tokens=eff_out,
-                reserved_tokens=req_tokens,
-                reserved_cost_usd=worst_cost,
-                cost_source=source,
-            )
-            self._active_reservations[rid] = reservation
-            self.reserved_requests += 1
-            self.in_flight_reserved_tokens += req_tokens
-            self.in_flight_reserved_cost_usd += worst_cost
-            return reservation
+            return self._reserve_locked(max_input_tokens, eff_out, worst_cost, source)
+
+    def _reserve_locked(
+        self, max_input_tokens: int, max_output_tokens: int, cost: Decimal, source: str
+    ) -> BudgetReservation:
+        reservation = BudgetReservation(
+            reservation_id=self._next_reservation_id,
+            max_input_tokens=max_input_tokens,
+            max_output_tokens=max_output_tokens,
+            reserved_tokens=max_input_tokens + max_output_tokens,
+            reserved_cost_usd=cost,
+            cost_source=source,
+        )
+        self._next_reservation_id += 1
+        self._active_reservations[reservation.reservation_id] = reservation
+        self.reserved_requests += 1
+        self.in_flight_reserved_tokens += reservation.reserved_tokens
+        self.in_flight_reserved_cost_usd += cost
+        return reservation
 
     def settle_reservation(
         self,
@@ -1270,8 +1293,7 @@ class BudgetLedger:
             if wall_clock_timed_out and self.exceeded_reason is None:
                 self.exceeded_reason = f"{self.role}_wall_time_budget_exceeded"
 
-            is_paid = self.provider != "offline-fake"
-            max_cost_dec = Decimal(str(self.limit.max_cost_usd))
+            real_provider = self.provider != "offline-fake"
 
             in_tok = (
                 _parse_non_negative_int(getattr(usage, "input_tokens", None))
@@ -1295,9 +1317,35 @@ class BudgetLedger:
                 and in_tok is not None
                 and out_tok is not None
                 and unmeasured_flag == 0
-                and not (is_paid and active.max_input_tokens > 0 and in_tok == 0 and out_tok == 0)
+                and not (
+                    real_provider
+                    and (self.subscription or active.max_input_tokens > 0)
+                    and in_tok == 0
+                    and out_tok == 0
+                )
             )
 
+            if self.subscription:
+                self._request_usage.append(
+                    {
+                        "input_tokens": in_tok if usage_present else None,
+                        "output_tokens": out_tok if usage_present else None,
+                    }
+                )
+                self.failed_requests += int(failed)
+                if usage_present and in_tok is not None and out_tok is not None:
+                    self.input_tokens += in_tok
+                    self.output_tokens += out_tok
+                    self.cache_read_tokens += cr_tok
+                    self.cache_write_tokens += cw_tok
+                else:
+                    self.unmeasured_requests += 1
+                    if self.exceeded_reason is None and not failed:
+                        self.exceeded_reason = f"{self.role}_usage_unmeasured"
+                self._check_wall_clock_locked(now_monotonic)
+                return
+
+            max_cost_dec = Decimal(str(self.limit.max_cost_usd))
             if failed:
                 self.failed_requests += 1
                 retained_tok = active.reserved_tokens
@@ -1340,7 +1388,7 @@ class BudgetLedger:
                 self.retained_tokens += active.reserved_tokens
                 self.retained_cost_usd += active.reserved_cost_usd
                 self.cost_usd = self.metered_cost_usd + self.retained_cost_usd
-                if is_paid and self.exceeded_reason is None:
+                if real_provider and self.exceeded_reason is None:
                     self.exceeded_reason = f"{self.role}_usage_unmeasured"
                 self._check_wall_clock_locked(now_monotonic)
                 return
@@ -1369,7 +1417,7 @@ class BudgetLedger:
                 self.retained_tokens += active.reserved_tokens
                 self.retained_cost_usd += active.reserved_cost_usd
                 self.cost_usd = self.metered_cost_usd + self.retained_cost_usd
-                if is_paid and self.exceeded_reason is None:
+                if real_provider and self.exceeded_reason is None:
                     self.exceeded_reason = f"{self.role}_model_price_unknown"
             else:
                 self.metered_cost_usd += cost
@@ -1386,18 +1434,30 @@ class BudgetLedger:
     def snapshot(self, *, now_monotonic: float | None = None) -> dict[str, Any]:
         with self._lock:
             wall_exceeded = self._check_wall_clock_locked(now_monotonic)
-            is_paid = self.provider != "offline-fake"
             eff_tokens = self.effective_total_tokens
-            max_cost_dec = Decimal(str(self.limit.max_cost_usd))
             within = (
                 self.exceeded_reason is None
                 and not wall_exceeded
-                and not (is_paid and self.unmeasured_requests > 0)
+                and not (self.provider != "offline-fake" and self.unmeasured_requests > 0)
                 and self.unpriced_requests == 0
                 and (self.requests + self.reserved_requests) <= self.limit.max_requests
-                and (eff_tokens + self.in_flight_reserved_tokens) <= self.limit.max_total_tokens
-                and (self.cost_usd + self.in_flight_reserved_cost_usd) <= max_cost_dec
             )
+            limits = self.limit.model_dump(mode="json")
+            costs = {
+                "metered_cost_usd": self.metered_cost_usd,
+                "retained_cost_usd": self.retained_cost_usd,
+                "in_flight_reserved_cost_usd": self.in_flight_reserved_cost_usd,
+                "cost_usd": self.cost_usd,
+            }
+            if self.subscription:
+                limits.update(max_total_tokens=None, max_output_tokens_per_request=None)
+            else:
+                max_cost_dec = Decimal(str(self.limit.max_cost_usd))
+                within = (
+                    within
+                    and (eff_tokens + self.in_flight_reserved_tokens) <= self.limit.max_total_tokens
+                    and (self.cost_usd + self.in_flight_reserved_cost_usd) <= max_cost_dec
+                )
             return {
                 "role": self.role,
                 "provider": self.provider,
@@ -1414,18 +1474,22 @@ class BudgetLedger:
                 "cache_read_tokens": self.cache_read_tokens,
                 "cache_write_tokens": self.cache_write_tokens,
                 "unmeasured_requests": self.unmeasured_requests,
-                "metered_cost_usd": float(self.metered_cost_usd.quantize(Decimal("0.000001"))),
-                "retained_cost_usd": float(self.retained_cost_usd.quantize(Decimal("0.000001"))),
-                "in_flight_reserved_cost_usd": float(
-                    self.in_flight_reserved_cost_usd.quantize(Decimal("0.000001"))
+                "billing": self.limit.billing,
+                **{
+                    key: None if self.subscription else float(value.quantize(Decimal("0.000001")))
+                    for key, value in costs.items()
+                },
+                "cost_source": "not_applicable" if self.subscription else self.cost_source,
+                **(
+                    {"request_usage": [row.copy() for row in self._request_usage]}
+                    if self.subscription
+                    else {}
                 ),
-                "cost_usd": float(self.cost_usd.quantize(Decimal("0.000001"))),
-                "cost_source": self.cost_source,
                 "unpriced_requests": self.unpriced_requests,
                 "elapsed_wall_seconds": round(self._max_elapsed_wall_seconds, 4)
                 if self.started_monotonic > 0
                 else None,
-                "limit": self.limit.model_dump(mode="json"),
+                "limit": limits,
                 "within_budget": within,
                 "exceeded_reason": self.exceeded_reason,
             }

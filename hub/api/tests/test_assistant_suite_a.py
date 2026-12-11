@@ -1316,41 +1316,47 @@ def test_run_suite_a_authoritative_full_quota_gate(
         model_for=_model_from(chat.OfflineTranscript((), "OK")),
     )
 
-    with monkeypatch.context() as cli_mp:
-        cli_json = tmp_path / "cli-real-release.json"
-
-        def real_adapter_turn(q: sa.SuiteAQuestion, **kw: Any) -> sa.SuiteATurnResult:
-            adapter = kw["model_for"](q, None)
-            return sa.SuiteATurnResult(
-                **{
-                    **passing_turn.__dict__,
-                    "trace": {**passing_turn.trace, "real_adapter": sa._is_real_adapter(adapter)},
-                }
-            )
-
-        cli_mp.setattr(sa, "run_suite_a_turn", real_adapter_turn)
-        cli_mp.setattr(sa, "grade_trajectory", lambda _q, _t: [])
-        cli_rc = sa.main(
-            [
-                "--real",
-                "--provider",
-                "openai",
-                "--model",
-                "gpt-6-luna",
-                "--holdout-file",
-                str(holdout_file),
-                "--max-cost-usd",
-                "50",
-                "--json",
-                str(cli_json),
-            ]
+    def real_adapter_turn(q: sa.SuiteAQuestion, **kw: Any) -> sa.SuiteATurnResult:
+        adapter = kw["model_for"](q, None)
+        return sa.SuiteATurnResult(
+            **{
+                **passing_turn.__dict__,
+                "trace": {**passing_turn.trace, "real_adapter": sa._is_real_adapter(adapter)},
+            }
         )
-        assert cli_rc == 0
-        cli_rep = json.loads(cli_json.read_text(encoding="utf-8"))
-        assert cli_rep["dev_covered"] is True
-        assert cli_rep["holdout_covered"] is True
-        assert cli_rep["release_ready"] is True
-        assert cli_rep["release_blockers"] == []
+
+    for provider, billing_args in (
+        ("openai", ["--max-cost-usd", "50"]),
+        ("openai-codex", ["--billing", "subscription"]),
+    ):
+        with monkeypatch.context() as cli_mp:
+            cli_json = tmp_path / f"cli-real-release-{provider}.json"
+
+            cli_mp.setattr(sa, "run_suite_a_turn", real_adapter_turn)
+            cli_mp.setattr(sa, "grade_trajectory", lambda _q, _t: [])
+            cli_mp.setattr(sa.ea, "default_data_root", lambda: tmp_path)
+            cli_rc = sa.main(
+                [
+                    "--real",
+                    "--provider",
+                    provider,
+                    "--model",
+                    "gpt-6-luna",
+                    "--holdout-file",
+                    str(holdout_file),
+                    *billing_args,
+                    "--json",
+                    str(cli_json),
+                ]
+            )
+            assert cli_rc == 0
+            cli_rep = json.loads(cli_json.read_text(encoding="utf-8"))
+            assert cli_rep["dev_covered"] is True
+            assert cli_rep["holdout_covered"] is True
+            assert cli_rep["release_ready"] is True
+            assert cli_rep["provider"] == provider
+            assert cli_rep["billing"] == ("api" if provider == "openai" else "subscription")
+            assert cli_rep["release_blockers"] == []
 
     with monkeypatch.context() as fake_cli_mp:
         fake_json = tmp_path / "cli-fake-adapter.json"

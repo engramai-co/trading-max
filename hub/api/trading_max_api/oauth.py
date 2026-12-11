@@ -118,10 +118,13 @@ class _KeychainCodexCredentialSource(OpenAICodexCredentialSource):
         credentials: CredentialStore,
         lock_path: Path,
         select_reference: Callable[[], str | None],
+        *,
+        allow_refresh: bool,
     ):
         self._store = credentials
         self._lock_path = lock_path
         self._select_reference = select_reference
+        self._allow_refresh = allow_refresh
         self._refresh_reference: ContextVar[str | None] = ContextVar(
             "oauth_refresh_reference", default=None
         )
@@ -168,6 +171,8 @@ class _KeychainCodexCredentialSource(OpenAICodexCredentialSource):
 
     @asynccontextmanager
     async def refresh_lock(self):
+        if not self._allow_refresh:
+            raise ProviderError(provider=PROVIDER, code="provider_auth_failed")
         try:
             async with _async_credential_lock(self._lock_path):
                 reference = await anyio.to_thread.run_sync(self._selected_reference)
@@ -203,11 +208,17 @@ class OAuthCredentialVault:
             raise CredentialStoreError("OAuth credential store is unavailable") from None
 
     def credential_source(
-        self, select_reference: Callable[[], str | None] | None = None
+        self,
+        select_reference: Callable[[], str | None] | None = None,
+        *,
+        allow_refresh: bool = True,
     ) -> OpenAICodexCredentialSource:
         """Return an explicit, lazy credential source for a new model instance."""
         return _KeychainCodexCredentialSource(
-            self.credentials, self.lock_path, select_reference or (lambda: REFERENCE)
+            self.credentials,
+            self.lock_path,
+            select_reference or (lambda: REFERENCE),
+            allow_refresh=allow_refresh,
         )
 
     def provider(

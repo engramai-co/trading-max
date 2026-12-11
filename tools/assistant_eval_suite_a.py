@@ -582,10 +582,12 @@ def _run_suite_a(
     exp_hr = sum(v[2] for v in (*DEV_QUOTA.values(), *HOLDOUT_QUOTA.values()))
     hr_eq = len(hr) == exp_hr and 2 * sum(r["language"] == "en" for r in hr) == len(hr)
     hr_ok = hr_eq and all(r["passed"] == r["planned"] >= 5 for r in hr)
-    p3, b_exc = overall["pass^3"]["value"], budget.exceeded_reason if budget else None
+    budget_report = budget.snapshot() if budget else None
+    p3 = overall["pass^3"]["value"]
+    b_exc = budget_report["exceeded_reason"] if budget_report else None
     b_miss = mode == "real_model" and (budget is None or budget.provider == "offline-fake")
     b_unm = bool(budget and budget.provider != "offline-fake" and budget.unmeasured_requests > 0)
-    b_bad = bool(budget and not budget.snapshot()["within_budget"] and not b_exc and not b_unm)
+    b_bad = bool(budget_report and not budget_report["within_budget"] and not b_exc and not b_unm)
     cli_ok = (
         isinstance(_cli_cn, ea.ModelConnection)
         and _cli_cn.provider != "offline-fake"
@@ -609,7 +611,11 @@ def _run_suite_a(
     out |= {"dev_sha256": DEV_SHA256 if d_ok else None, "holdout_covered": h_cov}
     out |= {"holdout_sha256": h_sha if h_cov else None, "release_ready": not blockers}
     out |= {"release_blockers": blockers, "overall": ov, "high_risk": hr_r, "questions": rows}
-    out |= {"budget": budget.snapshot() if budget else None, "by_language": bl, "by_category": bc}
+    out |= {
+        "provider": budget.provider if budget else None,
+        "billing": budget.limit.billing if budget else None,
+    }
+    out |= {"budget": budget_report, "by_language": bl, "by_category": bc}
     out["suite_b_input_version"] = 3
     out["candidate"] = (
         {"provider": _cli_cn.provider, "model": _cli_cn.model}
@@ -638,6 +644,7 @@ def main(argv: Any = None) -> int:
             p.add_argument(f, **kw)
     for f, d in (("--repeat", 3), ("--high-risk-repeat", 5), ("--max-requests", 600)):
         p.add_argument(f, type=int, default=d)
+    p.add_argument("--billing", choices=("api", "subscription"), default="api")
     a = p.parse_args(argv)
     try:
         dev, hf = load_dataset(), a.holdout_file
@@ -650,20 +657,35 @@ def main(argv: Any = None) -> int:
         st = "valid" if h else "none"
         print(f"Suite A dev valid ({len(dev.questions)}, sha256={DEV_SHA256[:12]}); holdout={st}")
         return 0
-    if not (a.provider and a.model and a.max_cost_usd and a.max_cost_usd > 0):
-        p.error("--real requires --provider, --model, and --max-cost-usd > 0")
+    if not (a.provider and a.model):
+        p.error("--real requires --provider and --model")
+    a.provider = a.provider.strip()
+    subscription = a.billing == "subscription"
+    if subscription and a.provider != "openai-codex":
+        p.error("--billing subscription requires --provider openai-codex")
+    if not subscription and not (a.max_cost_usd and a.max_cost_usd > 0):
+        p.error("API billing requires --max-cost-usd > 0")
     cfg_err = (ValueError, ea.EvalConfigurationError, ea.LLMRouteError, ea.CredentialStoreError)
     try:
         ip, op = a.input_price_per_mtok, a.output_price_per_mtok
         px = {"input_price_per_mtok_usd": ip, "output_price_per_mtok_usd": op}
-        lim = bench.BudgetLimit(max_cost_usd=a.max_cost_usd, max_requests=a.max_requests, **px)
-        ok_c, mc = bench.validate_adapter_output_cap(provider=a.provider, model_id=a.model)
-        ok_p, mp = bench.validate_model_pricing(provider=a.provider, model_id=a.model, **px)
-        if not (ok_c and ok_p):
-            raise ValueError(mc if not ok_c else mp)
+        lim = bench.BudgetLimit(
+            billing=a.billing, max_cost_usd=a.max_cost_usd, max_requests=a.max_requests, **px
+        )
+        if not subscription:
+            ok_c, mc = bench.validate_adapter_output_cap(provider=a.provider, model_id=a.model)
+            ok_p, mp = bench.validate_model_pricing(provider=a.provider, model_id=a.model, **px)
+            if not (ok_c and ok_p):
+                raise ValueError(mc if not ok_c else mp)
         qs = [("dev", q) for q in dev.questions]
         qs += [("holdout", q) for q in h.questions] if h else []
-        cn = ea._connection(a.provider, a.model, a.base_url, ea.default_credential_store())
+        cn = ea._connection(
+            a.provider,
+            a.model,
+            a.base_url,
+            ea.default_credential_store(),
+            allow_oauth_refresh=not subscription,
+        )
         lg = bench.BudgetLedger(lim, cn.provider, cn.model, "candidate", perf_counter())
         rk = {"mode": "real_model", "repeat": a.repeat, "reasoning": a.reasoning, "budget": lg}
         rk |= {"high_risk_repeat": a.high_risk_repeat, "dev_dataset": dev, "holdout_dataset": h}

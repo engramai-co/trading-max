@@ -1510,16 +1510,26 @@ class _ObservingModel(WrapperModel):
         if self._budget is None:
             return None, model_settings
         if self._budget.provider != "offline-fake":
-            cap_ok, _cap_reason = model_supports_output_token_cap(self.wrapped)
-            if not cap_ok:
-                reason = f"{self._budget.role}_output_token_cap_unsupported"
-                self._trace["budget_exceeded_reason"] = reason
-                self._budget.block_before_request(reason)
+            if not self._budget.subscription:
+                cap_ok, _cap_reason = model_supports_output_token_cap(self.wrapped)
+                if not cap_ok:
+                    reason = f"{self._budget.role}_output_token_cap_unsupported"
+                    self._trace["budget_exceeded_reason"] = reason
+                    self._budget.block_before_request(reason)
             retry_ok, _retry_reason = model_has_no_hidden_retries(self.wrapped)
             if not retry_ok:
                 reason = f"{self._budget.role}_unmetered_http_retries_enabled"
                 self._trace["budget_exceeded_reason"] = reason
                 self._budget.block_before_request(reason)
+        if self._budget.subscription:
+            try:
+                reservation = self._budget.reserve_before_request(
+                    max_input_tokens=0, max_output_tokens=0
+                )
+            except BudgetExceededError as exc:
+                self._trace["budget_exceeded_reason"] = exc.reason
+                raise
+            return reservation, model_settings
         cap = self._budget.limit.max_output_tokens_per_request
         req_max = (model_settings or {}).get("max_tokens")
         if isinstance(req_max, int) and not isinstance(req_max, bool) and req_max > 0:
@@ -1607,6 +1617,7 @@ class _ObservingModel(WrapperModel):
             if self._budget is not None
             and reservation is not None
             and self._budget.provider != "offline-fake"
+            and not self._budget.subscription
             else None
         )
         resp: ModelResponse | None = None
@@ -1677,6 +1688,7 @@ class _ObservingModel(WrapperModel):
             if self._budget is not None
             and reservation is not None
             and self._budget.provider != "offline-fake"
+            and not self._budget.subscription
             else None
         )
         open_scope = (
