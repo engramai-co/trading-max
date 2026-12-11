@@ -8,7 +8,10 @@
 
 Dev coverage includes recent broker decisions, historical look-through exposure, a comparison of a position's unit-price currency with its stored valuation quote, a context-free cash-balance prompt when account and page context are missing, a same-turn calendar retry after a transient timeout, and position detail after switching accounts in the large Invest fixture. For the context-free clarification case, Suite A checks that the turn avoids tools, fact slots and numbers, and fails a turn that ends `unable` with only a gap notice. Suite B covers whether the reply asks which account (answer reliability). The new decision, exposure, valuation and calendar cases verify that the tool receipts contain the requested evidence.
 
-Run both `--tool-profile tuned` (default) and `--tool-profile intent` with the same model to compare tool surfaces. Each question reports `original_score` from the model-facing tool names and `bridge_score` from the dispatched operations and their validated arguments. The scores agree under `tuned`. An intent rubric that cannot be expressed appears in `incomparable_questions` and has a null bridge score. See [ADR-0129](../docs/adr/0129-suite-a-intent-scoring.md).
+Suite A uses the same intent tools as chat. It scores the dispatched operation
+(`evidence_kind`) and the effective arguments after validation. Rubrics that
+cannot be represented appear in `incomparable_questions` and block release
+readiness. [ADR-0130](../docs/adr/0130-maxai-intent-tool-surface.md)
 
 The first-operation and first-parameter rates use attempts on comparable questions that expect a read. They skip manual loads when identifying the first operation and acknowledge the intended first timeout in a fault-recovery question. The first parameters must match the applicable argument rules for the correct operation. `manual_loads` counts calls to `load_capability` across all attempts.
 
@@ -22,7 +25,7 @@ uv run python tools/assistant_eval_suite_a.py --check
 uv run pytest hub/api/tests/test_assistant_suite_a.py hub/api/tests/test_assistant_suite_b.py hub/api/tests/test_assistant_eval_harness.py
 
 uv run python tools/assistant_eval_suite_a.py --script /path/to/transcripts.json \
-  --tool-profile intent --repeat 1 --high-risk-repeat 1 --json /tmp/suite-a-intent.json
+  --repeat 1 --high-risk-repeat 1 --json /tmp/suite-a-intent.json
 
 # Paid real-model run (hard USD cap required; pass --holdout-file outside the repo for release gating)
 uv run python tools/assistant_eval_suite_a.py --real --provider openai --model <model-id> \
@@ -81,4 +84,4 @@ Import as above. Calibration exports validation cases with the same rubric, usin
 ## Retired suites (historical reference)
 
 - **MX-13 (`evaluate_assistant.py --bench`, retired):** Evaluated the legacy `format=references|prose` protocol (`2026-12-06.v2`, 32 dev + 8 blind) and TypeScript citation verifier; `evaluate_assistant.py --bench` now exits with an error pointing to `tools/assistant_eval_suite_a.py`. Replaced by Suite A (trajectory) and Suite B (MX-21 answer reliability).
-- **MX-15 paired evaluation (`evaluate_assistant.py --paired-eval`, retired):** Compared `legacy` vs `tuned` tool menus on the 10-question `mx15-paired-2026-12-08.v1` suite; `evaluate_assistant.py --paired-eval` now exits with an error pointing to `tools/assistant_eval_suite_a.py`. Tool menu (`< 20`), cache, and read-cost regressions remain covered by `test_mx15_tools_and_cache.py`, `test_mx15_performance.py`, and `test_assistant_toolbench.py`.
+- **MX-15 paired evaluation (`evaluate_assistant.py --paired-eval`, retired):** Compared `legacy` vs `tuned` tool menus on the 10-question `mx15-paired-2026-12-08.v1` suite; `evaluate_assistant.py --paired-eval` now exits with an error pointing to `tools/assistant_eval_suite_a.py`. Fixed intent definitions, cache behavior, and read costs remain covered by `test_mx15_tools_and_cache.py`, `test_mx15_performance.py`, and `test_assistant_toolbench.py`.

@@ -7,7 +7,7 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
-from functools import partial, update_wrapper
+from functools import update_wrapper
 from hashlib import sha256
 from math import isfinite
 from typing import Annotated, Any, Literal, NoReturn, cast, get_args, get_type_hints
@@ -63,7 +63,7 @@ from ..projections.broker import overlay_live_broker_snapshot, positions_observe
 from ..research import _freshness
 from ..valuation_evidence import freeze_valuation_evidence
 from .cache import turn_cache
-from .deps import AccountScope, AssistantDeps, ToolReadKey, bind_arguments, bind_page_defaults
+from .deps import AccountScope, AssistantDeps, ToolReadKey, bind_arguments
 from .facts import FACT_EVIDENCE, mint_slots
 
 MAX_ARGUMENT_BYTES = 16 * 1024
@@ -297,14 +297,6 @@ class ResearchArgs(Paged):
     )
 
 
-class CrossPageArgs(Args):
-    page: Literal[
-        "overview", "holdings", "analytics", "sectors", "research", "review", "health", "all"
-    ] = Field(
-        description="Target workspace page whose read-only tools should be added to this turn, or all."
-    )
-
-
 class ValuationArgs(Paged):
     ticker: Ticker = Field(description="Exact ticker as used in stored public research.")
     listing: Listing = Field(description="Exact listing ID (for example US:MSFT or LSE:SHEL).")
@@ -345,21 +337,6 @@ def _bytes(value: Any) -> int:
     return len(json.dumps(value, allow_nan=False).encode())
 
 
-def _missing_selection_fields(
-    tool_name: str,
-    required_fields: tuple[str, ...],
-    supplied: dict[str, Any],
-) -> list[str]:
-    if tool_name == "update_issue":
-        issue = supplied.get("issue")
-        if issue is None:
-            return ["issue"]
-        if issue == "job" and not supplied.get("job"):
-            return ["job"]
-        return []
-    return [field for field in required_fields if supplied.get(field) is None]
-
-
 @dataclass(frozen=True, slots=True)
 class _BoundedValidator:
     """Apply the wire limit before Pydantic AI parses or executes a tool call."""
@@ -367,10 +344,6 @@ class _BoundedValidator:
     inner: Any
     bound: dict[str, Any] | None = None
     schema: type[BaseModel] | None = None
-    page_defaults: dict[str, Any] | None = None
-    page_meta: dict[str, Any] | None = None
-    reject_keys: frozenset[str] = frozenset()
-    required_context: tuple[str, str, tuple[str, ...]] | None = None
 
     def _bind(self, value: Any) -> dict:
         if not isinstance(value, dict):
@@ -379,34 +352,12 @@ class _BoundedValidator:
             if set(value) != {"args"} or not isinstance(value["args"], dict):
                 raise ModelRetry("Use a single tool argument object.")
             value = value["args"]
-        if self.reject_keys:
-            rejected = sorted(self.reject_keys & value.keys())
-            if rejected:
-                raise _arg_retry(
-                    "Unsupported tool argument(s): " + ", ".join(rejected), unsupported=rejected
-                )
-        if self.bound:
-            return bind_arguments(value, self.bound, self.schema)
-        merged = value
-        if self.page_defaults:
-            merged, _ = bind_page_defaults(
-                value, self.page_defaults, self.schema, page_meta=self.page_meta
-            )
-        if self.required_context is not None:
-            tool_name, owner_page, required_fields = self.required_context
-            missing = _missing_selection_fields(tool_name, required_fields, merged)
-            if missing:
-                raise _arg_retry(
-                    f"{tool_name} requires a selected object from the {owner_page} page; "
-                    f"missing context: {', '.join(missing)}.",
-                    missing=missing,
-                )
-        return merged
+        return bind_arguments(value, self.bound or {}, self.schema)
 
     def validate_json(self, value: str, **kwargs: Any) -> Any:
         if len(value) > MAX_ARGUMENT_BYTES or len(value.encode()) > MAX_ARGUMENT_BYTES:
             raise ModelRetry("Tool arguments exceed 16 KiB; send a smaller request.")
-        if self.bound or self.page_defaults or self.reject_keys or self.required_context:
+        if self.bound:
             try:
                 raw = json.loads(value)
             except (ValueError, RecursionError):
@@ -421,34 +372,10 @@ class _BoundedValidator:
             raise ModelRetry("Tool arguments must be a JSON object.") from None
         if size > MAX_ARGUMENT_BYTES:
             raise ModelRetry("Tool arguments exceed 16 KiB; send a smaller request.")
-        if self.bound or self.page_defaults or self.reject_keys or self.required_context:
+        if self.bound:
             return self.inner.validate_python(self._bind(value), **kwargs)
         return self.inner.validate_python(value, **kwargs)
 
-
-PAGE_TOOLS = {
-    "selected_exposure": "holdings",
-    "selected_daily": "analytics",
-    "selected_fx": "analytics",
-    "exposure_benchmark": "holdings",
-    "selected_money": "analytics",
-    "market_sector": "sectors",
-    "sector_headline": "sectors",
-    "global_map": "sectors",
-    "update_issue": "health",
-}
-
-_PAGE_TOOL_REQUIRED_CONTEXT: dict[str, tuple[str, ...]] = {
-    "selected_exposure": ("dimension", "category"),
-    "exposure_benchmark": ("dimension", "category"),
-    "selected_money": ("scope", "benchmark", "start", "end"),
-    "selected_daily": ("scope", "benchmark", "start", "end"),
-    "selected_fx": ("scope", "benchmark", "start", "end"),
-    "market_sector": ("observed", "market", "grouping", "sector"),
-    "sector_headline": ("observed", "market", "grouping", "sector"),
-    "global_map": ("observed",),
-    "update_issue": ("issue", "job"),
-}
 
 _TOOL_DEFAULT_SCOPES: dict[str, str] = {
     "read_research_lens": "public_research",
@@ -464,138 +391,7 @@ _TOOL_DEFAULT_SCOPES: dict[str, str] = {
     "market_sector": "market",
     "sector_headline": "market",
     "global_map": "market",
-    "enable_page_tools": "workspace",
 }
-
-_BROKER_TOTAL_REQUIRED_SCOPES = frozenset({"broker_total", "invest", "isa"})
-_LEGACY_RESEARCH_LENS_DESCRIPTION = "Omit to list available stored lenses, then choose one to read."
-
-
-def _page_tool_authorized(name: str, deps: AssistantDeps) -> bool:
-    if name in {"selected_exposure", "exposure_benchmark", "sector_headline", "update_issue"}:
-        return deps.allowed_scopes >= _BROKER_TOTAL_REQUIRED_SCOPES
-    if name in {"selected_daily", "selected_fx"}:
-        return bool(deps.allowed_scopes & _BROKER_TOTAL_REQUIRED_SCOPES)
-    if name == "selected_money":
-        return bool(deps.allowed_scopes)
-    return True
-
-
-CROSS_PAGE_TOOL = "enable_page_tools"
-MAX_INITIAL_PAGE_TOOLS = 19
-
-PAGE_TOOL_MENUS: dict[str, frozenset[str]] = {
-    "overview": frozenset(
-        {
-            "portfolio_overview",
-            "list_holdings",
-            "position_detail",
-            "lookthrough_exposure",
-            "period_performance",
-            "compare_benchmarks",
-            "recent_decisions",
-            "upcoming_events",
-            "news_and_events",
-            "data_freshness",
-        }
-    ),
-    "holdings": frozenset(
-        {
-            "portfolio_overview",
-            "list_holdings",
-            "position_detail",
-            "lookthrough_exposure",
-            "dated_exposure",
-            "holding_fx_split",
-            "recent_decisions",
-            "data_freshness",
-            "upcoming_events",
-        }
-    ),
-    "analytics": frozenset(
-        {
-            "portfolio_overview",
-            "period_performance",
-            "compare_benchmarks",
-            "daily_returns",
-            "holding_fx_split",
-            "list_holdings",
-            "recent_decisions",
-            "data_freshness",
-            "upcoming_events",
-        }
-    ),
-    "sectors": frozenset(
-        {
-            "portfolio_overview",
-            "lookthrough_exposure",
-            "compare_benchmarks",
-            "upcoming_events",
-            "news_and_events",
-            "data_freshness",
-        }
-    ),
-    "research": frozenset(
-        {
-            "read_research_lens",
-            "read_valuation_evidence",
-            "research_position",
-            "price_key_moments",
-            "research_earnings",
-            "research_headline",
-            "company_profile",
-            "news_and_events",
-            "upcoming_events",
-            "position_detail",
-            "data_freshness",
-        }
-    ),
-    "review": frozenset(
-        {
-            "recent_decisions",
-            "decision_timing_and_habits",
-            "review_patterns",
-            "position_detail",
-            "list_holdings",
-            "portfolio_overview",
-            "news_and_events",
-            "data_freshness",
-        }
-    ),
-    "health": frozenset(
-        {
-            "data_freshness",
-            "upcoming_events",
-            "portfolio_overview",
-            "list_holdings",
-            "news_and_events",
-        }
-    ),
-    "settings": frozenset(
-        {
-            "data_freshness",
-            "portfolio_overview",
-            "upcoming_events",
-        }
-    ),
-}
-
-
-def _nullable_property(prop: dict[str, Any], hint: str) -> dict[str, Any]:
-    updated = dict(prop)
-    if "anyOf" in updated:
-        variants = list(updated["anyOf"])
-        if not any(isinstance(v, dict) and v.get("type") == "null" for v in variants):
-            variants.append({"type": "null"})
-        updated["anyOf"] = variants
-    elif updated.get("type") != "null":
-        core = {k: v for k, v in updated.items() if k not in {"description", "title", "default"}}
-        rest = {k: v for k, v in updated.items() if k in {"description", "title"}}
-        updated = {**rest, "anyOf": [core, {"type": "null"}]}
-    updated["default"] = None
-    existing = str(updated.get("description") or "").strip()
-    updated["description"] = f"{existing} {hint}".strip() if existing else hint
-    return updated
 
 
 def _tool_args_model(tool: Any, name: str) -> type[BaseModel] | None:
@@ -625,7 +421,12 @@ def _tool_read_key(name: str | None, args: Any) -> ToolReadKey:
     if not isinstance(params, dict):
         return ToolReadKey(frozenset())
     if isinstance(args, dict) and "intent_view" in args:
-        params["view"] = args["intent_view"]
+        from .intent import _INTENTS
+
+        spec = _INTENTS.get(name) if name else None
+        selector = spec.selector if spec else "view"
+        if selector:
+            params[selector] = args["intent_view"]
     if name == "read_research_lens" and params.get("field"):
         params.pop("lens", None)
     return ToolReadKey(
@@ -641,8 +442,9 @@ def _record_argument_gap(ctx: RunContext[Any], args: Any, invalid_fields: set[st
     state = getattr(ctx.deps, "turn_state", None)
     if state is not None and ctx.tool_call_id is not None:
         key = state.tool_read_keys.get(ctx.tool_call_id) or _tool_read_key(ctx.tool_name, args)
-        state.tool_read_keys[ctx.tool_call_id] = ToolReadKey(
-            frozenset(pair for pair in key.arguments if pair[0] not in invalid_fields),
+        state.tool_read_keys[ctx.tool_call_id] = replace(
+            key,
+            arguments=frozenset(pair for pair in key.arguments if pair[0] not in invalid_fields),
             needs_correction=True,
         )
 
@@ -796,11 +598,7 @@ def _attach_bound_arguments(deps: AssistantDeps, name: str, tool_args: Any, resu
     bound = {}
     if getattr(deps, "role_bindings", None) is not None and name in deps.role_bindings:
         bound = deps.bound_evidence(name)
-    elif (
-        page_bindings
-        and name in page_bindings
-        and getattr(deps, "tool_profile", "tuned") != "legacy"
-    ):
+    elif page_bindings and name in page_bindings:
         bound = {
             key: _bound_string(val)
             for key, val in page_bindings[name].items()
@@ -850,105 +648,28 @@ def _fallback_error_envelope(
 
 class _AssistantToolset(FunctionToolset[AssistantDeps]):
     async def call_tool(self, name, tool_args, ctx, tool):
-        if ctx.deps.tool_profile == "intent":
-            from .intent import IntentTool
+        from .intent import IntentTool
 
-            if isinstance(tool, IntentTool):
-                return await RoleToolset(self).call_tool(name, tool_args, ctx, tool)
+        if isinstance(tool, IntentTool):
+            return await RoleToolset(self).call_tool(name, tool_args, ctx, tool)
         return await super().call_tool(name, tool_args, ctx, tool)
 
     async def get_tools(self, ctx: Context):
-        all_tools = await super().get_tools(ctx)
-        if ctx.deps.tool_profile == "intent":
-            from .intent import intent_tools
+        from .intent import intent_tools
 
-            return intent_tools(ctx, self, all_tools)
-        page_sources = ctx.deps.resolved_page_sources()
-        if (
-            ctx.deps.role_bindings is not None
-            or ctx.deps.page_hint is None
-            or ctx.deps.tool_profile == "legacy"
-            or ctx.deps.page_hint not in PAGE_TOOL_MENUS
-        ):
-            return {
-                name: replace(tool, args_validator=_BoundedValidator(tool.args_validator))
-                for name, tool in all_tools.items()
-                if name != CROSS_PAGE_TOOL
-                and (
-                    name not in PAGE_TOOLS
-                    or (page_sources and PAGE_TOOLS[name] == ctx.deps.page_hint)
-                )
-            }
-        unlocked = ctx.deps.turn_state.unlocked_pages
-        unlocked_target_pages = set(PAGE_TOOL_MENUS) if "all" in unlocked else set(unlocked)
-        active_pages = {ctx.deps.page_hint} | unlocked_target_pages
-
-        allowed = set(PAGE_TOOL_MENUS[ctx.deps.page_hint])
-        if "all" in unlocked:
-            for menu in PAGE_TOOL_MENUS.values():
-                allowed.update(menu)
-            for name in all_tools:
-                if name != CROSS_PAGE_TOOL and name not in PAGE_TOOLS:
-                    allowed.add(name)
-        else:
-            for page in unlocked:
-                allowed.update(PAGE_TOOL_MENUS.get(page, ()))
-        if page_sources is not None:
-            for name, owner_page in PAGE_TOOLS.items():
-                if (
-                    name in all_tools
-                    and owner_page in active_pages
-                    and _page_tool_authorized(name, ctx.deps)
-                ):
-                    allowed.add(name)
-
-        selected = {}
-        for name, tool in all_tools.items():
-            if name == CROSS_PAGE_TOOL or name not in allowed:
-                continue
-            required_ctx = (
-                (name, PAGE_TOOLS[name], _PAGE_TOOL_REQUIRED_CONTEXT[name])
-                if name in PAGE_TOOLS and PAGE_TOOLS[name] != ctx.deps.page_hint
-                else None
-            )
-            selected[name] = replace(
-                tool,
-                args_validator=_BoundedValidator(
-                    tool.args_validator, required_context=required_ctx
-                ),
-            )
-
-        can_have_page_sources = page_sources is not None or ctx.deps.bind_page_sources is not None
-        unlockable_names = {
-            name
-            for name in all_tools
-            if name != CROSS_PAGE_TOOL
-            and (
-                name not in PAGE_TOOLS
-                or (can_have_page_sources and _page_tool_authorized(name, ctx.deps))
-            )
-        }
-        remaining = unlockable_names - set(selected.keys())
-        if remaining and CROSS_PAGE_TOOL in all_tools:
-            fallback = all_tools[CROSS_PAGE_TOOL]
-            selected[CROSS_PAGE_TOOL] = replace(
-                fallback, args_validator=_BoundedValidator(fallback.args_validator)
-            )
-        return selected
+        return intent_tools(ctx, self, await super().get_tools(ctx))
 
 
 @dataclass
 class RoleToolset(WrapperToolset):
-    """Apply role or page selections after individual registries prepare their available tools."""
+    """Dispatch validated intent branches and mint facts from the resulting reads."""
 
     mint_facts: bool = False
 
     async def get_tools(self, ctx: Context):
         registered = await super().get_tools(ctx)
         bindings = getattr(ctx.deps, "role_bindings", None)
-        if getattr(ctx.deps, "tool_profile", "tuned") == "intent" and isinstance(
-            self.wrapped, _AssistantToolset
-        ):
+        if isinstance(self.wrapped, _AssistantToolset):
             return registered
         if bindings is not None:
             result = {}
@@ -978,101 +699,28 @@ class RoleToolset(WrapperToolset):
                     )
                 result[name] = replace(tool, tool_def=definition, args_validator=validator)
             return result
-        if getattr(ctx.deps, "tool_profile", "tuned") == "legacy":
-            if "read_research_lens" not in registered:
-                return registered
-            legacy_tools = dict(registered)
-            research_tool = legacy_tools["read_research_lens"]
-            definition = research_tool.tool_def
-            schema = definition.parameters_json_schema
-            properties = {k: v for k, v in schema.get("properties", {}).items() if k != "discover"}
-            if "lens" in properties and isinstance(properties["lens"], dict):
-                properties["lens"] = {
-                    **properties["lens"],
-                    "description": _LEGACY_RESEARCH_LENS_DESCRIPTION,
-                }
-            legacy_schema = {
-                **schema,
-                "properties": properties,
-                "required": [k for k in schema.get("required", []) if k != "discover"],
-            }
-            validator = research_tool.args_validator
-            validator = (
-                replace(validator, reject_keys=validator.reject_keys | frozenset({"discover"}))
-                if isinstance(validator, _BoundedValidator)
-                else _BoundedValidator(validator, reject_keys=frozenset({"discover"}))
-            )
-            legacy_tools["read_research_lens"] = replace(
-                research_tool,
-                tool_def=replace(definition, parameters_json_schema=legacy_schema),
-                args_validator=validator,
-            )
-            return legacy_tools
-        page_bindings = getattr(ctx.deps, "page_bindings", None)
-        if not page_bindings:
-            return registered
-        page_meta = getattr(ctx.deps, "page_binding_meta", None)
-        result = {}
-        for name, tool in registered.items():
-            defaults = {k: v for k, v in (page_bindings.get(name) or {}).items() if v is not None}
-            if not defaults:
-                result[name] = tool
-                continue
-            definition = tool.tool_def
-            schema = definition.parameters_json_schema
-            properties = dict(schema.get("properties", {}))
-            valid_defaults = {k: v for k, v in defaults.items() if k in properties}
-            if not valid_defaults:
-                result[name] = tool
-                continue
-            for key, value in valid_defaults.items():
-                hint = (
-                    "Bound from the displayed chart on this page; omit or pass null to use it."
-                    if key == "published_series_id"
-                    else f"Page default: {value}; omit or pass null to use the current page selection."
-                )
-                properties[key] = _nullable_property(properties[key], hint)
-            schema = {
-                **schema,
-                "properties": properties,
-                "required": [k for k in schema.get("required", []) if k not in valid_defaults],
-            }
-            definition = replace(definition, parameters_json_schema=schema)
-            model = _tool_args_model(tool, name)
-            validator = tool.args_validator
-            validator = (
-                replace(validator, page_defaults=valid_defaults, schema=model, page_meta=page_meta)
-                if isinstance(validator, _BoundedValidator)
-                else _BoundedValidator(
-                    validator,
-                    schema=model,
-                    page_defaults=valid_defaults,
-                    page_meta=page_meta,
-                )
-            )
-            result[name] = replace(tool, tool_def=definition, args_validator=validator)
-        return result
+        return registered
 
     async def call_tool(self, name, tool_args, ctx, tool):
-        receipt = {}
-        if getattr(ctx.deps, "tool_profile", "tuned") == "intent":
-            from .intent import IntentTool
+        from .intent import IntentTool
 
-            if isinstance(tool, IntentTool):
-                view = tool_args["intent_view"]
-                tool = tool.branches[view].tool
-                tool_args = {"args": tool_args["args"]}
-                operation = tool.tool_def.name
-                receipt = {
-                    "evidence_kind": operation,
-                    "tool": name,
-                    "view": "sector"
-                    if name == "read_market_board" and view == "headline"
-                    else view,
-                }
-                name = operation
-                observe = ctx.deps.turn_state.observe_tool_dispatch
-                if observe is not None and ctx.tool_call_id is not None:
+        receipt = {}
+        if isinstance(tool, IntentTool):
+            view = tool_args["intent_view"]
+            tool = tool.branches[view].tool
+            tool_args = {"args": tool_args["args"]}
+            operation = tool.tool_def.name
+            receipt = {
+                "evidence_kind": operation,
+                "tool": name,
+                "view": "sector" if name == "read_market_board" and view == "headline" else view,
+            }
+            name = operation
+            state = ctx.deps.turn_state
+            if ctx.tool_call_id is not None:
+                if key := state.tool_read_keys.get(ctx.tool_call_id):
+                    state.tool_read_keys[ctx.tool_call_id] = replace(key, operation=operation)
+                if observe := state.observe_tool_dispatch:
                     observe(ctx.tool_call_id, receipt, _mapped(_effective_tool_args(tool_args)))
         if not self.mint_facts or name not in FACT_EVIDENCE:
             result = await self._call_read(name, tool_args, ctx, tool)
@@ -1097,7 +745,7 @@ class RoleToolset(WrapperToolset):
         is_func = isinstance(tool, FunctionToolsetTool)
         try:
             with anyio.move_on_after(timeout) as scope:
-                if getattr(ctx.deps, "tool_profile", "tuned") == "intent" and name in {
+                if name in {
                     "market_sector",
                     "sector_headline",
                     "global_map",
@@ -1386,12 +1034,7 @@ class _Read:
                 issues=issue_list,
             )
             result = _attach_bound_arguments(self.deps, self.tool, self.args, result)
-            budget = MAX_RESULT_BYTES - (
-                INTENT_RECEIPT_BYTES
-                if getattr(self.deps, "tool_profile", "tuned") == "intent"
-                else 0
-            )
-            if _bytes(result) <= budget:
+            if _bytes(result) <= MAX_RESULT_BYTES - INTENT_RECEIPT_BYTES:
                 return result
             count -= 1
         raise RuntimeError("Assistant result metadata exceeded the fixed byte limit")
@@ -2357,100 +2000,6 @@ def _discover_research_lenses(
     return read.result("partial" if issues else "ok", data=data, keys=keys_used, issues=issues)
 
 
-def _read_research_lens_legacy(ctx: Context, read: _Read, args: ResearchArgs) -> Json:
-    if ctx.deps.listing_error:
-        return read.missing(ctx.deps.listing_error)
-    try:
-        pinned = ctx.deps.selected_listing(args.ticker)
-    except (ArtifactIntegrityError, SnapshotIntegrityError):
-        return read.integrity("artifact_integrity_error")
-    if pinned.venue().conflict:
-        return read.missing("listing_calendar_unavailable")
-    ticker = pinned.symbol
-    clocks = _stored_clocks(read, ticker)
-    needed = (
-        _LENS_FIELDS[args.lens].keys()
-        if args.lens
-        else dict.fromkeys(key for fields in _LENS_FIELDS.values() for key in fields)
-    )
-    stored = {}
-    for key in needed:
-        raw = read.read(key)
-        row, _ = pinned.event_row(pinned.feed_row(partial(_ticker_row, raw)))
-        if row:
-            stored[key] = row
-    if not stored:
-        return read.missing("ticker_lens_not_published")
-    if args.lens is None:
-        if args.cursor:
-            raise _arg_retry("Choose a lens before supplying a cursor.", invalid=["cursor"])
-        return read.result(
-            data={
-                "ticker": ticker,
-                "available_lenses": [
-                    lens
-                    for lens, fields in _LENS_FIELDS.items()
-                    if any(
-                        key in stored and _lens_has_published_fields(stored[key], allowed)
-                        for key, allowed in fields.items()
-                    )
-                ],
-            },
-            keys=stored,
-        )
-    rows: list[Json] = []
-    keys = []
-    issues = []
-    for key, fields in _LENS_FIELDS[args.lens].items():
-        if key not in stored:
-            continue
-        dataset = _dataset_name(key)
-        clock = _mapped(clocks.get(dataset))
-        if clock.get("state") in {"missing", "failed", "unsupported", "not_applicable"}:
-            issues.append("dataset_not_available")
-            if clock.get("state") == "failed":
-                read.failed_sources.append(dataset)
-            continue
-        if args.field == "earningsEvents":
-            events = _rows(_mapped(stored[key].get("analyst")).get("earningsEvents"))
-            return read.page(
-                [{k: event.get(k) for k in ("id", "date", "status")} for event in events],
-                args,
-                {"ticker": args.ticker},
-                keys=[key],
-                issues=issues,
-            )
-        dataset_rows = [
-            part
-            for field in fields
-            if (value := stored[key].get(field)) not in (None, {}, [])
-            for part in _field_parts(dataset, "/" + field, value)
-        ]
-        if not dataset_rows:
-            continue
-        keys.append(key)
-        if clock.get("state") == "stale":
-            issues.append("retained_research_row")
-        as_of = _iso(clock.get("asOf") or clock.get("lastSuccessfulAt") or clock.get("fetchedAt"))
-        if as_of:
-            for part in dataset_rows:
-                part["as_of"] = as_of
-        rows.extend(dataset_rows)
-    if not rows:
-        return read.missing("lens_fields_not_published", keys=stored)
-    if clocks:
-        keys.append(COVERAGE)
-    if args.lens in {"valuation", "ledger"}:
-        issues.append("stored_public_subset_only")
-    return read.page(
-        rows,
-        args,
-        {"ticker": ticker, "lens": args.lens},
-        keys=keys,
-        issues=issues,
-    )
-
-
 def read_research_lens(ctx: Context, args: ResearchArgs) -> Json:
     """List stored research lenses for an exact ticker, or page fields of one lens.
     Fields are stored public evidence as of publication; paths are JSON pointers.
@@ -2460,8 +2009,6 @@ def read_research_lens(ctx: Context, args: ResearchArgs) -> Json:
     if args.field == "earningsEvents":
         args = args.model_copy(update={"lens": "analyst", "discover": False})
     read = _Read(ctx.deps, "read_research_lens", args, "public_research")
-    if ctx.deps.tool_profile == "legacy":
-        return _read_research_lens_legacy(ctx, read, args)
     effective_lens = None if args.discover else args.lens
     if ctx.deps.listing_error:
         return read.missing(ctx.deps.listing_error)
@@ -2583,7 +2130,7 @@ def read_valuation_evidence(ctx: Context, args: ValuationArgs) -> Json:
     if ctx.deps.listing_error:
         return read.missing(ctx.deps.listing_error)
     try:
-        light = ctx.deps.tool_profile != "legacy" and has_ticker_slice(manifest, args.ticker)
+        light = has_ticker_slice(manifest, args.ticker)
         pinned = (
             ctx.deps.selected_listing(args.ticker, light=light) if ctx.deps.pin_listing else None
         )
@@ -2600,9 +2147,7 @@ def read_valuation_evidence(ctx: Context, args: ValuationArgs) -> Json:
         permitted_fields=frozenset(Metric),
     )
     try:
-        frozen = freeze_valuation_evidence(
-            binding, snapshots=read.deps.store, use_slices=ctx.deps.tool_profile != "legacy"
-        )
+        frozen = freeze_valuation_evidence(binding, snapshots=read.deps.store, use_slices=True)
     except EvidenceScopeError:
         raise _arg_retry(
             "The ticker and listing must match the same exact stored quote.",
@@ -2879,48 +2424,6 @@ def recent_decisions(ctx: Context, args: DecisionsArgs) -> Json:
     )
 
 
-def enable_page_tools(ctx: Context, args: CrossPageArgs) -> Json:
-    """Unlock read-only tools for another workspace page when a question crosses pages."""
-    read = _Read(ctx.deps, CROSS_PAGE_TOOL, args, "workspace")
-    ctx.deps.turn_state.unlocked_pages.add(args.page)
-    target_pages = set(PAGE_TOOL_MENUS) if args.page == "all" else {args.page}
-    needs_page_sources = bool(target_pages & set(PAGE_TOOLS.values()))
-    sources = (
-        ctx.deps.ensure_page_sources() if needs_page_sources else ctx.deps.resolved_page_sources()
-    )
-
-    unlocked_set = (
-        {tool for tools_set in PAGE_TOOL_MENUS.values() for tool in tools_set}
-        if args.page == "all"
-        else set(PAGE_TOOL_MENUS.get(args.page, ()))
-    )
-    unlocked_page_tools: list[str] = []
-    unavailable_page_tools: list[str] = []
-    for tool_name, owner_page in sorted(PAGE_TOOLS.items()):
-        if owner_page not in target_pages or not _page_tool_authorized(tool_name, ctx.deps):
-            continue
-        if sources is not None:
-            unlocked_set.add(tool_name)
-            unlocked_page_tools.append(tool_name)
-        else:
-            unavailable_page_tools.append(tool_name)
-
-    missing_context = {
-        tool_name: list(_PAGE_TOOL_REQUIRED_CONTEXT[tool_name])
-        for tool_name in unlocked_page_tools
-        if PAGE_TOOLS[tool_name] != ctx.deps.page_hint
-    }
-    payload: Json = {
-        "unlocked_page": args.page,
-        "unlocked_tools": sorted(unlocked_set),
-    }
-    if missing_context:
-        payload["missing_selection_context"] = missing_context
-    if unavailable_page_tools:
-        payload["unavailable_page_tools"] = unavailable_page_tools
-    return read.result("ok", payload)
-
-
 def _async_tool(function: Callable[..., Any]) -> Callable[..., Any]:
     async def run(ctx: Context, args: Any) -> Any:
         return await anyio.to_thread.run_sync(
@@ -2987,7 +2490,6 @@ def build_assistant_toolset() -> FunctionToolset[AssistantDeps]:
         (global_map, 5),
         (exposure_benchmark, 5),
         (update_issue, 5),
-        (enable_page_tools, 4),
     ):
         toolset.add_function(_async_tool(function), takes_ctx=True, timeout=timeout, strict=True)
     return toolset

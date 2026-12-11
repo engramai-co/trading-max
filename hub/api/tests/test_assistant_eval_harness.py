@@ -117,7 +117,7 @@ class _StreamingUsageFakeModel(Model):
                 model_request_parameters=model_request_parameters,
                 _model_name=self.model_name,
                 _text=None,
-                _tool_call=("portfolio_overview", '{"scope":"invest"}', "tc_1"),
+                _tool_call=("read_portfolio", '{"view":"overview","scope":"invest"}', "tc_1"),
                 _fixed_usage=RequestUsage(input_tokens=120, output_tokens=30),
                 _omit_usage=self._omit_usage,
             )

@@ -962,10 +962,8 @@ def test_current_scheduled_publication_reserves_space_for_a_ratings_only_lens(tm
     assert json.loads(response.text)["type"] == "result"
 
 
-@pytest.mark.parametrize("tool_name", ["upcoming_events", "news_and_events"])
-def test_calendar_window_validator_reports_start_end_and_fixed_rule_for_both_tools(
-    tmp_path, tool_name
-):
+@pytest.mark.parametrize("mode", ["calendar", "timeline"])
+def test_calendar_window_validator_reports_start_end_and_fixed_rule_for_both_tools(tmp_path, mode):
     import asyncio
     import json
 
@@ -998,8 +996,13 @@ def test_calendar_window_validator_reports_start_end_and_fixed_rule_for_both_too
             return ModelResponse(
                 parts=[
                     ToolCallPart(
-                        tool_name,
-                        {"scope": "invest", "start": "2023-01-01", "end": "2026-01-01"},
+                        "read_events",
+                        {
+                            "mode": mode,
+                            "scope": "invest",
+                            "start": "2023-01-01",
+                            "end": "2026-01-01",
+                        },
                         tool_call_id="call_cal_bounds",
                     )
                 ]

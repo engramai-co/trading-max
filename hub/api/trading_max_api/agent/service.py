@@ -31,7 +31,7 @@ from pydantic_ai import (
     RunContext,
 )
 from pydantic_ai._conversation_marks import mark_stored, stored_boundary
-from pydantic_ai.capabilities import AbstractCapability, Hooks
+from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.conversation import Conversation
 from pydantic_ai.conversation_store import ConversationEntry
 from pydantic_ai.exceptions import (
@@ -81,10 +81,10 @@ from ..llm_routing import AssistantTier, ChatRoute
 from ..models import AssistantReasoning
 from ..sector_models import SectorMarketCode
 from .cache import TurnSnapshotCache
-from .deps import ALL_ACCOUNT_SCOPES, AccountScope, ToolBindings, ToolProfile, ToolReadKey
+from .deps import ALL_ACCOUNT_SCOPES, AccountScope, ToolBindings, ToolReadKey
 from .facts import FactTable, SentenceVerification, split_sentences, verify_sentence
 from .insights import CalendarDay
-from .manuals import hide_manual_history, manual_capabilities
+from .manuals import manual_capabilities
 from .research_tools import SeriesId
 from .roles import PageRole, ReadingEvidence, RoleContext
 from .runtime import (
@@ -98,7 +98,7 @@ from .runtime import (
     run_context,
 )
 from .store import SqliteConversationStore
-from .tools import CROSS_PAGE_TOOL, Lens, Listing, PageRange, Ticker
+from .tools import Lens, Listing, PageRange, Ticker
 
 LOGGER = logging.getLogger("trading_max.assistant")
 SDK_VERSION = 7
@@ -134,6 +134,7 @@ _TOOL_GAP_LABELS = {
     "news_and_events": ("news and events", "新闻和事件"),
     "upcoming_events": ("upcoming events", "未来事件"),
     "read_research_lens": ("research data", "研究数据"),
+    "read_security_research": ("research data", "研究数据"),
 }
 _FIELD_GAP_LABELS = {
     "total_value_gbp": ("account value", "账户总值"),
@@ -143,7 +144,6 @@ _FIELD_GAP_LABELS = {
 }
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _CAPABILITY_DELTAS = (InstructionDeltaPart, CapabilityLoadDeltaPart)
-_HIDE_MANUAL_HISTORY = Hooks(before_model_request=hide_manual_history)
 
 
 class MaxAIBlockData(BaseModel):
@@ -348,10 +348,7 @@ class _TurnCommitter:
         }
 
     def record_tool_result(self, part: Any) -> None:
-        if isinstance(part, ToolReturnPart) and part.tool_name not in {
-            CROSS_PAGE_TOOL,
-            "load_capability",
-        }:
+        if isinstance(part, ToolReturnPart) and part.tool_name != "load_capability":
             self._track_tool_gap(part)
         self._pending_returns.append(part)
         if self._pending_calls:
@@ -460,7 +457,10 @@ class _TurnCommitter:
     def _gap_notice(self, *, after_answer: bool) -> SentenceVerification:
         language = int(self._locale == "zh")
         gaps = [
-            *(_TOOL_GAP_LABELS.get(tool) for tool, _ in self._tool_gaps),
+            *(
+                _TOOL_GAP_LABELS.get((gap.operation if gap else None) or tool)
+                for tool, gap in self._tool_gaps
+            ),
             *(_FIELD_GAP_LABELS.get(key[1]) if key else None for key in self._rejected),
         ]
         labels = {label[language] for label in gaps if label is not None}
@@ -1133,9 +1133,7 @@ _TICKER_TOOLS = (
 )
 
 
-def _page_context_bindings(
-    context: ChatContext, *, intent: bool = False
-) -> tuple[ToolBindings, dict[str, Any]]:
+def _page_context_bindings(context: ChatContext) -> tuple[ToolBindings, dict[str, Any]]:
     bindings: ToolBindings = {}
 
     def bind(tool: str, **values: str | int | bool | None) -> None:
@@ -1143,13 +1141,12 @@ def _page_context_bindings(
         if cleaned:
             bindings.setdefault(tool, {}).update(cleaned)
 
-    if intent:
-        bind("data_freshness", ticker=context.ticker)
-        if context.market != "global":
-            bind("global_map", market=context.market)
-        if context.market in (*get_args(SectorMarketCode), "global"):
-            for tool in ("market_sector", "sector_headline"):
-                bind(tool, market=context.market)
+    bind("data_freshness", ticker=context.ticker)
+    if context.market != "global":
+        bind("global_map", market=context.market)
+    if context.market in (*get_args(SectorMarketCode), "global"):
+        for tool in ("market_sector", "sector_headline"):
+            bind(tool, market=context.market)
     if context.scope:
         for tool in _SCOPED_TOOLS:
             bind(tool, scope=context.scope)
@@ -1266,7 +1263,6 @@ class AssistantService:
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     check_ready: Callable[[], Awaitable[dict[str, Any]]] | None = None
     bind_background_model: Callable[[], Awaitable[BoundModel]] | None = None
-    tool_profile: ToolProfile | None = None
     on_verified_block: Callable[[str, str], None] | None = None
     _active: dict[str, float] = field(default_factory=dict, init=False, repr=False)
 
@@ -1353,29 +1349,12 @@ class AssistantService:
                     ) from None
                 zone = _timezone(context.timezone)
                 deps = self.deps_for_run(context.page, zone.key)
-                effective_profile = self.tool_profile or getattr(deps, "tool_profile", "tuned")
-                if hasattr(deps, "tool_profile") and deps.tool_profile != effective_profile:
-                    raw_store = (
-                        deps.store.unwrap()
-                        if isinstance(deps.store, TurnSnapshotCache)
-                        else deps.store
-                    )
-                    deps = replace(
-                        deps,
-                        tool_profile=effective_profile,
-                        store=TurnSnapshotCache(
-                            raw_store,
-                            manifest=deps.manifest,
-                            enabled=effective_profile != "legacy",
-                        ),
-                    )
-                elif hasattr(deps, "store") and not isinstance(deps.store, TurnSnapshotCache):
+                if hasattr(deps, "store") and not isinstance(deps.store, TurnSnapshotCache):
                     deps = replace(
                         deps,
                         store=TurnSnapshotCache(
                             deps.store,
                             manifest=getattr(deps, "manifest", None),
-                            enabled=effective_profile != "legacy",
                         ),
                     )
                 if context.snapshot_id:
@@ -1399,13 +1378,8 @@ class AssistantService:
                     if role.id == "diagnosis" and not context.snapshot_id:
                         deps = replace(deps, manifest=None)
                     deps = role.bind(deps, selected)
-                if (
-                    effective_profile == "intent"
-                    or (effective_profile == "tuned" and not context._reading)
-                ) and hasattr(deps, "page_bindings"):
-                    page_bindings, page_meta = _page_context_bindings(
-                        context, intent=effective_profile == "intent"
-                    )
+                if hasattr(deps, "page_bindings"):
+                    page_bindings, page_meta = _page_context_bindings(context)
                     if page_bindings:
                         deps = replace(
                             deps, page_bindings=page_bindings, page_binding_meta=page_meta
@@ -1446,25 +1420,17 @@ class AssistantService:
                     turn_state.retry_feedback = committer.retry_feedback
                 await model.__aenter__()
                 entered = True
-                intent = effective_profile == "intent"
                 context_summary = run_context(
                     now=self.clock(),
-                    include_guidance=not intent,
                     timezone=zone,
                     page=context.page,
                     scope=context.scope,
                     period=context.range,
                     ticker=context.ticker,
-                    listing=None if effective_profile == "legacy" else context.listing,
+                    listing=context.listing,
                     lens=context.lens,
                     benchmark=context.benchmark,
-                    window=(
-                        (context.start, context.end)
-                        if context.start
-                        and context.end
-                        and (effective_profile != "legacy" or context.page == "analytics")
-                        else None
-                    ),
+                    window=(context.start, context.end) if context.start and context.end else None,
                     index_id=context.index_id,
                     market=context.market,
                     horizon=context.horizon,
@@ -1472,33 +1438,19 @@ class AssistantService:
                     observation=context.observation.describe() if context.observation else None,
                 )
                 allowed_scopes = getattr(deps, "allowed_scopes", ALL_ACCOUNT_SCOPES)
-                if intent and allowed_scopes != ALL_ACCOUNT_SCOPES:
+                if allowed_scopes != ALL_ACCOUNT_SCOPES:
                     scopes = ", ".join(sorted(allowed_scopes)) or "none"
                     context_summary += (
                         f"\nAccount scopes authorized for this turn: {scopes}. "
                         "Aggregates require access to every included account."
                     )
-                if not intent and context.observation and context.observation.kind == "decision":
-                    context_summary += (
-                        "\nWhen the question is about this trade, use the exact account, ticker, "
-                        "decision_date, side, and ordinal with decision_timing_and_habits."
-                    )
                 if context.role:
-                    context_summary += (
-                        f"\nThe user opened the {context.role} reading card."
-                        if intent
-                        else f"\nThe user opened this from the {context.role} reading card; "
-                        "use its scoped tools only when the question is about this card."
-                    )
-                capabilities = bound.capabilities
-                if intent:
-                    capabilities = (
-                        *capabilities,
-                        *manual_capabilities(),
-                        _IntentTurn(committer, "Verified turn context\n" + context_summary),
-                    )
-                else:
-                    capabilities = (*capabilities, _HIDE_MANUAL_HISTORY)
+                    context_summary += f"\nThe user opened the {context.role} reading card."
+                capabilities = (
+                    *bound.capabilities,
+                    *manual_capabilities(),
+                    _IntentTurn(committer, "Verified turn context\n" + context_summary),
+                )
                 response = await _Adapter.dispatch_request(
                     request,
                     agent=self.agent,
@@ -1508,15 +1460,11 @@ class AssistantService:
                     deadline=deadline,
                     committer=committer,
                     model=model,
-                    model_settings=(
-                        {**bound.settings, "framing_announcement": "always"}
-                        if intent
-                        else bound.settings
-                    ),
+                    model_settings={**bound.settings, "framing_announcement": "always"},
                     cancellation_token=bound.cancellation_token,
-                    capabilities=capabilities or None,
+                    capabilities=capabilities,
                     deps=deps,
-                    instructions=INTENT_TOOL_INSTRUCTIONS if intent else context_summary,
+                    instructions=INTENT_TOOL_INSTRUCTIONS,
                     usage_limits=limits,
                     timeout=max(0.0, deadline - time.monotonic()),
                     conversation_store=self.store,

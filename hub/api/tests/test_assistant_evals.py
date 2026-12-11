@@ -16,6 +16,7 @@ from trading_max_api.llm_routing import LLMRouteError
 
 from tools import evaluate_assistant as runner
 from tools.assistant_eval_cases import SCENARIOS, Scenario, Tool, fixture_store
+from tools.assistant_eval_chat import ToolCallSpec, _recorded_intent_call
 from tools.assistant_eval_checks import (
     DETERMINISTIC,
     CaseExpectations,
@@ -75,7 +76,10 @@ def _script(
     calls: tuple[Tool, ...] | None = None,
     verify: Callable | None = None,
 ) -> FunctionModel:
-    expected_calls = scenario.tools if calls is None else calls
+    expected_calls = [
+        _recorded_intent_call(ToolCallSpec(call.name, call.args))
+        for call in (scenario.tools if calls is None else calls)
+    ]
     template = _ANSWERS[scenario.name] if answer is None else answer
 
     async def stream(messages, info):

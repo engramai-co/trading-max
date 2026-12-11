@@ -203,7 +203,7 @@ def _make_budgeted_handler(
             )
 
         messages = request.json_body.get("messages") or []
-        last = messages[-1]
+        last = next(m for m in reversed(messages) if m.get("role") not in {"system", "developer"})
         if last.get("role") == "tool":
             counter[0] += 1
             text = f"核对结论：{verbose_cn} Verified turn output."
@@ -236,7 +236,7 @@ def _make_budgeted_handler(
         counter[0] += 1
         call_seq = counter[0]
         if (
-            "read_research_lens"
+            "read_security_research"
             in {
                 item["function"]["name"]
                 for item in (request.json_body.get("tools") or [])
@@ -247,8 +247,8 @@ def _make_budgeted_handler(
             return StubToolCallsStream(
                 calls=(
                     StubToolCall(
-                        "read_research_lens",
-                        {"ticker": "TEST", "lens": "fundamentals"},
+                        "read_security_research",
+                        {"ticker": "TEST", "section": "fundamentals"},
                         tool_call_id=f"call_32_{call_seq}",
                     ),
                 )
@@ -265,13 +265,13 @@ def _make_budgeted_handler(
         return StubToolCallsStream(
             calls=(
                 StubToolCall(
-                    "portfolio_overview",
-                    {"scope": scope},
+                    "read_portfolio",
+                    {"scope": scope, "view": "overview"},
                     tool_call_id=f"call_32_{call_seq}_a",
                 ),
                 StubToolCall(
-                    "list_holdings",
-                    {"scope": scope},
+                    "read_portfolio",
+                    {"scope": scope, "view": "holdings"},
                     tool_call_id=f"call_32_{call_seq}_b",
                 ),
             )
@@ -383,8 +383,8 @@ def test_layer2_32_turns_mx27a_only_hits_400_while_compaction_completes_all_and_
             assert "Evidence citations" in summary
             assert "scope=invest" in summary
             assert "scope=isa" in summary
-            assert "tool=read_research_lens" in summary
-            assert "tool=portfolio_overview" in summary
+            assert "tool=read_security_research" in summary
+            assert "tool=read_portfolio" in summary
             assert "核对结论：" not in summary
             cited_snapshots = {snap for snap in snapshots if f"snapshot={snap}" in summary}
             assert len(cited_snapshots) >= 2
@@ -518,13 +518,13 @@ def test_layer2_unknown_window_completes_dual_symbol_32nd_turn_and_maps_provider
             StubToolCallsStream(
                 calls=(
                     StubToolCall(
-                        "read_research_lens",
-                        {"ticker": "TEST", "lens": "fundamentals"},
+                        "read_security_research",
+                        {"ticker": "TEST", "section": "fundamentals"},
                         tool_call_id="call_dual_test",
                     ),
                     StubToolCall(
-                        "read_research_lens",
-                        {"ticker": "FICT", "lens": "fundamentals"},
+                        "read_security_research",
+                        {"ticker": "FICT", "section": "fundamentals"},
                         tool_call_id="call_dual_fict",
                     ),
                 )

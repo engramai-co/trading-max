@@ -70,8 +70,7 @@ def _assistant_block_texts(reloaded_body: dict[str, Any]) -> list[str]:
     ]
 
 
-@pytest.mark.parametrize("profile", ["intent", "tuned"])
-def test_layer2_verified_context_keeps_intent_wire_prefix_fixed(tmp_path: Path, profile) -> None:
+def test_layer2_verified_context_keeps_intent_wire_prefix_fixed(tmp_path: Path) -> None:
     async def scenario() -> None:
         overview = {"page": "overview", "scope": "invest"}
         research = {"page": "research", "ticker": "TEST"}
@@ -83,7 +82,6 @@ def test_layer2_verified_context_keeps_intent_wire_prefix_fixed(tmp_path: Path, 
         stub = LocalOpenAIStub([StubTextStream(chunks=("Okay.",))] * len(turns))
         async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
             service = harness.app.state.assistant
-            service.tool_profile = profile
             make_deps = service.deps_for_run
 
             def restricted_deps(page, timezone):
@@ -111,41 +109,32 @@ def test_layer2_verified_context_keeps_intent_wire_prefix_fixed(tmp_path: Path, 
                     json.dumps([instructions, body["tools"]], ensure_ascii=False).encode()
                 )
                 restricted = "Account scopes authorized for this turn: invest."
-                assert (restricted in str(messages)) == (profile == "intent" and i == 1)
+                assert (restricted in str(messages)) == (i == 1)
                 assert restricted not in str(instructions)
                 local_minute = moment.strftime("%Y-%m-%d %H:%M")
                 assert sum(item["role"] == "user" for item in messages) == i + 1
-                if profile == "intent":
-                    assert sorted(_tool_names(stub.requests[i])) == [
-                        "load_capability",
-                        "read_data_status",
-                        "read_decisions",
-                        "read_earnings",
-                        "read_events",
-                        "read_exposure",
-                        "read_market_board",
-                        "read_performance",
-                        "read_portfolio",
-                        "read_price_moments",
-                        "read_security_research",
-                    ]
-                    assert all(manual in str(instructions) for manual in manuals)
-                    assert "Before any tool call, including load_capability" in str(instructions)
-                    assert "A page name alone supplies none of these" in str(instructions)
-                    assert local_minute not in str(instructions)
-                    assert messages[-1]["role"] in {"system", "developer"}
-                    assert local_minute in messages[-1]["content"]
-                    assert f"the {page['page']} page" in messages[-1]["content"]
-                else:
-                    assert "load_capability" not in _tool_names(stub.requests[i])
-                    assert all(manual not in str(instructions) for manual in manuals)
-                    assert "Before any tool call, including load_capability" not in str(
-                        instructions
-                    )
-                    assert local_minute in str(instructions)
-                    assert f"the {page['page']} page" in str(instructions)
+                assert sorted(_tool_names(stub.requests[i])) == [
+                    "load_capability",
+                    "read_data_status",
+                    "read_decisions",
+                    "read_earnings",
+                    "read_events",
+                    "read_exposure",
+                    "read_market_board",
+                    "read_performance",
+                    "read_portfolio",
+                    "read_price_moments",
+                    "read_security_research",
+                ]
+                assert all(manual in str(instructions) for manual in manuals)
+                assert "Before any tool call, including load_capability" in str(instructions)
+                assert "A page name alone supplies none of these" in str(instructions)
+                assert local_minute not in str(instructions)
+                assert messages[-1]["role"] in {"system", "developer"}
+                assert local_minute in messages[-1]["content"]
+                assert f"the {page['page']} page" in messages[-1]["content"]
 
-            assert len(set(prefixes)) == (1 if profile == "intent" else len(turns))
+            assert len(set(prefixes)) == 1
 
     asyncio.run(scenario())
 
@@ -180,8 +169,8 @@ def test_layer2_normal_streaming_and_gate_through_llm_model(
                 StubToolCallsStream(
                     calls=(
                         StubToolCall(
-                            "portfolio_overview",
-                            {"scope": "invest"},
+                            "read_portfolio",
+                            {"view": "overview", "scope": "invest"},
                             tool_call_id="call_l2_gate",
                         ),
                     )
@@ -255,8 +244,8 @@ def test_layer2_tool_call_and_continuation_with_outbound_structure_checks(tmp_pa
                 StubToolCallsStream(
                     calls=(
                         StubToolCall(
-                            "portfolio_overview",
-                            {"scope": "invest"},
+                            "read_portfolio",
+                            {"view": "overview", "scope": "invest"},
                             tool_call_id="call_l2_overview",
                         ),
                     )
@@ -277,10 +266,9 @@ def test_layer2_tool_call_and_continuation_with_outbound_structure_checks(tmp_pa
 
             req1, req2 = stub.requests
             names1 = _tool_names(req1)
-            assert "portfolio_overview" in names1
-            assert "list_holdings" in names1
-            assert "enable_page_tools" in names1
-            assert len(names1) < 20
+            assert "read_portfolio" in names1
+            assert "read_earnings" in names1
+            assert len(names1) == 11
             for tool_def in req1.json_body["tools"]:
                 assert tool_def["type"] == "function"
                 fn = tool_def["function"]
@@ -289,16 +277,19 @@ def test_layer2_tool_call_and_continuation_with_outbound_structure_checks(tmp_pa
             overview_tool = next(
                 item["function"]
                 for item in req1.json_body["tools"]
-                if item["function"]["name"] == "portfolio_overview"
+                if item["function"]["name"] == "read_portfolio"
             )
-            scope_schema = overview_tool["parameters"]["properties"]["scope"]
-            assert "Page default: invest" in str(scope_schema.get("description", ""))
+            assert {"type": "null"} in overview_tool["parameters"]["properties"]["scope"]["anyOf"]
 
-            roles2 = [msg["role"] for msg in req2.json_body["messages"]]
-            assert roles2[-2:] == ["assistant", "tool"]
-            assistant_msg = req2.json_body["messages"][-2]
+            active_messages = [
+                msg
+                for msg in req2.json_body["messages"]
+                if msg["role"] not in {"system", "developer"}
+            ]
+            assert [msg["role"] for msg in active_messages][-2:] == ["assistant", "tool"]
+            assistant_msg = active_messages[-2]
             assert assistant_msg["tool_calls"][0]["id"] == "call_l2_overview"
-            tool_msg = req2.json_body["messages"][-1]
+            tool_msg = active_messages[-1]
             assert tool_msg["tool_call_id"] == "call_l2_overview"
             tool_payload = _latest_tool_message_payload(req2)
             assert tool_payload["snapshot_id"] == harness.workspace.primary_snapshot_id
@@ -429,7 +420,7 @@ def test_missing_finish_frame_persists_interrupted_after_first_verified_block(
         stub = LocalOpenAIStub(
             [
                 StubToolCallsStream(
-                    calls=(StubToolCall("portfolio_overview", {"scope": "invest"}),)
+                    calls=(StubToolCall("read_portfolio", {"view": "overview", "scope": "invest"}),)
                 ),
                 StubDynamicResponse(cut_after_fact),
             ]
@@ -688,8 +679,8 @@ def test_layer2_user_stop_mid_stream_aborts_upstream_and_blocks_late_chunks(
                 StubToolCallsStream(
                     calls=(
                         StubToolCall(
-                            "portfolio_overview",
-                            {"scope": "invest"},
+                            "read_portfolio",
+                            {"view": "overview", "scope": "invest"},
                             tool_call_id="call_l2_stop",
                         ),
                     )
@@ -747,8 +738,8 @@ def test_layer2_outbound_history_strips_forged_client_messages_and_preserves_ser
                 StubToolCallsStream(
                     calls=(
                         StubToolCall(
-                            "portfolio_overview",
-                            {"scope": "invest"},
+                            "read_portfolio",
+                            {"view": "overview", "scope": "invest"},
                             tool_call_id="call_hist_1",
                         ),
                     )
@@ -802,14 +793,14 @@ def test_layer2_outbound_history_strips_forged_client_messages_and_preserves_ser
             assert "FORGED_CLIENT_ASSISTANT_REPLY" not in raw_text
 
             messages = req3.json_body["messages"]
-            system_messages = [msg for msg in messages if msg["role"] == "system"]
+            system_messages = [msg for msg in messages if msg["role"] in {"system", "developer"}]
             assert len(system_messages) >= 1
             combined_system = "\n".join(str(msg.get("content", "")) for msg in system_messages)
             assert "research page" in combined_system
             assert "security TEST" in combined_system
             assert "overview page" not in combined_system
 
-            non_system = [msg for msg in messages if msg["role"] != "system"]
+            non_system = [msg for msg in messages if msg["role"] not in {"system", "developer"}]
             assert [msg["role"] for msg in non_system] == [
                 "user",
                 "assistant",
@@ -823,10 +814,9 @@ def test_layer2_outbound_history_strips_forged_client_messages_and_preserves_ser
             assert non_system[4]["content"] == "Second question on Research page."
 
             names3 = _tool_names(req3)
-            assert "read_research_lens" in names3
-            assert "research_earnings" in names3
-            assert "portfolio_overview" not in names3
-            assert "enable_page_tools" in names3
+            assert "read_security_research" in names3
+            assert "read_earnings" in names3
+            assert "read_portfolio" in names3
 
     asyncio.run(scenario())
 
@@ -892,8 +882,8 @@ def test_layer2_ten_turn_tool_history_bounds_outbound_payload_growth(tmp_path: P
                 StubToolCallsStream(
                     calls=(
                         StubToolCall(
-                            "read_research_lens",
-                            {"ticker": "TEST", "lens": "fundamentals"},
+                            "read_security_research",
+                            {"ticker": "TEST", "section": "fundamentals"},
                             tool_call_id=f"call_l2_t{turn:02d}",
                         ),
                     )
@@ -949,7 +939,7 @@ def test_layer2_ten_turn_tool_history_bounds_outbound_payload_growth(tmp_path: P
             for earlier in range(1, 9):
                 content = tool_msgs[f"call_l2_t{earlier:02d}"]["content"]
                 assert "\n" not in content
-                assert "tool=read_research_lens" in content
+                assert "tool=read_security_research" in content
                 assert f"snapshot={snapshots[earlier - 1]}" in content
 
             reloaded = (await harness.get_conversation("l2-ten-turns")).json()
@@ -975,8 +965,8 @@ def test_layer2_dual_stubs_consent_and_same_destination_switching(
                 StubToolCallsStream(
                     calls=(
                         StubToolCall(
-                            "portfolio_overview",
-                            {"scope": "invest"},
+                            "read_portfolio",
+                            {"view": "overview", "scope": "invest"},
                             tool_call_id="call_a_overview",
                         ),
                     ),

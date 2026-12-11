@@ -77,7 +77,8 @@ from pydantic_evals.evaluators import EvaluationReason, Evaluator, EvaluatorCont
 from pydantic_evals.reporting import EvaluationReport
 from trading_max.infrastructure import SqliteDatabase
 from trading_max_api.agent.cache import turn_cache
-from trading_max_api.agent.deps import ALL_ACCOUNT_SCOPES, AccountScope, ToolProfile
+from trading_max_api.agent.deps import ALL_ACCOUNT_SCOPES, AccountScope
+from trading_max_api.agent.intent import _INTENTS, SELECTED_CARD
 from trading_max_api.agent.manuals import MANUAL_IDS
 from trading_max_api.agent.roles import role_registry
 from trading_max_api.agent.runtime import (
@@ -443,7 +444,6 @@ class ChatTurnResult:
     published_newer_snapshot: bool = False
     newer_snapshot_id: str | None = None
     pinned_snapshot_requested: str | None = None
-    tool_profile: ToolProfile = "tuned"
     initial_exposed_tool_count: int = 0
     initial_tool_schema_bytes: int = 0
     physical_store_reads: int = 0
@@ -1787,6 +1787,37 @@ class _ObservingModel(WrapperModel):
                 await cm.__aexit__(*exc_info)
 
 
+def _recorded_intent_call(call: ToolCallSpec) -> ToolCallSpec:
+    """Project recorded operation names from older offline fixtures onto the intent surface."""
+    args = dict(call.args)
+    if call.name == "read_research_lens":
+        if args.pop("field", None) == "earningsEvents":
+            args.pop("lens", None)
+            args.pop("discover", None)
+            return ToolCallSpec("read_earnings", {**args, "include_history": True})
+        lens = args.pop("lens", None)
+        if args.pop("discover", False):
+            lens = "coverage"
+        return ToolCallSpec("read_security_research", {**args, "section": lens})
+    if call.name in {"selected_money", "selected_daily", "selected_fx", "selected_exposure"}:
+        return ToolCallSpec(SELECTED_CARD, {**args, "view": call.name})
+    for name, spec in _INTENTS.items():
+        for view, branch in spec.branches.items():
+            if branch.operation != call.name:
+                continue
+            if call.name == "data_freshness" and view != args.get("domain"):
+                continue
+            for key, value in branch.fixed.items():
+                if args.get(key) == value:
+                    args.pop(key)
+            if spec.selector is not None:
+                args[spec.selector] = "sector" if view == "headline" and spec.flag else view
+            if spec.flag and view in {"benchmark", "headline"}:
+                args[spec.flag] = True
+            return ToolCallSpec(name, args)
+    return call
+
+
 def scripted_model_from_transcript(
     transcript: OfflineTranscript,
     workspace: EvalWorkspace,
@@ -1794,14 +1825,15 @@ def scripted_model_from_transcript(
     call_id_prefix: str = "eval",
 ) -> FunctionModel:
     """Build a deterministic zero-cost FunctionModel from an `OfflineTranscript`."""
-    resolved_calls = [
-        ToolCallSpec(spec.name, _resolve_placeholders(spec.args, workspace))
-        for spec in transcript.calls
-    ]
-    resolved_fallback = [
-        ToolCallSpec(spec.name, _resolve_placeholders(spec.args, workspace))
-        for spec in transcript.on_retry_calls
-    ]
+
+    def resolve(calls: tuple[ToolCallSpec, ...]) -> list[ToolCallSpec]:
+        return [
+            ToolCallSpec(spec.name, _resolve_placeholders(spec.args, workspace))
+            for spec in map(_recorded_intent_call, calls)
+        ]
+
+    resolved_calls = resolve(transcript.calls)
+    resolved_fallback = resolve(transcript.on_retry_calls)
 
     def _build_delta(
         specs: Sequence[ToolCallSpec], info: AgentInfo, step: str
@@ -1968,7 +2000,6 @@ def run_chat_case(
     sse_mutator: Callable[[list[dict[str, Any]], bool], tuple[list[dict[str, Any]], bool]]
     | None = None,
     allow_blind: bool = False,
-    tool_profile: ToolProfile = "tuned",
 ) -> ChatTurnResult:
     """Execute one independent attempt through FastAPI SSE, bindings, SQLite & TS verifier.
 
@@ -2023,7 +2054,6 @@ def run_chat_case(
                     page,
                     tz,
                     allowed_scopes=case_input.allowed_scopes,
-                    tool_profile=tool_profile,
                 )
                 turn_deps.append(built)
                 return built
@@ -2034,7 +2064,6 @@ def run_chat_case(
                 bind_model=bind_model,
                 deps_for_run=deps_for_run,
                 clock=lambda: STALE_NOW,
-                tool_profile=tool_profile,
             )
             app = FastAPI()
             app.state.settings = type("EvalSettings", (), {"api_token": None})()
@@ -2237,7 +2266,6 @@ def run_chat_case(
                     published_newer_snapshot=published_newer,
                     newer_snapshot_id=newer_snapshot_id,
                     pinned_snapshot_requested=pinned_requested,
-                    tool_profile=tool_profile,
                     initial_exposed_tool_count=len(trace.get("initial_exposed_tools", ())),
                     initial_tool_schema_bytes=int(trace.get("initial_tool_schema_bytes", 0)),
                     physical_store_reads=cache_stats.physical_reads if cache_stats else 0,
@@ -5027,7 +5055,6 @@ async def evaluate_bench_dataset(
     frontend_override_dir: Path | None = None,
     sse_mutator: Callable[[list[dict[str, Any]], bool], tuple[list[dict[str, Any]], bool]]
     | None = None,
-    tool_profile: ToolProfile = "tuned",
 ) -> tuple[BenchEvalReport, dict[str, Any]]:
     """Run MaxAI-Bench via `pydantic_evals.Dataset.evaluate(..., repeat=repeat)`.
 
@@ -5153,7 +5180,6 @@ async def evaluate_bench_dataset(
                         expected_sidebar_format=expected_sidebar_format,
                         sse_mutator=sse_mutator,
                         allow_blind=allow_blind,
-                        tool_profile=tool_profile,
                     )
             return run_chat_case(
                 case_input,
@@ -5167,7 +5193,6 @@ async def evaluate_bench_dataset(
                 expected_sidebar_format=expected_sidebar_format,
                 sse_mutator=sse_mutator,
                 allow_blind=allow_blind,
-                tool_profile=tool_profile,
             )
 
         report = await dataset.evaluate(
@@ -5229,7 +5254,6 @@ async def evaluate_bench_dataset(
         total_wall_ms=total_wall_ms,
         started_at=started_at,
         finished_at=finished_at,
-        tool_profile=tool_profile,
     )
     return report, summary
 
@@ -5290,7 +5314,6 @@ def summarize_bench_report(
     total_wall_ms: float = 0.0,
     started_at: str | None = None,
     finished_at: str | None = None,
-    tool_profile: ToolProfile = "tuned",
 ) -> dict[str, Any]:
     """Build full MaxAI-Bench report preserving every planned `(case_id, attempt_index)`."""
     evaluator_names = [type(ev).__name__ for ev in BENCH_EVALUATORS]
@@ -5442,7 +5465,6 @@ def summarize_bench_report(
             "checklist": [r.model_dump(mode="json") for r in checklist_results],
             "tool_calls": [c.name for c in turn.calls],
             "tool_efficiency": tool_efficiency,
-            "tool_profile": turn.tool_profile,
             "initial_exposed_tool_count": turn.initial_exposed_tool_count,
             "initial_tool_schema_bytes": turn.initial_tool_schema_bytes,
             "physical_store_reads": turn.physical_store_reads,
@@ -5574,7 +5596,6 @@ def summarize_bench_report(
     physical_reads = [int(row.get("physical_store_reads", 0)) for row in ordered_attempts]
     cache_hits = [int(row.get("turn_cache_hits", 0)) for row in ordered_attempts]
     menu_and_read_metrics = {
-        "tool_profile": tool_profile,
         "mean_initial_exposed_tools": round(sum(exposed_counts) / len(exposed_counts), 2)
         if exposed_counts
         else 0.0,
@@ -5590,7 +5611,6 @@ def summarize_bench_report(
     }
     summary: dict[str, Any] = {
         "manifest": manifest,
-        "tool_profile": tool_profile,
         "menu_and_read_metrics": menu_and_read_metrics,
         "total_wall_ms": total_wall_ms,
         "blind_cases_executed": sum(1 for it in planned_items if it.case_input.split == "blind"),

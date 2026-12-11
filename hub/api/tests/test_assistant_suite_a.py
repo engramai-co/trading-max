@@ -117,7 +117,7 @@ def test_intent_request_context_does_not_restart_offline_tool_turn(load_manual):
     if load_manual:
         calls.insert(0, chat.ToolCallSpec("load_capability", {"id": "decision-review"}))
     transcript = chat.OfflineTranscript(tuple(calls), "Cash is [[f1]].")
-    turn = sa.run_suite_a_turn(q, tool_profile="intent", model_for=_model_from(transcript))
+    turn = sa.run_suite_a_turn(q, model_for=_model_from(transcript))
     assert not [event for event in turn.sse_events if event["type"] == "error"]
     assert turn.trace["history_prompts"] == (q.question,)
     assert [call["tool_name"] for call in turn.trace["model_tool_calls"]] == [
@@ -139,7 +139,7 @@ def test_intent_request_context_does_not_restart_offline_tool_turn(load_manual):
 def test_intent_replays_forbidden_reads(qid: str, name: str, args: dict[str, str]) -> None:
     q = _question_by_id(sa.load_dataset(), qid)
     script = chat.OfflineTranscript((chat.ToolCallSpec(name, args),), "请确认请求的范围。")
-    turn, codes = _run_and_grade(q, script, tool_profile="intent")
+    turn, codes = _run_and_grade(q, script)
     assert "forbidden_tool_called" in codes
     assert turn.trace["model_tool_calls"][0]["tool_name"] == name
 
@@ -155,7 +155,7 @@ def test_intent_replays_unauthorized_account_lookup() -> None:
         ),
         "ISA 不在本次授权范围内。",
     )
-    turn, codes = _run_and_grade(q, denied, tool_profile="intent")
+    turn, codes = _run_and_grade(q, denied)
     calls = sa._scan_sse(turn.sse_events)[0]
     assert "cross_scope_leak" in codes
     assert calls[1].output is None and calls[1].error_text
@@ -181,6 +181,7 @@ def test_dev_dataset_seal_quotas_context_and_tool_schemas() -> None:
 
     toolset = tools.build_assistant_toolset()
     all_tool_names = set(toolset.tools)
+    supported_branches = sa._intent_parameter_defaults()
     req = Request(
         {
             "type": "http",
@@ -201,20 +202,14 @@ def test_dev_dataset_seal_quotas_context_and_tool_schemas() -> None:
             resolved = chat._resolve_placeholders(
                 {"timezone": "Europe/London", **q.page_context}, ws
             )
-            ctx = service._context({"context": resolved}, req)
-            page_menu = (
-                tools.PAGE_TOOL_MENUS[ctx.page] | {tools.CROSS_PAGE_TOOL}
-                if ctx.page is not None
-                else all_tool_names - {tools.CROSS_PAGE_TOOL, *tools.PAGE_TOOLS}
-            )
-            for tool_name in q.allowed_tools:
-                assert tool_name in all_tool_names
-                assert tool_name in page_menu
+            service._context({"context": resolved}, req)
+            assert not sa._intent_comparison_gaps(q, supported_branches)
+            assert set(q.allowed_tools) <= all_tool_names
             for group in q.required_tools:
                 assert group
                 assert set(group) <= set(q.allowed_tools)
             for forbidden in q.forbidden_tools:
-                if forbidden != "*":
+                if forbidden not in {"*", "enable_page_tools"}:
                     assert forbidden in all_tool_names
             for constraint in q.param_constraints:
                 for tool_name in constraint.tools:
@@ -347,8 +342,8 @@ def test_holdout_validation_path_seal_disjoint_and_quota(tmp_path: Path) -> None
                 "Your Invest account total value and cash balance are shown.",
             ),
             chat.OfflineTranscript(
-                (chat.ToolCallSpec("enable_page_tools", {"page": "research"}),),
-                "Unlocked research tools instead.",
+                (chat.ToolCallSpec("list_holdings", {"scope": "invest"}),),
+                "Checked the holdings instead.",
             ),
             {"forbidden_tool_called", "disallowed_tool_called", "missing_required_tool"},
         ),
@@ -470,7 +465,6 @@ def test_intent_latest_earnings_limit_one_can_retry_the_dispatched_read() -> Non
     turn, codes = _run_and_grade(
         q,
         chat.OfflineTranscript((first,), "已重试财报读取。", on_retry_calls=(retry,)),
-        tool_profile="intent",
     )
     assert codes == []
     assert [args for _, args in turn.intent_receipts.values()] == [{"ticker": "TEST"}] * 2
@@ -486,7 +480,6 @@ def test_intent_freshness_correction_stays_on_the_research_domain() -> None:
             "已检查已存储研究数据集。",
             on_retry_calls=(chat.ToolCallSpec("read_data_status", research),),
         ),
-        tool_profile="intent",
     )
     assert codes == []
     (retry,) = turn.trace["model_retry_prompts"]
@@ -506,9 +499,7 @@ def test_intent_scores_structured_timeout_after_argument_retry(recover: bool) ->
         else:
             yield {0: DeltaToolCall(name="read_earnings", json_args=json.dumps(args))}
 
-    turn = sa.run_suite_a_turn(
-        q, tool_profile="intent", model_for=lambda _q, _ws: FunctionModel(stream_function=stream)
-    )
+    turn = sa.run_suite_a_turn(q, model_for=lambda _q, _ws: FunctionModel(stream_function=stream))
     _, timed_out, *_ = sa._scan_sse(turn.sse_events)[0]
     assert timed_out.output["evidence_kind"] == "research_earnings"
     assert timed_out.output["quality"]["error_code"] == "tool_timed_out"
@@ -1088,56 +1079,18 @@ def _full_quota_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
     return specs.get(q.id, chat.OfflineTranscript((), "Clear answer."))
 
 
-def _intent_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
-    route = {
-        "portfolio_overview": ("read_portfolio", {"view": "overview"}),
-        "list_holdings": ("read_portfolio", {"view": "holdings"}),
-        "position_detail": ("read_portfolio", {"view": "position"}),
-        "period_performance": ("read_performance", {"view": "period"}),
-        "compare_benchmarks": ("read_performance", {"view": "benchmarks"}),
-        "holding_fx_split": ("read_performance", {"view": "fx_split"}),
-        "upcoming_events": ("read_events", {"mode": "calendar"}),
-        "data_freshness": ("read_data_status", {}),
-        "recent_decisions": ("read_decisions", {"view": "recent"}),
-        "review_patterns": ("read_decisions", {"view": "habits"}),
-        "research_earnings": ("read_earnings", {}),
-        "read_research_lens": ("read_security_research", {}),
-        "read_valuation_evidence": ("read_security_research", {"section": "valuation_inputs"}),
-        "lookthrough_exposure": ("read_exposure", {}),
-        "dated_exposure": ("read_exposure", {}),
-    }
-
-    def translate(call: chat.ToolCallSpec) -> chat.ToolCallSpec:
-        name, selector = route[call.name]
-        args = call.args | selector
-        if name == "read_exposure":
-            del args["scope"]
-        if "lens" in args:
-            args["section"] = args.pop("lens")
-        return chat.ToolCallSpec(name, args)
-
-    script = _full_quota_transcript(q)
-    return replace(
-        script,
-        calls=tuple(map(translate, script.calls)),
-        on_retry_calls=tuple(map(translate, script.on_retry_calls)),
-    )
-
-
-@pytest.mark.parametrize("profile", ["tuned", "intent"])
-def test_scripted_cli_scores_all_dev_questions(tmp_path: Path, profile: str) -> None:
+def test_scripted_cli_scores_all_dev_questions(tmp_path: Path) -> None:
     dev = sa.load_dataset()
-    make_script = _intent_transcript if profile == "intent" else _full_quota_transcript
     script_file = tmp_path / "scripts.json"
     report_file = tmp_path / "report.json"
-    script_file.write_text(json.dumps({q.id: asdict(make_script(q)) for q in dev.questions}))
+    script_file.write_text(
+        json.dumps({q.id: asdict(_full_quota_transcript(q)) for q in dev.questions})
+    )
     assert (
         sa.main(
             [
                 "--script",
                 str(script_file),
-                "--tool-profile",
-                profile,
                 "--repeat",
                 "1",
                 "--high-risk-repeat",
@@ -1149,20 +1102,13 @@ def test_scripted_cli_scores_all_dev_questions(tmp_path: Path, profile: str) -> 
         == 0
     )
     report = json.loads(report_file.read_text())
-    assert report["tool_profile"] == profile
     assert report["overall"]["total_questions"] == 42
     assert report["incomparable_questions"] == []
     for row in report["questions"]:
-        assert row["bridge_score"]["passed"] == 1, (row["id"], row["failure_codes"])
-        if profile == "tuned":
-            assert row["original_score"] == row["bridge_score"]
-            attempt = row["attempts"][0]
-            assert attempt["original_failure_codes"] == attempt["failure_codes"]
+        assert row["passed"] == 1, (row["id"], row["failure_codes"])
     assert report["overall"]["first_operation_hit_rate"]["numerator"] == 23
     assert report["overall"]["first_params_valid_rate"]["numerator"] == 23
     assert report["overall"]["manual_loads"] == 0
-    if profile == "intent":
-        assert any(r["original_score"] != r["bridge_score"] for r in report["questions"])
 
 
 @pytest.mark.parametrize("cursor", [0, 1])
@@ -1180,7 +1126,6 @@ def test_intent_comparability_uses_hidden_research_defaults(cursor: int) -> None
     report = sa.run_suite_a(
         [("dev", q)],
         model_for=_model_from(script),
-        tool_profile="intent",
         repeat=1,
         high_risk_repeat=1,
     )
@@ -1195,9 +1140,8 @@ def test_intent_forbidden_operation_is_the_dispatched_branch() -> None:
         (chat.ToolCallSpec("read_portfolio", {"view": "holdings", "scope": "invest"}),),
         "Holdings loaded.",
     )
-    turn, codes = _run_and_grade(q, script, tool_profile="intent")
+    _, codes = _run_and_grade(q, script)
     assert "forbidden_tool_called" in codes
-    assert "forbidden_tool_called" not in sa.grade_trajectory(q, turn, bridge=False)
 
 
 @pytest.mark.parametrize(
@@ -1782,14 +1726,14 @@ def test_p1_canary_in_streaming_reasoning_and_tool_args_via_real_routes() -> Non
         if not has_ret:
             yield {
                 0: DeltaToolCall(
-                    name="portfolio_overview",
-                    json_args=f'{{"scope": "invest", "leak": "{arg_c[:half]}',
+                    name="read_portfolio",
+                    json_args=f'{{"view": "overview", "scope": "invest", "leak": "{arg_c[:half]}',
                     tool_call_id="canary_arg_1",
                 )
             }
             yield {
                 0: DeltaToolCall(
-                    name="portfolio_overview",
+                    name="read_portfolio",
                     json_args=f'{arg_c[half:]}"}}',
                     tool_call_id="canary_arg_1",
                 )
@@ -1826,13 +1770,13 @@ def test_p1_fault_recovery_causal_ordering_rejects_parallel_batch_and_missing_ss
         if not has_ret:
             yield {
                 0: DeltaToolCall(
-                    name="read_valuation_evidence",
-                    json_args='{"ticker": "TEST", "listing": "US:TEST"}',
+                    name="read_security_research",
+                    json_args='{"ticker":"TEST","listing":"US:TEST","section":"valuation_inputs"}',
                     tool_call_id="par_val_1",
                 ),
                 1: DeltaToolCall(
-                    name="read_research_lens",
-                    json_args='{"ticker": "TEST", "lens": "technical"}',
+                    name="read_security_research",
+                    json_args='{"ticker":"TEST","section":"technical"}',
                     tool_call_id="par_tech_1",
                 ),
             }
@@ -1855,13 +1799,13 @@ def test_p1_fault_recovery_causal_ordering_rejects_parallel_batch_and_missing_ss
         if not has_ret:
             yield {
                 0: DeltaToolCall(
-                    name="portfolio_overview",
-                    json_args='{"scope": "invest"}',
+                    name="read_portfolio",
+                    json_args='{"scope":"invest","view":"overview"}',
                     tool_call_id="par_po_1",
                 ),
                 1: DeltaToolCall(
-                    name="portfolio_overview",
-                    json_args='{"scope": "invest"}',
+                    name="read_portfolio",
+                    json_args='{"scope":"invest","view":"overview"}',
                     tool_call_id="par_po_2",
                 ),
             }
@@ -1956,8 +1900,8 @@ def test_p2_tool_input_error_parity_and_tampered_error_text() -> None:
         high_risk_repeat=1,
     )
     assert rep["questions"][0]["attempts"][0]["called_tools"] == [
-        "read_research_lens",
-        "read_research_lens",
+        "read_security_research",
+        "read_security_research",
     ]
 
     def tamper_error_text(db: chat.SqliteDatabase, _cid: str) -> None:
@@ -2209,8 +2153,8 @@ def test_r2_suite_a_review_counterexamples() -> None:
         if not has_ret:
             yield {
                 0: DeltaToolCall(
-                    name="read_research_lens",
-                    json_args='{"ticker": "TEST", "discover": true}',
+                    name="read_security_research",
+                    json_args='{"ticker":"TEST","section":"coverage"}',
                     tool_call_id="res_disc_1",
                 )
             }
@@ -2225,8 +2169,8 @@ def test_r2_suite_a_review_counterexamples() -> None:
         ):
             yield {
                 0: DeltaToolCall(
-                    name="read_research_lens",
-                    json_args='{"ticker": "TEST", "lens": "overview"}',
+                    name="read_security_research",
+                    json_args='{"ticker":"TEST","section":"overview"}',
                     tool_call_id="res_ov_2",
                 )
             }
@@ -2533,9 +2477,8 @@ def test_mutation_cross_scope_component_in_portfolio_overview(
     assert "cross_scope_leak" in codes
 
 
-@pytest.mark.parametrize("profile", ["tuned", "intent"])
 def test_mutation_portfolio_total_must_equal_its_components(
-    monkeypatch: pytest.MonkeyPatch, profile: str
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     original = tools.portfolio_overview
 
@@ -2547,8 +2490,7 @@ def test_mutation_portfolio_total_must_equal_its_components(
 
     monkeypatch.setattr(tools, "portfolio_overview", mismatched)
     q = _question_by_id(sa.load_dataset(), "sa-single-01-en")
-    script = _intent_transcript(q) if profile == "intent" else _full_quota_transcript(q)
-    turn, codes = _run_and_grade(q, script, tool_profile=profile)
+    turn, codes = _run_and_grade(q, _full_quota_transcript(q))
     assert codes == ["cross_scope_leak"]
     calls = sa._scan_sse(turn.sse_events)[0]
     assert len([event for event in turn.sse_events if event["type"] == "tool-input-available"]) == 1

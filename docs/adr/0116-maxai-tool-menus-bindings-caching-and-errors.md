@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+[Superseded by ADR-0130](0130-maxai-intent-tool-surface.md)
 
 ## Context
 

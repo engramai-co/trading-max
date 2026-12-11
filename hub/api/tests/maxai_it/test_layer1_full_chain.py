@@ -169,8 +169,8 @@ def test_layer1_single_real_tool_call_and_continuation(tmp_path: Path) -> None:
             )
 
         script = tool_then_answer(
-            "portfolio_overview",
-            {"scope": "invest"},
+            "read_portfolio",
+            {"view": "overview", "scope": "invest"},
             build_answer,
             tool_call_id="call_overview_1",
         )
@@ -201,7 +201,7 @@ def test_layer1_single_real_tool_call_and_continuation(tmp_path: Path) -> None:
             assert len(inputs) == 1
             assert len(outputs) == 1
             assert inputs[0]["toolCallId"] == "call_overview_1"
-            assert inputs[0]["toolName"] == "portfolio_overview"
+            assert inputs[0]["toolName"] == "read_portfolio"
             assert outputs[0]["toolCallId"] == "call_overview_1"
             assert outputs[0]["output"] == payload
 
@@ -232,7 +232,7 @@ def test_layer1_single_real_tool_call_and_continuation(tmp_path: Path) -> None:
 def test_layer1_parallel_two_real_tools_and_turn_cache_reuse(tmp_path: Path) -> None:
     async def scenario() -> None:
         def build_answer(returns: list[Any]) -> tuple[str, ...]:
-            by_name = {part.tool_name: part.content for part in returns}
+            by_name = {part.content["evidence_kind"]: part.content for part in returns}
             overview = by_name["portfolio_overview"]
             holdings = by_name["list_holdings"]
             assert overview["status"] == "partial"
@@ -243,9 +243,15 @@ def test_layer1_parallel_two_real_tools_and_turn_cache_reuse(tmp_path: Path) -> 
 
         script = parallel_tools_then_answer(
             [
-                ToolCallSpec("portfolio_overview", {"scope": "invest"}, tool_call_id="call_par_1"),
                 ToolCallSpec(
-                    "list_holdings", {"scope": "invest", "limit": 5}, tool_call_id="call_par_2"
+                    "read_portfolio",
+                    {"scope": "invest", "view": "overview"},
+                    tool_call_id="call_par_1",
+                ),
+                ToolCallSpec(
+                    "read_portfolio",
+                    {"scope": "invest", "limit": 5, "view": "holdings"},
+                    tool_call_id="call_par_2",
                 ),
             ],
             build_answer,
@@ -265,8 +271,8 @@ def test_layer1_parallel_two_real_tools_and_turn_cache_reuse(tmp_path: Path) -> 
             outputs = {item["toolCallId"]: item for item in turn.tool_outputs()}
             assert set(inputs) == {"call_par_1", "call_par_2"}
             assert set(outputs) == {"call_par_1", "call_par_2"}
-            assert inputs["call_par_1"]["toolName"] == "portfolio_overview"
-            assert inputs["call_par_2"]["toolName"] == "list_holdings"
+            assert inputs["call_par_1"]["toolName"] == "read_portfolio"
+            assert inputs["call_par_2"]["toolName"] == "read_portfolio"
             assert outputs["call_par_1"]["output"]["status"] == "partial"
             assert outputs["call_par_2"]["output"]["status"] in {"ok", "partial"}
             assert outputs["call_par_2"]["output"]["data"]["items"][0]["ticker"] == "TEST"
@@ -286,26 +292,26 @@ def test_layer1_parallel_two_real_tools_and_turn_cache_reuse(tmp_path: Path) -> 
     [
         ({"ticker": "TEST"}, "answered"),
         ({"ticker": "OTHER"}, "partial"),
-        ({"ticker": "TEST", "lens": "fundamentals"}, "partial"),
+        ({"ticker": "TEST", "section": "fundamentals", "limit": 0}, "partial"),
     ],
 )
 def test_layer1_tool_error_retries_with_fixed_arguments(
-    tmp_path: Path, bad_target: dict[str, str], expected_outcome: str
+    tmp_path: Path, bad_target: dict[str, Any], expected_outcome: str
 ) -> None:
     async def scenario() -> None:
         script = retry_after_tool_error(
             bad_call=ToolCallSpec(
-                "read_research_lens",
-                {**bad_target, "discover": True, "cursor": 1},
+                "read_security_research",
+                {"cursor": 1, "section": "coverage", **bad_target},
                 tool_call_id="call_discovery_with_cursor",
             ),
             fixed_call=ToolCallSpec(
-                "read_research_lens",
-                {"ticker": "TEST", "lens": "analyst"},
+                "read_security_research",
+                {"ticker": "TEST", "section": "analyst"},
                 tool_call_id="call_selected_lens",
             ),
             answer=("Analyst view confirmed.",),
-            expected_error_substring="Choose a lens before supplying a cursor.",
+            expected_error_substring="tool_invalid_arguments",
         )
         async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
             turn = await harness.chat(
@@ -317,10 +323,12 @@ def test_layer1_tool_error_retries_with_fixed_arguments(
             assert turn.done_at_end is True
             assert turn.errors() == []
             assert len(script.calls) == 3
-            assert [item["toolCallId"] for item in turn.tool_inputs()] == [
-                "call_discovery_with_cursor",
-                "call_selected_lens",
-            ]
+            assert [item["toolCallId"] for item in turn.tool_inputs()] == ["call_selected_lens"]
+            assert any(
+                item.get("type") == "tool-input-error"
+                and item.get("toolCallId") == "call_discovery_with_cursor"
+                for item in turn.events
+            )
             outputs = {item["toolCallId"]: item["output"] for item in turn.tool_outputs()}
             assert outputs["call_selected_lens"]["status"] == "ok"
             assert outputs["call_selected_lens"]["data"]["lens"] == "analyst"
@@ -342,13 +350,13 @@ def test_layer1_invalid_schema_argument_triggers_retry_and_recovers(tmp_path: Pa
     async def scenario() -> None:
         script = retry_after_tool_error(
             bad_call=ToolCallSpec(
-                "portfolio_overview",
-                {"scope": "invalid_scope"},
+                "read_portfolio",
+                {"scope": "invalid_scope", "view": "overview"},
                 tool_call_id="call_bad_schema",
             ),
             fixed_call=ToolCallSpec(
-                "portfolio_overview",
-                {"scope": "invest"},
+                "read_portfolio",
+                {"scope": "invest", "view": "overview"},
                 tool_call_id="call_good_schema",
             ),
             answer=lambda returns: (
@@ -491,7 +499,7 @@ def test_layer1_ten_turn_history_trims_earlier_tools_and_preserves_sqlite(tmp_pa
                     messages: list[Any], _info: Any, expected: str = expected_canary
                 ) -> Any:
                     returns = latest_tool_returns(messages)
-                    by_name = {part.tool_name: part.content for part in returns}
+                    by_name = {part.content["evidence_kind"]: part.content for part in returns}
                     assert expected in json.dumps(by_name["read_research_lens"])
                     assert by_name["position_detail"]["scope"] == "invest"
                     yield "Turn three verified overview and research."
@@ -500,13 +508,13 @@ def test_layer1_ten_turn_history_trims_earlier_tools_and_preserves_sqlite(tmp_pa
                     ToolCallsStep(
                         calls=(
                             ToolCallSpec(
-                                "position_detail",
-                                {"scope": "invest", "ticker": "TEST"},
+                                "read_portfolio",
+                                {"scope": "invest", "ticker": "TEST", "view": "position"},
                                 tool_call_id="call_l1_t03_pos",
                             ),
                             ToolCallSpec(
-                                "read_research_lens",
-                                {"ticker": "TEST", "lens": "fundamentals"},
+                                "read_security_research",
+                                {"ticker": "TEST", "section": "fundamentals"},
                                 tool_call_id="call_l1_t03",
                             ),
                         )
@@ -524,8 +532,8 @@ def test_layer1_ten_turn_history_trims_earlier_tools_and_preserves_sqlite(tmp_pa
 
             script.enqueue(
                 *tool_then_answer_steps(
-                    "read_research_lens",
-                    {"ticker": "TEST", "lens": "fundamentals"},
+                    "read_security_research",
+                    {"ticker": "TEST", "section": "fundamentals"},
                     build_reply,
                     tool_call_id=f"call_l1_t{turn:02d}",
                 )
@@ -567,9 +575,9 @@ def test_layer1_ten_turn_history_trims_earlier_tools_and_preserves_sqlite(tmp_pa
                 part = returns_by_id[f"call_l1_t{earlier:02d}"]
                 assert isinstance(part.content, str)
                 assert "\n" not in part.content
-                assert "tool=read_research_lens" in part.content
+                assert "tool=read_security_research" in part.content
                 assert "ticker=TEST" in part.content
-                assert "lens=fundamentals" in part.content
+                assert "section=fundamentals" in part.content
                 assert "status=ok" in part.content
                 assert f"snapshot={snapshots[earlier - 1]}" in part.content
                 assert "call this tool again" in part.content
@@ -578,7 +586,7 @@ def test_layer1_ten_turn_history_trims_earlier_tools_and_preserves_sqlite(tmp_pa
             pos_part = returns_by_id["call_l1_t03_pos"]
             assert isinstance(pos_part.content, str)
             assert "\n" not in pos_part.content
-            assert "tool=position_detail" in pos_part.content
+            assert "tool=read_portfolio" in pos_part.content
             assert "scope=invest" in pos_part.content
             assert "ticker=TEST" in pos_part.content
             assert f"snapshot={snapshots[2]}" in pos_part.content
@@ -595,6 +603,7 @@ def test_layer1_ten_turn_history_trims_earlier_tools_and_preserves_sqlite(tmp_pa
                 if isinstance(msg, ModelRequest)
                 for part in msg.parts
                 if isinstance(part, UserPromptPart)
+                and not str(part.content).startswith("<system>Verified turn context")
             ]
             assert outbound_prompts == [
                 f"User question {t} on snapshot {snapshots[t - 1]}" for t in range(1, 11)
@@ -667,7 +676,13 @@ def test_mx2_reversed_calendar_window_recovers_in_same_turn_preserving_call_id(
 
     async def scenario() -> None:
         observed_retry: list[RetryPromptPart] = []
-        query = {"scope": "invest", "start": "2026-02-03", "end": "2026-02-06", "kinds": ["macro"]}
+        query = {
+            "mode": "calendar",
+            "scope": "invest",
+            "start": "2026-02-03",
+            "end": "2026-02-06",
+            "kinds": ["macro"],
+        }
 
         async def handle_retry(messages: list[Any], _info: Any):
             retries = latest_retry_prompts(messages)
@@ -680,7 +695,7 @@ def test_mx2_reversed_calendar_window_recovers_in_same_turn_preserving_call_id(
             assert payload["invalid"] == ["start", "end"]
             yield {
                 0: DeltaToolCall(
-                    name="upcoming_events",
+                    name="read_events",
                     json_args=json.dumps(query),
                     tool_call_id="call_calendar_window",
                 )
@@ -698,7 +713,7 @@ def test_mx2_reversed_calendar_window_recovers_in_same_turn_preserving_call_id(
                 ToolCallsStep(
                     [
                         ToolCallSpec(
-                            "upcoming_events",
+                            "read_events",
                             {**query, "end": "2026-02-02"},
                             tool_call_id="call_calendar_window",
                         )
@@ -761,9 +776,14 @@ def test_mx2_persistent_timeout_keeps_parallel_batch_facts_in_same_turn(
             batch_state["retry_payload"] = json.loads(str(retries[0].content))
             yield {
                 0: DeltaToolCall(
-                    name="upcoming_events",
+                    name="read_events",
                     json_args=json.dumps(
-                        {"scope": "invest", "start": "2026-02-01", "end": "2026-02-10"}
+                        {
+                            "mode": "calendar",
+                            "scope": "invest",
+                            "start": "2026-02-01",
+                            "end": "2026-02-10",
+                        }
                     ),
                     tool_call_id="call_slow_cal",
                 )
@@ -789,13 +809,18 @@ def test_mx2_persistent_timeout_keeps_parallel_batch_facts_in_same_turn(
                 ToolCallsStep(
                     [
                         ToolCallSpec(
-                            "portfolio_overview",
-                            {"scope": "invest"},
+                            "read_portfolio",
+                            {"scope": "invest", "view": "overview"},
                             tool_call_id="call_fast_overview",
                         ),
                         ToolCallSpec(
-                            "upcoming_events",
-                            {"scope": "invest", "start": "2026-02-01", "end": "2026-02-10"},
+                            "read_events",
+                            {
+                                "scope": "invest",
+                                "start": "2026-02-01",
+                                "end": "2026-02-10",
+                                "mode": "calendar",
+                            },
                             tool_call_id="call_slow_cal",
                         ),
                     ]
@@ -847,8 +872,8 @@ def test_mx2_complete_json_syntax_error_fails_to_tool_failed_and_keeps_batch_fac
             state["retry_payload"] = json.loads(str(retries[0].content))
             yield {
                 0: DeltaToolCall(
-                    name="upcoming_events",
-                    json_args='{"scope":"invest",}',
+                    name="read_events",
+                    json_args='{"mode": "calendar","scope":"invest",}',
                     tool_call_id="call_bad_json",
                 )
             }
@@ -865,13 +890,13 @@ def test_mx2_complete_json_syntax_error_fails_to_tool_failed_and_keeps_batch_fac
                 ToolCallsStep(
                     (
                         ToolCallSpec(
-                            "portfolio_overview",
-                            {"scope": "invest"},
+                            "read_portfolio",
+                            {"scope": "invest", "view": "overview"},
                             tool_call_id="call_ok_overview",
                         ),
                         ToolCallSpec(
-                            "upcoming_events",
-                            '{"scope":"invest",}',
+                            "read_events",
+                            '{"mode": "calendar","scope":"invest",}',
                             tool_call_id="call_bad_json",
                         ),
                     )
@@ -902,16 +927,11 @@ def test_mx2_complete_json_syntax_error_fails_to_tool_failed_and_keeps_batch_fac
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize(
-    "arguments",
-    [{"lens": "overview"}, {"lens": "analyst", "discover": True}],
-    ids=["wrong-view", "discovery-requested"],
-)
-def test_mx2_earnings_events_read_analyst_once(tmp_path: Path, arguments: dict[str, Any]) -> None:
+def test_earnings_history_reads_analyst_once(tmp_path: Path) -> None:
     async def scenario() -> None:
         script = tool_then_answer(
-            "read_research_lens",
-            {"ticker": "TEST", "field": "earningsEvents", **arguments},
+            "read_earnings",
+            {"ticker": "TEST", "include_history": True},
             ("Earnings event confirmed.",),
             tool_call_id="call_earnings",
         )

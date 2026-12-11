@@ -169,7 +169,7 @@ def _dump_sqlite(db_path: Path) -> dict[str, list[dict[str, Any]]]:
 
 
 def _normalize_persisted_sqlite(snapshot: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
-    """Normalize only dynamic IDs and timestamps; preserve all keys and non-dynamic values."""
+    """Normalize runtime instruction records and dynamic IDs for comparison to 2.68."""
     id_map: dict[str, str] = {}
 
     def norm_id(prefix: str, value: str | None) -> str | None:
@@ -191,7 +191,12 @@ def _normalize_persisted_sqlite(snapshot: dict[str, list[dict[str, Any]]]) -> di
             message["run_id"] = norm_id("run", message["run_id"])
         if message.get("timestamp") is not None:
             message["timestamp"] = "<timestamp>"
-        for part in message.get("parts", []):
+        message["parts"] = [
+            part
+            for part in message.get("parts", [])
+            if part.get("part_kind") != "instruction-baseline"
+        ]
+        for part in message["parts"]:
             if isinstance(part, dict) and isinstance(part.get("timestamp"), str):
                 part["timestamp"] = "<timestamp>"
         norm_entries.append(
@@ -451,6 +456,7 @@ def test_2_68_persisted_multi_turn_history_stays_readable_and_continuable(tmp_pa
         if isinstance(msg, ModelRequest)
         for part in msg.parts
         if isinstance(part, UserPromptPart)
+        and not str(part.content).startswith("<system>Verified turn context")
     ]
     assert first_request_prompts == ["How did ISA do?", "And total?", "Check again"]
 
@@ -603,6 +609,7 @@ def test_newly_written_sqlite_json_matches_2_68_contract_for_approval_and_tool_c
             if isinstance(msg, ModelRequest)
             for part in msg.parts
             if isinstance(part, UserPromptPart)
+            and not str(part.content).startswith("<system>Verified turn context")
         ]
         if len(prompts) == 1:
             if any(p.outcome == "success" for p in returns):
@@ -861,7 +868,6 @@ def test_intent_context_roles_on_wire_and_absence_from_sqlite(
         return BoundModel(build_model(connection, max_retries=0), run_settings(case["reasoning"]))
 
     app, service = _make_app(tmp_path / "intent-context.db", bind)
-    service.tool_profile = "intent"
     prompt = "Read the Invest account total."
     with TestClient(app) as client:
         response = client.post(

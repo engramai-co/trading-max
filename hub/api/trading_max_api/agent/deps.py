@@ -35,13 +35,13 @@ type MarkerReader = Callable[
 ]
 
 type ToolBindings = dict[str, dict[str, str | int | bool | None]]
-ToolProfile = Literal["tuned", "legacy", "intent"]
 
 
 @dataclass(frozen=True, slots=True)
 class ToolReadKey:
     arguments: frozenset[tuple[str, str]]
     needs_correction: bool = False
+    operation: str | None = None
 
     def matches(self, completed: ToolReadKey) -> bool:
         if self.needs_correction:
@@ -53,7 +53,6 @@ class ToolReadKey:
 class TurnState:
     """Mutable per-turn routing state shared across steps of one agent run."""
 
-    unlocked_pages: set[str] = field(default_factory=set)
     page_sources: PageSources | None = None
     facts: FactTable = field(default_factory=FactTable)
     retry_feedback: Callable[[], str | None] | None = None
@@ -244,7 +243,6 @@ class AssistantDeps:
     page_bindings: ToolBindings | None = None
     page_binding_meta: dict[str, Any] = field(default_factory=dict)
     turn_state: TurnState = field(default_factory=TurnState)
-    tool_profile: ToolProfile = "tuned"
 
     def resolved_page_sources(self) -> PageSources | None:
         if self.page_sources is not None:
@@ -261,11 +259,7 @@ class AssistantDeps:
     @staged("listing")
     def selected_listing(self, ticker: str, *, light: bool = False) -> PinnedListing:
         if self.pin_listing and self.manifest:
-            if (
-                light
-                and self.tool_profile != "legacy"
-                and getattr(self.pin_listing, "supports_light_listing", False)
-            ):
+            if light and getattr(self.pin_listing, "supports_light_listing", False):
                 return self.pin_listing(ticker, self.manifest, light=True, store=self.store)
             return self.pin_listing(ticker, self.manifest)
         return PinnedListing(ticker, ticker, ticker, ())
@@ -311,15 +305,12 @@ class AssistantDepsFactory:
     index_history: Callable[[str, str], IndexHistory | None] | None = None
     bind_price_series: Callable[[], tuple[PublishedPriceReader, ListingReader]] | None = None
     bind_page_sources: Callable[[], PageSources] | None = None
-    tool_profile: ToolProfile = "tuned"
     turn_cache_bytes: int = DEFAULT_TURN_CACHE_MAX_BYTES
 
     def for_run(
         self,
         page_hint: str | None = None,
         timezone: str | None = None,
-        *,
-        tool_profile: ToolProfile | None = None,
     ) -> AssistantDeps:
         zone = DEFAULT_TIMEZONE
         if timezone and len(timezone) <= 128:
@@ -327,7 +318,6 @@ class AssistantDepsFactory:
                 zone = ZoneInfo(timezone)
         manifest = self.store.latest_manifest()
         copied_manifest = manifest.model_copy(deep=True) if manifest is not None else None
-        effective_profile = tool_profile or self.tool_profile
         price_series = None
         pin_listing = None
         listing_error = None
@@ -340,7 +330,6 @@ class AssistantDepsFactory:
             self.store,
             manifest=copied_manifest,
             max_bytes=self.turn_cache_bytes,
-            enabled=effective_profile != "legacy",
         )
         return AssistantDeps(
             index_history=self.index_history,
@@ -360,5 +349,4 @@ class AssistantDepsFactory:
             timezone=zone,
             page_hint=page_hint[:128] if page_hint else None,
             captured_at=datetime.now(UTC),
-            tool_profile=effective_profile,
         )

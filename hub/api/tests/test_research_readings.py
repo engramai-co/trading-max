@@ -408,18 +408,21 @@ def test_chat_cannot_retarget_a_research_moment(tmp_path, extra):
         published_series_id=series.published_series_id,
     )
     stream, seen = answer_after_tool(
-        "research_headline", json.dumps({"reference": STORY["id"], **extra})
+        "read_selected_card",
+        json.dumps({"view": "research_headline", "reference": STORY["id"], **extra}),
     )
 
     async def reply(messages, info):
-        free = {
-            tool.name: set(tool.parameters_json_schema["properties"])
+        fields = next(
+            tool.parameters_json_schema["properties"]
             for tool in info.function_tools
-        }
-        assert free == {
-            "price_key_moments": set(),
-            "research_headline": {"reference"},
-            "upcoming_events": {"limit", "cursor", "kinds"},
+            if tool.name == "read_selected_card"
+        )
+        assert set(fields) == {"view", "reference", "limit", "cursor", "kinds"}
+        assert set(fields["view"]["enum"]) == {
+            "price_key_moments",
+            "research_headline",
+            "upcoming_events",
         }
         async for chunk in stream(messages, info):
             yield chunk

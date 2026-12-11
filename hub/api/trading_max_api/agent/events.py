@@ -367,39 +367,6 @@ def headline_stories(articles, raw_rows):
     return list(headlines.values())
 
 
-def _market_days(names, start, end, issues):
-    for name in sorted(names):
-        try:
-            cal = market_calendar(name, start.year, end.year)
-        except (CalendarError, ValueError, OverflowError):
-            issues.append("exchange_calendar_unavailable")
-            continue
-        early = {v.date() for v in cal.early_closes}
-        day = start
-        while day <= end:
-            if day in early:
-                yield _entry(
-                    "half_day",
-                    f"{name} early close",
-                    f"{name} 提早收市",
-                    cal.session_close(day.isoformat()).isoformat(),
-                    publisher="exchange_calendars",
-                    market=name,
-                    timezone=str(cal.tz),
-                )
-            elif cal.weekmask[day.weekday()] == "1" and not cal.is_session(day.isoformat()):
-                yield _entry(
-                    "holiday",
-                    f"{name} market holiday",
-                    f"{name} 休市",
-                    day.isoformat(),
-                    publisher="exchange_calendars",
-                    market=name,
-                    timezone=str(cal.tz),
-                )
-            day += timedelta(days=1)
-
-
 def _listing_symbol(listing):
     if isinstance(listing, str) and listing.startswith(("LSE:", "US:")):
         market, symbol = listing.split(":", 1)
@@ -428,96 +395,6 @@ def _trade_symbol(read, args, issues, listing, ticker, raw, *, marker_ticker=Non
         if args.start <= day <= args.end:
             issues.append("trade_listing_unresolved")
     return None
-
-
-def _trades(read, args, codes, issues, keys):
-    accounts = {CODE_SCOPE[c] for c in codes}
-    if accounts & {"invest", "isa"}:
-        markers = read.read(MARKERS)
-        keys.append(MARKERS)
-        if markers is None:
-            issues.append("trade_markers_unavailable")
-        for row in _rows((markers or {}).get("rows")):
-            ticker = row.get("ticker")
-            scoped_fills = (f for f in _rows(row.get("fills")) if f.get("account") in accounts)
-            for index, fill in enumerate(scoped_fills):
-                instrument = fill.get("broker_ticker")
-                listing = broker_listing(instrument)
-                fill_ticker = _trade_symbol(
-                    read,
-                    args,
-                    issues,
-                    listing,
-                    instrument.upper() if instrument else ticker,
-                    fill.get("at"),
-                    marker_ticker=ticker,
-                )
-                if fill_ticker:
-                    yield _entry(
-                        "own_trade",
-                        "Broker fill",
-                        "账户成交",
-                        fill.get("at"),
-                        ticker=fill_ticker,
-                        publisher="Trading 212",
-                        account=fill["account"],
-                        listing_verified=bool(_listing_symbol(listing)),
-                        side=fill.get("side"),
-                        quantity=_number(fill.get("quantity")),
-                        amount=_number(fill.get("amount")),
-                        currency=fill.get("currency"),
-                        reference=str(index),
-                    )
-            if (
-                not row.get("fills")
-                and args.ticker
-                and args.ticker.removesuffix(".L") == ticker
-                and args.start <= str(row.get("date") or "") <= args.end
-                and accounts.intersection(row.get("accounts") or [])
-            ):
-                issues.append("trade_listing_unresolved")
-            if (
-                not row.get("fills")
-                and not args.ticker
-                and row.get("accounts")
-                and set(row["accounts"]) <= accounts
-            ):
-                yield _entry(
-                    "own_trade",
-                    "Daily trade marker",
-                    "当日交易记录",
-                    row.get("date"),
-                    ticker=ticker,
-                    publisher="Trading 212",
-                    listing_verified=False,
-                    side=row.get("kind"),
-                )
-    if "C" in codes:
-        ledger = read.read(CFD_LEDGER)
-        keys.append(CFD_LEDGER)
-        if ledger is None:
-            issues.append("cfd_ledger_unavailable")
-        for row in _rows((ledger or {}).get("events")):
-            ticker = row.get("symbol")
-            if row.get("record_type") in {"Closed position", "closed_position"} or (
-                row.get("record_type") == "Order" and row.get("order_status") == "EXECUTED"
-            ):
-                listing = broker_listing(row.get("instrument")) or broker_listing(ticker)
-                ticker = _trade_symbol(read, args, issues, listing, ticker, row.get("occurred_at"))
-                if not ticker:
-                    continue
-                yield _entry(
-                    "own_trade",
-                    "Imported CFD trade",
-                    "已导入的差价合约交易",
-                    row.get("occurred_at"),
-                    ticker=ticker,
-                    publisher="Trading 212",
-                    account="cfd",
-                    listing_verified=bool(listing),
-                    side=row.get("direction"),
-                    quantity=_number(row.get("units")),
-                )
 
 
 def _macros(payload, start, end, issues):
@@ -1106,7 +983,7 @@ def _build_event_index(
     pad_end = pad_end_date.isoformat()
     pad_start_ts = datetime.combine(pad_start_date, time.min, UTC).timestamp()
     pad_end_ts = datetime.combine(pad_end_date, time.max, UTC).timestamp()
-    narrow = getattr(deps, "tool_profile", "tuned") == "intent" and bool(kinds)
+    narrow = bool(kinds)
     security_kinds = kinds - {"macro", "own_trade"}
     needs_listings = not narrow or bool(security_kinds)
     symbols: set[str] = set()
@@ -1420,7 +1297,7 @@ def _slice_buckets(
     return selected
 
 
-def _event_data_tuned(deps, args: EventArgs, *, upcoming: bool, kinds, session_zone=None):
+def _indexed_event_data(deps, args: EventArgs, *, upcoming: bool, kinds, session_zone=None):
     name = "upcoming_events" if upcoming else "news_and_events"
     read = _Read(deps, name, args, args.scope)
     codes = read.account_codes(args.scope)
@@ -1466,11 +1343,7 @@ def _event_data_tuned(deps, args: EventArgs, *, upcoming: bool, kinds, session_z
     for corrupted_key in index.integrity_keys:
         read.record_integrity(corrupted_key)
     present_keys = [key for key in dict.fromkeys(index.keys) if read.ref(key) is not None]
-    if not present_keys and not (
-        getattr(deps, "tool_profile", "tuned") == "intent"
-        and "exchange" in kinds
-        and index.total_items
-    ):
+    if not present_keys and not ("exchange" in kinds and index.total_items):
         return read.missing("event_sources_unavailable")
     if read.has_integrity_error and index.total_items == 0:
         return read.integrity("artifact_integrity_error", keys=index.keys)
@@ -1497,191 +1370,15 @@ def _event_data_tuned(deps, args: EventArgs, *, upcoming: bool, kinds, session_z
     return page
 
 
-def _event_data_legacy(deps, args, *, upcoming, session_zone=None):
-    name = "upcoming_events" if upcoming else "news_and_events"
-    read = _Read(deps, name, args, args.scope)
-    codes = read.account_codes(args.scope)
-    if not deps.manifest:
-        return read.missing()
-    if deps.listing_error:
-        return read.missing(deps.listing_error)
-    start, end = date.fromisoformat(args.start), date.fromisoformat(args.end)
-    issues = []
-    keys = []
-    symbols = set()
-    if args.ticker:
-        symbols.add(args.ticker)
-    else:
-        for code in sorted(codes & {"A", "B"}):
-            positions, used, missing = _position_rows(read, CODE_SCOPE[code])
-            keys.extend(used)
-            issues.extend(missing)
-            symbols.update(_listing(r) for r in positions)
-        if "C" in codes:
-            issues.append("cfd_open_positions_not_published")
-    data = {}
-    for key in [ANALYST, EARNINGS, FUNDAMENTALS, *([] if upcoming else [FINANCIALS])]:
-        raw = read.read(key)
-        keys.append(key)
-        if raw is None:
-            issues.append(key.split("/")[-1].removesuffix(".json") + "_unavailable")
-        data[key] = _indexed(raw)
-    raw = read.read(NEWS_KEY)
-    keys.append(NEWS_KEY)
-    diagnostics = read.read(NEWS_STATUS_KEY)
-    if diagnostics:
-        keys.append(NEWS_STATUS_KEY)
-    news_rows = (raw or {}).get("securities", {})
-    status_rows = (diagnostics or {}).get("securities", {})
-    data[NEWS_KEY] = {
-        ticker: {**row, **status_rows.get(ticker, {})} for ticker, row in news_rows.items()
-    }
-    if raw is None and not upcoming:
-        issues.append("security_news_unavailable")
-    if upcoming and args.scope == "household" and not args.ticker:
-        symbols.update((raw or {}).get("research_symbols", data[NEWS_KEY]))
-        if raw is None:
-            issues.append("research_universe_unavailable")
-    technical = _indexed(read.read(TECHNICAL))
-    funds = _indexed(read.read(FUND_PRICES))
-    keys.extend([TECHNICAL, FUND_PRICES])
-    names = set()
-    entries = []
-    selected_tickers = set()
-    trade_args = args
-    for requested in sorted(symbols):
-        if deps.pin_listing:
-            pinned = deps.pin_listing(requested, deps.manifest)
-        else:
-            pinned = PinnedListing(requested, requested, requested, ()).with_event_claims(
-                technical.get(requested),
-                funds.get(requested),
-            )
-        ticker = pinned.symbol
-        if args.ticker:
-            trade_args = args.model_copy(update={"ticker": ticker})
-        if ticker in selected_tickers:
-            continue
-        selected_tickers.add(ticker)
-        news = pinned.feed_row(news_rows.get)
-        status = pinned.feed_row(status_rows.get)
-        raw_rows = {
-            key: pinned.feed_row(rows.get) or {} for key, rows in data.items() if key != NEWS_KEY
-        }
-        if not pinned.venue().venues:
-            pinned = pinned.with_event_claims(
-                news,
-                status,
-                *raw_rows.values(),
-            )
-        venue = pinned.venue()
-        if venue.conflict:
-            issues.append("listing_calendar_unavailable")
-            continue
-        if venue.calendar:
-            names.add(venue.calendar)
-        elif upcoming:
-            issues.append("listing_calendar_unavailable")
-        selected = {}
-        for key, row in raw_rows.items():
-            row, rejected = pinned.event_row(row)
-            if rejected:
-                issues.append("listing_calendar_unavailable")
-            selected[key] = {ticker: row}
-        feed_pin = pinned.with_event_claims(news, status)
-        feed, rejected = feed_pin.event_row({**(news or {}), **(status or {})})
-        if rejected:
-            issues.append("listing_calendar_unavailable")
-        selected[NEWS_KEY] = {ticker: feed}
-        if not upcoming and not feed.get("as_of"):
-            issues.append("security_news_unavailable")
-        if not upcoming and feed.get("error"):
-            issues.append("security_news_refresh_failed")
-        if not selected[ANALYST][ticker]:
-            issues.append("analyst_events_unavailable")
-        if not selected[EARNINGS][ticker].get("calendar"):
-            issues.append("security_calendar_unavailable")
-        for entry in _public(ticker, selected, upcoming):
-            if entry and entry["kind"] == "earnings" and entry.pop("currency_missing", False):
-                issues.append("earnings_currency_unavailable")
-            entries.append(entry)
-    if upcoming:
-        macro = read.read(MACRO_KEY)
-        keys.append(MACRO_KEY)
-        if not macro:
-            issues.append("macro_calendar_unavailable")
-        elif args.start < macro.get("window_start", args.start) or args.end > macro.get(
-            "window_end", args.end
-        ):
-            issues.append("outside_published_macro_window")
-        entries.extend(
-            _macros(
-                macro or {},
-                (start - timedelta(days=1)).isoformat(),
-                (end + timedelta(days=1)).isoformat(),
-                issues,
-            )
-        )
-        entries.extend(
-            _market_days(names, start - timedelta(days=1), end + timedelta(days=1), issues)
-        )
-    else:
-        entries.extend(_trades(read, trade_args, codes, issues, keys))
-    articles = [row for row in entries if row and row["kind"] == "news"]
-    raw_headlines = chain.from_iterable(
-        _headline_rows(data, ticker)
-        for ticker in sorted(data[NEWS_KEY].keys() | data.get(FINANCIALS, {}).keys())
-    )
-    headlines = headline_stories(articles, raw_headlines)
-    entries = [r for r in entries if r and r["kind"] != "news"] + headlines
-    rows = {}
-    for row in entries:
-        if args.market and row["kind"] == "macro" and row.get("market") != args.market:
-            continue
-        local = (
-            datetime.fromisoformat(row["instant"]).astimezone(deps.timezone)
-            if row.get("instant")
-            else None
-        )
-        day = local.date().isoformat() if local else row["date"]
-        zone = ZoneInfo(MARKET_ZONES[args.market]) if args.market else session_zone
-        filter_day = local.astimezone(zone).date().isoformat() if local and zone else day
-        first, last = window_bounds(filter_day, row.get("end_date"))
-        if args.start > last or first > args.end:
-            continue
-        item = _published_row(deps.snapshot_id, row, local)
-        rows[item["evidence_id"]] = item
-    ordered = sorted(
-        rows.values(),
-        key=lambda r: (
-            r["local_date"],
-            datetime.fromisoformat(r["instant"]).astimezone(UTC).isoformat()
-            if r["instant"]
-            else "",
-            r["kind"],
-            r["evidence_id"],
-        ),
-        reverse=not upcoming,
-    )
-    metadata = {"timezone": deps.timezone.key, "start": args.start, "end": args.end}
-    if not upcoming:
-        metadata["news_basis"] = "Headlines are dated leads. A price move's cause is unverified."
-    if not any(read.ref(key) for key in keys):
-        return read.missing("event_sources_unavailable")
-    page = read.page(ordered, args, metadata, keys=keys, issues=issues)
-    page["evidence_id"] = _short_id("ev_", [page["evidence_id"], deps.timezone.key])
-    return page
-
-
 def event_data(deps, args, *, upcoming, session_zone=None):
     kinds = (
         frozenset(args.kinds or ())
         if isinstance(args, (UpcomingEventArgs, TimelineEventArgs))
         else frozenset()
     )
-    if getattr(deps, "tool_profile", "tuned") == "legacy" and not kinds:
-        return _event_data_legacy(deps, args, upcoming=upcoming, session_zone=session_zone)
-    return _event_data_tuned(deps, args, upcoming=upcoming, kinds=kinds, session_zone=session_zone)
+    return _indexed_event_data(
+        deps, args, upcoming=upcoming, kinds=kinds, session_zone=session_zone
+    )
 
 
 def news_and_events(ctx: Context, args: EventArgs) -> Json:
