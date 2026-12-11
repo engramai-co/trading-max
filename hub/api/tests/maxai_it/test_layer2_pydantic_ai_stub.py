@@ -895,7 +895,7 @@ def test_layer2_dual_stubs_consent_and_same_destination_switching(
                     calls=(
                         StubToolCall(
                             "portfolio_overview",
-                            {},
+                            {"scope": "invest"},
                             tool_call_id="call_a_overview",
                         ),
                     ),

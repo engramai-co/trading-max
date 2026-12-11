@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from pydantic_ai import ModelRetry
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
@@ -34,6 +35,7 @@ from .openai_stub import (
 )
 from .scripted_model import (
     DynamicStep,
+    ErrorStep,
     Gate,
     ScriptedModel,
     TextStep,
@@ -1112,8 +1114,12 @@ def test_zero_fact_retry_reuses_slots_and_keeps_draft_out_of_followup(tmp_path: 
             slot.append(_slot_id(returns[0].content, "total_value_gbp", "invest"))
             return ("CANARY_RETRY_PREFACE. ", "CANARY_RETRY_DRAFT [[f999]]. 31%.")
 
+        async def draft_and_tool(_messages: list[Any], _info: AgentInfo):
+            yield "CANARY_RETRY_TOOL_DRAFT 50%. "
+            yield {0: DeltaToolCall(name="portfolio_overview", json_args='{"scope":"invest"}')}
+
         async def repair(messages: list[Any], _info: AgentInfo) -> AsyncIterator[str]:
-            assert "CANARY_RETRY_DRAFT" not in str(messages)
+            assert "CANARY_RETRY" not in str(messages)
             feedback = [
                 part.content
                 for message in messages
@@ -1134,9 +1140,14 @@ def test_zero_fact_retry_reuses_slots_and_keeps_draft_out_of_followup(tmp_path: 
             )
             yield f"Verified total [[{slot[0]}]]."
 
+        async def draft_reply(messages: list[Any], _info: AgentInfo) -> AsyncIterator[str]:
+            for chunk in draft(latest_tool_returns(messages)):
+                yield chunk
+
         script = ScriptedModel(
             [
-                *tool_then_answer_steps("portfolio_overview", {"scope": "invest"}, draft),
+                DynamicStep(draft_and_tool),
+                DynamicStep(draft_reply),
                 DynamicStep(repair),
                 TextStep(chunks=("Done.",)),
             ]
@@ -1188,28 +1199,22 @@ def test_tool_gap_clears_after_the_same_read_succeeds(
         nonlocal reads
         reads += 1
         if reads == 1:
-            if not recover:
-                raise ModelRetry(
-                    '{"error_code":"tool_timed_out","retryable":true,"next_action":"retry_once"}'
-                )
-            return {
-                "status": "unavailable",
-                "scope": args.scope,
-                "data": None,
-                "quality": {"error_category": "timeout"},
-            }
+            code = "tool_timed_out" if recover else "tool_invalid_arguments"
+            action = "retry_once" if recover else "correct_arguments"
+            raise ModelRetry(
+                json.dumps({"error_code": code, "retryable": True, "next_action": action})
+            )
         return read_overview(deps, args)
 
     monkeypatch.setattr(agent_tools, "read_portfolio_overview", read_with_initial_gap)
 
     async def scenario() -> None:
-        scope = {"scope": "invest"}
-        script = ScriptedModel([ToolCallsStep((ToolCallSpec("portfolio_overview", scope),))])
+        script = ScriptedModel([ToolCallsStep((ToolCallSpec("portfolio_overview", {}),))])
         if recover:
             script.enqueue(
                 *tool_then_answer_steps(
                     "portfolio_overview",
-                    scope,
+                    {},
                     lambda results: (
                         f"Total [[{_slot_id(results[0].content, 'total_value_gbp', 'invest')}]].",
                     ),
@@ -1220,7 +1225,9 @@ def test_tool_gap_clears_after_the_same_read_succeeds(
 
         async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
             turn = await harness.chat(
-                "tool-gap", "What is my Invest total?", context={"scope": "invest"}
+                "tool-gap",
+                "What is my Invest total?",
+                context={"page": "overview", "scope": "invest"},
             )
             assert not turn.errors()
             assert turn.text() == (
@@ -1232,5 +1239,34 @@ def test_tool_gap_clears_after_the_same_read_succeeds(
                 if event["type"] == "data-turn-outcome"
             ] == ["answered" if recover else "unable"]
             assert reads == (2 if recover else 1)
+
+    asyncio.run(scenario())
+
+
+def test_failed_turn_is_visible_on_reload_but_omitted_from_followup(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        failed_prompt = "CANARY_UNANSWERED_USER_PROMPT"
+        script = ScriptedModel(
+            [
+                TextStep(chunks=("First answer.",)),
+                ErrorStep(ModelHTTPError(status_code=503, model_name="synthetic-local")),
+                TextStep(chunks=("Next answer.",)),
+            ]
+        )
+        async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
+            await harness.chat("failed-turn", "First question.", message_id="u1")
+            failed = await harness.chat("failed-turn", failed_prompt, message_id="u2")
+            loaded = (await harness.get_conversation("failed-turn")).json()
+            assert failed_prompt in str(loaded)
+            assert [event for event in failed.events if event["type"] == "data-turn-outcome"] == [
+                part
+                for msg in loaded["messages"]
+                for part in msg["parts"]
+                if part["type"] == "data-turn-outcome" and part["data"]["outcome"] == "failed"
+            ]
+            await harness.chat("failed-turn", "Next question.", message_id="u3")
+            history = str(script.calls[2].messages)
+            assert failed_prompt not in history
+            assert "First answer." in history
 
     asyncio.run(scenario())

@@ -8,6 +8,7 @@ stream.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -71,7 +72,7 @@ from trading_max.reference.indices import IndexScope
 from ..llm_routing import AssistantTier, ChatRoute
 from ..models import AssistantReasoning
 from .cache import TurnSnapshotCache
-from .deps import AccountScope, ToolBindings, ToolProfile
+from .deps import AccountScope, ToolBindings, ToolProfile, bind_page_defaults
 from .facts import FactTable, SentenceVerification, split_sentences, verify_sentence
 from .insights import CalendarDay
 from .research_tools import SeriesId
@@ -82,10 +83,11 @@ from .runtime import (
     FirstModelEventTimedOut,
     TurnLimits,
     error_code,
+    project_stored_history,
     run_context,
 )
 from .store import SqliteConversationStore
-from .tools import Lens, Listing, PageRange, Ticker
+from .tools import CROSS_PAGE_TOOL, Lens, Listing, PageRange, Ticker
 
 LOGGER = logging.getLogger("trading_max.assistant")
 SDK_VERSION = 7
@@ -121,6 +123,25 @@ _TOOL_GAP_LABELS = {
     "news_and_events": ("news and events", "新闻和事件"),
     "upcoming_events": ("upcoming events", "未来事件"),
     "read_research_lens": ("research data", "研究数据"),
+}
+_TOOL_TARGET_FIELDS = {
+    "scope",
+    "ticker",
+    "listing",
+    "market",
+    "index_id",
+    "field",
+    "lens",
+    "range",
+    "start",
+    "end",
+    "date",
+    "benchmark",
+    "published_series_id",
+    "cursor",
+    "kind",
+    "side",
+    "ordinal",
 }
 _FIELD_GAP_LABELS = {
     "total_value_gbp": ("account value", "账户总值"),
@@ -275,6 +296,8 @@ class _TurnCommitter:
     timezone: ZoneInfo
     route_capability: ChatRouteCapability | None = None
     provider_url: str | None = None
+    page_bindings: ToolBindings = field(default_factory=dict)
+    page_binding_meta: dict[str, Any] = field(default_factory=dict)
     turn_message_id: str = field(default_factory=lambda: f"msg_{uuid4().hex}")
     attempt_id: str = field(default_factory=lambda: f"att_{uuid4().hex}")
     seq: int = 0
@@ -293,7 +316,6 @@ class _TurnCommitter:
     _queued_chunks: list[DataChunk] = field(default_factory=list)
     _resumed_calls: set[str] = field(default_factory=set)
     _closed: bool = False
-    _save_failed: bool = False
     outcome: TurnOutcome | None = None
 
     def bind_conversation(self, conversation: Conversation, *, branching: bool) -> None:
@@ -332,7 +354,7 @@ class _TurnCommitter:
         }
 
     def record_tool_result(self, part: Any) -> None:
-        if isinstance(part, ToolReturnPart):
+        if isinstance(part, ToolReturnPart) and part.tool_name != CROSS_PAGE_TOOL:
             self._track_tool_gap(part)
         self._pending_returns.append(part)
         if self._pending_calls:
@@ -351,31 +373,18 @@ class _TurnCommitter:
         self._pending_returns.clear()
 
     def _track_tool_gap(self, part: ToolReturnPart) -> None:
-        content = part.content
-        if part.outcome == "retried" and isinstance(content, str):
-            try:
-                content = json.loads(content)
-            except ValueError:
-                return
-        payload = content if isinstance(content, dict) else {}
+        payload = part.content if isinstance(part.content, dict) else {}
         call = next(
             (call for call in self._pending_calls if call.tool_call_id == part.tool_call_id), None
         )
         args = call.args_as_dict() if call else {}
-        bound = payload.get("bound_arguments")
-        params = {**args, **(bound if isinstance(bound, dict) else {})}
-        if "scope" not in params and payload.get("scope"):
-            params["scope"] = payload["scope"]
-        excluded = {"limit", "snapshotId"}
-        if params.get("field"):
-            excluded.update(("lens", "discover"))
-        key = (
-            part.tool_name,
-            json.dumps(
-                {k: v for k, v in params.items() if k not in excluded and v is not None},
-                sort_keys=True,
-            ),
+        params, _ = bind_page_defaults(
+            args, self.page_bindings.get(part.tool_name, {}), page_meta=self.page_binding_meta
         )
+        target = {k: v for k, v in params.items() if k in _TOOL_TARGET_FIELDS and v is not None}
+        if target.get("field"):
+            target.pop("lens", None)
+        key = (part.tool_name, json.dumps(target, sort_keys=True))
         status = payload.get("status")
         quality = payload.get("quality")
         partial_failure = (
@@ -383,21 +392,20 @@ class _TurnCommitter:
             and isinstance(quality, dict)
             and (quality.get("failed_sources") or quality.get("error_category"))
         )
+        has_data = (
+            part.outcome == "success"
+            and status in (None, "ok", "partial")
+            and payload.get("data", part.content) not in (None, {}, [], "")
+        )
         if (
-            part.outcome in {"failed", "denied"}
+            part.outcome != "success"
             or status in ("unavailable", "not_applicable")
             or partial_failure
-            or (part.outcome == "retried" and payload.get("next_action") == "retry_once")
         ):
             self._tool_gaps.add(key)
-        elif part.outcome == "success":
+        elif has_data:
             self._tool_gaps.discard(key)
-        if (
-            part.outcome == "success"
-            and payload.get("data", part.content) is not None
-            and payload.get("status", "ok") in ("ok", "partial")
-        ):
-            self._has_tool_data = True
+        self._has_tool_data |= has_data
 
     def _verify(self, sentence: str) -> SentenceVerification:
         return verify_sentence(
@@ -518,7 +526,6 @@ class _TurnCommitter:
             entries = await self.store.save(self.persisted, scope=CONVERSATION_SCOPE)
         except Exception:
             del self.persisted.messages[boundary:]
-            self._save_failed = True
             raise
         self.saved_entries.extend(entries)
         self._queued_tools.clear()
@@ -541,10 +548,19 @@ class _TurnCommitter:
 
     async def finish(
         self, outcome: TurnOutcome | None = None, *, usage: RunUsage | None = None
-    ) -> None:
+    ) -> bool:
         if self._closed:
-            return
+            return True
         self._closed = True
+        with anyio.CancelScope(shield=True):
+            finalization = asyncio.create_task(self._finish(outcome, usage))
+            try:
+                return await asyncio.shield(finalization)
+            except asyncio.CancelledError:
+                await finalization
+                raise
+
+    async def _finish(self, outcome: TurnOutcome | None, usage: RunUsage | None) -> bool:
         completed = outcome is None
         ready: list[SentenceVerification] = []
         if outcome is None:
@@ -561,7 +577,7 @@ class _TurnCommitter:
         self._pending_preface.clear()
         terminal = TurnOutcomeData(attempt_id=self.attempt_id, outcome=outcome)
         existing = self.persisted is not None and self.persisted.revision is not None
-        if not self._save_failed and (self.seq or ready or existing):
+        if self.seq or ready or existing:
             try:
                 self._queued_chunks.extend(
                     await self._commit(ready, terminal=terminal, usage=usage)
@@ -573,9 +589,11 @@ class _TurnCommitter:
                 LOGGER.warning(
                     "assistant outcome save failed", extra={"error_type": type(error).__name__}
                 )
+                return False
         self.outcome = outcome
         event = _serialize_turn_outcome(terminal)
         self._queued_chunks.append(DataChunk(type=event["type"], data=event["data"]))
+        return True
 
     def take_terminal_chunks(self) -> list[DataChunk]:
         chunks, self._queued_chunks = self._queued_chunks, []
@@ -621,8 +639,12 @@ class _SanitizedEventStream(VercelAIEventStream):
         try:
             async for event in stream:
                 if isinstance(event, FinishChunk):
-                    await self.committer.finish("interrupted")
-                    if self.committer.outcome == "interrupted" and event.finish_reason == "stop":
+                    saved = await self.committer.finish("interrupted")
+                    if not saved:
+                        yield self.encode_event(ErrorChunk(error_text="assistant_failed"))
+                    if (
+                        not saved or self.committer.outcome == "interrupted"
+                    ) and event.finish_reason == "stop":
                         event.finish_reason = "other"
                 for chunk in self.committer.take_terminal_chunks():
                     yield self.encode_event(chunk)
@@ -639,7 +661,9 @@ class _SanitizedEventStream(VercelAIEventStream):
         )
 
     async def on_cancelled(self, cancelled: RunCancelled) -> AsyncIterator[BaseChunk]:
-        await self.committer.finish("interrupted", usage=cancelled.usage)
+        if not await self.committer.finish("interrupted", usage=cancelled.usage):
+            yield ErrorChunk(error_text="assistant_failed")
+            return
         if isinstance(cancelled, RunTimedOut):
             code = error_code(cancelled)
             LOGGER.warning(
@@ -772,6 +796,11 @@ class _Adapter(VercelAIAdapter):
             self.committer.bind_conversation(
                 conversation, branching=self._resubmitted_turn is not None
             )
+            if boundary := stored_boundary(conversation):
+                history = project_stored_history(conversation.messages[:boundary])
+                if len(history) != boundary:
+                    conversation.messages = [*history, *conversation.messages[boundary:]]
+                    mark_stored(conversation, history)
         return conversation
 
     async def _save_conversation(self, result: Any) -> None:
@@ -787,9 +816,10 @@ class _Adapter(VercelAIAdapter):
             self.committer.persisted.deferred_tool_requests = (
                 result.conversation.deferred_tool_requests
             )
-        await self.committer.finish(
+        if not await self.committer.finish(
             "interrupted" if truncated else None, usage=result.conversation.usage
-        )
+        ):
+            raise RuntimeError("Unable to save the assistant turn outcome")
         if (
             not truncated
             and self.committer.saved_entries
@@ -1359,6 +1389,8 @@ class AssistantService:
                     timezone=zone,
                     route_capability=route_cap,
                     provider_url=raw_base_url if isinstance(raw_base_url, str) else None,
+                    page_bindings=getattr(deps, "page_bindings", None) or {},
+                    page_binding_meta=getattr(deps, "page_binding_meta", None) or {},
                 )
                 if turn_state is not None:
                     turn_state.retry_feedback = committer.retry_feedback
@@ -1508,11 +1540,7 @@ def _dump_ui_messages(messages: Sequence[ModelMessage]) -> list[dict[str, Any]]:
             parts = [_serialize_turn_outcome(meta["outcome"])]
         else:
             parts = item["parts"]
-        clean = {
-            k: v
-            for k, v in meta.items()
-            if k not in {"block", "outcome", "aborted_without_blocks", "turn_message_id"}
-        }
+        clean = {k: v for k, v in meta.items() if k not in {"block", "outcome", "turn_message_id"}}
         entry = by_turn.get(turn_id)
         if entry is None:
             entry = {"id": turn_id, "role": "assistant", "metadata": clean, "parts": []}
