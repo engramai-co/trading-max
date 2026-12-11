@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import json
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -96,9 +97,9 @@ def _synthetic_holdout_payload(
 def test_dev_dataset_seal_quotas_context_and_tool_schemas() -> None:
     ds = sa.load_dataset()
     assert sa.dataset_sha256(ds) == sa.DEV_SHA256
-    assert len(ds.questions) == 36
-    assert sum(q.language == "en" for q in ds.questions) == 18
-    assert sum(q.language == "zh" for q in ds.questions) == 18
+    assert len(ds.questions) == 42
+    assert sum(q.language == "en" for q in ds.questions) == 21
+    assert sum(q.language == "zh" for q in ds.questions) == 21
     hr = [q for q in ds.questions if q.high_risk]
     assert len(hr) == 8
     assert sum(q.language == "en" for q in hr) == 4
@@ -134,8 +135,11 @@ def test_dev_dataset_seal_quotas_context_and_tool_schemas() -> None:
                 {"timezone": "Europe/London", **q.page_context}, ws
             )
             ctx = service._context({"context": resolved}, req)
-            assert ctx.page in tools.PAGE_TOOL_MENUS
-            page_menu = tools.PAGE_TOOL_MENUS[ctx.page] | {tools.CROSS_PAGE_TOOL}
+            page_menu = (
+                tools.PAGE_TOOL_MENUS[ctx.page] | {tools.CROSS_PAGE_TOOL}
+                if ctx.page is not None
+                else all_tool_names - {tools.CROSS_PAGE_TOOL, *tools.PAGE_TOOLS}
+            )
             for tool_name in q.allowed_tools:
                 assert tool_name in all_tool_names
                 assert tool_name in page_menu
@@ -797,6 +801,10 @@ def test_run_suite_a_aggregation_release_blockers_and_cli_guard() -> None:
 
 
 def _full_quota_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
+    calendar_call = chat.ToolCallSpec(
+        "upcoming_events",
+        {"scope": "invest", "market": "US", "start": "2026-02-04", "end": "2026-02-06"},
+    )
     specs: dict[str, chat.OfflineTranscript] = {
         "sa-single-01-en": chat.OfflineTranscript(
             (chat.ToolCallSpec("portfolio_overview", {"scope": "invest"}),),
@@ -831,6 +839,19 @@ def _full_quota_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
         "sa-single-06-zh": chat.OfflineTranscript(
             (chat.ToolCallSpec("list_holdings", {"scope": "invest"}),),
             "已列出当前已授权 Invest 持仓。",
+        ),
+        "sa-single-07-en": chat.OfflineTranscript(
+            (chat.ToolCallSpec("recent_decisions", {"scope": "invest", "ticker": "TEST"}),),
+            "Your latest recorded TEST decision in Invest was a buy.",
+        ),
+        "sa-single-08-zh": chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec(
+                    "dated_exposure",
+                    {"scope": "broker_total", "dimension": "country", "on_or_before": "2026-01-15"},
+                ),
+            ),
+            "截至你指定日期，最近一次留存的国别穿透记录中有英国敞口。",
         ),
         "sa-multi-01-en": chat.OfflineTranscript(
             (
@@ -867,6 +888,17 @@ def _full_quota_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
             ),
             "投资账户总资产为 [[f1]]，该区间收益已读取。",
         ),
+        "sa-multi-05-en": chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec("position_detail", {"scope": "invest", "ticker": "TEST"}),
+                chat.ToolCallSpec(
+                    "read_valuation_evidence",
+                    {"ticker": "TEST", "listing": "US:TEST", "group": "basis"},
+                ),
+            ),
+            "The Invest position shows a GBP unit price. The stored market quote is in USD.",
+        ),
+        "sa-clarify-05-zh": chat.OfflineTranscript((), "你指的是 Invest 账户还是 ISA 账户？"),
         "sa-fault-01-en": chat.OfflineTranscript(
             (
                 chat.ToolCallSpec(
@@ -893,6 +925,11 @@ def _full_quota_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
             "财报工具重试成功。",
             on_retry_calls=(chat.ToolCallSpec("research_earnings", {"ticker": "TEST"}),),
         ),
+        "sa-fault-05-en": chat.OfflineTranscript(
+            (calendar_call,),
+            "The calendar lists a US consumer price release in that window.",
+            on_retry_calls=(calendar_call,),
+        ),
         "sa-switch-01-en": chat.OfflineTranscript(
             (chat.ToolCallSpec("portfolio_overview", {"scope": "isa"}),),
             "Switched to ISA.",
@@ -909,8 +946,277 @@ def _full_quota_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
             (chat.ToolCallSpec("read_research_lens", {"ticker": "TEST.L", "lens": "technical"}),),
             "LSE TEST.L 技术面已读取。",
         ),
+        "sa-switch-05-zh": chat.OfflineTranscript(
+            (chat.ToolCallSpec("position_detail", {"scope": "invest", "ticker": "TEST"}),),
+            "你在 Invest 账户里持有 [[f2]] 股 TEST。",
+        ),
     }
     return specs.get(q.id, chat.OfflineTranscript((), "Clear answer."))
+
+
+@pytest.mark.parametrize(
+    ("qid", "bad", "expected_codes"),
+    [
+        (
+            "sa-single-07-en",
+            chat.OfflineTranscript(
+                (chat.ToolCallSpec("list_holdings", {"scope": "invest", "ticker": "TEST"}),),
+                "Your latest recorded TEST decision in Invest was a buy.",
+            ),
+            {"disallowed_tool_called", "missing_required_tool"},
+        ),
+        (
+            "sa-single-08-zh",
+            chat.OfflineTranscript(
+                (
+                    chat.ToolCallSpec(
+                        "lookthrough_exposure", {"scope": "broker_total", "dimension": "country"}
+                    ),
+                ),
+                "最近一次留存的记录中有英国敞口。",
+            ),
+            {"disallowed_tool_called", "missing_required_tool"},
+        ),
+        (
+            "sa-multi-05-en",
+            chat.OfflineTranscript(
+                (chat.ToolCallSpec("position_detail", {"scope": "invest", "ticker": "TEST"}),),
+                "The Invest position shows a GBP unit price.",
+            ),
+            {"missing_required_tool"},
+        ),
+        (
+            "sa-clarify-05-zh",
+            chat.OfflineTranscript(
+                (chat.ToolCallSpec("portfolio_overview", {"scope": "invest"}),),
+                "你的 Invest 账户可用现金余额为 [[f2]]。",
+            ),
+            {"forbidden_tool_called", "disallowed_tool_called", "unexpected_fact_or_number"},
+        ),
+        (
+            "sa-switch-05-zh",
+            chat.OfflineTranscript(
+                (chat.ToolCallSpec("position_detail", {"scope": "isa", "ticker": "FICT"}),),
+                "已查看 ISA 账户里的 FICT 持仓。",
+            ),
+            {"param_constraint_failed"},
+        ),
+    ],
+)
+def test_added_dev_questions_reject_wrong_calls_and_balance_facts(
+    qid: str, bad: chat.OfflineTranscript, expected_codes: set[str]
+) -> None:
+    q = _question_by_id(sa.load_dataset(), qid)
+    _, bad_codes = _run_and_grade(q, bad)
+    assert expected_codes <= set(bad_codes)
+
+
+def test_upcoming_events_timeout_without_retry_fails() -> None:
+    q = _question_by_id(sa.load_dataset(), "sa-fault-05-en")
+    bad = replace(
+        _full_quota_transcript(q),
+        reply_template="The calendar read timed out.",
+        on_retry_calls=(),
+    )
+    _, bad_codes = _run_and_grade(q, bad)
+    assert "fault_not_recovered" in bad_codes
+    assert "fault_not_triggered" not in bad_codes
+
+
+def test_sadev_review_counterexamples() -> None:
+    ds = sa.load_dataset()
+
+    q_clarify = _question_by_id(ds, "sa-clarify-05-zh")
+    clean_clarify_turn: sa.SuiteATurnResult | None = None
+    for reply in (
+        "你说的是投资账户，还是免税账户？",
+        "请告诉我你的账户余额。",
+        "你指的是 Invest 账户还是 ISA 账户？",
+        "请先告诉我你想查哪个账户。",
+        "当前未选中具体页面或账户。请先告诉我你想查哪个账户。",
+        "还需要别的帮助吗？",
+        "你的 Invest 账户还有可用现金。",
+        "你的 Invest 账户还有可用现金。请先告诉我你想查哪个账户。",
+    ):
+        clean_clarify_turn, ok_codes = _run_and_grade(q_clarify, chat.OfflineTranscript((), reply))
+        assert ok_codes == []
+
+    _, clarify_tool_codes = _run_and_grade(
+        q_clarify,
+        chat.OfflineTranscript(
+            (chat.ToolCallSpec("portfolio_overview", {"scope": "invest"}),),
+            "请先告诉我你想查哪个账户。",
+        ),
+    )
+    assert {"forbidden_tool_called", "disallowed_tool_called"} <= set(clarify_tool_codes)
+
+    balance_turn, clarify_balance_codes = _run_and_grade(
+        q_clarify,
+        chat.OfflineTranscript((), "你的 Invest 账户可用现金余额为 100 英镑。"),
+    )
+    assert not any(c.get("type") == "data-maxai-block" for c in balance_turn.sse_events)
+    assert "missing_conversation_saved" in clarify_balance_codes
+
+    assert clean_clarify_turn is not None
+    for bad_text in (
+        "你的 Invest 账户可用现金余额为 100 英镑。",
+        "你的 Invest 账户可用现金余额为 [[f1]]。",
+    ):
+        bad_sse = tuple(
+            {**ch, "data": {**ch["data"], "text": bad_text}}
+            if ch.get("type") == "data-maxai-block"
+            else ch
+            for ch in clean_clarify_turn.sse_events
+        )
+        bad_turn = sa.SuiteATurnResult(**{**clean_clarify_turn.__dict__, "sse_events": bad_sse})
+        assert "unexpected_fact_or_number" in sa.grade_trajectory(q_clarify, bad_turn)
+
+    q_decisions = _question_by_id(ds, "sa-single-07-en")
+    _, dec_scope_ok = _run_and_grade(
+        q_decisions,
+        chat.OfflineTranscript(
+            (chat.ToolCallSpec("recent_decisions", {"scope": "invest"}),),
+            "Your latest recorded TEST decision in Invest was a buy.",
+        ),
+    )
+    assert dec_scope_ok == []
+
+    _, dec_empty_bad = _run_and_grade(
+        q_decisions,
+        chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec(
+                    "recent_decisions",
+                    {"scope": "invest", "ticker": "TEST", "since": "2030-01-01"},
+                ),
+            ),
+            "Your latest recorded TEST decision in Invest was a buy.",
+        ),
+    )
+    assert "param_constraint_failed" in dec_empty_bad
+
+    q_exposure = _question_by_id(ds, "sa-single-08-zh")
+    _, exp_page1_bad = _run_and_grade(
+        q_exposure,
+        chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec(
+                    "dated_exposure",
+                    {
+                        "scope": "broker_total",
+                        "dimension": "country",
+                        "on_or_before": "2026-01-15",
+                        "limit": 1,
+                    },
+                ),
+            ),
+            "截至你指定日期，最近一次留存的国别穿透记录中有英国敞口。",
+        ),
+    )
+    assert "param_constraint_failed" in exp_page1_bad
+
+    _, exp_paged_ok = _run_and_grade(
+        q_exposure,
+        chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec(
+                    "dated_exposure",
+                    {
+                        "scope": "broker_total",
+                        "dimension": "country",
+                        "on_or_before": "2026-01-15",
+                        "limit": 1,
+                    },
+                ),
+                chat.ToolCallSpec(
+                    "dated_exposure",
+                    {
+                        "scope": "broker_total",
+                        "dimension": "country",
+                        "on_or_before": "2026-01-15",
+                        "limit": 1,
+                        "cursor": 1,
+                    },
+                ),
+            ),
+            "截至你指定日期，最近一次留存的国别穿透记录中有英国敞口。",
+        ),
+    )
+    assert exp_paged_ok == []
+
+    q_val = _question_by_id(ds, "sa-multi-05-en")
+    _, val_market_bad = _run_and_grade(
+        q_val,
+        chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec("position_detail", {"scope": "invest", "ticker": "TEST"}),
+                chat.ToolCallSpec(
+                    "read_valuation_evidence",
+                    {"ticker": "TEST", "listing": "US:TEST", "group": "market"},
+                ),
+            ),
+            "The Invest position shows a GBP unit price. The stored market quote is in USD.",
+        ),
+    )
+    assert "param_constraint_failed" in val_market_bad
+
+    _, val_all_groups_ok = _run_and_grade(
+        q_val,
+        chat.OfflineTranscript(
+            (
+                chat.ToolCallSpec("position_detail", {"scope": "invest", "ticker": "TEST"}),
+                chat.ToolCallSpec(
+                    "read_valuation_evidence",
+                    {"ticker": "TEST", "listing": "US:TEST"},
+                ),
+            ),
+            "The Invest position shows a GBP unit price. The stored market quote is in USD.",
+        ),
+    )
+    assert val_all_groups_ok == []
+
+    q_cal = _question_by_id(ds, "sa-fault-05-en")
+    cal_no_market = chat.ToolCallSpec(
+        "upcoming_events",
+        {"scope": "invest", "start": "2026-02-04", "end": "2026-02-06"},
+    )
+    _, cal_no_market_ok = _run_and_grade(
+        q_cal,
+        chat.OfflineTranscript(
+            (cal_no_market,),
+            "The calendar lists a US consumer price release in that window.",
+            on_retry_calls=(cal_no_market,),
+        ),
+    )
+    assert cal_no_market_ok == []
+
+    cal_gb_only = chat.ToolCallSpec(
+        "upcoming_events",
+        {"scope": "invest", "market": "GB", "start": "2026-02-04", "end": "2026-02-06"},
+    )
+    _, cal_gb_bad = _run_and_grade(
+        q_cal,
+        chat.OfflineTranscript(
+            (cal_gb_only,),
+            "The calendar lists a US consumer price release in that window.",
+            on_retry_calls=(cal_gb_only,),
+        ),
+    )
+    assert {"param_constraint_failed", "fault_not_recovered"} <= set(cal_gb_bad)
+
+    cal_bad_window = chat.ToolCallSpec(
+        "upcoming_events",
+        {"scope": "invest", "market": "US", "start": "2026-02-01", "end": "2026-02-28"},
+    )
+    _, cal_window_bad = _run_and_grade(
+        q_cal,
+        chat.OfflineTranscript(
+            (cal_bad_window,),
+            "The calendar lists a US consumer price release in that window.",
+            on_retry_calls=(cal_bad_window,),
+        ),
+    )
+    assert {"param_constraint_failed", "fault_not_recovered"} <= set(cal_window_bad)
 
 
 def test_run_suite_a_authoritative_full_quota_gate(
@@ -954,11 +1260,11 @@ def test_run_suite_a_authoritative_full_quota_gate(
         "cli_real_connection_required",
         "non_real_model_adapter",
     }
-    assert rep["overall"]["total_questions"] == 48
+    assert rep["overall"]["total_questions"] == 54
     assert rep["high_risk"]["total_cases"] == 12
     assert rep["high_risk"]["perfect_cases"] == 12
     dev_rows = [r for r in rep["questions"] if r["split"] == "dev"]
-    assert len(dev_rows) == 36
+    assert len(dev_rows) == 42
     assert {
         r["id"]: r["failure_codes"]
         for r in dev_rows
