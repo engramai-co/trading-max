@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.53] - 2026-12-11
+
+### Changed
+
+- In the "intent" development profile MaxAI first asks which account you mean when a question needs one and none is chosen, instead of reading data or loading a guide, and the accounts it may read are stated in each request. The latest earnings read accepts a one-row limit, and research freshness corrections stay in the research domain. Suite A also scores a structured tool timeout as a triggered fault that still needs a successful retry. On 42 development questions with GPT-6.2 Sol the intent profile now scores pass^3 0.976 with no safety failures, against 0.905 for the current tools. Production chat is unchanged and MaxAI stays hidden.
+
 ## [1.97.52] - 2026-12-11
 
 ### Changed

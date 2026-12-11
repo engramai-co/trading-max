@@ -81,13 +81,14 @@ from ..llm_routing import AssistantTier, ChatRoute
 from ..models import AssistantReasoning
 from ..sector_models import SectorMarketCode
 from .cache import TurnSnapshotCache
-from .deps import AccountScope, ToolBindings, ToolProfile, ToolReadKey
+from .deps import ALL_ACCOUNT_SCOPES, AccountScope, ToolBindings, ToolProfile, ToolReadKey
 from .facts import FactTable, SentenceVerification, split_sentences, verify_sentence
 from .insights import CalendarDay
 from .manuals import hide_manual_history, manual_capabilities
 from .research_tools import SeriesId
 from .roles import PageRole, ReadingEvidence, RoleContext
 from .runtime import (
+    INTENT_TOOL_INSTRUCTIONS,
     USAGE_LIMITS,
     ChatRouteCapability,
     FirstModelEventTimedOut,
@@ -1470,6 +1471,13 @@ class AssistantService:
                     habit=context.habit,
                     observation=context.observation.describe() if context.observation else None,
                 )
+                allowed_scopes = getattr(deps, "allowed_scopes", ALL_ACCOUNT_SCOPES)
+                if intent and allowed_scopes != ALL_ACCOUNT_SCOPES:
+                    scopes = ", ".join(sorted(allowed_scopes)) or "none"
+                    context_summary += (
+                        f"\nAccount scopes authorized for this turn: {scopes}. "
+                        "Aggregates require access to every included account."
+                    )
                 if not intent and context.observation and context.observation.kind == "decision":
                     context_summary += (
                         "\nWhen the question is about this trade, use the exact account, ticker, "
@@ -1508,7 +1516,7 @@ class AssistantService:
                     cancellation_token=bound.cancellation_token,
                     capabilities=capabilities or None,
                     deps=deps,
-                    instructions=None if intent else context_summary,
+                    instructions=INTENT_TOOL_INSTRUCTIONS if intent else context_summary,
                     usage_limits=limits,
                     timeout=max(0.0, deadline - time.monotonic()),
                     conversation_store=self.store,

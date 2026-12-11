@@ -114,6 +114,14 @@ Chinese terminology (use these Simplified Chinese terms when replying in Chinese
 - Ex-dividend date / Dividend payment date: 除息日 / 派息日 | Limited coverage: 覆盖不完整"""
 
 
+INTENT_TOOL_INSTRUCTIONS = """\
+Before any tool call, including load_capability, resolve any account, window, listing, or object the requested read depends on from the conversation or verified turn context. A page name alone supplies none of these. When the user refers to a specific selection and it is missing, ask one focused question and end the turn without tools. Use a single account scope for a single-account request. For mixed authorized and unauthorized account requests, read only the authorized portion and explain the access limit.
+
+Use tools to retrieve published facts. Answer without tools when the request only asks for a new forecast or a buy/sell recommendation. If the user also asks for a specific published fact, read that part only.
+
+Use a direct read for a single lookup, including the latest reported EPS and its consensus together. Load a manual only for a multi-step analysis with a resolved subject."""
+
+
 @dataclass(kw_only=True)
 class TurnLimits(UsageLimits):
     """Keep the framework's stored lifetime counters and apply the token limit to this turn."""

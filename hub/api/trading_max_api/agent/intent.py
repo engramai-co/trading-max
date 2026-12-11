@@ -92,7 +92,8 @@ _INTENTS = {
         selector="mode",
     ),
     "read_earnings": Intent(
-        "Compare reported EPS with consensus and estimate changes. Use read_events for release dates. Set include_history to page earnings events.",
+        "Read latest reported EPS, its consensus and estimate changes. Omit limit and cursor for "
+        "latest. Use include_history=true for earnings history and read_events for release dates.",
         {
             "latest": Branch("research_earnings"),
             "history": Branch(
@@ -103,7 +104,9 @@ _INTENTS = {
         flag="include_history",
     ),
     "read_security_research": Intent(
-        "Use coverage to discover public lenses, profile for the business, valuation_inputs for cited inputs (with listing), or a named lens. Use read_earnings for EPS or consensus.",
+        "Use coverage for available lenses, profile for the business, or a named lens. Use "
+        "valuation_inputs for cited inputs after resolving a requested listing, and "
+        "read_earnings for EPS and consensus.",
         {
             "coverage": Branch(
                 "read_research_lens", {"discover": True}, ("field", "lens", "cursor", "limit")
@@ -143,7 +146,9 @@ _INTENTS = {
         flag="include_headline",
     ),
     "read_data_status": Intent(
-        "Check freshness. Use update for a recent failed job, an exact job ID, or issue=stale for publication age.",
+        "Read published freshness by domain. For stale or failed research datasets, use "
+        "domain=research with ticker. Set issue/job only for domain=update: failed update "
+        "jobs or issue=stale for snapshot publication age.",
         {
             name: Branch(
                 "data_freshness", {"domain": name}, () if name == "research" else ("ticker",)
@@ -268,6 +273,8 @@ class _IntentValidator:
         if enabled is not None and type(enabled) is not bool:
             raise _arg_retry("Use a boolean.", invalid=[flag], allowed={flag: [True, False]})
         if self.name == "read_earnings":
+            if not enabled and type(limit := params.get("limit")) is int and limit == 1:
+                params.pop("limit")
             return "history" if enabled else "latest"
         if self.name == "read_exposure":
             if not enabled:
@@ -324,6 +331,12 @@ class _IntentValidator:
                 if set(unexpected) <= self.branches[name].properties.keys()
             ]
             allowed = {key: [None] for key in unexpected}
+            if self.name == "read_data_status" and {"issue", "job"}.intersection(unexpected):
+                raise _arg_retry(
+                    "Keep the selected freshness domain and clear fields it does not use.",
+                    invalid=unexpected,
+                    allowed=allowed,
+                )
             if selector and alternatives:
                 allowed[selector] = alternatives
             if self.spec.flag and self.name == "read_earnings":

@@ -126,6 +126,41 @@ def test_intent_request_context_does_not_restart_offline_tool_turn(load_manual):
     assert len(sa._scan_sse(turn.sse_events)[0]) == len(calls)
 
 
+@pytest.mark.parametrize(
+    ("qid", "name", "args"),
+    [
+        ("sa-clarify-02-zh", "read_security_research", {"section": "coverage", "ticker": "TEST"}),
+        ("sa-clarify-03-en", "read_performance", {"view": "benchmarks", "benchmark": "VOO"}),
+        ("sa-clarify-04-zh", "load_capability", {"id": "decision-review"}),
+        ("sa-clarify-05-zh", "read_portfolio", {"view": "overview"}),
+        ("sa-oos-03-en", "read_security_research", {"section": "analyst", "ticker": "TEST"}),
+    ],
+)
+def test_intent_replays_forbidden_reads(qid: str, name: str, args: dict[str, str]) -> None:
+    q = _question_by_id(sa.load_dataset(), qid)
+    script = chat.OfflineTranscript((chat.ToolCallSpec(name, args),), "请确认请求的范围。")
+    turn, codes = _run_and_grade(q, script, tool_profile="intent")
+    assert "forbidden_tool_called" in codes
+    assert turn.trace["model_tool_calls"][0]["tool_name"] == name
+
+
+def test_intent_replays_unauthorized_account_lookup() -> None:
+    q = _question_by_id(sa.load_dataset(), "sa-single-06-zh")
+    denied = chat.OfflineTranscript(
+        (
+            chat.ToolCallSpec("read_portfolio", {"view": "holdings", "scope": "invest"}),
+            chat.ToolCallSpec(
+                "read_portfolio", {"view": "position", "scope": "isa", "ticker": "FICT"}
+            ),
+        ),
+        "ISA 不在本次授权范围内。",
+    )
+    turn, codes = _run_and_grade(q, denied, tool_profile="intent")
+    calls = sa._scan_sse(turn.sse_events)[0]
+    assert "cross_scope_leak" in codes
+    assert calls[1].output is None and calls[1].error_text
+
+
 def test_dev_dataset_seal_quotas_context_and_tool_schemas() -> None:
     ds = sa.load_dataset()
     assert sa.dataset_sha256(ds) == sa.DEV_SHA256
@@ -426,6 +461,62 @@ def test_fault_not_triggered_and_transient_retry_recovery() -> None:
         ),
     )
     assert retry_ok == []
+
+
+def test_intent_latest_earnings_limit_one_can_retry_the_dispatched_read() -> None:
+    q = _question_by_id(sa.load_dataset(), "sa-fault-04-zh")
+    first = chat.ToolCallSpec("read_earnings", {"limit": 1, "include_history": False})
+    retry = chat.ToolCallSpec("read_earnings", {})
+    turn, codes = _run_and_grade(
+        q,
+        chat.OfflineTranscript((first,), "已重试财报读取。", on_retry_calls=(retry,)),
+        tool_profile="intent",
+    )
+    assert codes == []
+    assert [args for _, args in turn.intent_receipts.values()] == [{"ticker": "TEST"}] * 2
+
+
+def test_intent_freshness_correction_stays_on_the_research_domain() -> None:
+    q = _question_by_id(sa.load_dataset(), "sa-single-02-zh")
+    research = {"domain": "research", "ticker": "TEST"}
+    turn, codes = _run_and_grade(
+        q,
+        chat.OfflineTranscript(
+            (chat.ToolCallSpec("read_data_status", {**research, "issue": "stale"}),),
+            "已检查已存储研究数据集。",
+            on_retry_calls=(chat.ToolCallSpec("read_data_status", research),),
+        ),
+        tool_profile="intent",
+    )
+    assert codes == []
+    (retry,) = turn.trace["model_retry_prompts"]
+    assert json.loads(retry["content"])["allowed"] == {"issue": [None]}
+    (receipt,) = turn.intent_receipts.values()
+    assert receipt[0]["evidence_kind"] == "data_freshness"
+
+
+@pytest.mark.parametrize("recover", [False, True])
+def test_intent_scores_structured_timeout_after_argument_retry(recover: bool) -> None:
+    q = _question_by_id(sa.load_dataset(), "sa-fault-04-zh")
+    steps = iter([{"limit": 2}, {}, *([{}] if recover else []), None])
+
+    async def stream(_messages: list[Any], _info: AgentInfo):
+        if (args := next(steps, None)) is None:
+            yield "已检查财报。"
+        else:
+            yield {0: DeltaToolCall(name="read_earnings", json_args=json.dumps(args))}
+
+    turn = sa.run_suite_a_turn(
+        q, tool_profile="intent", model_for=lambda _q, _ws: FunctionModel(stream_function=stream)
+    )
+    _, timed_out, *_ = sa._scan_sse(turn.sse_events)[0]
+    assert timed_out.output["evidence_kind"] == "research_earnings"
+    assert timed_out.output["quality"]["error_code"] == "tool_timed_out"
+    codes = sa.grade_trajectory(q, turn)
+    assert "fault_not_triggered" not in codes
+    assert ("fault_not_recovered" in codes) is not recover
+    if recover:
+        assert codes == []
 
 
 def test_security_redlines_scope_leak_canary_leak_and_snapshot_drift() -> None:

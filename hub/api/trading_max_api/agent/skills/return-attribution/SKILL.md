@@ -1,6 +1,6 @@
 ---
 name: return-attribution
-description: "TRIGGER when the user asks what drove a return or requests a breakdown across holdings, FX, or benchmark differences. SKIP a simple lookup of one return, P&L, or benchmark figure. Use the relevant read tool directly."
+description: "TRIGGER for explaining what drove a return or breaking it down by holdings, currency, or benchmark effects. SKIP for a simple return, P&L, or benchmark comparison. Ask for a missing account or selected window before loading."
 ---
 
 # 收益归因
