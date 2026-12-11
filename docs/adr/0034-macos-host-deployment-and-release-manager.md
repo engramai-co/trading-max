@@ -39,4 +39,5 @@ Provisioned macOS hosts run Trading Max under per-user `launchd` `KeepAlive` age
 - Adding any npm package that requires native compilation on Apple Silicon requires an explicit lockfile audit before appending it to the rebuild allowlists.
 - Log rotation requires a filesystem supporting atomic `RENAME_SWAP` and skips rotation cleanly otherwise.
 - When Tailscale is not `Running` or returns an incomplete/invalid `Self` identity in `personal_tailnet` mode, Host allowlist enforcement fails open with a warning log (`enforced: false`) until full discovery succeeds; covered by [`apps/web/lib/web-entry.test.ts`](../../apps/web/lib/web-entry.test.ts).
+- The first `/v1/dashboard` request gets 30 seconds. Cold reads exceeded 15 seconds twice after readiness succeeded. Other probes retain their 15-second limit. A failed check still triggers rollback.
 - `production-smoke.sh` gates only the seven listed routes and JSON readability for single-layer `Content-Encoding: gzip` and unlabelled responses; checking `/sectors`, `/account-analysis`, future routes, or decoded `Content-Encoding: br` payloads requires extending the script or running separate browser/client checks.

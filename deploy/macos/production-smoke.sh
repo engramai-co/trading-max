@@ -6,7 +6,12 @@ WEB_BASE="${TRADING_MAX_WEB_BASE:-http://127.0.0.1:3413}"
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 fetch_json() {
-  curl --fail --silent --show-error --max-time 15 "$1"
+  local timeout_seconds="${2:-15}"
+  curl --fail --silent --show-error --max-time "$timeout_seconds" "$1" || {
+    local status=$?
+    printf 'Smoke failed on %s (curl %s, limit %ss)\n' "${1#"$API_BASE"}" "$status" "$timeout_seconds" >&2
+    return "$status"
+  }
 }
 
 health="$(fetch_json "$API_BASE/health")"
@@ -25,7 +30,7 @@ if payload.get("status") != "ready":
     raise SystemExit(f"readiness failed: {payload}")
 '
 
-fetch_json "$API_BASE/v1/dashboard" >/dev/null
+fetch_json "$API_BASE/v1/dashboard" 30 >/dev/null
 fetch_json "$API_BASE/v1/research/status" >/dev/null
 snapshot="$(fetch_json "$API_BASE/v1/snapshots/latest")"
 printf '%s' "$snapshot" | /usr/bin/python3 -c '
