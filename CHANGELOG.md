@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.50] - 2026-12-11
+
+### Added
+
+- A development tool profile for MaxAI, "intent", gives the model the same ten read-only tools on every page: portfolio, exposure, performance, events, earnings, security research, price moments, decisions, market board and data status, each with a small set of views. Every view calls the existing read and keeps its time limit, evidence and citations, and a card chat adds one tool that reads the selected card within the card's own scope. Production chat still uses the current tools; the new profile is for side-by-side evaluation before switching. MaxAI stays hidden.
+
 ## [1.97.49] - 2026-12-11
 
 ### Changed

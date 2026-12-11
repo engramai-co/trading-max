@@ -68,6 +68,7 @@ from .facts import FACT_EVIDENCE, mint_slots
 
 MAX_ARGUMENT_BYTES = 16 * 1024
 MAX_RESULT_BYTES = 48 * 1024
+INTENT_RECEIPT_BYTES = 160
 MAX_PAGE_ITEMS = 20
 
 BROKER = "account/broker_snapshot_metrics.json"
@@ -254,6 +255,12 @@ class PositionArgs(Scoped, Paged):
 class ExposureArgs(Scoped, Paged):
     dimension: Literal["country", "sector", "gics", "company"] = Field(
         description="Exposure grouping."
+    )
+
+
+class CategoryExposureArgs(ExposureArgs):
+    category: str | None = Field(
+        default=None, min_length=1, max_length=180, exclude_if=lambda v: v is None
     )
 
 
@@ -617,6 +624,8 @@ def _tool_read_key(name: str | None, args: Any) -> ToolReadKey:
     params = to_jsonable_python(_effective_tool_args(args))
     if not isinstance(params, dict):
         return ToolReadKey(frozenset())
+    if isinstance(args, dict) and "intent_view" in args:
+        params["view"] = args["intent_view"]
     if name == "read_research_lens" and params.get("field"):
         params.pop("lens", None)
     return ToolReadKey(
@@ -840,8 +849,20 @@ def _fallback_error_envelope(
 
 
 class _AssistantToolset(FunctionToolset[AssistantDeps]):
+    async def call_tool(self, name, tool_args, ctx, tool):
+        if ctx.deps.tool_profile == "intent":
+            from .intent import IntentTool
+
+            if isinstance(tool, IntentTool):
+                return await RoleToolset(self).call_tool(name, tool_args, ctx, tool)
+        return await super().call_tool(name, tool_args, ctx, tool)
+
     async def get_tools(self, ctx: Context):
         all_tools = await super().get_tools(ctx)
+        if ctx.deps.tool_profile == "intent":
+            from .intent import intent_tools
+
+            return intent_tools(ctx, self, all_tools)
         page_sources = ctx.deps.resolved_page_sources()
         if (
             ctx.deps.role_bindings is not None
@@ -925,6 +946,10 @@ class RoleToolset(WrapperToolset):
     async def get_tools(self, ctx: Context):
         registered = await super().get_tools(ctx)
         bindings = getattr(ctx.deps, "role_bindings", None)
+        if getattr(ctx.deps, "tool_profile", "tuned") == "intent" and isinstance(
+            self.wrapped, _AssistantToolset
+        ):
+            return registered
         if bindings is not None:
             result = {}
             for name, tool in registered.items():
@@ -1029,8 +1054,26 @@ class RoleToolset(WrapperToolset):
         return result
 
     async def call_tool(self, name, tool_args, ctx, tool):
+        receipt = {}
+        if getattr(ctx.deps, "tool_profile", "tuned") == "intent":
+            from .intent import IntentTool
+
+            if isinstance(tool, IntentTool):
+                view = tool_args["intent_view"]
+                tool = tool.branches[view].tool
+                tool_args = {"args": tool_args["args"]}
+                operation = tool.tool_def.name
+                receipt = {
+                    "evidence_kind": operation,
+                    "tool": name,
+                    "view": "sector"
+                    if name == "read_market_board" and view == "headline"
+                    else view,
+                }
+                name = operation
         if not self.mint_facts or name not in FACT_EVIDENCE:
-            return await self._call_read(name, tool_args, ctx, tool)
+            result = await self._call_read(name, tool_args, ctx, tool)
+            return {**result, **receipt} if receipt else result
         async with ctx.deps.turn_state.facts.order_read() as ready:
             result = await self._call_read(name, tool_args, ctx, tool)
             await ready.wait()
@@ -1039,7 +1082,7 @@ class RoleToolset(WrapperToolset):
             return mint_slots(
                 ctx.deps,
                 name,
-                result,
+                {**result, **receipt} if receipt else result,
                 max_bytes=MAX_RESULT_BYTES,
                 tool_args=_mapped(_effective_tool_args(tool_args)),
             )
@@ -1051,6 +1094,16 @@ class RoleToolset(WrapperToolset):
         is_func = isinstance(tool, FunctionToolsetTool)
         try:
             with anyio.move_on_after(timeout) as scope:
+                if getattr(ctx.deps, "tool_profile", "tuned") == "intent" and name in {
+                    "market_sector",
+                    "sector_headline",
+                    "global_map",
+                    "exposure_benchmark",
+                    "update_issue",
+                }:
+                    await anyio.to_thread.run_sync(
+                        ctx.deps.ensure_page_sources, abandon_on_cancel=True
+                    )
                 if is_func and toolset_timeout is not None:
                     with abandon_threads_on_cancel():
                         result = await tool.call_func(tool_args, ctx)
@@ -1330,7 +1383,12 @@ class _Read:
                 issues=issue_list,
             )
             result = _attach_bound_arguments(self.deps, self.tool, self.args, result)
-            if _bytes(result) <= MAX_RESULT_BYTES:
+            budget = MAX_RESULT_BYTES - (
+                INTENT_RECEIPT_BYTES
+                if getattr(self.deps, "tool_profile", "tuned") == "intent"
+                else 0
+            )
+            if _bytes(result) <= budget:
                 return result
             count -= 1
         raise RuntimeError("Assistant result metadata exceeded the fixed byte limit")
@@ -1662,6 +1720,7 @@ def lookthrough_exposure(ctx: Context, args: ExposureArgs) -> Json:
     if not isinstance(raw.get(rows_key), list):
         return read.missing("exposure_dimension_unavailable", keys=(LOOKTHROUGH,))
     rows, coverage, issues = _exposure_reading(raw, args.dimension)
+    rows = _filter_exposure(rows, args)
     ref = read.ref(LOOKTHROUGH)
     if ref and ref.warnings:
         issues.append("source_reported_warnings")
@@ -1680,6 +1739,21 @@ def lookthrough_exposure(ctx: Context, args: ExposureArgs) -> Json:
         keys=(LOOKTHROUGH,),
         issues=issues,
     )
+
+
+def _filter_exposure(rows: list[Json], args: ExposureArgs) -> list[Json]:
+    category = getattr(args, "category", None)
+    if category is None:
+        return rows
+    target = category.casefold()
+    return [
+        row
+        for row in rows
+        if any(
+            isinstance(row.get(key), str) and row[key].casefold() == target
+            for key in ("name", "code", "ticker", "isin")
+        )
+    ]
 
 
 def _math_scope(scope: AccountScope) -> Scope:

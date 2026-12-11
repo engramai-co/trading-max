@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / s) for s in ("", "hub/backend/src", "hub/api")]
@@ -20,6 +20,7 @@ sys.path[:0] = [str(ROOT / s) for s in ("", "hub/backend/src", "hub/api")]
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai.models import Model, function, test, wrapper
 from trading_max_api.agent import facts, runtime, service
+from trading_max_api.agent.deps import ToolProfile
 from trading_max_api.agent.facts import FactSlot
 
 from tools import assistant_eval_bench as bench
@@ -138,7 +139,9 @@ def load_dataset(path: Path = DEV_DATASET_PATH, *, split: str = "dev", **kw: Any
     return ds
 
 
-def run_suite_a_turn(q: SuiteAQuestion, *, model_for: Any, **kw: Any) -> SuiteATurnResult:
+def run_suite_a_turn(
+    q: SuiteAQuestion, *, model_for: Any, tool_profile: ToolProfile = "tuned", **kw: Any
+) -> SuiteATurnResult:
     exp_t, budget = len(q.pre_turns) + 1, kw.get("budget")
     if budget and (br := budget.exceeded_reason):
         return SuiteATurnResult(expected_turns=exp_t, trace={"budget_exceeded_reason": br})
@@ -186,6 +189,7 @@ def run_suite_a_turn(q: SuiteAQuestion, *, model_for: Any, **kw: Any) -> SuiteAT
                 if pr.status_code != 200 or not pd or not sv:
                     raise RuntimeError(f"pre_turn {i} failed for {q.id}")
                 newer = ws.publish_newer_snapshot() if pre.get("publish_newer_after") else newer
+            svc.tool_profile = tool_profile
             if q.fault_injection:
                 chat._inject_tool_fault(ts, q.fault_injection)
             m, unm0 = model_for(q, ws), budget.unmeasured_requests if budget else 0
@@ -519,6 +523,8 @@ def _run_suite_a(
     h_ds, h_sha = kw.get("holdout_dataset"), kw.get("holdout_sha256")
     h_sha = h_sha or (dataset_sha256(h_ds) if h_ds is not None else None)
     tkw = {"model_for": model_for, "reasoning": kw.get("reasoning"), "budget": budget}
+    if "tool_profile" in kw:
+        tkw["tool_profile"] = kw["tool_profile"]
     rows, sf, real_ok = [], 0, True
     for split, q in q_list:
         n, atts, passed, qc = hr_rep if q.high_risk else repeat, [], 0, set()
@@ -616,6 +622,8 @@ def _run_suite_a(
         "billing": budget.limit.billing if budget else None,
     }
     out |= {"budget": budget_report, "by_language": bl, "by_category": bc}
+    if "tool_profile" in tkw:
+        out["tool_profile"] = tkw["tool_profile"]
     out["suite_b_input_version"] = 3
     out["candidate"] = (
         {"provider": _cli_cn.provider, "model": _cli_cn.model}
@@ -645,6 +653,12 @@ def main(argv: Any = None) -> int:
     for f, d in (("--repeat", 3), ("--high-risk-repeat", 5), ("--max-requests", 600)):
         p.add_argument(f, type=int, default=d)
     p.add_argument("--billing", choices=("api", "subscription"), default="api")
+    p.add_argument(
+        "--tool-profile",
+        choices=get_args(ToolProfile),
+        default="tuned",
+        help="MaxAI tool surface for the candidate run.",
+    )
     a = p.parse_args(argv)
     try:
         dev, hf = load_dataset(), a.holdout_file
@@ -689,6 +703,8 @@ def main(argv: Any = None) -> int:
         lg = bench.BudgetLedger(lim, cn.provider, cn.model, "candidate", perf_counter())
         rk = {"mode": "real_model", "repeat": a.repeat, "reasoning": a.reasoning, "budget": lg}
         rk |= {"high_risk_repeat": a.high_risk_repeat, "dev_dataset": dev, "holdout_dataset": h}
+        if a.tool_profile != "tuned":
+            rk["tool_profile"] = a.tool_profile
         rep = _run_suite_a(
             qs, model_for=lambda _q, _ws: ea.build_model(cn, max_retries=0), _cli_cn=cn, **rk
         )

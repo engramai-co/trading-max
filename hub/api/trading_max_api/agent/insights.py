@@ -44,6 +44,7 @@ from .tools import (
     MAX_RESULT_BYTES,
     TECHNICAL,
     CalendarDay,
+    CategoryExposureArgs,
     Context,
     ExposureArgs,
     Json,
@@ -54,6 +55,7 @@ from .tools import (
     _broker,
     _bytes,
     _exposure_reading,
+    _filter_exposure,
     _iso,
     _mapped,
     _math_scope,
@@ -85,6 +87,10 @@ class FXArgs(Scoped, Paged):
 
 class ExposureHistoryArgs(ExposureArgs):
     on_or_before: CalendarDay
+
+
+class DatedCategoryArgs(ExposureHistoryArgs, CategoryExposureArgs):
+    pass
 
 
 class ReviewArgs(Scoped, Paged):
@@ -365,6 +371,7 @@ def exposure_data(deps: AssistantDeps, args: ExposureHistoryArgs) -> Json:
     if not isinstance(raw.get(rows_key), list):
         return read.missing("exposure_dimension_unavailable", keys=[key])
     rows, coverage, issues = _exposure_reading(raw, args.dimension, dated=True)
+    rows = _filter_exposure(rows, args)
     if (ref := read.ref(key)) and ref.warnings:
         issues.append("source_reported_warnings")
     return read.page(

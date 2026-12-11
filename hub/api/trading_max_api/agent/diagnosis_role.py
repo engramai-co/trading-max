@@ -1,6 +1,7 @@
 """Explain a terminal update or stale publication without passing raw logs to a model."""
 
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -19,6 +20,16 @@ class DiagnosisContext(RoleContext):
     def job_required(self):
         if bool(self.job) != (self.issue == "job"):
             raise ValueError("Choose the failed job or the stale publication")
+        return self
+
+
+class LatestDiagnosisArgs(DiagnosisContext):
+    issue: Literal["job", "stale"] = "job"
+
+    @model_validator(mode="after")
+    def job_required(self):
+        if self.job and self.issue == "stale":
+            raise ValueError("Use a job ID only with issue=job.")
         return self
 
 
@@ -71,11 +82,31 @@ def update_issue(ctx: tools.Context, args: DiagnosisContext):
     if not sources:
         return read.missing("job_unavailable")
     try:
-        job = sources.job(args.job)
+        if args.job:
+            job = sources.job(args.job)
+        else:
+            recent = sources.recent_jobs(20) if sources.recent_jobs else ()
+            job = max(
+                (
+                    record
+                    for record in recent
+                    if record.status in {"failed", "interrupted"} and record.finished_at
+                ),
+                key=lambda record: record.finished_at,
+                default=None,
+            )
     except FileNotFoundError:
         return read.missing("job_unavailable")
-    if job.job_id != args.job or job.status not in {"failed", "interrupted"} or not job.finished_at:
+    if job is None:
+        return read.missing("job_unavailable")
+    if (
+        (args.job and job.job_id != args.job)
+        or job.status not in {"failed", "interrupted"}
+        or not job.finished_at
+    ):
         return read.missing("job_not_terminal")
+    if args.job is None:
+        read = replace(read, args=DiagnosisContext(issue="job", job=job.job_id))
     failed = [s for s in job.stages if s.status == "failed"]
     messages = [job.error or "", *(s.error or "" for s in failed)]
     mismatch = any(
@@ -87,6 +118,7 @@ def update_issue(ctx: tools.Context, args: DiagnosisContext):
     )
     return read.result(
         data={
+            **({"job_id": job.job_id} if args.job is None else {}),
             "finished_at": job.finished_at.astimezone(LONDON).isoformat(),
             "status": job.status,
             "failed_broker_reconciliation": mismatch,
