@@ -9,6 +9,7 @@ export function benchmarkComparison(
   scope: Scope,
   series: Record<string, BenchmarkPricePoint[]> | undefined,
   names: readonly string[],
+  preservePortfolioWindow = false,
 ) {
   const portfolio = points.filter((point) => navNumber(point, scope, "Twr") != null);
   const benchmarks = names.map((name) => ({
@@ -18,17 +19,21 @@ export function benchmarkComparison(
     ])),
   }));
   const priced = (prices: Map<string, number | null>, point: NavPoint) => (prices.get(day(point)) ?? 0) > 0;
-  const usable = benchmarks.filter(({ prices }) => portfolio.filter((point) => priced(prices, point)).length > 1);
-  const shared = usable.length ? portfolio.filter((point) => usable.every(({ prices }) => priced(prices, point))) : [];
+  const usable = benchmarks.filter(({ prices }) => preservePortfolioWindow
+    ? portfolio.length > 1 && priced(prices, portfolio[0]) && priced(prices, portfolio.at(-1)!)
+    : portfolio.filter((point) => priced(prices, point)).length > 1);
+  const shared = preservePortfolioWindow ? portfolio
+    : usable.length ? portfolio.filter((point) => usable.every(({ prices }) => priced(prices, point))) : [];
 
   if (shared.length < 2) return { points: portfolio, comparisons: [], missing: names.length > 0 };
 
+  const comparisons = usable.map(({ name, prices }) => {
+    const start = prices.get(day(shared[0]))!;
+    return { name, values: shared.map((point) => priced(prices, point) ? prices.get(day(point))! / start - 1 : null) };
+  });
   return {
     points: shared,
-    comparisons: usable.map(({ name, prices }) => {
-      const start = prices.get(day(shared[0]))!;
-      return { name, values: shared.map((point) => prices.get(day(point))! / start - 1) };
-    }),
-    missing: usable.length < names.length,
+    comparisons,
+    missing: usable.length < names.length || comparisons.some(({ values }) => values.includes(null)),
   };
 }

@@ -1174,7 +1174,8 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         const durations = exchange.user && toolDurations.get(exchange.user.id);
         const blocks = answerBlocks(effectiveAssistant);
         const outcome = readTurnOutcome(effectiveAssistant);
-        const blockStatus = outcome ?? (blocks.length && interrupted === "stopped" ? "interrupted" : undefined);
+        const blockStatus = outcome === "interrupted" && interrupted === "stopped" && !blocks.length
+          ? undefined : outcome ?? (blocks.length && interrupted === "stopped" ? "interrupted" : undefined);
         const hasBlockReply = blocks.length > 0 || Boolean(outcome);
         const heldReply = streamingTurn && !hasBlockReply ? record.frozenAssistant : null;
         const heldBlocks = answerBlocks(heldReply);
