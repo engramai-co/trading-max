@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.47] - 2026-12-11
+
+### Changed
+
+- MaxAI-Bench Suite A can run real-model evaluations with a Codex subscription login. It caps the number of model requests and uses the Hub's OAuth credentials in read-only mode. Evaluations leave token refresh to the Hub, and the production login flow stays the same.
+
 ## [1.97.46] - 2026-12-11
 
 ### Changed
