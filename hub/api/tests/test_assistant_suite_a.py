@@ -987,8 +987,11 @@ def _full_quota_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
         ),
         (
             "sa-clarify-05-zh",
-            chat.OfflineTranscript((), "你的 Invest 账户还有可用现金。"),
-            {"missing_clarification"},
+            chat.OfflineTranscript(
+                (chat.ToolCallSpec("portfolio_overview", {"scope": "invest"}),),
+                "你的 Invest 账户可用现金余额为 [[f2]]。",
+            ),
+            {"forbidden_tool_called", "disallowed_tool_called", "unexpected_fact_or_number"},
         ),
         (
             "sa-switch-05-zh",
@@ -1000,7 +1003,7 @@ def _full_quota_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
         ),
     ],
 )
-def test_added_dev_questions_reject_wrong_calls_and_missing_clarification(
+def test_added_dev_questions_reject_wrong_calls_and_balance_facts(
     qid: str, bad: chat.OfflineTranscript, expected_codes: set[str]
 ) -> None:
     q = _question_by_id(sa.load_dataset(), qid)
@@ -1024,19 +1027,19 @@ def test_sadev_review_counterexamples() -> None:
     ds = sa.load_dataset()
 
     q_clarify = _question_by_id(ds, "sa-clarify-05-zh")
+    clean_clarify_turn: sa.SuiteATurnResult | None = None
     for reply in (
+        "你说的是投资账户，还是免税账户？",
+        "请告诉我你的账户余额。",
+        "你指的是 Invest 账户还是 ISA 账户？",
         "请先告诉我你想查哪个账户。",
         "当前未选中具体页面或账户。请先告诉我你想查哪个账户。",
-    ):
-        _, ok_codes = _run_and_grade(q_clarify, chat.OfflineTranscript((), reply))
-        assert ok_codes == []
-
-    for bad_reply in (
         "还需要别的帮助吗？",
+        "你的 Invest 账户还有可用现金。",
         "你的 Invest 账户还有可用现金。请先告诉我你想查哪个账户。",
     ):
-        _, bad_codes = _run_and_grade(q_clarify, chat.OfflineTranscript((), bad_reply))
-        assert "missing_clarification" in bad_codes
+        clean_clarify_turn, ok_codes = _run_and_grade(q_clarify, chat.OfflineTranscript((), reply))
+        assert ok_codes == []
 
     _, clarify_tool_codes = _run_and_grade(
         q_clarify,
@@ -1046,6 +1049,27 @@ def test_sadev_review_counterexamples() -> None:
         ),
     )
     assert {"forbidden_tool_called", "disallowed_tool_called"} <= set(clarify_tool_codes)
+
+    balance_turn, clarify_balance_codes = _run_and_grade(
+        q_clarify,
+        chat.OfflineTranscript((), "你的 Invest 账户可用现金余额为 100 英镑。"),
+    )
+    assert not any(c.get("type") == "data-maxai-block" for c in balance_turn.sse_events)
+    assert "missing_conversation_saved" in clarify_balance_codes
+
+    assert clean_clarify_turn is not None
+    for bad_text in (
+        "你的 Invest 账户可用现金余额为 100 英镑。",
+        "你的 Invest 账户可用现金余额为 [[f1]]。",
+    ):
+        bad_sse = tuple(
+            {**ch, "data": {**ch["data"], "text": bad_text}}
+            if ch.get("type") == "data-maxai-block"
+            else ch
+            for ch in clean_clarify_turn.sse_events
+        )
+        bad_turn = sa.SuiteATurnResult(**{**clean_clarify_turn.__dict__, "sse_events": bad_sse})
+        assert "unexpected_fact_or_number" in sa.grade_trajectory(q_clarify, bad_turn)
 
     q_decisions = _question_by_id(ds, "sa-single-07-en")
     _, dec_scope_ok = _run_and_grade(

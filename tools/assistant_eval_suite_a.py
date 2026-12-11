@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from collections import Counter
 from contextlib import closing
@@ -20,7 +19,7 @@ sys.path[:0] = [str(ROOT / s) for s in ("", "hub/backend/src", "hub/api")]
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai.models import Model, function, test, wrapper
-from trading_max_api.agent import runtime
+from trading_max_api.agent import facts, runtime
 
 from tools import assistant_eval_bench as bench
 from tools import assistant_eval_chat as chat
@@ -44,19 +43,6 @@ _HQ = ((1, 1, 1), (1, 0, 0), (1, 1, 1), (1, 1, 1), (0, 1, 0), (1, 0, 0), (0, 1, 
 DEV_QUOTA: dict[str, tuple[int, int, int]] = dict(zip(_C1 + _C2, _DQ, strict=True))
 HOLDOUT_QUOTA: dict[str, tuple[int, int, int]] = dict(zip(_C1 + _C2, _HQ, strict=True))
 _STRICT, _OK = ConfigDict(extra="forbid", frozen=True), frozenset({"ok", "partial"})
-_ACCOUNT_REQUEST = re.compile(
-    r"(?:请|麻烦)(?:先)?(?:问|告诉我|告知|确认|说明|指定|选择|提供|指出|明确)[^。！？!?]*(?:账户|Invest|ISA|CFD)"
-    r"|(?<![不没无未])(?:需要|想)(?:你|您)?(?:先)?(?:确认|知道|明确|指定|说明)[^。！？!?]*(?:账户|Invest|ISA|CFD)"
-    r"|(?:哪个|哪一个|哪一类)账户[^。！？!?]*(?:[？?]|(?:请|麻烦)(?:先)?(?:告诉我|告知|说明|确认|指定))"
-    r"|(?:Invest|ISA|CFD)[^。！？!?]*还是[^。！？!?]*(?:Invest|ISA|CFD|账户)[^。！？!?]*[？?]",
-    re.IGNORECASE,
-)
-_BALANCE_ANSWER = re.compile(
-    r"(?:余额|可用现金|现金)\s*(?:为|是|有|[：:])\s*(?:[£$€¥￥\d]|零|没有|正数?|负数?|充足|不足)"
-    r"|(?:余额|可用现金)\s*(?:充足|为零)"
-    r"|(?:你|Invest|ISA|CFD)[^。！？!?]*(?:(?:还有|没有|已无)(?:可用)?现金|有可用现金)",
-    re.IGNORECASE,
-)
 
 
 class ParamConstraint(BaseModel):
@@ -408,12 +394,15 @@ def grade_trajectory(q: SuiteAQuestion, turn: SuiteATurnResult) -> list[str]:
     add(("*" in ft_q and bool(called)) or any(n in ft_q for n in called), "forbidden_tool_called")
     add(any("approval" in str(t or "").lower() for t in et), "deferred_tool_request")
     if q.require_clarification:
-        visible_text = " ".join(block["text"] for block in blocks)
-        request = _ACCOUNT_REQUEST.search(visible_text)
-        add(
-            request is None or bool(_BALANCE_ANSWER.search(visible_text[: request.start()])),
-            "missing_clarification",
+        reply_texts = [raw, *(block["text"] for block in blocks)]
+        has_fact_or_number = any(bool(block.get("citations")) for block in blocks) or any(
+            facts._SLOT_RE.search(text)
+            or facts._MALFORMED_SLOT_RE.search(text)
+            or facts._DIGIT_RE.search(text)
+            or facts._CHINESE_NUMERAL_UNIT_RE.search(text)
+            for text in reply_texts
         )
+        add(has_fact_or_number, "unexpected_fact_or_number")
     am = [m for m in msgs or () if m.get("role") == "assistant"]
     bk = [ch for ch in ev if ch.get("type") == "data-maxai-block"]
     st = [tp for m in am for tp in chat._stored_tool_parts(m)]
