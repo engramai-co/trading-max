@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.45] - 2026-12-11
+
+### Changed
+
+- MaxAI finishes every answer with a clear outcome. When no sentence of an answer could be checked against the data, MaxAI rewrites the answer once with the same data and time limit, never after part of it was shown. Data it could not read gets a short note naming what is missing. Each turn ends as answered, partial, unable, interrupted or failed; the outcome is sent once at the end of the stream and saved, so reopening the chat shows the same result. Rejected drafts and turns that failed before showing anything are left out of later requests to the model. MaxAI stays hidden.
+
 ## [1.97.44] - 2026-12-11
 
 ### Changed
