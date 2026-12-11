@@ -22,6 +22,7 @@ export default function CitedResearch() {
     const value = params.get(key);
     if (value) query.set(key,value);
   }
+  for (const kind of params.getAll("kinds")) query.append("kinds", kind);
   const url = "/research/" + encodeURIComponent(ticker) + "/citation?" + query;
   const result = useQuery({queryKey:["research-citation",url],queryFn:({signal})=>readApi<components["schemas"]["ResearchCitation"]>(url,signal),
     enabled:params.has("snapshotId") && params.has("evidenceId"), retry:false, staleTime:0, refetchOnMount:"always"});

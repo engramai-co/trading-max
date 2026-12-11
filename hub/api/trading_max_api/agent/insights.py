@@ -5,13 +5,13 @@ from __future__ import annotations
 from bisect import bisect_left
 from collections import Counter
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from functools import partial
 from itertools import pairwise
 from math import prod
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, Field, StringConstraints, model_validator
+from pydantic import Field, StringConstraints, model_validator
 from trading_max.analytics.decision_review import CALCULATION_VERSION
 from trading_max.analytics.exposure_history import DIMENSIONS, PREFIX, TOP_COMPANIES
 from trading_max.analytics.key_moments import key_moments
@@ -43,6 +43,7 @@ from .tools import (
     LIVE,
     MAX_RESULT_BYTES,
     TECHNICAL,
+    CalendarDay,
     Context,
     ExposureArgs,
     Json,
@@ -63,15 +64,6 @@ from .tools import (
     _text,
     _ticker_row,
 )
-
-
-def _day(value: str) -> str:
-    return date.fromisoformat(value).isoformat()
-
-
-type CalendarDay = Annotated[
-    str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}$"), AfterValidator(_day)
-]
 
 
 class DailyArgs(Scoped, Paged):

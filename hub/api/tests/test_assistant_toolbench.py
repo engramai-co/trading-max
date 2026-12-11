@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import time
+from functools import partial
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 from trading_max.research import calendar
-from trading_max_api.agent import toolbench
+from trading_max_api.agent import toolbench, tools
 
 from tools.assistant_eval_fixture import build_workspace_for_profile
 
@@ -144,3 +146,62 @@ def test_slow_exchange_calendars_are_charged_to_the_calendar_stage(
     stages = report["tools"]["upcoming_events"]["cold"]["stages_ms"]
     assert stages["calendar"]["p50"] >= 200
     assert stages["calendar"]["p50"] > 10 * stages["other"]["p50"]
+
+
+def test_dispatch_validates_dates_before_reading(state_root, monkeypatch):
+    def unexpected_read(*_args, **_kwargs):
+        pytest.fail("invalid date reached the reader")
+
+    monkeypatch.setattr(tools, "_history_input", unexpected_read)
+    with pytest.raises(ValidationError):
+        tools.DecisionsArgs(scope="invest", range="1M", since="2026-02-30")
+    assert tools.DecisionsArgs(scope="invest", range="1M", since="2024-02-29").since == "2024-02-29"
+    registry = toolbench.RoleToolset(toolbench.build_assistant_toolset())
+    deps = toolbench.open_hub(state_root, "tuned").for_run()
+    dispatch = partial(toolbench.dispatch_call, registry, "recent_decisions")
+    _, stages, outcome = toolbench.call_once(
+        dispatch, deps, {"scope": "invest", "range": "1M", "since": "2026-02-30"}
+    )
+    assert outcome == "retry:arguments"
+    assert "thread_queue" not in stages
+
+
+def test_dispatched_modes_separate_cold_and_same_turn_page(state_root, capsys):
+    report, output = run(
+        capsys,
+        "--state-root",
+        str(state_root),
+        "--tool",
+        "upcoming_events",
+        "--mode",
+        "all",
+        "--dispatch",
+        "--repeat",
+        "1",
+        "--ticker",
+        "TEST",
+    )
+    modes = report["tools"]["upcoming_events"]
+    assert set(modes) == {"cold", "warm", "page"}
+    for summary in modes.values():
+        assert set(summary["outcomes"]) <= {"ok", "partial"}
+        assert summary["stages_ms"]["thread_queue"]["p95"] > 0
+    assert modes["cold"]["stages_ms"]["calendar"]["p95"] > 0
+    assert modes["page"]["stages_ms"]["event_index"]["p95"] == 0
+    assert "TEST" not in output
+
+
+def test_dispatch_times_abandoned_worker_after_real_timeout(state_root):
+    registry = toolbench.build_assistant_toolset()
+
+    def slow_read(_ctx: tools.Context, args: tools.Scoped) -> tools.Json:
+        time.sleep(0.12)
+        return {"status": "ok"}
+
+    registry.add_function(tools._async_tool(slow_read), takes_ctx=True, timeout=0.03)
+    dispatch = partial(toolbench.dispatch_call, toolbench.RoleToolset(registry), "slow_read")
+    deps = toolbench.open_hub(state_root, "tuned").for_run()
+    total, stages, outcome = toolbench.call_once(dispatch, deps, {"scope": "invest"})
+    assert outcome == "retry:timeout"
+    assert total < stages["worker_finished"]
+    assert stages["worker_finished"] >= 0.12

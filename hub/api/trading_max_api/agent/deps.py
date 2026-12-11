@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel
 from pydantic_ai import ModelRetry
+from trading_max.stage_timing import staged
 
 from ..dashboard_models import ResearchPriceSeries, ResearchTradeMarker
 from ..index_models import IndexHistory
@@ -243,6 +244,7 @@ class AssistantDeps:
             self.turn_state.page_sources = self.bind_page_sources()
         return self.turn_state.page_sources
 
+    @staged("listing")
     def selected_listing(self, ticker: str, *, light: bool = False) -> PinnedListing:
         if self.pin_listing and self.manifest:
             if (

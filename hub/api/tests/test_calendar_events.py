@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from pydantic_ai import ModelRetry
 from trading_max.research.calendars.refresh import MACRO_KEY
 from trading_max.research.news import NEWS_KEY
@@ -17,7 +18,13 @@ from trading_max_api.credentials import InMemoryCredentialStore
 
 
 def publish(
-    store, headline="Synthetic release", *, eps_currency="USD", markers=None, earnings_dates=None
+    store,
+    headline="Synthetic release",
+    *,
+    eps_currency="USD",
+    markers=None,
+    earnings_dates=None,
+    macro_boundary=False,
 ):
     from trading_max.research.analyst_evidence import earnings_events
 
@@ -178,6 +185,15 @@ def publish(
             }
         },
     }
+    if macro_boundary:
+        macro = payloads[MACRO_KEY]
+        macro.update(window_start="2026-11-26", window_end="2026-11-30")
+        macro["sources"]["hk"]["events"][0].update(
+            market="US",
+            date="2026-11-25",
+            instant="2026-11-26T02:00:00+00:00",
+            timezone="America/New_York",
+        )
     return store.publish_typed(
         scope="research",
         source="synthetic",
@@ -280,6 +296,60 @@ def test_pinned_api_calendar_dates_and_early_close(tmp_path):
         assert {"news", "macro"} == {
             r["kind"] for r in client.get("/health").json()["eventRefreshes"]
         }
+
+
+@pytest.mark.parametrize(
+    ("market", "day", "expected"),
+    [("US", "2026-11-25", 1), (None, "2026-11-26", 1), ("GB", "2026-11-25", 0)],
+)
+def test_macro_calendar_matches_full_rows_and_reads_only_macro(
+    tmp_path, monkeypatch, market, day, expected
+):
+    store = ArtifactStore(tmp_path)
+    publish(store, macro_boundary=True)
+    query = {"scope": "invest", "market": market, "start": day, "end": day, "limit": 20}
+    factory = AssistantDepsFactory(store)
+    full = events.event_data(factory.for_run(), events.EventArgs(**query), upcoming=True)
+    reads = []
+    original = store.read_json
+
+    def read(run_id, key):
+        reads.append(key)
+        return original(run_id, key)
+
+    monkeypatch.setattr(store, "read_json", read)
+    narrow = events.UpcomingEventArgs(**query, kinds=["macro"])
+    result = events.event_data(factory.for_run(), narrow, upcoming=True)
+    filtered = [row for row in full["data"]["items"] if row["kind"] == "macro"]
+    assert result["data"]["items"] == filtered
+    assert result["data"]["total_items"] == len(filtered) == expected
+    assert reads == [MACRO_KEY]
+    if market == "US":
+        assert result["status"] == "partial"
+        assert result["quality"]["issues"] == ["outside_published_macro_window"]
+        assert filtered[0]["local_date"] == "2026-11-26"
+        assert filtered[0]["status"] == "provisional"
+
+
+def test_calendar_filters_dividends_and_exchange_before_pagination(tmp_path):
+    store = ArtifactStore(tmp_path)
+    publish(store)
+    deps = AssistantDepsFactory(store).for_run()
+    query = args().model_dump()
+    with pytest.raises(ValidationError):
+        events.UpcomingEventArgs(**query, kinds=["news"])
+    full = events.event_data(deps, events.EventArgs(**query), upcoming=True)
+    filtered = [
+        row
+        for row in full["data"]["items"]
+        if row["kind"] in {"dividend", "ex_dividend", "dividend_pay", "holiday", "half_day"}
+    ]
+    selected = events.UpcomingEventArgs(**{**query, "limit": 1}, kinds=["dividend", "exchange"])
+    page = events.event_data(deps, selected, upcoming=True)["data"]
+    assert page["items"] == filtered[:1]
+    assert page["total_items"] == len(filtered) > 1
+    second = selected.model_copy(update={"cursor": page["next_cursor"]})
+    assert events.event_data(deps, second, upcoming=True)["data"]["items"] == filtered[1:2]
 
 
 def test_conflicting_fill_instrument_does_not_match_exact_listing(tmp_path):
@@ -755,12 +825,15 @@ def test_cited_holding_event_returns_the_original_single_row(tmp_path, ticker, k
         assert client.get(path, params=query | {"event_id": "ev_missing"}).status_code == 404
 
 
-def test_bound_market_calendar_row_reopens_with_the_original_arguments(tmp_path):
+@pytest.mark.parametrize("kinds", [None, ["exchange"], ["dividend", "exchange"]])
+def test_bound_market_calendar_row_reopens_with_the_original_arguments(tmp_path, kinds):
     app = create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
     publish(app.state.store)
     deps = app.state.assistant.deps_for_run("research", "Europe/London")
     day = "2026-11-27"
-    args = events.EventArgs(ticker="ALFA", market="US", start=day, end=day, scope="broker_total")
+    args = events.UpcomingEventArgs(
+        ticker="ALFA", market="US", start=day, end=day, scope="broker_total", kinds=kinds
+    )
     response = events.event_data(deps, args, upcoming=True)
     rows = response["data"]["items"]
     assert any(row["kind"] == "half_day" for row in rows), rows
@@ -778,6 +851,8 @@ def test_bound_market_calendar_row_reopens_with_the_original_arguments(tmp_path)
         "evidenceId": response["evidence_id"],
         "snapshotId": deps.snapshot_id,
     }
+    if kinds:
+        params["kinds"] = kinds
     reopened = TestClient(app).get("/v1/research/MARKET/citation", params=params)
     assert reopened.status_code == 200, (reopened.status_code, row["date"], row["market"])
     assert reopened.json()["output"]["data"]["items"] == rows

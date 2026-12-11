@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import shutil
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -25,7 +27,7 @@ from trading_max.research.assistant_projection import (
 from trading_max.research.held_funds import BROKER_SNAPSHOT_KEY, FUND_PRICES_KEY
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
 from trading_max.research.valuation_evidence import EvidenceBinding, Metric
-from trading_max_api.agent import research_tools, tools
+from trading_max_api.agent import research_tools, toolbench, tools
 from trading_max_api.agent.deps import AssistantDepsFactory
 from trading_max_api.alert_monitor import LiveAlertStore
 from trading_max_api.artifacts import ArtifactStore
@@ -245,9 +247,12 @@ def _build_synthetic_workspace(
                             "id": f"rep-{ticker}",
                             "date": "2026-02-05",
                             "status": "reported",
-                            "epsEstimate": 0.6,
-                            "epsActual": 0.65,
+                            "estimatedEps": 0.6,
+                            "actualEps": 0.65,
                             "surprisePct": 8.33,
+                            "fiscalPeriod": "2025Q4",
+                            "currency": "USD",
+                            "source": "synthetic-provider",
                         },
                         {
                             "id": f"sched-{ticker}",
@@ -552,18 +557,47 @@ def test_sliced_and_whole_artifact_paths_match_for_all_affected_tools(
             assert sliced_res == unsliced_res
             assert sliced_res["status"] in {"ok", "partial"}
 
-        events_field_args = tools.ResearchArgs(
-            ticker=ticker, lens="analyst", field="earningsEvents"
+        direct = tools.ResearchArgs(ticker=ticker, field="earningsEvents")
+        explicit = direct.model_copy(update={"lens": "analyst"})
+        expected = tools.read_research_lens(unsliced_ctx, explicit)
+        assert [row["status"] for row in expected["data"]["items"]] == ["reported", "scheduled"]
+        assert tools.read_research_lens(sliced_ctx, direct) == expected
+        technical_ctx = replace(
+            sliced_ctx,
+            deps=replace(
+                sliced_ctx.deps, page_bindings={"read_research_lens": {"lens": "technical"}}
+            ),
         )
-        assert tools.read_research_lens(sliced_ctx, events_field_args) == tools.read_research_lens(
-            unsliced_ctx, events_field_args
+        routed = asyncio.run(
+            toolbench.dispatch_call(
+                tools.RoleToolset(tools.build_assistant_toolset()),
+                "read_research_lens",
+                technical_ctx,
+                {"ticker": ticker, "field": "earningsEvents", "discover": True},
+            )
         )
+        bound = routed.pop("bound_arguments")
+        assert (bound["lens"], bound["discover"]) == ("analyst", "false")
+        assert routed == expected
 
         earnings_args = research_tools.SecurityArgs(ticker=ticker)
         sliced_earnings = research_tools.research_earnings(sliced_ctx, earnings_args)
         unsliced_earnings = research_tools.research_earnings(unsliced_ctx, earnings_args)
         assert sliced_earnings == unsliced_earnings
         assert sliced_earnings["status"] == "ok"
+        brief = sliced_earnings["data"]
+        assert brief["report"] == {
+            "date": "2026-02-05",
+            "id": f"rep-{ticker}",
+            "fiscalPeriod": "2025Q4",
+            "currency": "USD",
+            "actual": 0.65,
+            "estimate": 0.6,
+            "surprise": 8.33,
+        }
+        assert {estimate["metric"] for estimate in brief["estimates"]} == {"eps", "revenue"}
+        assert brief["changes"][0]["current"] == 2.5
+        assert sliced_earnings["sources"][0]["source_id"].startswith("src_")
 
         for group in VALUATION_GROUPS:
             val_args = tools.ValuationArgs(ticker=ticker, listing=f"US:{ticker}", group=group)

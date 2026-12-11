@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.44] - 2026-12-11
+
+### Changed
+
+- MaxAI reads the calendar and earnings faster and more reliably. The calendar tool accepts an optional list of event kinds, so a macro question reads only the macro table instead of every holding's earnings; results match the full read row for row. Listing lookups are built once per turn instead of once per security. Asking for earnings events now reads the analyst view directly, and the evidence link opens that view. Dates are checked as real calendar days before any data is read.
+- The MaxAI tool benchmark can time tools through the real dispatch path, split by stage, and records when a timed-out read actually finishes.
+
 ## [1.97.43] - 2026-12-09
 
 ### Changed

@@ -70,9 +70,26 @@ uv run python tools/assistant_eval_suite_a.py --real --provider openai --model g
 
 ## Tool benchmark (`trading_max_api.agent.toolbench`)
 
-Times the slow-path tools (calendar, news, period, research and valuation reads) against a state root without a model, split into `artifact_read`, `calendar` (exchange calendar construction), `event_index` and `other`. Stages come from `trading_max.stage_timing` markers, which do nothing outside a measurement. `cold` clears process caches and opens new stores per call; `warm` reuses the stores and starts a new turn per call. Outcomes are the tools' own status and error category. `--profile legacy` runs the paths kept from before 1.97.28. Tools run in isolation, so worker contention and thread-pool queueing stay outside the numbers; `cold` resets application caches only, so the OS page cache still shapes them. Output names tools, stages, outcomes and error classes only. It opens stores like the Hub, so run it on an APFS clone:
+Time the calendar, timeline, period, research and valuation tools without a model. Add
+`--dispatch` to use the chat toolset's validation, per-tool timeout, error handling and fact
+projection. Stage timing covers the worker queue, artifact reads and decoding, listing
+resolution, exchange calendar construction and lookup, event indexing and page assembly.
+For an abandoned worker, `worker_finished` measures the time from dispatch to the worker's
+actual return. Total time measures when the caller received the timeout. Other stages
+include work the thread did after that timeout.
+
+With `--dispatch`, `cold` starts a fresh Python process per sample. A cold sample can still
+benefit from the OS page cache. `warm` reuses the process and snapshot across fresh turns.
+Dispatch mode also supports `page`, which follows the first page's cursor in the same turn.
+`all` runs all three.
+Output contains timings, tool names and outcome labels. Use a synthetic workspace or an
+APFS clone.
 
 ```bash
-cp -cR "$STATE_ROOT" /tmp/tm-bench-root
-uv run python -m trading_max_api.agent.toolbench --state-root /tmp/tm-bench-root --ticker <held ticker>
+uv run python -m trading_max_api.agent.toolbench --state-root /tmp/tm-bench-root --dispatch --mode all --tool upcoming_events --kind macro --market US
 ```
+
+`upcoming_events` accepts `kinds` for macro releases, earnings, dividends and exchange
+closures. Macro-only queries read the macro publication directly. Calendar citations retain
+the category filters. `read_research_lens` routes `field=earningsEvents` and its citations to
+the analyst view. Calendar dates are validated before reading a publication.
