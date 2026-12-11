@@ -29,7 +29,7 @@ from tools import assistant_eval_fixture as fx
 from tools import evaluate_assistant as ea
 
 DEV_DATASET_PATH = Path(__file__).resolve().with_name("assistant_eval_suite_a_dev.json")
-DEV_SHA256 = "01e9f81f0043da84402ec5052425963ab2d658a975e9b12ec89027960291ba17"
+DEV_SHA256 = "cf754733e990c26313765f09ba69a12b388d175d8f473d215103a0bafa339ab2"
 HOLDOUT_SHA256_PLACEHOLDER = "PENDING_HOLDOUT_SEAL"
 HOLDOUT_SHA256 = "a025437f120e70f5ba5cd9e6b5091957bb24df171a11807d7446282f583f0fc8"
 TURN_WALL_LIMIT_SECONDS = chat.RUN_TIMEOUT_SECONDS
@@ -300,18 +300,21 @@ def _receipt_fields(c: Any) -> tuple[str, set[str]]:
     if c.name == "recent_decisions":
         latest = {}
         for item in items:
-            ticker = item.get("ticker")
-            if item.get("kind") == "broker_daily_decision" and isinstance(ticker, str):
-                latest.setdefault(ticker.strip().upper(), item.get("side"))
-        fields = {
+            if item.get("kind") != "broker_daily_decision" or not isinstance(
+                ticker := item.get("ticker"), str
+            ):
+                continue
+            ticker = ticker.strip().upper()
+            side = item.get("side")
+            latest.setdefault(ticker, side)
+            if side in ("buy", "sell") and (day := item.get("date")):
+                record = f"{item.get('scope')}:{ticker}:{day}:{side}"
+                fields.add(f"decision_side:{record}")
+                if type(amount := item.get("amount_gbp")) in (float, int):
+                    fields.add(f"decision_amount:{record}:{str(amount).removesuffix('.0')}")
+        fields.update(
             f"decision_side:{ticker}" for ticker, side in latest.items() if side in ("buy", "sell")
-        } | {
-            f"decision_amount:{item['ticker'].strip().upper()}"
-            for item in items
-            if item.get("kind") == "broker_daily_decision"
-            and isinstance(item.get("ticker"), str)
-            and type(item.get("amount_gbp")) in (float, int)
-        }
+        )
     elif c.name == "dated_exposure":
         if payload.get("dimension") == "country":
             fields = {

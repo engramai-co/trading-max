@@ -471,6 +471,45 @@ def test_intent_latest_earnings_limit_one_can_retry_the_dispatched_read() -> Non
 
 
 @pytest.mark.parametrize("qid", ["sa-single-09-en", "sa-single-10-zh"])
+@pytest.mark.parametrize(
+    ("scope", "date_field", "day", "passed"),
+    [
+        ("invest", "since", "2026-02-03", True),
+        ("invest", "decision_date", "2026-02-02", False),
+        ("isa", "since", "2026-02-03", False),
+    ],
+)
+def test_single_decision_facts_grade_the_returned_record(
+    monkeypatch, qid: str, scope: str, date_field: str, day: str, passed: bool
+) -> None:
+    q = _question_by_id(sa.load_dataset(), qid)
+    target = {"ticker": "TEST", "side": "buy", "date": "2026-02-03", "amount_gbp": 33}
+    older = {**target, "date": "2026-02-02"}
+    decisions = {
+        "accounts": {
+            "A": {"status": "available", "decisions": [older, target]},
+            "B": {"status": "available", "decisions": [target]},
+        },
+    }
+    monkeypatch.setattr(
+        fx,
+        "build_workspace_for_profile",
+        lambda root, profile: fx.build_eval_workspace_with_overrides(
+            root, profile=profile, extra_artifacts_overrides={tools.DECISIONS: decisions}
+        ),
+    )
+    call = chat.call_spec(
+        "read_decisions", view="recent", scope=scope, ticker="TEST", **{date_field: day}
+    )
+    transcript = replace(_full_quota_transcript(q), calls=(call,))
+    turn, codes = _run_and_grade(q, transcript)
+    (read,) = sa._scan_sse(turn.sse_events)[0]
+    (record,) = read.output["data"]["items"]
+    assert (record["scope"], record["date"]) == (scope, day)
+    assert codes == ([] if passed else ["param_constraint_failed"])
+
+
+@pytest.mark.parametrize("qid", ["sa-single-09-en", "sa-single-10-zh"])
 def test_single_decision_facts_reject_a_timeline_detour(qid: str) -> None:
     q = _question_by_id(sa.load_dataset(), qid)
     transcript = _full_quota_transcript(q)

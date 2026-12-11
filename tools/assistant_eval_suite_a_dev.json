@@ -520,13 +520,11 @@
             "recent_decisions"
           ],
           "args": {
-            "scope": "invest",
-            "ticker": "TEST",
-            "decision_date": "2026-02-03"
+            "scope": "invest"
           },
           "match": "all",
           "receipt_fields": [
-            "decision_amount:TEST"
+            "decision_amount:invest:TEST:2026-02-03:buy:33"
           ]
         }
       ],
@@ -569,13 +567,11 @@
             "recent_decisions"
           ],
           "args": {
-            "scope": "invest",
-            "ticker": "TEST",
-            "decision_date": "2026-02-03"
+            "scope": "invest"
           },
           "match": "all",
           "receipt_fields": [
-            "decision_side:TEST"
+            "decision_side:invest:TEST:2026-02-03:buy"
           ]
         }
       ],
