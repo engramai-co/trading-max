@@ -17,8 +17,10 @@ export const sourceWords = {
   inference: ["推断", "Inference"], publisher: ["披露", "Disclosure"],
 } as const;
 const verifiedCitation = Symbol("verifiedCitation");
+export const blockCitation = Symbol("blockCitation");
 export type Evidence = components["schemas"]["ReadingEvidence"] & {
   [verifiedCitation]?: {text: string; field: string; details: CitationDetails};
+  [blockCitation]?: true;
 };
 export type Reading = components["schemas"]["RoleReading"];
 
@@ -54,6 +56,11 @@ function externalCitationUrl(value: string) {
   return username || password ? null : href;
 }
 
+function isBlockMoneyWindow(ref: Evidence) {
+  return ref[blockCitation] && ref.tool === "period_performance" &&
+    /^\/data\/(window_start|window_end|last_observation)$/.test(ref.arguments?.field ?? "");
+}
+
 export function evidenceHref(ref: Evidence): string | null {
   const href = recordHref(ref);
   const args = ref.arguments ?? {};
@@ -61,7 +68,7 @@ export function evidenceHref(ref: Evidence): string | null {
   if (!href?.startsWith("/") || (!args.snapshotId && !field)) return href;
   const url = new URL(href, "https://workspace.invalid");
   if (args.snapshotId) url.searchParams.set("snapshotId", args.snapshotId);
-  if (field) url.searchParams.set("field", field);
+  if (field && !isBlockMoneyWindow(ref)) url.searchParams.set("field", field);
   return url.pathname + url.search + url.hash;
 }
 
@@ -119,8 +126,9 @@ function recordHref(ref: Evidence): string | null {
     if (habit) params.set("habit", habit);
   }
   if (path === "/analytics") {
-    const periodMoney = ref.tool === "period_performance" && Object.hasOwn(PERIOD_MONEY_LABELS, a.metric);
-    params.set("view", periodMoney || (ref.tool === "period_performance" && a.range === "1D") ? "money" : "returns");
+    const periodMoney = isBlockMoneyWindow(ref) || (ref.tool === "period_performance" && Object.hasOwn(PERIOD_MONEY_LABELS, a.metric));
+    const periodReturn = ref[blockCitation] && ref.tool === "period_performance" && a.field?.startsWith("/data/twr/");
+    params.set("view", periodMoney || (!periodReturn && ref.tool === "period_performance" && a.range === "1D") ? "money" : "returns");
     if (["daily_returns","selected_money","holding_fx_split","selected_daily","selected_fx"].includes(ref.tool) && a.start && a.end) {
       params.set("view",a.view ?? "returns"); params.set("inspectFrom",a.start); params.set("inspectTo",a.end);
       if (a.snapshotId) params.set("snapshotId",a.snapshotId);
@@ -136,7 +144,7 @@ function recordHref(ref: Evidence): string | null {
       if (!a.snapshotId) return null;
       params.set("snapshotId", a.snapshotId);
     }
-    if (ref.tool === "compare_benchmarks" && a.start && a.end && a.start.length === 10 && a.end.length === 10) {
+    if ((ref.tool === "compare_benchmarks" || periodReturn) && dayPattern.test(a.start ?? "") && dayPattern.test(a.end ?? "")) {
       params.set("returnFrom", a.start);
       params.set("returnTo", a.end);
     }

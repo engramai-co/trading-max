@@ -2,7 +2,7 @@ import type { FinishReason, UIMessage } from "ai";
 import type { Locale } from "@/components/locale-provider";
 import type { useCopy } from "../foundation";
 import type { RoleCard } from "./context";
-import { verifiedLines } from "./chat-reply";
+import { hasAnswerBlocks, readTurnOutcome, verifiedLines } from "./chat-reply";
 import { displayTurns } from "./evidence";
 import { errorLabel } from "./status-label";
 import type { TurnContext } from "./turn-context";
@@ -115,6 +115,7 @@ export function beginTurnAttempt(
     frozenAssistant?: UIMessage | null;
   },
 ): TurnStore {
+  const previous = params.frozenAssistant;
   return {
     active: { userMessageId: params.userMessageId, attemptId: params.attemptId },
     turns: {
@@ -126,7 +127,9 @@ export function beginTurnAttempt(
         requestContext: params.requestContext,
         turnContext: params.turnContext,
         card: params.card,
-        frozenAssistant: params.frozenAssistant,
+        frozenAssistant: previous && readTurnOutcome(previous)
+          ? { ...previous, parts: previous.parts.filter(part => part.type !== "data-turn-outcome") }
+          : previous,
         workStepsMessage: undefined,
         status: "streaming",
       },
@@ -145,7 +148,7 @@ function finishTurn(
   if (store.active?.attemptId !== attemptId) return { store, announcement: null };
   const { userMessageId } = store.active;
   const record = store.turns[userMessageId];
-  const previous = record.frozenAssistant;
+  const keepCurrentReply = hasAnswerBlocks(message) || readTurnOutcome(message);
   const nextWorkSteps =
     announcement.kind === "completed"
       ? undefined
@@ -166,7 +169,7 @@ function finishTurn(
           errorCode: announcement.kind === "failed" ? announcement.errorCode : undefined,
           frozenAssistant: announcement.kind === "completed"
             ? undefined
-            : previous ?? cloneMessage(message),
+            : keepCurrentReply ? cloneMessage(message) : record.frozenAssistant ?? cloneMessage(message),
           workStepsMessage: nextWorkSteps,
         },
       },
@@ -200,16 +203,21 @@ export function settleTurnAttempt(
   },
 ) {
   if (store.active?.attemptId !== attemptId) return { store, announcement: null };
-  if (isAbort || sawAbort) return stopTurnAttempt(store, attemptId, assistantMessage, snapshotId);
+  const outcome = readTurnOutcome(assistantMessage);
+  if (outcome === "interrupted" || (!outcome && (isAbort || sawAbort))) {
+    return stopTurnAttempt(store, attemptId, assistantMessage, snapshotId);
+  }
   let announcement: TurnAnnouncement;
-  if (isDisconnect || (!isError && !sawFinish)) {
+  if (outcome && outcome !== "failed") {
+    announcement = { kind: "completed" };
+  } else if (!outcome && (isDisconnect || (!isError && !sawFinish))) {
     announcement = { kind: "failed", status: "disconnected" };
-  } else if (isError || finishReason === "error" || finishReason === "length" || finishReason === "content-filter") {
+  } else if (outcome === "failed" || isError || finishReason === "error" || finishReason === "length" || finishReason === "content-filter") {
     const status = errorCode === "provider_rate_limited" || errorCode === "assistant_busy" ? "rate_limited" : "failed";
     announcement = { kind: "failed", status, errorCode };
   } else {
     const lines = assistantMessage ? verifiedLines(assistantMessage, locale, timeZone) : [];
-    if (!lines.length) {
+    if (!lines.length && !hasAnswerBlocks(assistantMessage)) {
       return finishTurn(
         store,
         attemptId,

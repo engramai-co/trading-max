@@ -24,4 +24,5 @@ export const assistantStepListClass = [
 export const assistantStepStatusClass = "mx-assistant-step-status shrink-0 text-[0.75rem]/[inherit]";
 export const assistantStatusClass = "mx-assistant-status flex min-h-6 items-center gap-2 rounded-md text-[0.8125rem]/[1.25rem] text-muted-foreground";
 export const assistantAnswerClass = "mx-assistant-answer";
+export const assistantTurnStatusClass = "mx-assistant-turn-status text-[0.8125rem]/[inherit] text-muted-foreground";
 export const assistantTurnBodyClass = "mx-assistant-turn-body flow-root";

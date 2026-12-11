@@ -30,6 +30,7 @@ import { ApiError, api, number, object, readApi, str } from "../data";
 import { useCopy } from "../foundation";
 import { isImeComposing } from "../shortcut-platform";
 import { CardTitle, EvidenceLink, ReadingLines } from "./cards";
+import { VerifiedBlockReply } from "./answer-blocks";
 import { useAssistant, type RoleCard } from "./context";
 import {
   captureReadingAnchor,
@@ -39,8 +40,11 @@ import {
   restoreReadingAnchor,
   type ReadingAnchorSnapshot,
 } from "./focus";
-import { replyText, verifiedInterruptedLines, verifiedLines } from "./chat-reply";
-import { citationPreview, readableDates, sourceLabel } from "./evidence";
+import {
+  answerBlocks, blockReplyText, hasAnswerBlocks, readTurnOutcome, replyText, turnOutcomeText,
+  verifiedInterruptedLines, verifiedLines,
+} from "./chat-reply";
+import { blockCitation, citationPreview, readableDates, sourceLabel } from "./evidence";
 import { phoneRecordHref, useAssistantRecordNavigation } from "./citation";
 import Link from "../link";
 import { AssistantStatusAnnouncer } from "./status-announcer";
@@ -83,7 +87,7 @@ import { readingSourceClass } from "./reading-classes";
 import {
   assistantAnswerClass, assistantHeadingClass, assistantSparkClass, assistantStatusClass,
   assistantStepListClass, assistantStepStatusClass, assistantThreadClass, assistantTranscriptClass,
-  assistantTurnBodyClass,
+  assistantTurnBodyClass, assistantTurnStatusClass,
 } from "./sidebar-classes";
 
 const questionClass = [
@@ -551,7 +555,8 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       const attempt = transport.finishAttempt();
       if (!attempt) return;
       const assistantMessage = assistantMessageForUserTurn(completed, attempt.userMessageId);
-      if (!isAbort && !isError && attempt.sawFinish && needsApproval(assistantMessage)) {
+      const outcome = readTurnOutcome(assistantMessage);
+      if (!outcome && !isAbort && !isError && attempt.sawFinish && needsApproval(assistantMessage)) {
         waitingApproval.current = attempt;
         return;
       }
@@ -576,13 +581,15 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       setTurnStore(settled.store);
       if (settled.announcement?.kind === "completed") {
         setCompletedAttempts(current => ({ ...current, [attempt.userMessageId]: attempt.id }));
+      }
+      if (settled.announcement && (settled.announcement.kind === "completed" || outcome)) {
         void client.invalidateQueries({ queryKey: ["assistant-conversations"] });
       }
       if (settled.announcement && ready) {
         setTerminalAnnouncement({
           attemptId: attempt.id,
           phaseKey: `terminal:${settled.announcement.kind}`,
-          text: turnAnnouncementText(settled.announcement, t),
+          text: turnOutcomeText(outcome, t) || turnAnnouncementText(settled.announcement, t),
         });
       }
     },
@@ -1079,7 +1086,8 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       turnContext: useCurrentData ? withoutPublication(currentTarget.turnContext) : record.turnContext,
       boundCard: useCurrentData ? null : record.card,
       replaceUserMessageId,
-      frozenAssistant: !useCurrentData && record.frozenAssistant && verifiedInterruptedLines(record.frozenAssistant, locale, timeZone).length
+      frozenAssistant: !useCurrentData && record.frozenAssistant &&
+        (hasAnswerBlocks(record.frozenAssistant) || verifiedInterruptedLines(record.frozenAssistant, locale, timeZone).length)
         ? record.frozenAssistant : undefined,
     });
     pendingRetryFocusRef.current = launchedId;
@@ -1119,11 +1127,14 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         const storedContext = exchange.user ? extractTurnContext(exchange.user) : null;
         const storedRequest = object(object(exchange.user?.metadata).turnContext);
         const storedPrompt = exchange.user?.parts.filter(part => part.type === "text").map(part => part.text).join("\n");
-        const expiredApproval = !retainedRecord && needsApproval(exchange.assistant);
-        const record = retainedRecord ?? (exchange.user && storedPrompt && (storedContext || expiredApproval) ? {
+        const storedOutcome = readTurnOutcome(exchange.assistant);
+        const storedInterruption = storedOutcome === "interrupted" ? "stopped" : storedOutcome === "failed" ? "failed" : undefined;
+        const expiredApproval = !retainedRecord && !storedOutcome && needsApproval(exchange.assistant);
+        const record = retainedRecord ?? (exchange.user && storedPrompt && (storedContext || storedOutcome || expiredApproval) ? {
           userMessageId: exchange.user.id, attemptId: 0, prompt: storedPrompt,
-          status: expiredApproval ? "failed" as const : "completed" as const,
+          status: storedInterruption ?? (expiredApproval ? "failed" as const : "completed" as const),
           ...(expiredApproval && { errorCode: "assistant_approval_expired" }),
+          ...(storedInterruption && { frozenAssistant: exchange.assistant }),
           requestContext: { ...storedRequest, timezone: timeZone },
           turnContext: storedContext ?? {}, card: null,
         } : undefined);
@@ -1161,10 +1172,18 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         const completedAttemptId = completedAttempts[turnId];
         const reservedHeight = reservedHeights[turnId];
         const durations = exchange.user && toolDurations.get(exchange.user.id);
-        const verified = !streamingTurn && !expiredApproval && effectiveAssistant
+        const blocks = answerBlocks(effectiveAssistant);
+        const outcome = readTurnOutcome(effectiveAssistant);
+        const blockStatus = outcome ?? (blocks.length && interrupted === "stopped" ? "interrupted" : undefined);
+        const hasBlockReply = blocks.length > 0 || Boolean(outcome);
+        const heldReply = streamingTurn && !hasBlockReply ? record.frozenAssistant : null;
+        const heldBlocks = answerBlocks(heldReply);
+        const verified = !hasBlockReply && !streamingTurn && !expiredApproval && effectiveAssistant
           ? verifyMessage(effectiveAssistant, locale, timeZone, Boolean(interrupted)) : [];
-        const retained = streamingTurn && record.frozenAssistant
-          ? verifyMessage(record.frozenAssistant, locale, timeZone, true) : [];
+        const retained = heldReply && !heldBlocks.length ? verifyMessage(heldReply, locale, timeZone, true) : [];
+        const hasAnswer = blocks.length > 0 || verified.length > 0;
+        const firstCitation = blocks.find(block => block.citations.length)?.citations[0];
+        const firstEvidence = firstCitation ? { ...firstCitation, [blockCitation]: true as const } : verified[0]?.evidence;
         const showAssistantTurn = Boolean(effectiveAssistant || record);
         const answerContext = record?.turnContext ?? resolved.turnContext;
         const followUps = answerContext.page === "research" && answerContext.lens === "technical"
@@ -1244,11 +1263,34 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
                   </>
                 ) : interrupted && record ? (
                   <>
-                    <p className="mx-assistant-turn-status text-[0.8125rem]/[inherit] text-muted-foreground">
-                      {turnStatusText(interrupted, record.errorCode, verified.length > 0, t)}
-                    </p>
+                    {!blockStatus && <p className={assistantTurnStatusClass}>
+                      {turnStatusText(interrupted, record.errorCode, hasAnswer, t)}
+                    </p>}
                     <WorkStepsDisclosure steps={steps} durations={durations} seconds={record ? elapsed[record.userMessageId] : undefined} />
                     {verified.length > 0 && <VerifiedLines lines={verified} />}
+                  </>
+                ) : (
+                  <>
+                    {expiredApproval && <p className={noteClass}>{turnStatusText("failed", "assistant_approval_expired", false, t)}</p>}
+                    <WorkStepsDisclosure steps={steps} durations={durations} seconds={record ? elapsed[record.userMessageId] : undefined}>
+                      {retainedRecord && effectiveAssistant ? <ChatWorkSteps messageId={effectiveAssistant.id} durations={durations} stepStatuses={stepStatusMap} /> : undefined}
+                    </WorkStepsDisclosure>
+                    {!hasBlockReply && (verified.length > 0 ? (
+                      <div
+                        key={completedAttemptId ?? "static"}
+                        className={assistantAnswerClass}
+                        data-answer-enter={completedAttemptId !== undefined ? "true" : undefined}
+                      >
+                        <VerifiedLines lines={verified} showRecord />
+                      </div>
+                    ) : (
+                      <p className={noteClass}>{unverifiedNotice(t)}</p>
+                    ))}
+                  </>
+                )}
+                <VerifiedBlockReply blocks={hasBlockReply ? blocks : heldBlocks} status={turnOutcomeText(blockStatus, t)} />
+                {streamingTurn ? null : interrupted && record ? (
+                  <>
                     <div className={turnActionsClass}>
                       {["assistant_snapshot_missing", "assistant_approval_expired"].includes(record.errorCode ?? "") ? (
                         <button className={retryActionClass} type="button" tabIndex={0} disabled={streamBusy || !ready || pending}
@@ -1270,36 +1312,23 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
                   </>
                 ) : (
                   <>
-                    {expiredApproval && <p className={noteClass}>{turnStatusText("failed", "assistant_approval_expired", false, t)}</p>}
-                    <WorkStepsDisclosure steps={steps} durations={durations} seconds={record ? elapsed[record.userMessageId] : undefined}>
-                      {retainedRecord && effectiveAssistant ? <ChatWorkSteps messageId={effectiveAssistant.id} durations={durations} stepStatuses={stepStatusMap} /> : undefined}
-                    </WorkStepsDisclosure>
-                    {verified.length > 0 ? (
-                      <div
-                        key={completedAttemptId ?? "static"}
-                        className={assistantAnswerClass}
-                        data-answer-enter={completedAttemptId !== undefined ? "true" : undefined}
-                      >
-                        <VerifiedLines lines={verified} showRecord />
-                      </div>
-                    ) : (
-                      <p className={noteClass}>{unverifiedNotice(t)}</p>
-                    )}
                     <div className={turnActionsClass}>
-                      {verified.length > 0 && <CopyButton variant="ghost" size="icon" tabIndex={0} iconOnly
+                      {hasAnswer && <CopyButton variant="ghost" size="icon" tabIndex={0} iconOnly
                         label={t("复制回复", "Copy reply")} copiedLabel={t("已复制", "Copied")} failedLabel={t("无法复制回复", "Could not copy reply")}
-                        value={verified.map(line => replyText(line, locale, timeZone, t)).join("\n")} />}
+                        value={(hasBlockReply
+                          ? blocks.map(block => blockReplyText(block, locale, timeZone, t))
+                          : verified.map(line => replyText(line, locale, timeZone, t))).join("\n")} />}
                       {record && <Button variant="ghost" size="icon" tabIndex={0} disabled={streamBusy || sendingBlocked || browsingBranch} onClick={() => retryTurn(record)} aria-label={t("重试", "Retry")}><RotateCw size={16} aria-hidden="true" /></Button>}
                       {branchPicker}
-                      {verified[0]?.evidence && (() => {
-                        const href = citationPreview(verified[0].evidence, locale, timeZone)?.href;
+                      {firstEvidence && (() => {
+                        const href = citationPreview(firstEvidence, locale, timeZone)?.href;
                         if (!href?.startsWith("/")) return null;
                         const target = phone ? phoneRecordHref(href) : href;
                         return <Link className="mx-assistant-show-on-page ms-auto inline-flex min-h-[40px] items-center px-2 py-0 text-[13px]/[inherit] text-muted-foreground hover:text-foreground hover:underline hover:underline-offset-[0.18em] pointer-coarse:min-h-[44px]" href={target}
                           onNavigate={() => openRecord(target)}>{t("在页面上显示", "Show on page")}</Link>;
                       })()}
                     </div>
-                    {verified.length > 0 && exchange === exchanges.at(-1) && <div className={questionsClass}>
+                    {hasAnswer && exchange === exchanges.at(-1) && <div className={questionsClass}>
                       {followUps.map(question => <button className={questionButtonClass} type="button" tabIndex={0} key={question} disabled={streamBusy || sendingBlocked || browsingBranch} onClick={() => send(question, record ?? resolved)}>{question}</button>)}
                     </div>}
                   </>

@@ -126,7 +126,9 @@ export function PerformanceContent({
   const requestedRange = view === "risk" || customRange ? "ALL" : view === "returns" && range === "1D" ? "3M" : range;
   const citedId = params.get("snapshotId");
   const inspectionCitation = Boolean(citedId && linkedFrom && linkedTo);
-  const pinnedLens = view !== "money" && (inspectionCitation || (view === "returns" && params.get("evidence") === "compare_benchmarks"))
+  const returnCitation = view === "returns" && (params.get("evidence") === "compare_benchmarks" ||
+    (params.get("evidence") === "period_performance" && customRange));
+  const pinnedLens = view !== "money" && (inspectionCitation || returnCitation)
     ? citedId || undefined : undefined;
   const moneyFrom = params.get("moneyFrom"), moneyTo = params.get("moneyTo");
   const moneyCitation = params.get("evidence") === "period_performance" &&
