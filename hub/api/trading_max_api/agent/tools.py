@@ -64,7 +64,7 @@ from ..research import _freshness
 from ..valuation_evidence import freeze_valuation_evidence
 from .cache import turn_cache
 from .deps import AccountScope, AssistantDeps, ToolReadKey, bind_arguments, bind_page_defaults
-from .facts import mint_slots
+from .facts import FACT_EVIDENCE_KINDS, mint_slots
 
 MAX_ARGUMENT_BYTES = 16 * 1024
 MAX_RESULT_BYTES = 48 * 1024
@@ -1029,6 +1029,22 @@ class RoleToolset(WrapperToolset):
         return result
 
     async def call_tool(self, name, tool_args, ctx, tool):
+        if not self.mint_facts or name not in FACT_EVIDENCE_KINDS:
+            return await self._call_read(name, tool_args, ctx, tool)
+        async with ctx.deps.turn_state.facts.order_read() as ready:
+            result = await self._call_read(name, tool_args, ctx, tool)
+            await ready.wait()
+            if not isinstance(result, dict):
+                return result
+            return mint_slots(
+                ctx.deps,
+                name,
+                result,
+                max_bytes=MAX_RESULT_BYTES,
+                tool_args=_mapped(_effective_tool_args(tool_args)),
+            )
+
+    async def _call_read(self, name, tool_args, ctx, tool):
         toolset_timeout = getattr(getattr(tool, "toolset", None), "timeout", None)
         def_timeout = getattr(getattr(tool, "tool_def", None), "timeout", None)
         timeout = toolset_timeout if def_timeout is None else def_timeout
@@ -1069,8 +1085,6 @@ class RoleToolset(WrapperToolset):
                     "lens": "analyst",
                     "discover": "false",
                 }
-            if self.mint_facts:
-                return mint_slots(ctx.deps, name, bound, max_bytes=MAX_RESULT_BYTES)
             return bound
         return result
 
@@ -1931,7 +1945,15 @@ _LENS_FIELDS: dict[Lens, dict[str, tuple[str, ...]]] = {
         TECHNICAL: ("price", "currency", "as_of", "asset_type"),
     },
     "fundamentals": {
-        FUNDAMENTALS: ("name", "sector", "industry", "country", "metrics", "business_summary"),
+        FUNDAMENTALS: (
+            "name",
+            "sector",
+            "industry",
+            "country",
+            "currency",
+            "metrics",
+            "business_summary",
+        ),
         FINANCIALS: ("financials", "trailingPeHistory"),
     },
     "technical": {
@@ -2317,6 +2339,8 @@ def _read_research_lens_legacy(ctx: Context, read: _Read, args: ResearchArgs) ->
         clock = _mapped(clocks.get(dataset))
         if clock.get("state") in {"missing", "failed", "unsupported", "not_applicable"}:
             issues.append("dataset_not_available")
+            if clock.get("state") == "failed":
+                issues.append("research_dataset_refresh_failed")
             continue
         if args.field == "earningsEvents":
             events = _rows(_mapped(stored[key].get("analyst")).get("earningsEvents"))
@@ -2405,6 +2429,8 @@ def read_research_lens(ctx: Context, args: ResearchArgs) -> Json:
             clock_state = clock.get("state")
             if clock_state in _UNAVAILABLE_CLOCK_STATES:
                 issues.append("dataset_not_available")
+                if clock_state == "failed":
+                    issues.append("research_dataset_refresh_failed")
                 saw_unavailable_clock = True
                 if clock_state not in {"unsupported", "not_applicable"}:
                     unsupported_only = False

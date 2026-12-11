@@ -5,41 +5,24 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from collections import deque
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
+from functools import partial
 from itertools import pairwise
 from math import isfinite
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from zoneinfo import ZoneInfo
 
+from anyio import Event
+
 if TYPE_CHECKING:
-    from .roles import ReadingEvidence
+    from .roles import ReadingEvidence, Source
 
 _VALID_SCOPES = frozenset({"invest", "isa", "broker_total", "household", "cfd"})
-_SUPPORTED_TOOLS = frozenset(
-    {"portfolio_overview", "list_holdings", "position_detail", "period_performance"}
-)
-_OVERVIEW_MONEY_FIELDS = (
-    "total_value_gbp",
-    "cash_gbp",
-    "invested_gbp",
-    "realized_pnl_gbp",
-    "unrealized_pnl_gbp",
-)
-_HOLDING_GBP_FIELDS = (
-    "current_value_gbp",
-    "total_cost_gbp",
-    "unrealized_profit_loss_gbp",
-    "fx_impact_gbp",
-)
-_PERFORMANCE_MONEY_FIELDS = (
-    "opening_value_gbp",
-    "ending_value_gbp",
-    "net_contributions_gbp",
-    "period_pnl_gbp",
-    "max_money_drawdown_gbp",
-)
 _ISO_CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:T[\d:.+Z-]+)?$")
 _CURRENCY_SYMBOLS = {"GBP": "£", "USD": "$", "EUR": "€"}
@@ -66,17 +49,33 @@ class FactSlot:
     range: str | None = None
     period: tuple[str, str] | None = None
     as_of: str | None = None
+    subject: str | None = None
+    period_end: str | None = None
+    basis: str | None = None
+    precision: int | None = None
 
     def wire_summary(self) -> dict[str, Any]:
         summary: dict[str, Any] = {
             key: value
-            for key in ("id", "field", "value", "unit", "scope", "ticker", "range")
+            for key in (
+                "id",
+                "field",
+                "value",
+                "unit",
+                "scope",
+                "ticker",
+                "range",
+                "subject",
+                "basis",
+            )
             if (value := getattr(self, key)) is not None
         }
         if self.period:
             summary["period"] = f"{self.period[0]}..{self.period[1]}"
         elif self.as_of:
             summary["as_of"] = self.as_of
+        if self.period_end:
+            summary["period_end"] = self.period_end
         return summary
 
 
@@ -84,6 +83,20 @@ class FactSlot:
 class FactTable:
     slots: dict[str, FactSlot] = field(default_factory=dict)
     next_id: int = 1
+    pending_reads: deque[Event] = field(default_factory=deque, repr=False)
+
+    @asynccontextmanager
+    async def order_read(self) -> AsyncIterator[Event]:
+        ready = Event()
+        if not self.pending_reads:
+            ready.set()
+        self.pending_reads.append(ready)
+        try:
+            yield ready
+        finally:
+            self.pending_reads.remove(ready)
+            if ready.is_set() and self.pending_reads:
+                self.pending_reads[0].set()
 
     def get(self, slot_id: str) -> FactSlot | None:
         return self.slots.get(slot_id)
@@ -100,36 +113,539 @@ def _finite_number(value: Any) -> float | None:
 
 
 def _iso_date(value: Any) -> str | None:
-    return value if isinstance(value, str) and _ISO_DATE_RE.fullmatch(value) else None
+    if isinstance(value, str) and _ISO_DATE_RE.fullmatch(value):
+        try:
+            if "T" not in value:
+                return date.fromisoformat(value).isoformat()
+            datetime.fromisoformat(value)
+            return value
+        except ValueError:
+            pass
+    return None
 
 
 def _price_unit(unit: Any) -> str | None:
-    if unit in {"GBp", "GBX", "GBx"}:
+    if unit in ("GBp", "GBX", "GBx"):
         return "GBp"
     return unit if isinstance(unit, str) and _ISO_CURRENCY_RE.fullmatch(unit) else None
 
 
-def _row_as_of(row: dict[str, Any], field_name: str) -> str | None:
-    primary = row.get("pnl_as_of") if "pnl" in field_name else None
-    return _iso_date(primary) or _iso_date(row.get("values_as_of"))
+@dataclass(frozen=True, slots=True)
+class _Row:
+    value: dict[str, Any]
+    data: dict[str, Any]
+    scope: str
+    pointer: str
+    args: dict[str, Any]
+
+    @property
+    def key(self) -> str:
+        return self.pointer.rsplit("/", 1)[-1]
+
+
+@dataclass(frozen=True, slots=True)
+class _Details:
+    scope: str | None = None
+    ticker: str | None = None
+    range: str | None = None
+    period: tuple[str, str] | None = None
+    as_of: str | Callable[[str], str | None] | None = None
+    period_end: str | None = None
+    subject: str | None = None
+    route: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class _Field:
+    path: str
+    unit: str | Callable[[_Row], str | None]
+    label: str | None = None
+    basis: str | None = None
+    precision: int | None = None
+    metric: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _Rows:
+    path: str
+    fields: tuple[_Field, ...]
+    details: Callable[[_Row], _Details | None]
+
+
+@dataclass(frozen=True, slots=True)
+class _Evidence:
+    source: Source
+    rows: tuple[_Rows, ...]
+    access: Literal["scope", "public_research"] = "scope"
+    strict_numbers: bool = False
+
+
+def _get(value: Any, path: str) -> Any:
+    for key in path.split("."):
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
+
+
+def _walk(value: Any, path: tuple[str, ...], pointer: str) -> Iterator[tuple[str, dict]]:
+    if not path:
+        if isinstance(value, dict):
+            yield pointer, value
+        return
+    key, *rest = path
+    if key == "*" and isinstance(value, dict | list):
+        entries = value.items() if isinstance(value, dict) else enumerate(value)
+        for index, row in entries:
+            yield from _walk(row, tuple(rest), f"{pointer}/{index}")
+    elif isinstance(value, dict):
+        yield from _walk(value.get(key), tuple(rest), f"{pointer}/{key}")
+
+
+def _rows(path: str, details: Callable[[_Row], _Details | None], *fields: _Field) -> _Rows:
+    return _Rows(path, fields, details)
+
+
+def _row_currency(row: _Row) -> str | None:
+    return _price_unit(row.value.get("currency"))
+
+
+def _fields(
+    unit: str | Callable[[_Row], str | None], *names: str, **options: Any
+) -> tuple[_Field, ...]:
+    return tuple(_Field(name, unit, **options) for name in names)
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _dates(start: Any, end: Any) -> tuple[str, str] | None:
+    first, last = _iso_date(start), _iso_date(end)
+    return (first, last) if first and last else None
+
+
+def _overview_time(component: dict, name: str) -> str | None:
+    return (_iso_date(component.get("pnl_as_of")) if "pnl" in name else None) or _iso_date(
+        component.get("values_as_of")
+    )
+
+
+def _overview(row: _Row, *, component: bool = False) -> _Details | None:
+    components = [item for item in (row.data.get("components") or ()) if isinstance(item, dict)]
+    single = (
+        components[0] if len(components) == 1 and components[0].get("scope") == row.scope else None
+    )
+    if row.data.get("currency") != "GBP" or (component and row.value is single):
+        return None
+    return _Details(
+        scope=row.value.get("scope", "") if component else row.scope,
+        as_of=partial(_overview_time, row.value if component else single or row.value),
+    )
+
+
+def _holding(row: _Row) -> _Details | None:
+    if ticker := _text(row.value.get("ticker")):
+        return _Details(
+            scope=row.value.get("scope", ""),
+            ticker=ticker,
+            route={"ticker": ticker},
+            as_of=_iso_date(row.value.get("observed_at")),
+        )
+    return None
+
+
+def _window(row: _Row, *, start: str, end: str, observed: bool = False) -> _Details:
+    first, last = _iso_date(row.value.get(start)), _iso_date(row.value.get(end))
+    name = _text(row.data.get("range"))
+    return _Details(
+        range=name,
+        period=(first, last) if first and last else None,
+        as_of=_iso_date(row.value.get("last_observation")) if observed else None,
+        route={"range": name, "start": first, "end": last},
+    )
+
+
+def _performance(row: _Row, *, twr: bool = False, observed: bool = False) -> _Details | None:
+    if row.data.get("currency") != "GBP" or (twr and row.value.get("status") != "ok"):
+        return None
+    if twr:
+        return _window(row, start="start", end="end")
+    return _window(row, start="window_start", end="window_end", observed=observed)
+
+
+def _research(row: _Row, *, dataset: str, path: str) -> _Details | None:
+    ticker, lens = row.data.get("ticker"), row.data.get("lens")
+    if ticker and lens and (row.value.get("dataset"), row.value.get("path")) == (dataset, path):
+        return _Details(
+            ticker=ticker,
+            as_of=_iso_date(row.value.get("as_of")),
+            route={"ticker": ticker, "lens": lens},
+        )
+    return None
+
+
+def _quote_unit(row: _Row) -> str | None:
+    return _price_unit(_get(row.value, "value.currency")) or next(
+        (
+            _price_unit(item.get("value"))
+            for item in row.data["items"]
+            if isinstance(item, dict)
+            and item.get("dataset") == row.value.get("dataset")
+            and item.get("path") in {"/currency", "/metrics/currency"}
+        ),
+        None,
+    )
+
+
+def _earnings(row: _Row, *, forecast: bool = False) -> _Details | None:
+    ticker = row.data.get("ticker")
+    route = {"ticker": ticker, "lens": "analyst"}
+    if not ticker:
+        return None
+    if forecast:
+        end = _iso_date(row.value.get("end"))
+        if (
+            end
+            and row.value.get("metric") in {"eps", "revenue"}
+            and row.value.get("period") in {"0q", "+1q", "0y", "+1y"}
+        ):
+            return _Details(
+                ticker=ticker,
+                subject=row.value["metric"],
+                range=row.value.get("period"),
+                period_end=end,
+                as_of=_iso_date(row.data.get("as_of")),
+                route={**route, "analystView": "forecast"},
+            )
+    elif row.value.get("id") and (day := _iso_date(row.value.get("date"))):
+        return _Details(
+            ticker=ticker,
+            subject=row.value.get("fiscalPeriod"),
+            as_of=day,
+            route={**route, "event": "earnings", "eventId": row.value["id"], "date": day[:10]},
+        )
+    return None
+
+
+def _calendar(row: _Row) -> _Details | None:
+    value, data, args = row.value, row.data, row.args
+    if not value.get("evidence_id") or value.get("status") in {"cancelled", "failed"}:
+        return None
+    return _Details(
+        ticker=value.get("ticker"),
+        subject=value.get("title_en"),
+        as_of=_iso_date(value.get("source_as_of")),
+        route={
+            "rowCitation": "1",
+            "ticker": value.get("ticker") or "MARKET",
+            "event": value.get("kind"),
+            "eventId": value["evidence_id"],
+            "date": value.get("local_date"),
+            "endDate": value.get("end_date"),
+            "start": data.get("start"),
+            "end": data.get("end"),
+            "timezone": data.get("timezone"),
+            "market": args.get("market"),
+            "eventTicker": args.get("ticker"),
+            "limit": args.get("limit", 10),
+            "cursor": args.get("cursor", 0),
+            "kinds": ",".join(args.get("kinds") or ()),
+        },
+    )
+
+
+def _freshness(row: _Row, *, dataset: bool = False) -> _Details | None:
+    if dataset and row.value.get("state") not in {"fresh", "aging", "stale"}:
+        return None
+    ticker = row.data.get("ticker")
+    assessed = _iso_date(row.data.get("assessed_at"))
+    subject = row.value.get("dataset") if dataset else None
+    return _Details(
+        ticker=ticker,
+        subject=subject,
+        as_of=assessed,
+        route={"ticker": ticker, "domain": row.data.get("domain"), "dataset": subject},
+    )
+
+
+def _review(row: _Row, *, comparison: bool = False) -> _Details | None:
+    window = row.data.get("comparison", {}) if comparison else row.data
+    horizon = window.get("horizon")
+    if (
+        row.data.get("currency") != "GBP"
+        or horizon not in {"20_sessions", "to_date"}
+        or row.key not in {"before_earnings", "untraded_fall", "basket_buy"}
+    ):
+        return None
+    as_of = _iso_date(_get(row.data, f"as_of.{row.scope}"))
+    return _Details(
+        range=horizon,
+        as_of=as_of,
+        subject=row.key,
+        route={"horizon": horizon, "habit": row.key, "date": as_of},
+    )
+
+
+def _exposure(row: _Row, *, category: bool = False) -> _Details | None:
+    dimension = row.data.get("dimension")
+    subject = row.value.get("name") if category else None
+    if (
+        row.scope != "broker_total"
+        or row.data.get("currency") != "GBP"
+        or not dimension
+        or (category and not subject)
+    ):
+        return None
+    as_of = _iso_date(row.data.get("broker_as_of"))
+    return _Details(
+        ticker=row.value.get("ticker"),
+        subject=subject,
+        as_of=as_of,
+        route={"dimension": dimension, "category": subject, "entityId": row.value.get("entity_id")},
+    )
+
+
+def _benchmark(row: _Row, *, comparison: bool = False) -> _Details | None:
+    ticker = row.value.get("ticker") if comparison else None
+    period = _dates(row.data.get("start"), row.data.get("end"))
+    if not period or (comparison and not ticker):
+        return None
+    name = row.data.get("range")
+    start, end = period
+    return _Details(
+        ticker=ticker,
+        range=name,
+        period=period,
+        route={
+            "range": name,
+            "start": start,
+            "end": end,
+            "benchmark": ticker or row.args.get("benchmark"),
+        },
+    )
+
+
+def _fx(row: _Row, *, account: bool = False) -> _Details | None:
+    scope = row.key if account else row.value.get("scope")
+    ticker = row.value.get("ticker")
+    if (
+        row.data.get("currency") != "GBP"
+        or scope not in {"invest", "isa"}
+        or not (account or ticker)
+    ):
+        return None
+    coverage = _get(row.data, f"accounts.{scope}")
+    if not isinstance(coverage, dict):
+        return None
+    start, end = _iso_date(coverage.get("since")), _iso_date(coverage.get("as_of"))
+    name = row.data.get("period")
+    return _Details(
+        scope=scope,
+        ticker=ticker,
+        subject=row.value.get("instrument"),
+        range=name,
+        as_of=end,
+        period=_dates(start, end),
+        route={
+            "range": name if name in {"1D", "5D"} else None,
+            "ticker": ticker,
+            "start": start,
+            "end": end,
+        },
+    )
+
+
+_OVERVIEW_FIELDS = _fields(
+    "GBP", "total_value_gbp", "cash_gbp", "invested_gbp", "realized_pnl_gbp", "unrealized_pnl_gbp"
+)
+_HOLDINGS = _Evidence(
+    "holdings",
+    (
+        _rows(
+            "items.*",
+            _holding,
+            _Field("ticker", "ticker"),
+            _Field("quantity", "quantity"),
+            _Field("current_price", lambda row: _price_unit(row.value.get("price_currency"))),
+            *_fields(
+                lambda row: "GBP" if row.data.get("value_currency") == "GBP" else None,
+                "current_value_gbp",
+                "total_cost_gbp",
+                "unrealized_profit_loss_gbp",
+                "fx_impact_gbp",
+            ),
+        ),
+    ),
+    strict_numbers=True,
+)
+_REVIEW_FIELDS = (
+    *_fields("count", "count", "evaluated"),
+    _Field("effect_gbp", "GBP"),
+    _Field("mean_return", "percent"),
+)
+_FX_FIELDS = _fields("GBP", "fx_effect_gbp", "local_price_effect_gbp", "contribution_gbp")
+_FACT_EVIDENCE = {
+    "portfolio_overview": _Evidence(
+        "account",
+        (
+            _rows("", _overview, *_OVERVIEW_FIELDS),
+            _rows("components.*", partial(_overview, component=True), *_OVERVIEW_FIELDS),
+        ),
+        strict_numbers=True,
+    ),
+    "list_holdings": _HOLDINGS,
+    "position_detail": _HOLDINGS,
+    "period_performance": _Evidence(
+        "account",
+        (
+            _rows(
+                "",
+                partial(_performance, observed=True),
+                *_fields(
+                    "GBP",
+                    "opening_value_gbp",
+                    "ending_value_gbp",
+                    "net_contributions_gbp",
+                    "period_pnl_gbp",
+                    "max_money_drawdown_gbp",
+                    metric=True,
+                ),
+            ),
+            _rows(
+                "", _performance, *_fields("date", "window_start", "window_end", "last_observation")
+            ),
+            _rows(
+                "twr",
+                partial(_performance, twr=True),
+                _Field("fraction", "percent", label="twr.fraction"),
+                _Field("start", "date", label="twr.start"),
+                _Field("end", "date", label="twr.end"),
+            ),
+        ),
+        strict_numbers=True,
+    ),
+    "read_research_lens": _Evidence(
+        "market",
+        (
+            _rows(
+                "items.*",
+                partial(_research, dataset="technical", path="/price"),
+                _Field("value", _quote_unit, label="price", precision=4),
+            ),
+            _rows(
+                "items.*",
+                partial(_research, dataset="technical", path="/technical_score"),
+                _Field("value", "score", label="technical_score"),
+            ),
+            _rows(
+                "items.*",
+                partial(_research, dataset="fundamentals", path="/metrics"),
+                _Field(
+                    "value.regularMarketPrice", _quote_unit, label="regularMarketPrice", precision=4
+                ),
+            ),
+            _rows(
+                "items.*",
+                partial(_research, dataset="fundamentals", path="/metrics/regularMarketPrice"),
+                _Field("value", _quote_unit, label="regularMarketPrice", precision=4),
+            ),
+        ),
+        access="public_research",
+    ),
+    "research_earnings": _Evidence(
+        "financials",
+        (
+            _rows(
+                "report",
+                _earnings,
+                _Field("actual", _row_currency, basis="reported", precision=4),
+                _Field("estimate", _row_currency, basis="expected", precision=4),
+                _Field("date", "date", basis="reported"),
+                _Field("surprise", "percent", basis="reported"),
+            ),
+            _rows(
+                "estimates.*",
+                partial(_earnings, forecast=True),
+                _Field("mean", _row_currency, basis="expected", precision=4),
+            ),
+        ),
+        access="public_research",
+    ),
+    "upcoming_events": _Evidence(
+        "calendar",
+        (_rows("items.*", _calendar, *_fields("date", "local_date", "local_time", "end_date")),),
+    ),
+    "data_freshness": _Evidence(
+        "health",
+        (
+            _rows("", _freshness, _Field("assessed_at", "date")),
+            _rows("items.*", partial(_freshness, dataset=True), _Field("as_of", "date")),
+        ),
+    ),
+    "review_patterns": _Evidence(
+        "review",
+        (
+            _rows("groups.*", _review, *_REVIEW_FIELDS),
+            _rows("comparison.groups.*", partial(_review, comparison=True), *_REVIEW_FIELDS),
+        ),
+    ),
+    "lookthrough_exposure": _Evidence(
+        "exposure",
+        (
+            _rows("", _exposure, _Field("lookthrough_coverage_fraction", "percent")),
+            _rows(
+                "items.*",
+                partial(_exposure, category=True),
+                _Field("weight_fraction", "percent"),
+                _Field("value_gbp", "GBP"),
+            ),
+        ),
+    ),
+    "compare_benchmarks": _Evidence(
+        "market",
+        (
+            _rows(
+                "",
+                _benchmark,
+                _Field("portfolio_twr_fraction", "percent"),
+                *_fields("date", "start", "end"),
+            ),
+            _rows(
+                "benchmarks.*",
+                partial(_benchmark, comparison=True),
+                _Field("return_fraction", "percent"),
+            ),
+        ),
+    ),
+    "holding_fx_split": _Evidence(
+        "holdings",
+        (
+            _rows("accounts.*", partial(_fx, account=True), *_FX_FIELDS),
+            _rows("items.*", _fx, *_FX_FIELDS),
+        ),
+    ),
+}
+FACT_EVIDENCE_KINDS = frozenset(_FACT_EVIDENCE)
 
 
 def mint_slots(
     deps: Any,
-    tool_name: str,
+    evidence_kind: str,
     result: dict[str, Any],
     *,
     max_bytes: int = 48 * 1024,
+    tool_args: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Mint allowlisted turn fact slots and attach compact fact_slots within the byte budget."""
+    """Mint registered turn facts and attach compact fact_slots within the byte budget."""
     turn_state = getattr(deps, "turn_state", None)
     data = result.get("data")
+    scope = result.get("scope")
+    spec = _FACT_EVIDENCE.get(evidence_kind)
     snapshot_id = getattr(deps, "snapshot_id", None)
     evidence_id = result.get("evidence_id")
     quality = result.get("quality") if isinstance(result.get("quality"), dict) else {}
     if (
         turn_state is None
-        or tool_name not in _SUPPORTED_TOOLS
+        or spec is None
         or result.get("status") not in {"ok", "partial"}
         or not isinstance(data, dict)
         or not snapshot_id
@@ -137,43 +653,84 @@ def mint_slots(
         or not (isinstance(evidence_id, str) and evidence_id)
         or quality.get("failed_sources")
         or quality.get("error_category") == "integrity"
+        or any(
+            isinstance(issue, str) and issue.endswith("_refresh_failed")
+            for issue in (quality.get("issues") or ())
+        )
     ):
         return result
-    source = "holdings" if tool_name in {"list_holdings", "position_detail"} else "account"
-    allowed_scopes = getattr(deps, "allowed_scopes", None)
-    table: FactTable = turn_state.facts
-    candidates: list[FactSlot] = []
+    public = spec.access == "public_research"
+    if scope not in ({"public_research"} if public else _VALID_SCOPES):
+        return result
 
     from .roles import ReadingEvidence
+    from .tools import _number
 
-    def add_slot(
-        field_name: str,
-        value: float | int | str,
-        unit: str,
-        scope: str,
-        pointer: str,
-        route_args: dict[str, str | None] | None = None,
-        **metadata: Any,
-    ) -> None:
-        if allowed_scopes is not None and scope not in allowed_scopes:
-            return
-        arguments = {"snapshotId": snapshot_id, "scope": scope, "field": pointer}
-        if route_args:
-            arguments.update({key: item for key, item in route_args.items() if item})
-        evidence = ReadingEvidence(
-            source=source, tool=tool_name, evidence_id=evidence_id, arguments=arguments
-        )
-        slot_id = f"f{table.next_id + len(candidates)}"
-        candidates.append(
-            FactSlot(slot_id, tool_name, field_name, value, unit, scope, evidence, **metadata)
-        )
-
-    if tool_name == "portfolio_overview":
-        _collect_overview(add_slot, result)
-    elif tool_name in {"list_holdings", "position_detail"}:
-        _collect_holdings(add_slot, data)
-    else:
-        _collect_performance(add_slot, result)
+    allowed_scopes = getattr(deps, "allowed_scopes", None) or ()
+    number = _finite_number if spec.strict_numbers else _number
+    candidates: list[FactSlot] = []
+    table: FactTable = turn_state.facts
+    for group in spec.rows:
+        path = tuple(group.path.split(".")) if group.path else ()
+        for pointer, item in _walk(data, path, "/data"):
+            row = _Row(item, data, scope, pointer, tool_args or {})
+            details = group.details(row)
+            if details is None:
+                continue
+            row_scope = details.scope if details.scope is not None else scope
+            if not public and (row_scope not in _VALID_SCOPES or row_scope not in allowed_scopes):
+                continue
+            for fact in group.fields:
+                unit = fact.unit(row) if callable(fact.unit) else fact.unit
+                raw = _get(item, fact.path)
+                if unit is None:
+                    continue
+                if unit == "date":
+                    value = _iso_date(raw)
+                elif unit == "ticker":
+                    value = _text(raw)
+                else:
+                    value = number(raw)
+                if value is None:
+                    continue
+                arguments = {
+                    "snapshotId": snapshot_id,
+                    "field": f"{pointer}/{fact.path.replace('.', '/')}",
+                    **({} if public else {"scope": row_scope}),
+                    **{
+                        key: str(value)
+                        for key, value in details.route.items()
+                        if value not in (None, "")
+                    },
+                    **({"metric": fact.path} if fact.metric else {}),
+                }
+                evidence = ReadingEvidence(
+                    source=spec.source,
+                    tool=evidence_kind,
+                    evidence_id=evidence_id,
+                    arguments=arguments,
+                )
+                candidates.append(
+                    FactSlot(
+                        f"f{table.next_id + len(candidates)}",
+                        evidence_kind,
+                        fact.label or fact.path,
+                        value,
+                        unit,
+                        row_scope,
+                        evidence,
+                        ticker=details.ticker,
+                        range=details.range,
+                        period=details.period,
+                        period_end=details.period_end,
+                        subject=details.subject,
+                        as_of=details.as_of(fact.path)
+                        if callable(details.as_of)
+                        else details.as_of,
+                        basis=fact.basis,
+                        precision=fact.precision,
+                    )
+                )
     if not candidates:
         return result
     wire_summaries = [slot.wire_summary() for slot in candidates]
@@ -189,124 +746,6 @@ def mint_slots(
         return result
     table.commit(candidates[:low])
     return {**result, "fact_slots": wire_summaries[:low]}
-
-
-def _collect_overview(add_slot: Any, result: dict[str, Any]) -> None:
-    data = result["data"]
-    top_scope = result.get("scope")
-    if data.get("currency") != "GBP" or top_scope not in _VALID_SCOPES:
-        return
-    components = [item for item in (data.get("components") or ()) if isinstance(item, dict)]
-    single = (
-        components[0] if len(components) == 1 and components[0].get("scope") == top_scope else None
-    )
-    rows = [(top_scope, data, "/data", single or data)]
-    for index, component in enumerate(components):
-        scope = component.get("scope")
-        if scope in _VALID_SCOPES and component is not single:
-            rows.append((scope, component, f"/data/components/{index}", component))
-    for scope, row, pointer_prefix, timestamp_row in rows:
-        for field_name in _OVERVIEW_MONEY_FIELDS:
-            if (number := _finite_number(row.get(field_name))) is not None:
-                add_slot(
-                    field_name,
-                    number,
-                    "GBP",
-                    scope,
-                    f"{pointer_prefix}/{field_name}",
-                    as_of=_row_as_of(timestamp_row, field_name),
-                )
-
-
-def _collect_holdings(add_slot: Any, data: dict[str, Any]) -> None:
-    items = data.get("items") if isinstance(data.get("items"), list) else []
-    value_currency_is_gbp = data.get("value_currency") == "GBP"
-    for index, row in enumerate(items):
-        if not isinstance(row, dict):
-            continue
-        ticker = row.get("ticker")
-        scope = row.get("scope")
-        if not isinstance(ticker, str) or not ticker or scope not in _VALID_SCOPES:
-            continue
-        observed_at = _iso_date(row.get("observed_at"))
-        entries: list[tuple[str, Any, str]] = [("ticker", ticker, "ticker")]
-        if (quantity := _finite_number(row.get("quantity"))) is not None:
-            entries.append(("quantity", quantity, "quantity"))
-        price = _finite_number(row.get("current_price"))
-        price_unit = _price_unit(row.get("price_currency"))
-        if price is not None and price_unit:
-            entries.append(("current_price", price, price_unit))
-        if value_currency_is_gbp:
-            entries.extend(
-                (field_name, amount, "GBP")
-                for field_name in _HOLDING_GBP_FIELDS
-                if (amount := _finite_number(row.get(field_name))) is not None
-            )
-        for field_name, value, unit in entries:
-            add_slot(
-                field_name,
-                value,
-                unit,
-                scope,
-                f"/data/items/{index}/{field_name}",
-                {"ticker": ticker},
-                ticker=ticker,
-                as_of=observed_at,
-            )
-
-
-def _collect_performance(add_slot: Any, result: dict[str, Any]) -> None:
-    data = result["data"]
-    scope = result.get("scope")
-    if scope not in _VALID_SCOPES or data.get("currency") != "GBP":
-        return
-    range_name = data.get("range") if isinstance(data.get("range"), str) else None
-    window_start = _iso_date(data.get("window_start"))
-    window_end = _iso_date(data.get("window_end"))
-    last_observation = _iso_date(data.get("last_observation"))
-    window_period = (window_start, window_end) if window_start and window_end else None
-    window_route = {"range": range_name, "start": window_start, "end": window_end}
-
-    def emit(
-        field_name: str,
-        value: Any,
-        unit: str,
-        route: dict[str, str | None],
-        period: tuple[str, str] | None,
-        as_of: str | None = None,
-    ) -> None:
-        pointer = f"/data/{field_name.replace('.', '/')}"
-        add_slot(
-            field_name,
-            value,
-            unit,
-            scope,
-            pointer,
-            route,
-            range=range_name,
-            period=period,
-            as_of=as_of,
-        )
-
-    for field_name in _PERFORMANCE_MONEY_FIELDS:
-        if (amount := _finite_number(data.get(field_name))) is not None:
-            route = {**window_route, "metric": field_name}
-            emit(field_name, amount, "GBP", route, window_period, last_observation)
-    for field_name in ("window_start", "window_end", "last_observation"):
-        if date_value := _iso_date(data.get(field_name)):
-            emit(field_name, date_value, "date", window_route, window_period)
-    twr = data.get("twr")
-    if not isinstance(twr, dict) or twr.get("status") != "ok":
-        return
-    twr_start = _iso_date(twr.get("start"))
-    twr_end = _iso_date(twr.get("end"))
-    twr_period = (twr_start, twr_end) if twr_start and twr_end else None
-    twr_route = {"range": range_name, "start": twr_start, "end": twr_end}
-    if (fraction := _finite_number(twr.get("fraction"))) is not None:
-        emit("twr.fraction", fraction, "percent", twr_route, twr_period)
-    for key, date_value in (("start", twr_start), ("end", twr_end)):
-        if date_value:
-            emit(f"twr.{key}", date_value, "date", twr_route, twr_period)
 
 
 def _round_decimal(value: float | int, digits: int, *, scale: int = 1) -> Decimal:
@@ -338,7 +777,9 @@ def format_slot_value(slot: FactSlot, *, timezone: ZoneInfo) -> str:
         return f"{_MINUS_SIGN if rounded < 0 else ''}{abs(rounded):,.2f}%"
     if slot.unit == "quantity":
         return _trim_decimal(_round_decimal(number, 6))
-    digits = 4 if slot.field == "current_price" else 2
+    if slot.unit in {"count", "score"}:
+        return _trim_decimal(_round_decimal(number, 0 if slot.unit == "count" else 2))
+    digits = slot.precision or (4 if slot.field == "current_price" else 2)
     if slot.unit == "GBp":
         return f"{_trim_decimal(_round_decimal(number, digits))} GBp"
     rounded = _round_decimal(number, digits)
@@ -448,6 +889,8 @@ def _has_bad_slot_boundary(segments: list[str]) -> bool:
 
 def _has_scope_contradiction(segments: list[str], slots: list[FactSlot]) -> bool:
     for prefix, slot in zip(segments, slots, strict=False):
+        if slot.scope == "public_research":
+            continue
         mentions = {
             match.lastgroup for match in _SCOPE_MENTION_RE.finditer(prefix) if match.lastgroup
         }

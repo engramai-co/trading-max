@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,7 +12,7 @@ from time import perf_counter
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ModelRequest, RetryPromptPart, ToolReturnPart
+from pydantic_ai.messages import ModelRequest, RetryPromptPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaThinkingPart, DeltaToolCall, FunctionModel
 from pydantic_ai.usage import RunUsage
 from starlette.requests import Request
@@ -1232,6 +1233,84 @@ def test_sadev_review_counterexamples() -> None:
         ),
     )
     assert {"param_constraint_failed", "fault_not_recovered"} <= set(cal_window_bad)
+
+
+_FACT_REPLIES = {
+    "sa-single-02-zh": "截至 {0:assessed_at}，已查看 TEST 研究数据的已发布状态。",
+    "sa-single-03-en": "Invest logged {0:count:before_earnings} pre-earnings buys and {0:count:basket_buy} same-day baskets.",
+    "sa-single-04-zh": "美国消费者价格发布安排在 {0:local_date:Consumer prices}。",
+    "sa-single-05-en": "TEST is in Technology and its stored quote is {0:regularMarketPrice}.",
+    "sa-multi-01-en": "NYSE TEST is {0:price} with score {0:technical_score}. LSE TEST.L is {1:price} with score {1:technical_score}.",
+    "sa-multi-02-zh": "美国的穿透权重为 {0:weight_fraction:United States}，信息技术行业的权重为 {1:weight_fraction:Information Technology}。",
+    "sa-multi-03-en": "ISA returned {0:portfolio_twr_fraction} versus {0:return_fraction:VOO} for VOO. FICT had an FX effect of {1:fx_effect_gbp:FICT} and a local-price effect of {1:local_price_effect_gbp:FICT}.",
+    "sa-fault-01-en": "After the valuation lookup timed out, the technical quote for TEST was {0:price}.",
+    "sa-fault-04-zh": "重试后查到 TEST 实际每股收益为 {0:actual}，预期为 {0:estimate}。",
+    "sa-fault-05-en": "The US consumer price release is scheduled for {0:local_date:Consumer prices}.",
+    "sa-switch-04-zh": "伦交所 TEST.L 的技术面价格为 {0:price}，评分为 {0:technical_score}。",
+}
+_FACT_PLACEHOLDER = re.compile(r"\{(\d+):(\w+)(?::([^}]+))?\}")
+
+
+@pytest.mark.parametrize("qid", _FACT_REPLIES)
+def test_suite_a_development_fact_answers(qid: str) -> None:
+    q = _question_by_id(sa.load_dataset(), qid)
+    transcript = _full_quota_transcript(q)
+    reply = _FACT_REPLIES[qid]
+
+    def model_for(_q, workspace):
+        async def stream(messages, info):
+            returns = []
+            for message in messages:
+                if not isinstance(message, ModelRequest):
+                    continue
+                if any(isinstance(part, UserPromptPart) for part in message.parts):
+                    returns.clear()
+                returns.extend(
+                    part.content
+                    for part in message.parts
+                    if isinstance(part, ToolReturnPart)
+                    and isinstance(part.content, dict)
+                    and part.content.get("status") in {"ok", "partial"}
+                )
+
+            def substitute(match):
+                index, name, identity = match.groups()
+                slots = (
+                    returns[int(index)].get("fact_slots", []) if int(index) < len(returns) else []
+                )
+                slot_id = next(
+                    (
+                        slot["id"]
+                        for slot in slots
+                        if slot["field"] == name
+                        and (
+                            identity is None
+                            or identity in {slot.get("ticker"), slot.get("subject")}
+                        )
+                    ),
+                    "f999999",
+                )
+                return f"[[{slot_id}]]"
+
+            bound_reply = _FACT_PLACEHOLDER.sub(substitute, reply)
+            script = chat.scripted_model_from_transcript(
+                replace(transcript, reply_template=bound_reply), workspace
+            )
+            async for chunk in script.stream_function(messages, info):
+                yield chunk
+
+        return FunctionModel(stream_function=stream)
+
+    turn = sa.run_suite_a_turn(q, model_for=model_for)
+    assert sa.grade_trajectory(q, turn) == []
+    citations = [
+        cite
+        for event in turn.sse_events
+        if event.get("type") == "data-maxai-block"
+        for cite in event["data"]["citations"]
+    ]
+    assert len(citations) == len(_FACT_PLACEHOLDER.findall(reply))
+    assert all(cite["arguments"]["field"].startswith("/data/") for cite in citations)
 
 
 def test_run_suite_a_authoritative_full_quota_gate(

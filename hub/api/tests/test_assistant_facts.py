@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import pytest
 from pydantic_ai import RunContext
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
@@ -493,6 +494,286 @@ def test_failed_sources_integrity_unavailable_and_mismatched_snapshot_do_not_min
         result = mint_slots(deps, tool_name, payload)
         assert "fact_slots" not in result
         assert deps.turn_state.facts.slots == {}
+
+
+def test_registered_facts_render_and_cite_the_exact_result_field() -> None:
+    day, end = "2026-02-04", "2026-02-05"
+    instant = day + "T14:00:00+00:00"
+    values = {"count": 2, "evaluated": 1, "effect_gbp": "12.5", "mean_return": 0.05}
+    fx = {"fx_effect_gbp": "0", "local_price_effect_gbp": -1, "contribution_gbp": -1}
+    cases = [
+        (
+            "read_research_lens",
+            "public_research",
+            "market",
+            {
+                "ticker": "TEST",
+                "lens": "technical",
+                "items": [
+                    {"dataset": "technical", "path": "/currency", "value": "GBX"},
+                    {"dataset": "technical", "path": "/price", "value": "12.375", "as_of": day},
+                    {"dataset": "technical", "path": "/technical_score", "value": 70},
+                    {
+                        "dataset": "fundamentals",
+                        "path": "/metrics",
+                        "value": {"regularMarketPrice": 20, "currency": "USD"},
+                    },
+                    {"dataset": "fundamentals", "path": "/metrics/regularMarketPrice", "value": 21},
+                    {"dataset": "fundamentals", "path": "/currency", "value": "USD"},
+                ],
+            },
+            {"ticker": "TEST", "lens": "technical"},
+            {
+                "items/1/value": "12.375 GBp",
+                "items/2/value": "70",
+                "items/3/value/regularMarketPrice": "$20.0000",
+                "items/4/value": "$21.0000",
+            },
+        ),
+        (
+            "research_earnings",
+            "public_research",
+            "financials",
+            {
+                "ticker": "TEST",
+                "as_of": day,
+                "report": {
+                    "id": "reported-synth",
+                    "date": day,
+                    "actual": 1.2,
+                    "estimate": 1.1,
+                    "surprise": 0.09,
+                    "currency": "USD",
+                    "fiscalPeriod": "2025Q4",
+                },
+                "estimates": [
+                    {"end": end, "period": "0q", "mean": 1.25, "metric": "eps", "currency": "USD"}
+                ],
+            },
+            {"ticker": "TEST", "lens": "analyst"},
+            {
+                "report/actual": "$1.2000",
+                "report/estimate": "$1.1000",
+                "report/surprise": "9.00%",
+                "report/date": day,
+                "estimates/0/mean": "$1.2500",
+            },
+        ),
+        (
+            "upcoming_events",
+            "invest",
+            "calendar",
+            {
+                "start": day,
+                "end": end,
+                "timezone": "Europe/London",
+                "items": [
+                    {"evidence_id": "ev_ignored", "local_date": day, "status": "cancelled"},
+                    {
+                        "evidence_id": "ev_scheduled",
+                        "local_date": day,
+                        "end_date": end,
+                        "local_time": instant,
+                        "kind": "macro",
+                        "status": "scheduled",
+                    },
+                ],
+            },
+            {
+                "eventId": "ev_scheduled",
+                "market": "US",
+                "kinds": "macro",
+                "rowCitation": "1",
+                "start": day,
+                "end": end,
+            },
+            {
+                "items/1/local_date": day,
+                "items/1/local_time": day + " 14:00",
+                "items/1/end_date": end,
+            },
+        ),
+        (
+            "data_freshness",
+            "invest",
+            "health",
+            {
+                "domain": "research",
+                "ticker": "TEST",
+                "assessed_at": instant,
+                "items": [
+                    {"dataset": "technical", "state": "stale", "as_of": day},
+                    {"dataset": "fundamentals", "state": "failed", "as_of": day},
+                    {"dataset": "analyst", "state": "fresh", "as_of": None},
+                ],
+            },
+            {"ticker": "TEST", "domain": "research"},
+            {"assessed_at": day + " 14:00", "items/0/as_of": day},
+        ),
+        (
+            "review_patterns",
+            "invest",
+            "review",
+            {
+                "currency": "GBP",
+                "horizon": "20_sessions",
+                "as_of": {"invest": day},
+                "groups": {"before_earnings": values},
+                "comparison": {"horizon": "to_date", "groups": {"before_earnings": values}},
+            },
+            {"habit": "before_earnings", "date": day},
+            {
+                f"{group}/before_earnings/{field}": render
+                for group in ("groups", "comparison/groups")
+                for field, render in zip(values, ("2", "1", "£12.50", "5.00%"), strict=True)
+            },
+        ),
+        (
+            "lookthrough_exposure",
+            "broker_total",
+            "exposure",
+            {
+                "currency": "GBP",
+                "dimension": "country",
+                "broker_as_of": day,
+                "lookthrough_coverage_fraction": 0.8,
+                "items": [{"name": "US", "weight_fraction": 0.2, "value_gbp": 40}],
+            },
+            {"dimension": "country"},
+            {
+                "lookthrough_coverage_fraction": "80.00%",
+                "items/0/weight_fraction": "20.00%",
+                "items/0/value_gbp": "£40.00",
+            },
+        ),
+        (
+            "compare_benchmarks",
+            "isa",
+            "market",
+            {
+                "range": "1M",
+                "start": day,
+                "end": end,
+                "portfolio_twr_fraction": 0.1,
+                "benchmarks": [{"ticker": "VOO", "return_fraction": -0.02}],
+            },
+            {"start": day, "end": end, "range": "1M", "benchmark": "VOO"},
+            {
+                "portfolio_twr_fraction": "10.00%",
+                "start": day,
+                "end": end,
+                "benchmarks/0/return_fraction": "−2.00%",
+            },
+        ),
+        (
+            "holding_fx_split",
+            "isa",
+            "holdings",
+            {
+                "currency": "GBP",
+                "period": "1D",
+                "accounts": {"isa": {**fx, "since": day, "as_of": end}},
+                "items": [
+                    {"ticker": "TEST", "scope": "isa", **fx},
+                    {"ticker": "PRIVATE", "scope": "invest", **fx},
+                ],
+            },
+            {"range": "1D", "start": day, "end": end},
+            {
+                f"{row}/{field}": render
+                for row in ("accounts/isa", "items/0")
+                for field, render in zip(fx, ("£0.00", "−£1.00", "−£1.00"), strict=True)
+            },
+        ),
+    ]
+    for kind, scope, source, data, route, expected in cases:
+        result = _envelope(scope=scope, data=data)
+        deps = _StubDeps(
+            allowed_scopes=frozenset() if scope == "public_research" else frozenset({scope})
+        )
+        table = deps.turn_state.facts
+        result = mint_slots(
+            deps, kind, result, tool_args={"market": "US", "kinds": ["macro"], "benchmark": "VOO"}
+        )
+        slots = {
+            slot.evidence.arguments["field"].removeprefix("/data/"): slot
+            for slot in table.slots.values()
+        }
+        assert slots.keys() == expected.keys(), kind
+        for path, rendered in expected.items():
+            slot = slots[path]
+            evidence = slot.evidence
+            value = result["data"]
+            for segment in path.split("/"):
+                value = value[int(segment)] if isinstance(value, list) else value[segment]
+            assert slot.value == (float(value) if slot.unit not in {"date", "ticker"} else value)
+            check = verify_sentence(
+                f"Recorded [[{slot.id}]].", table, turn_scope=scope, locale="en", timezone=LONDON
+            )
+            assert check.ok and check.text == f"Recorded {rendered}."
+            assert check.citations == (evidence,)
+            assert evidence.tool == kind and evidence.source == source
+            assert evidence.evidence_id == result["evidence_id"]
+            assert evidence.arguments["snapshotId"] == result["snapshot_id"]
+            assert evidence.arguments.get("scope") == (
+                None if scope == "public_research" else scope
+            )
+            assert route.items() <= evidence.arguments.items()
+        if kind == "research_earnings":
+            assert slots["report/actual"].wire_summary()["basis"] == "reported"
+            assert slots["report/estimate"].wire_summary()["basis"] == "expected"
+            assert slots["estimates/0/mean"].wire_summary()["period_end"] == end
+
+
+@pytest.mark.parametrize(
+    "failure", ["permission", "wrong_scope", "failed_sources", "refresh_failed"]
+)
+def test_registered_facts_reject_unauthorized_or_failed_envelopes(failure: str) -> None:
+    deps = _StubDeps(allowed_scopes=frozenset({"invest"}))
+    private = failure == "permission"
+    kind = "data_freshness" if private else "read_research_lens"
+    scope = "isa" if private or failure == "wrong_scope" else "public_research"
+    result = _envelope(
+        scope=scope,
+        data={
+            "assessed_at": "2026-02-04",
+            "ticker": "TEST",
+            "lens": "technical",
+            "items": [{"dataset": "technical", "path": "/technical_score", "value": 7}],
+        },
+    )
+    if failure == "failed_sources":
+        result["quality"]["failed_sources"] = ["technical"]
+    if failure == "refresh_failed":
+        result["quality"]["issues"] = ["research_dataset_refresh_failed"]
+    assert mint_slots(deps, kind, result) is result
+    assert not deps.turn_state.facts.slots
+
+
+def test_parallel_tool_reads_mint_in_submission_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def scenario() -> None:
+        submitted = asyncio.Event()
+        fast_read_done = asyncio.Event()
+        deps = _StubDeps()
+        ctx = RunContext(deps=deps, model=TestModel(), usage=RunUsage())
+        toolset = tools.RoleToolset(tools.build_assistant_toolset(), mint_facts=True)
+
+        async def read(name, args, ctx, tool):
+            if args == "slow":
+                submitted.set()
+                await fast_read_done.wait()
+            else:
+                fast_read_done.set()
+            return _envelope(scope="invest", data={"assessed_at": "2026-02-04"})
+
+        monkeypatch.setattr(toolset, "_call_read", read)
+        slow = asyncio.create_task(toolset.call_tool("data_freshness", "slow", ctx, None))
+        await submitted.wait()
+        fast = asyncio.create_task(toolset.call_tool("data_freshness", "fast", ctx, None))
+        first, second = await asyncio.wait_for(asyncio.gather(slow, fast), timeout=1)
+        assert [item["fact_slots"][0]["id"] for item in (first, second)] == ["f1", "f2"]
+
+    asyncio.run(scenario())
 
 
 def test_chat_only_minting_via_role_toolset_and_real_fixture_tools(tmp_path: Path) -> None:
