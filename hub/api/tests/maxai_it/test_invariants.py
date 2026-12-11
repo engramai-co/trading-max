@@ -1243,6 +1243,58 @@ def test_tool_gap_clears_after_the_same_read_succeeds(
     asyncio.run(scenario())
 
 
+def test_tool_success_does_not_clear_a_different_exposure_dimension(tmp_path: Path) -> None:
+    from trading_max_api.agent.tools import LOOKTHROUGH
+
+    from tools.assistant_eval_fixture import build_eval_workspace_with_overrides
+
+    async def scenario() -> None:
+        workspace = build_eval_workspace_with_overrides(
+            tmp_path,
+            extra_artifacts_overrides={
+                LOOKTHROUGH: {
+                    "available": True,
+                    "lookthroughCoveragePct": 1,
+                    "industryAllocation": [
+                        {"industry": "Technology", "valueGbp": 1220, "allocationPct": 1}
+                    ],
+                }
+            },
+        )
+        script = ScriptedModel(
+            [
+                ToolCallsStep((ToolCallSpec("lookthrough_exposure", {"dimension": "country"}),)),
+                *tool_then_answer_steps(
+                    "lookthrough_exposure",
+                    {"dimension": "sector"},
+                    lambda _: ("Technology appears in the sector exposure.",),
+                ),
+            ]
+        )
+        async with MaxAIHarness(tmp_path, scripted_model=script, workspace=workspace) as harness:
+            turn = await harness.chat(
+                "exposure-dimensions",
+                "Summarize my country and sector exposure.",
+                context={"page": "holdings", "scope": "broker_total"},
+            )
+            assert not turn.errors()
+            assert [event["output"]["status"] for event in turn.tool_outputs()] == [
+                "unavailable",
+                "ok",
+            ]
+            assert [block["data"]["text"].strip() for block in turn.blocks()] == [
+                "Technology appears in the sector exposure.",
+                "Could not verify the remaining requested data.",
+            ]
+            assert [
+                event["data"]["outcome"]
+                for event in turn.events
+                if event["type"] == "data-turn-outcome"
+            ] == ["partial"]
+
+    asyncio.run(scenario())
+
+
 def test_failed_turn_is_visible_on_reload_but_omitted_from_followup(tmp_path: Path) -> None:
     async def scenario() -> None:
         failed_prompt = "CANARY_UNANSWERED_USER_PROMPT"

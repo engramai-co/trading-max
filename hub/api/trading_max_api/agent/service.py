@@ -52,7 +52,6 @@ from pydantic_ai.messages import (
     TextPart,
     TextPartDelta,
     ToolAvailabilityDeltaPart,
-    ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
 )
@@ -123,25 +122,6 @@ _TOOL_GAP_LABELS = {
     "news_and_events": ("news and events", "新闻和事件"),
     "upcoming_events": ("upcoming events", "未来事件"),
     "read_research_lens": ("research data", "研究数据"),
-}
-_TOOL_TARGET_FIELDS = {
-    "scope",
-    "ticker",
-    "listing",
-    "market",
-    "index_id",
-    "field",
-    "lens",
-    "range",
-    "start",
-    "end",
-    "date",
-    "benchmark",
-    "published_series_id",
-    "cursor",
-    "kind",
-    "side",
-    "ordinal",
 }
 _FIELD_GAP_LABELS = {
     "total_value_gbp": ("account value", "账户总值"),
@@ -302,7 +282,7 @@ class _TurnCommitter:
     attempt_id: str = field(default_factory=lambda: f"att_{uuid4().hex}")
     seq: int = 0
     _rejected: dict[tuple[Any, ...] | None, SentenceVerification] = field(default_factory=dict)
-    _tool_gaps: set[tuple[str, str]] = field(default_factory=set)
+    _tool_gaps: set[tuple[str, str | None]] = field(default_factory=set)
     _has_tool_data: bool = False
     _retried: bool = False
     _locale: Literal["en", "zh"] = "en"
@@ -310,7 +290,7 @@ class _TurnCommitter:
     persisted: Conversation | None = None
     _buffer: str = ""
     _pending_preface: list[SentenceVerification] = field(default_factory=list)
-    _pending_calls: list[ToolCallPart] = field(default_factory=list)
+    _pending_calls: list[FunctionToolCallEvent] = field(default_factory=list)
     _pending_returns: list[Any] = field(default_factory=list)
     _queued_tools: list[ModelMessage] = field(default_factory=list)
     _queued_chunks: list[DataChunk] = field(default_factory=list)
@@ -363,7 +343,7 @@ class _TurnCommitter:
                 return
             self._queued_tools.append(
                 ModelResponse(
-                    parts=list(self._pending_calls),
+                    parts=[call.part for call in self._pending_calls],
                     provider_url=self.provider_url,
                     metadata=self._v2_meta(),
                 )
@@ -377,14 +357,23 @@ class _TurnCommitter:
         call = next(
             (call for call in self._pending_calls if call.tool_call_id == part.tool_call_id), None
         )
-        args = call.args_as_dict() if call else {}
-        params, _ = bind_page_defaults(
-            args, self.page_bindings.get(part.tool_name, {}), page_meta=self.page_binding_meta
-        )
-        target = {k: v for k, v in params.items() if k in _TOOL_TARGET_FIELDS and v is not None}
-        if target.get("field"):
-            target.pop("lens", None)
-        key = (part.tool_name, json.dumps(target, sort_keys=True))
+        key = (part.tool_name, None)
+        if call is not None and call.args_valid is not False:
+            args = call.part.args_as_dict()
+            if set(args) == {"args"} and isinstance(args["args"], dict):
+                args = args["args"]
+            params, _ = bind_page_defaults(
+                args, self.page_bindings.get(part.tool_name, {}), page_meta=self.page_binding_meta
+            )
+            if part.tool_name == "read_research_lens" and params.get("field"):
+                params.pop("lens", None)
+            key = (
+                part.tool_name,
+                json.dumps(
+                    {name: value for name, value in params.items() if value is not None},
+                    sort_keys=True,
+                ),
+            )
         status = payload.get("status")
         quality = payload.get("quality")
         partial_failure = (
@@ -404,7 +393,7 @@ class _TurnCommitter:
         ):
             self._tool_gaps.add(key)
         elif has_data:
-            self._tool_gaps.discard(key)
+            self._tool_gaps.difference_update((key, (part.tool_name, None)))
         self._has_tool_data |= has_data
 
     def _verify(self, sentence: str) -> SentenceVerification:
@@ -629,7 +618,7 @@ class _SanitizedEventStream(VercelAIEventStream):
             for chunk in await self.committer.end_response_buffer():
                 yield chunk
             if event.part.tool_call_id not in self.committer._resumed_calls:
-                self.committer._pending_calls.append(event.part)
+                self.committer._pending_calls.append(event)
         elif isinstance(event, FunctionToolResultEvent):
             self.committer.record_tool_result(event.part)
         async for chunk in super().handle_event(event):
