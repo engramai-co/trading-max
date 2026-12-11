@@ -15,6 +15,7 @@ export type WorkStepStatus =
   | "recovered"
   | "failed"
   | "interrupted"
+  | "skipped"
   | "unavailable";
 
 export type WorkStep = {
@@ -80,6 +81,7 @@ const STATUS_LABELS: Record<WorkStepStatus, Words> = {
   recovered: ["已恢复", "Recovered"],
   failed: ["失败", "Failed"],
   interrupted: ["已中断", "Interrupted"],
+  skipped: ["已跳过", "Skipped"],
   unavailable: ["暂不可用", "Unavailable"],
 };
 
@@ -126,12 +128,15 @@ function readPartMetadata(part: unknown): Record<string, unknown> {
   const record = object(part);
   const callMeta = object(record.callProviderMetadata);
   const providerMeta = object(record.providerMetadata);
+  const resultMeta = object(record.resultProviderMetadata);
   return {
     ...providerMeta,
     ...callMeta,
+    ...resultMeta,
     pydantic_ai: {
       ...object(providerMeta.pydantic_ai),
       ...object(callMeta.pydantic_ai),
+      ...object(resultMeta.pydantic_ai),
     },
   };
 }
@@ -162,8 +167,8 @@ export function resolveToolStepStatus({
   approvalDecision?: "approved" | "declined" | "closed";
 }): WorkStepStatus {
   const outcome = toolProviderOutcome(providerMetadata);
-  if (outcome === "interrupted") {
-    return "interrupted";
+  if (outcome === "interrupted" || outcome === "skipped") {
+    return outcome;
   }
   if (
     isError ||

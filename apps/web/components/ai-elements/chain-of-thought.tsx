@@ -17,6 +17,7 @@ export type ChainOfThoughtStepStatus =
   | "recovered"
   | "failed"
   | "interrupted"
+  | "skipped"
   | "unavailable";
 
 const stepToneClass: Record<ChainOfThoughtStepStatus, string> = {
@@ -28,6 +29,7 @@ const stepToneClass: Record<ChainOfThoughtStepStatus, string> = {
   recovered: "text-muted-foreground",
   failed: "text-muted-foreground",
   interrupted: "text-muted-foreground",
+  skipped: "text-muted-foreground",
   unavailable: "text-muted-foreground",
 };
 

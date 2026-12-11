@@ -79,7 +79,7 @@ import {
   type TurnRecord,
   type TurnStore,
 } from "./turn-state";
-import { extractWorkSteps, stepStatusLabel, type WorkStep } from "./work-steps";
+import { extractWorkSteps, stepStatusLabel, toolProviderOutcome, type WorkStep } from "./work-steps";
 import { ChatWorkSteps, WorkStepIcon, workToolkit } from "./tool-ui";
 import { HoldingsPicker } from "./holdings-picker";
 import { PriceRecord } from "./price-record";
@@ -257,17 +257,19 @@ class TurnTrackingTransport extends DefaultChatTransport<UIMessage> {
               chunk.type === "tool-output-error" || chunk.type === "tool-output-denied" || chunk.type === "tool-input-error") {
             const outputStatus =
               chunk.type === "tool-output-available" ? str(object(chunk.output).status) : "";
-            if (
+            const skipped = chunk.type === "tool-input-error" &&
+              toolProviderOutcome(chunk.providerMetadata) === "skipped";
+            if (!skipped && (
               chunk.type === "tool-output-error" ||
               chunk.type === "tool-input-error" ||
               outputStatus === "error"
-            ) {
+            )) {
               onToolFailed(attempt.userMessageId, chunk.toolCallId);
             }
             const start = attempt.toolStarts.get(chunk.toolCallId);
             if (start !== undefined) {
               attempt.toolStarts.delete(chunk.toolCallId);
-              onToolElapsed(attempt.userMessageId, chunk.toolCallId, Math.max(0, performance.now() - start));
+              if (!skipped) onToolElapsed(attempt.userMessageId, chunk.toolCallId, Math.max(0, performance.now() - start));
             }
           }
           controller.enqueue(chunk);

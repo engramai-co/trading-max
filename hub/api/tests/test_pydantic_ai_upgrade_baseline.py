@@ -10,13 +10,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import anyio
 import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import TypeAdapter
 from pydantic_ai import Agent, CancellationToken, FunctionToolset, RunContext, Tool, ToolOutput
 from pydantic_ai.capabilities import RetryOnModelErrors
 from pydantic_ai.exceptions import ModelHTTPError
@@ -523,6 +524,11 @@ def test_2_68_persisted_pending_approval_stays_readable_and_resumable(tmp_path):
     _assert_1_97_2_json_contract(_dump_sqlite(db_path))
 
 
+@dataclass(kw_only=True)
+class _ToolReturnPartV277(ToolReturnPart):
+    outcome: Literal["success", "failed", "denied", "interrupted", "retried"] = "success"
+
+
 def test_skipped_tool_is_saved_without_marking_a_data_gap(tmp_path):
     async def stream(_messages, info: AgentInfo):
         (output_tool,) = info.output_tools
@@ -560,10 +566,43 @@ def test_skipped_tool_is_saved_without_marking_a_data_gap(tmp_path):
     skipped = next(call for call in live_calls if call.tool_call_id == "skipped")
     assert skipped.skipped and skipped.error_text is None and skipped.output is None
 
-    reloaded_app, _ = _make_app(db, service.bind_model)
-    stored = TestClient(reloaded_app).get("/v1/assistant/conversations/skip").json()["messages"]
+    legacy_return = TypeAdapter(_ToolReturnPartV277)
+    ((entry_id, skipped_return),) = [
+        (row["entry_id"], legacy_return.validate_json(json.dumps(part)))
+        for row in _dump_sqlite(db)["entries"]
+        for part in json.loads(row["entry_json"])["message"]["parts"]
+        if part["part_kind"] == "tool-return" and part["tool_call_id"] == "skipped"
+    ]
+    assert skipped_return.outcome == "interrupted"
+    assert skipped_return.content == tool_event["errorText"]
+    entry = asyncio.run(service.store.read_entry(entry_id))
+    assert entry.message.parts[0].outcome == "skipped"
+
+    async def follow_up(messages, _info):
+        (previous_return,) = [
+            part
+            for message in messages
+            for part in message.parts
+            if isinstance(part, ToolReturnPart) and part.tool_call_id == "skipped"
+        ]
+        assert previous_return.outcome == "skipped"
+        yield "The note is still ready."
+
+    reloaded_app, _ = _make_app(
+        db,
+        lambda _: asyncio.sleep(
+            0, BoundModel(FunctionModel(stream_function=follow_up), run_settings(None))
+        ),
+    )
+    client = TestClient(reloaded_app)
+    stored = client.get("/v1/assistant/conversations/skip").json()["messages"]
     part = next(p for p in stored[-1]["parts"] if p.get("toolCallId") == "skipped")
     assert part["callProviderMetadata"]["pydantic_ai"]["outcome"] == "skipped"
+    resumed = client.post("/v1/assistant/chat", json=_user_turn("skip", "u2", "Still ready?"))
+    assert resumed.status_code == 200
+    assert [
+        e["data"]["text"] for e in _parse_sse(resumed.text) if e["type"] == "data-maxai-block"
+    ] == ["The note is still ready."]
 
 
 def test_newly_written_sqlite_json_matches_2_68_contract_for_approval_and_tool_continuation(

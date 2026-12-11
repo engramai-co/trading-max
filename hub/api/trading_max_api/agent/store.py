@@ -20,11 +20,12 @@ from pydantic_ai.conversation_store import (
     ConversationRecord,
     ConversationStore,
 )
-from pydantic_ai.messages import ModelRequest, ModelResponse, UserPromptPart
+from pydantic_ai.messages import ModelRequest, ModelResponse, ToolReturnPart, UserPromptPart
 from trading_max.infrastructure import SqliteDatabase
 
 _RECORD = TypeAdapter(ConversationRecord)
 _ENTRY = TypeAdapter(ConversationEntry)
+_SKIPPED_TOOL_RETURN = "__maxai_skipped_tool_return__"
 _RECORD_EXCLUDE: Any = {
     "title": True,
     "metadata": True,
@@ -76,6 +77,34 @@ WITH RECURSIVE chain(entry_id, parent_id, entry_json, depth) AS (
 )
 SELECT parent_id, entry_json FROM chain ORDER BY depth DESC
 """
+
+
+def _encode_entry(entry: ConversationEntry) -> str:
+    message = entry.message
+    if isinstance(message, ModelRequest) and any(
+        isinstance(part, ToolReturnPart) and part.outcome == "skipped" for part in message.parts
+    ):
+        encoded = _ENTRY.dump_python(entry, mode="json", exclude=_ENTRY_EXCLUDE)
+        for part in encoded["message"]["parts"]:
+            if part["part_kind"] == "tool-return" and part["outcome"] == "skipped":
+                part["outcome"] = "interrupted"
+                part[_SKIPPED_TOOL_RETURN] = True
+        return json.dumps(encoded, ensure_ascii=False, separators=(",", ":"))
+    return _ENTRY.dump_json(entry, exclude=_ENTRY_EXCLUDE).decode()
+
+
+def _decode_entry(entry_json: str) -> ConversationEntry:
+    if _SKIPPED_TOOL_RETURN not in entry_json:
+        return _ENTRY.validate_json(entry_json)
+    entry = json.loads(entry_json)
+    for part in entry["message"]["parts"]:
+        if (
+            part.get("part_kind") == "tool-return"
+            and part.get("outcome") == "interrupted"
+            and part.pop(_SKIPPED_TOOL_RETURN, None) is True
+        ):
+            part["outcome"] = "skipped"
+    return _ENTRY.validate_python(entry)
 
 
 def _title(entries: Sequence[ConversationEntry]) -> str | None:
@@ -303,7 +332,7 @@ class SqliteConversationStore(ConversationStore):
                     (
                         entry.id,
                         entry.parent_id,
-                        _ENTRY.dump_json(entry, exclude=_ENTRY_EXCLUDE).decode(),
+                        _encode_entry(entry),
                         now,
                     )
                     for entry in new_entries
@@ -358,7 +387,7 @@ class SqliteConversationStore(ConversationStore):
             ).fetchone()
         if row is None:
             raise KeyError(entry_id)
-        return _ENTRY.validate_json(row["entry_json"])
+        return _decode_entry(row["entry_json"])
 
     def _db_read_history(self, head_id: str, limit: int | None) -> list[ConversationEntry]:
         with self._database.read() as connection:
@@ -367,7 +396,7 @@ class SqliteConversationStore(ConversationStore):
             raise KeyError(head_id)
         if (limit is None or len(rows) < limit) and rows[0]["parent_id"] is not None:
             raise KeyError(rows[0]["parent_id"])
-        return [_ENTRY.validate_json(row["entry_json"]) for row in rows]
+        return [_decode_entry(row["entry_json"]) for row in rows]
 
 
 __all__ = ["SqliteConversationStore"]

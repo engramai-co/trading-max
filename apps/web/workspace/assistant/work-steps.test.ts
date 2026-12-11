@@ -1,4 +1,4 @@
-import type { UIMessage } from "ai";
+import { readUIMessageStream, type UIMessage, type UIMessageChunk } from "ai";
 import { describe, expect, it } from "vitest";
 import { displayTurns } from "./evidence";
 import {
@@ -563,6 +563,44 @@ describe("visible work step mapping", () => {
     ]);
     expect(stepStatusLabel(stepsZh[0].status, "zh")).toBe("已中断");
     expect(stepStatusLabel(stepsZh[0].status, "en")).toBe("Interrupted");
+  });
+
+  it("shows the same skipped step in a live tool-input-error and a saved tool output", async () => {
+    const providerMetadata = { pydantic_ai: { outcome: "skipped" } };
+    const input = { scope: "isa" };
+    const stream = new ReadableStream<UIMessageChunk>({
+      start(controller) {
+        controller.enqueue({
+          type: "tool-input-error",
+          toolCallId: "c_skip",
+          toolName: "period_performance",
+          input,
+          errorText: "Tool not executed - a final result was already processed.",
+          providerMetadata,
+        });
+        controller.close();
+      },
+    });
+    const reader = readUIMessageStream({ stream, terminateOnError: true }).getReader();
+    const { value: live } = await reader.read();
+    expect((await reader.read()).done).toBe(true);
+    const reloaded: UIMessage = {
+      id: "saved",
+      role: "assistant",
+      parts: [{
+        type: "tool-period_performance",
+        toolCallId: "c_skip",
+        state: "output-available",
+        input,
+        output: "Tool not executed - a final result was already processed.",
+        callProviderMetadata: providerMetadata,
+      }],
+    };
+    const steps = extractWorkSteps(live, true, "zh", undefined, new Set(["c_skip"]));
+    expect(steps).toEqual([{ id: "c_skip", label: "核对区间收益", detail: "ISA", status: "skipped" }]);
+    expect(steps).toEqual(extractWorkSteps(reloaded, false, "zh"));
+    expect(stepStatusLabel(steps[0].status, "zh")).toBe("已跳过");
+    expect(stepStatusLabel(steps[0].status, "en")).toBe("Skipped");
   });
 
   it("maps requires-action and active approval-requested tools to awaiting_approval without hiding errors or expired history", () => {
