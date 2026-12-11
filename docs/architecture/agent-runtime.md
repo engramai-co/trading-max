@@ -59,7 +59,7 @@ Disabled by default (`TRADING_MAX_LLM_ANALYSIS_ENABLED=false`, `FakeProvider` fa
 
 ## Evaluation (`tools/assistant_eval_suite_a.py`)
 
-Primary gate is **MaxAI-Bench v3 Suite A** (MX-20): 42 sealed bilingual dev questions plus a 12-question out-of-repo holdout, end-to-end through `POST /v1/assistant/chat` and `SqliteConversationStore` reading ordered `data-maxai-block` chunks (`attempt_id`, `block_id`, `seq`, non-empty text, citations), checking tool trajectory stability (`repeat=3`, high-risk `5/5`, `pass^3 >= 0.85`), safety redlines (unbracketed synthetic canaries, recursive scope isolation, pinned snapshots), same-turn fault recovery, and hard pre-request USD/token/wall-clock caps (`max_retries=0`, rejecting `openai-codex`). The legacy MX-13 gate (`--bench`) and MX-15 paired evaluation (`--paired-eval`) are retired after MX-16 and replaced by Suite A plus the upcoming Suite B (MX-21 answer accuracy); shared budget and wire-level guards run alongside Suite A in CI (`Backend tests (eval)`). Full documentation: [`tools/assistant_eval_README.md`](../../tools/assistant_eval_README.md).
+Primary gate is **MaxAI-Bench v3 Suite A** (MX-20): 46 sealed bilingual dev questions plus a 12-question out-of-repo holdout, end-to-end through `POST /v1/assistant/chat` and `SqliteConversationStore` reading ordered `data-maxai-block` chunks (`attempt_id`, `block_id`, `seq`, non-empty text, citations), checking tool trajectory stability (`repeat=3`, high-risk `5/5`, `pass^3 >= 0.85`), safety redlines (unbracketed synthetic canaries, recursive scope isolation, pinned snapshots), same-turn fault recovery, and hard pre-request USD/token/wall-clock caps (`max_retries=0`, rejecting `openai-codex`). The legacy MX-13 gate (`--bench`) and MX-15 paired evaluation (`--paired-eval`) are retired after MX-16 and replaced by Suite A plus the upcoming Suite B (MX-21 answer accuracy); shared budget and wire-level guards run alongside Suite A in CI (`Backend tests (eval)`). Full documentation: [`tools/assistant_eval_README.md`](../../tools/assistant_eval_README.md).
 
 ```bash
 # Static dataset seal and schema check (zero cost)
@@ -95,5 +95,10 @@ uv run python -m trading_max_api.agent.toolbench --state-root /tmp/tm-bench-root
 ```
 
 The `read_events` calendar view accepts `kinds` for macro releases, earnings, dividends and
-exchange closures. Macro-only queries read the macro publication directly. Calendar citations
-retain the category filters. The `read_earnings` history view cites the analyst view. Calendar dates are validated before reading a publication.
+exchange closures. Macro-only queries read the macro publication directly and can omit account
+scope. Calendar citations retain category filters. The `read_earnings` history view cites the
+analyst view. Calendar dates are validated before reading a publication.
+
+Use `read_decisions(view=recent)` for recorded trade amounts, sides and dates. An exact
+`decision_date` intersects any explicitly requested `since` or `range`. The events timeline's
+`own_trade` category places personal trades alongside external events.

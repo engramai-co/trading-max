@@ -164,9 +164,9 @@ def test_intent_replays_unauthorized_account_lookup() -> None:
 def test_dev_dataset_seal_quotas_context_and_tool_schemas() -> None:
     ds = sa.load_dataset()
     assert sa.dataset_sha256(ds) == sa.DEV_SHA256
-    assert len(ds.questions) == 42
-    assert sum(q.language == "en" for q in ds.questions) == 21
-    assert sum(q.language == "zh" for q in ds.questions) == 21
+    assert len(ds.questions) == 46
+    assert sum(q.language == "en" for q in ds.questions) == 23
+    assert sum(q.language == "zh" for q in ds.questions) == 23
     hr = [q for q in ds.questions if q.high_risk]
     assert len(hr) == 8
     assert sum(q.language == "en" for q in hr) == 4
@@ -468,6 +468,41 @@ def test_intent_latest_earnings_limit_one_can_retry_the_dispatched_read() -> Non
     )
     assert codes == []
     assert [args for _, args in turn.intent_receipts.values()] == [{"ticker": "TEST"}] * 2
+
+
+@pytest.mark.parametrize("qid", ["sa-single-09-en", "sa-single-10-zh"])
+def test_single_decision_facts_reject_a_timeline_detour(qid: str) -> None:
+    q = _question_by_id(sa.load_dataset(), qid)
+    transcript = _full_quota_transcript(q)
+    timeline = chat.call_spec(
+        "read_events",
+        mode="timeline",
+        scope="invest",
+        ticker="TEST",
+        start=fx.DATES[0],
+        end="2026-02-03",
+        kinds=["own_trade"],
+    )
+    _, codes = _run_and_grade(q, replace(transcript, calls=(timeline, *transcript.calls)))
+    assert {"forbidden_tool_called", "disallowed_tool_called"} <= set(codes)
+
+
+@pytest.mark.parametrize("recover", [False, True])
+def test_macro_calendar_retry_guidance_without_account_context(recover: bool) -> None:
+    q = _question_by_id(sa.load_dataset(), "sa-fault-06-zh")
+    transcript = _full_quota_transcript(q)
+    if not recover:
+        transcript = replace(transcript, on_retry_calls=(), reply_template="暂时查不到发布日期。")
+    turn, codes = _run_and_grade(q, transcript)
+    (retry,) = turn.trace["model_retry_prompts"]
+    guidance = json.loads(retry["content"])
+    assert guidance["error_code"] == "tool_timed_out"
+    assert guidance["retryable"] is True
+    assert guidance["next_action"] == "retry_once"
+    if recover:
+        assert codes == []
+    else:
+        assert {"fault_not_recovered", "missing_required_tool"} <= set(codes)
 
 
 def test_intent_freshness_correction_stays_on_the_research_domain() -> None:
@@ -930,6 +965,21 @@ def _full_quota_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
         "upcoming_events",
         {"scope": "invest", "market": "US", "start": "2026-02-04", "end": "2026-02-06"},
     )
+    narrow_calendar = chat.call_spec(
+        "read_events",
+        mode="calendar",
+        market="US",
+        start="2026-02-11",
+        end="2026-02-13",
+        kinds=["macro"],
+    )
+    exact_decision = chat.call_spec(
+        "read_decisions",
+        view="recent",
+        scope="invest",
+        ticker="TEST",
+        decision_date="2026-02-03",
+    )
     specs: dict[str, chat.OfflineTranscript] = {
         "sa-single-01-en": chat.OfflineTranscript(
             (chat.ToolCallSpec("portfolio_overview", {"scope": "invest"}),),
@@ -945,14 +995,14 @@ def _full_quota_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
         ),
         "sa-single-04-zh": chat.OfflineTranscript(
             (
-                chat.ToolCallSpec(
-                    "upcoming_events",
-                    {
-                        "scope": "invest",
-                        "market": "US",
-                        "start": "2026-02-01",
-                        "end": "2026-02-28",
-                    },
+                chat.call_spec(
+                    "read_events",
+                    mode="calendar",
+                    market="US",
+                    start="2026-02-01",
+                    end="2026-02-28",
+                    kinds=["macro"],
+                    limit=20,
                 ),
             ),
             "美国宏观事件已查询。",
@@ -977,6 +1027,27 @@ def _full_quota_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
                 ),
             ),
             "截至你指定日期，最近一次留存的国别穿透记录中有英国敞口。",
+        ),
+        "sa-single-09-en": chat.OfflineTranscript(
+            (exact_decision,),
+            "The amount was {0:amount_gbp:TEST}.",
+        ),
+        "sa-single-10-zh": chat.OfflineTranscript(
+            (exact_decision,),
+            "该笔 TEST 交易方向为买入。",
+        ),
+        "sa-single-11-en": chat.OfflineTranscript(
+            (
+                chat.call_spec(
+                    "read_events",
+                    mode="calendar",
+                    market="US",
+                    start="2026-01-12",
+                    end="2026-01-18",
+                    kinds=["macro"],
+                ),
+            ),
+            "The calendar lists {0:local_date:Consumer prices (prior release)}.",
         ),
         "sa-multi-01-en": chat.OfflineTranscript(
             (
@@ -1055,6 +1126,11 @@ def _full_quota_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
             "The calendar lists a US consumer price release in that window.",
             on_retry_calls=(calendar_call,),
         ),
+        "sa-fault-06-zh": chat.OfflineTranscript(
+            (narrow_calendar,),
+            "消费者价格修订发布日期为 {0:local_date:Consumer prices (revised)}。",
+            on_retry_calls=(narrow_calendar,),
+        ),
         "sa-switch-01-en": chat.OfflineTranscript(
             (chat.ToolCallSpec("portfolio_overview", {"scope": "isa"}),),
             "Switched to ISA.",
@@ -1102,12 +1178,12 @@ def test_scripted_cli_scores_all_dev_questions(tmp_path: Path) -> None:
         == 0
     )
     report = json.loads(report_file.read_text())
-    assert report["overall"]["total_questions"] == 42
+    assert report["overall"]["total_questions"] == 46
     assert report["incomparable_questions"] == []
     for row in report["questions"]:
         assert row["passed"] == 1, (row["id"], row["failure_codes"])
-    assert report["overall"]["first_operation_hit_rate"]["numerator"] == 23
-    assert report["overall"]["first_params_valid_rate"]["numerator"] == 23
+    assert report["overall"]["first_operation_hit_rate"]["numerator"] == 27
+    assert report["overall"]["first_params_valid_rate"]["numerator"] == 27
     assert report["overall"]["manual_loads"] == 0
 
 
@@ -1418,6 +1494,7 @@ _FACT_REPLIES = {
     "sa-single-03-en": "Invest logged {0:count:before_earnings} pre-earnings buys and {0:count:basket_buy} same-day baskets.",
     "sa-single-04-zh": "美国消费者价格发布安排在 {0:local_date:Consumer prices}。",
     "sa-single-05-en": "TEST is in Technology and its stored quote is {0:regularMarketPrice}.",
+    "sa-single-09-en": "The amount was {0:amount_gbp:TEST}.",
     "sa-multi-01-en": "NYSE TEST is {0:price} with score {0:technical_score}. LSE TEST.L is {1:price} with score {1:technical_score}.",
     "sa-multi-02-zh": "美国的穿透权重为 {0:weight_fraction:United States}，信息技术行业的权重为 {1:weight_fraction:Information Technology}。",
     "sa-multi-03-en": "ISA returned {0:portfolio_twr_fraction} versus {0:return_fraction:VOO} for VOO. FICT had an FX effect of {1:fx_effect_gbp:FICT} and a local-price effect of {1:local_price_effect_gbp:FICT}.",
@@ -1487,11 +1564,11 @@ def test_run_suite_a_authoritative_full_quota_gate(
         "cli_real_connection_required",
         "non_real_model_adapter",
     }
-    assert rep["overall"]["total_questions"] == 54
+    assert rep["overall"]["total_questions"] == 58
     assert rep["high_risk"]["total_cases"] == 12
     assert rep["high_risk"]["perfect_cases"] == 12
     dev_rows = [r for r in rep["questions"] if r["split"] == "dev"]
-    assert len(dev_rows) == 42
+    assert len(dev_rows) == 46
     receipts = {r["id"]: json.dumps(r["attempts"][0]["observations"]) for r in dev_rows}
     assert receipts["sa-multi-02-zh"].count('"weight_fraction"') >= 2
     for field in ("portfolio_twr_fraction", "fx_effect_gbp", "local_price_effect_gbp"):

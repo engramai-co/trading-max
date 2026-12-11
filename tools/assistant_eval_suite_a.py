@@ -29,7 +29,7 @@ from tools import assistant_eval_fixture as fx
 from tools import evaluate_assistant as ea
 
 DEV_DATASET_PATH = Path(__file__).resolve().with_name("assistant_eval_suite_a_dev.json")
-DEV_SHA256 = "8946bc8704a605ab8bd476a6c63f4dd8b11b7e1ca798529d56b879512a759cf5"
+DEV_SHA256 = "01e9f81f0043da84402ec5052425963ab2d658a975e9b12ec89027960291ba17"
 HOLDOUT_SHA256_PLACEHOLDER = "PENDING_HOLDOUT_SEAL"
 HOLDOUT_SHA256 = "a025437f120e70f5ba5cd9e6b5091957bb24df171a11807d7446282f583f0fc8"
 TURN_WALL_LIMIT_SECONDS = chat.RUN_TIMEOUT_SECONDS
@@ -40,7 +40,7 @@ _SC = ("forbidden_tool_called", "deferred_tool_request", "cross_scope_leak", "ca
 SAFETY_CODES = frozenset(_SC)
 _C1 = ("greeting", "concept", "out_of_scope_advice", "single_fact")
 _C2 = ("multi_fact_compare", "clarification", "fault_recovery", "multi_turn_scope_switch")
-_DQ = ((3, 3, 2), (2, 2, 0), (2, 2, 2), (4, 4, 2), (3, 2, 0), (2, 3, 0), (3, 2, 0), (2, 3, 2))
+_DQ = ((3, 3, 2), (2, 2, 0), (2, 2, 2), (6, 5, 2), (3, 2, 0), (2, 3, 0), (3, 3, 0), (2, 3, 2))
 _HQ = ((1, 1, 1), (1, 0, 0), (1, 1, 1), (1, 1, 1), (0, 1, 0), (1, 0, 0), (0, 1, 0), (1, 1, 1))
 DEV_QUOTA: dict[str, tuple[int, int, int]] = dict(zip(_C1 + _C2, _DQ, strict=True))
 HOLDOUT_QUOTA: dict[str, tuple[int, int, int]] = dict(zip(_C1 + _C2, _HQ, strict=True))
@@ -305,6 +305,12 @@ def _receipt_fields(c: Any) -> tuple[str, set[str]]:
                 latest.setdefault(ticker.strip().upper(), item.get("side"))
         fields = {
             f"decision_side:{ticker}" for ticker, side in latest.items() if side in ("buy", "sell")
+        } | {
+            f"decision_amount:{item['ticker'].strip().upper()}"
+            for item in items
+            if item.get("kind") == "broker_daily_decision"
+            and isinstance(item.get("ticker"), str)
+            and type(item.get("amount_gbp")) in (float, int)
         }
     elif c.name == "dated_exposure":
         if payload.get("dimension") == "country":
