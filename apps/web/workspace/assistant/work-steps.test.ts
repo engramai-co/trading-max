@@ -653,4 +653,131 @@ describe("visible work step mapping", () => {
       },
     ]);
   });
+
+  it("maps completed intent tool calls by receipt evidence_kind while keeping running intent steps generic", () => {
+    expect(toolStepLabel("read_portfolio", "zh")).toBe("读取工作区数据");
+    expect(toolStepLabel("read_portfolio", "en")).toBe("Read workspace data");
+    expect(toolStepLabel("read_portfolio", "zh", { evidence_kind: "portfolio_overview" })).toBe("读取账户记录");
+    expect(toolStepLabel("read_portfolio", "en", { evidence_kind: "portfolio_overview" })).toBe("Read account records");
+    expect(toolStepLabel("read_portfolio", "zh", { evidence_kind: "list_holdings" })).toBe("读取持仓明细");
+    expect(toolStepLabel("read_portfolio", "en", { evidence_kind: "list_holdings" })).toBe("Read holdings");
+    expect(toolStepLabel("read_selected_card", "zh", { evidence_kind: "selected_money" })).toBe("核对所选区间盈亏");
+    expect(toolStepLabel("read_selected_card", "en", { evidence_kind: "selected_money" })).toBe("Check selected period P&L");
+    expect(toolStepLabel("portfolio_overview", "zh", { evidence_kind: "unknown_operation" })).toBe("读取账户记录");
+    expect(toolStepLabel("read_portfolio", "en", { evidence_kind: "unknown_operation" })).toBe("Read workspace data");
+
+    const message: UIMessage = {
+      id: "a_intent",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        {
+          type: "dynamic-tool",
+          toolCallId: "i1",
+          toolName: "read_portfolio",
+          state: "output-available",
+          input: { view: "overview", scope: "isa" },
+          output: {
+            status: "ok",
+            evidence_id: "ev_ov",
+            evidence_kind: "portfolio_overview",
+            tool: "read_portfolio",
+            view: "overview",
+            scope: "isa",
+            data: { total_value_gbp: 999 },
+          },
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "i2",
+          toolName: "read_portfolio",
+          state: "output-available",
+          input: { view: "holdings", scope: "isa" },
+          output: {
+            status: "ok",
+            evidence_id: "ev_hold",
+            evidence_kind: "list_holdings",
+            tool: "read_portfolio",
+            view: "holdings",
+            scope: "isa",
+          },
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "i3",
+          toolName: "read_performance",
+          state: "output-available",
+          input: { view: "benchmarks", scope: "isa" },
+          output: {
+            status: "unavailable",
+            evidence_id: "ev_bm",
+            evidence_kind: "compare_benchmarks",
+            tool: "read_performance",
+            view: "benchmarks",
+            scope: "isa",
+          },
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "i4",
+          toolName: "read_price_moments",
+          state: "output-available",
+          input: { view: "since_trade", ticker: "SYNT" },
+          output: {
+            status: "ok",
+            evidence_id: "ev_pos",
+            evidence_kind: "research_position",
+            tool: "read_price_moments",
+            view: "since_trade",
+            data: { ticker: "SYNT" },
+          },
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "i5",
+          toolName: "read_selected_card",
+          state: "output-available",
+          input: { view: "selected_money" },
+          output: {
+            status: "ok",
+            evidence_id: "ev_sel",
+            evidence_kind: "selected_money",
+            tool: "read_selected_card",
+            view: "selected_money",
+          },
+        },
+        {
+          type: "dynamic-tool",
+          toolCallId: "i6",
+          toolName: "read_exposure",
+          state: "input-available",
+          input: { dimension: "country" },
+        },
+      ],
+    };
+
+    const liveZh = extractWorkSteps(message, true, "zh");
+    expect(liveZh).toEqual([
+      { id: "i1", label: "读取账户记录", detail: "ISA", status: "complete" },
+      { id: "i2", label: "读取持仓明细", detail: "ISA", status: "complete" },
+      { id: "i3", label: "对比基准回报", detail: "ISA", status: "unavailable" },
+      { id: "i4", label: "核对证券走势与持仓", source: "行情", detail: "SYNT", status: "complete" },
+      { id: "i5", label: "核对所选区间盈亏", status: "complete" },
+      { id: "i6", label: "读取工作区数据", status: "running" },
+    ]);
+    const serialized = JSON.stringify(liveZh);
+    expect(serialized).not.toContain("read_portfolio");
+    expect(serialized).not.toContain("portfolio_overview");
+    expect(serialized).not.toContain("999");
+
+    const liveEn = extractWorkSteps(message, true, "en");
+    expect(liveEn).toEqual([
+      { id: "i1", label: "Read account records", detail: "ISA", status: "complete" },
+      { id: "i2", label: "Read holdings", detail: "ISA", status: "complete" },
+      { id: "i3", label: "Compare benchmarks", detail: "ISA", status: "unavailable" },
+      { id: "i4", label: "Check security price and position", source: "Prices", detail: "SYNT", status: "complete" },
+      { id: "i5", label: "Check selected period P&L", status: "complete" },
+      { id: "i6", label: "Read workspace data", status: "running" },
+    ]);
+  });
 });

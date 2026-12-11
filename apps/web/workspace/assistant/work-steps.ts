@@ -92,9 +92,17 @@ const ENGLISH_PROGRESSIVE_VERBS: ReadonlyArray<readonly [RegExp, string]> = [
 
 export const WORK_TOOL_NAMES = Object.keys(TOOL_STEP_LABELS);
 
-export function toolStepLabel(toolName: string, locale: Locale): string {
-  const words = Object.hasOwn(TOOL_STEP_LABELS, toolName)
-    ? TOOL_STEP_LABELS[toolName]
+function stepOperationName(toolName: string, output?: unknown): string {
+  const evidenceKind = str(object(output).evidence_kind);
+  return evidenceKind && Object.hasOwn(TOOL_STEP_LABELS, evidenceKind)
+    ? evidenceKind
+    : toolName;
+}
+
+export function toolStepLabel(toolName: string, locale: Locale, output?: unknown): string {
+  const operation = stepOperationName(toolName, output);
+  const words = Object.hasOwn(TOOL_STEP_LABELS, operation)
+    ? TOOL_STEP_LABELS[operation]
     : FALLBACK_STEP;
   return locale === "en" ? words[1] : words[0];
 }
@@ -261,13 +269,14 @@ export function extractWorkSteps(
       failedCallIds.add(callId);
     }
 
-    const source = Object.hasOwn(STEP_SOURCES, toolName) ? STEP_SOURCES[toolName][locale === "en" ? 1 : 0] : undefined;
+    const operation = stepOperationName(toolName, output);
+    const source = Object.hasOwn(STEP_SOURCES, operation) ? STEP_SOURCES[operation][locale === "en" ? 1 : 0] : undefined;
     const detail = toolStepDetail(input, output, locale, timeZone);
     const step: WorkStep = {
       ...(source && { source }),
       ...(detail && { detail }),
       id: callId,
-      label: toolStepLabel(toolName, locale),
+      label: toolStepLabel(toolName, locale, output),
       status,
     };
     const existing = indexById.get(callId);
