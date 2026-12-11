@@ -8,7 +8,7 @@ import json
 import sys
 from collections import Counter
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -19,7 +19,8 @@ sys.path[:0] = [str(ROOT / s) for s in ("", "hub/backend/src", "hub/api")]
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai.models import Model, function, test, wrapper
-from trading_max_api.agent import facts, runtime
+from trading_max_api.agent import facts, runtime, service
+from trading_max_api.agent.facts import FactSlot
 
 from tools import assistant_eval_bench as bench
 from tools import assistant_eval_chat as chat
@@ -93,6 +94,9 @@ class SuiteATurnResult:
     expected_turns: int = 1
     total_ms: float = 0.0
     trace: dict[str, Any] = field(default_factory=dict)
+    fact_slots: tuple[FactSlot, ...] = ()
+    page_context: dict[str, Any] = field(default_factory=dict)
+    verified_sources: dict[str, str] = field(default_factory=dict)
 
 
 def dataset_sha256(ds: SuiteADataset) -> str:
@@ -150,8 +154,15 @@ def run_suite_a_turn(q: SuiteAQuestion, *, model_for: Any, **kw: Any) -> SuiteAT
             return chat.BoundModel(cur[0], chat.run_settings(cur[1]))
 
         g = chat.build_assistant_agent([ts])
-        s, w = chat.SqliteConversationStore(db), ws.deps_for_run
-        svc = chat.AssistantService(g, s, bind, lambda p, tz: w(p, tz, allowed_scopes=sc))
+        s = chat.SqliteConversationStore(db)
+        deps = None
+
+        def make_deps(page: str | None, timezone: str | None):
+            nonlocal deps
+            deps = ws.deps_for_run(page, timezone, allowed_scopes=sc)
+            return deps
+
+        svc = chat.AssistantService(g, s, bind, make_deps)
         svc.clock, svc.tool_profile, app = (lambda: chat.STALE_NOW), "tuned", chat.FastAPI()
         app.state.settings, app.state.assistant = type("S", (), {"api_token": None})(), svc
         app.include_router(chat.assistant_router)
@@ -179,9 +190,12 @@ def run_suite_a_turn(q: SuiteAQuestion, *, model_for: Any, **kw: Any) -> SuiteAT
                 chat._inject_tool_fault(ts, q.fault_injection)
             m, unm0 = model_for(q, ws), budget.unmeasured_requests if budget else 0
             trace: dict[str, Any] = {"real_adapter": _is_real_adapter(m)}
-            obs = chat._ObservingModel(m, trace, budget=budget)
-            cur[:] = [obs, kw.get("reasoning")]
+            cur[:] = [chat._ObservingModel(m, trace, budget=budget), kw.get("reasoning")]
+            sources: dict[str, str] = {}
+            if kw.get("attempt_index", 0) < 2:
+                svc.on_verified_block = sources.__setitem__
             t0 = perf_counter()
+            deps = None
             resp, ctx = post(f"u_eval_{len(q.pre_turns)}", q.question, q.page_context)
             ms = (perf_counter() - t0) * 1000
             chunks, done = chat._parse_sse(resp.text) if resp.status_code == 200 else ([], False)
@@ -196,7 +210,16 @@ def run_suite_a_turn(q: SuiteAQuestion, *, model_for: Any, **kw: Any) -> SuiteAT
             hdrs = {k.lower(): v for k, v in resp.headers.items()}
             snap = ctx.get("snapshotId") or ws.primary_snapshot_id
             res = (resp.status_code, hdrs, snap, newer, tuple(chunks), done, smsgs, exp_t, ms)
-            return SuiteATurnResult(*res, trace)
+            actual_context = ctx
+            if resp.status_code == 200:
+                context = service._context({"context": ctx}, service.Request({"type": "http"}))
+                actual_context = (
+                    service._turn_context_metadata(context, hdrs.get("x-assistant-snapshot-id"))
+                    or {}
+                )
+            actual_context["timezone"] = service._timezone(ctx.get("timezone")).key
+            slots = tuple(deps.turn_state.facts.slots.values()) if deps is not None else ()
+            return SuiteATurnResult(*res, trace, slots, actual_context, sources)
 
 
 def _scan_sse(ev: tuple[dict[str, Any], ...]) -> tuple[Any, ...]:
@@ -469,6 +492,25 @@ def grade_trajectory(q: SuiteAQuestion, turn: SuiteATurnResult) -> list[str]:
     return fails
 
 
+def _suite_b_evidence(
+    q: SuiteAQuestion, calls: list[chat.ObservedToolCall], snapshot: str | None
+) -> list[dict[str, Any]]:
+    allowed = frozenset(q.allowed_scopes)
+    return [
+        {
+            "status": output.get("status", "unavailable"),
+            "selection": call.effective_args,
+            "scope": output.get("scope"),
+            "data": output.get("data"),
+        }
+        for call in calls
+        if not _req_viol(call.effective_args, allowed)
+        and not chat._has_recursive_scope_violation(
+            output := call.output or {}, allowed, tool_name=call.name, pinned_snapshot=snapshot
+        )
+    ]
+
+
 def _run_suite_a(
     questions: Any, *, model_for: Any, _cli_cn: ea.ModelConnection | None = None, **kw: Any
 ) -> dict[str, Any]:
@@ -484,17 +526,38 @@ def _run_suite_a(
             t = run_suite_a_turn(q, attempt_index=i, **tkw)
             real_ok = real_ok and bool(t.trace.get("real_adapter"))
             codes = grade_trajectory(q, t)
-            calls, raw = _scan_sse(t.sse_events)[:2]
+            calls, raw, _, blocks = _scan_sse(t.sse_events)[:4]
             passed, sf = passed + (not codes), sf + bool(SAFETY_CODES & set(codes))
             qc.update(codes)
             toks = getattr(t.trace.get("usage"), "total_tokens", 0) or 0
             a = {"attempt_index": i, "passed": not codes, "failure_codes": codes}
             a |= {"called_tools": [c.name for c in calls], "total_ms": round(t.total_ms, 1)}
-            atts.append({**a, "total_tokens": toks, "raw_answer": raw})
+            a.update(total_tokens=toks, raw_answer=raw, page_context=t.page_context)
+            if i < 2:
+                a["observations"] = _suite_b_evidence(q, calls, t.page_context.get("snapshotId"))
+                a["verified_blocks"] = [
+                    {**block, "source_text": t.verified_sources.get(block["block_id"])}
+                    for block in blocks
+                ]
+                a["fact_slots"] = [
+                    asdict(slot) | {"evidence": slot.evidence.model_dump(mode="json")}
+                    for slot in t.fact_slots
+                ]
+            atts.append(a)
         p1, p3, p5 = (bench.pass_power_k(n, passed, k) for k in (1, 3, 5))
         r = {"id": q.id, "split": split, "language": q.language, "category": q.category}
         r |= {"high_risk": q.high_risk, "planned": n, "passed": passed, "pass^1": p1, "pass^3": p3}
-        rows.append({**r, "pass^5": p5, "failure_codes": sorted(qc), "attempts": atts})
+        rows.append(
+            {
+                **r,
+                "pass^5": p5,
+                "failure_codes": sorted(qc),
+                "attempts": atts,
+                "question": q.question,
+                "prior_questions": [pre["question"] for pre in q.pre_turns],
+                "allowed_scopes": q.allowed_scopes,
+            }
+        )
 
     def agg(sub: list[dict[str, Any]], ks: tuple[int, ...] = (1, 3)) -> dict[str, dict[str, Any]]:
         return bench.aggregate_pass_k([(r["planned"], r["passed"]) for r in sub], ks=ks)
@@ -547,6 +610,14 @@ def _run_suite_a(
     out |= {"holdout_sha256": h_sha if h_cov else None, "release_ready": not blockers}
     out |= {"release_blockers": blockers, "overall": ov, "high_risk": hr_r, "questions": rows}
     out |= {"budget": budget.snapshot() if budget else None, "by_language": bl, "by_category": bc}
+    out["suite_b_input_version"] = 3
+    out["candidate"] = (
+        {"provider": _cli_cn.provider, "model": _cli_cn.model}
+        if _cli_cn
+        else {"provider": "offline-fake", "model": "offline-fake"}
+        if mode != "real_model"
+        else None
+    )
     return out
 
 

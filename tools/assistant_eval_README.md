@@ -1,6 +1,6 @@
 # MaxAI-Bench Evaluation
 
-> **Status (Q49, post-MX-16):** The legacy **MX-13 gate** (`test_assistant_chat_eval_gate.py`, `evaluate_assistant.py --bench`) and **MX-15 paired evaluation** (`test_mx15_paired_eval.py`, `evaluate_assistant.py --paired-eval`) are **retired** after the MX-16 verified `data-maxai-block` stream migration. They are replaced by **MaxAI-Bench v3 Suite A** (`tools/assistant_eval_suite_a.py`, tool-call stability) and the upcoming **Suite B** (MX-21, answer accuracy). Shared pre-request budget, `pass^k`, output-cap, retry-suppression, wire-token, and wall-clock guards remain active in `hub/api/tests/test_assistant_eval_harness.py`. Legacy `tools/assistant_eval_*.py` helper modules remain in tree until Suite B lands.
+> **Status (Q49, post-MX-16):** The legacy **MX-13 gate** (`test_assistant_chat_eval_gate.py`, `evaluate_assistant.py --bench`) and **MX-15 paired evaluation** (`test_mx15_paired_eval.py`, `evaluate_assistant.py --paired-eval`) are **retired** after the MX-16 verified `data-maxai-block` stream migration. They are replaced by **MaxAI-Bench v3 Suite A** (`tools/assistant_eval_suite_a.py`, tool-call stability) and **Suite B** (MX-21, answer reliability). Shared pre-request budget, `pass^k`, output-cap, retry-suppression, wire-token, and wall-clock guards remain active in `hub/api/tests/test_assistant_eval_harness.py`.
 
 ## MaxAI-Bench v3 Suite A (MX-20 — active gate)
 
@@ -13,7 +13,7 @@ Dev coverage includes recent broker decisions, historical look-through exposure,
 uv run python tools/assistant_eval_suite_a.py --check
 
 # Offline CI gate (zero cost/network, runs in Backend tests (eval))
-uv run pytest hub/api/tests/test_assistant_suite_a.py hub/api/tests/test_assistant_eval_harness.py
+uv run pytest hub/api/tests/test_assistant_suite_a.py hub/api/tests/test_assistant_suite_b.py hub/api/tests/test_assistant_eval_harness.py
 
 # Paid real-model run (hard USD cap required; pass --holdout-file outside the repo for release gating)
 uv run python tools/assistant_eval_suite_a.py --real --provider openai --model <model-id> \
@@ -21,11 +21,32 @@ uv run python tools/assistant_eval_suite_a.py --real --provider openai --model <
   --json /tmp/suite-a-real.json
 ```
 
+## MaxAI-Bench v3 Suite B (MX-21, answer reliability)
+
+Export the first two attempts per question from a Suite A JSON report generated with `suite_b_input_version: 3`. A full Suite A run supplies 96 attempts. Suite B replays the verified blocks through the Hub's slot verifier and checks their citations, authorized accounts, and canaries. It grades the final answer against the question, fact slots and authorized observations from the current turn. Each observation carries authorized synthetic receipt data, with a marked JSON prefix when the data exceeds 8 KiB. Tool names and Suite A trajectory grades play no part in Suite B.
+
+```bash
+uv run python tools/assistant_eval_suite_b.py export-judge --from-suite-a /tmp/suite-a.json \
+  --json /tmp/judge-packet.json --mapping /tmp/private-mapping.json
+
+uv run python tools/assistant_eval_suite_b.py import-judge --verdicts /tmp/verdicts.json \
+  --mapping /tmp/private-mapping.json --judge-family google --judge-label '<Gemini model snapshot>' \
+  --json /tmp/suite-b.json
+```
+
+Give an Anthropic or Google judge agent only `judge-packet.json`. Its instructions and schema define the `{"verdicts": [...]}` response. It grades the random entry IDs it receives. Keep the mapping local. Record the actual judge model snapshot as `--judge-label`. The import checks that the snapshot matches the declared family and rejects same-family judging. All three criteria must pass. Naturalness is reported as 0–2. Invalid, duplicate and missing verdicts stay ungraded and cause a nonzero exit. The adjacent `suite-b.review.json` lists failures, ungraded answers, and a seeded 10% sample of passes, rounded up. Look up evidence in its `source` report by `id` and `attempt_index` or by case `id` for calibration. The local CLI uses no provider credentials or paid model requests.
+
+The judge copy uses case-insensitive word-list masking for model names. It can mask unrelated mentions and miss aliases outside the list.
+
+For calibration, use `export-judge --calibrate /path/outside/repo/standard-set.json` with the same output options. The [`StandardSet` schema](assistant_eval_suite_b.py) uses `schema_version: 1` and a `cases` array with `id`, `split`, `language`, `question`, `page_context`, `evidence`, `answer`, `candidate` and `labels`. Use evidence summaries with required facts, prohibited claims, and the expected disposition. A model answer names its provider and model in `candidate` and carries the independent `anthropic` and `google` labels. A constructed answer uses `candidate: null` and a `constructed` label. Each label carries `grade` (`good`, `acceptable`, or `unacceptable`), the three binary `critical` grades, and `error_tags`. Use `numeric` and `scope` for those error classes.
+
+Import as above. Calibration exports validation cases with the same rubric, using the opposite-family human label or the constructed label. English and Simplified Chinese must each have zero numeric or scope false accepts, at most 5% false accepts, at most 10% false rejects, and Cohen's κ of at least 0.80 for each critical item. Undefined metrics and incomplete verdicts fail calibration. The standard set itself is MX-22.
+
 ## Shared pre-request budget control
 
 `BudgetLedger.reserve_before_request` (tested in `hub/api/tests/test_assistant_eval_harness.py`) reserves worst-case cost before every paid request: byte-level input upper bound (including reasoning history and unescaped CJK UTF-8 bytes), `max_tokens` enforcement check (rejects `openai-codex` because its Responses profile drops `max_tokens`), `max_retries=0`, required `genai_prices` or paired `--input-price-per-mtok`/`--output-price-per-mtok`, wall-clock enforcement, and `StreamedResponse.usage` reading (`pydantic-ai-slim==2.77.0`), retaining reserved cost on failures and failing closed (`usage_unmeasured`) on unmetered responses.
 
 ## Retired suites (historical reference)
 
-- **MX-13 (`evaluate_assistant.py --bench`, retired):** Evaluated the legacy `format=references|prose` protocol (`2026-12-06.v2`, 32 dev + 8 blind) and TypeScript citation verifier; `evaluate_assistant.py --bench` now exits with an error pointing to `tools/assistant_eval_suite_a.py`. Replaced by Suite A (trajectory) and upcoming Suite B (MX-21 accuracy).
+- **MX-13 (`evaluate_assistant.py --bench`, retired):** Evaluated the legacy `format=references|prose` protocol (`2026-12-06.v2`, 32 dev + 8 blind) and TypeScript citation verifier; `evaluate_assistant.py --bench` now exits with an error pointing to `tools/assistant_eval_suite_a.py`. Replaced by Suite A (trajectory) and Suite B (MX-21 answer reliability).
 - **MX-15 paired evaluation (`evaluate_assistant.py --paired-eval`, retired):** Compared `legacy` vs `tuned` tool menus on the 10-question `mx15-paired-2026-12-08.v1` suite; `evaluate_assistant.py --paired-eval` now exits with an error pointing to `tools/assistant_eval_suite_a.py`. Tool menu (`< 20`), cache, and read-cost regressions remain covered by `test_mx15_tools_and_cache.py`, `test_mx15_performance.py`, and `test_assistant_toolbench.py`.
