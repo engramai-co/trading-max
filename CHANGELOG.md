@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.56] - 2026-12-11
+
+### Changed
+
+- Finished MaxAI work steps name what was read, such as holdings or period returns, instead of a generic "read workspace data", in Chinese and English. Steps still running keep the generic label, and older chats show the same labels as before. MaxAI stays hidden.
+
 ## [1.97.55] - 2026-12-11
 
 ### Changed
