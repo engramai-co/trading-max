@@ -1280,6 +1280,10 @@ def test_run_suite_a_authoritative_full_quota_gate(
     assert rep["high_risk"]["perfect_cases"] == 12
     dev_rows = [r for r in rep["questions"] if r["split"] == "dev"]
     assert len(dev_rows) == 42
+    receipts = {r["id"]: json.dumps(r["attempts"][0]["observations"]) for r in dev_rows}
+    assert receipts["sa-multi-02-zh"].count('"weight_fraction"') >= 2
+    for field in ("portfolio_twr_fraction", "fx_effect_gbp", "local_price_effect_gbp"):
+        assert f'"{field}"' in receipts["sa-multi-03-en"]
     assert {
         r["id"]: r["failure_codes"]
         for r in dev_rows

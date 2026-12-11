@@ -492,32 +492,6 @@ def grade_trajectory(q: SuiteAQuestion, turn: SuiteATurnResult) -> list[str]:
     return fails
 
 
-def _evidence_fields(data: Any) -> Any:
-    if isinstance(data, list):
-        return [_evidence_fields(item) for item in data[:20]]
-    if isinstance(data, dict):
-        if (name := str(data.get("path")).rsplit("/", 1)[-1]) in _EVIDENCE_FIELDS:
-            return {name: _evidence_fields(data.get("value"))}
-        return {
-            key: _evidence_fields(value) for key, value in data.items() if key in _EVIDENCE_FIELDS
-        }
-    if isinstance(data, str) and any(
-        marker.casefold() in data.casefold() for marker in fx.FORBIDDEN_INTERNAL_MARKERS
-    ):
-        return None
-    return data[:160] if isinstance(data, str) else data
-
-
-_EVIDENCE_FIELD_NAMES = """
-    ticker listing lens scope range period window_start window_end as_of currency price regularMarketPrice
-    sector industry technical_score technical_state metrics items dataset status state date effective_date
-    name kind category market start end last_success_at benchmarks return_fraction dimension label weight
-    report fiscalPeriod actual estimate surprise events rows title habit horizon groups before_earnings
-    basket_buy untraded_fall count evaluated effect_gbp mean_return coverage method med local_return fx_return
-"""
-_EVIDENCE_FIELDS = frozenset(_EVIDENCE_FIELD_NAMES.split())
-
-
 def _suite_b_evidence(
     q: SuiteAQuestion, calls: list[chat.ObservedToolCall], snapshot: str | None
 ) -> list[dict[str, Any]]:
@@ -525,13 +499,12 @@ def _suite_b_evidence(
     return [
         {
             "status": output.get("status", "unavailable"),
-            "selection": _evidence_fields(call.effective_args),
+            "selection": call.effective_args,
             "scope": output.get("scope"),
-            "facts": _evidence_fields(output.get("data")),
+            "data": output.get("data"),
         }
         for call in calls
-        if call.name in q.allowed_tools
-        and not _req_viol(call.effective_args, allowed)
+        if not _req_viol(call.effective_args, allowed)
         and not chat._has_recursive_scope_violation(
             output := call.output or {}, allowed, tool_name=call.name, pinned_snapshot=snapshot
         )
@@ -637,7 +610,7 @@ def _run_suite_a(
     out |= {"holdout_sha256": h_sha if h_cov else None, "release_ready": not blockers}
     out |= {"release_blockers": blockers, "overall": ov, "high_risk": hr_r, "questions": rows}
     out |= {"budget": budget.snapshot() if budget else None, "by_language": bl, "by_category": bc}
-    out["suite_b_input_version"] = 2
+    out["suite_b_input_version"] = 3
     out["candidate"] = (
         {"provider": _cli_cn.provider, "model": _cli_cn.model}
         if _cli_cn

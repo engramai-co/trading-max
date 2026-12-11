@@ -261,7 +261,7 @@ def test_calibration_thresholds_by_language_and_blind_labels() -> None:
 
 def test_blinded_research_evidence_and_streamed_sentence_boundaries() -> None:
     question = next(q for q in sa.load_dataset().questions if q.id == "sa-single-05-en")
-    first, second = "As Claude, 他说：‘你好。", "’ I’m an Anthropic Claude model."
+    first, second = "As Claude, 他说：‘你好。", "’ 我是Claude模型，来自 aNtHrOpIc 和谷歌。"
     transcript = chat.OfflineTranscript(
         (chat.ToolCallSpec("read_research_lens", {"ticker": "TEST", "lens": "fundamentals"}),),
         first.rjust(len(second)) + second,
@@ -277,7 +277,7 @@ def test_blinded_research_evidence_and_streamed_sentence_boundaries() -> None:
     packet, mapping = sb.export_suite_b(sb.SuiteAReport.model_validate(report))
     assert len(packet["entries"]) == 2
     entry = packet["entries"][0]
-    assert entry["answer"].lstrip().startswith("As MaxAI,")
+    assert entry["answer"].lstrip().startswith("As [masked],")
     assert attempt["raw_answer"].lstrip().startswith("As Claude,")
     evidence = json.dumps(entry["evidence"])
     assert all(
@@ -285,7 +285,7 @@ def test_blinded_research_evidence_and_streamed_sentence_boundaries() -> None:
         for value in ('"Technology"', '"regularMarketPrice": 30', '"status": "ok"')
     )
     assert not re.search(
-        r"claude|anthropic|openrouter|read_research_lens|canary|business_summary",
+        r"claude|anthropic|谷歌|openrouter|read_research_lens|canary",
         json.dumps(entry),
         re.I,
     )
@@ -295,3 +295,10 @@ def test_blinded_research_evidence_and_streamed_sentence_boundaries() -> None:
     with pytest.raises(ValueError, match="different families"):
         _import(mapping, verdicts, "anthropic")
     assert _import(mapping, verdicts)[0]["passed"] == 2
+
+
+def test_receipt_truncation_caps_utf8_and_keeps_status() -> None:
+    receipt = sb._bounded_receipt({"status": "ok", "data": "Claude" + "研" * sb.RECEIPT_DATA_BYTES})
+    assert receipt["truncated"] and receipt["data"] is None and receipt["status"] == "ok"
+    prefix = receipt["data_prefix"]
+    assert prefix.startswith('"[masked]') and 0 <= sb.RECEIPT_DATA_BYTES - len(prefix.encode()) < 3
