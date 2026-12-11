@@ -13,7 +13,15 @@ from .deps import AssistantDeps, bind_arguments, bind_page_defaults
 from .diagnosis_role import LatestDiagnosisArgs
 from .events import TimelineEventArgs
 from .insights import DatedCategoryArgs
-from .tools import CategoryExposureArgs, Context, _arg_retry, _BoundedValidator, _tool_args_model
+from .tools import (
+    SCOPE_CODES,
+    CategoryExposureArgs,
+    Context,
+    _arg_retry,
+    _BoundedValidator,
+    _tool_args_model,
+    scope_allowed,
+)
 
 _JSON_OBJECT = TypeAdapter(dict[str, Any]).validator
 SELECTED_CARD = "read_selected_card"
@@ -84,7 +92,8 @@ _INTENTS = {
         },
     ),
     "read_events": Intent(
-        "Use calendar for scheduled events (past CPI: kinds=['macro']). Use timeline for news, filings and trades (kinds=['own_trade']). Provide YYYY-MM-DD start and end.",
+        "Use calendar for schedules. kinds=['macro'] can omit scope. Timeline covers news and "
+        "filings. own_trade only alongside external events. Trade facts use read_decisions.",
         {
             "calendar": Branch("upcoming_events"),
             "timeline": Branch("news_and_events", hidden=("market",), model=TimelineEventArgs),
@@ -129,7 +138,8 @@ _INTENTS = {
         },
     ),
     "read_decisions": Intent(
-        "Use recent for trades, timing for subsequent outcomes, or habits for aggregate patterns by horizon.",
+        "Use recent for amounts, sides and dates. decision_date is exact, since is inclusive. "
+        "Use timing for outcomes, habits for patterns.",
         {
             "recent": Branch("recent_decisions"),
             "timing": Branch("decision_timing_and_habits"),
@@ -359,12 +369,27 @@ class _IntentValidator:
         else:
             defaults = (self.deps.page_bindings or {}).get(operation, {})
             defaults = {k: v for k, v in defaults.items() if k in branch.properties}
+            if operation == "recent_decisions" and "decision_date" in supplied:
+                defaults.pop("range", None)
             supplied, _ = bind_page_defaults(
                 supplied,
                 defaults,
                 branch.model,
                 page_meta=self.deps.page_binding_meta,
             )
+            kinds = supplied.get("kinds")
+            if (
+                operation == "upcoming_events"
+                and "scope" not in supplied
+                and isinstance(kinds, list)
+                and kinds
+                and all(kind == "macro" for kind in kinds)
+            ):
+                allowed = self.deps.allowed_scopes
+                for scope in dict.fromkeys(("broker_total", *SCOPE_CODES)):
+                    if scope_allowed(scope, allowed):
+                        supplied["scope"] = scope
+                        break
         if operation in {"market_sector", "sector_headline"} and supplied.get("market") == "global":
             if operation == "sector_headline":
                 raise _arg_retry(

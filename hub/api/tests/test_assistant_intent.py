@@ -495,6 +495,50 @@ async def test_latest_update_uses_visible_jobs_and_keeps_exact_evidence(workspac
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("allowed_scopes", "scope"),
+    [
+        (frozenset({"invest", "isa", "broker_total"}), "broker_total"),
+        (frozenset({"invest", "broker_total"}), "invest"),
+    ],
+)
+async def test_macro_without_account_reads_inside_the_authorized_scope(
+    workspace, registry, allowed_scopes, scope
+):
+    ctx = _ctx(workspace)
+    ctx = replace(ctx, deps=replace(ctx.deps, allowed_scopes=allowed_scopes))
+    tool = (await registry.get_tools(ctx))["read_events"]
+    query = {"mode": "calendar", "market": "US", "start": "2026-02-01", "end": "2026-02-28"}
+    for invalid in ({"kinds": ["macro", "earnings"]}, {"kinds": ["macro"], "scope": "cfd"}):
+        with pytest.raises(ModelRetry, match='"next_action":"correct_arguments"'):
+            args = tool.args_validator.validate_python(query | invalid)
+            await registry.call_tool("read_events", args, ctx, tool)
+    args = tool.args_validator.validate_python(query | {"kinds": ["macro"], "scope": None})
+    result = await registry.call_tool("read_events", args, ctx, tool)
+    assert result["status"] == "ok"
+    assert result["scope"] == scope
+    assert [row["id"] for row in result["data"]["items"]] == ["fixture-cpi", "fixture-cpi-followup"]
+
+
+@pytest.mark.anyio
+async def test_recent_decisions_intersects_exact_date_with_since(workspace, registry):
+    ctx = _ctx(workspace)
+    defaults = {"recent_decisions": {"range": "1D"}}
+    ctx = replace(ctx, deps=replace(ctx.deps, page_bindings=defaults))
+    tool = (await registry.get_tools(ctx))["read_decisions"]
+    query = {"view": "recent", **SCOPE, **SECURITY, "decision_date": "2026-02-03"}
+    for since, expected_dates in [
+        ("2026-02-01", ["2026-02-03"]),
+        ("2026-02-04", []),
+    ]:
+        args = tool.args_validator.validate_python(query | {"since": since})
+        assert args["args"].range is None
+        result = await registry.call_tool("read_decisions", args, ctx, tool)
+        assert result["status"] == "ok"
+        assert [row["date"] for row in result["data"]["items"]] == expected_dates
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("event_source_listing", [False, True])
 async def test_intent_calendar_exchange_keeps_the_existing_events(
     workspace, registry, event_source_listing

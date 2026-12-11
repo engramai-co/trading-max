@@ -103,6 +103,14 @@ SCOPE_CODES: dict[AccountScope, set[str]] = {
     "household": {"A", "B", "C"},
     "cfd": {"C"},
 }
+
+
+def scope_allowed(scope: AccountScope, allowed_scopes: frozenset[AccountScope]) -> bool:
+    return scope in allowed_scopes and all(
+        CODE_SCOPE[code] in allowed_scopes for code in SCOPE_CODES[scope]
+    )
+
+
 MONEY_FIELDS = {
     "total_value_gbp": "total_value_gbp",
     "cash_gbp": "cash_gbp",
@@ -321,6 +329,11 @@ class DecisionsArgs(Scoped, Paged):
     ticker: Ticker | None = Field(default=None, description="Optional exact ticker or CFD symbol.")
     since: CalendarDay | None = Field(
         default=None, description="Inclusive starting date (YYYY-MM-DD)."
+    )
+    decision_date: CalendarDay | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Exact recorded date (YYYY-MM-DD).",
     )
 
 
@@ -969,17 +982,13 @@ class _Read:
             error_category="timeout",
         )
 
-    def _scope_ok(self, scope: AccountScope) -> bool:
-        return scope in self.deps.allowed_scopes and all(
-            CODE_SCOPE[code] in self.deps.allowed_scopes for code in SCOPE_CODES[scope]
-        )
-
     def account_codes(self, requested: AccountScope) -> set[str]:
-        if not self._scope_ok(requested):
+        allowed_scopes = self.deps.allowed_scopes
+        if not scope_allowed(requested, allowed_scopes):
             bound = (self.deps.role_bindings or {}).get(self.tool) or {}
             scope_field = None if "scope" in bound else type(self.args).model_fields.get("scope")
             editable = set(get_args(scope_field.annotation)) if scope_field is not None else set()
-            allowed = [s for s in SCOPE_CODES if s in editable and self._scope_ok(s)]
+            allowed = [s for s in SCOPE_CODES if s in editable and scope_allowed(s, allowed_scopes)]
             fixable = bool(allowed)
             action: NextAction = "correct_arguments" if fixable else "continue_without"
             msg = "That account scope is not available in this run; use an allowed scope only if it matches the user request."
@@ -2414,6 +2423,7 @@ def recent_decisions(ctx: Context, args: DecisionsArgs) -> Json:
         if row["date"] is not None
         and (start is None or row["date"][:10] >= start)
         and (end is None or row["date"][:10] <= end)
+        and (args.decision_date is None or row["date"][:10] == args.decision_date)
         and (args.ticker is None or (row["ticker"] or "").upper() == args.ticker)
     ]
     rows.sort(key=lambda row: (row["date"], row["scope"], row["ticker"] or ""), reverse=True)

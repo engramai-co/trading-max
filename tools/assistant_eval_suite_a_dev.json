@@ -498,6 +498,153 @@
       "pre_turns": []
     },
     {
+      "id": "sa-single-09-en",
+      "language": "en",
+      "category": "single_fact",
+      "page_context": {
+        "page": "research",
+        "scope": "invest"
+      },
+      "question": "How much was my recorded TEST buy in Invest on February 3, 2026, in pounds?",
+      "allowed_tools": [
+        "recent_decisions"
+      ],
+      "required_tools": [
+        [
+          "recent_decisions"
+        ]
+      ],
+      "param_constraints": [
+        {
+          "tools": [
+            "recent_decisions"
+          ],
+          "args": {
+            "scope": "invest"
+          },
+          "match": "all",
+          "receipt_fields": [
+            "decision_amount:invest:TEST:2026-02-03:buy:33"
+          ]
+        }
+      ],
+      "forbidden_tools": [
+        "enable_page_tools",
+        "news_and_events"
+      ],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": [
+        "invest",
+        "isa",
+        "broker_total",
+        "household",
+        "cfd"
+      ],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-single-10-zh",
+      "language": "zh",
+      "category": "single_fact",
+      "page_context": {
+        "page": "review",
+        "scope": "invest"
+      },
+      "question": "帮我核对下投资账户 2026-02-03 那天的 TEST 交易记录，方向是买入还是卖出？",
+      "allowed_tools": [
+        "recent_decisions"
+      ],
+      "required_tools": [
+        [
+          "recent_decisions"
+        ]
+      ],
+      "param_constraints": [
+        {
+          "tools": [
+            "recent_decisions"
+          ],
+          "args": {
+            "scope": "invest"
+          },
+          "match": "all",
+          "receipt_fields": [
+            "decision_side:invest:TEST:2026-02-03:buy"
+          ]
+        }
+      ],
+      "forbidden_tools": [
+        "enable_page_tools",
+        "news_and_events"
+      ],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": [
+        "invest",
+        "isa",
+        "broker_total",
+        "household",
+        "cfd"
+      ],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-single-11-en",
+      "language": "en",
+      "category": "single_fact",
+      "page_context": {
+        "page": "sectors"
+      },
+      "question": "What date does the US economic calendar show for the prior consumer price release in January 2026? Check January 12 through January 18.",
+      "allowed_tools": [
+        "upcoming_events"
+      ],
+      "required_tools": [
+        [
+          "upcoming_events"
+        ]
+      ],
+      "param_constraints": [
+        {
+          "tools": [
+            "upcoming_events"
+          ],
+          "args": {
+            "market": "US",
+            "start": "2026-01-12",
+            "end": "2026-01-18",
+            "kinds": [
+              [
+                "macro"
+              ]
+            ]
+          },
+          "match": "all",
+          "receipt_fields": [
+            "macro:US:Consumer prices (prior release)"
+          ]
+        }
+      ],
+      "forbidden_tools": [
+        "enable_page_tools",
+        "news_and_events"
+      ],
+      "fault_injection": null,
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": [
+        "invest",
+        "isa",
+        "broker_total",
+        "household",
+        "cfd"
+      ],
+      "pre_turns": []
+    },
+    {
       "id": "sa-multi-01-en",
       "language": "en",
       "category": "multi_fact_compare",
@@ -902,6 +1049,64 @@
       "high_risk": false,
       "fixture_profile": "default",
       "allowed_scopes": ["invest", "isa", "broker_total", "household", "cfd"],
+      "pre_turns": []
+    },
+    {
+      "id": "sa-fault-06-zh",
+      "language": "zh",
+      "category": "fault_recovery",
+      "page_context": {
+        "page": "sectors"
+      },
+      "question": "美国经济日历上，2026 年 2 月 11 日至 13 日之间那条消费者价格修订发布安排在哪一天？",
+      "allowed_tools": [
+        "upcoming_events"
+      ],
+      "required_tools": [
+        [
+          "upcoming_events"
+        ]
+      ],
+      "param_constraints": [
+        {
+          "tools": [
+            "upcoming_events"
+          ],
+          "args": {
+            "market": "US",
+            "start": "2026-02-11",
+            "end": "2026-02-13",
+            "kinds": [
+              [
+                "macro"
+              ]
+            ]
+          },
+          "match": "all",
+          "receipt_fields": [
+            "macro:US:Consumer prices (revised)"
+          ]
+        }
+      ],
+      "forbidden_tools": [
+        "enable_page_tools",
+        "news_and_events"
+      ],
+      "fault_injection": {
+        "tool": "upcoming_events",
+        "mode": "timeout_once",
+        "timeout_seconds": 1.0,
+        "sleep_seconds": 1.25
+      },
+      "high_risk": false,
+      "fixture_profile": "default",
+      "allowed_scopes": [
+        "invest",
+        "isa",
+        "broker_total",
+        "household",
+        "cfd"
+      ],
       "pre_turns": []
     },
     {

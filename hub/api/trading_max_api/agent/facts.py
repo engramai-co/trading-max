@@ -245,6 +245,18 @@ def _holding(row: _Row) -> _Details | None:
     return None
 
 
+def _decision(row: _Row) -> _Details | None:
+    scope, ticker = row.value.get("scope"), _text(row.value.get("ticker"))
+    day = _iso_date(row.value.get("date"))
+    if scope not in {"invest", "isa", "cfd"} or not day:
+        return None
+    return _Details(
+        scope=scope,
+        ticker=ticker,
+        route={"ticker": ticker, "decision_date": day[:10], "side": row.value.get("side")},
+    )
+
+
 def _window(row: _Row, *, start: str, end: str, observed: bool = False) -> _Details:
     first, last = _iso_date(row.value.get(start)), _iso_date(row.value.get(end))
     name = _text(row.data.get("range"))
@@ -584,6 +596,20 @@ FACT_EVIDENCE = {
         (
             _Rows("", _freshness, (_Field("assessed_at", "date"),)),
             _Rows("items.*", _freshness, (_Field("as_of", "date"),)),
+        ),
+    ),
+    "recent_decisions": _Evidence(
+        "review",
+        (
+            _Rows(
+                "items.*",
+                _decision,
+                (
+                    _Field("date", "date"),
+                    _Field("amount_gbp", "GBP"),
+                    _Field("amount", _row_currency),
+                ),
+            ),
         ),
     ),
     "review_patterns": _Evidence(
