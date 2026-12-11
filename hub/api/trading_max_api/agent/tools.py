@@ -623,6 +623,10 @@ def _rethrow_retry(exc: ModelRetry, ctx: RunContext[Any], *, wrap_plain: bool = 
             candidate = None
         if isinstance(candidate, dict) and isinstance(candidate.get("error_code"), str):
             parsed = candidate
+    if parsed is not None and parsed["error_code"] == "tool_invalid_arguments":
+        state = getattr(ctx.deps, "turn_state", None)
+        if state is not None and ctx.tool_call_id is not None:
+            state.validated_tool_keys.pop(ctx.tool_call_id, None)
     if ctx.retry >= ctx.max_retries or (parsed is not None and parsed.get("retryable") is False):
         default_code = "tool_invalid_arguments" if wrap_plain else "tool_execution_failed"
         base = parsed or {"error_code": default_code, "message": message}

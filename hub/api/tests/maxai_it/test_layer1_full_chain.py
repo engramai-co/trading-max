@@ -316,6 +316,11 @@ def test_layer1_tool_error_retries_with_fixed_arguments(tmp_path: Path) -> None:
             assert outputs["call_selected_lens"]["data"]["lens"] == "analyst"
             assert outputs["call_selected_lens"]["data"]["items"]
             assert turn.text() == "Analyst view confirmed."
+            assert [
+                event["data"]["outcome"]
+                for event in turn.events
+                if event["type"] == "data-turn-outcome"
+            ] == ["answered"]
 
     asyncio.run(scenario())
 
