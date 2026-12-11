@@ -419,7 +419,7 @@ def test_chat_cannot_retarget_a_research_moment(tmp_path, extra):
         assert free == {
             "price_key_moments": set(),
             "research_headline": {"reference"},
-            "upcoming_events": {"limit", "cursor"},
+            "upcoming_events": {"limit", "cursor", "kinds"},
         }
         async for chunk in stream(messages, info):
             yield chunk

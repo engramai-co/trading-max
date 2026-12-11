@@ -283,44 +283,39 @@ def test_layer1_parallel_two_real_tools_and_turn_cache_reuse(tmp_path: Path) -> 
 
 def test_layer1_tool_error_retries_with_fixed_arguments(tmp_path: Path) -> None:
     async def scenario() -> None:
-        def build_answer(returns: list[Any]) -> tuple[str, ...]:
-            payload = returns[0].content
-            assert payload["status"] == "ok"
-            event_id = payload["data"]["items"][0]["id"]
-            return (f"Latest earnings record is {event_id}.",)
-
         script = retry_after_tool_error(
             bad_call=ToolCallSpec(
                 "read_research_lens",
-                {"ticker": "TEST", "lens": "fundamentals", "field": "earningsEvents"},
-                tool_call_id="call_wrong_lens",
+                {"ticker": "TEST", "discover": True, "cursor": 1},
+                tool_call_id="call_discovery_with_cursor",
             ),
             fixed_call=ToolCallSpec(
                 "read_research_lens",
-                {"ticker": "TEST", "lens": "analyst", "field": "earningsEvents"},
-                tool_call_id="call_fixed_lens",
+                {"ticker": "TEST", "lens": "analyst"},
+                tool_call_id="call_selected_lens",
             ),
-            answer=build_answer,
-            expected_error_substring="analyst lens",
+            answer=("Analyst view confirmed.",),
+            expected_error_substring="Choose a lens before supplying a cursor.",
         )
         async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
             turn = await harness.chat(
                 "retry-tool-1",
-                "Check TEST earnings events.",
+                "Check TEST analyst research.",
                 context={"page": "research", "ticker": "TEST", "timezone": "Europe/London"},
             )
             assert turn.status_code == 200
-            assert turn.saw_done is True
             assert turn.done_at_end is True
+            assert turn.errors() == []
             assert len(script.calls) == 3
-
-            inputs = [item["toolCallId"] for item in turn.tool_inputs()]
-            assert inputs == ["call_wrong_lens", "call_fixed_lens"]
+            assert [item["toolCallId"] for item in turn.tool_inputs()] == [
+                "call_discovery_with_cursor",
+                "call_selected_lens",
+            ]
             outputs = {item["toolCallId"]: item["output"] for item in turn.tool_outputs()}
-            assert "call_fixed_lens" in outputs
-            assert outputs["call_fixed_lens"]["status"] == "ok"
-            assert outputs["call_fixed_lens"]["data"]["items"][0]["id"] == "synthetic-report"
-            assert "synthetic-report" in turn.text()
+            assert outputs["call_selected_lens"]["status"] == "ok"
+            assert outputs["call_selected_lens"]["data"]["lens"] == "analyst"
+            assert outputs["call_selected_lens"]["data"]["items"]
+            assert turn.text() == "Analyst view confirmed."
 
     asyncio.run(scenario())
 
@@ -647,48 +642,47 @@ def test_layer1_scripted_model_exhaustion_reports_sanitized_error(tmp_path: Path
     asyncio.run(scenario())
 
 
-def test_mx2_wrong_lens_recovers_in_same_turn_preserving_call_id(tmp_path: Path) -> None:
+def test_mx2_reversed_calendar_window_recovers_in_same_turn_preserving_call_id(
+    tmp_path: Path,
+) -> None:
+    from pydantic_ai.models.function import DeltaToolCall
+
     async def scenario() -> None:
         observed_retry: list[RetryPromptPart] = []
+        query = {"scope": "invest", "start": "2026-02-03", "end": "2026-02-06", "kinds": ["macro"]}
 
         async def handle_retry(messages: list[Any], _info: Any):
             retries = latest_retry_prompts(messages)
             observed_retry.extend(retries)
-            assert len(retries) == 1
-            assert retries[0].tool_call_id == "call_wrong_lens"
+            assert [part.tool_call_id for part in retries] == ["call_calendar_window"]
             payload = json.loads(str(retries[0].content))
             assert payload["error_code"] == "tool_invalid_arguments"
             assert payload["retryable"] is True
             assert payload["next_action"] == "correct_arguments"
-            assert payload["allowed"] == {"lens": ["analyst"], "discover": [False]}
+            assert payload["invalid"] == ["start", "end"]
             yield {
                 0: DeltaToolCall(
-                    name="read_research_lens",
-                    json_args=json.dumps(
-                        {"ticker": "TEST", "lens": "analyst", "field": "earningsEvents"}
-                    ),
-                    tool_call_id="call_wrong_lens",
+                    name="upcoming_events",
+                    json_args=json.dumps(query),
+                    tool_call_id="call_calendar_window",
                 )
             }
 
-        from pydantic_ai.models.function import DeltaToolCall
-
         async def finish_with_fact(messages: list[Any], _info: Any):
             returns = latest_tool_returns(messages)
-            assert len(returns) == 1
-            assert returns[0].tool_call_id == "call_wrong_lens"
-            assert returns[0].content["status"] in {"ok", "partial"}
-            assert returns[0].content.get("evidence_id")
-            yield "Confirmed analyst lens facts."
+            assert [part.tool_call_id for part in returns] == ["call_calendar_window"]
+            assert returns[0].content["status"] == "ok"
+            assert returns[0].content["data"]["items"][0]["kind"] == "macro"
+            yield "Economic calendar confirmed."
 
         script = ScriptedModel(
             [
                 ToolCallsStep(
                     [
                         ToolCallSpec(
-                            "read_research_lens",
-                            {"ticker": "TEST", "lens": "overview", "field": "earningsEvents"},
-                            tool_call_id="call_wrong_lens",
+                            "upcoming_events",
+                            {**query, "end": "2026-02-02"},
+                            tool_call_id="call_calendar_window",
                         )
                     ]
                 ),
@@ -698,17 +692,17 @@ def test_mx2_wrong_lens_recovers_in_same_turn_preserving_call_id(tmp_path: Path)
         )
         async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
             turn = await harness.chat(
-                "mx2-lens-recovery",
-                "Check earnings events for TEST.",
-                context={"page": "research", "ticker": "TEST", "timezone": "Europe/London"},
+                "mx2-calendar-window-recovery",
+                "Check upcoming economic releases.",
+                context={"page": "research", "timezone": "Europe/London"},
             )
             assert script.errors == [], f"Scripted model callback failed: {script.errors!r}"
             assert turn.status_code == 200
             assert turn.done_at_end is True
             assert turn.errors() == []
-            assert "Confirmed analyst lens facts" in turn.text()
+            assert turn.text() == "Economic calendar confirmed."
             assert len(observed_retry) == 1
-            assert [item["toolCallId"] for item in turn.tool_outputs()] == ["call_wrong_lens"]
+            assert [item["toolCallId"] for item in turn.tool_outputs()] == ["call_calendar_window"]
 
     asyncio.run(scenario())
 
@@ -890,80 +884,43 @@ def test_mx2_complete_json_syntax_error_fails_to_tool_failed_and_keeps_batch_fac
     asyncio.run(scenario())
 
 
-def test_mx2_earnings_discover_true_suggests_discover_false_and_recovers(
-    tmp_path: Path,
-) -> None:
-    from pydantic_ai.models.function import DeltaToolCall
-
+@pytest.mark.parametrize(
+    "arguments",
+    [{"lens": "overview"}, {"lens": "analyst", "discover": True}],
+    ids=["wrong-view", "discovery-requested"],
+)
+def test_mx2_earnings_events_read_analyst_once(tmp_path: Path, arguments: dict[str, Any]) -> None:
     async def scenario() -> None:
-        observed_retry: list[dict[str, Any]] = []
-
-        async def handle_retry(messages: list[Any], _info: Any):
-            retries = latest_retry_prompts(messages)
-            assert len(retries) == 1
-            payload = json.loads(str(retries[0].content))
-            observed_retry.append(payload)
-            yield {
-                0: DeltaToolCall(
-                    name="read_research_lens",
-                    json_args=json.dumps(
-                        {
-                            "ticker": "TEST",
-                            "lens": "analyst",
-                            "field": "earningsEvents",
-                            "discover": False,
-                        }
-                    ),
-                    tool_call_id="call_discover_earnings",
-                )
-            }
-
-        async def finish(messages: list[Any], _info: Any):
-            returns = latest_tool_returns(messages)
-            assert len(returns) == 1
-            assert returns[0].content["status"] == "ok"
-            assert returns[0].content.get("evidence_id")
-            yield "Earnings event confirmed."
-
-        script = ScriptedModel(
-            [
-                ToolCallsStep(
-                    (
-                        ToolCallSpec(
-                            "read_research_lens",
-                            {
-                                "ticker": "TEST",
-                                "field": "earningsEvents",
-                                "lens": "analyst",
-                                "discover": True,
-                            },
-                            tool_call_id="call_discover_earnings",
-                        ),
-                    )
-                ),
-                DynamicStep(handle_retry),
-                DynamicStep(finish),
-            ]
+        script = tool_then_answer(
+            "read_research_lens",
+            {"ticker": "TEST", "field": "earningsEvents", **arguments},
+            ("Earnings event confirmed.",),
+            tool_call_id="call_earnings",
         )
         async with MaxAIHarness(tmp_path, scripted_model=script) as harness:
             turn = await harness.chat(
-                "mx2-earnings-discover",
+                "mx2-earnings-events",
                 "Check TEST earnings events.",
-                context={"page": "research", "ticker": "TEST", "timezone": "Europe/London"},
+                context={
+                    "page": "research",
+                    "ticker": "TEST",
+                    "lens": "technical",
+                    "timezone": "Europe/London",
+                },
             )
             assert script.errors == [], f"Scripted model callback failed: {script.errors!r}"
             assert turn.status_code == 200
             assert turn.done_at_end is True
             assert turn.errors() == []
-            assert observed_retry == [
-                {
-                    "error_code": "tool_invalid_arguments",
-                    "retryable": True,
-                    "next_action": "correct_arguments",
-                    "message": "Earnings events are available from the analyst lens.",
-                    "allowed": {"lens": ["analyst"], "discover": [False]},
-                }
-            ]
-            assert "Earnings event" in turn.text()
+            assert len(script.calls) == 2
+            assert [item["toolCallId"] for item in turn.tool_inputs()] == ["call_earnings"]
+            (result,) = turn.tool_outputs()
+            assert result["toolCallId"] == "call_earnings"
+            output = result["output"]
+            assert output["status"] == "ok"
+            assert output["bound_arguments"]["lens"] == "analyst"
+            assert output["bound_arguments"]["discover"] == "false"
+            assert output["data"]["items"][0]["id"] == "synthetic-report"
+            assert turn.text() == "Earnings event confirmed."
 
     asyncio.run(scenario())
