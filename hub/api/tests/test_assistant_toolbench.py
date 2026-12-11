@@ -176,9 +176,7 @@ def test_dispatch_times_abandoned_worker_after_real_timeout(state_root):
         return {"status": "ok"}
 
     del registry.tools["portfolio_overview"]
-    registry.add_function(
-        tools._async_tool(slow_read), name="portfolio_overview", takes_ctx=True, timeout=0.03
-    )
+    registry.add_function(slow_read, name="portfolio_overview", takes_ctx=True, timeout=0.03)
     dispatch = partial(toolbench.dispatch_call, toolbench.RoleToolset(registry), "read_portfolio")
     deps = toolbench.open_hub(state_root).for_run()
     total, stages, outcome = toolbench.call_once(

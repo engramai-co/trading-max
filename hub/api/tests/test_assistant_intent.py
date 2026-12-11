@@ -312,7 +312,7 @@ async def test_definitions_are_fixed_across_pages_and_selected_card_is_bound(wor
         call = selected.args_validator.validate_python({"view": operation})
         result = await registry.call_tool("read_selected_card", call, ctx, selected)
         original = roles.RoleTools.pinned(deps, role.allowed_tools).read(
-            registry.wrapped.tools[operation].function.__wrapped__, {}
+            registry.wrapped.tools[operation].function, {}
         )
         assert result["evidence_kind"] == operation
         assert result["evidence_id"] == original["evidence_id"]

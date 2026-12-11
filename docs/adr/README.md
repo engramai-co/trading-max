@@ -172,3 +172,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0128](0128-maxai-deferred-manuals-and-fixed-prefix.md) | MaxAI deferred manuals and fixed request prefix | Accepted |
 | [ADR-0129](0129-suite-a-intent-scoring.md) | Score Suite A by dispatched intent operation | Superseded by ADR-0130 |
 | [ADR-0130](0130-maxai-intent-tool-surface.md) | Use one intent tool surface for MaxAI | Accepted |
+| [ADR-0131](0131-maxai-sdk-thread-dispatch.md) | Dispatch synchronous MaxAI tools through Pydantic AI | Accepted |

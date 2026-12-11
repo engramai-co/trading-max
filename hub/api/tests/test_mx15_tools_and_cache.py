@@ -1877,7 +1877,7 @@ def test_mx2_timeout_boundary_leaves_real_cancel_timeout_error_and_text_untouche
     publish_fixture(store)
     deps = AssistantDepsFactory(store).for_run("overview")
     registered = tools.build_assistant_toolset()
-    assert registered.tools["portfolio_overview"].function_schema.is_async is True
+    assert registered.tools["portfolio_overview"].function is tools.portfolio_overview
 
     inner = FunctionToolset(timeout=0.5)
     worker_finished = threading.Event()
@@ -1901,12 +1901,7 @@ def test_mx2_timeout_boundary_leaves_real_cancel_timeout_error_and_text_untouche
             return {"status": "ok", "scope": args.scope}
 
         cancellable_inner = FunctionToolset()
-        cancellable_inner.add_function(
-            tools._async_tool(slow_sync),
-            name="slow_sync",
-            takes_ctx=True,
-            timeout=2.0,
-        )
+        cancellable_inner.add_function(slow_sync, takes_ctx=True, timeout=2.0)
         c_role = tools.RoleToolset(cancellable_inner)
         c_exposed = await c_role.get_tools(_ctx(deps))
         c_tool = c_exposed["slow_sync"]
