@@ -17,7 +17,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic_ai import CancellationToken, FunctionToolset, RunContext, Tool
+from pydantic_ai import Agent, CancellationToken, FunctionToolset, RunContext, Tool, ToolOutput
 from pydantic_ai.capabilities import RetryOnModelErrors
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
@@ -35,6 +35,8 @@ from trading_max_api.agent.service import AssistantService, BoundModel
 from trading_max_api.agent.store import SqliteConversationStore
 from trading_max_api.llm_routing import DEFAULT_ROUTE, PROVIDER_REGISTRY
 from trading_max_api.routes.assistant import router
+
+from tools import assistant_eval_suite_a as suite_a
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures" / "pydantic_ai_2_68_0"
 MIGRATIONS = Path(__file__).resolve().parents[3] / "hub" / "backend" / "migrations"
@@ -371,8 +373,8 @@ class _SyntheticCodexCredentials:
 
 
 def test_2_77_0_pin_and_mx6_prerequisites():
-    assert version("pydantic-ai-slim") == "2.77.0"
-    assert version("pydantic-evals") == "2.77.0"
+    assert version("pydantic-ai-slim") == "2.80.0"
+    assert version("pydantic-evals") == "2.80.0"
     assert RetryOnModelErrors is not None
     for slug in ("gpt-6.2-sol", "gpt-6.2-astra"):
         for provider_cls in (OpenAIProvider, OpenAICodexProvider):
@@ -519,6 +521,49 @@ def test_2_68_persisted_pending_approval_stays_readable_and_resumable(tmp_path):
         "Approved and saved."
     )
     _assert_1_97_2_json_contract(_dump_sqlite(db_path))
+
+
+def test_skipped_tool_is_saved_without_marking_a_data_gap(tmp_path):
+    async def stream(_messages, info: AgentInfo):
+        (output_tool,) = info.output_tools
+        yield "The note is ready."
+        yield {
+            0: DeltaToolCall(
+                name=output_tool.name,
+                json_args='{"response":"The note is ready."}',
+                tool_call_id="final",
+            ),
+            1: DeltaToolCall(name="lookup_total", json_args="{}", tool_call_id="skipped"),
+        }
+
+    db = tmp_path / "skipped.db"
+    app, service = _make_app(
+        db,
+        lambda _: asyncio.sleep(
+            0, BoundModel(FunctionModel(stream_function=stream), run_settings(None))
+        ),
+    )
+    service.agent = Agent(
+        output_type=[str, ToolOutput(str)], toolsets=[_toolset()], end_strategy="early"
+    )
+    response = TestClient(app).post(
+        "/v1/assistant/chat", json=_user_turn("skip", "u1", "Summarize the note.")
+    )
+    assert response.status_code == 200
+    events = tuple(_parse_sse(response.text))
+    assert [e["data"]["outcome"] for e in events if e["type"] == "data-turn-outcome"] == [
+        "answered"
+    ]
+    tool_event = next(e for e in events if e["type"] == "tool-input-error")
+    assert tool_event["providerMetadata"]["pydantic_ai"]["outcome"] == "skipped"
+    live_calls = suite_a._scan_sse(events)[0]
+    skipped = next(call for call in live_calls if call.tool_call_id == "skipped")
+    assert skipped.skipped and skipped.error_text is None and skipped.output is None
+
+    reloaded_app, _ = _make_app(db, service.bind_model)
+    stored = TestClient(reloaded_app).get("/v1/assistant/conversations/skip").json()["messages"]
+    part = next(p for p in stored[-1]["parts"] if p.get("toolCallId") == "skipped")
+    assert part["callProviderMetadata"]["pydantic_ai"]["outcome"] == "skipped"
 
 
 def test_newly_written_sqlite_json_matches_2_68_contract_for_approval_and_tool_continuation(

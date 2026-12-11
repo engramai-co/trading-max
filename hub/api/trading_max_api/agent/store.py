@@ -36,6 +36,9 @@ _RECORD_EXCLUDE: Any = {
 }
 _ENTRY_EXCLUDE: Any = {
     "message": {
+        "duration": True,
+        "pricing_provider": True,
+        "request_timestamp": True,
         "parts": {"__all__": {"ui_visibility": True}},
         "failed_attempts": {"__all__": {"kind": True, "retry_after": True}},
     },

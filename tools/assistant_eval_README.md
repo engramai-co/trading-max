@@ -79,7 +79,7 @@ Import as above. Calibration exports validation cases with the same rubric, usin
 
 ## Shared pre-request budget control
 
-`BudgetLedger.reserve_before_request` (tested in `hub/api/tests/test_assistant_eval_harness.py`) reserves worst-case cost before every paid request: byte-level input upper bound (including reasoning history and unescaped CJK UTF-8 bytes), `max_tokens` enforcement check (rejects `openai-codex` because its Responses profile drops `max_tokens`), `max_retries=0`, required `genai_prices` or paired `--input-price-per-mtok`/`--output-price-per-mtok`, wall-clock enforcement, and `StreamedResponse.usage` reading (`pydantic-ai-slim==2.77.0`), retaining reserved cost on failures and failing closed (`usage_unmeasured`) on unmetered responses.
+`BudgetLedger.reserve_before_request` (tested in `hub/api/tests/test_assistant_eval_harness.py`) reserves worst-case cost before every paid request: byte-level input upper bound (including reasoning history and unescaped CJK UTF-8 bytes), `max_tokens` enforcement check (rejects `openai-codex` because its Responses profile drops `max_tokens`), `max_retries=0`, required `genai_prices` or paired `--input-price-per-mtok`/`--output-price-per-mtok`, wall-clock enforcement, and `StreamedResponse.usage` reading (`pydantic-ai-slim==2.80.0`), retaining reserved cost on failures and failing closed (`usage_unmeasured`) on unmetered responses.
 
 ## Retired suites (historical reference)
 

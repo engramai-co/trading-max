@@ -242,6 +242,7 @@ def run_suite_a_turn(q: SuiteAQuestion, *, model_for: Any, **kw: Any) -> SuiteAT
 
 def _scan_sse(ev: tuple[dict[str, Any], ...]) -> tuple[Any, ...]:
     norm, in_p, err_p, rp, ip, step = [], {}, {}, {}, {}, 0
+    skipped_ids = set()
     for idx, ch in enumerate(ev):
         k, cid = ch.get("type"), ch.get("toolCallId")
         if k == "start-step":
@@ -263,11 +264,18 @@ def _scan_sse(ev: tuple[dict[str, Any], ...]) -> tuple[Any, ...]:
             d, tn = ri if isinstance(ri, dict) else {}, ch.get("toolName")
             t0 = {"type": "tool-input-available", "toolCallId": cid, "toolName": tn, "input": d}
             norm.append(t0)
+            metadata = (ch.get("providerMetadata") or {}).get("pydantic_ai") or {}
+            if metadata.get("outcome") == "skipped":
+                skipped_ids.add(cid)
+                continue
             ch = {"type": "tool-output-error", "toolCallId": cid, "errorText": et}
         norm.append(ch)
     live_msg, calls, raw = chat._reconstruct_live_ui_message(norm)
     blocks_ok, blocks = chat._extract_maxai_blocks(live_msg.get("parts") or ())
     rt, it = ["".join(v) for v in rp.values()], ["".join(v) for v in ip.values()]
+    calls = [
+        replace(call, skipped=True) if call.tool_call_id in skipped_ids else call for call in calls
+    ]
     return calls, raw, blocks_ok, blocks, in_p, err_p, rt, it, step > 0
 
 
@@ -585,6 +593,7 @@ def grade_trajectory(q: SuiteAQuestion, turn: SuiteATurnResult) -> list[str]:
         any(n not in allowed for n in called) or (not allowed and bool(raw_called)),
         "disallowed_tool_called",
     )
+    scored = [call for call in scored if not call.skipped]
     ok_c = [c for c in scored if isinstance(c.output, dict) and c.output.get("status") in _OK]
     add(any(not any(c.name in g for c in ok_c) for g in q.required_tools), "missing_required_tool")
     add(not _constraints_ok(q.param_constraints, ok_c, scored), "param_constraint_failed")
@@ -675,7 +684,12 @@ def _first_call_metrics(
     expected = ((q.fault_injection.tool,),) if q.fault_injection else q.required_tools
     hit = bool(first and any(first.name in group for group in expected))
     valid = False
-    if hit and first and (not first.error_text or chat._TIMEOUT_MARKER.search(first.error_text)):
+    if (
+        hit
+        and first
+        and not first.skipped
+        and (not first.error_text or chat._TIMEOUT_MARKER.search(first.error_text))
+    ):
         constraints = [pc for pc in q.param_constraints if first.name in pc.tools]
         any_match = [pc for pc in constraints if pc.match == "any"]
         valid = all(_param_hit(first, pc.args) for pc in constraints if pc.match == "all") and (

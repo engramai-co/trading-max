@@ -13,7 +13,7 @@ dependencies = [
     "openpyxl>=3.1,<4",
     "pandas>=2.2",
     "pydantic>=2.11,<3",
-    "pydantic-ai-slim[anthropic,google,openai]==2.77.0",
+    "pydantic-ai-slim[anthropic,google,openai]==2.80.0",
     "pypdf>=6.15,<7",
     "xlrd>=2.0,<3",
     "yfinance>=0.2.54",
