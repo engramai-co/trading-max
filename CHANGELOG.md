@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.52] - 2026-12-11
+
+### Changed
+
+- MaxAI-Bench Suite A scores each answer by the read that actually ran, so the current tools and the "intent" development tools are judged by the same questions and rules. Results show the original and the matched score, how often the first read was right, how often its arguments were valid, and how many guides were loaded. Scores for the current tools are unchanged. Production chat is unchanged and MaxAI stays hidden.
+
 ## [1.97.51] - 2026-12-11
 
 ### Added
