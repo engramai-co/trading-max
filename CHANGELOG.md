@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.46] - 2026-12-11
+
+### Changed
+
+- MaxAI-Bench adds offline answer-quality judging in Suite B. Suite A reports now include the original sentences behind verified answer blocks and their supporting evidence for blinded review. MaxAI stays hidden.
+
 ## [1.97.45] - 2026-12-11
 
 ### Changed
