@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from pydantic_ai import Agent, DeferredToolRequests, UsageLimits
+from pydantic_ai import Agent, DeferredToolRequests, ModelRetry, UsageLimits
 from pydantic_ai import messages as _messages
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import (
@@ -62,6 +62,7 @@ TURN_SOFT_TOKENS = 340_000
 TURN_HARD_TOKENS = 400_000
 COMPACTION_SUMMARY_MAX_TOKENS = 2_048
 _TRIMMED_TOOL_PREFIX = "[earlier tool result omitted:"
+_REJECTED_DRAFT = "maxai_rejected_draft"
 _SUMMARY_PREFIX = "[Earlier conversation summary (历史摘录):"
 
 
@@ -187,11 +188,40 @@ def _turn_starts(messages: Sequence[_messages.ModelMessage]) -> list[int]:
     ]
 
 
+def project_stored_history(
+    messages: Sequence[_messages.ModelMessage],
+) -> list[_messages.ModelMessage]:
+    projected: list[_messages.ModelMessage] = []
+    turn_start = 0
+    has_block = False
+    for msg in messages:
+        if isinstance(msg, _messages.ModelRequest):
+            if any(isinstance(part, _messages.UserPromptPart) for part in msg.parts):
+                turn_start = len(projected)
+                has_block = False
+        elif (meta := msg.metadata) and meta.get("protocol_version") == 2:
+            if "block" in meta:
+                has_block = True
+            terminal = meta.get("outcome")
+            if not has_block and terminal and terminal["outcome"] in {"failed", "interrupted"}:
+                del projected[turn_start:]
+                continue
+        projected.append(msg)
+    return projected
+
+
 def _merge_v2_blocks(messages: list[_messages.ModelMessage]) -> list[_messages.ModelMessage]:
     merged: list[_messages.ModelMessage] = []
     prev_turn: str | None = None
     for msg in messages:
         meta = msg.metadata if isinstance(msg, _messages.ModelResponse) else None
+        if meta and meta.get("protocol_version") == 2 and "outcome" in meta:
+            continue
+        if isinstance(msg, _messages.ModelResponse) and meta and meta.get(_REJECTED_DRAFT):
+            parts = [p for p in msg.parts if not isinstance(p, _messages.TextPart)]
+            if not parts:
+                continue
+            msg = replace(msg, parts=parts)
         turn_id = (
             meta.get("turn_message_id")
             if isinstance(meta, dict) and meta.get("protocol_version") == 2 and "block" in meta
@@ -226,7 +256,7 @@ def trim_older_tool_results(
 
     starts = _turn_starts(messages)
     if not starts:
-        return list(messages)
+        return _merge_v2_blocks(list(messages))
     current_turn = starts[-1]
     if keep_recent_turns < 0 or len(starts) <= keep_recent_turns:
         cutoff = 0
@@ -620,7 +650,7 @@ def build_assistant_agent(toolsets: Sequence[AbstractToolset]) -> Agent:
     are all read-only and never ask for one; the stream and store already carry it.
     """
 
-    return Agent(
+    agent = Agent(
         output_type=[str, DeferredToolRequests],
         instructions=INSTRUCTIONS,
         toolsets=[RoleToolset(toolset, mint_facts=True) for toolset in toolsets],
@@ -630,6 +660,32 @@ def build_assistant_agent(toolsets: Sequence[AbstractToolset]) -> Agent:
         defer_model_check=True,
         name="trading-max-assistant",
     )
+
+    @agent.output_validator
+    async def retry_unverified_output(
+        ctx: RunContext[Any], output: str | DeferredToolRequests
+    ) -> str | DeferredToolRequests:
+        state = getattr(ctx.deps, "turn_state", None)
+        last = ctx.messages[-1] if ctx.messages else None
+        if (
+            isinstance(output, str)
+            and state is not None
+            and state.retry_feedback is not None
+            and ctx.retry < ctx.max_retries
+            and isinstance(last, _messages.ModelResponse)
+            and last.state == "complete"
+            and last.finish_reason not in {"length", "content_filter"}
+            and not any(isinstance(part, _messages.ToolCallPart) for part in last.parts)
+            and (feedback := state.retry_feedback())
+        ):
+            starts = _turn_starts(ctx.messages)
+            for message in ctx.messages[starts[-1] if starts else 0 :]:
+                if isinstance(message, _messages.ModelResponse):
+                    message.metadata = {**(message.metadata or {}), _REJECTED_DRAFT: True}
+            raise ModelRetry("Rewrite the answer using verified facts. " + feedback)
+        return output
+
+    return agent
 
 
 def run_settings(reasoning: str | None) -> ModelSettings:

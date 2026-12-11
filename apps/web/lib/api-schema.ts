@@ -11345,6 +11345,23 @@ export interface components {
             /** Pe */
             pe: number | null;
         };
+        /** @enum {string} */
+        TurnOutcome: "answered" | "partial" | "unable" | "interrupted" | "failed";
+        /** TurnOutcomeData */
+        TurnOutcomeData: {
+            /** Attempt Id */
+            attempt_id: string;
+            outcome: components["schemas"]["TurnOutcome"];
+        };
+        /** TurnOutcomeEvent */
+        TurnOutcomeEvent: {
+            data: components["schemas"]["TurnOutcomeData"];
+            /**
+             * Type
+             * @constant
+             */
+            type: "data-turn-outcome";
+        };
         /** UKReportingFund */
         UKReportingFund: {
             /** Ceasedon */
@@ -12700,13 +12717,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Vercel AI SDK UI message stream (SSE) including `data-maxai-block` chunks. */
+            /** @description Vercel AI SDK UI message stream (SSE) including `data-maxai-block` and `data-turn-outcome` chunks. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/event-stream": components["schemas"]["MaxAIBlockEvent"] | {
+                    "text/event-stream": components["schemas"]["MaxAIBlockEvent"] | components["schemas"]["TurnOutcomeEvent"] | {
                         [key: string]: unknown;
                     };
                 };

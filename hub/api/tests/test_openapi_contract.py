@@ -293,7 +293,7 @@ def test_openapi_models_read_only_admin_diagnostics_contract() -> None:
     }
 
 
-def test_openapi_registers_maxai_block_sse_frame() -> None:
+def test_openapi_registers_maxai_sse_frames() -> None:
     from jsonschema import Draft202012Validator
     from trading_max_api.agent.roles import ReadingEvidence
     from trading_max_api.agent.service import MaxAIBlockData, serialize_maxai_block
@@ -303,7 +303,20 @@ def test_openapi_registers_maxai_block_sse_frame() -> None:
     stream_schema = chat_200["content"]["text/event-stream"]["schema"]
     assert "type" not in stream_schema
     assert {"$ref": "#/components/schemas/MaxAIBlockEvent"} in stream_schema["anyOf"]
+    assert {"$ref": "#/components/schemas/TurnOutcomeEvent"} in stream_schema["anyOf"]
     schemas = contract["components"]["schemas"]
+    outcome_event = schemas["TurnOutcomeEvent"]
+    assert outcome_event["properties"]["type"]["const"] == "data-turn-outcome"
+    outcome_data = schemas["TurnOutcomeData"]
+    assert set(outcome_data["required"]) == {"attempt_id", "outcome"}
+    assert outcome_data["properties"]["outcome"] == {"$ref": "#/components/schemas/TurnOutcome"}
+    assert set(schemas["TurnOutcome"]["enum"]) == {
+        "answered",
+        "partial",
+        "unable",
+        "interrupted",
+        "failed",
+    }
     event = schemas["MaxAIBlockEvent"]
     assert event["properties"]["type"]["const"] == "data-maxai-block"
     assert set(event["required"]) == {"type", "data"}
@@ -334,6 +347,9 @@ def test_openapi_registers_maxai_block_sse_frame() -> None:
     )
     stream_validator = Draft202012Validator({**stream_schema, "components": contract["components"]})
     stream_validator.validate(real_block)
+    stream_validator.validate(
+        {"type": "data-turn-outcome", "data": {"attempt_id": "att_synth", "outcome": "partial"}}
+    )
     stream_validator.validate({"type": "finish", "finishReason": "stop"})
     assert not stream_validator.is_valid("data: {}\n\n")
 

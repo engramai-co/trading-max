@@ -183,6 +183,94 @@ def test_stale_revision_is_a_conflict(tmp_path):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("raw_task_cancel", [False, True])
+def test_terminal_write_survives_cancelled_stream(tmp_path, monkeypatch, raw_task_cancel):
+    import asyncio
+    from zoneinfo import ZoneInfo
+
+    async def scenario():
+        store = SqliteConversationStore(database(tmp_path))
+        committer = service_module._TurnCommitter(
+            store, service_module.FactTable(), None, ZoneInfo("UTC")
+        )
+        committer.bind_conversation(
+            Conversation(
+                conversation_id="terminal", messages=[ModelRequest(parts=[UserPromptPart("Hi")])]
+            ),
+            branching=False,
+        )
+        await committer._commit([service_module.SentenceVerification(ok=True, text="Saved.")])
+        original_save = store.save
+        saving, continue_save = anyio.Event(), anyio.Event()
+
+        async def delayed_save(*args, **kwargs):
+            saving.set()
+            await continue_save.wait()
+            return await original_save(*args, **kwargs)
+
+        monkeypatch.setattr(store, "save", delayed_save)
+
+        async def finalizing(*, task_status=anyio.TASK_STATUS_IGNORED):
+            with anyio.CancelScope() as scope:
+                task_status.started(
+                    asyncio.current_task().cancel if raw_task_cancel else scope.cancel
+                )
+                await committer.finish()
+
+        async with anyio.create_task_group() as tasks:
+            cancel = await tasks.start(finalizing)
+            await saving.wait()
+            cancel()
+            continue_save.set()
+        await committer.finish("interrupted")
+        loaded = await store.load("terminal", scope="workspace")
+        events = committer.take_terminal_chunks()
+        assert len(events) == 1
+        assert loaded.messages[-1].metadata["outcome"] == events[0].data
+        assert events[0].data["outcome"] == "answered"
+
+    anyio.run(scenario)
+
+
+@pytest.mark.parametrize("fail_terminal", [False, True])
+def test_save_failure_reports_only_persisted_outcome(tmp_path, monkeypatch, fail_terminal):
+    async def stream(messages, info):
+        yield "Normal reply."
+
+    app, service = make_app(tmp_path, stream)
+    with TestClient(app) as client:
+        client.post("/v1/assistant/chat", json=user_turn("terminal-fail", "u1", "First turn"))
+        save = service.store.save
+        saves = 0
+
+        async def fail_save(*args, **kwargs):
+            nonlocal saves
+            saves += 1
+            if saves == 1 or fail_terminal:
+                raise RuntimeError("synthetic save error")
+            return await save(*args, **kwargs)
+
+        monkeypatch.setattr(service.store, "save", fail_save)
+        response = client.post(
+            "/v1/assistant/chat", json=user_turn("terminal-fail", "u2", "Second turn")
+        )
+        chunks = events(response.text)
+        reloaded = client.get("/v1/assistant/conversations/terminal-fail").json()
+        live = [c for c in chunks if c["type"] == "data-turn-outcome"]
+        stored = [
+            p
+            for m in reloaded["messages"]
+            for p in m["parts"]
+            if p["type"] == "data-turn-outcome" and p["data"]["outcome"] == "failed"
+        ]
+        assert [chunk["errorText"] for chunk in chunks if chunk["type"] == "error"] == [
+            "assistant_failed"
+        ]
+        assert saves == 2
+        assert live == stored
+        assert [event["data"]["outcome"] for event in live] == ([] if fail_terminal else ["failed"])
+
+
 def test_store_rejects_duplicate_late_and_superseded_v2_block_writes(tmp_path):
     import asyncio
     from dataclasses import replace
@@ -324,7 +412,30 @@ def test_store_rejects_duplicate_late_and_superseded_v2_block_writes(tmp_path):
                 new_entries=(late_branch,),
                 expected_revision=rec5.revision,
             )
-        assert (await store.read_record("v2-guard")).head_id == regen.id
+        ended = ConversationEntry(
+            parent_id=regen.id,
+            message=ModelResponse(
+                parts=[],
+                metadata={
+                    "protocol_version": 2,
+                    "turn_message_id": "msg_a3",
+                    "outcome": {"attempt_id": "a3", "outcome": "answered"},
+                },
+            ),
+        )
+        final = replace(rec5, head_id=ended.id, revision="rev-ended")
+        await store.write_record(final, new_entries=(ended,), expected_revision=rec5.revision)
+        for late in (
+            block_entry(ended.id, "a3", 2, "Late after outcome."),
+            ConversationEntry(parent_id=ended.id, message=ended.message),
+        ):
+            with pytest.raises(ConversationConflict):
+                await store.write_record(
+                    replace(final, head_id=late.id, revision="rev-late"),
+                    new_entries=(late,),
+                    expected_revision=final.revision,
+                )
+        assert (await store.read_record("v2-guard")).head_id == ended.id
 
     asyncio.run(scenario())
 
@@ -452,7 +563,11 @@ def test_follow_ups_have_independent_token_budgets(tmp_path):
         assert [c["errorText"] for c in events(response.text) if c["type"] == "error"] == [
             "assistant_limit_reached"
         ]
-        assert anyio.run(service.store.read_record, "long").revision == record.revision
+        persisted = client.get("/v1/assistant/conversations/long").json()["messages"]
+        assert persisted[-2]["parts"][-1]["text"] == "Again"
+        assert persisted[-1]["parts"] == [
+            chunk for chunk in events(response.text) if chunk["type"] == "data-turn-outcome"
+        ]
 
 
 def test_unavailable_assistant_and_invalid_ids_are_rejected_before_any_run(tmp_path):
@@ -1691,7 +1806,8 @@ def test_compaction_thresholds_trigger_on_window_soft_line_missing_window_and_tu
     below_msg = seen[-1]
     loaded_below = anyio.run(service.store.load, "thresh-chat")
     assert loaded_below is not None
-    expected_below = trim_older_tool_results(loaded_below.messages[:-1])
+    assert loaded_below.messages[-1].metadata["outcome"]["outcome"] == "answered"
+    expected_below = trim_older_tool_results(loaded_below.messages[:-2])
     assert [m.parts for m in below_msg] == [m.parts for m in expected_below]
     assert not any(
         isinstance(m, ModelRequest)

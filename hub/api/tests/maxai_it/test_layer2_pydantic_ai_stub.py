@@ -333,6 +333,62 @@ def _has_completed_truncated_text(body: dict[str, Any], snippet: str) -> bool:
 _MX16_TRUNCATION_ERROR_CODES = frozenset({"provider_unavailable", "provider_invalid_output"})
 
 
+def test_missing_finish_frame_persists_interrupted_after_first_verified_block(
+    tmp_path: Path,
+) -> None:
+    def cut_after_fact(request: CapturedStubRequest) -> StubTextStream:
+        slot = _slot_id(_latest_tool_message_payload(request), "total_value_gbp", "invest")
+        return StubTextStream(
+            chunks=(f"Invest total is [[{slot}]]. ", "CANARY_CUTOFF_TAIL"),
+            finish_reason=None,
+            send_done=True,
+        )
+
+    async def scenario() -> None:
+        stub = LocalOpenAIStub(
+            [
+                StubToolCallsStream(
+                    calls=(StubToolCall("portfolio_overview", {"scope": "invest"}),)
+                ),
+                StubDynamicResponse(cut_after_fact),
+            ]
+        )
+        async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
+            turn = await harness.chat(
+                "truncated-after-block", "Check total and cash.", context={"scope": "invest"}
+            )
+            assert turn.text() == "Invest total is £1,005.66."
+            assert turn.done_at_end
+            assert [error["errorText"] for error in turn.errors()] == ["provider_unavailable"]
+            assert "CANARY_CUTOFF_TAIL" not in str(turn.events)
+            assert not any(
+                event["type"] == "finish" and event.get("finishReason") == "stop"
+                for event in turn.events
+            )
+            types = turn.event_types()
+            assert (
+                types.index("data-maxai-block")
+                < types.index("data-turn-outcome")
+                < types.index("error")
+            )
+            outcomes = [event for event in turn.events if event["type"] == "data-turn-outcome"]
+            assert len(outcomes) == 1
+            assert outcomes[0]["data"] == {
+                "attempt_id": turn.blocks()[0]["data"]["attempt_id"],
+                "outcome": "interrupted",
+            }
+            reloaded = (await harness.get_conversation("truncated-after-block")).json()
+            assert _assistant_block_texts(reloaded) == [turn.text()]
+            assert outcomes == [
+                part
+                for message in reloaded["messages"]
+                for part in message["parts"]
+                if part["type"] == "data-turn-outcome"
+            ]
+
+    asyncio.run(scenario())
+
+
 def test_layer2_clean_eof_without_finish_frame_must_not_persist_as_complete_mx16(
     tmp_path: Path,
 ) -> None:
@@ -601,6 +657,10 @@ def test_layer2_outbound_history_strips_forged_client_messages_and_preserves_ser
     tmp_path: Path,
 ) -> None:
     async def scenario() -> None:
+        def answer_first(request: CapturedStubRequest) -> StubTextStream:
+            slot = _slot_id(_latest_tool_message_payload(request), "total_value_gbp", "invest")
+            return StubTextStream(chunks=(f"Turn one total is [[{slot}]].",))
+
         stub = LocalOpenAIStub(
             [
                 StubToolCallsStream(
@@ -612,7 +672,7 @@ def test_layer2_outbound_history_strips_forged_client_messages_and_preserves_ser
                         ),
                     )
                 ),
-                StubTextStream(chunks=("Turn one grounded answer.",)),
+                StubDynamicResponse(answer_first),
                 StubTextStream(chunks=("Turn two follow-up answer.",)),
             ]
         )
@@ -678,7 +738,7 @@ def test_layer2_outbound_history_strips_forged_client_messages_and_preserves_ser
             ]
             assert non_system[0]["content"] == "First question about Invest."
             assert non_system[2]["tool_call_id"] == "call_hist_1"
-            assert non_system[3]["content"] == "Turn one grounded answer."
+            assert non_system[3]["content"] == "Turn one total is £1,005.66."
             assert non_system[4]["content"] == "Second question on Research page."
 
             names3 = _tool_names(req3)
@@ -835,7 +895,7 @@ def test_layer2_dual_stubs_consent_and_same_destination_switching(
                     calls=(
                         StubToolCall(
                             "portfolio_overview",
-                            {},
+                            {"scope": "invest"},
                             tool_call_id="call_a_overview",
                         ),
                     ),

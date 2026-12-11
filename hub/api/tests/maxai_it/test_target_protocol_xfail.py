@@ -478,14 +478,6 @@ def test_first_verified_block_reaches_client_before_stream_ends_step1(
     asyncio.run(scenario())
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TargetProtocolGap,
-    reason=(
-        "Step 2: per-sentence fact-slot verification that drops only the failing sentence, "
-        "preserves valid blocks, saves the conversation, and emits partial outcome is not yet implemented"
-    ),
-)
 def test_single_sentence_verification_failure_preserves_valid_block_step2(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -538,23 +530,13 @@ def test_single_sentence_verification_failure_preserves_valid_block_step2(
 
             blocks = [event for event in turn.events if event.get("type") == "data-maxai-block"]
             outcomes = [event for event in turn.events if event.get("type") == "data-turn-outcome"]
-            assert len(outcomes) <= 1, f"Duplicate data-turn-outcome events: {outcomes!r}"
-
-            if not blocks:
-                raise TargetProtocolGap(
-                    "Expected valid sentence to survive as data-maxai-block; "
-                    f"observed={turn.event_types()!r}"
-                )
-            if not outcomes:
-                raise TargetProtocolGap(
-                    f"Expected data-turn-outcome(partial) event; observed={turn.event_types()!r}"
-                )
-
-            used_slot = selected_slot[0] if selected_slot else None
-            if used_slot is None:
-                raise TargetProtocolGap(
-                    "Expected portfolio_overview to mint a fact slot for invest total_value_gbp"
-                )
+            assert len(blocks) == 2
+            assert len(outcomes) == 1
+            assert len(script.calls) == 2
+            used_slot = selected_slot[0]
+            assert used_slot is not None
+            assert blocks[-1]["data"]["text"].strip().startswith("Could not verify")
+            assert blocks[-1]["data"]["citations"] == []
 
             assert outcomes[0].get("data", {}).get("outcome") == "partial"
             assert "data-conversation-saved" in turn.event_types()
@@ -577,6 +559,12 @@ def test_single_sentence_verification_failure_preserves_valid_block_step2(
             assert "dividend yield last week" not in str(reloaded)
             assert "999,999" not in str(reloaded)
             assert "[[f999]]" not in str(reloaded)
+            assert outcomes == [
+                part
+                for msg in reloaded["messages"]
+                for part in msg["parts"]
+                if part["type"] == "data-turn-outcome"
+            ]
 
     asyncio.run(scenario())
 
@@ -587,14 +575,6 @@ def test_single_sentence_verification_failure_preserves_valid_block_step2(
         ("answered", "answered", "finish"),
         ("failed", "failed", "error"),
     ],
-)
-@pytest.mark.xfail(
-    strict=True,
-    raises=TargetProtocolGap,
-    reason=(
-        "Step 2: explicit data-turn-outcome terminal event (answered/partial/unable/interrupted/failed) "
-        "distinct from SDK finish/error is not yet implemented"
-    ),
 )
 def test_turn_outcome_event_emitted_distinct_from_sdk_finish_step2(
     tmp_path: Path,
@@ -629,17 +609,12 @@ def test_turn_outcome_event_emitted_distinct_from_sdk_finish_step2(
                 assert "Direct grounded answer." in _rendered_reply_text(turn)
 
             outcomes = [event for event in turn.events if event.get("type") == "data-turn-outcome"]
-            if not outcomes:
-                raise TargetProtocolGap(
-                    f"Expected data-turn-outcome({expected_outcome}) event; "
-                    f"observed types={types!r}"
-                )
             assert len(outcomes) == 1, f"Duplicate data-turn-outcome events: {outcomes!r}"
             assert outcomes[0].get("data", {}).get("outcome") == expected_outcome
 
             outcome_index = types.index("data-turn-outcome")
             sdk_index = types.index(expected_sdk_event)
-            assert outcome_index != sdk_index
+            assert outcome_index < sdk_index
             if scenario_id == "answered":
                 content_indices = [
                     idx

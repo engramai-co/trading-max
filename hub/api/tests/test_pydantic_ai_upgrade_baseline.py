@@ -860,6 +860,7 @@ def test_sse_tool_continuation_and_retry_match_2_68_baseline(tmp_path):
         "finish-step",
         "start-step",
         "data-maxai-block",
+        "data-turn-outcome",
         "data-conversation-saved",
         "message-metadata",
         "finish-step",
@@ -933,6 +934,7 @@ def test_sse_tool_continuation_and_retry_match_2_68_baseline(tmp_path):
         "finish-step",
         "start-step",
         "data-maxai-block",
+        "data-turn-outcome",
         "data-conversation-saved",
         "message-metadata",
         "finish-step",
@@ -1017,6 +1019,7 @@ def test_sse_approval_stop_and_timeout_match_2_68_baseline(tmp_path, monkeypatch
         "tool-output-available",
         "start-step",
         "data-maxai-block",
+        "data-turn-outcome",
         "data-conversation-saved",
         "message-metadata",
         "finish-step",
@@ -1050,7 +1053,13 @@ def test_sse_approval_stop_and_timeout_match_2_68_baseline(tmp_path, monkeypatch
     res4 = TestClient(app4).post("/v1/assistant/chat", json=_user_turn("sse-stop", "u1", "Stop me"))
     chunks4 = _parse_sse(res4.text)
     exp4 = _SSE_FIXTURE["cases"]["stop_cancelled"]
-    assert [c["type"] for c in chunks4] == ["start", "start-step", "abort", "finish-step"]
+    assert [c["type"] for c in chunks4] == [
+        "start",
+        "start-step",
+        "data-turn-outcome",
+        "abort",
+        "finish-step",
+    ]
     assert (len(TestClient(app4).get("/v1/assistant/conversations").json()) == 1) is exp4["saved"]
 
     async def slow_stream(messages, info: AgentInfo):
@@ -1071,8 +1080,18 @@ def test_sse_approval_stop_and_timeout_match_2_68_baseline(tmp_path, monkeypatch
         )
     chunks5 = _parse_sse(res5.text)
     exp5 = _SSE_FIXTURE["cases"]["timeout"]
-    assert [c["type"] for c in chunks5] == ["start", "start-step", "error", "finish-step"]
+    assert [c["type"] for c in chunks5] == [
+        "start",
+        "start-step",
+        "data-turn-outcome",
+        "error",
+        "finish-step",
+    ]
     assert [c["errorText"] for c in chunks5 if c["type"] == "error"] == ["assistant_timeout"]
+    for interrupted in (chunks4, chunks5):
+        assert [c["data"]["outcome"] for c in interrupted if c["type"] == "data-turn-outcome"] == [
+            "interrupted"
+        ]
     assert (len(TestClient(app5).get("/v1/assistant/conversations").json()) == 1) is exp5["saved"]
     assert any(getattr(rec, "status", None) == "timed_out" for rec in caplog.records)
 
@@ -1126,7 +1145,14 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
             200, stream=_DroppingByteStream(), headers={"content-type": "text/event-stream"}
         ),
     )
-    assert [c["type"] for c in chunks] == ["start", "start-step", "error", "finish-step", "finish"]
+    assert [c["type"] for c in chunks] == [
+        "start",
+        "start-step",
+        "data-turn-outcome",
+        "error",
+        "finish-step",
+        "finish",
+    ]
     assert [c["errorText"] for c in chunks if c["type"] == "error"] == ["provider_unavailable"]
     assert saved is False
 
@@ -1237,8 +1263,9 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
         else chunk
         for chunk in exp_trunc_tool["normalized_chunks"]
     ]
-    assert [c["type"] for c in chunks] == exp_trunc_tool["chunk_types"]
-    assert _normalize_sse(chunks) == expected_trunc_chunks
+    sdk_chunks = [chunk for chunk in chunks if chunk["type"] != "data-turn-outcome"]
+    assert [c["type"] for c in sdk_chunks] == exp_trunc_tool["chunk_types"]
+    assert _normalize_sse(sdk_chunks) == expected_trunc_chunks
     assert saved is False
 
     for case_key, provider, model_name in (
@@ -1256,8 +1283,9 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
             ),
         )
         exp = _SSE_FIXTURE["cases"][case_key]
-        assert [c["type"] for c in chunks] == exp["chunk_types"]
-        assert _normalize_sse(chunks) == exp["normalized_chunks"]
+        sdk_chunks = [chunk for chunk in chunks if chunk["type"] != "data-turn-outcome"]
+        assert [c["type"] for c in sdk_chunks] == exp["chunk_types"]
+        assert _normalize_sse(sdk_chunks) == exp["normalized_chunks"]
         assert saved is False
 
     for status in (400, 401, 408, 429, 500):
@@ -1280,8 +1308,9 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
         exp = _SSE_FIXTURE["cases"][f"provider_refusal_http_{status}"]
         assert "synthetic-secret" not in resp.text
         assert "sensitive upstream" not in resp.text
-        assert [c["type"] for c in chunks] == exp["chunk_types"]
-        assert _normalize_sse(chunks) == exp["normalized_chunks"]
+        sdk_chunks = [chunk for chunk in chunks if chunk["type"] != "data-turn-outcome"]
+        assert [c["type"] for c in sdk_chunks] == exp["chunk_types"]
+        assert _normalize_sse(sdk_chunks) == exp["normalized_chunks"]
         assert saved is False
 
     refusal_streams = [
@@ -1319,8 +1348,9 @@ def test_sse_broken_streams_and_provider_refusals(tmp_path, monkeypatch):
             ),
         )
         exp = _SSE_FIXTURE["cases"][case_key]
-        assert [c["type"] for c in chunks] == exp["chunk_types"]
-        assert _normalize_sse(chunks) == exp["normalized_chunks"]
+        sdk_chunks = [chunk for chunk in chunks if chunk["type"] != "data-turn-outcome"]
+        assert [c["type"] for c in sdk_chunks] == exp["chunk_types"]
+        assert _normalize_sse(sdk_chunks) == exp["normalized_chunks"]
         assert saved is False
 
 
