@@ -1061,21 +1061,25 @@ for (const { rootFontSize, scale } of [
             },
           },
           { type: "finish-step" },
-          { type: "start-step" },
-          { type: "text-start", id: "txt_f" },
           {
-            type: "text-delta",
-            id: "txt_f",
-            delta: "{{/data/total_value_gbp}} [ev_f1]\n{{/data/period_pnl_gbp}} [ev_f2]",
+            type: "data-maxai-block", data: {
+              attempt_id: "att_follow", block_id: "blk_follow", seq: 1,
+              text: "账户继续持有这些资产，期间净值有所变动。", citations: [],
+            },
           },
-          { type: "text-end", id: "txt_f" },
-          { type: "finish-step" },
-          { type: "finish", finishReason: "stop" },
         ],
-        true,
       );
     }, followStreamIdx);
+    await expect(panel.locator(".mx-turn-assistant").last().locator(".mx-reading-line")).toHaveCount(1);
+    expect(await transcript.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThanOrEqual(4);
+    await page.evaluate(idx => {
+      (window as SyntheticChatWindow).__mxSyntheticChat!.push(idx, [
+        { type: "data-turn-outcome", data: { attempt_id: "att_follow", outcome: "answered" } },
+        { type: "finish", finishReason: "stop" },
+      ], true);
+    }, followStreamIdx);
     await expect(panel.locator(".mx-turn-assistant").last()).toHaveAttribute("data-turn-status", "completed");
+    await expect.poll(() => transcript.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThanOrEqual(4);
 
     await input.fill("底部短错误原位重试贴底验证");
     await expect(panel.locator(".mx-assistant-send")).toBeEnabled();
@@ -1418,26 +1422,38 @@ for (const { rootFontSize, scale } of [
             },
           },
           { type: "finish-step" },
-          { type: "start-step" },
-          { type: "text-start", id: "txt_up" },
           {
-            type: "text-delta",
-            id: "txt_up",
-            delta: "{{/data/period_pnl_gbp}} [ev_up1]\n{{cash-flows}} [inference]",
+            type: "data-maxai-block", data: {
+              attempt_id: "att_up", block_id: "blk_up_first", seq: 1,
+              text: "期内净值有所变动。", citations: [],
+            },
           },
-          { type: "text-end", id: "txt_up" },
-          { type: "finish-step" },
-          { type: "finish", finishReason: "stop" },
         ],
-        true,
       );
     }, scrolledUpIdx);
-    await expect(panel.locator(".mx-turn-assistant").last()).toHaveAttribute("data-turn-status", "completed");
+    const lastTurn = panel.locator(".mx-turn-assistant").last();
+    await expect(lastTurn.locator(".mx-reading-line")).toHaveCount(1);
+    expect(await transcript.evaluate(node => node.scrollTop)).toBeLessThanOrEqual(1);
+    await page.evaluate(idx => {
+      (window as SyntheticChatWindow).__mxSyntheticChat!.push(idx, [
+        {
+          type: "data-maxai-block", data: {
+            attempt_id: "att_up", block_id: "blk_up_second", seq: 2,
+            text: "持仓表现也会影响净值。", citations: [],
+          },
+        },
+        { type: "data-turn-outcome", data: { attempt_id: "att_up", outcome: "answered" } },
+        { type: "finish", finishReason: "stop" },
+      ], true);
+    }, scrolledUpIdx);
+    await expect(lastTurn).toHaveAttribute("data-turn-status", "completed");
+    await expect(lastTurn.locator(".mx-reading-line")).toHaveCount(2);
 
     const scrollUpProbe = await page.evaluate(() => (window as SyntheticChatWindow).__mxFrameProbe!.stop());
     expect(scrollUpProbe.alwaysConnected).toBe(true);
     expect(scrollUpProbe.finalHeight).toBeLessThanOrEqual(1);
     expect(scrollUpProbe.maxUserShiftPx).toBeLessThanOrEqual(1);
+    expect(await lastTurn.locator("[data-turn-body]").evaluate(node => node.style.minHeight)).toBe("");
   });
 }
 

@@ -494,7 +494,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   const statusNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const turnArticleNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const turnBodyNodesRef = useRef<Map<string, HTMLElement>>(new Map());
-  const pendingSettleAnchorRef = useRef<ReadingAnchorSnapshot | null>(null);
+  const pendingSettleAnchorRef = useRef<ReadingAnchorSnapshot | "bottom" | null>(null);
   const pendingRetryFocusRef = useRef<string | null>(null);
   const focusedStatusTurnRef = useRef<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -504,7 +504,30 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   const [parkedDraft, setParkedDraft] = useState(initial.parkedDraft);
   const client = useQueryClient();
 
-  function preserveTurnBeforeSettle(turnId: string) {
+  const readTranscriptScroll = useCallback((viewport: HTMLElement) => {
+    const bottom = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+    const top = viewport.scrollTop;
+    if (bottom - top <= 2) {
+      userScrolledUpRef.current = false;
+      retryPauseFollowRef.current = false;
+    } else if (top < Math.min(lastScrollTopRef.current, bottom) - 1) {
+      userScrolledUpRef.current = true;
+    }
+    lastScrollTopRef.current = top;
+    return bottom;
+  }, []);
+
+  const followTranscript = useCallback((viewport: HTMLElement) => {
+    const bottom = readTranscriptScroll(viewport);
+    if (!userScrolledUpRef.current && !retryPauseFollowRef.current && bottom - viewport.scrollTop > 1) {
+      viewport.scrollTop = bottom;
+      lastScrollTopRef.current = viewport.scrollTop;
+    }
+  }, [readTranscriptScroll]);
+
+  function preserveTurnBeforeSettle(turnId: string, hasBlocks = false) {
+    const viewport = scroller.current;
+    const bottom = viewport ? readTranscriptScroll(viewport) : 0;
     const turnBody = turnBodyNodesRef.current.get(turnId);
     const measuredHeight = turnBody
       ? Math.ceil(turnBody.getBoundingClientRect().height || turnBody.offsetHeight)
@@ -520,11 +543,8 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         current[turnId] === measuredHeight ? current : { ...current, [turnId]: measuredHeight },
       );
     }
-    pendingSettleAnchorRef.current = captureReadingAnchor(
-      scroller.current,
-      turnId,
-      turnArticleNodesRef.current.get(turnId),
-    );
+    pendingSettleAnchorRef.current = hasBlocks && viewport && bottom > 2 && bottom - viewport.scrollTop <= 2
+      ? "bottom" : captureReadingAnchor(viewport, turnId, turnArticleNodesRef.current.get(turnId));
   }
 
   const setComposerNode = useCallback((node: HTMLTextAreaElement | null) => {
@@ -560,7 +580,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         waitingApproval.current = attempt;
         return;
       }
-      preserveTurnBeforeSettle(attempt.userMessageId);
+      preserveTurnBeforeSettle(attempt.userMessageId, hasAnswerBlocks(assistantMessage));
       const duration = attemptDuration(attempt);
       setElapsed(current => ({ ...current, [attempt.userMessageId]: duration }));
       const settled = settleTurnAttempt(turnStoreRef.current, {
@@ -651,20 +671,10 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     const viewport = scroller.current;
     if (!viewport) return;
     lastScrollTopRef.current = viewport.scrollTop;
-    const onScroll = () => {
-      const distanceFromBottom =
-        viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-      if (distanceFromBottom <= 2) {
-        userScrolledUpRef.current = false;
-        retryPauseFollowRef.current = false;
-      } else if (viewport.scrollTop < lastScrollTopRef.current - 1) {
-        userScrolledUpRef.current = true;
-      }
-      lastScrollTopRef.current = viewport.scrollTop;
-    };
+    const onScroll = () => { readTranscriptScroll(viewport); };
     viewport.addEventListener("scroll", onScroll, { passive: true });
     return () => viewport.removeEventListener("scroll", onScroll);
-  }, []);
+  }, [readTranscriptScroll]);
   const settledReservedKey = Object.keys(reservedHeights)
     .filter(id => turnStore.turns[id]?.status !== "streaming")
     .join(",");
@@ -693,24 +703,20 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     const viewport = scroller.current;
     if (!viewport || typeof ResizeObserver === "undefined") return;
     const followIfOverflowing = () => {
-      if (
-        !streamingFollowEligibleRef.current ||
-        userScrolledUpRef.current ||
-        retryPauseFollowRef.current ||
-        viewport.scrollHeight <= viewport.clientHeight + 1
-      ) {
-        return;
-      }
-      viewport.scrollTop = viewport.scrollHeight;
-      lastScrollTopRef.current = viewport.scrollTop;
+      if (streamingFollowEligibleRef.current) followTranscript(viewport);
     };
     const observer = new ResizeObserver(followIfOverflowing);
     observer.observe(viewport);
     for (const child of Array.from(viewport.children)) {
       observer.observe(child);
     }
-    return () => observer.disconnect();
-  }, [isStreamingFollowEligible, messages.length]);
+    const contentObserver = new MutationObserver(followIfOverflowing);
+    contentObserver.observe(viewport, { childList: true, characterData: true, subtree: true });
+    return () => {
+      contentObserver.disconnect();
+      observer.disconnect();
+    };
+  }, [followTranscript, isStreamingFollowEligible, messages.length]);
   useEffect(() => {
     if (!settledReservedKey && !shouldReleaseHandoff) return;
     const releaseIds = settledReservedKey ? settledReservedKey.split(",") : [];
@@ -752,19 +758,17 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   }, [settledReservedKey, shouldReleaseHandoff]);
   useLayoutEffect(() => {
     streamingFollowEligibleRef.current = isStreamingFollowEligible;
-    if (pendingSettleAnchorRef.current) {
-      restoreReadingAnchor(scroller.current, pendingSettleAnchorRef.current);
+    const anchor = pendingSettleAnchorRef.current;
+    if (anchor) {
+      if (anchor === "bottom") {
+        if (scroller.current) followTranscript(scroller.current);
+      } else {
+        restoreReadingAnchor(scroller.current, anchor);
+      }
       pendingSettleAnchorRef.current = null;
       if (scroller.current) lastScrollTopRef.current = scroller.current.scrollTop;
-    } else if (
-      isStreamingFollowEligible &&
-      !userScrolledUpRef.current &&
-      !retryPauseFollowRef.current &&
-      scroller.current &&
-      scroller.current.scrollHeight > scroller.current.clientHeight + 1
-    ) {
-      scroller.current.scrollTop = scroller.current.scrollHeight;
-      lastScrollTopRef.current = scroller.current.scrollTop;
+    } else if (isStreamingFollowEligible && scroller.current) {
+      followTranscript(scroller.current);
     }
     let retryFocusDone = false;
     if (pendingRetryFocusRef.current) {
@@ -804,7 +808,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       focusedStatusTurnRef.current = null;
       handoffCompletedStatusFocus(true, textareaElement.current);
     }
-  }, [turnStore, messages, reservedHeights, isStreamingFollowEligible]);
+  }, [followTranscript, turnStore, messages, reservedHeights, isStreamingFollowEligible]);
   useEffect(() => {
     if (open && wasHistory.current.history && !history && wasHistory.current.sequence === handoff?.sequence) {
       if (!focusAssistantControl(historyButton.current)) {
@@ -899,9 +903,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     });
     if (!params.replaceUserMessageId) {
       const viewport = scroller.current;
-      if (viewport && viewport.scrollHeight <= viewport.clientHeight + 4) {
-        userScrolledUpRef.current = false;
-      }
+      if (viewport) readTranscriptScroll(viewport);
       retryFollowOnReleaseRef.current = false;
       retryHandoffCheckPendingRef.current = false;
       retryPauseFollowRef.current = false;
