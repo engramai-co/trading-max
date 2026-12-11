@@ -8,9 +8,9 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 fetch_json() {
   local timeout_seconds="${2:-15}"
   curl --fail --silent --show-error --max-time "$timeout_seconds" "$1" || {
-    local status=$?
-    printf 'Smoke failed on %s (curl %s, limit %ss)\n' "${1#"$API_BASE"}" "$status" "$timeout_seconds" >&2
-    return "$status"
+    local curl_status=$?
+    printf 'Smoke failed on %s (curl %s, limit %ss)\n' "${1#"$API_BASE"}" "$curl_status" "$timeout_seconds" >&2
+    return "$curl_status"
   }
 }
 

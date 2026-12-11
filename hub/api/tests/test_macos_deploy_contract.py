@@ -182,7 +182,11 @@ fetch_json "$API_BASE/ready"
         if line.startswith('fetch_json "$API_BASE/v1/dashboard"')
     )
     result = subprocess.run(
-        ["/bin/bash", "-c", script + calls + dashboard + "\necho unexpected"],
+        [
+            shutil.which("zsh") or "/bin/bash",
+            "-c",
+            script + calls + dashboard + "\necho unexpected",
+        ],
         capture_output=True,
         text=True,
         env={"PATH": os.defpath},
