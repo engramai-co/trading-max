@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.54] - 2026-12-11
+
+### Changed
+
+- MaxAI chat now always uses the ten intent tools, with the same tools on every page and on-demand guides. Page tool menus, the page unlock tool and the older tool profiles are removed, about 3,100 lines in total. Saved chats that used the older tools still reopen and continue, and citations still open the same evidence pages. MaxAI stays hidden.
+
 ## [1.97.53] - 2026-12-11
 
 ### Changed
