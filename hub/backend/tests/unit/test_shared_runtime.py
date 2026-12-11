@@ -19,21 +19,6 @@ def dependency(root: Path, name="package/data.bin", data=b"immutable package fix
     return path
 
 
-def _write_release_workspace(release: Path, member: str) -> None:
-    release.mkdir(parents=True, exist_ok=True)
-    (release / "VERSION").write_text("1.97.20\n", encoding="utf-8")
-    (release / "pyproject.toml").write_text(
-        f'[project]\nname = "trading-max"\n\n[tool.uv.workspace]\nmembers = ["{member}"]\n',
-        encoding="utf-8",
-    )
-    member_dir = release / member
-    member_dir.mkdir(parents=True, exist_ok=True)
-    (member_dir / "pyproject.toml").write_text(
-        '[project]\nname = "trading-max-backend"\n',
-        encoding="utf-8",
-    )
-
-
 def test_releases_share_content_without_mutating_external_cache_and_survive_other_removal(tmp_path):
     first, second = tmp_path / "first", tmp_path / "second"
     original = dependency(first)
@@ -57,7 +42,6 @@ def test_releases_share_content_without_mutating_external_cache_and_survive_othe
 
 def test_mode_separation_exclusions_and_full_dependency_roots(tmp_path):
     release, pool = tmp_path / "release", tmp_path / "pool"
-    _write_release_workspace(release, "backend")
     readonly = dependency(release, "package/data.bin")
     executable = dependency(release, "package/engine")
     executable.chmod(0o755)
@@ -68,15 +52,12 @@ def test_mode_separation_exclusions_and_full_dependency_roots(tmp_path):
     web = release / "apps/web/.next/standalone/node_modules/pkg/index.js"
     web.parent.mkdir(parents=True)
     web.write_bytes(readonly.read_bytes())
-    pi = release / "backend/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
-    pi.parent.mkdir(parents=True)
-    pi.write_bytes(readonly.read_bytes())
     git = release / ".git/objects/pack/data.pack"
     git.parent.mkdir(parents=True)
     git.write_bytes(readonly.read_bytes())
     before = [p.stat().st_ino for p in excluded]
     share_dependencies(release, pool)
-    assert readonly.stat().st_ino == web.stat().st_ino == git.stat().st_ino == pi.stat().st_ino
+    assert readonly.stat().st_ino == web.stat().st_ino == git.stat().st_ino
     assert readonly.stat().st_ino != executable.stat().st_ino
     assert stat.S_IMODE(executable.stat().st_mode) == 0o555
     assert [p.stat().st_ino for p in excluded] == before
@@ -188,103 +169,3 @@ def test_pool_symlink_escape_is_rejected_and_only_old_unlinked_content_is_eligib
     blob.chmod(0o644)
     with pytest.raises(ValueError, match="corrupt or writable"):
         orphan_dependencies(pool, 1)
-
-
-def test_pi_dependencies_are_shared_in_both_legacy_and_hub_layouts(tmp_path):
-    legacy_release = tmp_path / "legacy"
-    hub_release = tmp_path / "hub"
-    pool = tmp_path / "pool"
-    payload = b"synthetic pi dependency" * 100
-    _write_release_workspace(legacy_release, "backend")
-    _write_release_workspace(hub_release, "hub/backend")
-
-    legacy_pi = legacy_release / "backend/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
-    legacy_pi.parent.mkdir(parents=True)
-    legacy_pi.write_bytes(payload)
-
-    hub_pi = hub_release / "hub/backend/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
-    hub_pi.parent.mkdir(parents=True)
-    hub_pi.write_bytes(payload)
-
-    share_dependencies(legacy_release, pool)
-    share_dependencies(hub_release, pool)
-    assert legacy_pi.stat().st_ino == hub_pi.stat().st_ino
-
-
-def test_share_dependencies_ignores_non_workspace_pi_copies(tmp_path):
-    legacy_release = tmp_path / "legacy-release"
-    pool = tmp_path / "pool"
-    payload = b"synthetic pi dependency" * 100
-    _write_release_workspace(legacy_release, "backend")
-
-    official = legacy_release / "backend/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
-    official.parent.mkdir(parents=True)
-    official.write_bytes(payload)
-
-    backup = (
-        legacy_release / "runtime/backup/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
-    )
-    backup.parent.mkdir(parents=True)
-    backup.write_bytes(payload)
-    backup.chmod(0o600)
-    backup_before = (
-        backup.stat().st_ino,
-        stat.S_IMODE(backup.stat().st_mode),
-        backup.stat().st_nlink,
-    )
-
-    share_dependencies(legacy_release, pool)
-
-    assert stat.S_IMODE(official.stat().st_mode) == 0o444
-    assert official.stat().st_nlink == 2
-    assert (
-        backup.stat().st_ino,
-        stat.S_IMODE(backup.stat().st_mode),
-        backup.stat().st_nlink,
-    ) == backup_before
-
-    hub_release = tmp_path / "hub-release"
-    _write_release_workspace(hub_release, "hub/backend")
-
-    hub_official = (
-        hub_release / "hub/backend/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
-    )
-    hub_official.parent.mkdir(parents=True)
-    hub_official.write_bytes(payload)
-
-    stale_legacy = hub_release / "backend/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
-    stale_legacy.parent.mkdir(parents=True)
-    stale_legacy.write_bytes(payload)
-    stale_legacy.chmod(0o600)
-    stale_before = (
-        stale_legacy.stat().st_ino,
-        stat.S_IMODE(stale_legacy.stat().st_mode),
-        stale_legacy.stat().st_nlink,
-    )
-
-    hub_backup = (
-        hub_release / "runtime/backup/src/trading_max/synthesis/_pi/node_modules/pkg/index.js"
-    )
-    hub_backup.parent.mkdir(parents=True)
-    hub_backup.write_bytes(payload)
-    hub_backup.chmod(0o600)
-    hub_backup_before = (
-        hub_backup.stat().st_ino,
-        stat.S_IMODE(hub_backup.stat().st_mode),
-        hub_backup.stat().st_nlink,
-    )
-
-    share_dependencies(hub_release, pool)
-
-    assert hub_official.stat().st_ino == official.stat().st_ino
-    assert stat.S_IMODE(hub_official.stat().st_mode) == 0o444
-    assert (
-        stale_legacy.stat().st_ino,
-        stat.S_IMODE(stale_legacy.stat().st_mode),
-        stale_legacy.stat().st_nlink,
-    ) == stale_before
-    assert (
-        hub_backup.stat().st_ino,
-        stat.S_IMODE(hub_backup.stat().st_mode),
-        hub_backup.stat().st_nlink,
-    ) == hub_backup_before

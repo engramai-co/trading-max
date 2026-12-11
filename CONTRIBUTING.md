@@ -21,13 +21,11 @@ Requirements: Python 3.12, `uv`, Node.js 22 LTS (22.19 or newer) and Git.
 git clone https://github.com/engramai-co/trading-max.git
 cd trading-max
 uv sync --all-packages --group dev --frozen
-npm run oauth:install
 npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
 uv run pytest hub/api/tests hub/backend/tests
 npm --prefix apps/web run build
 ```
 
-`npm run oauth:install` installs the ChatGPT device-code login helper (`hub/backend/src/trading_max/synthesis/_pi`). Model inference runs in Python via Pydantic AI. `npm run test:llm` tests the login helper.
 
 Use a separate synthetic state root for manual development; never point tests or dev commands at production state.
 
@@ -90,8 +88,6 @@ gh workflow run release.yml --ref vX.Y.Z -f tag=vX.Y.Z
 
 ```bash
 uv sync --all-packages --group dev --frozen
-npm run oauth:install
-npm run test:llm
 uv run ruff check hub/backend hub/api tools deploy/macos/*.py deploy/local/install-macos-service.py
 uv run ruff format --check hub/backend hub/api tools deploy/macos/*.py deploy/local/install-macos-service.py
 uv run pytest hub/api/tests hub/backend/tests

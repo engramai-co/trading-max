@@ -608,14 +608,11 @@ def test_deployment_build_uses_ignore_scripts_and_skips_unlisted_rebuilds(
 
     npm_calls = [args for args, _ in calls if args[0] == "npm"]
     assert npm_calls == [
-        ("npm", "run", "oauth:install"),
         ("npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"),
         ("npm", "run", "build"),
     ]
     assert "npm ci --ignore-scripts" in caplog.text
     assert "npm rebuild allowlist is empty" in caplog.text
-    root_package = json.loads((SCRIPT.parents[2] / "package.json").read_text())
-    assert "--ignore-scripts" in root_package["scripts"]["oauth:install"]
     assert host.sqlite_runtime["version"] == "3.53.1"
     assert host.sqlite_runtime["allowed"] is True
 

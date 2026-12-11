@@ -174,3 +174,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0130](0130-maxai-intent-tool-surface.md) | Use one intent tool surface for MaxAI | Accepted |
 | [ADR-0131](0131-maxai-sdk-thread-dispatch.md) | Dispatch synchronous MaxAI tools through Pydantic AI | Accepted |
 | [ADR-0132](0132-maxai-macro-calendar-scope.md) | Default scope for macro-only MaxAI calendars | Accepted |
+| [ADR-0133](0133-python-device-login.md) | Use Pydantic AI for ChatGPT device login | Accepted |

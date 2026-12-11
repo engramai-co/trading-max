@@ -1,28 +1,33 @@
-"""Device login sessions and native credential persistence around Pi OAuth."""
+"""Device login sessions and native credential persistence for Codex OAuth."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
 import os
 import secrets
 import sqlite3
-import subprocess
 import threading
 import time
 from collections.abc import Callable
-from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, suppress
+from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import anyio
-from pydantic_ai.providers.openai_codex import OpenAICodexCredentials, OpenAICodexCredentialSource
+import httpx2
+from pydantic_ai.exceptions import UserError
+from pydantic_ai.providers.openai_codex import (
+    OpenAICodexCredentials,
+    OpenAICodexCredentialSource,
+    OpenAICodexDeviceOAuthFlow,
+)
 from trading_max.llm import ProviderError
-from trading_max.llm.device_login import PI_ROOT, bridge_environment, node_executable
-from trading_max.llm.model import TimedCodexCredentials
+from trading_max.llm.model import TimedCodexCredentials, _base_transport, codex_access_account_id
 from trading_max.synthesis.providers.model import ModelProvider
 
 from .credentials import CredentialStore, CredentialStoreError, secret_fingerprint
@@ -34,6 +39,9 @@ PROVIDER = "openai-codex"
 REFERENCE = "openai-codex:default"
 ALTERNATE_REFERENCE = "openai-codex:alternate"
 LOGGER = logging.getLogger(__name__)
+_DEVICE_LOGIN_SECONDS = 15 * 60
+_DEVICE_VERIFICATION_URI = "https://auth.openai.com/codex/device"
+_CODEX_GRANT_URL = "https://auth.openai.com/oauth/token"
 
 
 def _credential(value: object) -> dict:
@@ -296,16 +304,40 @@ class OAuthCredentialVault:
             self._clear_unselected(None, None)
 
 
+class _DeviceLoginTransport(httpx2.AsyncBaseTransport):
+    def __init__(self):
+        self._transport = _base_transport()
+        self.expires_ms: int | None = None
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        response = await self._transport.handle_async_request(request)
+        if request.url != _CODEX_GRANT_URL or response.status_code != 200:
+            return response
+        try:
+            data = json.loads(await response.aread())
+            ttl = data["expires_in"]
+            account_id = codex_access_account_id(data["access_token"])
+            if not isinstance(ttl, (int, float)) or not math.isfinite(ttl) or not account_id:
+                raise ValueError("invalid token metadata")
+            self.expires_ms = int(time.time() * 1000 + ttl * 1000)
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+            raise ProviderError(provider=PROVIDER, code="provider_auth_failed") from None
+        return httpx2.Response(200, json={**data, "account_id": account_id})
+
+    async def aclose(self) -> None:
+        await self._transport.aclose()
+
+
 @dataclass
 class _OAuthWorker:
     thread: threading.Thread
     stop: threading.Event
-    process: subprocess.Popen | None = None
+    cancel_login: Callable[[], None] | None = None
 
-    def stopped(self) -> bool:
-        return not self.thread.is_alive() and (
-            self.process is None or self.process.poll() is not None
-        )
+    def cancel(self) -> None:
+        self.stop.set()
+        if self.cancel_login is not None:
+            self.cancel_login()
 
 
 class OAuthLoginManager:
@@ -331,18 +363,24 @@ class OAuthLoginManager:
                 if self._stopping.is_set():
                     raise RuntimeError("OAuth login is shutting down")
                 self._workers = {
-                    key: worker for key, worker in self._workers.items() if not worker.stopped()
+                    key: worker for key, worker in self._workers.items() if worker.thread.is_alive()
                 }
                 self._session = OAuthLoginStatus(
                     session_id=secrets.token_urlsafe(24),
                     state="starting",
-                    expires_at=datetime.now(UTC) + timedelta(minutes=15),
+                    expires_at=datetime.now(UTC) + timedelta(seconds=_DEVICE_LOGIN_SECONDS),
                 )
                 session_id = self._session.session_id
                 stop = threading.Event()
                 thread = threading.Thread(
                     target=self._run,
-                    args=(session_id, model, use_as_default, stop),
+                    args=(
+                        session_id,
+                        model,
+                        use_as_default,
+                        stop,
+                        time.monotonic() + _DEVICE_LOGIN_SECONDS,
+                    ),
                     name="trading-max-oauth",
                     daemon=True,
                 )
@@ -390,12 +428,8 @@ class OAuthLoginManager:
             self._finish(session_id, "cancelled")
             with self._workers_lock:
                 worker = self._workers.get(session_id)
-                if worker is None:
-                    return
-                worker.stop.set()
-                process = worker.process
-            if process and process.poll() is None:
-                process.terminate()
+                if worker is not None:
+                    worker.cancel()
 
     def disconnect(self):
         with self._lock:
@@ -424,17 +458,8 @@ class OAuthLoginManager:
             if self._stopping.is_set():
                 return
             self._stopping.set()
-            workers = list(self._workers.values())
-            for worker in workers:
-                worker.stop.set()
-        for worker in workers:
-            process = worker.process
-            if process and process.poll() is None:
-                with suppress(OSError):
-                    process.terminate()
-
-    def _remaining(self, limit: float = math.inf) -> float:
-        return max(0.0, min(limit, self._shutdown_deadline - time.monotonic()))
+            for worker in self._workers.values():
+                worker.cancel()
 
     def close(self, *, deadline: float) -> bool:
         self.request_stop(deadline=deadline)
@@ -447,98 +472,82 @@ class OAuthLoginManager:
         with self._workers_lock:
             workers = list(self._workers.values())
 
-        terminate_until = min(time.monotonic() + 2, self._shutdown_deadline - 0.05)
         for worker in workers:
-            process = worker.process
-            if process and process.poll() is None:
-                with suppress(subprocess.TimeoutExpired):
-                    process.wait(timeout=max(0.0, terminate_until - time.monotonic()))
-        for worker in workers:
-            process = worker.process
-            if process and process.poll() is None:
-                with suppress(OSError):
-                    process.kill()
-        for worker in workers:
-            process = worker.process
-            if process and process.poll() is None:
-                with suppress(subprocess.TimeoutExpired):
-                    process.wait(timeout=self._remaining())
-            worker.thread.join(timeout=self._remaining())
-        if all(worker.stopped() for worker in workers):
+            worker.thread.join(timeout=max(0.0, self._shutdown_deadline - time.monotonic()))
+        if all(not worker.thread.is_alive() for worker in workers):
             return True
         LOGGER.warning("OAuth login cleanup exceeded the shutdown deadline")
         return False
 
-    def _run(self, session_id: str, model: str, default: bool, stop: threading.Event):
-        process = None
-        watchdog = None
+    async def _login(self, session_id: str, stop: threading.Event, deadline: float) -> dict:
+        loop = asyncio.get_running_loop()
+        task = asyncio.current_task()
+        with self._workers_lock:
+            if stop.is_set():
+                raise InterruptedError("OAuth login cancelled")
+            self._workers[session_id].cancel_login = lambda: loop.call_soon_threadsafe(task.cancel)
         try:
-            if stop.is_set():
-                return
-            process = subprocess.Popen(  # noqa: S603
-                [node_executable(), str(PI_ROOT / "index.mjs")],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                env=bridge_environment(),
-            )
-            with self._workers_lock:
-                self._workers[session_id].process = process
-            if stop.is_set():
-                process.kill()
-                return
-            watchdog = threading.Timer(
-                905, lambda: process.kill() if process.poll() is None else None
-            )
-            watchdog.daemon = True
-            watchdog.start()
-            with self._lock:
-                if stop.is_set() or self.status(session_id).state != "starting":
-                    return
-            process.stdin.write(json.dumps({"provider": PROVIDER, "operation": "login"}))
-            process.stdin.close()
-            for line in process.stdout:
-                event = json.loads(line)
+            transport = _DeviceLoginTransport()
+            async with (
+                asyncio.timeout(max(0.0, deadline - time.monotonic())),
+                httpx2.AsyncClient(
+                    transport=transport,
+                    timeout=httpx2.Timeout(30, connect=5),
+                    follow_redirects=False,
+                    trust_env=False,
+                ) as client,
+            ):
+                flow = OpenAICodexDeviceOAuthFlow(http_client=client)
+                challenge = await flow.start()
+                if challenge.verification_uri != _DEVICE_VERIFICATION_URI:
+                    raise ValueError("invalid verification URL")
+                if not 1 <= len(challenge.user_code) <= 64:
+                    raise ValueError("invalid device code")
                 with self._lock:
-                    if stop.is_set() or self.status(session_id).state not in {
-                        "starting",
-                        "pending",
-                    }:
-                        return
-                    if event.get("type") == "device_code":
-                        if event.get("verificationUri") != "https://auth.openai.com/codex/device":
-                            raise ValueError("invalid verification URL")
-                        code = event.get("userCode")
-                        if not isinstance(code, str) or not 1 <= len(code) <= 64:
-                            raise ValueError("invalid device code")
-                        self._session = self._session.model_copy(
-                            update={
-                                "state": "pending",
-                                "user_code": code,
-                                "verification_url": event["verificationUri"],
-                            }
-                        )
-                        continue
-                    if "credential" not in event:
-                        expired = event.get("error") == "oauth_expired"
-                        self._finish(
-                            session_id,
-                            "expired" if expired else "error",
-                            "oauth_expired" if expired else "oauth_login_failed",
-                        )
-                        return
-                self.vault.save(
-                    event["credential"],
-                    self.preferences,
-                    model,
-                    default,
-                    stop=stop,
-                    publish=self._publish(session_id, stop),
-                )
-                return
-            raise RuntimeError("OAuth child exited")
-        except Exception as exc:
+                    if stop.is_set():
+                        raise InterruptedError("OAuth login cancelled")
+                    current = self.status(session_id)
+                    self._session = current.model_copy(
+                        update={
+                            "state": "pending",
+                            "user_code": challenge.user_code,
+                            "verification_url": challenge.verification_uri,
+                            "expires_at": min(
+                                current.expires_at, challenge.expires_at or current.expires_at
+                            ),
+                        }
+                    )
+                try:
+                    credentials = await flow.wait_for_authorization()
+                except UserError as exc:
+                    if str(exc).startswith("The OpenAI Codex device code expired"):
+                        raise TimeoutError from None
+                    raise
+            return {
+                "type": "oauth",
+                "access": credentials.access_token,
+                "refresh": credentials.refresh_token,
+                "expires": transport.expires_ms,
+                "accountId": credentials.account_id,
+            }
+        finally:
+            with self._workers_lock:
+                self._workers[session_id].cancel_login = None
+
+    def _run(
+        self, session_id: str, model: str, default: bool, stop: threading.Event, deadline: float
+    ):
+        try:
+            credential = asyncio.run(self._login(session_id, stop, deadline))
+            self.vault.save(
+                credential,
+                self.preferences,
+                model,
+                default,
+                stop=stop,
+                publish=self._publish(session_id, stop),
+            )
+        except (Exception, asyncio.CancelledError) as exc:
             with self._lock:
                 if (
                     self._session
@@ -547,6 +556,8 @@ class OAuthLoginManager:
                 ):
                     if stop.is_set():
                         self._finish(session_id, "cancelled")
+                    elif isinstance(exc, TimeoutError):
+                        self._finish(session_id, "expired", "oauth_expired")
                     else:
                         self._finish(
                             session_id,
@@ -555,19 +566,3 @@ class OAuthLoginManager:
                             if isinstance(exc, CredentialStoreError)
                             else "oauth_login_failed",
                         )
-        finally:
-            if watchdog:
-                watchdog.cancel()
-            if process:
-                if process.poll() is None:
-                    process.terminate()
-                try:
-                    process.wait(timeout=self._remaining(2))
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    with suppress(subprocess.TimeoutExpired):
-                        process.wait(timeout=self._remaining(2))
-                if process.stdout:
-                    process.stdout.close()
-                if process.stdin and not process.stdin.closed:
-                    process.stdin.close()

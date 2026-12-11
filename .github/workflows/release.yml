@@ -112,11 +112,6 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
 
-      - name: Install and test ChatGPT device login
-        run: |
-          npm run oauth:install
-          npm run test:llm
-
       - name: Install deployment test shell
         continue-on-error: true
         run: |

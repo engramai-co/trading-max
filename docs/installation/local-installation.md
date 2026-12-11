@@ -6,7 +6,7 @@ Run Trading Max locally from source and open it in a browser or as an installed 
 
 - macOS (primary supported single-user platform; Linux desktop requires a working Secret Service keyring)
 - Git, Python 3.12 (`>=3.12,<3.13`), [uv](https://docs.astral.sh/uv/)
-- Node.js 22 LTS (`22.19` or newer — enforced by `trading-max onboard` and `hub/backend/src/trading_max/synthesis/_pi`; the login-service installer only requires 22.x; `apps/web/package.json` alone accepts `^22.12.0 || ^24.0.0 || >=26.0.0`)
+- Node.js 22 LTS (`22.19` or newer — enforced by `trading-max onboard`; the login-service installer only requires 22.x; `apps/web/package.json` alone accepts `^22.12.0 || ^24.0.0 || >=26.0.0`)
 
 ## Install
 
@@ -60,7 +60,7 @@ Open **Settings** (`/settings`) — never paste API keys into chat, flags, files
   - **Trading 212:** enter read-only API credentials for Invest and/or Stocks ISA, run **Test connection** and save. *(Note: the connection test does not run the strict balance reconciliation check, so it can pass even if the first sync reports a balance mismatch.)*
   - **Market data (optional Alpaca):** enter Paper/live market-data API Key ID and Secret for US IEX/SIP quotes and SIP/BOATS intraday reconstruction, then **Save and enable** ([details](../guides/data-and-metrics.md#optional-alpaca-market-data)).
   - **Index data (optional EODHD):** add an EODHD key for native daily history on TOPIX, Hang Seng TECH, CSI 300 and KOSPI 200 (20 calls/UTC day limit).
-- **Model connections (optional):** connect OpenAI (via ChatGPT device-code sign-in or API key), Anthropic or Google (or, for MaxAI only, hosted OpenRouter or local loopback Ollama / LM Studio with optional API key). All live inference runs in Python via **Pydantic AI**; `@earendil-works/pi-ai` handles only ChatGPT device login. DeepSeek and OpenCode are retained for legacy compatibility only.
+- **Model connections (optional):** connect OpenAI (via ChatGPT device-code sign-in or API key), Anthropic or Google (or, for MaxAI only, hosted OpenRouter or local loopback Ollama / LM Studio with optional API key). ChatGPT device login and live inference run in Python via **Pydantic AI**. DeepSeek and OpenCode are retained for legacy compatibility only.
 - **MaxAI (optional):** hidden until you turn on **Show MaxAI in the interface**; configure quick/complex model tiers, privacy toggles and assistant consent.
 - **Update schedule:** enable live/intraday anchors (default 600 s, 210-day retention), performance (1800 s) or research & daily reconciliation as desired.
 
@@ -86,7 +86,7 @@ Open **Settings** (`/settings`) — never paste API keys into chat, flags, files
 
 ## Upgrades, rollback and uninstall
 
-Use `deploy/local/upgrade.sh <vMAJOR.MINOR.PATCH>` (`v1.97.19+`) for tag-verified, locked in-place upgrades with online and quiescent backups under `~/Backups/Trading Max` (or `TRADING_MAX_BACKUP_ROOT`), automatic rollback on compatible failures, `--recover` and `--restore-backup`. Standalone scheduled backups were removed in `v1.97.16`. See [deploy/local/README.md](../../deploy/local/README.md) for the full procedure and uninstall steps (always pass `--state-root` for custom roots).
+When moving from Pi login to native Python login, use the [target tag script](../../deploy/local/README.md) for that upgrade. Otherwise use `deploy/local/upgrade.sh <vMAJOR.MINOR.PATCH>` (`v1.97.19+`) for tag-verified, locked in-place upgrades with online and quiescent backups under `~/Backups/Trading Max` (or `TRADING_MAX_BACKUP_ROOT`), automatic rollback on compatible failures, `--recover` and `--restore-backup`. Standalone scheduled backups were removed in `v1.97.16`. See [deploy/local/README.md](../../deploy/local/README.md) for the full procedure and uninstall steps (always pass `--state-root` for custom roots).
 
 ## Removing a former Tauri desktop App
 

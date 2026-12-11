@@ -43,8 +43,7 @@ artifacts = [
 "migrations" = "trading_max/migrations"
 
 [tool.hatch.build]
-# Keep the device-login scripts and lock; dependent Node packages are installed separately.
-exclude = ["**/node_modules/**", "**/_pi/test/**", "**/_pi/complete.mjs"]
+exclude = ["**/node_modules/**"]
 
 [tool.hatch.build.targets.sdist]
 artifacts = [

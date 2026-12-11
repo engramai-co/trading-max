@@ -785,6 +785,15 @@ def _copy_legacy_checkout_sources(checkout: Path) -> None:
         dest = checkout / dest_rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / src_rel, dest)
+    helper = checkout / "backend/src/trading_max/synthesis/_pi"
+    helper.mkdir(parents=True, exist_ok=True)
+    (helper / "package.json").write_text('{"name":"synthetic-login","private":true}\n')
+    package = checkout / "package.json"
+    metadata = json.loads(package.read_text())
+    metadata["scripts"]["oauth:install"] = (
+        "npm --prefix backend/src/trading_max/synthesis/_pi ci --ignore-scripts --no-audit --no-fund"
+    )
+    package.write_text(json.dumps(metadata))
 
 
 def _create_synthetic_checkout(tmp_path: Path, *, dir_name: str = "checkout with spaces") -> Path:
@@ -1141,6 +1150,33 @@ def upgrade_env(tmp_path: Path, research_root: Path, monkeypatch: pytest.MonkeyP
         }
     finally:
         _cleanup_mock_services(home, state_root)
+
+
+def test_upgrade_to_native_login_skips_legacy_install(upgrade_env: dict) -> None:
+    checkout = upgrade_env["checkout"]
+    previous = _git("rev-parse", "HEAD", cwd=checkout).strip()
+    _git("checkout", "--detach", "v1.97.17", cwd=checkout)
+    _git("rm", "-r", "backend/src/trading_max/synthesis/_pi", cwd=checkout)
+    shutil.copy2(ROOT / "package.json", checkout / "package.json")
+    for version in ("1.97.59", "1.97.60"):
+        (checkout / "VERSION").write_text(version + "\n")
+        _set_package_version(checkout, version)
+        _git("commit", "-am", "native device login " + version, cwd=checkout)
+        _git("tag", "-a", "v" + version, "-m", version, cwd=checkout)
+    _git("checkout", "--detach", previous, cwd=checkout)
+    log = checkout.parent / "shim-calls.log"
+    log.write_text("")
+    for tag in ("v1.97.59", "v1.97.60"):
+        result = subprocess.run(
+            ["/bin/bash", "deploy/local/upgrade.sh", "--trust-local-tag", tag],
+            cwd=checkout,
+            env=upgrade_env["env"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert result.returncode == 0, result.stderr + result.stdout
+        assert "oauth:install" not in log.read_text()
 
 
 def test_upgrade_refuses_dirty_checkout_and_invalid_or_missing_tags(upgrade_env: dict) -> None:

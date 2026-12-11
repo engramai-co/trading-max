@@ -160,9 +160,6 @@ jobs:
           node-version: 22
           package-manager-cache: false
 
-      - name: Install ChatGPT device login dependencies for SBOM
-        run: npm run oauth:install
-
       - name: Build web release surface
         working-directory: apps/web
         run: |

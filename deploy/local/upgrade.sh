@@ -1128,7 +1128,8 @@ if tm_init.is_symlink() or not tm_init.is_file():
 
 build_id_path = app_root / "apps/web/.next/BUILD_ID"
 server_js_path = app_root / "apps/web/.next/standalone/server.js"
-pi_marker_path = app_root / backend_rel / "src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json"
+legacy_helper = app_root / backend_rel / "src/trading_max/synthesis/_pi"
+pi_marker_path = legacy_helper / "node_modules/@earendil-works/pi-ai/package.json"
 venv_python = app_root / ".venv/bin/python"
 
 if build_id_path.is_symlink() or not build_id_path.is_file():
@@ -1138,7 +1139,7 @@ if not build_id_val:
     raise SystemExit(1)
 if server_js_path.is_symlink() or not server_js_path.is_file():
     raise SystemExit(1)
-if pi_marker_path.is_symlink() or not pi_marker_path.is_file():
+if (legacy_helper / "package.json").is_file() and (pi_marker_path.is_symlink() or not pi_marker_path.is_file()):
     raise SystemExit(1)
 if not venv_python.exists() or not os.access(venv_python, os.X_OK):
     raise SystemExit(1)
@@ -5680,7 +5681,9 @@ PY
 is_previous_install_runnable() {
   local backend_rel
   backend_rel="$(checkout_backend_rel)"
-  [[ -f "$APP_ROOT/apps/web/.next/BUILD_ID" && -f "$APP_ROOT/apps/web/.next/standalone/server.js" && -f "$APP_ROOT/${backend_rel}/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json" && -x "$APP_ROOT/.venv/bin/python" ]]
+  local legacy_helper="$APP_ROOT/${backend_rel}/src/trading_max/synthesis/_pi"
+  [[ -f "$APP_ROOT/apps/web/.next/BUILD_ID" && -f "$APP_ROOT/apps/web/.next/standalone/server.js" && -x "$APP_ROOT/.venv/bin/python" ]] &&
+    [[ ! -f "$legacy_helper/package.json" || -f "$legacy_helper/node_modules/@earendil-works/pi-ai/package.json" ]]
 }
 
 save_previous_runtime() {
@@ -5736,19 +5739,21 @@ if not (app_root / backend_rel / "src/trading_max/__init__.py").is_file():
     raise SystemExit(f"missing backend source tree for {backend_rel}")
 pi_nm_rel = f"{backend_rel}/src/trading_max/synthesis/_pi/node_modules"
 pi_marker_rel = f"{pi_nm_rel}/@earendil-works/pi-ai/package.json"
+legacy_helper = (app_root / pi_nm_rel).parent.joinpath("package.json").is_file()
 
 ITEMS = [
     ("apps/web/.next", "dir"),
     ("apps/web/node_modules", "dir"),
-    (pi_nm_rel, "dir"),
     (".venv", "dir"),
     (".build-info.json", "file"),
 ]
+if legacy_helper:
+    ITEMS.append((pi_nm_rel, "dir"))
 
 was_runnable = (
     (app_root / "apps/web/.next/BUILD_ID").is_file()
     and (app_root / "apps/web/.next/standalone/server.js").is_file()
-    and (app_root / pi_marker_rel).is_file()
+    and (not legacy_helper or (app_root / pi_marker_rel).is_file())
     and (app_root / ".venv/bin/python").exists()
 )
 
@@ -5782,7 +5787,7 @@ if saved_bid_file.is_file() and not saved_bid_file.is_symlink():
 complete = (
     bool(saved_web_build_id)
     and (dst_root / "apps/web/.next/standalone/server.js").is_file()
-    and (dst_root / pi_marker_rel).is_file()
+    and (not legacy_helper or (dst_root / pi_marker_rel).is_file())
     and (dst_root / ".venv/bin/python").exists()
     and os.access(dst_root / ".venv/bin/python", os.X_OK)
 )
@@ -5904,11 +5909,12 @@ if manifest_prev_commit and manifest_prev_commit != head_commit:
 
 pi_nm_rel = f"{backend_rel}/src/trading_max/synthesis/_pi/node_modules"
 pi_marker_rel = f"{pi_nm_rel}/@earendil-works/pi-ai/package.json"
+legacy_helper = (app_root / pi_nm_rel).parent.joinpath("package.json").is_file()
 
 saved_map = manifest.get("saved")
 if not isinstance(saved_map, dict) or not saved_map:
     raise SystemExit(1)
-for required_rel in ("apps/web/.next", pi_nm_rel, ".venv"):
+for required_rel in ("apps/web/.next", ".venv") + ((pi_nm_rel,) if legacy_helper else ()):
     if not saved_map.get(required_rel):
         raise SystemExit(1)
 
@@ -5930,7 +5936,7 @@ if manifest_web_bid and manifest_web_bid != saved_bid_val:
     raise SystemExit(1)
 if not (src_root / "apps/web/.next/standalone/server.js").is_file():
     raise SystemExit(1)
-if not (src_root / pi_marker_rel).is_file():
+if legacy_helper and not (src_root / pi_marker_rel).is_file():
     raise SystemExit(1)
 if not (src_root / ".venv/bin/python").exists() or not os.access(src_root / ".venv/bin/python", os.X_OK):
     raise SystemExit(1)
@@ -6384,23 +6390,24 @@ build_current_checkout() {
   log "Rebuilding Python and web artifacts"
   rm -rf "$APP_ROOT/apps/web/.next" || return $?
   NEXT_TELEMETRY_DISABLED=1 run_supervised "uv-sync" "$APP_ROOT" uv sync --all-packages --frozen || return $?
-  if [[ "$is_target_build" == "1" && -n "$TARGET_BACKEND_REL" && "$TARGET_BACKEND_REL" != "$PREVIOUS_BACKEND_REL" ]]; then
-    if [[ "$TARGET_PI_NM_PREEXISTED" == "0" ]]; then
-      TARGET_PI_NM_CREATED=1
-      write_journal "building" "" || return $?
-    else
-      stash_preexisting_target_pi_nm || return $?
+  local backend_rel
+  backend_rel="$(checkout_backend_rel)"
+  local helper_rel="${backend_rel}/src/trading_max/synthesis/_pi"
+  if git -C "$APP_ROOT" cat-file -e "HEAD:$helper_rel/package.json" 2>/dev/null; then
+    if [[ "$is_target_build" == "1" && -n "$TARGET_BACKEND_REL" && "$TARGET_BACKEND_REL" != "$PREVIOUS_BACKEND_REL" ]]; then
+      if [[ "$TARGET_PI_NM_PREEXISTED" == "0" ]]; then
+        TARGET_PI_NM_CREATED=1
+        write_journal "building" "" || return $?
+      else
+        stash_preexisting_target_pi_nm || return $?
+      fi
     fi
+    NEXT_TELEMETRY_DISABLED=1 run_supervised "oauth-install" "$APP_ROOT" npm run oauth:install || return $?
+    [[ -f "$APP_ROOT/$helper_rel/node_modules/@earendil-works/pi-ai/package.json" ]] || return 1
   fi
-  NEXT_TELEMETRY_DISABLED=1 run_supervised "oauth-install" "$APP_ROOT" npm run oauth:install || return $?
   NEXT_TELEMETRY_DISABLED=1 run_supervised "web-ci" "$APP_ROOT" npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund || return $?
   NEXT_TELEMETRY_DISABLED=1 run_supervised "web-build" "$APP_ROOT" npm --prefix apps/web run build || return $?
   if [[ ! -f "$APP_ROOT/apps/web/.next/BUILD_ID" || ! -f "$APP_ROOT/apps/web/.next/standalone/server.js" ]]; then
-    return 1
-  fi
-  local backend_rel
-  backend_rel="$(checkout_backend_rel)"
-  if [[ ! -f "$APP_ROOT/${backend_rel}/src/trading_max/synthesis/_pi/node_modules/@earendil-works/pi-ai/package.json" ]]; then
     return 1
   fi
   if [[ -n "$cleanup_backend_rel" && "$cleanup_backend_rel" != "$backend_rel" ]]; then
@@ -7093,7 +7100,7 @@ print_separated_recovery_guidance() {
   if [[ -n "$SAVED_RUNTIME_DIR" && -d "$SAVED_RUNTIME_DIR" ]]; then
     warn "  [Dependencies] saved previous runtime retained at: $SAVED_RUNTIME_DIR"
   else
-    warn "  [Dependencies] rebuild with: uv sync --all-packages --frozen && npm run oauth:install && npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund && npm --prefix apps/web run build"
+    warn "  [Dependencies] rebuild with: uv sync --all-packages --frozen && npm run --if-present oauth:install && npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund && npm --prefix apps/web run build"
   fi
   if target_pi_nm_stash_pending && [[ -n "$TARGET_PI_NM_STASH_DIR" && -d "$TARGET_PI_NM_STASH_DIR" ]]; then
     warn "                 saved preexisting target helper retained at: $TARGET_PI_NM_STASH_DIR"

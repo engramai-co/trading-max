@@ -29,7 +29,7 @@ Pre-`1.97.16` sealed packs under `artifacts/object-packs/` stay readable; no pac
 
 ## Shared installed dependencies
 
-`deploy/macos/release-manager.py` hard-links identical read-only files (`0444`/`0555`, including `<4 KiB` nonempty files) across releases into `toolchains/package-blobs` under `SERVICE/.deployment.lock`: Python `site-packages`, `_pi/node_modules`, standalone web `node_modules`/`.next/static`/`public`, and `.git/objects/pack/*.{pack,idx}`. Empty files, `.pth` files, bytecode, `__pycache__`/`.cache` and symlinks are excluded; new blobs are copied, SHA-256 verified and atomically linked (falling back to independent files on `EXDEV`/`EPERM`/`ENOTSUP`).
+`deploy/macos/release-manager.py` hard-links identical read-only files (`0444`/`0555`, including `<4 KiB` nonempty files) across releases into `toolchains/package-blobs` under `SERVICE/.deployment.lock`: Python `site-packages`, standalone web `node_modules`/`.next/static`/`public`, and `.git/objects/pack/*.{pack,idx}`. Empty files, `.pth` files, bytecode, `__pycache__`/`.cache` and symlinks are excluded; new blobs are copied, SHA-256 verified and atomically linked (falling back to independent files on `EXDEV`/`EPERM`/`ENOTSUP`).
 
 To share an existing retained release manually (not directly executable):
 

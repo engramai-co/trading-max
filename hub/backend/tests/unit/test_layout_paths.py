@@ -507,7 +507,6 @@ def test_forbidden_layout_path_detector_catches_regressions() -> None:
         'from pathlib import Path\nMIGRATIONS = Path(__file__).resolve().parents[3] / "backend" / "migrations"\n',
         'from pathlib import Path\nROOT = Path(__file__).parents[3]\nAPI = ROOT / "services" / "api"\n',
         'from pathlib import Path\nP = Path(__file__).resolve().parents[2].joinpath("backend", "migrations")\n',
-        'def f(release):\n    return release / "backend/src/trading_max/synthesis/_pi/node_modules"\n',
         'Path(Path(__file__).parents[3], "backend", "migrations")\n',
         'os.path.join(Path(__file__).parents[3], "services", "api")\n',
         'import pathlib\npathlib.Path(root, "backend", "migrations")\n',

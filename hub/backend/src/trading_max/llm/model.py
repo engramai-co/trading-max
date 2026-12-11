@@ -87,6 +87,11 @@ class _AccessClaims:
 _ACCESS_CLAIMS = TypeAdapter(_AccessClaims)
 
 
+def codex_access_account_id(access_token: str) -> str | None:
+    claims = jwt_claims(access_token, _ACCESS_CLAIMS)
+    return claims.auth.chatgpt_account_id if claims and claims.auth else None
+
+
 @dataclass
 class TimedCodexCredentials(OpenAICodexCredentials):
     """Codex credentials with the expiry retained by Trading Max's keychain format."""
@@ -329,12 +334,10 @@ class _CodexProvider(OpenAICodexProvider):
                 expires = jwt_exp.timestamp() * 1000
             else:
                 raise ProviderError(provider=self.name, code="provider_auth_failed")
-            claims = jwt_claims(refreshed.access_token, _ACCESS_CLAIMS)
-            account_id = claims.auth.chatgpt_account_id if claims and claims.auth else None
             return TimedCodexCredentials(
                 access_token=refreshed.access_token,
                 refresh_token=refreshed.refresh_token,
-                account_id=account_id or refreshed.account_id,
+                account_id=codex_access_account_id(refreshed.access_token) or refreshed.account_id,
                 expires_ms=expires,
             )
         finally:

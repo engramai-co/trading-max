@@ -1,19 +1,22 @@
 from __future__ import annotations
 
 import asyncio
-import io
+import base64
 import json
 import sqlite3
-import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import anyio
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from pydantic_ai.providers import openai_codex
 from trading_max.llm import ProviderError
 from trading_max.llm import model as transport
 from trading_max.synthesis.providers.model import user_message
@@ -25,7 +28,7 @@ from trading_max_api.config import Settings
 from trading_max_api.credentials import CredentialStoreError, InMemoryCredentialStore
 from trading_max_api.llm_routing import provider_spec
 from trading_max_api.models import AssistantPreferencesUpdate
-from trading_max_api.oauth import REFERENCE, OAuthCredentialVault, OAuthLoginManager
+from trading_max_api.oauth import REFERENCE, OAuthCredentialVault
 from trading_max_api.provider_runtime import make_provider_factory
 from trading_max_api.settings import SettingsRepository
 
@@ -40,35 +43,51 @@ def credential(refresh="synthetic-refresh"):
     }
 
 
-class LoginProcess:
-    """Synthetic pipe producer: no network, account, or native credential writes."""
-
-    def __init__(self, events):
-        self.stdin = io.StringIO()
-        self.stdout = io.StringIO("".join(json.dumps(event) + "\n" for event in events))
-        self.code = None
-
-    def poll(self):
-        return self.code
-
-    def terminate(self):
-        self.code = -15
-
-    def kill(self):
-        self.code = -9
-
-    def wait(self, timeout=None):
-        self.code = self.code or 0
-        return self.code
+_CODE_PATH = "/api/accounts/deviceauth/usercode"
+_POLL_PATH = "/api/accounts/deviceauth/token"
+_TOKEN_PATH = "/oauth/token"
+_CODE_RESPONSE = {"device_auth_id": "device-fixture", "user_code": "TEST-1234", "interval": 1}
+_APPROVED = {"authorization_code": "fixture-code", "code_verifier": "fixture-verifier"}
 
 
-def fake_child(monkeypatch, events):
-    def popen(args, **kwargs):
-        assert len(args) == 2 and args[1].endswith("/index.mjs")
-        assert "OPENAI_API_KEY" not in kwargs["env"]
-        return LoginProcess(events)
+def login_credential(refresh="synthetic-refresh"):
+    claims = {"https://api.openai.com/auth": {"chatgpt_account_id": "synthetic-account"}}
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return {**credential(refresh), "access": f"e30.{payload}.fixture", "expires": 3_601_000}
 
-    monkeypatch.setattr("trading_max_api.oauth.subprocess.Popen", popen)
+
+def token_response(value):
+    return httpx2.Response(
+        200,
+        json={
+            "access_token": value["access"],
+            "refresh_token": value["refresh"],
+            "expires_in": 3600,
+        },
+    )
+
+
+def mock_oauth(monkeypatch, handler):
+    async def next_poll(_interval):
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(oauth, "_base_transport", lambda: httpx2.MockTransport(handler))
+    monkeypatch.setattr(
+        openai_codex, "anyio", SimpleNamespace(sleep=next_poll, fail_after=anyio.fail_after)
+    )
+    monkeypatch.setattr(oauth, "time", SimpleNamespace(time=lambda: 1, monotonic=time.monotonic))
+
+
+def successful_login(monkeypatch, value=None):
+    def handle(request):
+        responses = {
+            _CODE_PATH: httpx2.Response(200, json=_CODE_RESPONSE),
+            _POLL_PATH: httpx2.Response(200, json=_APPROVED),
+            _TOKEN_PATH: token_response(value or login_credential()),
+        }
+        return responses[request.url.path]
+
+    mock_oauth(monkeypatch, handle)
 
 
 def await_status(client, session_id, headers):
@@ -81,7 +100,37 @@ def await_status(client, session_id, headers):
 
 
 def test_oauth_login_saves_native_secret_and_default_without_exposing_tokens(tmp_path, monkeypatch):
-    fake_child(monkeypatch, [{"credential": credential()}])
+    release = threading.Event()
+    polling = threading.Event()
+    calls = []
+    challenge_expiry = (datetime.now(UTC) + timedelta(minutes=2)).replace(microsecond=0)
+    expected = login_credential()
+
+    async def handle(request):
+        assert request.method == "POST"
+        assert request.url.host == "auth.openai.com"
+        assert request.extensions["timeout"] == {"connect": 5, "read": 30, "write": 30, "pool": 30}
+        path = request.url.path
+        calls.append(path)
+        if path == _CODE_PATH:
+            return httpx2.Response(
+                200, json={**_CODE_RESPONSE, "expires_at": challenge_expiry.isoformat()}
+            )
+        if path == _POLL_PATH:
+            assert json.loads(request.content) == {
+                "device_auth_id": "device-fixture",
+                "user_code": "TEST-1234",
+            }
+            if not polling.is_set():
+                polling.set()
+                await anyio.to_thread.run_sync(release.wait, 2)
+                return httpx2.Response(403)
+            return httpx2.Response(200, json=_APPROVED)
+        assert path == _TOKEN_PATH
+        assert b"grant_type=authorization_code" in request.content
+        return token_response(expected)
+
+    mock_oauth(monkeypatch, handle)
     credentials = InMemoryCredentialStore()
     settings = Settings(data_root=tmp_path, api_token="fixture-token", llm_provider="openai")
     headers = {"Authorization": "Bearer fixture-token"}
@@ -94,6 +143,19 @@ def test_oauth_login_saves_native_secret_and_default_without_exposing_tokens(tmp
         assert started.status_code == 200
         session = started.json()["sessionId"]
         assert client.get(f"/v1/settings/llm/oauth/openai/{session}").status_code == 401
+        try:
+            assert polling.wait(timeout=2)
+            pending = client.get(f"/v1/settings/llm/oauth/openai/{session}", headers=headers).json()
+            assert pending["state"] == "pending"
+            assert pending["userCode"] == "TEST-1234"
+            assert pending["verificationUrl"] == "https://auth.openai.com/codex/device"
+            assert datetime.fromisoformat(pending["expiresAt"]) == challenge_expiry
+            assert all(
+                expected[key] not in json.dumps(pending)
+                for key in ("access", "refresh", "accountId")
+            )
+        finally:
+            release.set()
         completed = await_status(client, session, headers)
         assert completed.json()["state"] == "connected"
         assert completed.headers["cache-control"] == "private, no-store"
@@ -101,9 +163,10 @@ def test_oauth_login_saves_native_secret_and_default_without_exposing_tokens(tmp
         preferences = client.app.state.settings_repository
         reference = preferences.selected_credential_reference("openai-codex")
         assert reference == REFERENCE
-        assert json.loads(credentials.get(reference)) == credential()
+        assert json.loads(credentials.get(reference)) == expected
+        assert calls == [_CODE_PATH, _POLL_PATH, _POLL_PATH, _TOKEN_PATH]
         overview = client.get("/v1/settings/integrations")
-        assert "synthetic-access" not in completed.text + overview.text
+        assert expected["access"] not in completed.text + overview.text
         assert "synthetic-refresh" not in completed.text + overview.text
         assert "synthetic-account" not in completed.text + overview.text
         assert overview.json()["llmRoutePolicy"]["defaultRoute"] == "openai-codex/gpt-6-luna"
@@ -124,7 +187,10 @@ def test_oauth_login_saves_native_secret_and_default_without_exposing_tokens(tmp
 
 
 def test_failed_login_is_safe_and_never_overwrites_existing_connection(tmp_path, monkeypatch):
-    fake_child(monkeypatch, [{"error": "private upstream failure: synthetic-secret"}])
+    mock_oauth(
+        monkeypatch,
+        lambda request: httpx2.Response(500, json={"detail": "private synthetic-secret"}),
+    )
     credentials = InMemoryCredentialStore({REFERENCE: json.dumps(credential())})
     app = create_app(Settings(data_root=tmp_path), credential_store=credentials)
     app.state.settings_repository.save_integration(
@@ -148,8 +214,8 @@ def test_failed_login_is_safe_and_never_overwrites_existing_connection(tmp_path,
 
 def test_shutdown_during_oauth_write_allows_login_after_restart(tmp_path, monkeypatch):
     old = credential("synthetic-secret-old")
-    new = credential("synthetic-secret-new")
-    fake_child(monkeypatch, [{"credential": new}])
+    new = login_credential("synthetic-secret-new")
+    successful_login(monkeypatch, new)
     credentials = InMemoryCredentialStore({REFERENCE: json.dumps(old)})
     settings = Settings(data_root=tmp_path, dashboard_prewarm_seconds=0)
     app = create_app(settings, credential_store=credentials)
@@ -231,7 +297,7 @@ def test_stalled_native_credential_write_does_not_block_settings_reads(tmp_path,
             super().put(reference, value)
             written.set()
 
-    fake_child(monkeypatch, [{"credential": credential()}])
+    successful_login(monkeypatch)
     app = create_app(Settings(data_root=tmp_path), credential_store=SlowStore())
     preferences = app.state.settings_repository
     request_stop = app.state.jobs.request_stop
@@ -249,7 +315,7 @@ def test_stalled_native_credential_write_does_not_block_settings_reads(tmp_path,
             session = started.json()["sessionId"]
             assert writing.wait(timeout=2)
             client.portal.call(preferences.get_assistant_preferences)
-            assert client.get(f"{path}/{session}").json()["state"] == "starting"
+            assert client.get(f"{path}/{session}").json()["state"] == "pending"
             assert not written.is_set()
             stopping = time.monotonic()
         assert not written.is_set()
@@ -344,7 +410,7 @@ def test_failed_cleanup_defers_replacement_without_allocating_more_credentials(
 def test_committed_login_cannot_be_cancelled_during_old_credential_cleanup(tmp_path, monkeypatch):
     deleting = threading.Event()
     release = threading.Event()
-    new = credential("synthetic-secret-new")
+    new = login_credential("synthetic-secret-new")
 
     class PausedCleanup(InMemoryCredentialStore):
         def delete(self, reference):
@@ -355,7 +421,7 @@ def test_committed_login_cannot_be_cancelled_during_old_credential_cleanup(tmp_p
 
     credentials = PausedCleanup({REFERENCE: json.dumps(credential("synthetic-secret-old"))})
     settings = Settings(data_root=tmp_path)
-    fake_child(monkeypatch, [{"credential": new}])
+    successful_login(monkeypatch, new)
     app = create_app(settings, credential_store=credentials)
     preferences = app.state.settings_repository
     preferences.save_integration(
@@ -450,7 +516,7 @@ def test_failed_or_redirected_refresh_is_never_replayed(tmp_path, monkeypatch):
 
 
 def test_keychain_failure_does_not_report_connected_or_change_default(tmp_path, monkeypatch):
-    fake_child(monkeypatch, [{"credential": credential()}])
+    successful_login(monkeypatch)
 
     class Unavailable(InMemoryCredentialStore):
         def put(self, reference, secret):
@@ -467,135 +533,139 @@ def test_keychain_failure_does_not_report_connected_or_change_default(tmp_path, 
         assert client.get("/v1/settings/llm/routes").json() == before
 
 
-def test_cancelled_login_cannot_save_late_credentials_and_can_restart(tmp_path, monkeypatch):
-    release = threading.Event()
+def test_cancelled_login_aborts_polling_and_can_restart(tmp_path, monkeypatch):
+    polling = threading.Event()
+    cancelled = threading.Event()
 
-    class Delayed(LoginProcess):
-        def __iter__(self):
-            release.wait(timeout=2)
-            yield json.dumps({"credential": credential()})
+    async def handle(request):
+        if request.url.path == _CODE_PATH:
+            return httpx2.Response(200, json=_CODE_RESPONSE)
+        assert request.url.path == _POLL_PATH
+        polling.set()
+        try:
+            await asyncio.Future()
+        finally:
+            cancelled.set()
 
-        def close(self):
-            pass
-
-    def popen(*args, **kwargs):
-        process = Delayed([])
-        process.stdout = process
-        return process
-
-    monkeypatch.setattr("trading_max_api.oauth.subprocess.Popen", popen)
+    mock_oauth(monkeypatch, handle)
     credentials = InMemoryCredentialStore()
-    preferences = SettingsRepository(tmp_path)
-    manager = OAuthLoginManager(OAuthCredentialVault(tmp_path, credentials), preferences)
-    first = manager.start("gpt-5.6-luna", True)
-    manager.cancel(first.session_id)
-    release.set()
-    manager.close(deadline=time.monotonic() + 2.5)
-    assert manager.status(first.session_id).state == "cancelled"
-    assert credentials.get(REFERENCE) is None
-    preferences.close()
+    with TestClient(
+        create_app(Settings(data_root=tmp_path), credential_store=credentials)
+    ) as client:
+        path = "/v1/settings/llm/oauth/openai"
+        session = client.post(f"{path}/start", json={}).json()["sessionId"]
+        assert polling.wait(timeout=2)
+        assert client.delete(f"{path}/{session}").status_code == 204
+        assert cancelled.wait(timeout=2)
+        cancelled_status = client.get(f"{path}/{session}").json()
+        assert cancelled_status["state"] == "cancelled"
+        assert cancelled_status["userCode"] is None
+        assert credentials.get(REFERENCE) is None
+        successful_login(monkeypatch)
+        session = client.post(f"{path}/start", json={}).json()["sessionId"]
+        assert await_status(client, session, {}).json()["state"] == "connected"
 
 
-def test_shutdown_uses_remaining_deadline_for_an_unresponsive_child(tmp_path, monkeypatch, caplog):
-    reading = threading.Event()
-    exited = threading.Event()
-    wait_timeouts = []
+@pytest.mark.parametrize("challenge_expired", [False, True], ids=["session-cap", "provider-expiry"])
+def test_device_login_expiry(tmp_path, monkeypatch, challenge_expired):
+    async def handle(request):
+        assert request.url.path == _CODE_PATH
+        if challenge_expired:
+            expiry = datetime.now(UTC) - timedelta(seconds=1)
+            return httpx2.Response(200, json={**_CODE_RESPONSE, "expires_at": expiry.isoformat()})
+        return await asyncio.Future()
 
-    class SlowChild(LoginProcess):
-        def __iter__(self):
-            reading.set()
-            exited.wait(timeout=2)
-            return iter(())
-
-        def close(self):
-            pass
-
-        def terminate(self):
-            pass
-
-        def kill(self):
-            killed.set()
-
-        def wait(self, timeout=None):
-            wait_timeouts.append(timeout)
-            if not exited.wait(timeout):
-                raise subprocess.TimeoutExpired("synthetic child", timeout)
-            return super().wait(timeout)
-
-    killed = threading.Event()
-    child = SlowChild([])
-    child.stdout = child
-    monkeypatch.setattr("trading_max_api.oauth.subprocess.Popen", lambda *a, **kw: child)
-    preferences = SettingsRepository(tmp_path)
-    manager = OAuthLoginManager(
-        OAuthCredentialVault(tmp_path, InMemoryCredentialStore()), preferences
-    )
-    session = manager.start("gpt-5.6-luna", True)
-    worker = manager._workers[session.session_id]
-    try:
-        assert reading.wait(timeout=2)
-        assert not manager.close(deadline=time.monotonic() + 0.1)
-        assert killed.is_set()
-        assert wait_timeouts and all(0 <= timeout <= 0.1 for timeout in wait_timeouts)
-        assert caplog.messages.count("OAuth login cleanup exceeded the shutdown deadline") == 1
-    finally:
-        exited.set()
-        worker.thread.join(timeout=2)
-        preferences.close()
+    mock_oauth(monkeypatch, handle)
+    if not challenge_expired:
+        monkeypatch.setattr(oauth, "_DEVICE_LOGIN_SECONDS", 0.08)
+    credentials = InMemoryCredentialStore()
+    with TestClient(
+        create_app(Settings(data_root=tmp_path), credential_store=credentials)
+    ) as client:
+        session = client.post("/v1/settings/llm/oauth/openai/start", json={}).json()["sessionId"]
+        response = await_status(client, session, {}).json()
+        assert response["state"] == "expired"
+        assert response["errorCode"] == "oauth_expired"
+        assert response["userCode"] is None
+        assert credentials.get(REFERENCE) is None
 
 
-def test_shutdown_kills_a_superseded_login_child(tmp_path, monkeypatch):
-    reading = threading.Event()
-    released = threading.Event()
-    killed = threading.Event()
-    readers = []
+def test_unapproved_device_verification_url_is_rejected(tmp_path, monkeypatch):
+    start = openai_codex.OpenAICodexDeviceOAuthFlow.start
 
-    class SupersededChild(LoginProcess):
-        def __iter__(self):
-            readers.append(threading.current_thread())
-            reading.set()
-            released.wait(timeout=4)
-            return iter(())
+    async def wrong_url(self):
+        challenge = await start(self)
+        return replace(challenge, verification_uri="https://fixture.invalid/codex/device")
 
-        def terminate(self):
-            pass
+    calls = []
 
-        def kill(self):
-            super().kill()
-            killed.set()
-            released.set()
+    def handle(request):
+        calls.append(request.url.path)
+        return httpx2.Response(200, json=_CODE_RESPONSE)
 
-        def wait(self, timeout=None):
-            if not released.wait(timeout):
-                raise subprocess.TimeoutExpired("synthetic child", timeout)
-            return super().wait(timeout)
-
-        def close(self):
-            pass
-
-    first = SupersededChild([])
-    first.stdout = first
-    replacement = LoginProcess([{"credential": credential()}])
-    processes = iter((first, replacement))
-    monkeypatch.setattr("trading_max_api.oauth.subprocess.Popen", lambda *a, **kw: next(processes))
+    monkeypatch.setattr(openai_codex.OpenAICodexDeviceOAuthFlow, "start", wrong_url)
+    mock_oauth(monkeypatch, handle)
     with TestClient(
         create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
     ) as client:
-        path = "/v1/settings/llm/oauth/openai/start"
+        session = client.post("/v1/settings/llm/oauth/openai/start", json={}).json()["sessionId"]
+        result = await_status(client, session, {}).json()
+        assert result["state"] == "error"
+        assert result["errorCode"] == "oauth_login_failed"
+        assert result["verificationUrl"] is None
+        assert calls == [_CODE_PATH]
+
+
+@pytest.mark.parametrize("redirect_path", [_CODE_PATH, _POLL_PATH, _TOKEN_PATH])
+def test_device_login_never_follows_redirects(tmp_path, monkeypatch, redirect_path):
+    calls = []
+
+    def handle(request):
+        path = request.url.path
+        calls.append((request.url.host, path))
+        if path == redirect_path:
+            return httpx2.Response(307, headers={"location": "https://fixture.invalid/forward"})
+        return httpx2.Response(200, json={_CODE_PATH: _CODE_RESPONSE, _POLL_PATH: _APPROVED}[path])
+
+    mock_oauth(monkeypatch, handle)
+    credentials = InMemoryCredentialStore()
+    with TestClient(
+        create_app(Settings(data_root=tmp_path), credential_store=credentials)
+    ) as client:
+        session = client.post("/v1/settings/llm/oauth/openai/start", json={}).json()["sessionId"]
+        assert await_status(client, session, {}).json()["errorCode"] == "oauth_login_failed"
+        paths = [_CODE_PATH, _POLL_PATH, _TOKEN_PATH]
+        assert calls == [
+            ("auth.openai.com", path) for path in paths[: paths.index(redirect_path) + 1]
+        ]
+        assert credentials.get(REFERENCE) is None
+
+
+def test_new_session_cancels_superseded_login(tmp_path, monkeypatch):
+    entered = threading.Event()
+    exited = threading.Event()
+
+    async def handle(request):
+        assert request.url.path == _CODE_PATH
+        entered.set()
         try:
-            assert client.post(path, json={}).status_code == 200
-            assert reading.wait(timeout=2)
-            session = client.post(path, json={}).json()["sessionId"]
-            assert await_status(client, session, {}).json()["state"] == "connected"
-        except Exception:
-            released.set()
-            raise
-    try:
-        assert killed.is_set()
-        assert first.poll() == -9
-        assert not readers[0].is_alive()
-    finally:
-        released.set()
+            await asyncio.Future()
+        finally:
+            exited.set()
+
+    mock_oauth(monkeypatch, handle)
+    app = create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
+    with TestClient(app) as client:
+        path = "/v1/settings/llm/oauth/openai"
+        first = client.post(f"{path}/start", json={}).json()["sessionId"]
+        assert entered.wait(timeout=2)
+        worker = app.state.oauth_login._workers[first]
+        successful_login(monkeypatch)
+        new = client.post(f"{path}/start", json={}).json()["sessionId"]
+        assert exited.wait(timeout=2)
+        assert await_status(client, new, {}).json()["state"] == "connected"
+        worker.thread.join(timeout=2)
+        assert not worker.thread.is_alive()
 
 
 def test_oauth_factory_resolves_latest_credential_at_request_time(tmp_path, monkeypatch):
