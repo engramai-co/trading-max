@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { backendFixture } from "../tests/loading/fixtures";
+import { previewCitation } from "./citation-preview";
 
 const ROUNDS = 30;
 const P95_BUDGET_MS = 100;
@@ -387,6 +388,93 @@ test.skip(
   !process.env.PLAYWRIGHT_BASE_URL?.startsWith("http://127.0.0.1:"),
   "Requires an isolated web build.",
 );
+
+test("paints verified blocks before the stream closes and replays the same answer", async ({ page }, info) => {
+  const prompt = "How much of my ISA is in SYNT?";
+  const first = {
+    type: "data-maxai-block",
+    data: {
+      attempt_id: "att_verified", block_id: "blk_first", seq: 1, text: "The SYNT position is worth £48.",
+      citations: [{
+        source: "holdings", tool: "list_holdings", evidenceId: "ev_position",
+        arguments: { snapshotId: "synthetic-loading", scope: "isa", ticker: "SYNT", field: "/data/items/0/current_value_gbp" },
+      }],
+    },
+  };
+  const second = {
+    type: first.type,
+    data: { ...first.data, block_id: "blk_second", seq: 2, text: " The rest of the account is diversified.", citations: [] },
+  };
+  const outcome = { type: "data-turn-outcome", data: { attempt_id: "att_verified", outcome: "partial" } };
+  await installSyntheticChatHarness(page, {
+    list: [{ id: "verified", title: prompt }],
+    byId: {
+      verified: {
+        id: "verified", messages: [
+          { id: "question", role: "user", parts: [{ type: "text", text: prompt }] },
+          { id: "reply", role: "assistant", parts: [first, second, outcome] },
+        ],
+      },
+    },
+  });
+  await page.goto("/");
+  const trigger = page.locator("[data-assistant-trigger]");
+  const panel = page.locator("#mx-assistant-panel");
+  const input = panel.locator(".mx-assistant-composer textarea");
+  const answer = panel.locator(".mx-assistant-answer");
+  const lines = answer.locator(".mx-reading-line");
+  const status = answer.locator(".mx-assistant-turn-status");
+  await trigger.click();
+  await input.fill(prompt);
+  await panel.locator(".mx-assistant-send").click();
+  await expect.poll(() => page.evaluate(() => (window as SyntheticChatWindow).__mxSyntheticChat!.streamCount())).toBe(1);
+
+  const firstBlockToPaint = await page.evaluate(async block => {
+    const started = performance.now();
+    (window as SyntheticChatWindow).__mxSyntheticChat!.push(0, [{ type: "start", messageId: "reply" }, block]);
+    const transcript = document.querySelector(".mx-assistant-transcript")!;
+    const clip = transcript.getBoundingClientRect();
+    const frame = () => new Promise(requestAnimationFrame);
+    while (performance.now() - started < 5000) {
+      await frame();
+      const line = transcript.querySelector(".mx-assistant-answer .mx-reading-line");
+      const bounds = line?.getBoundingClientRect();
+      if (bounds?.width && bounds.bottom > clip.top && bounds.top < clip.bottom && getComputedStyle(line!).opacity === "1") {
+        await frame();
+        return performance.now() - started;
+      }
+    }
+    throw new Error("The first verified block never became visible.");
+  }, first);
+  console.log(`${info.project.name} first block to visible paint: ${firstBlockToPaint.toFixed(1)} ms`);
+  await expect(lines).toHaveCount(1);
+  await expect(lines.first()).toContainText(first.data.text);
+  await expect(status).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "停止", exact: true })).toBeVisible();
+  const firstLine = await lines.first().elementHandle();
+  const evidence = await previewCitation(page, lines.first().locator(".mx-reading-source"));
+  await expect(evidence).toHaveAttribute("href", /\/holdings\?.*snapshotId=synthetic-loading/);
+
+  await page.evaluate(({ second, outcome }) => {
+    (window as SyntheticChatWindow).__mxSyntheticChat!.push(0, [second, outcome, { type: "finish", finishReason: "stop" }], true);
+  }, { second, outcome });
+  await expect(lines).toHaveCount(2);
+  await expect(lines.nth(1)).toHaveText(second.data.text.trim());
+  await expect(status).toHaveText("这次回复只回答了部分内容。");
+  await expect(panel.getByRole("button", { name: "停止", exact: true })).toHaveCount(0);
+  expect(await firstLine!.evaluate(node => node.isConnected)).toBe(true);
+  const liveText = await answer.textContent();
+  await evidence.click();
+  await expect(page).toHaveURL(/\/holdings\?.*q=SYNT/);
+
+  await page.reload();
+  if (!await panel.isVisible()) await trigger.click();
+  await panel.getByRole("button", { name: "历史对话", exact: true }).click();
+  await panel.getByRole("button", { name: prompt, exact: true }).click();
+  await expect(lines).toHaveCount(2);
+  await expect(status).toHaveText("这次回复只回答了部分内容。");
+  expect(await answer.textContent()).toBe(liveText);
+});
 
 test("measures send, stop, toolStart, and verifying visual feedback p95 separately from activation event.timeStamp across 30 synthetic rounds", async ({
   page,
@@ -973,21 +1061,25 @@ for (const { rootFontSize, scale } of [
             },
           },
           { type: "finish-step" },
-          { type: "start-step" },
-          { type: "text-start", id: "txt_f" },
           {
-            type: "text-delta",
-            id: "txt_f",
-            delta: "{{/data/total_value_gbp}} [ev_f1]\n{{/data/period_pnl_gbp}} [ev_f2]",
+            type: "data-maxai-block", data: {
+              attempt_id: "att_follow", block_id: "blk_follow", seq: 1,
+              text: "账户继续持有这些资产，期间净值有所变动。", citations: [],
+            },
           },
-          { type: "text-end", id: "txt_f" },
-          { type: "finish-step" },
-          { type: "finish", finishReason: "stop" },
         ],
-        true,
       );
     }, followStreamIdx);
+    await expect(panel.locator(".mx-turn-assistant").last().locator(".mx-reading-line")).toHaveCount(1);
+    expect(await transcript.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThanOrEqual(4);
+    await page.evaluate(idx => {
+      (window as SyntheticChatWindow).__mxSyntheticChat!.push(idx, [
+        { type: "data-turn-outcome", data: { attempt_id: "att_follow", outcome: "answered" } },
+        { type: "finish", finishReason: "stop" },
+      ], true);
+    }, followStreamIdx);
     await expect(panel.locator(".mx-turn-assistant").last()).toHaveAttribute("data-turn-status", "completed");
+    await expect.poll(() => transcript.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThanOrEqual(4);
 
     await input.fill("底部短错误原位重试贴底验证");
     await expect(panel.locator(".mx-assistant-send")).toBeEnabled();
@@ -1330,26 +1422,38 @@ for (const { rootFontSize, scale } of [
             },
           },
           { type: "finish-step" },
-          { type: "start-step" },
-          { type: "text-start", id: "txt_up" },
           {
-            type: "text-delta",
-            id: "txt_up",
-            delta: "{{/data/period_pnl_gbp}} [ev_up1]\n{{cash-flows}} [inference]",
+            type: "data-maxai-block", data: {
+              attempt_id: "att_up", block_id: "blk_up_first", seq: 1,
+              text: "期内净值有所变动。", citations: [],
+            },
           },
-          { type: "text-end", id: "txt_up" },
-          { type: "finish-step" },
-          { type: "finish", finishReason: "stop" },
         ],
-        true,
       );
     }, scrolledUpIdx);
-    await expect(panel.locator(".mx-turn-assistant").last()).toHaveAttribute("data-turn-status", "completed");
+    const lastTurn = panel.locator(".mx-turn-assistant").last();
+    await expect(lastTurn.locator(".mx-reading-line")).toHaveCount(1);
+    expect(await transcript.evaluate(node => node.scrollTop)).toBeLessThanOrEqual(1);
+    await page.evaluate(idx => {
+      (window as SyntheticChatWindow).__mxSyntheticChat!.push(idx, [
+        {
+          type: "data-maxai-block", data: {
+            attempt_id: "att_up", block_id: "blk_up_second", seq: 2,
+            text: "持仓表现也会影响净值。", citations: [],
+          },
+        },
+        { type: "data-turn-outcome", data: { attempt_id: "att_up", outcome: "answered" } },
+        { type: "finish", finishReason: "stop" },
+      ], true);
+    }, scrolledUpIdx);
+    await expect(lastTurn).toHaveAttribute("data-turn-status", "completed");
+    await expect(lastTurn.locator(".mx-reading-line")).toHaveCount(2);
 
     const scrollUpProbe = await page.evaluate(() => (window as SyntheticChatWindow).__mxFrameProbe!.stop());
     expect(scrollUpProbe.alwaysConnected).toBe(true);
     expect(scrollUpProbe.finalHeight).toBeLessThanOrEqual(1);
     expect(scrollUpProbe.maxUserShiftPx).toBeLessThanOrEqual(1);
+    expect(await lastTurn.locator("[data-turn-body]").evaluate(node => node.style.minHeight)).toBe("");
   });
 }
 

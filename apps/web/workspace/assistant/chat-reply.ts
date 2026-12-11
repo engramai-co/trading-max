@@ -1,5 +1,6 @@
 import type { UIMessage } from "ai";
 import type { Locale } from "@/components/locale-provider";
+import type { components } from "@/lib/api-schema";
 import { object, objects, str } from "../data";
 import { completedEvidence, evidenceArguments, readableDates, sourceLabel, verifiedCitationLine, type Evidence } from "./evidence";
 import { researchFigure } from "./research-figures";
@@ -10,8 +11,38 @@ import { reviewFieldLocation, reviewReturnReply } from "./review-figures";
 type ReplySubject = { subject: string; day?: string };
 type VerifiedLine = { text: string; evidence: Evidence | null; move?: ReplyMove; datedSubject?: ReplySubject };
 
+export type AnswerBlock = components["schemas"]["MaxAIBlockData"];
+export type TurnOutcome = components["schemas"]["TurnOutcome"];
+
+export function answerBlocks(message: UIMessage | null | undefined): AnswerBlock[] {
+  return message?.parts.flatMap(part => part.type === "data-maxai-block" ? [part.data as AnswerBlock] : []) ?? [];
+}
+
+export function hasAnswerBlocks(message: UIMessage | null | undefined) {
+  return message?.parts.some(part => part.type === "data-maxai-block") ?? false;
+}
+
+export function readTurnOutcome(message: UIMessage | null | undefined): TurnOutcome | undefined {
+  const part = message?.parts.findLast(part => part.type === "data-turn-outcome");
+  if (part?.type === "data-turn-outcome") return (part.data as components["schemas"]["TurnOutcomeData"]).outcome;
+}
+
+export function turnOutcomeText(outcome: TurnOutcome | undefined, t: (zh: string, en: string) => string) {
+  switch (outcome) {
+    case "partial": return t("这次回复只回答了部分内容。", "This response only addresses part of your request.");
+    case "unable": return t("未能核实回答所需的数据。", "The data needed to answer could not be verified.");
+    case "interrupted": return t("回复生成已中断。", "The response was interrupted.");
+    case "failed": return t("生成回复时出错。", "An error occurred while generating the response.");
+    default: return "";
+  }
+}
+
 export function replyText(line: VerifiedLine, locale: Locale, timeZone: string, t: (zh: string, en: string) => string) {
   return readableDates(line.text, locale, timeZone) + " " + sourceLabel(line.evidence, t);
+}
+
+export function blockReplyText(block: AnswerBlock, locale: Locale, timeZone: string, t: (zh: string, en: string) => string) {
+  return [readableDates(block.text.trim(), locale, timeZone), ...block.citations.map(evidence => sourceLabel(evidence, t))].join(" ");
 }
 
 function replyLines(message: UIMessage) {

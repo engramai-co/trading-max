@@ -126,7 +126,9 @@ export function PerformanceContent({
   const requestedRange = view === "risk" || customRange ? "ALL" : view === "returns" && range === "1D" ? "3M" : range;
   const citedId = params.get("snapshotId");
   const inspectionCitation = Boolean(citedId && linkedFrom && linkedTo);
-  const pinnedLens = view !== "money" && (inspectionCitation || (view === "returns" && params.get("evidence") === "compare_benchmarks"))
+  const citedReturnWindow = citedId && params.get("evidence") === "period_performance" ? customRange : null;
+  const returnCitation = view === "returns" && (params.get("evidence") === "compare_benchmarks" || citedReturnWindow);
+  const pinnedLens = view !== "money" && (inspectionCitation || returnCitation)
     ? citedId || undefined : undefined;
   const moneyFrom = params.get("moneyFrom"), moneyTo = params.get("moneyTo");
   const moneyCitation = params.get("evidence") === "period_performance" &&
@@ -186,16 +188,6 @@ export function PerformanceContent({
   const waitingLabel = view === "risk"
     ? t("正在读取全部可用历史…", "Loading all available history…")
     : t("正在读取 ", "Loading ") + rangeLabel + t(" 记录…", " records…");
-  const unavailable = wrongMoneyRecord ? { label:t("引用的记录暂不可用", "Cited record unavailable"), retry:historyQuery.refetch }
-    : runtime.status === "failed"
-    ? { label: t("图表暂不可用", "Chart unavailable"), retry: runtime.retry }
-    : failure && !shown ? {
-      label: pinnedLens || pinnedMoney ? t("引用的数据版本暂不可用", "Cited publication unavailable")
-        : view === "money" ? t("盈亏记录暂不可用", "P&L history unavailable")
-        : view === "returns" ? t("收益记录暂不可用", "Return history unavailable")
-          : t("风险记录暂不可用", "Risk history unavailable"),
-      retry: failure.refetch,
-    } : null;
   const fallbackHistory = useMemo(() => selectPortfolioHistory({
     daily, intraday: data?.intradayNav, range: actualRange, scope,
     asOf: data?.brokerAsOf,
@@ -225,17 +217,33 @@ export function PerformanceContent({
       : allScope;
   const invalidScope =
     view !== "money" && (requestedScope === "cfd" || requestedScope === "household");
+  const preserveReturnWindow = Boolean(citedReturnWindow);
   const comparison = useMemo(() => view === "returns"
-    ? benchmarkComparison(availablePoints, scope, data?.benchmarkSeries, benchmark === "ALL" ? ALL_BENCHMARKS : [benchmark])
-    : null, [view, availablePoints, scope, data?.benchmarkSeries, benchmark]);
+    ? benchmarkComparison(availablePoints, scope, data?.benchmarkSeries, benchmark === "ALL" ? ALL_BENCHMARKS : [benchmark], preserveReturnWindow)
+    : null, [view, availablePoints, scope, data?.benchmarkSeries, benchmark, preserveReturnWindow]);
   const returnsPoints = comparison?.points;
   const points = returnsPoints ?? availablePoints;
+  const wrongReturnRecord = shown && citedReturnWindow &&
+    (points[0]?.date !== citedReturnWindow.start || points.at(-1)?.date !== citedReturnWindow.end);
+  const unavailable = wrongMoneyRecord || wrongReturnRecord
+    ? { label: t("引用的记录暂不可用", "Cited record unavailable"), retry: wrongMoneyRecord ? historyQuery.refetch : summary.refetch }
+    : runtime.status === "failed"
+    ? { label: t("图表暂不可用", "Chart unavailable"), retry: runtime.retry }
+    : failure && !shown ? {
+      label: pinnedLens || pinnedMoney ? t("引用的数据版本暂不可用", "Cited publication unavailable")
+        : view === "money" ? t("盈亏记录暂不可用", "P&L history unavailable")
+        : view === "returns" ? t("收益记录暂不可用", "Return history unavailable")
+          : t("风险记录暂不可用", "Risk history unavailable"),
+      retry: failure.refetch,
+    } : null;
   const chartWindowReady = runtime.status === "ready" && !rangeMismatch && points.length > 0;
-  const toolbarDates = customRange && !chartWindowReady ? [{ date: customRange.start }, { date: customRange.end }]
+  const toolbarDates = customRange && (citedReturnWindow || !chartWindowReady) ? [{ date: customRange.start }, { date: customRange.end }]
     : runtime.status === "ready" ? points : [];
   const plottedDates = useMemo(() => points.map((point) => point.date), [points]);
   const readingReady = !!shown && runtime.status === "ready" && !unavailable;
-  const benchmarkUnavailable = t("所选基准缺少共同记录", "Selected benchmark lacks shared records");
+  const benchmarkUnavailable = citedReturnWindow
+    ? t("所选基准缺少引用区间内的报价", "Selected benchmark is missing prices in the cited period")
+    : t("所选基准缺少共同记录", "Selected benchmark lacks shared records");
   const plottedId = shown && publicationOf(shown);
   const brush = ready && plottedId && !rangeMismatch ? (a:string,b:string) => {
     setPhoneRange(null);
@@ -464,7 +472,7 @@ export function PerformanceContent({
                 if (button && event.currentTarget.contains(button)) rangeTrigger.current = button;
               }}>
                 <div className={customRange ? "flex flex-wrap items-baseline gap-x-2" : "contents"}>
-                  {runtime.status === "ready" && comparison && comparison.comparisons.length > 0 && (!customRange || chartWindowReady)
+                  {!citedReturnWindow && runtime.status === "ready" && comparison && comparison.comparisons.length > 0 && (!customRange || chartWindowReady)
                     ? <span className="mx-comparison-basis flex flex-wrap items-baseline gap-x-2 text-[0.75rem] text-muted-foreground">{t("共同区间", "Shared dates")} <PeriodSpan points={points} /></span>
                     : <PeriodSpan points={toolbarDates} reserve />}
                   {customRange && <Button type="button" variant="link" className="px-2 text-xs" onClick={restoreRange}>

@@ -33,4 +33,23 @@ describe("benchmark comparison", () => {
     expect(result.comparisons.map((line) => line.name)).toEqual(["VOO"]);
     expect(result.missing).toBe(true);
   });
+
+  it.each([dates[0], dates[3]])("keeps the cited portfolio dates when a benchmark lacks %s", missingDate => {
+    const observations = [dates[0], dates[1], dates[3]];
+    const result = benchmarkComparison(nav, "total", {
+      VOO: observations.filter(date => date !== missingDate).map(date => ({ date, close: 100 })),
+    }, ["VOO"], true);
+    expect(result.points.map(point => point.date)).toEqual(observations);
+    expect(result.comparisons).toEqual([]);
+    expect(result.missing).toBe(true);
+  });
+
+  it("marks a gap inside the cited window while keeping a benchmark with both endpoints", () => {
+    const result = benchmarkComparison(nav, "total", {
+      VOO: [{ date: dates[0], close: 50 }, { date: dates[3], close: 75 }],
+    }, ["VOO"], true);
+    expect(result.points.map(point => point.date)).toEqual([dates[0], dates[1], dates[3]]);
+    expect(result.comparisons).toEqual([{ name: "VOO", values: [0, null, 0.5] }]);
+    expect(result.missing).toBe(true);
+  });
 });

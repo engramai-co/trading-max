@@ -257,6 +257,45 @@ test("stopping a turn restores its question and evidence points to the selected 
   await expect(page.locator("[data-assistant-evidence]")).toBeVisible();
 });
 
+test("stopping before the first verified block keeps the same status after reload", async ({page}) => {
+  await fixtures(page);
+  const push = await holdNextChatStream(page);
+  let stopped = false;
+  await page.route("**/api/backend/assistant/conversations", route => route.fulfill({ json: [{ id: "saved", title: "Saved chat" }] }));
+  await page.route("**/api/backend/assistant/conversations/saved", route => route.fulfill({ json: { id: "saved", messages: [
+    { id: "question", role: "user", parts: [{ type: "text", text: "First question" }] },
+    { id: "answer", role: "assistant", parts: [{ type: "data-maxai-block", data: {
+      attempt_id: "att_saved", block_id: "blk_saved", seq: 1, text: "First answer.", citations: [],
+    } }] },
+    ...(stopped ? [
+      { id: "follow-up", role: "user", parts: [{ type: "text", text: "Next question" }] },
+      { id: "interrupted", role: "assistant", parts: [{ type: "data-turn-outcome", data: {
+        attempt_id: "att_interrupted", outcome: "interrupted",
+      } }] },
+    ] : []),
+  ] } }));
+  const panel = page.locator("#mx-assistant-panel");
+  const openSaved = async () => {
+    await page.locator("[data-assistant-trigger]").click();
+    await panel.getByRole("button", { name: "历史对话" }).click();
+    await panel.getByRole("button", { name: "Saved chat", exact: true }).click();
+  };
+
+  await page.goto("/");
+  await openSaved();
+  const input = panel.locator(".mx-assistant-composer textarea");
+  await input.fill("Next question");
+  await panel.getByRole("button", { name: "发送", exact: true }).click();
+  await push([{ type: "start", messageId: "interrupted" }]);
+  await panel.getByRole("button", { name: "停止", exact: true }).click();
+  const status = panel.locator(".mx-assistant-turn-status");
+  await expect(status).toHaveText("已停止");
+  stopped = true;
+  await page.reload();
+  await openSaved();
+  await expect(status).toHaveText("已停止");
+});
+
 test("weekly follow-ups retain the reading context after navigation and stop", async ({page}, info) => {
   await fixtures(page);
   await page.goto("/?scope=invest&range=3M");
@@ -564,6 +603,47 @@ test("a saved benchmark citation focuses its chart or its unavailable state", as
   await expect(error.getByRole("button", {name:"Retry: Cited publication unavailable"})).toBeFocused();
   await expect(result).toHaveCount(0);
   if (shots) await page.screenshot({path:join(shots,info.project.name+"-expired-benchmark.png")});
+});
+
+test("a saved TWR citation keeps its return and dates when the benchmark starts late", async ({page}) => {
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  await fixtures(page);
+  const dates = ["2026-01-02", "2026-01-05", "2026-01-07"];
+  const snapshotId = "saved-twr";
+  const nav = dates.map((date, index) => ({ date, isa: 100, isaTwr: [0, 0.1, 0.21][index] }));
+  await page.route("**/api/backend/dashboard/lens/analytics?**", route => {
+    const requestedId = new URL(route.request().url()).searchParams.get("runId");
+    return route.fulfill({ json: {
+      runId: requestedId ?? "live-twr", nav,
+      benchmarkSeries: { VOO: [{ date: dates[1], close: 100 }, { date: dates[2], close: 105 }] },
+    } });
+  });
+  await page.route("**/api/backend/assistant/conversations", route => route.fulfill({ json: [{ id: "old", title: "Saved TWR" }] }));
+  await page.route("**/api/backend/assistant/conversations/old", route => route.fulfill({ json: { id: "old", messages: [
+    { id: "user", role: "user", parts: [{ type: "text", text: "How did my ISA do?" }] },
+    { id: "saved", role: "assistant", parts: [{ type: "data-maxai-block", data: {
+      attempt_id: "att_saved", block_id: "blk_twr", seq: 1, text: "Your ISA returned 21.00%.",
+      citations: [{
+        source: "account", tool: "period_performance", evidenceId: "ev_twr",
+        arguments: { snapshotId, scope: "isa", range: "1W", start: dates[0], end: dates[2], field: "/data/twr/fraction" },
+      }],
+    } }] },
+  ] } }));
+
+  await page.goto("/");
+  await page.locator("[data-assistant-trigger]").click();
+  await page.getByRole("button", { name: "Conversation history" }).click();
+  await page.getByRole("button", { name: "Saved TWR", exact: true }).click();
+  const citation = page.locator(".mx-turn-assistant").getByRole("button", { name: /^Account / });
+  await (await previewCitation(page, citation)).click();
+  await expect(page).toHaveURL(/snapshotId=saved-twr/);
+  const chart = page.locator(".mx-performance-chart");
+  await expect(chart.getByText("2 Jan – 7 Jan", { exact: true })).toBeVisible();
+  await expect(chart.locator(".mx-return-reading")).toContainText("+21.00%");
+  await expect(chart.getByText("Selected benchmark is missing prices in the cited period", { exact: true })).toBeVisible();
+  const comparison = chart.getByRole("table", { name: "Return and drawdown comparison" });
+  await expect(comparison.getByRole("row", { name: /Portfolio TWR.*21.00%/ })).toBeVisible();
+  await expect(comparison.getByRole("row", { name: /VOO/ })).toHaveCount(0);
 });
 
 test("earnings citations reopen the exact retained row and disclose expiry", async ({page}, info) => {

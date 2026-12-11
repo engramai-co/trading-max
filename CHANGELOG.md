@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.49] - 2026-12-11
+
+### Changed
+
+- The MaxAI side panel and the full-screen phone chat show each checked sentence as soon as it arrives, instead of waiting for the whole answer. Citations can be opened while the answer is still being written, and a short note says when an answer is partial, could not be answered, was stopped or failed, the same live and after a reload. The transcript keeps following new text while you are at the bottom and keeps your place when you scroll up. Opening a cited return keeps the cited dates and notes when the benchmark is missing a price. Older chats look as before. MaxAI stays hidden.
+
 ## [1.97.48] - 2026-12-11
 
 ### Changed
