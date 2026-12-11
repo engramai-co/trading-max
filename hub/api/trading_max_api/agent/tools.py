@@ -64,7 +64,7 @@ from ..research import _freshness
 from ..valuation_evidence import freeze_valuation_evidence
 from .cache import turn_cache
 from .deps import AccountScope, AssistantDeps, ToolReadKey, bind_arguments, bind_page_defaults
-from .facts import FACT_EVIDENCE_KINDS, mint_slots
+from .facts import FACT_EVIDENCE, mint_slots
 
 MAX_ARGUMENT_BYTES = 16 * 1024
 MAX_RESULT_BYTES = 48 * 1024
@@ -779,29 +779,26 @@ def _effective_tool_args(tool_args: Any) -> Any:
 
 
 def _attach_bound_arguments(deps: AssistantDeps, name: str, tool_args: Any, result: Json) -> Json:
-    if getattr(deps, "role_bindings", None) is not None and name in deps.role_bindings:
-        return {**result, "bound_arguments": deps.bound_evidence(name)}
+    effective = _mapped(_effective_tool_args(tool_args))
     page_bindings = getattr(deps, "page_bindings", None)
-    if (
-        isinstance(result, dict)
-        and page_bindings
+    bound = {}
+    if getattr(deps, "role_bindings", None) is not None and name in deps.role_bindings:
+        bound = deps.bound_evidence(name)
+    elif (
+        page_bindings
         and name in page_bindings
         and getattr(deps, "tool_profile", "tuned") != "legacy"
     ):
-        effective = _effective_tool_args(tool_args)
-        effective_map = effective if isinstance(effective, dict) else {}
-        applied = {
+        bound = {
             key: _bound_string(val)
             for key, val in page_bindings[name].items()
-            if val is not None and effective_map.get(key) == val
+            if val is not None and effective.get(key) == val
         }
-        if applied:
-            bound = {
-                **({"snapshotId": deps.snapshot_id} if deps.snapshot_id else {}),
-                **applied,
-            }
-            return {**result, "bound_arguments": bound}
-    return result
+        if bound and deps.snapshot_id:
+            bound["snapshotId"] = deps.snapshot_id
+    if name == "read_research_lens" and effective.get("field") == "earningsEvents":
+        bound.update(lens="analyst", discover="false")
+    return {**result, "bound_arguments": bound} if bound else result
 
 
 def _fallback_error_envelope(
@@ -1029,7 +1026,7 @@ class RoleToolset(WrapperToolset):
         return result
 
     async def call_tool(self, name, tool_args, ctx, tool):
-        if not self.mint_facts or name not in FACT_EVIDENCE_KINDS:
+        if not self.mint_facts or name not in FACT_EVIDENCE:
             return await self._call_read(name, tool_args, ctx, tool)
         async with ctx.deps.turn_state.facts.order_read() as ready:
             result = await self._call_read(name, tool_args, ctx, tool)
@@ -1075,17 +1072,7 @@ class RoleToolset(WrapperToolset):
         except ModelRetry as exc:
             _rethrow_retry(exc, ctx)
         if isinstance(result, dict):
-            bound = _attach_bound_arguments(ctx.deps, name, tool_args, result)
-            if (
-                name == "read_research_lens"
-                and _effective_tool_args(tool_args).get("field") == "earningsEvents"
-            ):
-                bound["bound_arguments"] = {
-                    **bound.get("bound_arguments", {}),
-                    "lens": "analyst",
-                    "discover": "false",
-                }
-            return bound
+            return _attach_bound_arguments(ctx.deps, name, tool_args, result)
         return result
 
 
@@ -1120,6 +1107,7 @@ class _Read:
     evidence_context: str | None = None
     _integrity_keys: list[str] = field(default_factory=list, repr=False, compare=False)
     _unattributed_integrity: list[bool] = field(default_factory=list, repr=False, compare=False)
+    failed_sources: list[str] = field(default_factory=list, repr=False, compare=False)
 
     def ref(self, key: str) -> ArtifactInfo | None:
         manifest = self.deps.manifest
@@ -1184,7 +1172,7 @@ class _Read:
     ) -> Json:
         source_keys = list(keys)
         issue_list = list(issues)
-        failed_list = list(failed_sources)
+        failed_list = [*self.failed_sources, *failed_sources]
         if self.has_integrity_error:
             source_keys.extend(self._integrity_keys)
             issue_list.append("artifact_integrity_error")
@@ -1328,7 +1316,7 @@ class _Read:
                 *(("oversized_row_omitted",) if skip_row else ()),
             )
             result = self.result(
-                "partial" if issue_list else "ok",
+                "partial" if issue_list or self.failed_sources else "ok",
                 {
                     **data,
                     "items": slice_rows[:count],
@@ -1338,6 +1326,7 @@ class _Read:
                 keys=source_keys,
                 issues=issue_list,
             )
+            result = _attach_bound_arguments(self.deps, self.tool, self.args, result)
             if _bytes(result) <= MAX_RESULT_BYTES:
                 return result
             count -= 1
@@ -2340,7 +2329,7 @@ def _read_research_lens_legacy(ctx: Context, read: _Read, args: ResearchArgs) ->
         if clock.get("state") in {"missing", "failed", "unsupported", "not_applicable"}:
             issues.append("dataset_not_available")
             if clock.get("state") == "failed":
-                issues.append("research_dataset_refresh_failed")
+                read.failed_sources.append(dataset)
             continue
         if args.field == "earningsEvents":
             events = _rows(_mapped(stored[key].get("analyst")).get("earningsEvents"))
@@ -2430,7 +2419,7 @@ def read_research_lens(ctx: Context, args: ResearchArgs) -> Json:
             if clock_state in _UNAVAILABLE_CLOCK_STATES:
                 issues.append("dataset_not_available")
                 if clock_state == "failed":
-                    issues.append("research_dataset_refresh_failed")
+                    read.failed_sources.append(dataset)
                 saw_unavailable_clock = True
                 if clock_state not in {"unsupported", "not_applicable"}:
                     unsupported_only = False
@@ -2685,6 +2674,8 @@ def data_freshness(ctx: Context, args: FreshnessArgs) -> Json:
             }
         if ref.warnings:
             row["has_published_warnings"] = True
+        if row["state"] == "failed":
+            read.failed_sources.append(label)
         rows.append(row)
     if not keys:
         return read.missing("freshness_sources_not_published")

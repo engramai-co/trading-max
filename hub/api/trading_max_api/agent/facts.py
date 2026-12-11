@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import unicodedata
 from collections import deque
@@ -13,7 +12,6 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from functools import partial
 from itertools import pairwise
-from math import isfinite
 from typing import TYPE_CHECKING, Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -106,12 +104,6 @@ class FactTable:
         self.next_id += len(slots)
 
 
-def _finite_number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    return float(value) if isfinite(value) else None
-
-
 def _iso_date(value: Any) -> str | None:
     if isinstance(value, str) and _ISO_DATE_RE.fullmatch(value):
         try:
@@ -162,14 +154,13 @@ class _Field:
     label: str | None = None
     basis: str | None = None
     precision: int | None = None
-    metric: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class _Rows:
     path: str
-    fields: tuple[_Field, ...]
     details: Callable[[_Row], _Details | None]
+    fields: tuple[_Field, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +169,7 @@ class _Evidence:
     rows: tuple[_Rows, ...]
     access: Literal["scope", "public_research"] = "scope"
     strict_numbers: bool = False
+    statuses: tuple[str, ...] = ("ok", "partial")
 
 
 def _get(value: Any, path: str) -> Any:
@@ -200,18 +192,12 @@ def _walk(value: Any, path: tuple[str, ...], pointer: str) -> Iterator[tuple[str
         yield from _walk(value.get(key), tuple(rest), f"{pointer}/{key}")
 
 
-def _rows(path: str, details: Callable[[_Row], _Details | None], *fields: _Field) -> _Rows:
-    return _Rows(path, fields, details)
-
-
 def _row_currency(row: _Row) -> str | None:
     return _price_unit(row.value.get("currency"))
 
 
-def _fields(
-    unit: str | Callable[[_Row], str | None], *names: str, **options: Any
-) -> tuple[_Field, ...]:
-    return tuple(_Field(name, unit, **options) for name in names)
+def _fields(unit: str | Callable[[_Row], str | None], *names: str) -> tuple[_Field, ...]:
+    return tuple(_Field(name, unit) for name in names)
 
 
 def _text(value: Any) -> str | None:
@@ -234,18 +220,24 @@ def _overview(row: _Row, *, component: bool = False) -> _Details | None:
     single = (
         components[0] if len(components) == 1 and components[0].get("scope") == row.scope else None
     )
-    if row.data.get("currency") != "GBP" or (component and row.value is single):
+    scope = row.value.get("scope") if component else row.scope
+    if (
+        scope not in _VALID_SCOPES
+        or row.data.get("currency") != "GBP"
+        or (component and row.value is single)
+    ):
         return None
     return _Details(
-        scope=row.value.get("scope", "") if component else row.scope,
+        scope=scope,
         as_of=partial(_overview_time, row.value if component else single or row.value),
     )
 
 
 def _holding(row: _Row) -> _Details | None:
-    if ticker := _text(row.value.get("ticker")):
+    scope = row.value.get("scope")
+    if scope in _VALID_SCOPES and (ticker := _text(row.value.get("ticker"))):
         return _Details(
-            scope=row.value.get("scope", ""),
+            scope=scope,
             ticker=ticker,
             route={"ticker": ticker},
             as_of=_iso_date(row.value.get("observed_at")),
@@ -260,7 +252,7 @@ def _window(row: _Row, *, start: str, end: str, observed: bool = False) -> _Deta
         range=name,
         period=(first, last) if first and last else None,
         as_of=_iso_date(row.value.get("last_observation")) if observed else None,
-        route={"range": name, "start": first, "end": last},
+        route={"range": name, "start": first, "end": last, **({"metric": str} if observed else {})},
     )
 
 
@@ -353,16 +345,15 @@ def _calendar(row: _Row) -> _Details | None:
     )
 
 
-def _freshness(row: _Row, *, dataset: bool = False) -> _Details | None:
-    if dataset and row.value.get("state") not in {"fresh", "aging", "stale"}:
+def _freshness(row: _Row) -> _Details | None:
+    subject = row.value.get("dataset")
+    if row.pointer != "/data" and row.value.get("state") not in {"fresh", "aging", "stale"}:
         return None
     ticker = row.data.get("ticker")
-    assessed = _iso_date(row.data.get("assessed_at"))
-    subject = row.value.get("dataset") if dataset else None
     return _Details(
         ticker=ticker,
         subject=subject,
-        as_of=assessed,
+        as_of=_iso_date(row.data.get("assessed_at")),
         route={"ticker": ticker, "domain": row.data.get("domain"), "dataset": subject},
     )
 
@@ -436,17 +427,20 @@ def _fx(row: _Row, *, account: bool = False) -> _Details | None:
     coverage = _get(row.data, f"accounts.{scope}")
     if not isinstance(coverage, dict):
         return None
-    start, end = _iso_date(coverage.get("since")), _iso_date(coverage.get("as_of"))
     name = row.data.get("period")
+    period = _dates(coverage.get("since"), coverage.get("as_of"))
+    if name not in {"1D", "5D"} or not period:
+        return None
+    start, end = period
     return _Details(
         scope=scope,
         ticker=ticker,
         subject=row.value.get("instrument"),
         range=name,
         as_of=end,
-        period=_dates(start, end),
+        period=period,
         route={
-            "range": name if name in {"1D", "5D"} else None,
+            "range": name,
             "ticker": ticker,
             "start": start,
             "end": end,
@@ -460,18 +454,20 @@ _OVERVIEW_FIELDS = _fields(
 _HOLDINGS = _Evidence(
     "holdings",
     (
-        _rows(
+        _Rows(
             "items.*",
             _holding,
-            _Field("ticker", "ticker"),
-            _Field("quantity", "quantity"),
-            _Field("current_price", lambda row: _price_unit(row.value.get("price_currency"))),
-            *_fields(
-                lambda row: "GBP" if row.data.get("value_currency") == "GBP" else None,
-                "current_value_gbp",
-                "total_cost_gbp",
-                "unrealized_profit_loss_gbp",
-                "fx_impact_gbp",
+            (
+                _Field("ticker", "ticker"),
+                _Field("quantity", "quantity"),
+                _Field("current_price", lambda row: _price_unit(row.value.get("price_currency"))),
+                *_fields(
+                    lambda row: "GBP" if row.data.get("value_currency") == "GBP" else None,
+                    "current_value_gbp",
+                    "total_cost_gbp",
+                    "unrealized_profit_loss_gbp",
+                    "fx_impact_gbp",
+                ),
             ),
         ),
     ),
@@ -483,12 +479,12 @@ _REVIEW_FIELDS = (
     _Field("mean_return", "percent"),
 )
 _FX_FIELDS = _fields("GBP", "fx_effect_gbp", "local_price_effect_gbp", "contribution_gbp")
-_FACT_EVIDENCE = {
+FACT_EVIDENCE = {
     "portfolio_overview": _Evidence(
         "account",
         (
-            _rows("", _overview, *_OVERVIEW_FIELDS),
-            _rows("components.*", partial(_overview, component=True), *_OVERVIEW_FIELDS),
+            _Rows("", _overview, _OVERVIEW_FIELDS),
+            _Rows("components.*", partial(_overview, component=True), _OVERVIEW_FIELDS),
         ),
         strict_numbers=True,
     ),
@@ -497,28 +493,29 @@ _FACT_EVIDENCE = {
     "period_performance": _Evidence(
         "account",
         (
-            _rows(
+            _Rows(
                 "",
                 partial(_performance, observed=True),
-                *_fields(
+                _fields(
                     "GBP",
                     "opening_value_gbp",
                     "ending_value_gbp",
                     "net_contributions_gbp",
                     "period_pnl_gbp",
                     "max_money_drawdown_gbp",
-                    metric=True,
                 ),
             ),
-            _rows(
-                "", _performance, *_fields("date", "window_start", "window_end", "last_observation")
+            _Rows(
+                "", _performance, _fields("date", "window_start", "window_end", "last_observation")
             ),
-            _rows(
+            _Rows(
                 "twr",
                 partial(_performance, twr=True),
-                _Field("fraction", "percent", label="twr.fraction"),
-                _Field("start", "date", label="twr.start"),
-                _Field("end", "date", label="twr.end"),
+                (
+                    _Field("fraction", "percent", label="twr.fraction"),
+                    _Field("start", "date", label="twr.start"),
+                    _Field("end", "date", label="twr.end"),
+                ),
             ),
         ),
         strict_numbers=True,
@@ -526,27 +523,32 @@ _FACT_EVIDENCE = {
     "read_research_lens": _Evidence(
         "market",
         (
-            _rows(
+            _Rows(
                 "items.*",
                 partial(_research, dataset="technical", path="/price"),
-                _Field("value", _quote_unit, label="price", precision=4),
+                (_Field("value", _quote_unit, label="price", precision=4),),
             ),
-            _rows(
+            _Rows(
                 "items.*",
                 partial(_research, dataset="technical", path="/technical_score"),
-                _Field("value", "score", label="technical_score"),
+                (_Field("value", "score", label="technical_score"),),
             ),
-            _rows(
+            _Rows(
                 "items.*",
                 partial(_research, dataset="fundamentals", path="/metrics"),
-                _Field(
-                    "value.regularMarketPrice", _quote_unit, label="regularMarketPrice", precision=4
+                (
+                    _Field(
+                        "value.regularMarketPrice",
+                        _quote_unit,
+                        label="regularMarketPrice",
+                        precision=4,
+                    ),
                 ),
             ),
-            _rows(
+            _Rows(
                 "items.*",
                 partial(_research, dataset="fundamentals", path="/metrics/regularMarketPrice"),
-                _Field("value", _quote_unit, label="regularMarketPrice", precision=4),
+                (_Field("value", _quote_unit, label="regularMarketPrice", precision=4),),
             ),
         ),
         access="public_research",
@@ -554,77 +556,83 @@ _FACT_EVIDENCE = {
     "research_earnings": _Evidence(
         "financials",
         (
-            _rows(
+            _Rows(
                 "report",
                 _earnings,
-                _Field("actual", _row_currency, basis="reported", precision=4),
-                _Field("estimate", _row_currency, basis="expected", precision=4),
-                _Field("date", "date", basis="reported"),
-                _Field("surprise", "percent", basis="reported"),
+                (
+                    _Field("actual", _row_currency, basis="reported", precision=4),
+                    _Field("estimate", _row_currency, basis="expected", precision=4),
+                    _Field("date", "date", basis="reported"),
+                    _Field("surprise", "percent", basis="reported"),
+                ),
             ),
-            _rows(
+            _Rows(
                 "estimates.*",
                 partial(_earnings, forecast=True),
-                _Field("mean", _row_currency, basis="expected", precision=4),
+                (_Field("mean", _row_currency, basis="expected", precision=4),),
             ),
         ),
         access="public_research",
     ),
     "upcoming_events": _Evidence(
         "calendar",
-        (_rows("items.*", _calendar, *_fields("date", "local_date", "local_time", "end_date")),),
+        (_Rows("items.*", _calendar, _fields("date", "local_date", "local_time", "end_date")),),
     ),
     "data_freshness": _Evidence(
         "health",
         (
-            _rows("", _freshness, _Field("assessed_at", "date")),
-            _rows("items.*", partial(_freshness, dataset=True), _Field("as_of", "date")),
+            _Rows("", _freshness, (_Field("assessed_at", "date"),)),
+            _Rows("items.*", _freshness, (_Field("as_of", "date"),)),
         ),
     ),
     "review_patterns": _Evidence(
         "review",
         (
-            _rows("groups.*", _review, *_REVIEW_FIELDS),
-            _rows("comparison.groups.*", partial(_review, comparison=True), *_REVIEW_FIELDS),
+            _Rows("groups.*", _review, _REVIEW_FIELDS),
+            _Rows("comparison.groups.*", partial(_review, comparison=True), _REVIEW_FIELDS),
         ),
+        statuses=("ok",),
     ),
     "lookthrough_exposure": _Evidence(
         "exposure",
         (
-            _rows("", _exposure, _Field("lookthrough_coverage_fraction", "percent")),
-            _rows(
+            _Rows("", _exposure, (_Field("lookthrough_coverage_fraction", "percent"),)),
+            _Rows(
                 "items.*",
                 partial(_exposure, category=True),
-                _Field("weight_fraction", "percent"),
-                _Field("value_gbp", "GBP"),
+                (
+                    _Field("weight_fraction", "percent"),
+                    _Field("value_gbp", "GBP"),
+                ),
             ),
         ),
     ),
     "compare_benchmarks": _Evidence(
         "market",
         (
-            _rows(
+            _Rows(
                 "",
                 _benchmark,
-                _Field("portfolio_twr_fraction", "percent"),
-                *_fields("date", "start", "end"),
+                (
+                    _Field("portfolio_twr_fraction", "percent"),
+                    *_fields("date", "start", "end"),
+                ),
             ),
-            _rows(
+            _Rows(
                 "benchmarks.*",
                 partial(_benchmark, comparison=True),
-                _Field("return_fraction", "percent"),
+                (_Field("return_fraction", "percent"),),
             ),
         ),
     ),
     "holding_fx_split": _Evidence(
         "holdings",
         (
-            _rows("accounts.*", partial(_fx, account=True), *_FX_FIELDS),
-            _rows("items.*", _fx, *_FX_FIELDS),
+            _Rows("accounts.*", partial(_fx, account=True), _FX_FIELDS),
+            _Rows("items.*", _fx, _FX_FIELDS),
         ),
     ),
 }
-FACT_EVIDENCE_KINDS = frozenset(_FACT_EVIDENCE)
 
 
 def mint_slots(
@@ -639,14 +647,14 @@ def mint_slots(
     turn_state = getattr(deps, "turn_state", None)
     data = result.get("data")
     scope = result.get("scope")
-    spec = _FACT_EVIDENCE.get(evidence_kind)
+    spec = FACT_EVIDENCE.get(evidence_kind)
     snapshot_id = getattr(deps, "snapshot_id", None)
     evidence_id = result.get("evidence_id")
     quality = result.get("quality") if isinstance(result.get("quality"), dict) else {}
     if (
         turn_state is None
         or spec is None
-        or result.get("status") not in {"ok", "partial"}
+        or result.get("status") not in spec.statuses
         or not isinstance(data, dict)
         or not snapshot_id
         or result.get("snapshot_id") != snapshot_id
@@ -664,10 +672,9 @@ def mint_slots(
         return result
 
     from .roles import ReadingEvidence
-    from .tools import _number
+    from .tools import _bytes, _number
 
     allowed_scopes = getattr(deps, "allowed_scopes", None) or ()
-    number = _finite_number if spec.strict_numbers else _number
     candidates: list[FactSlot] = []
     table: FactTable = turn_state.facts
     for group in spec.rows:
@@ -678,7 +685,7 @@ def mint_slots(
             if details is None:
                 continue
             row_scope = details.scope if details.scope is not None else scope
-            if not public and (row_scope not in _VALID_SCOPES or row_scope not in allowed_scopes):
+            if not public and row_scope not in allowed_scopes:
                 continue
             for fact in group.fields:
                 unit = fact.unit(row) if callable(fact.unit) else fact.unit
@@ -690,7 +697,7 @@ def mint_slots(
                 elif unit == "ticker":
                     value = _text(raw)
                 else:
-                    value = number(raw)
+                    value = None if spec.strict_numbers and isinstance(raw, str) else _number(raw)
                 if value is None:
                     continue
                 arguments = {
@@ -698,11 +705,10 @@ def mint_slots(
                     "field": f"{pointer}/{fact.path.replace('.', '/')}",
                     **({} if public else {"scope": row_scope}),
                     **{
-                        key: str(value)
+                        key: value(fact.path) if callable(value) else str(value)
                         for key, value in details.route.items()
                         if value not in (None, "")
                     },
-                    **({"metric": fact.path} if fact.metric else {}),
                 }
                 evidence = ReadingEvidence(
                     source=spec.source,
@@ -737,8 +743,7 @@ def mint_slots(
     low, high = 0, len(wire_summaries)
     while low < high:
         mid = (low + high + 1) // 2
-        encoded = json.dumps({**result, "fact_slots": wire_summaries[:mid]}, allow_nan=False)
-        if len(encoded.encode("utf-8")) <= max_bytes:
+        if _bytes({**result, "fact_slots": wire_summaries[:mid]}) <= max_bytes:
             low = mid
         else:
             high = mid - 1
@@ -888,9 +893,11 @@ def _has_bad_slot_boundary(segments: list[str]) -> bool:
 
 
 def _has_scope_contradiction(segments: list[str], slots: list[FactSlot]) -> bool:
+    if any(slot.scope == "public_research" for slot in slots) and any(
+        _SCOPE_MENTION_RE.search(segment) for segment in segments
+    ):
+        return True
     for prefix, slot in zip(segments, slots, strict=False):
-        if slot.scope == "public_research":
-            continue
         mentions = {
             match.lastgroup for match in _SCOPE_MENTION_RE.finditer(prefix) if match.lastgroup
         }

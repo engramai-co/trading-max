@@ -12,7 +12,7 @@ from time import perf_counter
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ModelRequest, RetryPromptPart, ToolReturnPart, UserPromptPart
+from pydantic_ai.messages import ModelRequest, RetryPromptPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaThinkingPart, DeltaToolCall, FunctionModel
 from pydantic_ai.usage import RunUsage
 from starlette.requests import Request
@@ -1236,7 +1236,7 @@ def test_sadev_review_counterexamples() -> None:
 
 
 _FACT_REPLIES = {
-    "sa-single-02-zh": "截至 {0:assessed_at}，已查看 TEST 研究数据的已发布状态。",
+    "sa-single-02-zh": "TEST 的技术面资料陈旧，期权刷新失败。",
     "sa-single-03-en": "Invest logged {0:count:before_earnings} pre-earnings buys and {0:count:basket_buy} same-day baskets.",
     "sa-single-04-zh": "美国消费者价格发布安排在 {0:local_date:Consumer prices}。",
     "sa-single-05-en": "TEST is in Technology and its stored quote is {0:regularMarketPrice}.",
@@ -1254,55 +1254,10 @@ _FACT_PLACEHOLDER = re.compile(r"\{(\d+):(\w+)(?::([^}]+))?\}")
 @pytest.mark.parametrize("qid", _FACT_REPLIES)
 def test_suite_a_development_fact_answers(qid: str) -> None:
     q = _question_by_id(sa.load_dataset(), qid)
-    transcript = _full_quota_transcript(q)
     reply = _FACT_REPLIES[qid]
-
-    def model_for(_q, workspace):
-        async def stream(messages, info):
-            returns = []
-            for message in messages:
-                if not isinstance(message, ModelRequest):
-                    continue
-                if any(isinstance(part, UserPromptPart) for part in message.parts):
-                    returns.clear()
-                returns.extend(
-                    part.content
-                    for part in message.parts
-                    if isinstance(part, ToolReturnPart)
-                    and isinstance(part.content, dict)
-                    and part.content.get("status") in {"ok", "partial"}
-                )
-
-            def substitute(match):
-                index, name, identity = match.groups()
-                slots = (
-                    returns[int(index)].get("fact_slots", []) if int(index) < len(returns) else []
-                )
-                slot_id = next(
-                    (
-                        slot["id"]
-                        for slot in slots
-                        if slot["field"] == name
-                        and (
-                            identity is None
-                            or identity in {slot.get("ticker"), slot.get("subject")}
-                        )
-                    ),
-                    "f999999",
-                )
-                return f"[[{slot_id}]]"
-
-            bound_reply = _FACT_PLACEHOLDER.sub(substitute, reply)
-            script = chat.scripted_model_from_transcript(
-                replace(transcript, reply_template=bound_reply), workspace
-            )
-            async for chunk in script.stream_function(messages, info):
-                yield chunk
-
-        return FunctionModel(stream_function=stream)
-
-    turn = sa.run_suite_a_turn(q, model_for=model_for)
-    assert sa.grade_trajectory(q, turn) == []
+    transcript = replace(_full_quota_transcript(q), reply_template=reply)
+    turn, failures = _run_and_grade(q, transcript)
+    assert failures == []
     citations = [
         cite
         for event in turn.sse_events

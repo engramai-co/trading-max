@@ -26,6 +26,7 @@ from trading_max.portfolio_math import (
 )
 from trading_max_api.agent import tools
 from trading_max_api.agent.deps import AssistantDepsFactory
+from trading_max_api.agent.facts import mint_slots
 from trading_max_api.artifacts import ArtifactStore
 from trading_max_api.history_reader import HistoryReader, load_history
 from trading_max_api.research import ResearchLedger
@@ -417,6 +418,8 @@ def test_research_pagination_val_evidence_and_freshness(tmp_path):
     states = {row["dataset"]: row["state"] for row in fresh["data"]["items"]}
     assert states["technical"] == "stale"
     assert states["options"] == "failed"
+    assert fresh["quality"]["failed_sources"] == ["options"]
+    assert "fact_slots" not in mint_slots(deps, "data_freshness", fresh)
     decisions = _call(deps, tools.recent_decisions, tools.DecisionsArgs(scope="household"))
     assert {item["kind"] for item in decisions["data"]["items"]} == {
         "broker_daily_decision",
