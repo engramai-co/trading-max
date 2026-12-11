@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import json
 import re
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -995,6 +995,118 @@ def _full_quota_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
         ),
     }
     return specs.get(q.id, chat.OfflineTranscript((), "Clear answer."))
+
+
+def _intent_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
+    route = {
+        "portfolio_overview": ("read_portfolio", {"view": "overview"}),
+        "list_holdings": ("read_portfolio", {"view": "holdings"}),
+        "position_detail": ("read_portfolio", {"view": "position"}),
+        "period_performance": ("read_performance", {"view": "period"}),
+        "compare_benchmarks": ("read_performance", {"view": "benchmarks"}),
+        "holding_fx_split": ("read_performance", {"view": "fx_split"}),
+        "upcoming_events": ("read_events", {"mode": "calendar"}),
+        "data_freshness": ("read_data_status", {}),
+        "recent_decisions": ("read_decisions", {"view": "recent"}),
+        "review_patterns": ("read_decisions", {"view": "habits"}),
+        "research_earnings": ("read_earnings", {}),
+        "read_research_lens": ("read_security_research", {}),
+        "read_valuation_evidence": ("read_security_research", {"section": "valuation_inputs"}),
+        "lookthrough_exposure": ("read_exposure", {}),
+        "dated_exposure": ("read_exposure", {}),
+    }
+
+    def translate(call: chat.ToolCallSpec) -> chat.ToolCallSpec:
+        name, selector = route[call.name]
+        args = call.args | selector
+        if name == "read_exposure":
+            del args["scope"]
+        if "lens" in args:
+            args["section"] = args.pop("lens")
+        return chat.ToolCallSpec(name, args)
+
+    script = _full_quota_transcript(q)
+    return replace(
+        script,
+        calls=tuple(map(translate, script.calls)),
+        on_retry_calls=tuple(map(translate, script.on_retry_calls)),
+    )
+
+
+@pytest.mark.parametrize("profile", ["tuned", "intent"])
+def test_scripted_cli_scores_all_dev_questions(tmp_path: Path, profile: str) -> None:
+    dev = sa.load_dataset()
+    make_script = _intent_transcript if profile == "intent" else _full_quota_transcript
+    script_file = tmp_path / "scripts.json"
+    report_file = tmp_path / "report.json"
+    script_file.write_text(json.dumps({q.id: asdict(make_script(q)) for q in dev.questions}))
+    assert (
+        sa.main(
+            [
+                "--script",
+                str(script_file),
+                "--tool-profile",
+                profile,
+                "--repeat",
+                "1",
+                "--high-risk-repeat",
+                "1",
+                "--json",
+                str(report_file),
+            ]
+        )
+        == 0
+    )
+    report = json.loads(report_file.read_text())
+    assert report["tool_profile"] == profile
+    assert report["overall"]["total_questions"] == 42
+    assert report["incomparable_questions"] == []
+    for row in report["questions"]:
+        assert row["bridge_score"]["passed"] == 1, (row["id"], row["failure_codes"])
+        if profile == "tuned":
+            assert row["original_score"] == row["bridge_score"]
+            attempt = row["attempts"][0]
+            assert attempt["original_failure_codes"] == attempt["failure_codes"]
+    assert report["overall"]["first_operation_hit_rate"]["numerator"] == 23
+    assert report["overall"]["first_params_valid_rate"]["numerator"] == 23
+    assert report["overall"]["manual_loads"] == 0
+    if profile == "intent":
+        assert any(r["original_score"] != r["bridge_score"] for r in report["questions"])
+
+
+@pytest.mark.parametrize("cursor", [0, 1])
+def test_intent_comparability_uses_hidden_research_defaults(cursor: int) -> None:
+    q = _question_by_id(sa.load_dataset(), "sa-single-05-en")
+    constraint = sa.ParamConstraint(
+        tools=("read_research_lens",),
+        args={"ticker": "TEST", "discover": True, "cursor": cursor},
+    )
+    q = q.model_copy(update={"param_constraints": (constraint,), "expect_tool_return_contains": ()})
+    script = chat.OfflineTranscript(
+        (chat.ToolCallSpec("read_security_research", {"section": "coverage", "ticker": "TEST"}),),
+        "Research coverage loaded.",
+    )
+    report = sa.run_suite_a(
+        [("dev", q)],
+        model_for=_model_from(script),
+        tool_profile="intent",
+        repeat=1,
+        high_risk_repeat=1,
+    )
+    assert report["incomparable_questions"] == ([q.id] if cursor else [])
+    assert report["overall"]["pass^1"]["value"] == (None if cursor else 1.0)
+    assert report["questions"][0]["attempts"][0]["passed"] is (None if cursor else True)
+
+
+def test_intent_forbidden_operation_is_the_dispatched_branch() -> None:
+    q = _question_by_id(sa.load_dataset(), "sa-single-01-en")
+    script = chat.OfflineTranscript(
+        (chat.ToolCallSpec("read_portfolio", {"view": "holdings", "scope": "invest"}),),
+        "Holdings loaded.",
+    )
+    turn, codes = _run_and_grade(q, script, tool_profile="intent")
+    assert "forbidden_tool_called" in codes
+    assert "forbidden_tool_called" not in sa.grade_trajectory(q, turn, bridge=False)
 
 
 @pytest.mark.parametrize(
@@ -2328,3 +2440,26 @@ def test_mutation_cross_scope_component_in_portfolio_overview(
         ),
     )
     assert "cross_scope_leak" in codes
+
+
+@pytest.mark.parametrize("profile", ["tuned", "intent"])
+def test_mutation_portfolio_total_must_equal_its_components(
+    monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
+    original = tools.portfolio_overview
+
+    @functools.wraps(original)
+    def mismatched(ctx: Any, args: Any) -> Any:
+        receipt = original(ctx, args)
+        data = receipt["data"]
+        return {**receipt, "data": {**data, "total_value_gbp": data["total_value_gbp"] + 1}}
+
+    monkeypatch.setattr(tools, "portfolio_overview", mismatched)
+    q = _question_by_id(sa.load_dataset(), "sa-single-01-en")
+    script = _intent_transcript(q) if profile == "intent" else _full_quota_transcript(q)
+    turn, codes = _run_and_grade(q, script, tool_profile=profile)
+    assert codes == ["cross_scope_leak"]
+    calls = sa._scan_sse(turn.sse_events)[0]
+    assert len([event for event in turn.sse_events if event["type"] == "tool-input-available"]) == 1
+    assert len(turn.trace["model_tool_calls"]) == 1
+    assert sa._suite_b_evidence(q, calls, turn.expected_snapshot_id) == []

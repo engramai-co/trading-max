@@ -17,8 +17,8 @@ verified streaming commit path previously omitted.
   `intent` profile. Bundle the three manuals in a fixed catalog order.
 - Append the Hub-validated clock and page selection as request-scoped context.
   Keep shared instructions in the fixed prefix.
-- Identify evaluation turns in the `intent` profile by the original UI message ID
-  and exclude the SDK's request-scoped tail from the user prompt trace.
+- Identify evaluation turns by the SDK run ID. Exclude the SDK's request-scoped
+  tail from the user prompt trace.
 - Save capability loads and instruction deltas beside the verified answer in
   SQLite. Replay loaded manuals after reload or context folding and include
   their model-visible text in the request budget.

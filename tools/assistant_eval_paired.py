@@ -48,7 +48,7 @@ from tools.assistant_eval_chat import (
     BenchCaseRubric,
     BenchEvalItem,
     ToolCallSpec,
-    _history_user_prompts,
+    _current_run_start,
     _resolve_placeholders,
     call_spec,
     evaluate_bench_dataset,
@@ -1115,19 +1115,10 @@ def _scripted_multistep_model(
         return delta
 
     async def stream(messages: list[ModelMessage], info: AgentInfo):
-        last_user_idx = next(
-            (
-                idx
-                for idx, _ in reversed(
-                    _history_user_prompts(messages, info.model_request_parameters)
-                )
-                if not any(isinstance(p, ToolReturnPart) for p in messages[idx].parts)
-            ),
-            0,
-        )
+        run_start = _current_run_start(messages)
         successful_returns: list[ToolReturnPart] = []
         prior_tool_rounds = 0
-        for msg in messages[last_user_idx:]:
+        for msg in messages[run_start:]:
             if isinstance(msg, ModelResponse) and any(
                 isinstance(p, ToolCallPart) for p in msg.parts
             ):
