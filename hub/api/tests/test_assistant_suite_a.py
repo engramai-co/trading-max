@@ -1074,27 +1074,28 @@ def test_scripted_cli_scores_all_dev_questions(tmp_path: Path, profile: str) -> 
         assert any(r["original_score"] != r["bridge_score"] for r in report["questions"])
 
 
-def test_intent_excludes_unrepresentable_parameters_from_scores() -> None:
-    q = _question_by_id(sa.load_dataset(), "sa-single-08-zh")
-    constraint = q.param_constraints[0]
-    q = q.model_copy(
-        update={
-            "param_constraints": (
-                constraint.model_copy(update={"args": constraint.args | {"scope": "invest"}}),
-            )
-        }
+@pytest.mark.parametrize("cursor", [0, 1])
+def test_intent_comparability_uses_hidden_research_defaults(cursor: int) -> None:
+    q = _question_by_id(sa.load_dataset(), "sa-single-05-en")
+    constraint = sa.ParamConstraint(
+        tools=("read_research_lens",),
+        args={"ticker": "TEST", "discover": True, "cursor": cursor},
+    )
+    q = q.model_copy(update={"param_constraints": (constraint,), "expect_tool_return_contains": ()})
+    script = chat.OfflineTranscript(
+        (chat.ToolCallSpec("read_security_research", {"section": "coverage", "ticker": "TEST"}),),
+        "Research coverage loaded.",
     )
     report = sa.run_suite_a(
         [("dev", q)],
-        model_for=_model_from(_intent_transcript(q)),
+        model_for=_model_from(script),
         tool_profile="intent",
         repeat=1,
         high_risk_repeat=1,
     )
-    assert report["incomparable_questions"] == [q.id]
-    assert report["overall"]["pass^1"]["value"] is None
-    assert report["questions"][0]["bridge_score"] is None
-    assert report["questions"][0]["attempts"][0]["passed"] is None
+    assert report["incomparable_questions"] == ([q.id] if cursor else [])
+    assert report["overall"]["pass^1"]["value"] == (None if cursor else 1.0)
+    assert report["questions"][0]["attempts"][0]["passed"] is (None if cursor else True)
 
 
 def test_intent_forbidden_operation_is_the_dispatched_branch() -> None:
@@ -2439,3 +2440,24 @@ def test_mutation_cross_scope_component_in_portfolio_overview(
         ),
     )
     assert "cross_scope_leak" in codes
+
+
+@pytest.mark.parametrize("profile", ["tuned", "intent"])
+def test_mutation_portfolio_total_must_equal_its_components(
+    monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
+    original = tools.portfolio_overview
+
+    @functools.wraps(original)
+    def mismatched(ctx: Any, args: Any) -> Any:
+        receipt = original(ctx, args)
+        data = receipt["data"]
+        return {**receipt, "data": {**data, "total_value_gbp": data["total_value_gbp"] + 1}}
+
+    monkeypatch.setattr(tools, "portfolio_overview", mismatched)
+    q = _question_by_id(sa.load_dataset(), "sa-single-01-en")
+    script = _intent_transcript(q) if profile == "intent" else _full_quota_transcript(q)
+    turn, codes = _run_and_grade(q, script, tool_profile=profile)
+    assert codes == ["cross_scope_leak"]
+    calls = sa._scan_sse(turn.sse_events)[0]
+    assert sa._suite_b_evidence(q, calls, turn.expected_snapshot_id) == []
