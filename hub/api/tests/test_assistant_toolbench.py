@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import time
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -157,7 +158,7 @@ def test_dispatch_validates_dates_before_reading(state_root, monkeypatch):
     assert tools.DecisionsArgs(scope="invest", range="1M", since="2024-02-29").since == "2024-02-29"
     registry = toolbench.RoleToolset(toolbench.build_assistant_toolset())
     deps = toolbench.open_hub(state_root, "tuned").for_run()
-    dispatch = toolbench._dispatcher(registry, "recent_decisions")
+    dispatch = partial(toolbench.dispatch_call, registry, "recent_decisions")
     _, stages, outcome = toolbench.call_once(
         dispatch, deps, {"scope": "invest", "range": "1M", "since": "2026-02-30"}
     )
@@ -198,7 +199,7 @@ def test_dispatch_times_abandoned_worker_after_real_timeout(state_root):
         return {"status": "ok"}
 
     registry.add_function(tools._async_tool(slow_read), takes_ctx=True, timeout=0.03)
-    dispatch = toolbench._dispatcher(toolbench.RoleToolset(registry), "slow_read")
+    dispatch = partial(toolbench.dispatch_call, toolbench.RoleToolset(registry), "slow_read")
     deps = toolbench.open_hub(state_root, "tuned").for_run()
     total, stages, outcome = toolbench.call_once(dispatch, deps, {"scope": "invest"})
     assert outcome == "retry:timeout"

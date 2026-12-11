@@ -183,6 +183,9 @@ function recordHref(ref: Evidence): string | null {
       for (const key of ["date","start","end","eventId","event","field","timezone","eventTicker","market","limit","cursor","reference","observation","unselected"]) {
         if (a[key]) params.set(key,a[key]);
       }
+      if (a.kinds && ref.tool === "upcoming_events") {
+        for (const kind of a.kinds.split(",")) params.append("kinds", kind);
+      }
       if (a.date) params.set("eventDate",a.date);
       if (ref.tool === "research_headline" && ref.source === "publisher" && !a.field) params.set("field","/data/title");
       if (a.ticker) params.set("ticker",a.ticker);
@@ -261,6 +264,9 @@ export function completedEvidence(message: UIMessage) {
     const args = evidenceArguments(raw, output);
     if (tool === "upcoming_events" || tool === "news_and_events") {
       for (const key of ["cursor","limit"]) if (typeof raw[key] === "number") args[key] = String(raw[key]);
+    }
+    if (tool === "upcoming_events" && Array.isArray(raw.kinds) && raw.kinds.every(kind => typeof kind === "string")) {
+      args.kinds = raw.kinds.join(",");
     }
     const ref: Evidence = { evidenceId: id, tool, arguments: args, source: tool === "read_research_lens" && lensWords[args.lens] || destinations[tool][1] };
     if (tool === "research_headline") {

@@ -80,7 +80,8 @@ include work the thread did after that timeout.
 
 With `--dispatch`, `cold` starts a fresh Python process per sample. A cold sample can still
 benefit from the OS page cache. `warm` reuses the process and snapshot across fresh turns.
-`page` follows the first page's cursor in the same turn, when available. `all` runs all three.
+Dispatch mode also supports `page`, which follows the first page's cursor in the same turn.
+`all` runs all three.
 Output contains timings, tool names and outcome labels. Use a synthetic workspace or an
 APFS clone.
 
@@ -89,6 +90,6 @@ uv run python -m trading_max_api.agent.toolbench --state-root /tmp/tm-bench-root
 ```
 
 `upcoming_events` accepts `kinds` for macro releases, earnings, dividends and exchange
-closures. A macro-only query reads the macro publication directly. `read_research_lens`
-routes `field=earningsEvents` to the analyst view automatically. Calendar dates are
-validated as Gregorian days before reading a publication.
+closures. Macro-only queries read the macro publication directly. Calendar citations retain
+the category filters. `read_research_lens` routes `field=earningsEvents` and its citations to
+the analyst view. Calendar dates are validated before reading a publication.

@@ -13940,6 +13940,7 @@ export interface operations {
                 scope?: "broker_total" | "invest" | "isa" | "household" | "cfd";
                 timezone?: string;
                 market?: ("US" | "GB" | "EA" | "JP" | "HK" | "KR") | null;
+                kinds?: ("macro" | "earnings" | "dividend" | "exchange")[] | null;
                 eventTicker?: components["schemas"]["Ticker"] | null;
                 limit?: number;
                 cursor?: number;

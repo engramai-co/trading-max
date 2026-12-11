@@ -112,19 +112,13 @@ def tool_arguments(name: str, anchor: date, options: argparse.Namespace, listing
         args = {"scope": options.scope, "start": start.isoformat(), "end": end.isoformat()}
         if options.market:
             args["market"] = options.market
-        if options.event_ticker:
-            args["ticker"] = options.ticker
         if name == "upcoming_events" and options.kind:
             args["kinds"] = options.kind
         return UpcomingEventArgs if name == "upcoming_events" else EventArgs, args
     if name == "period_performance":
         return PeriodArgs, {"scope": options.scope, "range": options.range}
     if name == "read_research_lens":
-        return ResearchArgs, {
-            "ticker": options.ticker,
-            "lens": options.lens,
-            "field": options.field,
-        }
+        return ResearchArgs, {"ticker": options.ticker, "lens": options.lens}
     if name == "research_earnings":
         return SecurityArgs, {"ticker": options.ticker}
     return ValuationArgs, {"ticker": options.ticker, "listing": listing}
@@ -223,10 +217,6 @@ def _cold_dispatch(root: Path, profile: str, name: str, args: dict) -> Sample:
     return total, stages, outcome
 
 
-def _dispatcher(registry, name: str):
-    return partial(dispatch_call, registry, name)
-
-
 def benchmark(options: argparse.Namespace) -> dict[str, Any]:
     root = Path(options.state_root).expanduser()
     hub = open_hub(root, options.profile)
@@ -249,7 +239,7 @@ def benchmark(options: argparse.Namespace) -> dict[str, Any]:
                 continue
         model, arguments = tool_arguments(name, anchor, options, listing)
         if options.dispatch:
-            function = _dispatcher(registry, name)
+            function = partial(dispatch_call, registry, name)
             args = arguments
         else:
             function = base.tools[name].function
@@ -271,16 +261,14 @@ def benchmark(options: argparse.Namespace) -> dict[str, Any]:
             modes["warm"] = summarise(
                 [call_once(function, hub.for_run(), args) for _ in range(options.repeat)]
             )
-        if options.mode in ("page", "all") and "cursor" in model.model_fields:
+        if options.dispatch and options.mode in ("page", "all") and "cursor" in model.model_fields:
             turn = hub.for_run()
             first = {**arguments, "limit": 1}
             second = first.copy()
-            first_args = first if options.dispatch else model.model_validate(first)
-            call_once(function, turn, first_args, next_page=second)
+            call_once(function, turn, first, next_page=second)
             if "cursor" in second:
-                page = second if options.dispatch else model.model_validate(second)
                 modes["page"] = summarise(
-                    [call_once(function, turn, page) for _ in range(options.repeat)]
+                    [call_once(function, turn, second) for _ in range(options.repeat)]
                 )
         if not modes:
             report["skipped"][name] = "no next page"
@@ -319,12 +307,10 @@ def parser() -> argparse.ArgumentParser:
     parser.add_argument("--ticker")
     parser.add_argument("--listing")
     parser.add_argument("--dispatch", action="store_true")
-    parser.add_argument("--event-ticker", action="store_true")
     parser.add_argument("--market", choices=("US", "GB", "EA", "JP", "HK", "KR"))
     parser.add_argument(
         "--kind", action="append", choices=("macro", "earnings", "dividend", "exchange")
     )
-    parser.add_argument("--field", choices=("earningsEvents",))
     parser.add_argument("--lens", default="overview")
     parser.add_argument("--profile", choices=("tuned", "legacy"), default="tuned")
     parser.add_argument("--json", action="store_true")
@@ -338,11 +324,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             root, profile, name, args = json.load(sys.stdin)
             registry = RoleToolset(build_assistant_toolset(), mint_facts=True)
             sample = call_once(
-                _dispatcher(registry, name), open_hub(Path(root), profile).for_run(), args
+                partial(dispatch_call, registry, name),
+                open_hub(Path(root), profile).for_run(),
+                args,
             )
             sys.stdout.write(json.dumps(sample))
             return 0
-        options = parser().parse_args(arguments)
+        cli = parser()
+        options = cli.parse_args(arguments)
+        if options.mode in ("page", "all") and not options.dispatch:
+            cli.error("page and all require dispatch")
         report = benchmark(options)
     except Exception as error:
         sys.stderr.write(f"toolbench: {type(error).__name__}\n")

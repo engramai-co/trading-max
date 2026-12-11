@@ -33,6 +33,13 @@ describe("assistant evidence routing", () => {
     expect(evidenceHref(ref)).toBe("/holdings?account=B&q=SYNT&evidence=list_holdings");
     expect(evidenceHref({...ref, tool:"made_up"})).toBeNull();
   });
+  it("links earnings events to the analyst view returned by the Hub", () => {
+    const message = fieldReply("read_research_lens",
+      {bound_arguments:{lens:"analyst"}}, "/status", {ticker:"SYNT", lens:"technical", field:"earningsEvents"});
+    const evidence = messageEvidence(message).get("ev_local")!;
+    expect(evidence.source).toBe("analysts");
+    expect(new URL(evidenceHref(evidence)!, "http://localhost").searchParams.get("view")).toBe("analyst");
+  });
   it("recovers references from the same message's tool output", () => {
     const message: UIMessage = {id:"a",role:"assistant",parts:[{type:"dynamic-tool",toolName:"read_research_lens",toolCallId:"c",state:"output-available",
       input:{args:{ticker:"SYNT",lens:"technical"}},output:{evidence_id:"ev_test"}}]};
@@ -90,10 +97,10 @@ describe("financial claims and their cited tool output", () => {
   });
 });
 
-function fieldReply(toolName: string, output: Record<string, unknown>, pointer: string): UIMessage {
+function fieldReply(toolName: string, output: Record<string, unknown>, pointer: string, input = {}): UIMessage {
   const id = output.evidence_id ?? "ev_local";
   return {id:"answer",role:"assistant",parts:[
-    {type:"dynamic-tool",toolName,toolCallId:"tool",state:"output-available",input:{},
+    {type:"dynamic-tool",toolName,toolCallId:"tool",state:"output-available",input,
       output:{status:"ok",evidence_id:"ev_local", ...output}},
     {type:"text",text:`{{${pointer}}} [${id}]\n{{insufficient-evidence}} [inference]`},
   ]};
@@ -479,14 +486,16 @@ it("resolves each published historical event date to its source in mixed replies
   }
 });
 
-it("preserves the selected market on an early-close source link", () => {
+it("preserves the selected market and ordered kinds on an early-close source link", () => {
   const {output, arguments:args} = earlyClose;
-  const message = fieldReply("upcoming_events", {...output,bound_arguments:args}, "/data/items/0/date");
+  const kinds = ["dividend", "exchange"];
+  const message = fieldReply("upcoming_events", {...output,bound_arguments:args}, "/data/items/0/date", {kinds});
   const [line] = verifiedLines(message, "en");
   const url = new URL(evidenceHref(line.evidence!)!, "http://localhost");
   expect(Object.fromEntries(url.searchParams)).toMatchObject({
     market:args.market,eventTicker:args.ticker,eventId:output.data.items[0].evidence_id,snapshotId:output.snapshot_id,
   });
+  expect(url.searchParams.getAll("kinds")).toEqual(kinds);
 });
 
 it.each([

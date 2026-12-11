@@ -35058,6 +35058,31 @@
           },
           {
             "in": "query",
+            "name": "kinds",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "macro",
+                      "earnings",
+                      "dividend",
+                      "exchange"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kinds"
+            }
+          },
+          {
+            "in": "query",
             "name": "eventTicker",
             "required": false,
             "schema": {

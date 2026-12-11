@@ -1006,6 +1006,15 @@ class RoleToolset(WrapperToolset):
             _rethrow_retry(exc, ctx)
         if isinstance(result, dict):
             bound = _attach_bound_arguments(ctx.deps, name, tool_args, result)
+            if (
+                name == "read_research_lens"
+                and _effective_tool_args(tool_args).get("field") == "earningsEvents"
+            ):
+                bound["bound_arguments"] = {
+                    **bound.get("bound_arguments", {}),
+                    "lens": "analyst",
+                    "discover": "false",
+                }
             if self.mint_facts:
                 return mint_slots(ctx.deps, name, bound, max_bytes=MAX_RESULT_BYTES)
             return bound

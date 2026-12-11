@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import shutil
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -25,7 +27,7 @@ from trading_max.research.assistant_projection import (
 from trading_max.research.held_funds import BROKER_SNAPSHOT_KEY, FUND_PRICES_KEY
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
 from trading_max.research.valuation_evidence import EvidenceBinding, Metric
-from trading_max_api.agent import research_tools, tools
+from trading_max_api.agent import research_tools, toolbench, tools
 from trading_max_api.agent.deps import AssistantDepsFactory
 from trading_max_api.alert_monitor import LiveAlertStore
 from trading_max_api.artifacts import ArtifactStore
@@ -557,11 +559,26 @@ def test_sliced_and_whole_artifact_paths_match_for_all_affected_tools(
 
         direct = tools.ResearchArgs(ticker=ticker, field="earningsEvents")
         explicit = direct.model_copy(update={"lens": "analyst"})
-        conflicting = direct.model_copy(update={"lens": "overview", "discover": True})
         expected = tools.read_research_lens(unsliced_ctx, explicit)
         assert [row["status"] for row in expected["data"]["items"]] == ["reported", "scheduled"]
         assert tools.read_research_lens(sliced_ctx, direct) == expected
-        assert tools.read_research_lens(sliced_ctx, conflicting) == expected
+        technical_ctx = replace(
+            sliced_ctx,
+            deps=replace(
+                sliced_ctx.deps, page_bindings={"read_research_lens": {"lens": "technical"}}
+            ),
+        )
+        routed = asyncio.run(
+            toolbench.dispatch_call(
+                tools.RoleToolset(tools.build_assistant_toolset()),
+                "read_research_lens",
+                technical_ctx,
+                {"ticker": ticker, "field": "earningsEvents", "discover": True},
+            )
+        )
+        bound = routed.pop("bound_arguments")
+        assert (bound["lens"], bound["discover"]) == ("analyst", "false")
+        assert routed == expected
 
         earnings_args = research_tools.SecurityArgs(ticker=ticker)
         sliced_earnings = research_tools.research_earnings(sliced_ctx, earnings_args)

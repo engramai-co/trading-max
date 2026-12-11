@@ -18,7 +18,13 @@ from trading_max_api.credentials import InMemoryCredentialStore
 
 
 def publish(
-    store, headline="Synthetic release", *, eps_currency="USD", markers=None, earnings_dates=None
+    store,
+    headline="Synthetic release",
+    *,
+    eps_currency="USD",
+    markers=None,
+    earnings_dates=None,
+    macro_boundary=False,
 ):
     from trading_max.research.analyst_evidence import earnings_events
 
@@ -179,6 +185,15 @@ def publish(
             }
         },
     }
+    if macro_boundary:
+        macro = payloads[MACRO_KEY]
+        macro.update(window_start="2026-11-26", window_end="2026-11-30")
+        macro["sources"]["hk"]["events"][0].update(
+            market="US",
+            date="2026-11-25",
+            instant="2026-11-26T02:00:00+00:00",
+            timezone="America/New_York",
+        )
     return store.publish_typed(
         scope="research",
         source="synthetic",
@@ -291,28 +306,7 @@ def test_macro_calendar_matches_full_rows_and_reads_only_macro(
     tmp_path, monkeypatch, market, day, expected
 ):
     store = ArtifactStore(tmp_path)
-    manifest = publish(store)
-    macro = store.read_json(manifest.run_id, MACRO_KEY)
-    release = macro["sources"]["hk"]["events"][0]
-    release.update(
-        market="US",
-        date="2026-11-25",
-        instant="2026-11-26T02:00:00+00:00",
-        timezone="America/New_York",
-    )
-    macro.update(window_start="2026-11-26", window_end="2026-11-30")
-    store.publish_typed(
-        scope="research",
-        source="synthetic",
-        artifacts=[
-            store.immutable_artifacts.put_json(key=ref.key, payload=macro)
-            if ref.key == MACRO_KEY
-            else store.immutable_artifacts.put_json(
-                key=ref.key, payload=store.read_json(manifest.run_id, ref.key)
-            )
-            for ref in manifest.artifacts
-        ],
-    )
+    publish(store, macro_boundary=True)
     query = {"scope": "invest", "market": market, "start": day, "end": day, "limit": 20}
     factory = AssistantDepsFactory(store)
     full = events.event_data(factory.for_run(), events.EventArgs(**query), upcoming=True)
@@ -831,12 +825,15 @@ def test_cited_holding_event_returns_the_original_single_row(tmp_path, ticker, k
         assert client.get(path, params=query | {"event_id": "ev_missing"}).status_code == 404
 
 
-def test_bound_market_calendar_row_reopens_with_the_original_arguments(tmp_path):
+@pytest.mark.parametrize("kinds", [None, ["exchange"], ["dividend", "exchange"]])
+def test_bound_market_calendar_row_reopens_with_the_original_arguments(tmp_path, kinds):
     app = create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
     publish(app.state.store)
     deps = app.state.assistant.deps_for_run("research", "Europe/London")
     day = "2026-11-27"
-    args = events.EventArgs(ticker="ALFA", market="US", start=day, end=day, scope="broker_total")
+    args = events.UpcomingEventArgs(
+        ticker="ALFA", market="US", start=day, end=day, scope="broker_total", kinds=kinds
+    )
     response = events.event_data(deps, args, upcoming=True)
     rows = response["data"]["items"]
     assert any(row["kind"] == "half_day" for row in rows), rows
@@ -854,6 +851,8 @@ def test_bound_market_calendar_row_reopens_with_the_original_arguments(tmp_path)
         "evidenceId": response["evidence_id"],
         "snapshotId": deps.snapshot_id,
     }
+    if kinds:
+        params["kinds"] = kinds
     reopened = TestClient(app).get("/v1/research/MARKET/citation", params=params)
     assert reopened.status_code == 200, (reopened.status_code, row["date"], row["market"])
     assert reopened.json()["output"]["data"]["items"] == rows
