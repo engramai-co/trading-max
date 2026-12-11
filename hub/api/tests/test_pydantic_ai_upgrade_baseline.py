@@ -821,6 +821,78 @@ def test_provider_request_payloads_match_2_68_baseline(monkeypatch, case):
         assert actual_copy == expected_copy
 
 
+@pytest.mark.parametrize(
+    ("provider", "endpoint", "role"),
+    [
+        ("openai", "/v1/responses", "developer"),
+        ("openai-codex", "/backend-api/codex/responses", "system"),
+        ("deepseek", "/chat/completions", "system"),
+    ],
+)
+def test_intent_context_roles_on_wire_and_absence_from_sqlite(
+    monkeypatch, tmp_path, provider, endpoint, role
+):
+    case = next(row for row in _REQUESTS_FIXTURE["cases"] if row["provider"] == provider)
+    streams = [
+        stream.replace(r"Total is \u00a31,234.50 [ev_test].", "The lookup finished.")
+        for stream in case["streams"]
+    ]
+    captured = []
+
+    def transport(request):
+        captured.append(_wire_snapshot(request))
+        return httpx2.Response(
+            200, text=streams.pop(0), headers={"content-type": "text/event-stream"}
+        )
+
+    monkeypatch.setattr(
+        llm_model_module, "_base_transport", lambda: httpx2.MockTransport(transport)
+    )
+
+    async def bind(_route):
+        codex = provider == "openai-codex"
+        connection = ModelConnection(
+            provider=provider,
+            model=case["model"],
+            base_url=case["base_url"],
+            api_key=None if codex else "synthetic-key",
+            codex_credentials=_SyntheticCodexCredentials() if codex else None,
+        )
+        return BoundModel(build_model(connection, max_retries=0), run_settings(case["reasoning"]))
+
+    app, service = _make_app(tmp_path / "intent-context.db", bind)
+    service.tool_profile = "intent"
+    prompt = "Read the Invest account total."
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/assistant/chat?page=overview&tz=UTC",
+            json=_user_turn("intent-context", "u1", prompt),
+        )
+        assert response.status_code == 200
+        assert not [event for event in _parse_sse(response.text) if event["type"] == "error"]
+
+    marker = "Verified turn context"
+    assert len(captured) == 2
+    for request in captured:
+        assert request["endpoint"] == endpoint
+        body = request["body"]
+        wire_messages = body["messages"] if provider == "deepseek" else body["input"]
+        [summary] = [message for message in wire_messages if marker in json.dumps(message)]
+        assert summary["role"] == role
+        assert summary == wire_messages[-1]
+        assert "2026-11-20 12:00 (UTC)" in summary["content"]
+        assert "the overview page" in summary["content"]
+
+    async def reload():
+        conversation = await service.store.load("intent-context", scope="workspace")
+        assert conversation is not None
+        parts = [part for message in conversation.messages for part in message.parts]
+        assert [part.content for part in parts if isinstance(part, UserPromptPart)] == [prompt]
+        assert marker not in str(conversation.messages)
+
+    asyncio.run(reload())
+
+
 def test_sse_tool_continuation_and_retry_match_2_68_baseline(tmp_path):
     async def tool_cont_stream(messages, info: AgentInfo):
         last = messages[-1]

@@ -110,6 +110,22 @@ def test_zero_tool_questions_reject_manual_loading_in_the_model_trace(qid: str) 
     }
 
 
+@pytest.mark.parametrize("load_manual", [False, True])
+def test_intent_request_context_does_not_restart_offline_tool_turn(load_manual):
+    q = _question_by_id(sa.load_dataset(), "sa-single-01-en")
+    calls = [chat.ToolCallSpec("read_portfolio", {"view": "overview"})]
+    if load_manual:
+        calls.insert(0, chat.ToolCallSpec("load_capability", {"id": "decision-review"}))
+    transcript = chat.OfflineTranscript(tuple(calls), "Cash is [[f1]].")
+    turn = sa.run_suite_a_turn(q, tool_profile="intent", model_for=_model_from(transcript))
+    assert not [event for event in turn.sse_events if event["type"] == "error"]
+    assert turn.trace["history_prompts"] == (q.question,)
+    assert [call["tool_name"] for call in turn.trace["model_tool_calls"]] == [
+        call.name for call in calls
+    ]
+    assert len(sa._scan_sse(turn.sse_events)[0]) == len(calls)
+
+
 def test_dev_dataset_seal_quotas_context_and_tool_schemas() -> None:
     ds = sa.load_dataset()
     assert sa.dataset_sha256(ds) == sa.DEV_SHA256

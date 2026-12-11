@@ -16,7 +16,6 @@ from pydantic_ai.messages import (
     ModelResponse,
     ToolCallPart,
     ToolReturnPart,
-    UserPromptPart,
 )
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
@@ -49,6 +48,7 @@ from tools.assistant_eval_chat import (
     BenchCaseRubric,
     BenchEvalItem,
     ToolCallSpec,
+    _history_user_prompts,
     _resolve_placeholders,
     call_spec,
     evaluate_bench_dataset,
@@ -1115,15 +1115,15 @@ def _scripted_multistep_model(
         return delta
 
     async def stream(messages: list[ModelMessage], info: AgentInfo):
-        last_user_idx = max(
+        last_user_idx = next(
             (
                 idx
-                for idx, msg in enumerate(messages)
-                if isinstance(msg, ModelRequest)
-                and any(isinstance(p, UserPromptPart) for p in msg.parts)
-                and not any(isinstance(p, ToolReturnPart) for p in msg.parts)
+                for idx, _ in reversed(
+                    _history_user_prompts(messages, info.model_request_parameters)
+                )
+                if not any(isinstance(p, ToolReturnPart) for p in messages[idx].parts)
             ),
-            default=0,
+            0,
         )
         successful_returns: list[ToolReturnPart] = []
         prior_tool_rounds = 0
