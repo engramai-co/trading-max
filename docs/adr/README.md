@@ -158,7 +158,7 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0111](0111-web-shell-hydration-and-persisted-state.md) | Web shell hydration, pre-paint layout storage, and persisted client keys | Accepted |
 | [ADR-0112](0112-assistant-motion-and-progress.md) | MaxAI Progress Motion, Base UI AI Elements, and Screen-Reader Pacing | Accepted |
 | [ADR-0115](0115-hub-diagnostics-and-admin-api.md) | Hub diagnostics database, issue catalog, event identity, and admin credential model | Accepted |
-| [ADR-0116](0116-maxai-tool-menus-bindings-caching-and-errors.md) | MaxAI page-scoped tool menus, parameter bindings, read-cost caching, and error taxonomy | Accepted |
+| [ADR-0116](0116-maxai-tool-menus-bindings-caching-and-errors.md) | MaxAI page-scoped tool menus, parameter bindings, read-cost caching, and error taxonomy | Superseded by ADR-0130 |
 | [ADR-0118](0118-macos-release-directory-cleanup.md) | Bounded macOS release directory cleanup and single-target recovery | Accepted |
 | [ADR-0119](0119-maxai-interface-switch.md) | MaxAI interface switch, hidden by default | Accepted |
 | [ADR-0120](0120-artifact-digest-verification-per-file-stamp.md) | Verify JSON artifact digests once per file stamp per store | Accepted |
@@ -168,6 +168,7 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0124](0124-maxai-suite-b-agent-judging.md) | Offline agent judging for MaxAI-Bench Suite B | Accepted |
 | [ADR-0125](0125-suite-a-subscription-budget.md) | Suite A subscription budgets and read-only Codex credentials | Accepted |
 | [ADR-0126](0126-maxai-fact-evidence-kinds.md) | MaxAI fact registration by evidence kind | Accepted |
-| [ADR-0127](0127-maxai-intent-tool-profile.md) | MaxAI intent tool profile | Accepted |
+| [ADR-0127](0127-maxai-intent-tool-profile.md) | MaxAI intent tool profile | Superseded by ADR-0130 |
 | [ADR-0128](0128-maxai-deferred-manuals-and-fixed-prefix.md) | MaxAI deferred manuals and fixed request prefix | Accepted |
-| [ADR-0129](0129-suite-a-intent-scoring.md) | Score Suite A by dispatched intent operation | Accepted |
+| [ADR-0129](0129-suite-a-intent-scoring.md) | Score Suite A by dispatched intent operation | Superseded by ADR-0130 |
+| [ADR-0130](0130-maxai-intent-tool-surface.md) | Use one intent tool surface for MaxAI | Accepted |

@@ -95,7 +95,7 @@ def registry():
 
 def _ctx(workspace, page=None):
     return RunContext(
-        deps=workspace.deps_for_run(page, tool_profile="intent"),
+        deps=workspace.deps_for_run(page),
         model=TestModel(),
         usage=RunUsage(),
         max_retries=1,
@@ -241,7 +241,7 @@ async def test_intent_dispatch_matches_original_read(
     raw = {selector: view, **params} if selector else params
     legacy = {k: v for k, v in params.items() if k != "view"} | fixed
     old_args = original.args_validator.validate_python(legacy)
-    old_deps = replace(ctx.deps, tool_profile="tuned", turn_state=TurnState())
+    old_deps = replace(ctx.deps, turn_state=TurnState())
     old = await registry._call_read(operation, old_args, replace(ctx, deps=old_deps), original)
     old = mint_slots(old_deps, operation, old, tool_args=old_args["args"].model_dump(mode="json"))
 
@@ -465,7 +465,6 @@ def test_suite_a_service_selects_intent_and_applies_page_defaults():
     )
     turn = suite.run_suite_a_turn(
         q,
-        tool_profile="intent",
         model_for=lambda _q, ws: suite.chat.scripted_model_from_transcript(transcript, ws),
     )
     calls = suite._scan_sse(turn.sse_events)[0]
@@ -514,7 +513,7 @@ async def test_intent_calendar_exchange_keeps_the_existing_events(
     args = tool.args_validator.validate_python({"mode": "calendar", **raw})
     current = await registry.call_tool("read_events", args, ctx, tool)
     old = events.upcoming_events(
-        replace(ctx, deps=replace(ctx.deps, tool_profile="tuned")),
+        ctx,
         events.UpcomingEventArgs.model_validate(raw),
     )
     assert current["evidence_id"] == old["evidence_id"]

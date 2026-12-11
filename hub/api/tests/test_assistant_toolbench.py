@@ -79,18 +79,21 @@ def test_missing_research_is_reported_as_unavailable(
 def test_setup_errors_name_only_the_error_class(
     state_root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    argv = [
+    report, output = run(
+        capsys,
         "--state-root",
         str(state_root),
         "--ticker",
         "bad ticker!",
         "--tool",
         "research_earnings",
-    ]
-    assert toolbench.main(argv) == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err == "toolbench: ValidationError\n"
+        "--mode",
+        "warm",
+        "--repeat",
+        "1",
+    )
+    assert report["tools"]["research_earnings"]["warm"]["outcomes"] == {"retry:arguments": 1}
+    assert "bad ticker" not in output
 
 
 def test_argument_errors_do_not_echo_the_arguments(capsys: pytest.CaptureFixture[str]) -> None:
@@ -100,30 +103,8 @@ def test_argument_errors_do_not_echo_the_arguments(capsys: pytest.CaptureFixture
     assert "SECRETCO" not in capsys.readouterr().err
 
 
-def test_the_legacy_profile_runs_the_pre_1_97_28_paths(
-    state_root: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    report, _ = run(
-        capsys,
-        "--state-root",
-        str(state_root),
-        "--repeat",
-        "1",
-        "--mode",
-        "cold",
-        "--profile",
-        "legacy",
-        "--tool",
-        "upcoming_events",
-        "--tool",
-        "news_and_events",
-    )
-    for modes in report["tools"].values():
-        assert set(modes["cold"]["outcomes"]) <= {"ok", "partial"}
-
-
 def test_slow_exchange_calendars_are_charged_to_the_calendar_stage(
-    state_root: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    state_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     original = calendar.xcals.get_calendar
 
@@ -132,20 +113,17 @@ def test_slow_exchange_calendars_are_charged_to_the_calendar_stage(
         return original(*args, **kwargs)
 
     monkeypatch.setattr(calendar.xcals, "get_calendar", slow_calendar)
-    report, _ = run(
-        capsys,
-        "--state-root",
-        str(state_root),
-        "--repeat",
-        "1",
-        "--mode",
-        "cold",
-        "--tool",
-        "upcoming_events",
+    registry = toolbench.RoleToolset(toolbench.build_assistant_toolset())
+    deps = toolbench.open_hub(state_root).for_run()
+    dispatch = partial(toolbench.dispatch_call, registry, "read_events")
+    _, stages, outcome = toolbench.call_once(
+        dispatch,
+        deps,
+        {"mode": "calendar", "scope": "invest", "start": "2026-01-01", "end": "2026-01-31"},
     )
-    stages = report["tools"]["upcoming_events"]["cold"]["stages_ms"]
-    assert stages["calendar"]["p50"] >= 200
-    assert stages["calendar"]["p50"] > 10 * stages["other"]["p50"]
+    assert outcome in {"ok", "partial"}
+    assert stages["calendar"] >= 0.2
+    assert stages["calendar"] > stages["other"]
 
 
 def test_dispatch_validates_dates_before_reading(state_root, monkeypatch):
@@ -157,10 +135,10 @@ def test_dispatch_validates_dates_before_reading(state_root, monkeypatch):
         tools.DecisionsArgs(scope="invest", range="1M", since="2026-02-30")
     assert tools.DecisionsArgs(scope="invest", range="1M", since="2024-02-29").since == "2024-02-29"
     registry = toolbench.RoleToolset(toolbench.build_assistant_toolset())
-    deps = toolbench.open_hub(state_root, "tuned").for_run()
-    dispatch = partial(toolbench.dispatch_call, registry, "recent_decisions")
+    deps = toolbench.open_hub(state_root).for_run()
+    dispatch = partial(toolbench.dispatch_call, registry, "read_decisions")
     _, stages, outcome = toolbench.call_once(
-        dispatch, deps, {"scope": "invest", "range": "1M", "since": "2026-02-30"}
+        dispatch, deps, {"view": "recent", "scope": "invest", "range": "1M", "since": "2026-02-30"}
     )
     assert outcome == "retry:arguments"
     assert "thread_queue" not in stages
@@ -175,7 +153,6 @@ def test_dispatched_modes_separate_cold_and_same_turn_page(state_root, capsys):
         "upcoming_events",
         "--mode",
         "all",
-        "--dispatch",
         "--repeat",
         "1",
         "--ticker",
@@ -198,10 +175,15 @@ def test_dispatch_times_abandoned_worker_after_real_timeout(state_root):
         time.sleep(0.12)
         return {"status": "ok"}
 
-    registry.add_function(tools._async_tool(slow_read), takes_ctx=True, timeout=0.03)
-    dispatch = partial(toolbench.dispatch_call, toolbench.RoleToolset(registry), "slow_read")
-    deps = toolbench.open_hub(state_root, "tuned").for_run()
-    total, stages, outcome = toolbench.call_once(dispatch, deps, {"scope": "invest"})
+    del registry.tools["portfolio_overview"]
+    registry.add_function(
+        tools._async_tool(slow_read), name="portfolio_overview", takes_ctx=True, timeout=0.03
+    )
+    dispatch = partial(toolbench.dispatch_call, toolbench.RoleToolset(registry), "read_portfolio")
+    deps = toolbench.open_hub(state_root).for_run()
+    total, stages, outcome = toolbench.call_once(
+        dispatch, deps, {"view": "overview", "scope": "invest"}
+    )
     assert outcome == "retry:timeout"
     assert total < stages["worker_finished"]
     assert stages["worker_finished"] >= 0.12

@@ -597,7 +597,9 @@ def test_follow_up_cannot_read_money_for_another_selection(tmp_path, called_scop
         "start": "2026-02-03T12:00:00Z",
         "end": STAMP,
     }
-    stream, _ = answer_after_tool("selected_money", json.dumps({**selected, "scope": called_scope}))
+    stream, _ = answer_after_tool(
+        "read_selected_card", json.dumps({"view": "selected_money", "scope": called_scope})
+    )
     app, service = make_app(tmp_path, stream)
     service.agent = build_assistant_agent([build_assistant_toolset()])
     service.deps_for_run = lambda page, tz: replace(deps, page_sources=inputs(), page_hint=page)

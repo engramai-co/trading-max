@@ -76,6 +76,19 @@ def database(path: Path) -> SqliteDatabase:
     return SqliteDatabase(path / "trading_max.db", migrations_dir=MIGRATIONS)
 
 
+def _turn_context(messages) -> str:
+    return str(messages[-1].parts[-1].content)
+
+
+def _without_turn_context(parts):
+    return [
+        part
+        for part in parts
+        if not isinstance(part, UserPromptPart)
+        or not str(part.content).startswith("<system>Verified turn context")
+    ]
+
+
 def answer_after_tool(tool: str, args: str = "{}"):
     seen: list[list] = []
 
@@ -197,8 +210,7 @@ def test_store_preserves_loaded_capability_instruction(tmp_path, monkeypatch, lo
         )
         return BoundModel(FunctionModel(stream_function=stream), {}, capabilities=capabilities)
 
-    app, service = make_app(tmp_path, stream, bind=bind)
-    service.tool_profile = "intent"
+    app, _ = make_app(tmp_path, stream, bind=bind)
     with TestClient(app) as client:
         response = client.post(
             "/v1/assistant/chat", json=user_turn("manual", "u1", "Compare the earnings measures.")
@@ -223,27 +235,17 @@ def test_store_preserves_loaded_capability_instruction(tmp_path, monkeypatch, lo
     )
     assert any(isinstance(part, CapabilityLoadDeltaPart) for part in parts) == load_from_code
 
-    fresh_app, fresh_service = make_app(tmp_path, stream, bind=bind)
+    fresh_app, _ = make_app(tmp_path, stream, bind=bind)
     with TestClient(fresh_app) as client:
-        for turn, profile in enumerate(("tuned", "legacy", "intent", "intent", "intent"), 2):
-            fresh_service.tool_profile = profile
-            if turn == 5:
+        for turn in range(2, 5):
+            if turn == 4:
                 monkeypatch.setattr(runtime_module, "TURN_SOFT_TOKENS", 1)
-            prompt = (
-                lookup_prompt if profile == "tuned" else "And how should I read the comparison?"
-            )
             response = client.post(
                 "/v1/assistant/chat",
-                json=user_turn("manual", f"u{turn}", prompt),
+                json=user_turn("manual", f"u{turn}", "And how should I read the comparison?"),
             )
-            chunks = events(response.text)
-            assert not [e for e in chunks if e["type"] == "error"]
-            if profile == "tuned":
-                assert block_text(chunks) == "Your portfolio summary is ready."
-            assert seen[-1].count(manual) == int(profile == "intent")
-            if profile != "intent":
-                assert skill_id not in seen[-1]
-                assert "load_capability" not in calls[-1]
+            assert not [e for e in events(response.text) if e["type"] == "error"]
+            assert seen[-1].count(manual) == 1
 
     assert parts == anyio.run(reload)[: len(parts)]
 
@@ -569,7 +571,8 @@ def test_chat_always_uses_natural_prose_prompt_without_legacy_sidebar_constraint
     assert not any(c["type"] in {"text-start", "text-delta", "text-end"} for c in chunks)
     assert block_text(chunks) == "Your portfolio summary is ready."
     instructions = seen[0][0].instructions or ""
-    assert "analytics page" in instructions and "Europe/London" in instructions
+    context = _turn_context(seen[0])
+    assert "analytics page" in context and "Europe/London" in context
     assert not hasattr(runtime_module, "SIDEBAR_FORMAT")
     for heading in (
         "Role and scope",
@@ -612,7 +615,8 @@ def test_chat_streams_a_tool_grounded_answer_and_keeps_history_on_the_server(tmp
     assert output == {"status": "ok", "data": {"total_value_gbp": 1234.5}, "evidence_id": "ev_test"}
     assert any(chunk.get("type") == "data-conversation-saved" for chunk in chunks)
     instructions = seen[0][0].instructions or ""
-    assert "Asia/Shanghai" in instructions and "overview page" in instructions
+    context = _turn_context(seen[0])
+    assert "Asia/Shanghai" in context and "overview page" in context
     assert "{{/data/period_pnl_gbp}}" not in instructions
     assert "{{cash-flows}}" not in instructions
 
@@ -1020,13 +1024,11 @@ def test_page_context_reaches_the_run_and_bad_context_is_refused(tmp_path):
         "timezone": "America/New_York",
     }
     assert client.post("/v1/assistant/chat", json=body).status_code == 200
-    instructions = seen[0][0].instructions or ""
-    assert "America/New_York" in instructions
-    assert "the research page" in instructions
-    assert "the isa account scope" in instructions and "the 3M range" in instructions
-    assert "security NVDA" in instructions and "valuation research view" in instructions
-    assert "default hint" in instructions
-    assert "do not call tools just because the page has a selection" in instructions
+    context = _turn_context(seen[0])
+    assert "America/New_York" in context
+    assert "the research page" in context
+    assert "the isa account scope" in context and "the 3M range" in context
+    assert "security NVDA" in context and "valuation research view" in context
 
     for bad in ({"scope": "everything"}, {"page": "overview", "sql": "1"}, {"ticker": "../x"}):
         refused = client.post(
@@ -1408,8 +1410,7 @@ def test_per_turn_context_persists_in_metadata_and_strips_untrusted_client_metad
     }
     assert client.post("/v1/assistant/chat", json=first).status_code == 200
 
-    assert "the selected days 2026-01-06 to 2026-01-20" in seen[0][0].instructions
-    assert "daily_returns" in seen[0][0].instructions
+    assert "the selected days 2026-01-06 to 2026-01-20" in _turn_context(seen[0])
     bad = first | {"context": first["context"] | {"end": "2026-01-05"}}
     assert client.post("/v1/assistant/chat", json=bad).status_code == 422
 
@@ -1431,9 +1432,7 @@ def test_per_turn_context_persists_in_metadata_and_strips_untrusted_client_metad
         "range": "1Y",
     }
     assert client.post("/v1/assistant/chat", json=third).status_code == 200
-    assert "the catalog index marketvector-semiconductor-screened" in (
-        seen[-2][-1].instructions or ""
-    )
+    assert "the catalog index marketvector-semiconductor-screened" in _turn_context(seen[-2])
 
     fourth = user_turn("ctx-chat", "u4", "Plain follow-up")
     assert client.post("/v1/assistant/chat", json=fourth).status_code == 200
@@ -1544,9 +1543,9 @@ def test_ordinary_retry_pins_the_original_workspace_publication(tmp_path):
     }
     response = client.post("/v1/assistant/chat", json=cited)
     assert response.headers["x-assistant-snapshot-id"] == first
-    instructions = seen[-2][-1].instructions
-    assert "security NVDA" in instructions
-    assert "ev_selected, 2026-01-20 to 2026-01-21" in instructions
+    context = _turn_context(seen[-2])
+    assert "security NVDA" in context
+    assert "ev_selected, 2026-01-20 to 2026-01-21" in context
     stored = client.get("/v1/assistant/conversations/pinned-cited-research").json()["messages"][0]
     assert stored["metadata"]["turnContext"]["observation"] == observation
 
@@ -1563,9 +1562,7 @@ def test_ordinary_retry_pins_the_original_workspace_publication(tmp_path):
     }
     response = client.post("/v1/assistant/chat", json=focused)
     assert response.headers["x-assistant-snapshot-id"] == first
-    assert "ordinal 1" in seen[-2][-1].instructions
-    assert "When the question is about this trade" in seen[-2][-1].instructions
-    assert "for this trade." not in seen[-2][-1].instructions
+    assert "ordinal 1" in _turn_context(seen[-2])
     stored = client.get("/v1/assistant/conversations/pinned-review-trade").json()["messages"][0]
     assert stored["metadata"]["turnContext"]["observation"]["ordinal"] == 1
     del focused["context"]["observation"]["ordinal"]
@@ -1606,11 +1603,9 @@ def test_dynamic_reading_card_prompt_is_conditional_and_omits_raw_object(tmp_pat
     }
     response = TestClient(app).post("/v1/assistant/chat", json=body)
     assert response.status_code == 200
-    instructions = seen[0][0].instructions or ""
-    assert "opened this from the exposure reading card" in instructions
-    assert "only when the question is about this card" in instructions
-    assert "Continue the exposure reading" not in instructions
-    assert "United States" not in instructions
+    context = _turn_context(seen[0])
+    assert "opened the exposure reading card" in context
+    assert "United States" not in context
 
 
 def test_trim_older_tool_results_keeps_recent_two_turns_and_summarizes_earlier_calls():
@@ -1947,7 +1942,7 @@ def test_compaction_thresholds_trigger_on_window_soft_line_missing_window_and_tu
     assert loaded_below is not None
     assert loaded_below.messages[-1].metadata["outcome"]["outcome"] == "answered"
     expected_below = trim_older_tool_results(loaded_below.messages[:-2])
-    assert [m.parts for m in below_msg] == [m.parts for m in expected_below]
+    assert [_without_turn_context(m.parts) for m in below_msg] == [m.parts for m in expected_below]
     assert not any(
         isinstance(m, ModelRequest)
         and any(
@@ -2284,7 +2279,7 @@ def test_compaction_summary_projection_filtering_and_recomputation(tmp_path):
             str(p.content)
             for m in outbound[summary_idx:]
             if isinstance(m, ModelRequest)
-            for p in m.parts
+            for p in _without_turn_context(m.parts)
             if isinstance(p, UserPromptPart) and _SUMMARY_PREFIX not in str(p.content)
         ]
         assert user_texts_from_summary == ["turn3 recent keep", "turn4 second-call check"]
@@ -2617,7 +2612,7 @@ def test_hard_cap_rejects_known_window_and_turn_budget_and_allows_unknown_window
 
     seen.clear()
     blob_chars[0] = 1_100
-    window_ref[0] = 18_500
+    window_ref[0] = 20_000
     resp_b1 = client.post(
         "/v1/assistant/chat",
         json={
@@ -2641,7 +2636,7 @@ def test_hard_cap_rejects_known_window_and_turn_budget_and_allows_unknown_window
 
     seen.clear()
     blob_chars[0] = 2_400
-    window_ref[0] = 19_000
+    window_ref[0] = 20_500
     step_seq[0] = 0
     resp_b2 = client.post(
         "/v1/assistant/chat",

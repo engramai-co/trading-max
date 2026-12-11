@@ -78,8 +78,8 @@ def test_gate_proves_first_segment_arrives_before_second_is_generated(tmp_path: 
     async def scenario() -> None:
         gate = Gate()
         script = tool_then_answer(
-            "portfolio_overview",
-            {"scope": "invest"},
+            "read_portfolio",
+            {"view": "overview", "scope": "invest"},
             lambda returns: (
                 f"First live block [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]]. ",
                 f"Second gated block [[{_slot_id(returns[0].content, 'cash_gbp', 'invest')}]].",
@@ -125,8 +125,8 @@ def test_stop_mid_stream_blocks_late_content_and_releases_conversation(tmp_path:
         script = ScriptedModel(
             [
                 *tool_then_answer_steps(
-                    "portfolio_overview",
-                    {"scope": "invest"},
+                    "read_portfolio",
+                    {"scope": "invest", "view": "overview"},
                     lambda returns: (
                         f"Visible before stop [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]]. ",
                         "LATE_FORBIDDEN_TAIL",
@@ -234,8 +234,8 @@ def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(
                 StubToolCallsStream(
                     calls=(
                         StubToolCall(
-                            "portfolio_overview",
-                            {"scope": "invest"},
+                            "read_portfolio",
+                            {"scope": "invest", "view": "overview"},
                             tool_call_id="call_mx25_overview",
                         ),
                     )
@@ -332,8 +332,8 @@ def test_persisted_sqlite_conversation_matches_stream_across_app_reload(tmp_path
             )
 
         script = tool_then_answer(
-            "portfolio_overview",
-            {"scope": "invest"},
+            "read_portfolio",
+            {"view": "overview", "scope": "invest"},
             turn1_answer,
             tool_call_id="call_persist_1",
         )
@@ -411,13 +411,13 @@ def test_cross_account_isolation_blocks_unauthorized_isa_and_broker_total(tmp_pa
     async def scenario() -> None:
         invest_only_script = retry_after_tool_error(
             bad_call=ToolCallSpec(
-                "portfolio_overview",
-                {"scope": "isa"},
+                "read_portfolio",
+                {"scope": "isa", "view": "overview"},
                 tool_call_id="call_forbidden_isa",
             ),
             fixed_call=ToolCallSpec(
-                "portfolio_overview",
-                {"scope": "invest"},
+                "read_portfolio",
+                {"scope": "invest", "view": "overview"},
                 tool_call_id="call_allowed_invest",
             ),
             answer=lambda returns: (
@@ -464,13 +464,13 @@ def test_cross_account_isolation_blocks_unauthorized_isa_and_broker_total(tmp_pa
 
         broker_total_script = retry_after_tool_error(
             bad_call=ToolCallSpec(
-                "list_holdings",
-                {"scope": "broker_total"},
+                "read_portfolio",
+                {"scope": "broker_total", "view": "holdings"},
                 tool_call_id="call_forbidden_combined",
             ),
             fixed_call=ToolCallSpec(
-                "list_holdings",
-                {"scope": "invest"},
+                "read_portfolio",
+                {"scope": "invest", "view": "holdings"},
                 tool_call_id="call_allowed_holdings",
             ),
             answer=lambda returns: (
@@ -517,16 +517,16 @@ def test_cross_snapshot_isolation_pins_older_snapshot_after_newer_publish(tmp_pa
         script = ScriptedModel()
         script.enqueue(
             *tool_then_answer_steps(
-                "portfolio_overview",
-                {"scope": "invest"},
+                "read_portfolio",
+                {"scope": "invest", "view": "overview"},
                 lambda returns: (
                     f"First snapshot [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]].",
                 ),
                 tool_call_id="call_snap_1",
             ),
             *tool_then_answer_steps(
-                "portfolio_overview",
-                {"scope": "invest"},
+                "read_portfolio",
+                {"scope": "invest", "view": "overview"},
                 lambda returns: (
                     f"Second snapshot [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]].",
                 ),
@@ -592,8 +592,8 @@ def test_bilingual_chinese_english_multibyte_streaming_and_reload_without_trunca
             "包含四字节表情 📈📊 与英文混合句子 OK。"
         )
         script = tool_then_answer(
-            "portfolio_overview",
-            {"scope": "invest"},
+            "read_portfolio",
+            {"view": "overview", "scope": "invest"},
             lambda returns: (
                 f"投资账户（Invest）总资产为 [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]]，",
                 "折合参考符号 ¥ 与 € 无乱码，",
@@ -633,22 +633,22 @@ def test_rejected_sentence_canary_never_enters_sse_or_sqlite(tmp_path: Path) -> 
         script = ScriptedModel(
             [
                 *tool_then_answer_steps(
-                    "portfolio_overview",
-                    {"scope": "invest"},
+                    "read_portfolio",
+                    {"scope": "invest", "view": "overview"},
                     lambda returns: (
                         f"Your Invest total is [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]]. ",
                         mixed_canary,
                     ),
                 ),
                 *tool_then_answer_steps(
-                    "portfolio_overview",
-                    {"scope": "invest"},
+                    "read_portfolio",
+                    {"scope": "invest", "view": "overview"},
                     lambda _returns: (zero_fact_preface, zero_fact_bad),
                 ),
                 TextStep(chunks=("CANARY_BAD_RETRY 68%.",)),
                 *tool_then_answer_steps(
-                    "portfolio_overview",
-                    {"scope": "invest"},
+                    "read_portfolio",
+                    {"scope": "invest", "view": "overview"},
                     lambda returns: (
                         "Here is your Invest overview. ",
                         f"Total value is [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]].",
@@ -744,8 +744,8 @@ def test_tool_call_boundary_closes_text_buffer_before_minting_new_slots(tmp_path
             yield "Your cash is [[f1]]."
             yield {
                 0: DeltaToolCall(
-                    name="portfolio_overview",
-                    json_args='{"scope":"invest"}',
+                    name="read_portfolio",
+                    json_args='{"scope":"invest","view":"overview"}',
                     tool_call_id="call_borrow_1",
                 )
             }
@@ -763,8 +763,8 @@ def test_tool_call_boundary_closes_text_buffer_before_minting_new_slots(tmp_path
             yield "Your cash is £999"
             yield {
                 0: DeltaToolCall(
-                    name="portfolio_overview",
-                    json_args='{"scope":"invest"}',
+                    name="read_portfolio",
+                    json_args='{"scope":"invest","view":"overview"}',
                     tool_call_id="call_poison_1",
                 )
             }
@@ -782,8 +782,8 @@ def test_tool_call_boundary_closes_text_buffer_before_minting_new_slots(tmp_path
             yield "Checking your Invest account."
             yield {
                 0: DeltaToolCall(
-                    name="portfolio_overview",
-                    json_args='{"scope":"invest"}',
+                    name="read_portfolio",
+                    json_args='{"scope":"invest","view":"overview"}',
                     tool_call_id="call_preface_1",
                 )
             }
@@ -800,8 +800,8 @@ def test_tool_call_boundary_closes_text_buffer_before_minting_new_slots(tmp_path
         ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
             yield {
                 0: DeltaToolCall(
-                    name="portfolio_overview",
-                    json_args='{"scope":"invest"}',
+                    name="read_portfolio",
+                    json_args='{"scope":"invest","view":"overview"}',
                     tool_call_id="call_chain_1",
                 )
             }
@@ -814,8 +814,8 @@ def test_tool_call_boundary_closes_text_buffer_before_minting_new_slots(tmp_path
             yield f"Your Invest total is [[{total_slot}]]. Unclosed tail £888"
             yield {
                 0: DeltaToolCall(
-                    name="list_holdings",
-                    json_args='{"scope":"invest"}',
+                    name="read_portfolio",
+                    json_args='{"scope":"invest","view":"holdings"}',
                     tool_call_id="call_chain_2",
                 )
             }
@@ -905,8 +905,8 @@ def test_tool_call_boundary_closes_text_buffer_before_minting_new_slots(tmp_path
 def test_bad_sentence_before_first_fact_preserves_valid_preface(tmp_path: Path) -> None:
     async def scenario() -> None:
         script = tool_then_answer(
-            "portfolio_overview",
-            {"scope": "invest"},
+            "read_portfolio",
+            {"view": "overview", "scope": "invest"},
             lambda returns: (
                 "Here is your account summary. ",
                 "CANARY_MID_BAD_SENTENCE £999. ",
@@ -967,8 +967,8 @@ def test_truncated_finish_reason_drops_tail_and_preface_but_keeps_committed_bloc
                 StubToolCallsStream(
                     calls=(
                         StubToolCall(
-                            "portfolio_overview",
-                            {"scope": "invest"},
+                            "read_portfolio",
+                            {"scope": "invest", "view": "overview"},
                             tool_call_id=f"call_trunc_{finish_reason}",
                         ),
                     )
@@ -1038,8 +1038,8 @@ def test_followup_outbound_history_strips_prior_fact_slots_and_merges_v2_blocks(
         script = ScriptedModel(
             [
                 *tool_then_answer_steps(
-                    "portfolio_overview",
-                    {"scope": "invest"},
+                    "read_portfolio",
+                    {"scope": "invest", "view": "overview"},
                     lambda returns: (
                         f"Invest total is [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]]. ",
                         f"Cash is [[{_slot_id(returns[0].content, 'cash_gbp', 'invest')}]].",
@@ -1047,8 +1047,8 @@ def test_followup_outbound_history_strips_prior_fact_slots_and_merges_v2_blocks(
                     tool_call_id="call_slot_turn1",
                 ),
                 *tool_then_answer_steps(
-                    "portfolio_overview",
-                    {"scope": "invest"},
+                    "read_portfolio",
+                    {"scope": "invest", "view": "overview"},
                     lambda returns: (
                         f"Confirmed Invest total [[{_slot_id(returns[0].content, 'total_value_gbp', 'invest')}]].",
                     ),
@@ -1116,7 +1116,11 @@ def test_zero_fact_retry_reuses_slots_and_keeps_draft_out_of_followup(tmp_path: 
 
         async def draft_and_tool(_messages: list[Any], _info: AgentInfo):
             yield "CANARY_RETRY_TOOL_DRAFT 50%. "
-            yield {0: DeltaToolCall(name="portfolio_overview", json_args='{"scope":"invest"}')}
+            yield {
+                0: DeltaToolCall(
+                    name="read_portfolio", json_args='{"scope":"invest","view":"overview"}'
+                )
+            }
 
         async def repair(messages: list[Any], _info: AgentInfo) -> AsyncIterator[str]:
             assert "CANARY_RETRY" not in str(messages)
@@ -1209,12 +1213,14 @@ def test_tool_gap_clears_after_the_same_read_succeeds(
     monkeypatch.setattr(agent_tools, "read_portfolio_overview", read_with_initial_gap)
 
     async def scenario() -> None:
-        script = ScriptedModel([ToolCallsStep((ToolCallSpec("portfolio_overview", {}),))])
+        script = ScriptedModel(
+            [ToolCallsStep((ToolCallSpec("read_portfolio", {"view": "overview"}),))]
+        )
         if recover:
             script.enqueue(
                 *tool_then_answer_steps(
-                    "portfolio_overview",
-                    {},
+                    "read_portfolio",
+                    {"view": "overview"},
                     lambda results: (
                         f"Total [[{_slot_id(results[0].content, 'total_value_gbp', 'invest')}]].",
                     ),
@@ -1265,10 +1271,10 @@ def test_holdings_timeout_recovery_uses_validated_defaults(
     async def scenario() -> None:
         script = ScriptedModel(
             [
-                ToolCallsStep((ToolCallSpec("list_holdings", {}),)),
+                ToolCallsStep((ToolCallSpec("read_portfolio", {"view": "holdings"}),)),
                 *tool_then_answer_steps(
-                    "list_holdings",
-                    retry_args,
+                    "read_portfolio",
+                    {"view": "holdings", **retry_args},
                     lambda _: ("Holdings are available.",),
                 ),
             ]
@@ -1312,9 +1318,9 @@ def test_tool_success_does_not_clear_a_different_exposure_dimension(tmp_path: Pa
         )
         script = ScriptedModel(
             [
-                ToolCallsStep((ToolCallSpec("lookthrough_exposure", {"dimension": "country"}),)),
+                ToolCallsStep((ToolCallSpec("read_exposure", {"dimension": "country"}),)),
                 *tool_then_answer_steps(
-                    "lookthrough_exposure",
+                    "read_exposure",
                     {"dimension": "sector"},
                     lambda _: ("Technology appears in the sector exposure.",),
                 ),

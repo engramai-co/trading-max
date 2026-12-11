@@ -644,8 +644,9 @@ def test_tool_page_budgets_page_binding_before_selecting_rows(tmp_path: Path) ->
     read = tools._Read(deps, name, args, "public_research")
     rows = [{"value": ""}, {"value": "x" * 100}]
     size = tools._bytes(read.page(rows, args, {}, keys=()))
-    rows[0]["value"] = "x" * (tools.MAX_RESULT_BYTES - size)
-    assert tools._bytes(read.page(rows, args, {}, keys=())) == tools.MAX_RESULT_BYTES
+    budget = tools.MAX_RESULT_BYTES - tools.INTENT_RECEIPT_BYTES
+    rows[0]["value"] = "x" * (budget - size)
+    assert tools._bytes(read.page(rows, args, {}, keys=())) == budget
 
     bound = replace(deps, page_bindings={name: {"ticker": "TEST"}})
     result = tools._Read(bound, name, args, "public_research").page(rows, args, {}, keys=())
@@ -704,7 +705,7 @@ def test_chat_only_minting_via_role_toolset_and_real_fixture_tools(tmp_path: Pat
 
         default_toolset = tools.RoleToolset(base_toolset)
         no_slots = await invoke(
-            default_toolset, chat_ctx, "portfolio_overview", {"scope": "invest"}
+            default_toolset, chat_ctx, "read_portfolio", {"view": "overview", "scope": "invest"}
         )
         assert "fact_slots" not in no_slots
         assert chat_deps.turn_state.facts.slots == {}
@@ -717,15 +718,26 @@ def test_chat_only_minting_via_role_toolset_and_real_fixture_tools(tmp_path: Pat
         assert reading_deps.turn_state.facts.slots == {}
 
         chat_toolset = tools.RoleToolset(base_toolset, mint_facts=True)
-        overview = await invoke(chat_toolset, chat_ctx, "portfolio_overview", {"scope": "invest"})
+        overview = await invoke(
+            chat_toolset, chat_ctx, "read_portfolio", {"view": "overview", "scope": "invest"}
+        )
         holdings = await invoke(
-            chat_toolset, chat_ctx, "list_holdings", {"scope": "invest", "limit": 10}
+            chat_toolset,
+            chat_ctx,
+            "read_portfolio",
+            {"view": "holdings", "scope": "invest", "limit": 10},
         )
         detail = await invoke(
-            chat_toolset, chat_ctx, "position_detail", {"scope": "invest", "ticker": "TEST"}
+            chat_toolset,
+            chat_ctx,
+            "read_portfolio",
+            {"view": "position", "scope": "invest", "ticker": "TEST"},
         )
         performance = await invoke(
-            chat_toolset, chat_ctx, "period_performance", {"scope": "invest", "range": "ALL"}
+            chat_toolset,
+            chat_ctx,
+            "read_performance",
+            {"view": "period", "scope": "invest", "range": "ALL"},
         )
 
         for envelope in (overview, holdings, detail, performance):

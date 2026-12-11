@@ -1,0 +1,29 @@
+# ADR-0130: Use one intent tool surface for MaxAI
+
+## Status
+
+Accepted
+
+## Context
+
+The intent catalog improved tool selection and kept the request prefix fixed
+across page changes. On the 42 development questions, the same model raised
+`pass^3` from 0.905 to 0.976 and reduced safety failures from 13 to zero.
+
+## Decision
+
+Expose the ten intent tools and the deferred manual loader in every chat.
+Reading-card chats also expose `read_selected_card` and enforce the card's
+operation allowlist and selected object. Apply verified defaults after choosing
+a view. Retain the per-operation timeouts, caching, and listing and artifact
+checks introduced in [ADR-0116](0116-maxai-tool-menus-bindings-caching-and-errors.md).
+
+## Consequences
+
+The executed operation still becomes the receipt's `evidence_kind` for facts,
+links, and Suite A. Old conversation records retain their stored operation names.
+Suite A uses the validated arguments and can attribute retries and timeouts
+to the operation by call ID. Its sealed rubrics and quotas retain their existing
+identities. Recorded preparation calls are translated only when constructing
+scripted model replies. Toolbench exercises the same validation and dispatch
+as chat, without a model.

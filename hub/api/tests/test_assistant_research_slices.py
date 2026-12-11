@@ -70,7 +70,6 @@ def _open_deps_factory(root: Path) -> tuple[ArtifactStore, AssistantDepsFactory]
         bind_price_series=research.bind_price_series,
         observed_prices=research.observed_prices,
         listing_markers=research.trade_markers,
-        tool_profile="tuned",
     )
     return store, factory
 
@@ -571,17 +570,17 @@ def test_sliced_and_whole_artifact_paths_match_for_all_affected_tools(
             routed = asyncio.run(
                 toolbench.dispatch_call(
                     tools.RoleToolset(tools.build_assistant_toolset()),
-                    "read_research_lens",
+                    "read_earnings",
                     technical_ctx,
-                    {
-                        "ticker": ticker,
-                        "field": "earningsEvents",
-                        "lens": "technical",
-                        "discover": True,
-                    },
+                    {"ticker": ticker, "include_history": True},
                 )
             )
-            assert routed == expected
+            assert routed == {
+                **expected,
+                "tool": "read_earnings",
+                "view": "history",
+                "evidence_kind": "read_research_lens",
+            }
 
         earnings_args = research_tools.SecurityArgs(ticker=ticker)
         sliced_earnings = research_tools.research_earnings(sliced_ctx, earnings_args)
@@ -739,24 +738,17 @@ def test_duplicate_venue_rows_fall_back_to_full_listing_resolution(
 
     for variant_root in (sliced_root, unsliced_root):
         _, factory = _open_deps_factory(variant_root)
-        tuned_ctx = _ctx(factory.for_run("research", tool_profile="tuned"))
-        legacy_ctx = _ctx(factory.for_run("research", tool_profile="legacy"))
+        ctx = _ctx(factory.for_run("research"))
 
         earnings_args = research_tools.SecurityArgs(ticker="HELD")
-        tuned_earnings = research_tools.research_earnings(tuned_ctx, earnings_args)
-        legacy_earnings = research_tools.research_earnings(legacy_ctx, earnings_args)
-        assert tuned_earnings["status"] == "unavailable"
-        assert tuned_earnings["quality"]["reason_code"] == "listing_calendar_unavailable"
-        assert tuned_earnings["status"] == legacy_earnings["status"]
-        assert tuned_earnings["quality"]["reason_code"] == legacy_earnings["quality"]["reason_code"]
+        earnings = research_tools.research_earnings(ctx, earnings_args)
+        assert earnings["status"] == "unavailable"
+        assert earnings["quality"]["reason_code"] == "listing_calendar_unavailable"
 
         val_args = tools.ValuationArgs(ticker="HELD", listing="US:HELD")
-        tuned_val = tools.read_valuation_evidence(tuned_ctx, val_args)
-        legacy_val = tools.read_valuation_evidence(legacy_ctx, val_args)
-        assert tuned_val["status"] == "unavailable"
-        assert tuned_val["quality"]["reason_code"] == "listing_calendar_unavailable"
-        assert tuned_val["status"] == legacy_val["status"]
-        assert tuned_val["quality"]["reason_code"] == legacy_val["quality"]["reason_code"]
+        val = tools.read_valuation_evidence(ctx, val_args)
+        assert val["status"] == "unavailable"
+        assert val["quality"]["reason_code"] == "listing_calendar_unavailable"
 
     sliced_store, sliced_factory = _open_deps_factory(sliced_root)
     read_log: list[str] = []
@@ -767,7 +759,7 @@ def test_duplicate_venue_rows_fall_back_to_full_listing_resolution(
         return original_read_json(run_key, artifact_key)
 
     monkeypatch.setattr(sliced_store, "read_json", spy_read_json)
-    watch_ctx = _ctx(sliced_factory.for_run("research", tool_profile="tuned"))
+    watch_ctx = _ctx(sliced_factory.for_run("research"))
     assert (
         research_tools.research_earnings(watch_ctx, research_tools.SecurityArgs(ticker="WATCH"))[
             "status"
@@ -808,7 +800,7 @@ def test_valuation_draft_evidence_preparation_ignores_corrupted_slice(tmp_path: 
     with pytest.raises(ArtifactIntegrityError):
         freeze_valuation_evidence(binding, snapshots=store, use_slices=True)
 
-    ctx = _ctx(factory.for_run("research", tool_profile="tuned"))
+    ctx = _ctx(factory.for_run("research"))
     _assert_integrity_error(
         tools.read_valuation_evidence(ctx, tools.ValuationArgs(ticker="HELD", listing="US:HELD"))
     )

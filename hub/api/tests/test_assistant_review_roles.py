@@ -533,12 +533,15 @@ def test_review_chat_applies_its_registered_tool_selection(tmp_path, role_id, su
     assert bindings.role_bindings.keys() == role.allowed_tools
     (tool,) = role.allowed_tools
     stream, _ = answer_after_tool(
-        tool, json.dumps({"args": {"scope": "isa"} if substitute else {}})
+        "read_selected_card", json.dumps({"scope": "isa"} if substitute else {})
     )
 
     async def check_tools(messages, info):
-        assert [spec.name for spec in info.function_tools] == [tool]
-        properties = info.function_tools[0].parameters_json_schema["properties"]
+        properties = next(
+            spec.parameters_json_schema["properties"]
+            for spec in info.function_tools
+            if spec.name == "read_selected_card"
+        )
         assert not properties.keys() & bindings.role_bindings[tool].keys()
         async for chunk in stream(messages, info):
             yield chunk

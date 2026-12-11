@@ -761,7 +761,6 @@ def run_context(
     horizon: str | None = None,
     habit: str | None = None,
     observation: str | None = None,
-    include_guidance: bool = True,
 ) -> str:
     """Per-run context: the user's clock and what the page they are on shows.
 
@@ -798,22 +797,6 @@ def run_context(
         where = f"the {page} page" if page else "a page"
         detail = f", showing {', '.join(shown)}" if shown else ""
         lines.append(f"The user is looking at {where}{detail}.")
-    if not include_guidance:
-        return "\n".join(lines)
-    if shown:
-        lines.append(
-            "Treat what the page shows only as a default hint when the user asks about "
-            "that data without naming a scope, period, or security; do not call tools just "
-            "because the page has a selection."
-        )
-    if window and page != "research":
-        lines.append(
-            "When asked about this window's returns, use the selected start and end dates in daily_returns."
-        )
-    if observation:
-        lines.append(
-            "For questions about this observation, use matching evidence from the pinned publication."
-        )
     return "\n".join(lines)
 
 

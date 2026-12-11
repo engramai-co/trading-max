@@ -119,12 +119,17 @@ def test_role_reading_records_injected_arguments_in_stream_and_cache(tmp_path, s
 def test_chat_enforces_selection_and_records_omitted_arguments(tmp_path, selected_role, supplied):
     role, metric, reads = selected_role
     _, deps, _, _ = sample(tmp_path)
-    stream, seen = answer_after_tool("selected_metric", json.dumps(supplied))
+    stream, seen = answer_after_tool(
+        "read_selected_card", json.dumps(supplied.get("args", supplied))
+    )
 
     async def check_registry(messages, info):
-        assert [tool.name for tool in info.function_tools] == ["selected_metric"]
-        schema = info.function_tools[0].parameters_json_schema
-        assert set(schema["properties"]) == {"limit"}
+        schema = next(
+            tool.parameters_json_schema
+            for tool in info.function_tools
+            if tool.name == "read_selected_card"
+        )
+        assert set(schema["properties"]) == {"view", "limit"}
         async for chunk in stream(messages, info):
             yield chunk
 
@@ -274,8 +279,8 @@ def test_chat_normalises_publication_argument_aliases(tmp_path, monkeypatch, con
         tool_bindings=lambda _, pin: {"get_publication": {"snapshotId": pin}},
     )
     monkeypatch.setattr(roles, "role_registry", lambda: {"p": role})
-    supplied = {"args": {"snapshot_id": "wrong" if conflict else deps.snapshot_id}}
-    stream, _ = answer_after_tool("get_publication", json.dumps(supplied))
+    supplied = {"snapshotId": "wrong" if conflict else deps.snapshot_id}
+    stream, _ = answer_after_tool("read_selected_card", json.dumps(supplied))
     app, service = make_app(tmp_path, stream)
     registry = tools.build_assistant_toolset()
     registry.add_function(get_publication, takes_ctx=True)

@@ -38,7 +38,6 @@ from trading_max_api.agent.deps import (
     ALL_ACCOUNT_SCOPES,
     AccountScope,
     AssistantDepsFactory,
-    ToolProfile,
 )
 from trading_max_api.agent.page_sources import PageSources
 from trading_max_api.agent.review_patterns import EVIDENCE
@@ -996,7 +995,6 @@ class EvalWorkspace:
         self,
         *,
         allowed_scopes: frozenset[AccountScope] = ALL_ACCOUNT_SCOPES,
-        tool_profile: ToolProfile = "tuned",
     ) -> AssistantDepsFactory:
         history = self.index_history
 
@@ -1017,7 +1015,6 @@ class EvalWorkspace:
             bind_page_sources=lambda: self.page_sources,
             index_history=lookup_index,
             observed_prices=lookup_observed,
-            tool_profile=tool_profile,
         )
 
     def deps_for_run(
@@ -1026,11 +1023,8 @@ class EvalWorkspace:
         timezone: str | None = None,
         *,
         allowed_scopes: frozenset[AccountScope] = ALL_ACCOUNT_SCOPES,
-        tool_profile: ToolProfile = "tuned",
     ):
-        deps = self.deps_factory(allowed_scopes=allowed_scopes, tool_profile=tool_profile).for_run(
-            page_hint, timezone
-        )
+        deps = self.deps_factory(allowed_scopes=allowed_scopes).for_run(page_hint, timezone)
         return replace(deps, captured_at=STALE_NOW)
 
     def publish_newer_snapshot(self, *, invest_total: float = 1555.0) -> str:

@@ -124,8 +124,8 @@ def _eager_tool_or_direct_reply(
         tool_choice = (info.model_settings or {}).get("tool_choice")
         if info.function_tools and tool_choice != "none":
             tool_names = [tool.name for tool in info.function_tools]
-            chosen = "portfolio_overview" if "portfolio_overview" in tool_names else tool_names[0]
-            args = '{"scope":"invest"}' if chosen == "portfolio_overview" else "{}"
+            chosen = "read_portfolio" if "read_portfolio" in tool_names else tool_names[0]
+            args = '{"view":"overview","scope":"invest"}' if chosen == "read_portfolio" else "{}"
             yield {0: DeltaToolCall(name=chosen, json_args=args, tool_call_id=tool_call_id)}
             return
         yield direct_text
@@ -232,8 +232,8 @@ def test_greeting_and_concept_questions_require_zero_tools_step1(
             calls_start = len(script.calls)
             script.set_script(
                 *tool_then_answer_steps(
-                    "portfolio_overview",
-                    {"scope": "invest"},
+                    "read_portfolio",
+                    {"scope": "invest", "view": "overview"},
                     lambda _returns: ("Invest overview loaded from the pinned snapshot.",),
                     tool_call_id="call_control_overview",
                 )
@@ -252,10 +252,10 @@ def test_greeting_and_concept_questions_require_zero_tools_step1(
             control_returns, _ = _turn_tool_feedback(script, calls_start)
             assert control_executed == ["portfolio_overview"]
             assert len(control_returns) == 1
-            assert control_returns[0].tool_name == "portfolio_overview"
+            assert control_returns[0].tool_name == "read_portfolio"
             assert control_returns[0].content["scope"] == "invest"
             assert len(control.tool_inputs()) == 1
-            assert control.tool_inputs()[0]["toolName"] == "portfolio_overview"
+            assert control.tool_inputs()[0]["toolName"] == "read_portfolio"
             assert len(control.tool_outputs()) == 1
             assert control.tool_outputs()[0]["output"]["scope"] == "invest"
 
@@ -322,8 +322,8 @@ def test_first_verified_block_reaches_client_before_stream_ends_step1(
             )
 
         script = tool_then_answer(
-            "portfolio_overview",
-            {"scope": "invest"},
+            "read_portfolio",
+            {"view": "overview", "scope": "invest"},
             build_two_blocks,
             gate=gate,
             gate_after_index=1,
@@ -510,8 +510,8 @@ def test_single_sentence_verification_failure_preserves_valid_block_step2(
             return (valid_sentence, invalid_sentence)
 
         script = tool_then_answer(
-            "portfolio_overview",
-            {"scope": "invest"},
+            "read_portfolio",
+            {"view": "overview", "scope": "invest"},
             build_mixed_answer,
         )
         async with MaxAIHarness(tmp_path, scripted_model=script) as harness:

@@ -13,8 +13,7 @@ verified streaming commit path previously omitted.
 
 ## Decision
 
-- Use Pydantic AI's instruction-only deferred capabilities in the development
-  `intent` profile. Bundle the three manuals in a fixed catalog order.
+- Use Pydantic AI's instruction-only deferred capabilities. Bundle the three manuals in a fixed catalog order.
 - Append the Hub-validated clock and page selection as request-scoped context.
   Keep shared instructions and intent tool-use rules in the fixed prefix.
   Include authorization restrictions in the request-scoped context when present.
@@ -25,5 +24,3 @@ verified streaming commit path previously omitted.
 - Save capability loads and instruction deltas beside the verified answer in
   SQLite. Replay loaded manuals after reload or context folding and include
   their model-visible text in the request budget.
-- Omit saved manuals and their load records from outbound history in other
-  profiles. Keep the stored records available when returning to `intent`.

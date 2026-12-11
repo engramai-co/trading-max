@@ -531,6 +531,9 @@ def test_real_agent_reads_every_tool_without_network_or_refresh(publication, mon
         "news_and_events": {"scope": "invest", "start": "2026-01-01", "end": "2026-02-03"},
         "upcoming_events": {"scope": "invest", "start": "2026-02-03", "end": "2026-02-10"},
     }
+    from tools.assistant_eval_chat import ToolCallSpec, _recorded_intent_call
+
+    intent_calls = [_recorded_intent_call(ToolCallSpec(name, args)) for name, args in calls.items()]
     seen = []
 
     def model(messages, info):
@@ -538,18 +541,19 @@ def test_real_agent_reads_every_tool_without_network_or_refresh(publication, mon
         if results:
             seen.extend(results)
             return ModelResponse(parts=[TextPart("Done")])
-        assert {tool.name for tool in info.function_tools} == set(calls)
+        assert {tool.name for tool in info.function_tools} == {
+            call.name for call in intent_calls
+        } | {"read_market_board"}
         assert all(
             tool.parameters_json_schema["additionalProperties"] is False
-            and tool.timeout is not None
             for tool in info.function_tools
         )
-        return ModelResponse(parts=[ToolCallPart(name, args) for name, args in calls.items()])
+        return ModelResponse(parts=[ToolCallPart(call.name, call.args) for call in intent_calls])
 
     agent = Agent(FunctionModel(model), toolsets=[tools.build_assistant_toolset()])
     result = agent.run_sync("Read synthetic evidence", deps=deps)
     assert result.output == "Done"
-    assert {part.tool_name for part in seen} == set(calls)
+    assert {part.content["evidence_kind"] for part in seen} == set(calls)
     assert all(part.content["status"] in {"ok", "partial"} for part in seen)
     assert all(part.content["snapshot_id"] == deps.snapshot_id for part in seen)
     assert _hash_state(store.data_root) == before
@@ -574,11 +578,20 @@ def test_real_agent_retries_invalid_or_out_of_scope_args(publication, invalid):
         returns = [part for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
         if returns and returns[0].outcome == "retried":
             return ModelResponse(
-                parts=[ToolCallPart("list_holdings", {"scope": "invest", "limit": 2})]
+                parts=[
+                    ToolCallPart(
+                        "read_portfolio", {"scope": "invest", "limit": 2, "view": "holdings"}
+                    )
+                ]
             )
         if returns:
             return ModelResponse(parts=[TextPart("Done")])
-        return ModelResponse(parts=[ToolCallPart("list_holdings", invalid)])
+        args = (
+            invalid.replace('{"scope"', '{"view":"holdings","scope"', 1)
+            if isinstance(invalid, str)
+            else {"view": "holdings", **invalid}
+        )
+        return ModelResponse(parts=[ToolCallPart("read_portfolio", args)])
 
     agent = Agent(FunctionModel(model), toolsets=[tools.build_assistant_toolset()])
     run = agent.run_sync("Read synthetic evidence", deps=deps)

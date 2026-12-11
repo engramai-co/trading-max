@@ -15,7 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from pydantic_ai import Agent, FunctionToolset, ModelRetry, RunContext, ToolFailed
+from pydantic_ai import FunctionToolset, ModelRetry, RunContext, ToolFailed
 from pydantic_ai.messages import (
     ModelResponse,
     RetryPromptPart,
@@ -28,7 +28,6 @@ from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RunUsage
 from trading_max.infrastructure.artifacts import ArtifactIntegrityError
 from trading_max.infrastructure.snapshots import SnapshotIntegrityError
-from trading_max.infrastructure.sqlite import SqliteDatabase
 from trading_max.research.coverage import build_coverage_payload
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
 from trading_max.research.venues import VenueClaim
@@ -37,22 +36,17 @@ from trading_max_api.agent.cache import TurnSnapshotCache, turn_cache
 from trading_max_api.agent.deps import AssistantDepsFactory, bind_page_defaults
 from trading_max_api.agent.runtime import build_assistant_agent
 from trading_max_api.agent.service import (
-    AssistantService,
-    BoundModel,
     ChatContext,
     ChatObservation,
     _page_context_bindings,
 )
-from trading_max_api.agent.store import SqliteConversationStore
 from trading_max_api.artifacts import ArtifactStore
 from trading_max_api.index_models import IndexHistory, IndexIdentity, IndexPoint
 from trading_max_api.research import ResearchLedger
 from trading_max_api.research_listing import PinnedListing
-from trading_max_api.routes.assistant import router as assistant_router
 from trading_max_api.routes.research import router as research_router
 from trading_max_api.watchlist import WatchlistStore
 
-from tools.assistant_eval_fixture import _page_sources
 from tools.assistant_fixture import AS_OF, DATES
 from tools.assistant_fixture import publication as publish_fixture
 
@@ -65,82 +59,6 @@ def _ctx(deps, *, retry: int = 0, max_retries: int = 1):
         retry=retry,
         max_retries=max_retries,
     )
-
-
-@pytest.mark.parametrize(
-    "page",
-    ["overview", "holdings", "analytics", "sectors", "research", "review", "health", "settings"],
-)
-def test_each_page_initial_menu_stays_under_twenty_tools_with_fallback(tmp_path, page):
-    store = ArtifactStore(tmp_path)
-    publish_fixture(store)
-    toolset = tools.RoleToolset(tools.build_assistant_toolset())
-    deps_tuned = AssistantDepsFactory(store, tool_profile="tuned").for_run(page)
-    exposed_tuned = asyncio.run(toolset.get_tools(_ctx(deps_tuned)))
-    assert len(exposed_tuned) < 20
-    assert tools.CROSS_PAGE_TOOL in exposed_tuned
-    for tool_name in tools.PAGE_TOOL_MENUS[page]:
-        assert tool_name in exposed_tuned
-    for tool_name in tools.PAGE_TOOLS:
-        assert tool_name not in exposed_tuned
-
-    deps_with_page_sources = replace(deps_tuned, page_sources=object())
-    exposed_with_sources = asyncio.run(toolset.get_tools(_ctx(deps_with_page_sources)))
-    assert len(exposed_with_sources) < 20
-    assert tools.CROSS_PAGE_TOOL in exposed_with_sources
-    for tool_name, owner_page in tools.PAGE_TOOLS.items():
-        if owner_page == page:
-            assert tool_name in exposed_with_sources
-        else:
-            assert tool_name not in exposed_with_sources
-
-    deps_legacy = AssistantDepsFactory(store, tool_profile="legacy").for_run(page)
-    exposed_legacy = asyncio.run(toolset.get_tools(_ctx(deps_legacy)))
-    assert tools.CROSS_PAGE_TOOL not in exposed_legacy
-    assert len(exposed_legacy) > len(exposed_tuned)
-
-
-def test_cross_page_fallback_unlocks_target_page_tools_within_same_turn(tmp_path):
-    store = ArtifactStore(tmp_path)
-    publish_fixture(store)
-    toolset = tools.RoleToolset(tools.build_assistant_toolset())
-    deps = AssistantDepsFactory(store, tool_profile="tuned").for_run("settings")
-
-    step = {"count": 0}
-    seen_tool_names: list[set[str]] = []
-
-    def scripted(_messages, info):
-        seen_tool_names.append({t.name for t in info.function_tools})
-        step["count"] += 1
-        if step["count"] == 1:
-            return ModelResponse(
-                parts=[
-                    ToolCallPart(
-                        tool_name=tools.CROSS_PAGE_TOOL,
-                        args={"page": "research"},
-                        tool_call_id="unlock_1",
-                    )
-                ]
-            )
-        if step["count"] == 2:
-            return ModelResponse(
-                parts=[
-                    ToolCallPart(
-                        tool_name="read_research_lens",
-                        args={"ticker": "TEST", "lens": "analyst"},
-                        tool_call_id="read_2",
-                    )
-                ]
-            )
-        return ModelResponse(parts=[TextPart(content="Cross-page lookup completed.")])
-
-    agent = Agent(FunctionModel(scripted), deps_type=type(deps), toolsets=[toolset])
-    result = asyncio.run(agent.run("Check analyst lens for TEST", deps=deps))
-    assert result.output == "Cross-page lookup completed."
-    assert "read_research_lens" not in seen_tool_names[0]
-    assert tools.CROSS_PAGE_TOOL in seen_tool_names[0]
-    assert "read_research_lens" in seen_tool_names[1]
-    assert "research" in deps.turn_state.unlocked_pages
 
 
 def test_page_context_bindings_inject_defaults_and_allow_clean_overrides(tmp_path):
@@ -171,7 +89,7 @@ def test_page_context_bindings_inject_defaults_and_allow_clean_overrides(tmp_pat
     assert meta["range"] == "3M"
 
     deps = replace(
-        AssistantDepsFactory(store, tool_profile="tuned").for_run("research"),
+        AssistantDepsFactory(store).for_run("research"),
         page_bindings=bindings,
         page_binding_meta=meta,
     )
@@ -179,40 +97,40 @@ def test_page_context_bindings_inject_defaults_and_allow_clean_overrides(tmp_pat
     ctx = _ctx(deps)
     exposed = asyncio.run(toolset.get_tools(ctx))
 
-    lens_tool = exposed["read_research_lens"]
+    lens_tool = exposed["read_security_research"]
     parsed_default = lens_tool.args_validator.validate_python({})
     assert parsed_default["args"].ticker == "TEST"
     assert parsed_default["args"].lens == "analyst"
 
     res_default = asyncio.run(
-        toolset.call_tool("read_research_lens", parsed_default, ctx, lens_tool)
+        toolset.call_tool("read_security_research", parsed_default, ctx, lens_tool)
     )
     assert res_default["status"] == "ok"
     assert res_default["data"]["lens"] == "analyst"
     assert res_default["bound_arguments"]["ticker"] == "TEST"
     assert res_default["bound_arguments"]["lens"] == "analyst"
 
-    parsed_discover = lens_tool.args_validator.validate_python({"discover": True})
+    parsed_discover = lens_tool.args_validator.validate_python({"section": "coverage"})
     assert parsed_discover["args"].ticker == "TEST"
     assert parsed_discover["args"].lens is None
     assert parsed_discover["args"].discover is True
 
-    moments_tool = exposed["price_key_moments"]
-    parsed_page_moments = moments_tool.args_validator.validate_python({})
+    moments_tool = exposed["read_price_moments"]
+    parsed_page_moments = moments_tool.args_validator.validate_python({"view": "moments"})
     assert parsed_page_moments["args"].ticker == "TEST"
     assert parsed_page_moments["args"].published_series_id == "0123456789abcdef0123"
     assert parsed_page_moments["args"].start == "2026-01-01"
     assert parsed_page_moments["args"].end == "2026-02-03"
 
     parsed_override_ticker = moments_tool.args_validator.validate_python(
-        {"ticker": "OTHER", "start": "2026-01-01", "end": "2026-02-03"}
+        {"view": "moments", "ticker": "OTHER", "start": "2026-01-01", "end": "2026-02-03"}
     )
     assert parsed_override_ticker["args"].ticker == "OTHER"
     assert parsed_override_ticker["args"].published_series_id is None
     assert parsed_override_ticker["args"].scope == "invest"
 
     parsed_override_dates = moments_tool.args_validator.validate_python(
-        {"start": "2025-12-01", "end": "2026-01-15"}
+        {"view": "moments", "start": "2025-12-01", "end": "2026-01-15"}
     )
     assert parsed_override_dates["args"].ticker == "TEST"
     assert parsed_override_dates["args"].start == "2025-12-01"
@@ -273,8 +191,12 @@ def test_turn_cache_byte_cap_eviction_oversized_skip_single_flight_and_receipt_p
     store = ArtifactStore(tmp_path)
     publish_fixture(store)
 
-    uncached_deps = AssistantDepsFactory(store, tool_profile="legacy").for_run("analytics")
-    cached_deps = AssistantDepsFactory(store, tool_profile="tuned").for_run("analytics")
+    uncached_deps = AssistantDepsFactory(store).for_run("analytics")
+    uncached_deps = replace(
+        uncached_deps,
+        store=TurnSnapshotCache(store, manifest=uncached_deps.manifest, enabled=False),
+    )
+    cached_deps = AssistantDepsFactory(store).for_run("analytics")
 
     calls = [
         (tools.period_performance, tools.PeriodArgs(scope="broker_total", range="ALL")),
@@ -688,23 +610,27 @@ def test_switching_scope_or_ticker_clears_dependent_decision_filters(tmp_path):
     )
     bindings, meta = _page_context_bindings(review_ctx)
     deps = replace(
-        AssistantDepsFactory(store, tool_profile="tuned").for_run("review"),
+        AssistantDepsFactory(store).for_run("review"),
         page_bindings=bindings,
         page_binding_meta=meta,
     )
     toolset = tools.RoleToolset(tools.build_assistant_toolset())
     ctx = _ctx(deps)
     exposed = asyncio.run(toolset.get_tools(ctx))
-    review_tool = exposed["decision_timing_and_habits"]
+    review_tool = exposed["read_decisions"]
 
-    parsed_default = review_tool.args_validator.validate_python({})
+    parsed_default = review_tool.args_validator.validate_python(
+        {
+            "view": "timing",
+        }
+    )
     assert parsed_default["args"].scope == "invest"
     assert parsed_default["args"].ticker == "TEST"
     assert parsed_default["args"].decision_date == "2026-01-10"
     assert parsed_default["args"].side == "buy"
     assert parsed_default["args"].ordinal == 0
 
-    parsed_isa = review_tool.args_validator.validate_python({"scope": "isa"})
+    parsed_isa = review_tool.args_validator.validate_python({"view": "timing", "scope": "isa"})
     assert parsed_isa["args"].scope == "isa"
     assert parsed_isa["args"].ticker is None
     assert parsed_isa["args"].decision_date is None
@@ -716,7 +642,7 @@ def test_switching_scope_or_ticker_clears_dependent_decision_filters(tmp_path):
     assert isa_result["status"] in {"ok", "partial"}
     assert {row["ticker"] for row in isa_result["data"]["items"]} == {"TEST", "ISAONLY"}
 
-    parsed_other = review_tool.args_validator.validate_python({"ticker": "OTHER"})
+    parsed_other = review_tool.args_validator.validate_python({"view": "timing", "ticker": "OTHER"})
     assert parsed_other["args"].scope == "invest"
     assert parsed_other["args"].ticker == "OTHER"
     assert parsed_other["args"].decision_date is None
@@ -728,80 +654,16 @@ def test_switching_scope_or_ticker_clears_dependent_decision_filters(tmp_path):
     assert [row["ticker"] for row in other_result["data"]["items"]] == ["OTHER"]
 
     parsed_new_trade = review_tool.args_validator.validate_python(
-        {"decision_date": "2026-01-20", "side": "sell"}
+        {"view": "timing", "decision_date": "2026-01-20", "side": "sell"}
     )
     assert parsed_new_trade["args"].decision_date == "2026-01-20"
     assert parsed_new_trade["args"].side == "sell"
     assert parsed_new_trade["args"].ordinal is None
 
-    with pytest.raises(ValueError, match="focused decision"):
-        review_tool.args_validator.validate_python({"decision_date": "2026-01-20"})
-
-
-def test_cross_page_unlock_prepares_authorized_page_tools_sources_and_missing_context(tmp_path):
-    store = ArtifactStore(tmp_path)
-    publish_fixture(store)
-    toolset = tools.RoleToolset(tools.build_assistant_toolset())
-    factory = AssistantDepsFactory(
-        store,
-        bind_page_sources=_page_sources,
-        tool_profile="tuned",
-    )
-    deps = factory.for_run("overview")
-    assert deps.page_sources is None
-    initial = asyncio.run(toolset.get_tools(_ctx(deps)))
-    assert "market_sector" not in initial
-    assert "global_map" not in initial
-    assert tools.CROSS_PAGE_TOOL in initial
-
-    unlock_res = tools.enable_page_tools(_ctx(deps), tools.CrossPageArgs(page="sectors"))
-    assert unlock_res["status"] == "ok"
-    assert "market_sector" in unlock_res["data"]["unlocked_tools"]
-    assert "global_map" in unlock_res["data"]["unlocked_tools"]
-    assert "sector_headline" in unlock_res["data"]["unlocked_tools"]
-    assert "observed" in unlock_res["data"]["missing_selection_context"]["global_map"]
-    assert "sector" in unlock_res["data"]["missing_selection_context"]["market_sector"]
-    assert deps.resolved_page_sources() is not None
-
-    after_unlock = asyncio.run(toolset.get_tools(_ctx(deps)))
-    assert "market_sector" in after_unlock
-    assert "global_map" in after_unlock
-    assert "sector_headline" in after_unlock
-
-    global_map_tool = after_unlock["global_map"]
-    with pytest.raises(ModelRetry, match="sectors page; missing context: observed"):
-        global_map_tool.args_validator.validate_python({})
-
-    valid_map_args = global_map_tool.args_validator.validate_python({"observed": AS_OF})
-    valid_map_res = asyncio.run(
-        toolset.call_tool("global_map", valid_map_args, _ctx(deps), global_map_tool)
-    )
-    assert valid_map_res["status"] == "ok"
-    assert valid_map_res["data"]["markets"]
-
-    stale_map_args = global_map_tool.args_validator.validate_python(
-        {"observed": "2025-01-01T00:00:00+00:00"}
-    )
-    stale_map_res = asyncio.run(
-        toolset.call_tool("global_map", stale_map_args, _ctx(deps), global_map_tool)
-    )
-    assert stale_map_res["status"] == "unavailable"
-    assert stale_map_res["quality"]["error_category"] == "expired"
-
-    restricted_deps = AssistantDepsFactory(
-        store,
-        allowed_scopes=frozenset({"invest"}),
-        bind_page_sources=_page_sources,
-        tool_profile="tuned",
-    ).for_run("overview")
-    tools.enable_page_tools(_ctx(restricted_deps), tools.CrossPageArgs(page="all"))
-    restricted_tools = asyncio.run(toolset.get_tools(_ctx(restricted_deps)))
-    assert "market_sector" in restricted_tools
-    assert "global_map" in restricted_tools
-    assert "sector_headline" not in restricted_tools
-    assert "selected_exposure" not in restricted_tools
-    assert "exposure_benchmark" not in restricted_tools
-    assert "update_issue" not in restricted_tools
+    with pytest.raises(ModelRetry, match="focused decision"):
+        review_tool.args_validator.validate_python(
+            {"view": "timing", "decision_date": "2026-01-20"}
+        )
 
 
 def test_historical_news_dedupes_canonical_story_before_window_filter_and_clamps_extreme_dates(
@@ -919,30 +781,30 @@ def test_historical_news_dedupes_canonical_story_before_window_filter_and_clamps
     ]
     store.publish_typed(scope="all", source="news-dedup", artifacts=stored)
 
-    legacy_deps = AssistantDepsFactory(store, tool_profile="legacy").for_run("overview")
-    tuned_deps = AssistantDepsFactory(store, tool_profile="tuned").for_run("overview")
-
+    deps = AssistantDepsFactory(store).for_run("overview")
     feb3_args = events.EventArgs(scope="invest", start="2026-02-03", end="2026-02-03", limit=10)
-    legacy_feb3 = events.event_data(legacy_deps, feb3_args, upcoming=False)
-    tuned_feb3 = events.event_data(tuned_deps, feb3_args, upcoming=False)
-    assert tuned_feb3["data"]["items"] == []
-    assert tuned_feb3 == legacy_feb3
+    assert events.event_data(deps, feb3_args, upcoming=False)["data"]["items"] == []
 
-    for cursor in (0, 1):
-        page_args = events.EventArgs(
-            scope="invest", start="2026-02-01", end="2026-02-10", limit=1, cursor=cursor
-        )
-        assert events.event_data(tuned_deps, page_args, upcoming=False) == events.event_data(
-            legacy_deps, page_args, upcoming=False
-        )
+    pages = [
+        events.event_data(
+            deps,
+            events.EventArgs(
+                scope="invest",
+                start="2026-02-01",
+                end="2026-02-10",
+                limit=1,
+                cursor=cursor,
+            ),
+            upcoming=False,
+        )["data"]["items"]
+        for cursor in (0, 1)
+    ]
+    assert pages[0][0]["evidence_id"] != pages[1][0]["evidence_id"]
 
     for boundary in ("0001-01-02", "9999-12-30"):
         for upcoming in (False, True):
             boundary_args = events.EventArgs(scope="invest", start=boundary, end=boundary, limit=10)
-            legacy_edge = events.event_data(legacy_deps, boundary_args, upcoming=upcoming)
-            tuned_edge = events.event_data(tuned_deps, boundary_args, upcoming=upcoming)
-            assert tuned_edge["data"] == legacy_edge["data"]
-            assert tuned_edge["evidence_id"] == legacy_edge["evidence_id"]
+            assert events.event_data(deps, boundary_args, upcoming=upcoming)["data"]["items"] == []
 
 
 def test_research_discovery_and_explicit_read_share_per_dataset_alias_and_venue_checks(tmp_path):
@@ -999,25 +861,19 @@ def test_research_discovery_and_explicit_read_share_per_dataset_alias_and_venue_
         aliases=("TEST",),
     )
 
-    legacy_deps = replace(
-        AssistantDepsFactory(store, tool_profile="legacy").for_run("research"),
-        pin_listing=lambda _t, _m: london_pin,
-    )
-    tuned_deps = replace(
-        AssistantDepsFactory(store, tool_profile="tuned").for_run("research"),
+    deps = replace(
+        AssistantDepsFactory(store).for_run("research"),
         pin_listing=lambda _t, _m: london_pin,
     )
 
-    legacy_disc = tools.read_research_lens(_ctx(legacy_deps), tools.ResearchArgs(ticker="TEST.L"))
-    tuned_disc = tools.read_research_lens(_ctx(tuned_deps), tools.ResearchArgs(ticker="TEST.L"))
+    disc = tools.read_research_lens(_ctx(deps), tools.ResearchArgs(ticker="TEST.L"))
     explicit_fund = tools.read_research_lens(
-        _ctx(tuned_deps), tools.ResearchArgs(ticker="TEST.L", lens="fundamentals")
+        _ctx(deps), tools.ResearchArgs(ticker="TEST.L", lens="fundamentals")
     )
     assert explicit_fund["status"] == "ok"
-    assert tuned_disc["status"] == "ok"
-    assert tuned_disc["data"]["available_lenses"] == legacy_disc["data"]["available_lenses"]
-    assert "fundamentals" in tuned_disc["data"]["available_lenses"]
-    assert "analyst" in tuned_disc["data"]["available_lenses"]
+    assert disc["status"] == "ok"
+    assert "fundamentals" in disc["data"]["available_lenses"]
+    assert "analyst" in disc["data"]["available_lenses"]
 
     conflict_store = ArtifactStore(tmp_path / "cross_venue")
     us_fundamentals = {
@@ -1053,7 +909,7 @@ def test_research_discovery_and_explicit_read_share_per_dataset_alias_and_venue_
         scope="research", source="venue-conflict", artifacts=conflict_stored
     )
     conflict_deps = replace(
-        AssistantDepsFactory(conflict_store, tool_profile="tuned").for_run("research"),
+        AssistantDepsFactory(conflict_store).for_run("research"),
         pin_listing=lambda _t, _m: london_pin,
     )
     conflict_disc = tools.read_research_lens(
@@ -1158,14 +1014,14 @@ def test_fallback_integrity_receipts_preserve_scope_bindings_and_never_collide(t
 
     toolset = tools.RoleToolset(inner)
     deps = replace(
-        AssistantDepsFactory(store, tool_profile="tuned").for_run("holdings"),
+        AssistantDepsFactory(store).for_run("holdings"),
         page_bindings={"failing_holdings": {"scope": "invest"}},
     )
     ctx = _ctx(deps)
     exposed = asyncio.run(toolset.get_tools(ctx))
 
     h_tool = exposed["failing_holdings"]
-    invest_args = h_tool.args_validator.validate_python({})
+    invest_args = h_tool.args_validator.validate_python({"scope": "invest"})
     isa_args = h_tool.args_validator.validate_python({"scope": "isa"})
     res_invest = asyncio.run(toolset.call_tool("failing_holdings", invest_args, ctx, h_tool))
     res_isa = asyncio.run(toolset.call_tool("failing_holdings", isa_args, ctx, h_tool))
@@ -1196,127 +1052,6 @@ def test_fallback_integrity_receipts_preserve_scope_bindings_and_never_collide(t
     )
     assert r1["evidence_id"] != r2["evidence_id"]
     assert r1["scope"] == "workspace"
-
-
-def test_legacy_arm_restores_baseline_schema_reading_order_and_visible_context(tmp_path):
-    store = ArtifactStore(tmp_path / "read_order")
-    analyst_payload = {"rows": [{"ticker": "TEST", "analyst": {"priceTargets": {"mean": 100.0}}}]}
-    stored = [
-        store.immutable_artifacts.put_json(key=tools.ANALYST, payload=analyst_payload),
-        store.immutable_artifacts.put_json(
-            key=tools.COVERAGE,
-            payload={
-                "rows": [
-                    {
-                        "ticker": "TEST",
-                        "datasets": {"analyst": {"state": "missing", "reason": "upstream-404"}},
-                    }
-                ]
-            },
-            kind="research-coverage",
-            producer_version="research-coverage-v1",
-        ),
-    ]
-    store.publish_typed(scope="research", source="legacy-order", artifacts=stored)
-
-    read_log: list[str] = []
-    orig_read_json = store.read_json
-
-    def traced_read_json(run_id: str, key: str) -> dict:
-        read_log.append(key)
-        return orig_read_json(run_id, key)
-
-    store.read_json = traced_read_json
-
-    tuned_deps = AssistantDepsFactory(store, tool_profile="tuned").for_run("research")
-    read_log.clear()
-    tuned_res = tools.read_research_lens(
-        _ctx(tuned_deps), tools.ResearchArgs(ticker="TEST", lens="analyst")
-    )
-    assert tuned_res["status"] == "unavailable"
-    assert tools.ANALYST not in read_log
-
-    legacy_deps = AssistantDepsFactory(store, tool_profile="legacy").for_run("research")
-    read_log.clear()
-    legacy_res = tools.read_research_lens(
-        _ctx(legacy_deps), tools.ResearchArgs(ticker="TEST", lens="analyst")
-    )
-    assert legacy_res["status"] == "unavailable"
-    assert tools.ANALYST in read_log
-
-    toolset = tools.RoleToolset(tools.build_assistant_toolset())
-    legacy_tools = asyncio.run(toolset.get_tools(_ctx(legacy_deps)))
-    tuned_tools = asyncio.run(toolset.get_tools(_ctx(tuned_deps)))
-    assert (
-        "discover"
-        in tuned_tools["read_research_lens"].tool_def.parameters_json_schema["properties"]
-    )
-    assert (
-        "discover"
-        not in legacy_tools["read_research_lens"].tool_def.parameters_json_schema["properties"]
-    )
-    with pytest.raises(ModelRetry, match="discover"):
-        legacy_tools["read_research_lens"].args_validator.validate_python(
-            {"ticker": "TEST", "discover": True}
-        )
-
-    captured_instructions: dict[str, str] = {}
-    for profile in ("legacy", "tuned"):
-        db = SqliteDatabase(tmp_path / f"{profile}.db")
-        conv_store = SqliteConversationStore(db)
-
-        async def capture_model(messages, _info, *, _profile=profile):
-            captured_instructions[_profile] = "\n".join(
-                getattr(msg, "instructions", "") or "" for msg in messages
-            )
-            yield "ok [inference]"
-
-        async def bind_model(_tier, *, _fn=capture_model):
-            return BoundModel(FunctionModel(stream_function=_fn), ModelSettings())
-
-        factory = AssistantDepsFactory(store, tool_profile=profile)
-        service = AssistantService(
-            agent=build_assistant_agent([tools.build_assistant_toolset()]),
-            store=conv_store,
-            bind_model=bind_model,
-            deps_for_run=factory.for_run,
-            clock=lambda: datetime(2026, 2, 3, 16, 0, tzinfo=UTC),
-            tool_profile=profile,
-        )
-        app = FastAPI()
-        app.state.settings = type("S", (), {"api_token": None})()
-        app.state.assistant = service
-        app.include_router(assistant_router)
-        with TestClient(app) as client:
-            resp = client.post(
-                "/v1/assistant/chat",
-                json={
-                    "id": f"conv_{profile}",
-                    "trigger": "submit-message",
-                    "messages": [
-                        {
-                            "id": "u1",
-                            "role": "user",
-                            "parts": [{"type": "text", "text": "check"}],
-                        }
-                    ],
-                    "context": {
-                        "page": "research",
-                        "ticker": "TEST",
-                        "listing": "US:TEST",
-                        "start": "2026-01-27",
-                        "end": "2026-02-03",
-                        "timezone": "Europe/London",
-                    },
-                },
-            )
-            assert resp.status_code == 200
-        db.close()
-
-    assert "US:TEST" in captured_instructions["tuned"]
-    assert "2026-01-27 to 2026-02-03" in captured_instructions["tuned"]
-    assert "US:TEST" not in captured_instructions["legacy"]
-    assert "2026-01-27 to 2026-02-03" not in captured_instructions["legacy"]
 
 
 def test_light_listing_falls_back_to_legacy_market_when_current_market_has_zero_rows(tmp_path):
@@ -1356,33 +1091,19 @@ def test_light_listing_falls_back_to_legacy_market_when_current_market_has_zero_
     ]
     store.publish_typed(scope="research", source="dual-market-conflict", artifacts=stored)
 
-    legacy_ledger = ResearchLedger(store, WatchlistStore(tmp_path))
-    legacy_deps = AssistantDepsFactory(
+    ledger = ResearchLedger(store, WatchlistStore(tmp_path))
+    deps = AssistantDepsFactory(
         store,
-        bind_price_series=legacy_ledger.bind_price_series,
-        tool_profile="legacy",
-    ).for_run("research")
-    tuned_ledger = ResearchLedger(store, WatchlistStore(tmp_path))
-    tuned_deps = AssistantDepsFactory(
-        store,
-        bind_price_series=tuned_ledger.bind_price_series,
-        tool_profile="tuned",
+        bind_price_series=ledger.bind_price_series,
     ).for_run("research")
 
-    legacy_read = tools.read_research_lens(
-        _ctx(legacy_deps), tools.ResearchArgs(ticker="TEST", lens="technical")
-    )
-    tuned_read = tools.read_research_lens(
-        _ctx(tuned_deps), tools.ResearchArgs(ticker="TEST", lens="technical")
-    )
-    tuned_disc = tools.read_research_lens(_ctx(tuned_deps), tools.ResearchArgs(ticker="TEST"))
+    read = tools.read_research_lens(_ctx(deps), tools.ResearchArgs(ticker="TEST", lens="technical"))
+    disc = tools.read_research_lens(_ctx(deps), tools.ResearchArgs(ticker="TEST"))
 
-    assert legacy_read["status"] == "unavailable"
-    assert legacy_read["quality"]["reason_code"] == "listing_calendar_unavailable"
-    assert tuned_read["status"] == "unavailable"
-    assert tuned_read["quality"]["reason_code"] == "listing_calendar_unavailable"
-    assert tuned_disc["status"] == "unavailable"
-    assert tuned_disc["quality"]["reason_code"] == "listing_calendar_unavailable"
+    assert read["status"] == "unavailable"
+    assert read["quality"]["reason_code"] == "listing_calendar_unavailable"
+    assert disc["status"] == "unavailable"
+    assert disc["quality"]["reason_code"] == "listing_calendar_unavailable"
 
     fallback_coverage = build_coverage_payload(
         {"technical": (technical, AS_OF)},
@@ -1471,35 +1192,22 @@ def test_partial_nested_venue_conflict_keeps_retained_financials_in_discovery_an
     ]
     store.publish_typed(scope="research", source="partial-financials", artifacts=stored)
 
-    legacy_ledger = ResearchLedger(store, WatchlistStore(tmp_path / "partial_retained"))
-    legacy_deps = AssistantDepsFactory(
-        store, bind_price_series=legacy_ledger.bind_price_series, tool_profile="legacy"
-    ).for_run("research")
-    tuned_ledger = ResearchLedger(store, WatchlistStore(tmp_path / "partial_retained"))
-    tuned_deps = AssistantDepsFactory(
-        store, bind_price_series=tuned_ledger.bind_price_series, tool_profile="tuned"
-    ).for_run("research")
+    ledger = ResearchLedger(store, WatchlistStore(tmp_path / "partial_retained"))
+    deps = AssistantDepsFactory(store, bind_price_series=ledger.bind_price_series).for_run(
+        "research"
+    )
 
-    legacy_disc = tools.read_research_lens(_ctx(legacy_deps), tools.ResearchArgs(ticker="TEST"))
-    tuned_disc = tools.read_research_lens(_ctx(tuned_deps), tools.ResearchArgs(ticker="TEST"))
-    assert legacy_disc["status"] == "ok"
-    assert tuned_disc["status"] == "ok"
-    assert "fundamentals" in legacy_disc["data"]["available_lenses"]
-    assert tuned_disc["data"]["available_lenses"] == legacy_disc["data"]["available_lenses"]
-    fin_ref = next(a for a in tuned_deps.manifest.artifacts if a.key == tools.FINANCIALS)
+    disc = tools.read_research_lens(_ctx(deps), tools.ResearchArgs(ticker="TEST"))
+    assert disc["status"] == "ok"
+    fin_ref = next(a for a in deps.manifest.artifacts if a.key == tools.FINANCIALS)
     fin_source_id = tools._short_id("src_", [fin_ref.key, fin_ref.sha256])
-    assert any(src["source_id"] == fin_source_id for src in tuned_disc["sources"])
+    assert any(src["source_id"] == fin_source_id for src in disc["sources"])
 
-    legacy_fund = tools.read_research_lens(
-        _ctx(legacy_deps), tools.ResearchArgs(ticker="TEST", lens="fundamentals")
+    fund = tools.read_research_lens(
+        _ctx(deps), tools.ResearchArgs(ticker="TEST", lens="fundamentals")
     )
-    tuned_fund = tools.read_research_lens(
-        _ctx(tuned_deps), tools.ResearchArgs(ticker="TEST", lens="fundamentals")
-    )
-    assert legacy_fund["status"] == "ok"
-    assert tuned_fund["status"] == "ok"
-    assert tuned_fund["data"]["items"] == legacy_fund["data"]["items"]
-    by_path = {item["path"]: item["value"] for item in tuned_fund["data"]["items"]}
+    assert fund["status"] == "ok"
+    by_path = {item["path"]: item["value"] for item in fund["data"]["items"]}
     assert by_path["/financials"] == {"revenue": 123, "evidence": {}}
     assert by_path["/trailingPeHistory"] == [{"date": "2026-01-31", "value": 23}]
 
@@ -1532,22 +1240,15 @@ def test_partial_nested_venue_conflict_keeps_retained_financials_in_discovery_an
     )
 
     emptied_ledger = ResearchLedger(emptied_store, WatchlistStore(tmp_path / "partial_emptied"))
-    emptied_legacy = AssistantDepsFactory(
-        emptied_store, bind_price_series=emptied_ledger.bind_price_series, tool_profile="legacy"
-    ).for_run("research")
     emptied_tuned = AssistantDepsFactory(
-        emptied_store, bind_price_series=emptied_ledger.bind_price_series, tool_profile="tuned"
+        emptied_store, bind_price_series=emptied_ledger.bind_price_series
     ).for_run("research")
-    e_legacy_disc = tools.read_research_lens(
-        _ctx(emptied_legacy), tools.ResearchArgs(ticker="TEST")
-    )
-    e_tuned_disc = tools.read_research_lens(_ctx(emptied_tuned), tools.ResearchArgs(ticker="TEST"))
-    assert "fundamentals" not in e_legacy_disc["data"]["available_lenses"]
-    assert e_tuned_disc["data"]["available_lenses"] == e_legacy_disc["data"]["available_lenses"]
-    e_tuned_read = tools.read_research_lens(
+    e_disc = tools.read_research_lens(_ctx(emptied_tuned), tools.ResearchArgs(ticker="TEST"))
+    e_read = tools.read_research_lens(
         _ctx(emptied_tuned), tools.ResearchArgs(ticker="TEST", lens="fundamentals")
     )
-    assert e_tuned_read["status"] == "unavailable"
+    assert "fundamentals" not in e_disc["data"]["available_lenses"]
+    assert e_read["status"] == "unavailable"
 
 
 def test_legacy_clock_only_coverage_verifies_fields_or_marks_unverified_candidates(tmp_path):
@@ -1578,20 +1279,17 @@ def test_legacy_clock_only_coverage_verifies_fields_or_marks_unverified_candidat
     ]
     small_store.publish_typed(scope="research", source="legacy-v1-small", artifacts=small_stored)
 
-    legacy_deps = AssistantDepsFactory(small_store, tool_profile="legacy").for_run("research")
-    tuned_deps = AssistantDepsFactory(small_store, tool_profile="tuned").for_run("research")
-    legacy_disc = tools.read_research_lens(_ctx(legacy_deps), tools.ResearchArgs(ticker="TEST"))
-    tuned_disc = tools.read_research_lens(_ctx(tuned_deps), tools.ResearchArgs(ticker="TEST"))
-    assert legacy_disc["data"]["available_lenses"] == ["fundamentals"]
-    assert tuned_disc["status"] == "ok"
-    assert tuned_disc["data"]["available_lenses"] == ["fundamentals"]
-    assert "overview" not in tuned_disc["data"]["available_lenses"]
+    deps = AssistantDepsFactory(small_store).for_run("research")
+    disc = tools.read_research_lens(_ctx(deps), tools.ResearchArgs(ticker="TEST"))
+    assert disc["status"] == "ok"
+    assert disc["data"]["available_lenses"] == ["fundamentals"]
+    assert "overview" not in disc["data"]["available_lenses"]
     overview_read = tools.read_research_lens(
-        _ctx(tuned_deps), tools.ResearchArgs(ticker="TEST", lens="overview")
+        _ctx(deps), tools.ResearchArgs(ticker="TEST", lens="overview")
     )
     assert overview_read["status"] == "unavailable"
     fund_read = tools.read_research_lens(
-        _ctx(tuned_deps), tools.ResearchArgs(ticker="TEST", lens="fundamentals")
+        _ctx(deps), tools.ResearchArgs(ticker="TEST", lens="fundamentals")
     )
     assert fund_read["status"] == "ok"
 
@@ -1617,8 +1315,8 @@ def test_legacy_clock_only_coverage_verifies_fields_or_marks_unverified_candidat
         ),
     ]
     large_store.publish_typed(scope="research", source="legacy-v1-large", artifacts=large_stored)
-    large_tuned_deps = AssistantDepsFactory(large_store, tool_profile="tuned").for_run("research")
-    large_disc = tools.read_research_lens(_ctx(large_tuned_deps), tools.ResearchArgs(ticker="TEST"))
+    large_deps = AssistantDepsFactory(large_store).for_run("research")
+    large_disc = tools.read_research_lens(_ctx(large_deps), tools.ResearchArgs(ticker="TEST"))
     assert large_disc["status"] == "partial"
     assert "overview" not in large_disc["data"]["available_lenses"]
     assert large_disc["data"]["available_lenses"] == []
@@ -1750,23 +1448,26 @@ def test_switching_index_or_ticker_clears_stale_chart_defaults_and_preserves_exp
     toolset = tools.RoleToolset(tools.build_assistant_toolset())
     for bindings, meta in ((spy_bindings, spy_meta), (aapl_bindings, aapl_meta)):
         deps = replace(
-            AssistantDepsFactory(store, index_history=index_lookup, tool_profile="tuned").for_run(
-                "research"
-            ),
+            AssistantDepsFactory(store, index_history=index_lookup).for_run("research"),
             page_bindings=bindings,
             page_binding_meta=meta,
         )
         ctx = _ctx(deps)
         exposed = asyncio.run(toolset.get_tools(ctx))
-        pos_tool = exposed["research_position"]
+        pos_tool = exposed["read_price_moments"]
         with pytest.raises(ValidationError, match="ticker"):
             pos_tool.args_validator.validate_python(
-                {"index_id": "nasdaq100", "published_series_id": qqq_series}
+                {"view": "since_trade", "index_id": "nasdaq100", "published_series_id": qqq_series}
             )
         valid_args = pos_tool.args_validator.validate_python(
-            {"index_id": "nasdaq100", "published_series_id": qqq_series, "ticker": "QQQ"}
+            {
+                "view": "since_trade",
+                "index_id": "nasdaq100",
+                "published_series_id": qqq_series,
+                "ticker": "QQQ",
+            }
         )
-        res = asyncio.run(toolset.call_tool("research_position", valid_args, ctx, pos_tool))
+        res = asyncio.run(toolset.call_tool("read_price_moments", valid_args, ctx, pos_tool))
         assert res["status"] == "ok"
         assert res["data"]["ticker"] == "QQQ"
         assert res["data"]["close"] == 520.0
@@ -1944,7 +1645,6 @@ def test_partial_source_integrity_failure_preserves_trusted_data_and_reports_fai
     deps = AssistantDepsFactory(
         store,
         bind_price_series=ledger.bind_price_series,
-        tool_profile="tuned",
     ).for_run("research")
     res = tools.read_research_lens(
         _ctx(deps),
@@ -1977,7 +1677,7 @@ def test_partial_source_integrity_failure_preserves_trusted_data_and_reports_fai
             ),
         ],
     )
-    stale_deps = AssistantDepsFactory(clean_store, tool_profile="tuned").for_run("research")
+    stale_deps = AssistantDepsFactory(clean_store).for_run("research")
     stale_res = tools.read_research_lens(
         _ctx(stale_deps),
         tools.ResearchArgs(ticker="TEST", lens="fundamentals"),
@@ -2091,7 +1791,7 @@ def test_mx2_classifications_and_scope_denial_retry_then_fail(tmp_path):
             }
         },
     )
-    fund_deps = AssistantDepsFactory(store, tool_profile="legacy").for_run("research")
+    fund_deps = AssistantDepsFactory(store).for_run("research")
     fund_res = tools.read_valuation_evidence(
         _ctx(fund_deps), tools.ValuationArgs(ticker="TEST", listing="US:TEST")
     )
@@ -2107,11 +1807,6 @@ def test_mx2_classifications_and_scope_denial_retry_then_fail(tmp_path):
     assert "retryable" not in partial_res["quality"]
     assert "next_action" not in partial_res["quality"]
 
-    ok_res = tools.enable_page_tools(_ctx(fund_deps), tools.CrossPageArgs(page="holdings"))
-    assert ok_res["status"] == "ok"
-    assert "retryable" not in ok_res["quality"]
-    assert "next_action" not in ok_res["quality"]
-
     missing_res = tools.read_research_lens(
         _ctx(AssistantDepsFactory(store).for_run("research")),
         tools.ResearchArgs(ticker="UNKNOWN", lens="analyst"),
@@ -2126,13 +1821,13 @@ def test_mx2_classifications_and_scope_denial_retry_then_fail(tmp_path):
     invest_deps = AssistantDepsFactory(store, allowed_scopes=frozenset({"invest"})).for_run(
         "overview"
     )
-    overview_tool = asyncio.run(toolset.get_tools(_ctx(invest_deps)))["portfolio_overview"]
-    bad_args = overview_tool.args_validator.validate_python({"scope": "isa"})
+    overview_tool = asyncio.run(toolset.get_tools(_ctx(invest_deps)))["read_portfolio"]
+    bad_args = overview_tool.args_validator.validate_python({"view": "overview", "scope": "isa"})
 
     with pytest.raises(ModelRetry) as retry_exc:
         asyncio.run(
             toolset.call_tool(
-                "portfolio_overview",
+                "read_portfolio",
                 bad_args,
                 _ctx(invest_deps, retry=0, max_retries=1),
                 overview_tool,
@@ -2149,7 +1844,7 @@ def test_mx2_classifications_and_scope_denial_retry_then_fail(tmp_path):
     with pytest.raises(ToolFailed) as fail_exc:
         asyncio.run(
             toolset.call_tool(
-                "portfolio_overview",
+                "read_portfolio",
                 bad_args,
                 _ctx(invest_deps, retry=1, max_retries=1),
                 overview_tool,
@@ -2165,7 +1860,7 @@ def test_mx2_classifications_and_scope_denial_retry_then_fail(tmp_path):
     with pytest.raises(ToolFailed) as immediate_fail:
         asyncio.run(
             toolset.call_tool(
-                "portfolio_overview",
+                "read_portfolio",
                 bad_args,
                 _ctx(no_scope_deps, retry=0, max_retries=1),
                 overview_tool,
@@ -2264,8 +1959,8 @@ def test_mx2_validation_capability_sanitizes_fields_and_exhausts_to_tool_failed(
             return ModelResponse(
                 parts=[
                     ToolCallPart(
-                        "list_holdings",
-                        {"scope": "SECRET_RAW_VALUE", "extra_bad": 123},
+                        "read_portfolio",
+                        {"scope": "SECRET_RAW_VALUE", "extra_bad": 123, "view": "holdings"},
                         tool_call_id="call_val_1",
                     )
                 ]
@@ -2275,8 +1970,8 @@ def test_mx2_validation_capability_sanitizes_fields_and_exhausts_to_tool_failed(
             return ModelResponse(
                 parts=[
                     ToolCallPart(
-                        "list_holdings",
-                        {"scope": "STILL_BAD_RAW_VALUE"},
+                        "read_portfolio",
+                        {"scope": "STILL_BAD_RAW_VALUE", "view": "holdings"},
                         tool_call_id="call_val_1",
                     )
                 ]
@@ -2310,15 +2005,7 @@ def test_mx2_validation_capability_sanitizes_fields_and_exhausts_to_tool_failed(
     assert first_json["error_code"] == "tool_invalid_arguments"
     assert first_json["retryable"] is True
     assert first_json["next_action"] == "correct_arguments"
-    assert first_json["invalid"] == ["scope"]
     assert first_json["unsupported"] == ["unknown_field"]
-    assert set(first_json["allowed"]["scope"]) == {
-        "invest",
-        "isa",
-        "broker_total",
-        "household",
-        "cfd",
-    }
 
     failed_parts = [
         p
@@ -2336,7 +2023,7 @@ def test_mx2_validation_capability_sanitizes_fields_and_exhausts_to_tool_failed(
     assert failed_json["invalid"] == ["scope"]
 
 
-def test_mx2_review_fixes_cover_complete_json_unknown_keys_legacy_and_scope_intersection(
+def test_mx2_review_fixes_cover_complete_json_unknown_keys_and_scope_intersection(
     tmp_path,
 ):
     store = ArtifactStore(tmp_path)
@@ -2354,8 +2041,8 @@ def test_mx2_review_fixes_cover_complete_json_unknown_keys_legacy_and_scope_inte
             return ModelResponse(
                 parts=[
                     ToolCallPart(
-                        "upcoming_events",
-                        '{"scope":"invest",}',
+                        "read_events",
+                        '{"mode": "calendar","scope":"invest",}',
                         tool_call_id="call_json_complete",
                     )
                 ],
@@ -2398,8 +2085,12 @@ def test_mx2_review_fixes_cover_complete_json_unknown_keys_legacy_and_scope_inte
             return ModelResponse(
                 parts=[
                     ToolCallPart(
-                        "portfolio_overview",
-                        {"scope": "invest", "private synthetic note in key": True},
+                        "read_portfolio",
+                        {
+                            "scope": "invest",
+                            "private synthetic note in key": True,
+                            "view": "overview",
+                        },
                         tool_call_id="call_secret_key",
                     )
                 ]
@@ -2432,17 +2123,18 @@ def test_mx2_review_fixes_cover_complete_json_unknown_keys_legacy_and_scope_inte
         "retryable": True,
         "next_action": "correct_arguments",
         "unsupported": ["unknown_field"],
+        "message": "Use the defined tool fields.",
     }
 
     toolset = tools.RoleToolset(tools.build_assistant_toolset())
 
     cfd_deps = AssistantDepsFactory(store, allowed_scopes=frozenset({"cfd"})).for_run("review")
-    review_tool = asyncio.run(toolset.get_tools(_ctx(cfd_deps)))["review_patterns"]
-    review_args = review_tool.args_validator.validate_python({"scope": "invest"})
+    review_tool = asyncio.run(toolset.get_tools(_ctx(cfd_deps)))["read_decisions"]
+    review_args = review_tool.args_validator.validate_python({"view": "habits", "scope": "invest"})
     with pytest.raises(ToolFailed) as cfd_fail:
         asyncio.run(
             toolset.call_tool(
-                "review_patterns", review_args, _ctx(cfd_deps, retry=0, max_retries=1), review_tool
+                "read_decisions", review_args, _ctx(cfd_deps, retry=0, max_retries=1), review_tool
             )
         )
     cfd_body = json.loads(cfd_fail.value.message)
@@ -2456,12 +2148,12 @@ def test_mx2_review_fixes_cover_complete_json_unknown_keys_legacy_and_scope_inte
         AssistantDepsFactory(store, allowed_scopes=frozenset({"invest"})).for_run("overview"),
         role_bindings={"portfolio_overview": {"scope": "isa"}},
     )
-    bound_tool = asyncio.run(toolset.get_tools(_ctx(bound_deps)))["portfolio_overview"]
+    bound_tool = asyncio.run(toolset.get_tools(_ctx(bound_deps)))["read_selected_card"]
     bound_args = bound_tool.args_validator.validate_python({})
     with pytest.raises(ToolFailed) as bound_fail:
         asyncio.run(
             toolset.call_tool(
-                "portfolio_overview",
+                "read_selected_card",
                 bound_args,
                 _ctx(bound_deps, retry=0, max_retries=1),
                 bound_tool,
@@ -2477,12 +2169,12 @@ def test_mx2_review_fixes_cover_complete_json_unknown_keys_legacy_and_scope_inte
     mixed_deps = AssistantDepsFactory(store, allowed_scopes=frozenset({"invest", "cfd"})).for_run(
         "review"
     )
-    mixed_tool = asyncio.run(toolset.get_tools(_ctx(mixed_deps)))["review_patterns"]
-    mixed_args = mixed_tool.args_validator.validate_python({"scope": "isa"})
+    mixed_tool = asyncio.run(toolset.get_tools(_ctx(mixed_deps)))["read_decisions"]
+    mixed_args = mixed_tool.args_validator.validate_python({"view": "habits", "scope": "isa"})
     with pytest.raises(ModelRetry) as mixed_retry:
         asyncio.run(
             toolset.call_tool(
-                "review_patterns",
+                "read_decisions",
                 mixed_args,
                 _ctx(mixed_deps, retry=0, max_retries=1),
                 mixed_tool,

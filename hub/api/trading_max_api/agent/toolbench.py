@@ -23,7 +23,6 @@ from pathlib import Path
 from time import perf_counter
 from typing import Any, NoReturn
 
-import exchange_calendars as xcals
 from pydantic import ValidationError
 from pydantic_ai import ModelRetry, RunContext, ToolFailed
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
@@ -37,14 +36,9 @@ from ..artifacts import ArtifactStore
 from ..research import ResearchLedger
 from ..watchlist import WatchlistStore
 from .deps import AssistantDeps, AssistantDepsFactory
-from .events import EventArgs, UpcomingEventArgs
-from .research_tools import SecurityArgs
 from .tools import (
-    PeriodArgs,
-    ResearchArgs,
     RoleToolset,
     ToolArgumentValidationCapability,
-    ValuationArgs,
     build_assistant_toolset,
 )
 
@@ -74,19 +68,7 @@ _LABEL = re.compile(r"[a-z_]{1,40}")
 _MODEL = FunctionModel(lambda _messages, _info: ModelResponse(parts=[TextPart("")]))
 
 
-def clear_process_caches() -> None:
-    for module in list(sys.modules.values()):
-        if not getattr(module, "__name__", "").startswith("trading_max"):
-            continue
-        for value in list(vars(module).values()):
-            clear = getattr(value, "cache_clear", None)
-            if callable(clear):
-                clear()
-    dispatcher = xcals.calendar_utils.global_calendar_dispatcher
-    dispatcher._factory_output_cache.clear()
-
-
-def open_hub(root: Path, profile: str) -> AssistantDepsFactory:
+def open_hub(root: Path) -> AssistantDepsFactory:
     store = ArtifactStore(root)
     research = ResearchLedger(store, WatchlistStore(root), LiveAlertStore(root))
     return AssistantDepsFactory(
@@ -94,7 +76,6 @@ def open_hub(root: Path, profile: str) -> AssistantDepsFactory:
         bind_price_series=research.bind_price_series,
         observed_prices=research.observed_prices,
         listing_markers=research.trade_markers,
-        tool_profile=profile,
     )
 
 
@@ -110,18 +91,29 @@ def tool_arguments(name: str, anchor: date, options: argparse.Namespace, listing
             (anchor, anchor + window) if name == "upcoming_events" else (anchor - window, anchor)
         )
         args = {"scope": options.scope, "start": start.isoformat(), "end": end.isoformat()}
-        if options.market:
-            args["market"] = options.market
-        if name == "upcoming_events" and options.kind:
-            args["kinds"] = options.kind
-        return UpcomingEventArgs if name == "upcoming_events" else EventArgs, args
+        if name == "upcoming_events":
+            return "read_events", {
+                **args,
+                "mode": "calendar",
+                "market": options.market,
+                "kinds": options.kind,
+            }
+        return "read_events", {**args, "mode": "timeline"}
     if name == "period_performance":
-        return PeriodArgs, {"scope": options.scope, "range": options.range}
+        return "read_performance", {
+            "view": "period",
+            "scope": options.scope,
+            "range": options.range,
+        }
     if name == "read_research_lens":
-        return ResearchArgs, {"ticker": options.ticker, "lens": options.lens}
+        return "read_security_research", {"ticker": options.ticker, "section": options.lens}
     if name == "research_earnings":
-        return SecurityArgs, {"ticker": options.ticker}
-    return ValuationArgs, {"ticker": options.ticker, "listing": listing}
+        return "read_earnings", {"ticker": options.ticker}
+    return "read_security_research", {
+        "section": "valuation_inputs",
+        "ticker": options.ticker,
+        "listing": listing,
+    }
 
 
 def outcome_of(result: Any) -> str:
@@ -204,10 +196,10 @@ def summarise(runs: list[Sample]) -> dict[str, Any]:
     }
 
 
-def _cold_dispatch(root: Path, profile: str, name: str, args: dict) -> Sample:
+def _cold_dispatch(root: Path, name: str, args: dict) -> Sample:
     process = subprocess.run(
         [sys.executable, "-m", "trading_max_api.agent.toolbench", "--cold-worker"],
-        input=json.dumps([str(root), profile, name, args]),
+        input=json.dumps([str(root), name, args]),
         capture_output=True,
         text=True,
     )
@@ -219,13 +211,12 @@ def _cold_dispatch(root: Path, profile: str, name: str, args: dict) -> Sample:
 
 def benchmark(options: argparse.Namespace) -> dict[str, Any]:
     root = Path(options.state_root).expanduser()
-    hub = open_hub(root, options.profile)
+    hub = open_hub(root)
     probe = hub.for_run()
     if probe.manifest is None:
         raise SystemExit("toolbench: the state root has no published snapshot")
     anchor = probe.manifest.created_at.date()
-    base = build_assistant_toolset()
-    registry = RoleToolset(base, mint_facts=True)
+    registry = RoleToolset(build_assistant_toolset(), mint_facts=True)
     report: dict[str, Any] = {"tools": {}, "skipped": {}}
     for name in options.tool or TOOLS:
         if name in NEEDS_TICKER and not options.ticker:
@@ -237,33 +228,21 @@ def benchmark(options: argparse.Namespace) -> dict[str, Any]:
             if listing is None:
                 report["skipped"][name] = "no quote listing; pass --listing"
                 continue
-        model, arguments = tool_arguments(name, anchor, options, listing)
-        if options.dispatch:
-            function = partial(dispatch_call, registry, name)
-            args = arguments
-        else:
-            function = base.tools[name].function
-            args = model.model_validate(arguments)
+        tool, args = tool_arguments(name, anchor, options, listing)
+        function = partial(dispatch_call, registry, tool)
         modes: dict[str, Any] = {}
         if options.mode in ("cold", "both", "all"):
-            cold = []
-            for _ in range(options.repeat):
-                if options.dispatch:
-                    cold.append(_cold_dispatch(root, options.profile, name, args))
-                else:
-                    clear_process_caches()
-                    cold.append(
-                        call_once(function, open_hub(root, options.profile).for_run(), args)
-                    )
-            modes["cold"] = summarise(cold)
+            modes["cold"] = summarise(
+                [_cold_dispatch(root, tool, args) for _ in range(options.repeat)]
+            )
         if options.mode in ("warm", "both", "all"):
             call_once(function, hub.for_run(), args)
             modes["warm"] = summarise(
                 [call_once(function, hub.for_run(), args) for _ in range(options.repeat)]
             )
-        if options.dispatch and options.mode in ("page", "all") and "cursor" in model.model_fields:
+        if options.mode in ("page", "all") and name != "research_earnings":
             turn = hub.for_run()
-            first = {**arguments, "limit": 1}
+            first = {**args, "limit": 1}
             second = first.copy()
             call_once(function, turn, first, next_page=second)
             if "cursor" in second:
@@ -306,13 +285,11 @@ def parser() -> argparse.ArgumentParser:
     parser.add_argument("--range", default="1M")
     parser.add_argument("--ticker")
     parser.add_argument("--listing")
-    parser.add_argument("--dispatch", action="store_true")
     parser.add_argument("--market", choices=("US", "GB", "EA", "JP", "HK", "KR"))
     parser.add_argument(
         "--kind", action="append", choices=("macro", "earnings", "dividend", "exchange")
     )
     parser.add_argument("--lens", default="overview")
-    parser.add_argument("--profile", choices=("tuned", "legacy"), default="tuned")
     parser.add_argument("--json", action="store_true")
     return parser
 
@@ -321,19 +298,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     try:
         if arguments == ["--cold-worker"]:
-            root, profile, name, args = json.load(sys.stdin)
+            root, name, args = json.load(sys.stdin)
             registry = RoleToolset(build_assistant_toolset(), mint_facts=True)
             sample = call_once(
                 partial(dispatch_call, registry, name),
-                open_hub(Path(root), profile).for_run(),
+                open_hub(Path(root)).for_run(),
                 args,
             )
             sys.stdout.write(json.dumps(sample))
             return 0
         cli = parser()
         options = cli.parse_args(arguments)
-        if options.mode in ("page", "all") and not options.dispatch:
-            cli.error("page and all require dispatch")
         report = benchmark(options)
     except Exception as error:
         sys.stderr.write(f"toolbench: {type(error).__name__}\n")

@@ -51,9 +51,7 @@ class _BottomLayerCountingStore:
             return [key for _, key in self.reads]
 
 
-def _production_factory(
-    tmp_path, *, tool_profile: str
-) -> tuple[_BottomLayerCountingStore, AssistantDepsFactory]:
+def _production_factory(tmp_path) -> tuple[_BottomLayerCountingStore, AssistantDepsFactory]:
     raw_store = ArtifactStore(tmp_path)
     counting = _BottomLayerCountingStore(raw_store)
     watchlist = WatchlistStore(tmp_path)
@@ -63,7 +61,6 @@ def _production_factory(
         bind_price_series=ledger.bind_price_series,
         listing_markers=ledger.trade_markers,
         observed_prices=ledger.observed_prices,
-        tool_profile=tool_profile,
     )
     return counting, factory
 
@@ -594,60 +591,36 @@ def test_large_calendar_single_and_five_concurrent_pages_fast_and_identical(tmp_
         cursor=0,
     )
 
-    legacy_single_spy, legacy_single_factory = _production_factory(tmp_path, tool_profile="legacy")
-    legacy_single_deps = legacy_single_factory.for_run("overview")
+    single_spy, single_factory = _production_factory(tmp_path)
+    single_deps = single_factory.for_run("overview")
     t0 = perf_counter()
-    legacy_single = events.event_data(legacy_single_deps, base_args, upcoming=True)
-    legacy_single_ms = (perf_counter() - t0) * 1000
+    single = events.event_data(single_deps, base_args, upcoming=True)
+    single_ms = (perf_counter() - t0) * 1000
 
-    tuned_single_spy, tuned_single_factory = _production_factory(tmp_path, tool_profile="tuned")
-    tuned_single_deps = tuned_single_factory.for_run("overview")
-    t0 = perf_counter()
-    tuned_single = events.event_data(tuned_single_deps, base_args, upcoming=True)
-    tuned_single_ms = (perf_counter() - t0) * 1000
-
-    assert legacy_single["data"]["total_items"] >= 3700
-    assert tuned_single["data"] == legacy_single["data"]
-    assert tuned_single["sources"] == legacy_single["sources"]
-    assert tuned_single["evidence_id"] == legacy_single["evidence_id"]
-    assert tuned_single["quality"] == legacy_single["quality"]
-    assert tuned_single["status"] == "ok"
-    assert tuned_single["data"]["next_cursor"] == 20
-    assert tools.TECHNICAL not in tuned_single_spy.read_keys()
-    assert events.FUND_PRICES not in tuned_single_spy.read_keys()
-    assert tuned_single_spy.count() < legacy_single_spy.count()
-    assert tuned_single_ms < 2500.0
+    assert single["status"] == "ok"
+    assert single["data"]["total_items"] >= 3700
+    assert single["data"]["next_cursor"] == 20
+    assert tools.TECHNICAL not in single_spy.read_keys()
+    assert events.FUND_PRICES not in single_spy.read_keys()
+    assert single_ms < 2500.0
 
     page_args = [base_args.model_copy(update={"cursor": page * 20}) for page in range(5)]
 
-    legacy_multi_spy, legacy_multi_factory = _production_factory(tmp_path, tool_profile="legacy")
-    legacy_multi_deps = legacy_multi_factory.for_run("overview")
+    multi_spy, multi_factory = _production_factory(tmp_path)
+    multi_deps = multi_factory.for_run("overview")
     t0 = perf_counter()
     with ThreadPoolExecutor(max_workers=5) as pool:
-        legacy_pages = list(
-            pool.map(lambda a: events.event_data(legacy_multi_deps, a, upcoming=True), page_args)
-        )
-    legacy_concurrent_ms = (perf_counter() - t0) * 1000
+        pages = list(pool.map(lambda a: events.event_data(multi_deps, a, upcoming=True), page_args))
+    concurrent_ms = (perf_counter() - t0) * 1000
 
-    tuned_multi_spy, tuned_multi_factory = _production_factory(tmp_path, tool_profile="tuned")
-    tuned_multi_deps = tuned_multi_factory.for_run("overview")
-    t0 = perf_counter()
-    with ThreadPoolExecutor(max_workers=5) as pool:
-        tuned_pages = list(
-            pool.map(lambda a: events.event_data(tuned_multi_deps, a, upcoming=True), page_args)
-        )
-    tuned_concurrent_ms = (perf_counter() - t0) * 1000
+    for page in pages:
+        assert page["status"] == "ok"
 
-    for legacy_page, tuned_page in zip(legacy_pages, tuned_pages, strict=True):
-        assert tuned_page["data"] == legacy_page["data"]
-        assert tuned_page["evidence_id"] == legacy_page["evidence_id"]
-        assert tuned_page["status"] == "ok"
-
-    assert tools.TECHNICAL not in tuned_multi_spy.read_keys()
-    assert tuned_multi_spy.count() < legacy_multi_spy.count()
-    assert tuned_concurrent_ms < 2500.0
-    assert tuned_concurrent_ms < legacy_concurrent_ms
-    assert legacy_single_ms >= 0.0
+    assert pages[0]["evidence_id"] == single["evidence_id"]
+    assert pages[0]["data"] == single["data"]
+    assert len({row["evidence_id"] for page in pages for row in page["data"]["items"]}) == 100
+    assert tools.TECHNICAL not in multi_spy.read_keys()
+    assert concurrent_ms < 2500.0
 
     history_args = [
         events.EventArgs(
@@ -659,24 +632,16 @@ def test_large_calendar_single_and_five_concurrent_pages_fast_and_identical(tmp_
         )
         for page in range(5)
     ]
-    legacy_hist_spy, legacy_hist_factory = _production_factory(tmp_path, tool_profile="legacy")
-    tuned_hist_spy, tuned_hist_factory = _production_factory(tmp_path, tool_profile="tuned")
-    legacy_hist_deps = legacy_hist_factory.for_run("overview")
-    tuned_hist_deps = tuned_hist_factory.for_run("overview")
+    hist_spy, hist_factory = _production_factory(tmp_path)
+    hist_deps = hist_factory.for_run("overview")
     with ThreadPoolExecutor(max_workers=5) as pool:
-        legacy_hist = list(
-            pool.map(lambda a: events.event_data(legacy_hist_deps, a, upcoming=False), history_args)
+        hist = list(
+            pool.map(lambda a: events.event_data(hist_deps, a, upcoming=False), history_args)
         )
-        tuned_hist = list(
-            pool.map(lambda a: events.event_data(tuned_hist_deps, a, upcoming=False), history_args)
-        )
-    assert tuned_hist[0]["data"]["total_items"] >= 2000
-    for legacy_page, tuned_page in zip(legacy_hist, tuned_hist, strict=True):
-        assert tuned_page["data"] == legacy_page["data"]
-        assert tuned_page["evidence_id"] == legacy_page["evidence_id"]
-        assert tuned_page["status"] == "ok"
-    assert tools.TECHNICAL not in tuned_hist_spy.read_keys()
-    assert tuned_hist_spy.count() < legacy_hist_spy.count()
+    assert hist[0]["data"]["total_items"] >= 2000
+    for page in hist:
+        assert page["status"] == "ok"
+    assert tools.TECHNICAL not in hist_spy.read_keys()
 
 
 def test_large_research_cold_read_with_production_deps_avoids_large_files(tmp_path, monkeypatch):
@@ -688,32 +653,18 @@ def test_large_research_cold_read_with_production_deps_avoids_large_files(tmp_pa
     assert total_research_bytes > 15 * 1024 * 1024
     assert coverage_bytes < 512 * 1024
 
-    legacy_spy, legacy_factory = _production_factory(research_only_dir, tool_profile="legacy")
-    legacy_deps = legacy_factory.for_run("research")
+    spy, factory = _production_factory(research_only_dir)
+    deps = factory.for_run("research")
     t0 = perf_counter()
-    legacy_discover = tools.read_research_lens(
-        _run_ctx(legacy_deps), tools.ResearchArgs(ticker="RSY010")
-    )
-    legacy_discover_ms = (perf_counter() - t0) * 1000
+    discover = tools.read_research_lens(_run_ctx(deps), tools.ResearchArgs(ticker="RSY010"))
+    discover_ms = (perf_counter() - t0) * 1000
 
-    tuned_spy, tuned_factory = _production_factory(research_only_dir, tool_profile="tuned")
-    tuned_deps = tuned_factory.for_run("research")
-    t0 = perf_counter()
-    tuned_discover = tools.read_research_lens(
-        _run_ctx(tuned_deps), tools.ResearchArgs(ticker="RSY010")
-    )
-    tuned_discover_ms = (perf_counter() - t0) * 1000
+    assert discover["status"] == "ok"
+    assert discover["data"]["index_source"] == "coverage"
+    assert spy.read_keys() == [tools.COVERAGE]
+    assert discover_ms < 500.0
 
-    assert legacy_discover["status"] == "ok"
-    assert tuned_discover["status"] == "ok"
-    assert tuned_discover["data"]["available_lenses"] == legacy_discover["data"]["available_lenses"]
-    assert tuned_discover["data"]["index_source"] == "coverage"
-    assert tuned_spy.read_keys() == [tools.COVERAGE]
-    assert legacy_spy.count() >= 8
-    assert tuned_discover_ms < 500.0
-    assert tuned_discover_ms < legacy_discover_ms
-
-    cold_tech_spy, cold_tech_factory = _production_factory(research_only_dir, tool_profile="tuned")
+    cold_tech_spy, cold_tech_factory = _production_factory(research_only_dir)
     cold_tech_deps = cold_tech_factory.for_run("research")
     t0 = perf_counter()
     page1 = tools.read_research_lens(
@@ -739,7 +690,7 @@ def test_large_research_cold_read_with_production_deps_avoids_large_files(tmp_pa
         assert page2["status"] == "ok"
         assert cold_tech_spy.count() == reads_after_page1
 
-    cold_fund_spy, cold_fund_factory = _production_factory(research_only_dir, tool_profile="tuned")
+    cold_fund_spy, cold_fund_factory = _production_factory(research_only_dir)
     cold_fund_deps = cold_fund_factory.for_run("research")
     fund_page = tools.read_research_lens(
         _run_ctx(cold_fund_deps), tools.ResearchArgs(ticker="RSY010", lens="fundamentals", limit=10)
@@ -751,7 +702,7 @@ def test_large_research_cold_read_with_production_deps_avoids_large_files(tmp_pa
     full_dir = tmp_path / "full_snapshot"
     full_store = ArtifactStore(full_dir)
     _publish_large_research(full_store, ticker_count=30, include_account_artifacts=True)
-    full_spy, full_factory = _production_factory(full_dir, tool_profile="tuned")
+    full_spy, full_factory = _production_factory(full_dir)
     full_deps = full_factory.for_run("research")
     full_discover = tools.read_research_lens(
         _run_ctx(full_deps), tools.ResearchArgs(ticker="RSY010")

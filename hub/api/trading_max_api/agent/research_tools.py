@@ -346,18 +346,12 @@ def research_earnings(ctx: Context, args: SecurityArgs) -> dict:
     """Read the latest reported earnings and consensus EPS or sales for dated fiscal periods."""
     read = _Read(ctx.deps, "research_earnings", args, "public_research")
     try:
-        light = ctx.deps.tool_profile != "legacy" and has_ticker_slice(
-            ctx.deps.manifest, args.ticker
-        )
+        light = has_ticker_slice(ctx.deps.manifest, args.ticker)
         pinned = ctx.deps.selected_listing(args.ticker, light=light)
         if pinned.venue().conflict:
             return read.missing("listing_calendar_unavailable")
         ticker = pinned.ticker
-        slices = (
-            load_slice(read.deps.store, read.deps.manifest, ticker)
-            if ctx.deps.tool_profile != "legacy"
-            else None
-        )
+        slices = load_slice(read.deps.store, read.deps.manifest, ticker)
     except (ArtifactIntegrityError, SnapshotIntegrityError):
         return read.integrity("artifact_integrity_error")
     fundamentals = slices.get(FUNDAMENTALS) if slices is not None else read.read(FUNDAMENTALS)
