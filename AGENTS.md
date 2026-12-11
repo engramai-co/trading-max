@@ -172,6 +172,32 @@ showed the same pattern.
   tolerance equal to the snapshot check's; a stricter replay turns a few pence
   of drift into a failure of every account update.
 
+## Pydantic AI skills
+
+Before changing `hub/api/trading_max_api/agent/` or `tools/assistant_eval_*`,
+read the matching sections under `~/.codex/skills/` (`github.com/pydantic/skills`
+`06d0f39`). Agents that cannot load Codex skills (for example `agy`) must have
+these skill file paths written into their task briefs. `uv.lock` pins
+`pydantic-ai-slim==2.77.0` and `pydantic-evals==2.77.0`; check any skill
+guidance written for newer SDK versions against `2.77.0` before use.
+
+- `building-pydantic-ai-agents`: `SKILL.md` (`Key Practices`, `Common Gotchas`)
+  and `references/`: `AGENTS-CORE.md` (agent), `TOOLS-CORE.md` /
+  `TOOLS-ADVANCED.md` (tools, toolsets), `CAPABILITIES-AND-HOOKS.md`
+  (capabilities), `ON-DEMAND-CAPABILITIES.md` (on-demand loading),
+  `TESTING-AND-DEBUGGING.md` (testing).
+- `pydantic-ai-harness` (`references/`): `CONTEXT-MANAGEMENT.md` (compaction)
+  and `CONTROL-AND-SAFETY.md` (guardrails) as reference only; we do not depend
+  on `pydantic-ai-harness`.
+- `pydantic`: `SKILL.md` (`Constraints and field metadata`, `Validators`,
+  `Model subclasses, discriminated unions`) for model validation.
+- `logfire-evals`: `SKILL.md` (`Step 3`, `Step 4` `Python` and smoke-test
+  sections) for `pydantic_evals`; omit Logfire Cloud auth and upload.
+- `logfire-instrumentation`: `SKILL.md` (`3. Apply the matching profile` —
+  `Other OpenTelemetry languages`, `AI agents and the Agents page` — and
+  `4. Preserve behavior and useful identity`) plus `references/coverage-map.md`
+  for OpenTelemetry; we export to a self-hosted store, not Logfire Cloud.
+
 ## Code comments
 
 - Do not add code comments. Express intent with clear names, types, tests, and
