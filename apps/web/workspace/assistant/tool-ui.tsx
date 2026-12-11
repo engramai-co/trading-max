@@ -42,7 +42,7 @@ export function WorkStepIcon({
   status: WorkStepStatus;
   awaitingApproval?: boolean;
 }) {
-  if (awaitingApproval || status === "awaiting_approval") {
+  if (awaitingApproval || status === "awaiting_approval" || status === "skipped") {
     return <Circle size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />;
   }
   if (status === "running") {
@@ -115,11 +115,11 @@ export function ToolStep({toolCallId, toolName, args, result, status, isError, t
     approvalDecision,
   });
   const mappedStatus = stepStatuses?.get(toolCallId);
-  const state: WorkStepStatus =
-    ownStatus === "complete" && (mappedStatus === "recovered" || mappedStatus === "interrupted")
-      ? mappedStatus
-      : ownStatus;
-  const duration = !awaitingApproval && state !== "running" && state !== "awaiting_approval"
+  const state: WorkStepStatus = mappedStatus === "skipped" ||
+    (ownStatus === "complete" && (mappedStatus === "recovered" || mappedStatus === "interrupted"))
+    ? mappedStatus
+    : ownStatus;
+  const duration = !awaitingApproval && state !== "running" && state !== "awaiting_approval" && state !== "skipped"
     ? timing?.completedAt != null ? Math.max(0, timing.completedAt - timing.startedAt) : durations?.get(toolCallId)
     : undefined;
 

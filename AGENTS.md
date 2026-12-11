@@ -178,8 +178,8 @@ Before changing `hub/api/trading_max_api/agent/` or `tools/assistant_eval_*`,
 read the matching sections under `~/.codex/skills/` (`github.com/pydantic/skills`
 `06d0f39`). Agents that cannot load Codex skills (for example `agy`) must have
 these skill file paths written into their task briefs. `uv.lock` pins
-`pydantic-ai-slim==2.77.0` and `pydantic-evals==2.77.0`; check any skill
-guidance written for newer SDK versions against `2.77.0` before use.
+`pydantic-ai-slim==2.80.0` and `pydantic-evals==2.80.0`; check any skill
+guidance written for newer SDK versions against `2.80.0` before use.
 
 - `building-pydantic-ai-agents`: `SKILL.md` (`Key Practices`, `Common Gotchas`)
   and `references/`: `AGENTS-CORE.md` (agent), `TOOLS-CORE.md` /

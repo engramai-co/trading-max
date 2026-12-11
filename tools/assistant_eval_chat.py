@@ -70,7 +70,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
-from pydantic_ai.ui._adapter import get_ui_message_id
+from pydantic_ai.ui._utils import get_ui_message_id
 from pydantic_ai.usage import RunUsage
 from pydantic_evals import Case, Dataset
 from pydantic_evals.evaluators import EvaluationReason, Evaluator, EvaluatorContext
@@ -368,6 +368,7 @@ class ObservedToolCall:
     bound_arguments: dict[str, Any] | None
     output: dict[str, Any] | None
     error_text: str | None = None
+    skipped: bool = False
 
 
 @dataclass(frozen=True)
@@ -963,7 +964,7 @@ def _find_unbounded_input_reason(
 def _model_http_clients(model: Model) -> list[Any]:
     """Collect underlying httpx2 AsyncClient instances referenced by *model*."""
     inner = _unwrap_model(model)
-    provider = getattr(inner, "_provider", None) or getattr(inner, "provider", None)
+    provider = inner.provider
     found: list[Any] = []
     seen: set[int] = set()
 
@@ -1188,7 +1189,7 @@ async def estimate_adapter_request_tokens_upper_bound(
         )
 
     has_transport = bool(_model_http_clients(inner)) or any(
-        getattr(inner, attr, None) is not None for attr in ("client", "_provider", "provider")
+        getattr(inner, attr, None) is not None for attr in ("client", "provider")
     )
     if has_transport:
         return (
@@ -1200,7 +1201,7 @@ async def estimate_adapter_request_tokens_upper_bound(
 
 
 def _read_usage_attribute(obj: Any) -> Any:
-    """Read the locked pydantic-ai 2.77.0 `.usage` property without discarding RequestUsage."""
+    """Read the SDK `.usage` property without discarding RequestUsage."""
     usage_val = getattr(obj, "usage", None)
     if usage_val is None or callable(usage_val):
         return None
@@ -1288,7 +1289,7 @@ def _transport_allows_hidden_retries(transport: Any) -> bool:
 def model_has_no_hidden_retries(model: Model) -> tuple[bool, str]:
     """Ensure a budgeted model performs at most 1 HTTP attempt per budget reservation."""
     inner = _unwrap_model(model)
-    provider = getattr(inner, "_provider", None) or getattr(inner, "provider", None)
+    provider = inner.provider
     clients = [
         getattr(inner, "client", None),
         getattr(provider, "client", None) if provider is not None else None,
@@ -1482,7 +1483,9 @@ class _ObservingModel(WrapperModel):
                 continue
             for part in msg.parts:
                 if isinstance(part, ToolReturnPart):
-                    outcome = getattr(part, "outcome", "success")
+                    outcome = part.outcome
+                    if outcome == "skipped":
+                        continue
                     is_error = outcome != "success" or not isinstance(part.content, dict)
                     if is_error and idx >= run_start:
                         current_retries.append(
@@ -1769,7 +1772,7 @@ class _ObservingModel(WrapperModel):
         finally:
             try:
                 usage_obj = _read_usage_attribute(response_stream)
-                stream_cancelled = bool(getattr(response_stream, "_cancelled", False))
+                stream_cancelled = response_stream.cancelled
                 usage_received = getattr(response_stream, "_usage_received", None)
                 unmetered = (
                     usage_obj is None
@@ -1871,7 +1874,7 @@ def scripted_model_from_transcript(
             else []
         )
         had_retry_in_last = bool(last_retries) or any(
-            getattr(part, "outcome", "success") != "success" for part in last_returns
+            part.outcome not in {"success", "skipped"} for part in last_returns
         )
 
         run_start = _current_run_start(messages)

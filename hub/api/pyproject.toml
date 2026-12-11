@@ -1,6 +1,6 @@
 [project]
 name = "trading-max-api"
-version = "1.97.57"
+version = "1.97.58"
 description = "Installable HTTP API and worker orchestration package for Trading Max Portfolio"
 license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"
@@ -12,7 +12,7 @@ dependencies = [
     "keyring>=25,<26",
     "pandas>=2.2",
     "pydantic>=2.11,<3",
-    "pydantic-ai-slim==2.77.0",
+    "pydantic-ai-slim==2.80.0",
     "starlette>=0.46,<2",
     "trading-max-backend>=1.97.22",
     "uvicorn[standard]>=0.52,<1",

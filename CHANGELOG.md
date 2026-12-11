@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.58] - 2026-12-12
+
+### Changed
+
+- Upgraded Pydantic AI and Pydantic Evals to 2.80.0. A tool step the model planned but never ran now shows as skipped, the same live and after a reload, and chats saved by this version still open and continue if the Hub rolls back to 1.97.57. MaxAI stays hidden.
+
 ## [1.97.57] - 2026-12-12
 
 ### Fixed

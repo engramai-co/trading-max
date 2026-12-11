@@ -67,7 +67,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.models import Model, ModelRequestContext
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import DeferredToolRequests
-from pydantic_ai.ui._adapter import get_ui_message_id
+from pydantic_ai.ui._utils import get_ui_message_id
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
 from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, DataChunk, ErrorChunk, FinishChunk
 from pydantic_ai.usage import RunUsage
@@ -372,8 +372,10 @@ class _TurnCommitter:
             self._queued_tools.append(ModelRequest(parts=parts))
 
     def _track_tool_gap(self, part: ToolReturnPart) -> None:
-        payload = part.content if isinstance(part.content, dict) else {}
         completed = self.tool_read_keys.pop(part.tool_call_id, None)
+        if part.outcome == "skipped":
+            return
+        payload = part.content if isinstance(part.content, dict) else {}
         key = (part.tool_name, completed)
         status = payload.get("status")
         quality = payload.get("quality")
