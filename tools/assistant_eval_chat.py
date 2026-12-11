@@ -1367,12 +1367,26 @@ def _attach_stream_wall_clock_guard(
     response_stream._get_event_iterator = _bounded_iter  # type: ignore[method-assign]
 
 
-def _history_user_prompts(
+def _current_run_start(messages: Sequence[ModelMessage]) -> int:
+    if messages and (run_id := messages[-1].run_id):
+        return next(idx for idx, msg in enumerate(messages) if msg.run_id == run_id)
+    return max(
+        (
+            idx
+            for idx, msg in enumerate(messages)
+            if isinstance(msg, ModelRequest)
+            and any(isinstance(part, UserPromptPart) for part in msg.parts)
+        ),
+        default=0,
+    )
+
+
+def _trace_user_prompts(
     messages: Sequence[ModelMessage], parameters: ModelRequestParameters
-) -> list[tuple[int, UserPromptPart]]:
+) -> tuple[str, ...]:
     intent = any(entry.id in MANUAL_IDS for entry in parameters.deferred_capabilities)
     prompts = []
-    for idx, message in enumerate(messages):
+    for message in messages:
         if not isinstance(message, ModelRequest):
             continue
         parts = message.parts
@@ -1383,8 +1397,12 @@ def _history_user_prompts(
             tail = namespace.get("request_scoped_tail") if isinstance(namespace, dict) else None
             if isinstance(tail, int) and tail > 0:
                 parts = parts[:-tail]
-        prompts.extend((idx, part) for part in parts if isinstance(part, UserPromptPart))
-    return prompts
+        prompts.extend(
+            part.content
+            for part in parts
+            if isinstance(part, UserPromptPart) and isinstance(part.content, str)
+        )
+    return tuple(prompts)
 
 
 class _ObservingModel(WrapperModel):
@@ -1424,10 +1442,7 @@ class _ObservingModel(WrapperModel):
                     separators=(",", ":"),
                 ).encode()
             )
-        user_prompts = _history_user_prompts(messages, model_request_parameters)
-        self._trace["history_prompts"] = tuple(
-            part.content for _, part in user_prompts if isinstance(part.content, str)
-        )
+        self._trace["history_prompts"] = _trace_user_prompts(messages, model_request_parameters)
         self._trace["history_assistant_texts"] = tuple(
             part.content
             for msg in messages
@@ -1447,9 +1462,9 @@ class _ObservingModel(WrapperModel):
         current_calls: list[dict[str, Any]] = []
         current_retries: list[dict[str, Any]] = []
         timed_out: list[str] = []
-        last_user_idx = user_prompts[-1][0] if user_prompts else 0
+        run_start = _current_run_start(messages)
         for idx, msg in enumerate(messages):
-            if isinstance(msg, ModelResponse) and idx >= last_user_idx:
+            if isinstance(msg, ModelResponse) and idx >= run_start:
                 for part in msg.parts:
                     if isinstance(part, ToolCallPart):
                         try:
@@ -1469,7 +1484,7 @@ class _ObservingModel(WrapperModel):
                 if isinstance(part, ToolReturnPart):
                     outcome = getattr(part, "outcome", "success")
                     is_error = outcome != "success" or not isinstance(part.content, dict)
-                    if is_error and idx >= last_user_idx:
+                    if is_error and idx >= run_start:
                         current_retries.append(
                             {
                                 "tool_name": part.tool_name,
@@ -1489,10 +1504,10 @@ class _ObservingModel(WrapperModel):
                                 "tool_name": part.tool_name,
                                 "tool_call_id": part.tool_call_id,
                                 "content": part.content,
-                                "current_turn": idx >= last_user_idx,
+                                "current_turn": idx >= run_start,
                             }
                         )
-                elif isinstance(part, RetryPromptPart) and idx >= last_user_idx:
+                elif isinstance(part, RetryPromptPart) and idx >= run_start:
                     current_retries.append(
                         {
                             "tool_name": part.tool_name,
@@ -1827,11 +1842,10 @@ def scripted_model_from_transcript(
             getattr(part, "outcome", "success") != "success" for part in last_returns
         )
 
-        user_prompts = _history_user_prompts(messages, info.model_request_parameters)
-        last_user_idx = user_prompts[-1][0] if user_prompts else 0
+        run_start = _current_run_start(messages)
         successful_returns: list[ToolReturnPart] = []
         prior_tool_rounds = 0
-        for msg in messages[last_user_idx:]:
+        for msg in messages[run_start:]:
             if isinstance(msg, ModelResponse) and any(
                 isinstance(p, ToolCallPart) for p in msg.parts
             ):

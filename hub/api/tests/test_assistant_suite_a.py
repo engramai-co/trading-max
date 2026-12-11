@@ -2460,4 +2460,6 @@ def test_mutation_portfolio_total_must_equal_its_components(
     turn, codes = _run_and_grade(q, script, tool_profile=profile)
     assert codes == ["cross_scope_leak"]
     calls = sa._scan_sse(turn.sse_events)[0]
+    assert len([event for event in turn.sse_events if event["type"] == "tool-input-available"]) == 1
+    assert len(turn.trace["model_tool_calls"]) == 1
     assert sa._suite_b_evidence(q, calls, turn.expected_snapshot_id) == []
